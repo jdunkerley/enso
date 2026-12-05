@@ -86,10 +86,13 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: ${{ inputs.distribution-artifact }}
+      # The whole distribution is kept too, for the example check below.
       - name: Extract the catalogues
         if: inputs.source == 'distribution'
         run: |
           bash docs-site/scripts/extract-catalogues.sh built-distribution.tar docs-site-input
+          mkdir engine-dist
+          tar -xf built-distribution.tar -C engine-dist
           rm built-distribution.tar
       - name: Upload the catalogues
         if: inputs.source == 'distribution'
@@ -111,6 +114,19 @@ jobs:
         run: >-
           corepack pnpm --filter docs-site run generate -- --lib "$GITHUB_WORKSPACE/docs-site-input/lib"
           ${{ inputs.source == 'catalogues' && '--no-style-gate' || '' }}
+      # `check-examples` runs the examples of the style-checked modules that state a result
+      # (`# → value`) on this run's distribution and fails when a result differs (#801). Its
+      # `bin/enso` needs a GraalVM `java` (the distribution bundles none), as the API check does.
+      # Develop's catalogues (`source: catalogues`) come without an engine, so those runs skip it.
+      - name: Set up the JVM toolchain
+        if: inputs.source == 'distribution'
+        uses: ./.github/actions/setup-jvm
+        with:
+          cache-key: engine
+          cache-save: "false"
+      - name: Check the examples' results
+        if: inputs.source == 'distribution'
+        run: corepack pnpm --filter docs-site run check-examples -- --dist "$(ls -d "$GITHUB_WORKSPACE"/engine-dist/built-distribution/*/*)"
       - name: Build the site
         run: |
           start=$(date +%s)

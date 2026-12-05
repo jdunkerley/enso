@@ -33,7 +33,7 @@ export interface StyleViolation {
 const ANY = 'Standard.Base.Any.Any'
 
 /** The code of each fenced block of a section's text. */
-function fencedCode(text: string): string[] {
+export function fencedCode(text: string): string[] {
   const blocks: string[] = []
   ensoMarkdownParser.parse(text).iterate({
     enter: (node) => {

@@ -46,6 +46,7 @@ type Time_Of_Day
        ### The time now
        ```
        time = Time_Of_Day.now
+       # → e.g. 10:30:15.123
        ```
     now -> Time_Of_Day = Date_Helpers.time_now
 

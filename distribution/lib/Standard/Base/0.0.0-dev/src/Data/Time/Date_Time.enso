@@ -87,6 +87,7 @@ type Date_Time
        ### The current date and time
        ```
        time = Date_Time.now
+       # → e.g. 2026-11-15 10:30:15.123
        ```
     now -> Date_Time = Date_Helpers.date_time_now
 
@@ -202,17 +203,20 @@ type Date_Time
        ### Parse a date-time with a custom format
        ```
        time = Date_Time.parse "2020-05-06 04:30:20" "yyyy-MM-dd HH:mm:ss"
+       # → 2020-05-06 04:30:20
        ```
 
        ### Parse a date-time with words in it
        ```
        time = Date_Time.parse "06 of May 2020 at 04:30AM" "dd 'of' MMMM yyyy 'at' hh:mma"
+       # → 2020-05-06 04:30:00
        ```
 
        ### Fall back to the current time when the text is not a date-time
        ```
        parsed = Date_Time.parse "2020-10-01"
        time = parsed.catch Any _-> Date_Time.now
+       # → e.g. 2026-11-15 10:30:15.123
        ```
 
        ## Remarks

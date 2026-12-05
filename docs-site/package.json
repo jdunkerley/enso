@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint generator src e2e scripts docusaurus.config.ts sidebars.ts vitest.config.ts playwright.config.ts --cache --max-warnings=0",
     "test:unit": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check-examples": "vite-node --config vitest.config.ts generator/src/checkExamples.ts --"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",
