@@ -395,7 +395,7 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        day = range.get 10 if_missing="no such day"
-       # → no such day
+       # → "no such day"
        ```
 
        ## Remarks
