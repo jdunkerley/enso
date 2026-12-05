@@ -368,13 +368,29 @@ export function useWidgetFunctionCallInfo(
   // Note [When A Widget Query Re-Runs] in `widgetQueryPlan.ts`.
   const sentRevisions = new WeakMap<NodeVisualizationConfiguration, string>()
   const queryOwner = {}
+  /** The key this node is asking for; kept, as the node's props are gone when it is disposed. */
+  let claimedKey: string | undefined
+  // A node waiting for another's query asks for itself when that one is not answered in time (it
+  // may never be: the other node is not shown, say). An answer by then ends the wait anyway.
+  const stoppedWaiting = ref(false)
+  let waitTimer: ReturnType<typeof setTimeout> | undefined
+  function startWaiting() {
+    waitTimer ??= setTimeout(() => (stoppedWaiting.value = true), RESOLVER_TIME_BOX_MS)
+  }
+  onScopeDispose(() => clearTimeout(waitTimer))
   const visualizationConfig = stableByValue(() => {
     if (cachedAnswer.value) return null
     const current = acceptedAnswer.value
     if (current && current.planKey === planKey.value) return current.config
     // Nodes of one static method share the first one's query: the others wait for its answer.
     const key = staticKey.value
-    if (key != null && !toValue(staticAnswers)?.claim(key, queryOwner)) return null
+    if (key != null && !stoppedWaiting.value) {
+      if (!toValue(staticAnswers)?.claim(key, queryOwner)) {
+        startWaiting()
+        return null
+      }
+      claimedKey = key
+    }
     const config = queryConfiguration(sentUuids.value, { revision: revision.value })
     if (config) sentRevisions.set(config, revision.value)
     return config
@@ -444,13 +460,14 @@ export function useWidgetFunctionCallInfo(
   )
   // Leaving the key (its arguments changed, or the node went away) hands the query to a waiting
   // node.
-  watch(staticKey, (_key, old) => {
-    if (old != null) toValue(staticAnswers)?.release(old, queryOwner)
+  function releaseClaim() {
+    if (claimedKey != null) toValue(staticAnswers)?.release(claimedKey, queryOwner)
+    claimedKey = undefined
+  }
+  watch(staticKey, (key) => {
+    if (key !== claimedKey) releaseClaim()
   })
-  onScopeDispose(() => {
-    const key = staticKey.value
-    if (key != null) toValue(staticAnswers)?.release(key, queryOwner)
-  })
+  onScopeDispose(releaseClaim)
 
   // Side effects of an answer, outside the computed: the reports, and the timing once the node has
   // rendered it (`flush: 'post'` runs after the DOM update). The reporters deduplicate mismatches
