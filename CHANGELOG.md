@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [The slider of a number argument with a minimum and a maximum, such as the
+  month of `Date.new`, shows its filled part clearly, also on a selected
+  node.][967]
 - [An argument that takes a value or a list of them, such as
   `Text | Vector Text`, offers the list as a kind of its own. Switching from a
   text to the list wraps the text in a list, and switching back keeps a single
@@ -632,6 +635,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
 [949]: https://github.com/jdunkerley/enso/pull/949
