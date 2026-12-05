@@ -53,6 +53,7 @@ type Date
        ### The date today
        ```
        date = Date.today
+       # → e.g. 2026-11-15
        ```
     today -> Date = Date_Helpers.today
 
@@ -67,6 +68,7 @@ type Date
        ### The day before today
        ```
        date = Date.yesterday
+       # → e.g. 2026-11-14
        ```
     yesterday -> Date = Date.today.previous
 
@@ -81,6 +83,7 @@ type Date
        ### The day after today
        ```
        date = Date.tomorrow
+       # → e.g. 2026-11-16
        ```
     tomorrow -> Date = Date.today.next
 
@@ -561,7 +564,7 @@ type Date
        ```
        date = Date.new 2020 1 15
        period = date.until (Date.new 2020 12 23)
-       # → Period.Value P11M8D
+       # → 11M 8D
        ```
     until self (end : Date) -> Period =
         ensure_in_epoch self <| ensure_in_epoch end <|

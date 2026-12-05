@@ -214,6 +214,12 @@ into the graph as nodes. The docs-site generator checks it for the modules in
 (`src/Data/Time/Date.enso` is the worked example). When you convert another
 module, add it to that list in the same PR.
 
+The `# → value` result lines of those modules' examples are checked by running
+them (`check-examples`, see `docs-site/CLAUDE.md`): write the value's `to_text`
+or `to_display_text`, a `Text` in double quotes. For a value that differs from
+run to run (today's date, the current time), start the line with `e.g.`
+(`# → e.g. 2026-11-15`): the example still runs, but its value is not compared.
+
 ## Where to read more
 
 - `src/Main.enso` — full public API list.

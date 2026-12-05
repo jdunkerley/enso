@@ -3681,6 +3681,23 @@ test.describe('Resolvers', () => {
     expect(widgetQueryCount('.static_like')).toBe(1)
   })
 
+  test('nodes of a static method that load together send one query between them (#935)', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockResolverAnswer('.static_like', () => ({
+      arguments: [['arg', { widget: choice('a', 'b') }]],
+    }))
+    await editorPage.mockSuggestion(method('static_like', ['arg']))
+    await mockMethodCallInfo(page, 'first', pointer('static_like'))
+    await mockMethodCallInfo(page, 'second', pointer('static_like'))
+    for (const binding of ['first', 'second'])
+      await expect(
+        locate.graphNodeByBinding(page, binding).locator('.WidgetSelection'),
+      ).toHaveCount(1)
+    expect(widgetQueryCount('.static_like')).toBe(1)
+  })
+
   test('an input with an error falls back to the type default, with a note', async ({
     editorPage,
     page,

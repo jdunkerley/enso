@@ -46,8 +46,12 @@ how they choose and how a widget query runs).
   (`SEARCH_DEBOUNCE_MS` 250, `RESOLVER_TIME_BOX_MS` 2000). Note [When A Widget
   Query Re-Runs] is the rule.
 - `staticAnswerCache.ts` — `StaticAnswerCache`: static answers per method and
-  argument names, reactive, LRU of 256; `modulesOfSuggestionUpdates` names the
-  modules a suggestion update touches, whose entries go stale.
+  argument names, reactive, LRU of 256. It also shares the in-flight query
+  (#935): of the nodes of one key the first to `claim` it asks and the others
+  send nothing until it answers; a non-static or failed answer (`markUnshared`)
+  lets each ask for itself, and a leader that leaves (`release`) hands the query
+  to a waiting node. `modulesOfSuggestionUpdates` names the modules a suggestion
+  update touches, whose entries go stale.
 
 ## Per project
 

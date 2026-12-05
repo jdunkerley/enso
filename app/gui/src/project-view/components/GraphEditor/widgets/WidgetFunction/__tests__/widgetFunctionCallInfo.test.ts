@@ -32,7 +32,7 @@ import { Ast } from '@/util/ast'
 import { ArgumentApplication, WidgetSearchKey } from '@/util/callTree'
 import type { MethodPointer } from '@/util/methodPointer'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
-import { Ok, type Result } from 'enso-common/src/utilities/data/result'
+import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   effectScope,
@@ -477,6 +477,7 @@ function setUpResolverQuery(
     resend(name)
   }
   const answer = (value: unknown) => (data[0]!.value = Ok(value))
+  const fail = () => (data[0]!.value = Err('query failed'))
   const answerSearch = (value: unknown) => (data[1]!.value = Ok(value))
   const param = (name: string) => info.widgetConfiguration.value.parameters.get(name)
   const note = (name: string) => info.widgetConfiguration.value.notes?.get(name)
@@ -491,6 +492,7 @@ function setUpResolverQuery(
     resend,
     recompute,
     answer,
+    fail,
     answerSearch,
     param,
     note,
@@ -591,6 +593,46 @@ describe('static answers', () => {
     const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
     expect(second.nodeQuery()).toBeNull()
     expect(second.param('arg')).toMatchObject({ kind: 'Boolean_Input' })
+  })
+
+  test('nodes of a method loading together share the first one query (#935)', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
+    const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
+    expect(first.nodeQuery()).not.toBeNull()
+    expect(second.nodeQuery()).toBeNull()
+    first.answer({ arguments: [['arg', { widget: boolInput }]] })
+    expect(second.nodeQuery()).toBeNull()
+    expect(second.param('arg')).toMatchObject({ kind: 'Boolean_Input' })
+  })
+
+  test('a non-static answer is not shared: the waiting nodes ask for themselves', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.join val2 val3 val4', join, { staticAnswers: cache })
+    const second = setUpResolverQuery('val5.join val6 val7 val8', join, { staticAnswers: cache })
+    const third = setUpResolverQuery('val9.join val0 val1 val2', join, { staticAnswers: cache })
+    expect(second.nodeQuery()).toBeNull()
+    first.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
+    expect(second.nodeQuery()).not.toBeNull()
+    expect(third.nodeQuery()).not.toBeNull()
+  })
+
+  test('a failed query hands the waiting nodes their own', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
+    const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
+    expect(second.nodeQuery()).toBeNull()
+    first.fail()
+    expect(second.nodeQuery()).not.toBeNull()
+  })
+
+  test('a node leaving hands the query to a waiting one', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
+    const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
+    expect(second.nodeQuery()).toBeNull()
+    first.scope.stop()
+    expect(second.nodeQuery()).not.toBeNull()
   })
 
   test('an answer with a resolver is not kept', () => {
