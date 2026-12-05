@@ -22,6 +22,10 @@ interface Entry {
  */
 export class StaticAnswerCache {
   private readonly entries = shallowReactive(new Map<string, Entry>())
+  /** The node whose query is in flight for a key; the other nodes of the key wait for it. */
+  private readonly inFlight = shallowReactive(new Map<string, object>())
+  /** The keys whose first query was no static answer (or failed): each node asks for itself. */
+  private readonly unshared = shallowReactive(new Set<string>())
 
   /** Constructor. */
   constructor(private readonly maxEntries: number = STATIC_ANSWER_CACHE_SIZE) {}
@@ -54,9 +58,34 @@ export class StaticAnswerCache {
     }
   }
 
+  /**
+   * Whether `owner` is the one to send the query of `key`: the first to ask becomes it, and the
+   * others wait (reactively: this tracks the leader) until the answer is kept, or the leader gave
+   * up ({@link release}, {@link markUnshared}). A key marked unshared lets every node ask.
+   */
+  claim(key: string, owner: object): boolean {
+    if (this.unshared.has(key)) return true
+    // Not notifying: a node that has read the key already is the one claiming it.
+    const raw = toRaw(this.inFlight)
+    if (!raw.has(key)) raw.set(key, owner)
+    return this.inFlight.get(key) === owner
+  }
+
+  /** `owner` stops asking for `key` (no-op for another node); a waiting node takes over. */
+  release(key: string, owner: object): void {
+    if (this.inFlight.get(key) === owner) this.inFlight.delete(key)
+  }
+
+  /** The answer of `key` is not static, or failed: every node of it asks for itself. */
+  markUnshared(key: string, owner: object): void {
+    this.unshared.add(key)
+    this.release(key, owner)
+  }
+
   /** Drop the answers of methods defined in any of `modules`. */
   dropModules(modules: ReadonlySet<string>): void {
     if (modules.size === 0) return
+    this.unshared.clear()
     for (const [key, entry] of toRaw(this.entries))
       if (modules.has(entry.module)) this.entries.delete(key)
   }
@@ -64,6 +93,7 @@ export class StaticAnswerCache {
   /** Drop every answer. */
   clear(): void {
     this.entries.clear()
+    this.unshared.clear()
   }
 
   /** The number of answers kept. */
