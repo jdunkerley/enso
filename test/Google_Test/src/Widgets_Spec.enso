@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Metadata.Widget_Query
 import Standard.Base.Metadata.Widget_Resolver
 from Standard.Base.Metadata.Widget_Query import Widget_Method
+import Standard.Google.Google_Analytics_Property.Google_Analytics_Property
 
 from Standard.Test import all
 
@@ -16,9 +17,25 @@ add_specs suite_builder =
         module = "Standard.Google.Google_Analytics"
         typ = module + ".Google_Analytics"
 
-        group_builder.specify "the account filter and property defaults are resolvers of the credentials" <|
-            ["Standard.Google.Google_Analytics_Account.Google_Analytics_Account_Filter", "Standard.Google.Google_Analytics_Property.Google_Analytics_Property"].each type_name->
-                Widget_Query.resolve_type type_name . should_equal '{"widget":null,"resolver":{"dependencies":["self","credentials"],"searchable":false}}'
+        group_builder.specify "the account filter default is a resolver of the credentials" <|
+            Widget_Query.resolve_type "Standard.Google.Google_Analytics_Account.Google_Analytics_Account_Filter" . should_equal '{"widget":null,"resolver":{"dependencies":["self","credentials"],"searchable":false}}'
+
+        group_builder.specify "the property default is a searchable resolver of the credentials" <|
+            Widget_Query.resolve_type "Standard.Google.Google_Analytics_Property.Google_Analytics_Property" . should_equal '{"widget":null,"resolver":{"dependencies":["self","credentials"],"searchable":true}}'
+
+        group_builder.specify "the property picker keeps the properties whose name contains the search, ignoring case" <|
+            properties = ["Alpha Shop", "beta blog", "ALPHA docs", "Gamma"].map t-> Google_Analytics_Property.from t
+            names search limit = (Google_Analytics_Property.matching properties search limit).map .name
+            names "alpha" 10 . should_equal ["Alpha Shop", "ALPHA docs"]
+            names "BLOG" 10 . should_equal ["beta blog"]
+            names "zzz" 10 . should_equal []
+
+        group_builder.specify "the property picker with no search lists the first few, and caps the matches" <|
+            properties = ["a1", "b2", "a3", "a4"].map t-> Google_Analytics_Property.from t
+            names search limit = (Google_Analytics_Property.matching properties search limit).map .name
+            names "" 2 . should_equal ["a1", "b2"]
+            names "a" 2 . should_equal ["a1", "a3"]
+            names "" 10 . should_equal ["a1", "b2", "a3", "a4"]
 
         group_builder.specify "the property and account arguments have no annotation repeating their type default" <|
             [["read", "property"], ["list_metrics", "property"], ["list_dimensions", "property"], ["list_properties", "account"]].each pair->
