@@ -6,6 +6,9 @@ from Standard.Base.Widget_Helpers import all
 
 from Standard.Test import all
 
+polyglot java import org.enso.base.time.FormatterCache
+polyglot java import org.enso.base.time.FormatterCacheKey
+
 ## The widget the engine resolved for `argument`, as JSON. The query must have
    answered with a widget, not an error and not `null`.
 resolved_widget json argument =
@@ -75,6 +78,13 @@ add_specs suite_builder =
             make_regex_text_widget . to_text . should_contain "Option '<Leading_Whitespace>' 'Named_Pattern.Leading_Whitespace' [] ''"
         group_builder.specify "make_data_cleanse_vector_selector" <|
             make_data_cleanse_vector_selector . to_text . should_contain "Option 'Leading_Whitespace' '..Leading_Whitespace' [] ''"
+        group_builder.specify "make_format_chooser leaves every pattern it formats in the formatter cache (#930)" <|
+            ## With fewer slots than patterns each one evicted another, and every
+               query parsed them all again.
+            _ = make_format_chooser
+            patterns = ['d/M/yyyy', 'dd/MM/yyyy', 'M/d/yyyy', 'MM/dd/yyyy', 'd-MMM-yy', 'd MMMM yyyy', 'd MMMM yyyy HH:mm', 'yyyy-MM-dd HH:mm:ss.f', 'yyyy-MM-dd HH:mm:ss.f TT', 'd/M/yyyy h:mm a', 'dd/MM/yyyy HH:mm:ss', 'MM/dd/yyyy HH:mm:ss', 'HH:mm[:ss]', 'h:mm[:ss] a']
+            missing = patterns.filter p-> (FormatterCache.SIMPLE_FORMAT.get (FormatterCacheKey.new p Locale.us.java_locale)).is_nothing
+            missing . should_equal []
 
 main filter=Nothing =
     suite = Test.build suite_builder->
