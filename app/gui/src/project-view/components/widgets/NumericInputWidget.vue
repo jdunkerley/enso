@@ -160,12 +160,16 @@ defineExpose({
   padding: 0 4px;
 }
 
+/*
+ * The pill already paints the track (`--color-widget`, and the more opaque `--color-widget-selected`
+ * while the node is selected). The gradient adds only the filled part on top of it: repainting the
+ * track colour in the gradient stacked it twice and left the fill almost equal to the rest.
+ */
 .NumericInputWidget.slider {
-  background: linear-gradient(
+  background-image: linear-gradient(
     to right,
-    color-mix(in oklab, var(--color-widget-focus) 30%, var(--color-widget) 70%) 0
-      var(--slider-width),
-    var(--color-widget) var(--slider-width) 100%
+    color-mix(in oklab, var(--color-widget-focus) 35%, transparent) 0 var(--slider-width),
+    color-mix(in oklab, black 14%, transparent) var(--slider-width) 100%
   );
 }
 </style>

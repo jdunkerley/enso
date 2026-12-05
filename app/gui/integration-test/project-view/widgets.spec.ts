@@ -497,6 +497,11 @@ test.describe('Dynamic configuration updates', () => {
     ])
     // Slider is now displayed.
     await expect(node.locator('.AutoSizedInput')).toHaveClass(/slider/)
+    // The filled part is a gradient over the pill's own track, with a darker rest of the track.
+    await expect(node.locator('.AutoSizedInput')).toHaveCSS(
+      'background-image',
+      /linear-gradient\(.*\)/,
+    )
   })
 
   /**
