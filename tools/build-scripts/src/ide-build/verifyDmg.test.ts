@@ -5,7 +5,7 @@ import { appNames, dmgNames } from './verifyDmg.ts'
 test('only dmgs in dist/ide are checked', () => {
   const names = [
     'enso-mac-arm64-2026.1.1.dmg',
-    'enso-mac-arm64-2026.1.1.sha256',
+    'enso-mac-arm64-2026.1.1.dmg.sha256',
     'enso-mac-arm64-2026.1.1.zip',
     'mac-arm64',
     'electron-builder-config.yaml',

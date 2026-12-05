@@ -50,10 +50,9 @@ export function downloadUrl(repository: string, tag: string, name: string): stri
   return `https://github.com/${repository}/releases/download/${tag}/${name}`
 }
 
-/** `file` with its last extension replaced by `.sha256`, as `computeHashes` names the checksum. */
+/** `file` with `.sha256` appended, as `computeHashes` names the checksum. */
 export function checksumPath(file: string): string {
-  const extension = path.extname(file)
-  return `${file.slice(0, file.length - extension.length)}.sha256`
+  return `${file}.sha256`
 }
 
 /**
