@@ -33,12 +33,16 @@ test("rc.4's download link, as published", () => {
   )
 })
 
-test('the checksum replaces the last extension only', () => {
+test('the checksum is named after the whole file name', () => {
   expect(checksumPath('dist/ide/enso-win-x64-2026.1.1-rc.4.exe')).toBe(
-    'dist/ide/enso-win-x64-2026.1.1-rc.4.sha256',
+    'dist/ide/enso-win-x64-2026.1.1-rc.4.exe.sha256',
   )
   expect(checksumPath('enso-linux-x86_64-2026.1.1.AppImage')).toBe(
-    'enso-linux-x86_64-2026.1.1.sha256',
+    'enso-linux-x86_64-2026.1.1.AppImage.sha256',
+  )
+  // The dmg and the zip beside it must not share a checksum file.
+  expect(checksumPath('enso-mac-arm64-2026.1.1.dmg')).not.toBe(
+    checksumPath('enso-mac-arm64-2026.1.1.zip'),
   )
 })
 
@@ -93,7 +97,7 @@ describe('ideUploadFiles', () => {
     const exe = path.join(dist, 'enso-win-x64-2026.1.1-rc.5.exe')
     const present = new Set([
       exe,
-      path.join(dist, 'enso-win-x64-2026.1.1-rc.5.sha256'),
+      path.join(dist, 'enso-win-x64-2026.1.1-rc.5.exe.sha256'),
       `${exe}.blockmap`,
       path.join(dist, 'latest.yml'),
     ])
@@ -103,7 +107,7 @@ describe('ideUploadFiles', () => {
       ),
     ).toEqual([
       'enso-win-x64-2026.1.1-rc.5.exe',
-      'enso-win-x64-2026.1.1-rc.5.sha256',
+      'enso-win-x64-2026.1.1-rc.5.exe.sha256',
       'enso-win-x64-2026.1.1-rc.5.exe.blockmap',
       'latest.yml',
     ])
@@ -114,7 +118,7 @@ describe('ideUploadFiles', () => {
     )
     const installer = path.join(dist, 'enso-linux-x86_64-2026.1.1.AppImage')
     expect(() => ideUploadFiles('linux', '2026.1.1', dist, (file) => file === installer)).toThrow(
-      'enso-linux-x86_64-2026.1.1.sha256 does not exist',
+      'enso-linux-x86_64-2026.1.1.AppImage.sha256 does not exist',
     )
   })
 })

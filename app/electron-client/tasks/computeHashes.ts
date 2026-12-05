@@ -3,7 +3,6 @@
 import type { BuildResult } from 'electron-builder'
 import * as cryptoModule from 'node:crypto'
 import * as fs from 'node:fs'
-import * as pathModule from 'node:path'
 
 // =================
 // === Constants ===
@@ -42,24 +41,22 @@ function getChecksum(path: string, algorithm: string) {
 }
 
 /**
- * Based on https://stackoverflow.com/a/57371333.
- * @param file - The path to the file.
- * @param extension - The new extension of the file.
- * @returns A path with the new exension.
+ * The path of `file`'s checksum: the whole file name with `.<algorithm>` appended. Replacing the
+ * extension instead gave the macOS dmg and zip the same checksum file, and whichever was written
+ * last won, so the released dmg's `.sha256` held the zip's hash.
  */
-function changeExtension(file: string, extension: string) {
-  const basename = pathModule.basename(file, pathModule.extname(file))
-  return pathModule.join(pathModule.dirname(file), `${basename}.${extension}`)
+export function checksumPath(file: string, algorithm: string = CHECKSUM_TYPE): string {
+  return `${file}.${algorithm}`
 }
 
 /**
- * Write the file checksum to the provided path.
+ * Write the file checksum next to the file (see {@link checksumPath}).
  * @param path - The path to the file.
  * @param algorithm - The checksum algorithm to use.
  */
 async function writeFileChecksum(path: string, algorithm: string) {
   const checksum = await getChecksum(path, algorithm)
-  const targetPath = changeExtension(path, algorithm)
+  const targetPath = checksumPath(path, algorithm)
   console.log(`Writing ${targetPath}. Checksum is ${checksum}.`)
   await fs.promises.writeFile(targetPath, checksum, 'utf8')
 }
@@ -73,7 +70,7 @@ async function writeFileChecksum(path: string, algorithm: string) {
  * @param context - Build information.
  * @returns afterAllArtifactBuild hook result.
  */
-export default async function (context: BuildResult) {
+export default async function (context: Pick<BuildResult, 'artifactPaths'>) {
   // `context` is BuildResult, see
   // https://www.electron.build/configuration/configuration.html#buildresult
   for (const file of context.artifactPaths) {
