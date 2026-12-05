@@ -13,6 +13,8 @@ from project.Data.Text.Extensions import all
 from project.Metadata import make_single_choice
 from project.Metadata.Choice import Option
 
+polyglot java import org.enso.base.Widget_Cache
+
 ## ---
    private: true
    ---
@@ -130,8 +132,19 @@ make_time_format_selector (time:Time_Of_Day=(Time_Of_Day.new 13 30 55 123)) =
    private: true
    ---
    Create a Single_Choice Widget for selecting a format value.
+
+   The widget depends only on the five flags, and building it formats about
+   twenty examples, so it is built once per combination and kept
+   (`Widget_Cache`): `format`, `parse` and `Table.set` ask for it on every
+   widget query.
 make_format_chooser : Boolean -> Boolean -> Boolean -> Boolean -> Boolean -> Widget
 make_format_chooser include_number:Boolean=True include_date:Boolean=True include_date_time:Boolean=True include_time:Boolean=True include_boolean:Boolean=True =
+    key = "make_format_chooser " + include_number.to_text + " " + include_date.to_text + " " + include_date_time.to_text + " " + include_time.to_text + " " + include_boolean.to_text
+    Widget_Cache.INSTANCE.get_or_set key _->
+        _build_format_chooser include_number include_date include_date_time include_time include_boolean
+
+## The format chooser of `make_format_chooser`, built afresh.
+private _build_format_chooser include_number:Boolean include_date:Boolean include_date_time:Boolean include_time:Boolean include_boolean:Boolean -> Widget =
     numeric = if include_number.not then [] else
         ['0', '#,##0', '#,##0.00', '#,##0.00;(#,##0.00)'].map f-> [f + " (e.g. " + (1234.5678.format f) + ")", f.pretty]
     date = if include_date.not then [] else
@@ -142,7 +155,9 @@ make_format_chooser include_number:Boolean=True include_date:Boolean=True includ
         patterns = date_time + date
         first = patterns.first
         format = Date_Time_Formatter.from_simple_pattern first.second locale=Locale.france
-        label = '<Date/Time> - with Locale (e.g. ' + Date_Time.now.format format + ')'
+        ## A fixed example, like the other options': the widget is kept, so
+           `now` would be the time it was first built.
+        label = '<Date/Time> - with Locale (e.g. ' + (Date_Time.new 2012 3 14 15 9 26 123).format format + ')'
         code = "(Date_Time_Formatter.from_simple_pattern " + first.second + " locale=Locale.france)"
         [Option label code [["pattern", make_single_choice patterns], ["locale", Widget.from Locale]]]
     time = if include_time.not then [] else
