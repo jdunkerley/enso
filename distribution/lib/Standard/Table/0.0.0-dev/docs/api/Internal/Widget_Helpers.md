@@ -7,8 +7,8 @@
     - number self -> Standard.Base.Any.Any
     - text self -> Standard.Base.Any.Any
     - time self -> Standard.Base.Any.Any
-- make_aggregate_column_selector table:Standard.Table.Table.Table -> Standard.Base.Metadata.Widget
-- make_aggregate_column_vector_selector table:Standard.Table.Table.Table -> Standard.Base.Metadata.Widget
+- make_aggregate_column_selector table:Standard.Base.Any.Any -> Standard.Base.Metadata.Widget
+- make_aggregate_column_vector_selector table:Standard.Base.Any.Any -> Standard.Base.Metadata.Widget
 - make_column_name_multi_selector table:Standard.Table.Table.Table add_regex:Standard.Base.Data.Boolean.Boolean= add_by_type:Standard.Base.Data.Boolean.Boolean= kinds:Standard.Base.Data.Vector.Vector= -> Standard.Base.Metadata.Widget
 - make_column_name_selector table:(Standard.Table.Table.Table|Standard.Table.Row.Row) add_expression:Standard.Base.Data.Boolean.Boolean= kinds:Standard.Base.Data.Vector.Vector= -> Standard.Base.Metadata.Widget
 - make_column_name_vector_selector table:Standard.Table.Table.Table -> Standard.Base.Metadata.Widget

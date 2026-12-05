@@ -308,6 +308,25 @@ add_specs suite_builder =
             labels (Widget_Helpers.make_join_condition_selector spatial right=mock_table) . should_not_contain "Spatial"
             labels (Widget_Helpers.make_join_condition_selector spatial right=mock_table) . should_equal ["Equals", "Equals (Ignore Case)", "Between"]
 
+        group_builder.specify "aggregate offers the spatial aggregations when the table is a Spatial_Table (#959)" <|
+            spatial = Spatial_Table.from mock_table
+            labels widget = widget.values.map .label
+            spatial_labels = ["..ST_Union", "..ST_Intersection", "..ST_Extent"]
+            on_spatial = labels (Widget_Helpers.make_aggregate_column_selector spatial)
+            spatial_labels.each l-> on_spatial . should_contain l
+            ## The list editor passes the Spatial_Table through as one.
+            in_vector = labels (Widget_Helpers.make_aggregate_column_vector_selector spatial).item_editor
+            spatial_labels.each l-> in_vector . should_contain l
+            ## Their pickers still name the subject.
+            st_union = (Widget_Helpers.make_aggregate_column_selector spatial).values.find o-> o.label == "..ST_Union"
+            st_union.parameters . should_equal [["column", Widget.Column_Name expression=True]]
+
+        group_builder.specify "aggregate does not offer the spatial aggregations on a plain table (#959)" <|
+            labels widget = widget.values.map .label
+            on_plain = labels (Widget_Helpers.make_aggregate_column_selector mock_table)
+            ["..ST_Union", "..ST_Intersection", "..ST_Extent"].each l-> on_plain . should_not_contain l
+            on_plain.length . should_equal 19
+
     suite_builder.group "Widget_Columns.from caches per type, not per name" group_builder->
         group_builder.specify "a table of many types answers each column's own kind and type name" <|
             raw = Table.new [["char3", ["abc", "def"]], ["char5", ["abcde", "fghij"]], ["text", ["a", "b"]], ["big", [2^70, 1]], ["small", [1, 2]], ["decimal", [Decimal.new "1.5", Decimal.new "2.5"]], ["nothing", [Nothing, Nothing]], ["mixed", [1, "a"]], ["float", [1.5, 2.5]], ["char3_again", ["xyz", "uvw"]]]
