@@ -6,6 +6,7 @@
     - currency self -> Standard.Base.Any.Any
     - dimensions self credentials:Standard.Google.Google_Credential.Google_Credential= -> Standard.Base.Any.Any
     - id self -> Standard.Base.Any.Any
+    - matching properties:Standard.Base.Data.Vector.Vector search:Standard.Base.Data.Text.Text limit:Standard.Base.Data.Numbers.Integer -> Standard.Base.Data.Vector.Vector
     - metrics self credentials:Standard.Google.Google_Credential.Google_Credential= -> Standard.Base.Any.Any
     - name self -> Standard.Base.Any.Any
     - time_zone self -> Standard.Base.Any.Any

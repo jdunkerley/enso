@@ -3770,7 +3770,8 @@ test.describe('Resolvers', () => {
   })
 
   test('a table-name dropdown searches as you type', async ({ editorPage, page }) => {
-    // Without a search, the engine sends only the first names; a search finds the others.
+    // Without a search, the engine sends only the first names; a search finds the others,
+    // ignoring case, as the engine's searches do (`SALES_EU` must survive the local filter too).
     setMockResolverAnswer('.tables_like', (query) => ({
       arguments: [
         [
@@ -3779,8 +3780,8 @@ test.describe('Resolvers', () => {
             widget:
               query.search ?
                 choice(
-                  ...['sales_2024', 'sales_2025', 'costs'].filter((name) =>
-                    name.includes(query.search),
+                  ...['sales_2024', 'sales_2025', 'SALES_EU', 'costs'].filter((name) =>
+                    name.toLowerCase().includes(query.search.toLowerCase()),
                   ),
                 )
               : choice('costs', 'sales_2024'),
@@ -3798,7 +3799,7 @@ test.describe('Resolvers', () => {
     await input.click()
     await dropdown.expectVisibleWithOptions(['costs', 'sales_2024'])
     await page.keyboard.type('sal')
-    await dropdown.expectVisibleWithOptions(['sales_2024', 'sales_2025'])
+    await dropdown.expectVisibleWithOptions(['sales_2024', 'sales_2025', 'SALES_EU'])
     // One search query, with the text as typed once the typing paused.
     expect(
       widgetQueriesOf('.tables_like')

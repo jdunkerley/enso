@@ -193,6 +193,11 @@ public class GoogleAnalyticsReader {
                     property.getCurrencyCode(),
                     TimeZone.getTimeZone(property.getTimeZone()));
             output.add(ensoProperty);
+            // `limit` bounds the whole result (0: no limit), so stop asking the API for more
+            // pages, or more accounts, once it is reached.
+            if (limit > 0 && output.size() >= limit) {
+              return output.toArray(new AnalyticsProperty[0]);
+            }
           }
         }
       }

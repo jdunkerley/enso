@@ -326,9 +326,10 @@ render only its own slot content. The icon is already on the row, drawn by
   once typing pauses for `SEARCH_DEBOUNCE_MS` (250 ms); an answer whose `search`
   echo is not the current text is dropped (latest wins), and the answer's widget
   replaces the argument's while the text is there. The local filter still
-  applies on top, matching anywhere in a name for a searchable argument (the
-  engine's search does) and the start of a name otherwise. Only the Database
-  table-name pickers are searchable today.
+  applies on top, matching anywhere in a name and ignoring case for a searchable
+  argument (so it never hides what a case-insensitive resolver returned) and the
+  start of a name otherwise. The Database table-name pickers and the Google
+  Analytics property picker are searchable today.
 - `WidgetFunction/formatForPath.ts` — with `format` on `Auto_Detect`, which
   format library a call's new `path` needs: the one format type whose options'
   `patterns` match the file name (case ignored). `WidgetFunction.vue`'s

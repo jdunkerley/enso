@@ -73,7 +73,8 @@ const { floatingStyles: activityStyles } = activityDropdownStyles(
 type ExpressionFilter = (tag: ExpressionTag) => boolean
 /**
  * The local filter of the typed text: options starting with it, or, in a searchable argument
- * (whose resolver matches anywhere in a name), containing it.
+ * (whose resolver matches anywhere in a name, ignoring case), containing it, ignoring case, so
+ * it keeps every option the resolver returned for the text.
  */
 function makeExpressionFilter(
   pattern: Ast.Ast | string | undefined,
@@ -81,7 +82,7 @@ function makeExpressionFilter(
 ): ExpressionFilter | undefined {
   if (!pattern) return undefined
   const matches = (value: string, text: string) =>
-    contains ? value.includes(text) : value.startsWith(text)
+    contains ? value.toLowerCase().includes(text.toLowerCase()) : value.startsWith(text)
   const editedAst = typeof pattern === 'string' ? Ast.parseExpression(pattern) : pattern
   if (editedAst instanceof Ast.TextLiteral) {
     const text = editedAst.rawTextContent

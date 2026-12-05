@@ -12,6 +12,17 @@ polyglot java import org.enso.google.GoogleAnalyticsReader.AnalyticsProperty
 type Google_Analytics_Property
     private Value java_record
 
+    ## ---
+       private: true
+       ---
+       The first `limit` of `properties` whose display name contains `search`,
+       ignoring case (all of them when `search` is empty). One pass: the matches
+       are appended as they are found, and nothing is copied just to search.
+    matching (properties : Vector) (search : Text) (limit : Integer) -> Vector =
+        Vector.build builder->
+            properties.each p->
+                if builder.length < limit && (search.is_empty || (p.name.contains search ..Insensitive)) then builder.append p
+
     ## Property ID.
     id : Text
     id self = self.java_record.id
@@ -81,16 +92,28 @@ type Google_Analytics_Property
     dimensions self credentials:Google_Credential=..Default =
         Google_Analytics.list_dimensions credentials self
 
+## The most properties the picker lists.
+private _picker_size = 10
+
+## The most properties the picker reads from Google when it filters by a search
+   text. The Admin API cannot filter by display name, so the filtering happens
+   here, on this many properties.
+private _search_read_limit = 1000
+
 ## The widget of a `Google_Analytics_Property`: the properties the call's
-   `credentials` read (the default credentials when not set).
-private _property_widget self_arg (credentials = Nothing) -> Widget =
+   `credentials` read (the default credentials when not set). With a search
+   text, the properties whose display name contains it, found among the first
+   `_search_read_limit` the account lists; with none, the first few.
+private _property_widget self_arg (credentials = Nothing) (search : Text = "") -> Widget =
     _ = self_arg
 
     used_credentials = if credentials != Nothing then credentials else Google_Credential.default
 
-    properties = Google_Analytics.list_properties credentials=used_credentials account=..All_Accounts limit=(..First 10)
+    to_read = if search.is_empty then _picker_size else _search_read_limit
+    properties = Google_Analytics.list_properties credentials=used_credentials account=..All_Accounts limit=(..First to_read)
     if properties.is_error then Widget.Text_Input else
-        options = properties . map p->(Option (p.name + " (" + p.id + ")") p.id.pretty)
+        shown = Google_Analytics_Property.matching properties search _picker_size
+        options = shown . map p->(Option (p.name + " (" + p.id + ")") p.id.pretty)
         make_single_choice options
 
 ## ---

@@ -32,6 +32,10 @@ multi = wb.read_many ['Sheet1','Sheet2'] ..Has_Headers
 - `src/Google_Analytics_Account.enso`, `Google_Analytics_Property.enso`,
   `Google_Analytics_Field.enso` — Analytics metadata types.
 - `src/Google_Credential.enso` — credential configuration.
+- `Google_Analytics_Property`'s picker is a searchable resolver (`search`): the
+  Admin API cannot filter by display name, so it reads up to 1000 properties and
+  keeps the first 10 whose name contains the text, ignoring case
+  (`Google_Analytics_Property.matching`); with no text it reads and lists 10.
 
 ## Things to avoid in generated code
 
