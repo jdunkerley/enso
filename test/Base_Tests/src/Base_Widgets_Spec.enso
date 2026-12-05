@@ -85,6 +85,16 @@ add_specs suite_builder =
             patterns = ['d/M/yyyy', 'dd/MM/yyyy', 'M/d/yyyy', 'MM/dd/yyyy', 'd-MMM-yy', 'd MMMM yyyy', 'd MMMM yyyy HH:mm', 'yyyy-MM-dd HH:mm:ss.f', 'yyyy-MM-dd HH:mm:ss.f TT', 'd/M/yyyy h:mm a', 'dd/MM/yyyy HH:mm:ss', 'MM/dd/yyyy HH:mm:ss', 'HH:mm[:ss]', 'h:mm[:ss] a']
             missing = patterns.filter p-> (FormatterCache.SIMPLE_FORMAT.get (FormatterCacheKey.new p Locale.us.java_locale)).is_nothing
             missing . should_equal []
+        group_builder.specify "make_format_chooser is built once per combination of its flags (#932)" <|
+            Meta.is_same_object make_format_chooser make_format_chooser . should_be_true
+            dates = make_format_chooser include_number=False include_time=False include_boolean=False
+            Meta.is_same_object dates (make_format_chooser include_number=False include_time=False include_boolean=False) . should_be_true
+            Meta.is_same_object dates make_format_chooser . should_be_false
+            ## Each combination still answers its own options.
+            labels widget = widget.values.map .label
+            (labels dates) . should_contain "d/M/yyyy (e.g. 14/3/2012)"
+            (labels dates) . should_not_contain "Yes|No (Boolean)"
+            (labels make_format_chooser) . should_contain "Yes|No (Boolean)"
 
 main filter=Nothing =
     suite = Test.build suite_builder->
