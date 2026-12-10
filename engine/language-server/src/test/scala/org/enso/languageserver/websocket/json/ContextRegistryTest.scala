@@ -630,6 +630,166 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
       client.expectJson(json.ok(3))
     }
 
+    "set a call sample" in {
+      val client = getInitialisedWsClient()
+
+      // create context
+      client.send(json.executionContextCreateRequest(1))
+      val (requestId, contextId) =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(requestId, Api.CreateContextRequest(contextId)) =>
+            (requestId, contextId)
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId,
+        Api.CreateContextResponse(contextId)
+      )
+      client.expectJson(json.executionContextCreateResponse(1, contextId))
+
+      // select call 2 of a lambda
+      val lambdaId = UUID.randomUUID()
+      client.send(
+        json"""
+          { "jsonrpc": "2.0",
+            "method": "executionContext/setCallSample",
+            "id": 2,
+            "params": {
+              "contextId": $contextId,
+              "expressionId": $lambdaId,
+              "call": 2
+            }
+          }
+          """
+      )
+      val requestId2 =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(
+                requestId,
+                Api.SetCallSampleRequest(`contextId`, `lambdaId`, Some(2))
+              ) =>
+            requestId
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId2,
+        Api.SetCallSampleResponse(contextId)
+      )
+      client.expectJson(json.ok(2))
+
+      // clear it
+      client.send(
+        json"""
+          { "jsonrpc": "2.0",
+            "method": "executionContext/setCallSample",
+            "id": 3,
+            "params": {
+              "contextId": $contextId,
+              "expressionId": $lambdaId,
+              "call": null
+            }
+          }
+          """
+      )
+      val requestId3 =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(
+                requestId,
+                Api.SetCallSampleRequest(`contextId`, `lambdaId`, None)
+              ) =>
+            requestId
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId3,
+        Api.SetCallSampleResponse(contextId)
+      )
+      client.expectJson(json.ok(3))
+    }
+
+    "reply AccessDenied when setting a call sample of a context it doesn't hold" in {
+      val client = getInitialisedWsClient()
+      client.send(
+        json"""
+          { "jsonrpc": "2.0",
+            "method": "executionContext/setCallSample",
+            "id": 1,
+            "params": {
+              "contextId": ${UUID.randomUUID()},
+              "expressionId": ${UUID.randomUUID()},
+              "call": 1
+            }
+          }
+          """
+      )
+      client.expectJson(json"""
+          { "jsonrpc": "2.0",
+            "id" : 1,
+            "error" : {
+              "code" : 100,
+              "message" : "Access denied"
+            }
+          }
+          """)
+      runtimeConnectorProbe.expectNoMessage()
+    }
+
+    "send call sample updates" in {
+      val client = getInitialisedWsClient()
+
+      // create context
+      client.send(json.executionContextCreateRequest(1))
+      val (requestId, contextId) =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(requestId, Api.CreateContextRequest(contextId)) =>
+            (requestId, contextId)
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId,
+        Api.CreateContextResponse(contextId)
+      )
+      client.expectJson(json.executionContextCreateResponse(1, contextId))
+
+      val lambdaId = UUID.randomUUID()
+      val emptyId  = UUID.randomUUID()
+      system.eventStream.publish(
+        Api.CallSampleUpdate(
+          contextId,
+          Vector(
+            Api.CallSample(lambdaId, 3, 1, Some(2), Some(3)),
+            Api.CallSample(emptyId, 0, 0, None, None)
+          )
+        )
+      )
+      client.expectJson(json"""
+          { "jsonrpc": "2.0",
+            "method": "executionContext/callSampleUpdate",
+            "params": {
+              "contextId": $contextId,
+              "samples": [
+                {
+                  "expressionId": $lambdaId,
+                  "totalCalls": 3,
+                  "failedCalls": 1,
+                  "firstFailedCall": 2,
+                  "sampledCall": 3
+                },
+                {
+                  "expressionId": $emptyId,
+                  "totalCalls": 0,
+                  "failedCalls": 0
+                }
+              ]
+            }
+          }
+          """)
+    }
+
     "set execution environment" in {
       val client = getInitialisedWsClient()
 

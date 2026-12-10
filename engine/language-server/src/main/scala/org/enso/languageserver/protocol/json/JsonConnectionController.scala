@@ -399,6 +399,15 @@ class JsonConnectionController(
         )
       )
 
+    case ContextRegistryProtocol.CallSampleUpdateNotification(
+          contextId,
+          samples
+        ) =>
+      webActor ! Notification(
+        ExecutionContextCallSampleUpdate,
+        ExecutionContextCallSampleUpdate.Params(contextId, samples)
+      )
+
     case ContextRegistryProtocol.ExecutionCompleteNotification(contextId) =>
       webActor ! Notification(
         ExecutionContextExecutionComplete,
@@ -546,6 +555,8 @@ class JsonConnectionController(
       ExecutionContextPop -> executioncontext.PopHandler
         .props(requestTimeout, contextRegistry, rpcSession),
       ExecutionContextRecompute -> executioncontext.RecomputeHandler
+        .props(requestTimeout, contextRegistry, rpcSession),
+      ExecutionContextSetCallSample -> executioncontext.SetCallSampleHandler
         .props(requestTimeout, contextRegistry, rpcSession),
       ExecutionContextSetExecutionEnvironment -> executioncontext.SetExecutionEnvironmentHandler
         .props(requestTimeout, contextRegistry, rpcSession),

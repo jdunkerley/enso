@@ -67,6 +67,13 @@ final class ContextEventsListener(
 
       message.pipeTo(sessionRouter)
 
+    case Api.CallSampleUpdate(`contextId`, samples) =>
+      val payload = ContextRegistryProtocol.CallSampleUpdateNotification(
+        contextId,
+        samples.map(ContextRegistryProtocol.CallSample.fromApi)
+      )
+      sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+
     case Api.ExecutionComplete(`contextId`) =>
       val payload =
         ContextRegistryProtocol.ExecutionCompleteNotification(contextId)
