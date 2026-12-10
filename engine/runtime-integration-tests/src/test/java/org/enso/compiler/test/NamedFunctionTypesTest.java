@@ -84,6 +84,27 @@ public class NamedFunctionTypesTest {
   }
 
   @Test
+  public void namedParameterInAUnion() {
+    var code =
+        """
+        from Standard.Base import all
+
+        type My
+            Value v
+
+            check self (condition : Text | ((item : Any) -> Boolean)) = case condition of
+                t : Text -> t
+                f -> f self.v
+
+        main =
+            IO.println ((My.Value 3).check (x-> x > 2))
+            IO.println ((My.Value 3).check "t")
+        """;
+    ctx.evalModule(code, "named_union", "main");
+    assertEquals("True\nt\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
   public void theTypeOfANamedParameterIsStillResolved() {
     var code =
         """

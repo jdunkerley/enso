@@ -116,7 +116,7 @@ type File_By_Line
 
        ## Arguments
         - `function`: The action to perform on each line.
-    each : (Text -> Any) -> Nothing
+    each : ((item : Text) -> Any) -> Nothing
     each self function =
         new_function _ t = function t
         self.each_with_index new_function
@@ -131,7 +131,7 @@ type File_By_Line
 
        ## Arguments
         - `function`: A function to apply that takes an index and an item.
-    each_with_index : (Integer -> Text -> Any) -> Nothing
+    each_with_index : ((index : Integer) -> (item : Text) -> Any) -> Nothing
     each_with_index self function =
         end_at = if self.limit_lines.is_nothing then Nothing else self.limit_lines-1
         for_each_lines self 0 end_at function
@@ -143,7 +143,7 @@ type File_By_Line
 
        ## Arguments
         - `action`: The action to perform on each line.
-    map : (Text -> Any) -> Vector Any
+    map : ((item : Text) -> Any) -> Vector Any
     map self action =
         Vector.build builder->
             wrapped_action _ t = builder.append (action t)
@@ -156,7 +156,7 @@ type File_By_Line
 
        ## Arguments
         - `action`: The action to perform on each line.
-    map_with_index : (Integer -> Text -> Any) -> Vector Any
+    map_with_index : ((index : Integer) -> (item : Text) -> Any) -> Vector Any
     map_with_index self action =
         Vector.build builder->
             wrapped_action i t = builder.append (action i t)
@@ -205,7 +205,7 @@ type File_By_Line
        ## Arguments
         - `predicate`: The predicate to filter by.
     @predicate (Widget.Text_Input)
-    filter : Text | (Text -> Boolean) -> File_By_Line
+    filter : Text | ((item : Text) -> Boolean) -> File_By_Line
     filter self predicate =
         ## Create the predicate
         new_filter = case predicate of

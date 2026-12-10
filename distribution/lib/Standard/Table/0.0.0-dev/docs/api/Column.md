@@ -62,7 +62,7 @@
     - json_stringify self -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
     - last self -> Standard.Base.Any.Any!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - like self pattern:(Standard.Table.Column.Column|Standard.Base.Data.Text.Text|Standard.Base.Any.Any) -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
-    - map self function:(Standard.Base.Any.Any -> Standard.Base.Any.Any) skip_nothing:Standard.Base.Data.Boolean.Boolean= expected_value_type:(Standard.Table.Value_Type.Value_Type|Standard.Table.Value_Type.Auto)= -> (Standard.Table.Column.Column&Standard.Base.Any.Any)!Standard.Table.Errors.Invalid_Value_Type
+    - map self function:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) skip_nothing:Standard.Base.Data.Boolean.Boolean= expected_value_type:(Standard.Table.Value_Type.Value_Type|Standard.Table.Value_Type.Auto)= -> (Standard.Table.Column.Column&Standard.Base.Any.Any)!Standard.Table.Errors.Invalid_Value_Type
     - max self values:(Standard.Base.Any.Any|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)) -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
     - min self values:(Standard.Base.Any.Any|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)) -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
     - minute self -> (Standard.Table.Column.Column&Standard.Base.Any.Any)!Standard.Table.Errors.Invalid_Value_Type
