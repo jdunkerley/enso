@@ -16,6 +16,7 @@ import type { EditOutcome, EditSession } from './editSession'
 import {
   capNodeTexts,
   findNode,
+  frameBodyNodeError,
   jsonResult,
   summarizeNode,
   truncate,
@@ -194,7 +195,9 @@ export function checkAtTurn(
   const same = now == null || method == null ? now === method : methodPointerEquals(now, method)
   if (!same) return Err(METHOD_CHANGED_ERROR)
   const gone = ids.find((id) => !deps.db.nodeIdToNode.has(id))
-  return gone != null ? Err(unknownNodeError(gone)) : Ok()
+  if (gone != null) return Err(unknownNodeError(gone))
+  const inFrame = ids.find((id) => deps.db.nodeIdToNode.get(id)?.frameHost != null)
+  return inFrame != null ? Err(frameBodyNodeError(inFrame)) : Ok()
 }
 
 /**

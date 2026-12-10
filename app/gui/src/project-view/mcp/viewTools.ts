@@ -233,7 +233,7 @@ export async function prepareGraphImage(
       if (!ids.includes(found.value.id)) ids.push(found.value.id)
     }
   } else {
-    ids.push(...deps.db.nodeIdToNode.keys())
+    for (const [id, node] of deps.db.nodeIdToNode) if (node.frameHost == null) ids.push(id)
   }
   if (ids.length === 0) return toolError(EMPTY_METHOD_ERROR)
   const areas = ids.map((id) => deps.area(id)).filter((area) => area != null)

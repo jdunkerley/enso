@@ -61,3 +61,18 @@ test('setNodePosition ignores a body node', () => {
   ctx.store.setNodePosition(ctx.nodeId('grossExpr'), new Vec2(500, 600))
   expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })
+
+test('deleteNodes does not remove a line of the lambda', async () => {
+  const { store, nodeId, ast } = setup()
+  const before = ast.code()
+  await store.deleteNodes([nodeId('roundExpr')])
+  expect(ast.code()).toBe(before)
+})
+
+test('setNodeContent does not rewrite a line of the lambda', () => {
+  const { store, nodeId, ast } = setup()
+  const before = ast.code()
+  const result = store.setNodeContent(nodeId('grossExpr'), 'item * 100')
+  expect(result.ok).toBe(false)
+  expect(ast.code()).toBe(before)
+})

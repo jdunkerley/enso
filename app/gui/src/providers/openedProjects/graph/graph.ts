@@ -325,6 +325,8 @@ export function createGraphStore(
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
         if (node.type !== 'component') continue
+        // A line of a function frame's lambda: deleting it would change the host's code.
+        if (node.frameHost != null) continue
         const usages = db.getNodeUsages(id)
         for (const usage of usages) {
           const nodeId = getPortPrimaryInstance(usage)?.nodeId
@@ -352,6 +354,8 @@ export function createGraphStore(
   ): Result {
     const node = db.nodeIdToNode.get(id)
     if (!node) return Err(`No node ${id}`)
+    if (node.frameHost != null)
+      return Err(`Node ${id} is a line of a function frame and is read-only`)
     return module.edit((edit) => {
       const editExpr = edit.getVersion(node.innerExpr)
       editExpr.syncToCode(content)
