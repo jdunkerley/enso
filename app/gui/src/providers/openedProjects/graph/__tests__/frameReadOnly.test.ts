@@ -2,6 +2,7 @@
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
+import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { stdPath } from '@/util/projectPath'
 import { expect, test } from 'vitest'
@@ -136,4 +137,16 @@ test('the frame metadata of a node that no longer holds a lambda is cleared', as
   expect(mod.get(id).nodeMetadata.get('frame')).toBeUndefined()
   // Derived: not a step to undo.
   expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')
+})
+
+test('auto-layout does not save a position for a body node', async () => {
+  const ctx = setup()
+  const size = new Vec2(100, 30)
+  // Not placed yet: a node reports an infinite position until it has one.
+  ctx.store.updateNodeRect(ctx.nodeId('grossExpr'), new Rect(Vec2.Infinity, size))
+  ctx.store.updateNodeRect(ctx.nodeId('rate'), new Rect(Vec2.Infinity, size))
+  await nextTick()
+  await nextTick()
+  expect(savedPosition(ctx, 'rate')).toBeDefined()
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })

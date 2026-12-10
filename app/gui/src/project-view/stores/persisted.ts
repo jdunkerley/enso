@@ -3,6 +3,7 @@ import { useSyncLocalStorage } from '@/composables/syncLocalStorage'
 import { createContextStore } from '@/providers'
 import type { GraphNavigator } from '@/providers/graphNavigator'
 import { injectVisibility } from '@/providers/visibility'
+import type { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { encodeMethodPointer, type MethodPointer } from '@/util/methodPointer'
 import { until } from '@vueuse/core'
@@ -10,6 +11,24 @@ import { Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { encoding } from 'lib0'
 import { computed, toValue } from 'vue'
 import type { GraphStore } from '../../providers/openedProjects/graph'
+
+/**
+ * Whether every node, and every open function frame, has its area, and each is placed. The areas
+ * of the open frames are listed with those of the nodes.
+ */
+export function visibleAreasAreReady(
+  nodesCount: number,
+  openFramesCount: number,
+  visibleNodeAreas: readonly Rect[],
+): boolean {
+  // Nodes without stored metadata.position are registered with `Vec2.Infinity`
+  // first and receive a real position one tick later via auto-layout.
+  return (
+    nodesCount > 0 &&
+    visibleNodeAreas.length == nodesCount + openFramesCount &&
+    visibleNodeAreas.every((r) => r.pos.isFinite())
+  )
+}
 
 export type PersistedStore = ReturnType<typeof usePersisted>
 
@@ -37,17 +56,13 @@ export const [providePersisted, usePersisted] = createContextStore(
     }
 
     const visible = injectVisibility()
-    const visibleAreasReady = computed(() => {
-      const nodesCount = graphStore.db.nodeIdToNode.size
-      const visibleNodeAreas = graphStore.visibleNodeAreas
-      // Nodes without stored metadata.position are registered with `Vec2.Infinity`
-      // first and receive a real position one tick later via auto-layout.
-      return (
-        nodesCount > 0 &&
-        visibleNodeAreas.length == nodesCount &&
-        visibleNodeAreas.every((r) => r.pos.isFinite())
-      )
-    })
+    const visibleAreasReady = computed(() =>
+      visibleAreasAreReady(
+        graphStore.db.nodeIdToNode.size,
+        graphStore.openFrames.size,
+        graphStore.visibleNodeAreas,
+      ),
+    )
 
     // Client graph state needs to be stored separately for:
     // - each project
