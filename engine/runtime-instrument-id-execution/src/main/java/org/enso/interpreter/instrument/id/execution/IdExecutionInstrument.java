@@ -21,6 +21,7 @@ import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.source.SourceSection;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.enso.interpreter.node.ClosureRootNode;
@@ -43,6 +44,7 @@ import org.enso.interpreter.runtime.state.PutStateNode;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
 import org.enso.polyglot.debugger.IdExecutionService;
+import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 
 /** An instrument for getting values from AST-identified expressions. */
 @TruffleInstrument.Registration(
@@ -69,6 +71,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final CallTarget entryCallTarget;
     private final Callbacks callbacks;
     private final Timer timer;
+    private final List<SampledLambda> sampledLambdas;
     private final EvalNode evalNode = EvalNode.build();
 
     /**
@@ -77,11 +80,18 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * @param entryCallTarget the call target being observed.
      * @param callbacks communication with users
      * @param timer the timer for timing execution
+     * @param sampledLambdas the lambdas whose calls are counted, or {@code null} for the binding
+     *     of the entered function itself
      */
-    IdEventNodeFactory(CallTarget entryCallTarget, Callbacks callbacks, Timer timer) {
+    IdEventNodeFactory(
+        CallTarget entryCallTarget,
+        Callbacks callbacks,
+        Timer timer,
+        List<SampledLambda> sampledLambdas) {
       this.entryCallTarget = entryCallTarget;
       this.callbacks = callbacks;
       this.timer = timer;
+      this.sampledLambdas = sampledLambdas;
     }
 
     /**
@@ -93,7 +103,178 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      */
     @Override
     public ExecutionEventNode create(EventContext context) {
+      if (sampledLambdas != null
+          && context.hasTag(StandardTags.RootTag.class)
+          && !context.hasTag(IdentifiedTag.class)) {
+        var lambdaId = sampledLambdaOf(context.getInstrumentedNode());
+        return lambdaId == null ? null : new LambdaCallEventNode(context, lambdaId);
+      }
+      if (sampledLambdas != null && !startsInSampledLambda(context.getInstrumentedSourceSection())) {
+        // an expression enclosing a sampled lambda, within another inline lambda
+        return null;
+      }
       return new IdExecutionEventNode(context);
+    }
+
+    private boolean startsInSampledLambda(SourceSection section) {
+      if (section == null || !section.isAvailable()) {
+        return false;
+      }
+      var start = section.getCharIndex();
+      for (var lambda : sampledLambdas) {
+        if (lambda.start() <= start && start < lambda.start() + lambda.length()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Finds the sampled lambda whose body a root block is: the root node's source section starts
+     * where the lambda expression does (Note [Counting The Calls Of A Sampled Lambda]).
+     *
+     * @param node the root block of a function
+     * @return the lambda's id, or {@code null} if the function is not a sampled lambda
+     */
+    private UUID sampledLambdaOf(Node node) {
+      var root = node.getRootNode();
+      var section = root == null ? null : root.getSourceSection();
+      if (section == null || !section.isAvailable()) {
+        return null;
+      }
+      for (var lambda : sampledLambdas) {
+        if (lambda.start() == section.getCharIndex()) {
+          return lambda.id();
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Checks if we're not inside a recursive call, i.e. the {@link #entryCallTarget} only appears in
+     * the stack trace once.
+     *
+     * @return {@code true} if it's not a recursive call, {@code false} otherwise.
+     */
+    private boolean isTopFrame() {
+      Object result =
+          Truffle.getRuntime()
+              .iterateFrames(
+                  new FrameInstanceVisitor<Object>() {
+                    boolean seenFirst = false;
+
+                    @Override
+                    public Object visitFrame(FrameInstance frameInstance) {
+                      CallTarget ct = frameInstance.getCallTarget();
+                      if (ct != entryCallTarget) {
+                        return null;
+                      }
+                      if (seenFirst) {
+                        return new Object();
+                      } else {
+                        seenFirst = true;
+                        return null;
+                      }
+                    }
+                  });
+      return result == null;
+    }
+
+    /* Note [Counting The Calls Of A Sampled Lambda]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A call of a lambda is one execution of its body. The compiler gives a
+     * lambda's root node the lambda's own source section and makes the root's
+     * body a root-tagged block (BlockNode.Root), which runs once per call
+     * whatever calls the lambda (`map`, `fold`, a curried application, ...).
+     * The root is found by where its section starts: for a lambda with a block
+     * body the compiled section can end a character after the lambda's IR
+     * location, and no other root-tagged block in the lambda's range starts
+     * where the lambda does (an argument's thunk does, but has no root block).
+     * A curried chain `index-> item-> body` is consolidated into one lambda
+     * with the outermost lambda's id and a section from the first parameter
+     * to the end of the body (LambdaConsolidate), so it is one call per body
+     * execution too.
+     *
+     * The event node on that block reports the start and end of each call to
+     * the callbacks, which count calls and decide which call's expressions
+     * report values (CallSampler). A tail call leaving the body is run right
+     * there, so that the call's result is known: sampling gives up tail-call
+     * elimination for the sampled lambda only.
+     */
+
+    /** Counts the calls of a sampled lambda: an event node on the lambda's root block. */
+    private final class LambdaCallEventNode extends ExecutionEventNode {
+
+      private final EventContext context;
+      private final UUID lambdaId;
+
+      LambdaCallEventNode(EventContext context, UUID lambdaId) {
+        this.context = context;
+        this.lambdaId = lambdaId;
+      }
+
+      @Override
+      public void onEnter(VirtualFrame frame) {
+        enter();
+      }
+
+      @Override
+      public void onReturnValue(VirtualFrame frame, Object result) {
+        exit(isFailure(result));
+      }
+
+      @Override
+      public Object onUnwind(VirtualFrame frame, Object info) {
+        return info;
+      }
+
+      @Override
+      public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+        if (exception instanceof TailCallException tailCall && isTopFrame()) {
+          Object result;
+          try {
+            result = runTailCall(tailCall);
+          } catch (AbstractTruffleException ex) {
+            exit(true);
+            throw ex;
+          }
+          exit(isFailure(result));
+          throw context.createUnwind(result);
+        }
+        exit(exception instanceof AbstractTruffleException);
+      }
+
+      @CompilerDirectives.TruffleBoundary
+      private void enter() {
+        if (isTopFrame()) {
+          callbacks.onLambdaEnter(lambdaId);
+        }
+      }
+
+      @CompilerDirectives.TruffleBoundary
+      private void exit(boolean failed) {
+        if (isTopFrame()) {
+          callbacks.onLambdaExit(lambdaId, failed);
+        }
+      }
+
+      @CompilerDirectives.TruffleBoundary
+      private Object runTailCall(TailCallException tailCallException) {
+        try {
+          var state = EnsoContext.get(this).currentState();
+          var functionCall =
+              new FunctionCallInstrumentationNode.FunctionCall(
+                  tailCallException.getFunction(), state, tailCallException.getArguments());
+          return InteropLibrary.getFactory().getUncached().execute(functionCall);
+        } catch (InteropException e) {
+          var ctx = EnsoContext.get(this);
+          throw ctx.raiseAssertionPanic(this, null, e);
+        }
+      }
+
+      private static boolean isFailure(Object result) {
+        return result instanceof DataflowError || result instanceof AbstractTruffleException;
+      }
     }
 
     /** Implementation of {@link Info} for the instrumented {@link Node}. */
@@ -206,7 +387,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onEnter(VirtualFrame frame) {
-        if (!isTopFrame(entryCallTarget)) {
+        if (!isTopFrame()) {
           return;
         }
 
@@ -230,7 +411,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       @Override
       public void onReturnValue(VirtualFrame frame, Object result) {
         nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
-        if (!isTopFrame(entryCallTarget)) {
+        if (!isTopFrame()) {
           return;
         }
         Node node = context.getInstrumentedNode();
@@ -295,36 +476,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         }
       }
 
-      /**
-       * Checks if we're not inside a recursive call, i.e. the {@link #entryCallTarget} only appears
-       * in the stack trace once.
-       *
-       * @return {@code true} if it's not a recursive call, {@code false} otherwise.
-       */
-      private boolean isTopFrame(CallTarget entryCallTarget) {
-        Object result =
-            Truffle.getRuntime()
-                .iterateFrames(
-                    new FrameInstanceVisitor<Object>() {
-                      boolean seenFirst = false;
-
-                      @Override
-                      public Object visitFrame(FrameInstance frameInstance) {
-                        CallTarget ct = frameInstance.getCallTarget();
-                        if (ct != entryCallTarget) {
-                          return null;
-                        }
-                        if (seenFirst) {
-                          return new Object();
-                        } else {
-                          seenFirst = true;
-                          return null;
-                        }
-                      }
-                    });
-        return result == null;
-      }
-
       private void setExecutionEnvironment(IdExecutionService.Info info) {
         ExecutionEnvironment nodeEnvironment =
             (ExecutionEnvironment) callbacks.getExecutionEnvironment(info);
@@ -385,7 +536,50 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       builder.lineIn(SourceSectionFilter.IndexRange.between(firstFunctionLine, afterFunctionLine));
     }
     var filter = builder.build();
-    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer);
+    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer, null);
+    return env.getInstrumenter().attachExecutionEventFactory(filter, factory);
+  }
+
+  /**
+   * Attach a new event node factory observing the bodies of sampled lambdas.
+   *
+   * <p>{@link #bind} leaves out the nodes tagged {@link AvoidIdInstrumentationTag}, among them
+   * everything in an inline lambda. This binding takes exactly those nodes, within the sampled
+   * lambdas' source ranges: the identified expressions of the bodies, the lambda expressions
+   * themselves, and the root blocks that count the calls. The two bindings never instrument the
+   * same node.
+   *
+   * @param mod module that contains the code
+   * @param entryCallTarget the call target being observed.
+   * @param callbacks the precomputed expression values.
+   * @param timer the execution timer.
+   * @param lambdas the sampled lambdas
+   * @return a reference to the attached event node factory.
+   */
+  @Override
+  public EventBinding<ExecutionEventNodeFactory> bindSampledLambdas(
+      TruffleObject mod,
+      CallTarget entryCallTarget,
+      Callbacks callbacks,
+      Object timer,
+      List<SampledLambda> lambdas) {
+    var module = (Module) mod;
+    var ranges =
+        lambdas.stream()
+            .map(l -> SourceSectionFilter.IndexRange.byLength(l.start(), l.length()))
+            .toArray(SourceSectionFilter.IndexRange[]::new);
+    var filter =
+        SourceSectionFilter.newBuilder()
+            .tagIs(
+                StandardTags.ExpressionTag.class,
+                StandardTags.CallTag.class,
+                StandardTags.RootTag.class)
+            .tagIs(IdentifiedTag.class, StandardTags.RootTag.class)
+            .tagIs(AvoidIdInstrumentationTag.class)
+            .sourceIs(module::isModuleSource)
+            .indexIn(ranges)
+            .build();
+    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer, lambdas);
     return env.getInstrumenter().attachExecutionEventFactory(filter, factory);
   }
 }

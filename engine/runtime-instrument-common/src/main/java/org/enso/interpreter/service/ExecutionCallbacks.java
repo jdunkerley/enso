@@ -46,6 +46,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final Consumer<ExpressionValue> onProgressCallbackOrNull;
   private ExecutionProgressObserver progressObserver;
   private final Map<UUID, Object> savedNodeExecutionEnvironment;
+  private final CallSampler callSamplerOrNull;
 
   /**
    * Creates callbacks instance.
@@ -61,6 +62,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
    * @param functionCallCallback the consumer of function call events.
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result.
    * @param onProgressCallbackOrNull the consumer of progress events
+   * @param callSamplerOrNull the sampler of the lambdas' calls, if any lambda is sampled
    */
   ExecutionCallbacks(
       VisualizationHolder visualizationHolder,
@@ -74,7 +76,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       Consumer<ExpressionValue> onComputedCallback,
       Consumer<ExpressionCall> functionCallCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
-      Consumer<ExpressionValue> onProgressCallbackOrNull) {
+      Consumer<ExpressionValue> onProgressCallbackOrNull,
+      CallSampler callSamplerOrNull) {
     this.visualizationHolder = visualizationHolder;
     this.nextExecutionItem = nextExecutionItem;
     this.cache = cache;
@@ -88,12 +91,20 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.onExecutedVisualizationCallback = onExecutedVisualizationCallback;
     this.onProgressCallbackOrNull = onProgressCallbackOrNull;
     this.savedNodeExecutionEnvironment = new HashMap<>();
+    this.callSamplerOrNull = callSamplerOrNull;
   }
 
   @Override
   public Object findCachedResult(IdExecutionService.Info info) {
     UUID nodeId = info.getId();
+    if (callSamplerOrNull != null && isInSampledCall()) {
+      // Note [No Cached Values In A Sampled Lambda]
+      return null;
+    }
     Object result = getCachedResult(nodeId);
+    if (result != null && callSamplerOrNull != null) {
+      onCachedLambda(nodeId);
+    }
 
     if (result != null) {
       executeOneshotExpressions(nodeId, result, info);
@@ -146,8 +157,77 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.progressObserver = newObserverOrNull;
   }
 
+  /* Note [No Cached Values In A Sampled Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The expressions of a lambda's body run once per call, but the cache keys
+   * values by expression id only. A binding in a lambda's body is a cache
+   * preference whenever CachePreferenceAnalysis reaches the lambda: it does
+   * for a lambda bound to a name (`f = item-> ...`), though not for one passed
+   * as a call's argument after the first. The cache would then answer every
+   * call after the sampled one with the sampled call's value (seen:
+   * `[26.0, 26.0, 26.0]` for `[26.0, 17, 41]`), and a later execution with
+   * the value of the call sampled before; nothing invalidates them when the
+   * lambda's input changes, since a lambda's parameter has no dependency on
+   * that input. So while a call of a sampled lambda runs, nothing is answered
+   * from the cache. (Without a selection an inline lambda's body is not
+   * instrumented at all.)
+   */
+
+  @CompilerDirectives.TruffleBoundary
+  private boolean isInSampledCall() {
+    return callSamplerOrNull.inCall();
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private void onCachedLambda(UUID nodeId) {
+    if (callSamplerOrNull.isSampledLambda(nodeId)) {
+      callSamplerOrNull.onLambdaCreated(nodeId);
+    }
+  }
+
+  @Override
+  @CompilerDirectives.TruffleBoundary
+  public void onLambdaEnter(UUID lambdaId) {
+    if (callSamplerOrNull != null) {
+      callSamplerOrNull.onLambdaEnter(lambdaId);
+    }
+  }
+
+  @Override
+  @CompilerDirectives.TruffleBoundary
+  public void onLambdaExit(UUID lambdaId, boolean failed) {
+    if (callSamplerOrNull != null) {
+      callSamplerOrNull.onLambdaExit(lambdaId, failed);
+    }
+  }
+
   @Override
   public void updateCachedResult(IdExecutionService.Info info) {
+    if (callSamplerOrNull != null) {
+      reportSampled(info);
+    } else {
+      updateCachedResultNow(info, false);
+    }
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private void reportSampled(IdExecutionService.Info info) {
+    if (callSamplerOrNull.isSampledLambda(info.getId())) {
+      callSamplerOrNull.onLambdaCreated(info.getId());
+    }
+    // the sampled call may differ from the one before: its values are always sent
+    var inCall = callSamplerOrNull.inCall();
+    callSamplerOrNull.report(() -> updateCachedResultNow(info, inCall));
+  }
+
+  /**
+   * Updates the cache with a computed value and reports it.
+   *
+   * @param info the computed value
+   * @param alwaysSend whether to send the value even when the cache already had one, as for the
+   *     values of a sampled call
+   */
+  private void updateCachedResultNow(IdExecutionService.Info info, boolean alwaysSend) {
     Object result = info.getResult();
     TypeInfo resultType = typeOf(result);
     UUID nodeId = info.getId();
@@ -186,7 +266,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     }
     cache.putType(nodeId, resultType);
 
-    if (newValueCached.updated() || !newValueCached.canCache()) {
+    if (alwaysSend || newValueCached.updated() || !newValueCached.canCache()) {
       // Ensure that we send updates only when we really modify cached expressions.
       // This is important for RHS when we only re-execute for subexpressions.
       // Without this condition, every time a subexpression would be executed, a visualization
@@ -223,7 +303,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     calls.put(nodeId, FunctionCallInfo.fromFunctionCall(fnCall));
     functionCallCallback.accept(new ExpressionCall(nodeId, fnCall));
     // Return cached value after capturing the enterable function call in `functionCallCallback`
-    Object cachedResult = cache.get(nodeId);
+    // Note [No Cached Values In A Sampled Lambda]
+    Object cachedResult =
+        callSamplerOrNull != null && callSamplerOrNull.inCall() ? null : cache.get(nodeId);
     if (cachedResult != null) {
       return cachedResult;
     }

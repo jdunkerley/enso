@@ -1,0 +1,320 @@
+package org.enso.interpreter.service;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Counts the calls of the sampled lambdas during one execution and decides which call's
+ * expressions report their values (function frames). See Note [Sampling One Call Of A Lambda].
+ *
+ * <p>Not thread safe: an execution runs on one thread.
+ */
+public final class CallSampler {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(CallSampler.class);
+
+  /**
+   * The calls of a sampled lambda during one execution.
+   *
+   * @param lambdaId the id of the lambda expression
+   * @param totalCalls how many times the lambda's body ran
+   * @param failedCalls how many of those calls failed
+   * @param firstFailedCall the number of the first failed call, or {@code null}
+   * @param sampledCall the call whose values were reported, or {@code null} if there was none
+   */
+  public record Sample(
+      UUID lambdaId,
+      int totalCalls,
+      int failedCalls,
+      Integer firstFailedCall,
+      Integer sampledCall) {}
+
+  /* Note [Sampling One Call Of A Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The IDE shows the body of a lambda written as an argument (`prices.map
+   * item-> ...`) as a frame of nodes, with the values of one chosen call: call
+   * N (1-based). Every call of a sampled lambda is counted, in execution
+   * order, and while a call runs the expressions of the body report (value
+   * update, cache offer, one-shot visualizations) according to the call's
+   * mode:
+   *
+   * - SAMPLED, the call N: they report as usual;
+   * - CANDIDATE, a call before N: it may turn out to be the last call, when
+   *   there are fewer than N, and the last call is sampled then. Its reports
+   *   are kept until the next call starts (which drops them) or until the
+   *   calls are over (which sends them);
+   * - SKIPPED, a call after N: they report nothing.
+   *
+   * Nothing is stored for a call that is neither sampled nor a candidate.
+   *
+   * Calls are counted per scope. The top scope is the whole execution. Each
+   * SAMPLED or CANDIDATE call of a sampled lambda opens a scope for the sampled
+   * lambdas called inside it, so an inner lambda is counted only within the
+   * outer lambda's sampled call and restarts from 1. A sampled lambda entered
+   * in a SKIPPED call is not counted at all. A scope closes when its call ends
+   * (or, for the top scope, when the execution ends): it then sends the
+   * reports of its lambdas' remaining candidates and records their samples.
+   * The reports and samples of a scope go to its sink: straight through for
+   * the top scope and for a SAMPLED call, into the call's buffer for a
+   * CANDIDATE, so that they follow the fate of the call that holds them.
+   *
+   * A sampled lambda whose expression was evaluated but never called gets a
+   * sample with zero calls, so the IDE can tell "no calls" from "not run".
+   */
+
+  private enum Mode {
+    SAMPLED,
+    CANDIDATE,
+    SKIPPED
+  }
+
+  /** Where reports and samples go: straight through, or into a buffer. */
+  private static final class Sink {
+    private final List<Runnable> reports;
+    private final List<Sample> samples;
+
+    private Sink(List<Runnable> reportsOrNull, List<Sample> samples) {
+      this.reports = reportsOrNull;
+      this.samples = samples;
+    }
+
+    static Sink buffer() {
+      return new Sink(new ArrayList<>(), new ArrayList<>());
+    }
+
+    void report(Runnable report) {
+      if (reports == null) {
+        report.run();
+      } else {
+        reports.add(report);
+      }
+    }
+
+    void commitTo(Sink target) {
+      reports.forEach(target::report);
+      target.samples.addAll(samples);
+    }
+  }
+
+  /** The calls of one lambda within one scope. */
+  private static final class Counter {
+    private int total;
+    private int failed;
+    private Integer firstFailed;
+    private Call candidate;
+  }
+
+  /** The sampled lambdas counted within one scope. */
+  private final class Scope {
+    private final Sink sink;
+    private final Map<UUID, Counter> counters = new LinkedHashMap<>();
+
+    Scope(Sink sink) {
+      this.sink = sink;
+    }
+
+    Counter counter(UUID lambdaId) {
+      return counters.computeIfAbsent(lambdaId, id -> new Counter());
+    }
+
+    void close() {
+      // the samples first: a candidate's reports run Enso code, which can fail
+      counters.forEach(
+          (lambdaId, counter) -> {
+            Integer sampled =
+                counter.total == 0 ? null : Math.min(selections.get(lambdaId), counter.total);
+            sink.samples.add(
+                new Sample(lambdaId, counter.total, counter.failed, counter.firstFailed, sampled));
+          });
+      var candidates = new ArrayList<Call>();
+      counters.values().forEach(c -> candidates.add(c.candidate));
+      counters.clear();
+      for (var candidate : candidates) {
+        if (candidate != null) {
+          candidate.sink().commitTo(sink);
+        }
+      }
+    }
+  }
+
+  /** A running call of a sampled lambda. */
+  private record Call(
+      UUID lambdaId, int number, Mode mode, Counter counter, Sink sink, Scope inner) {
+
+    static Call ignored(UUID lambdaId) {
+      return new Call(lambdaId, 0, Mode.SKIPPED, null, null, null);
+    }
+  }
+
+  private final Map<UUID, Integer> selections;
+  private final List<SampledLambda> lambdas;
+  private final List<Sample> samples = new ArrayList<>();
+  private final Scope top = new Scope(new Sink(null, samples));
+  private final ArrayDeque<Call> calls = new ArrayDeque<>();
+  private boolean finished;
+
+  /**
+   * Creates a sampler for one execution.
+   *
+   * @param selections the selected call (1-based) of each sampled lambda
+   * @param lambdas the sampled lambdas with their source ranges, as found in the module
+   */
+  public CallSampler(Map<UUID, Integer> selections, List<SampledLambda> lambdas) {
+    this.selections = Map.copyOf(selections);
+    this.lambdas = List.copyOf(lambdas);
+  }
+
+  /**
+   * @return the sampled lambdas with their source ranges
+   */
+  public List<SampledLambda> lambdas() {
+    return lambdas;
+  }
+
+  /**
+   * @param expressionId an expression id
+   * @return whether it is a sampled lambda
+   */
+  boolean isSampledLambda(UUID expressionId) {
+    return selections.containsKey(expressionId);
+  }
+
+  /**
+   * @return whether a call of a sampled lambda is running
+   */
+  boolean inCall() {
+    return !calls.isEmpty();
+  }
+
+  /**
+   * Records that the expression of a sampled lambda was evaluated, so that it gets a sample even
+   * when it is never called.
+   *
+   * @param lambdaId the lambda's id
+   */
+  void onLambdaCreated(UUID lambdaId) {
+    var scope = currentScope();
+    if (scope != null) {
+      scope.counter(lambdaId);
+    }
+  }
+
+  /**
+   * A call of a sampled lambda starts.
+   *
+   * @param lambdaId the lambda's id
+   */
+  void onLambdaEnter(UUID lambdaId) {
+    var scope = currentScope();
+    var selected = selections.get(lambdaId);
+    if (scope == null || selected == null) {
+      calls.push(Call.ignored(lambdaId));
+      return;
+    }
+    var counter = scope.counter(lambdaId);
+    var number = ++counter.total;
+    // a new call means the previous candidate was not the last call
+    counter.candidate = null;
+    Mode mode;
+    Sink sink;
+    if (number < selected) {
+      mode = Mode.CANDIDATE;
+      sink = Sink.buffer();
+    } else if (number == selected) {
+      mode = Mode.SAMPLED;
+      sink = scope.sink;
+    } else {
+      mode = Mode.SKIPPED;
+      sink = null;
+    }
+    var inner = sink == null ? null : new Scope(sink);
+    calls.push(new Call(lambdaId, number, mode, counter, sink, inner));
+  }
+
+  /**
+   * A call of a sampled lambda ends.
+   *
+   * @param lambdaId the lambda's id
+   * @param failed whether it returned a dataflow error or was left by a panic
+   */
+  void onLambdaExit(UUID lambdaId, boolean failed) {
+    var call = calls.peek();
+    if (call == null || !call.lambdaId().equals(lambdaId)) {
+      LOGGER.warn("Unbalanced end of a call of {}", lambdaId);
+      return;
+    }
+    calls.pop();
+    var counter = call.counter();
+    if (counter == null) {
+      return;
+    }
+    if (failed) {
+      counter.failed++;
+      if (counter.firstFailed == null) {
+        counter.firstFailed = call.number();
+      }
+    }
+    if (call.inner() != null) {
+      call.inner().close();
+    }
+    if (call.mode() == Mode.CANDIDATE) {
+      counter.candidate = call;
+    }
+  }
+
+  /**
+   * Sends, keeps or drops a report of an expression evaluated while a call of a sampled lambda
+   * runs.
+   *
+   * @param report the report: updating the cache and sending the value
+   */
+  void report(Runnable report) {
+    var call = calls.peek();
+    if (call == null) {
+      report.run();
+    } else if (call.sink() != null) {
+      call.sink().report(report);
+    }
+  }
+
+  /**
+   * Ends the execution: sends the reports of the remaining candidates and records the samples.
+   * Called once, on the execution's thread.
+   */
+  public void finish() {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    if (!calls.isEmpty()) {
+      LOGGER.warn("Execution ended inside {} call(s) of sampled lambdas", calls.size());
+      calls.clear();
+    }
+    try {
+      top.close();
+    } catch (RuntimeException ex) {
+      // a candidate's reports failed (the run was interrupted, say); the counts are kept
+      LOGGER.warn("Reporting the sampled call failed", ex);
+    }
+  }
+
+  /**
+   * @return the samples of the execution, once it {@link #finish() finished}
+   */
+  public List<Sample> samples() {
+    return Collections.unmodifiableList(samples);
+  }
+
+  private Scope currentScope() {
+    var call = calls.peek();
+    return call == null ? top : call.inner();
+  }
+}

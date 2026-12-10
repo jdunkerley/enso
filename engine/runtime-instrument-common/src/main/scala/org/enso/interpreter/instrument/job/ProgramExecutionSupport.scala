@@ -39,7 +39,9 @@ import org.enso.interpreter.runtime.warning.{
   WarningsLibrary,
   WithWarnings
 }
-import org.enso.polyglot.debugger.ExecutedVisualization
+import org.enso.polyglot.debugger.{ExecutedVisualization, IdExecutionService}
+import org.enso.compiler.refactoring.IRUtils
+import org.enso.interpreter.service.CallSampler
 import org.enso.polyglot.runtime.Runtime.Api
 
 import java.io.File
@@ -50,6 +52,7 @@ import java.util.concurrent.{
   ExecutionException
 }
 import java.util.function.{Consumer, Supplier}
+import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
 
@@ -74,6 +77,10 @@ object ProgramExecutionSupport {
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
+
+    // the lambdas of the shown function only: the last frame of the stack
+    val callSampler =
+      if (callStack.isEmpty) createCallSampler(contextId) else null
 
     val onCachedMethodCallCallback: Consumer[ExpressionValue] = { value =>
       logger.trace("ON_CACHED_CALL {}", value.getExpressionId)
@@ -198,7 +205,8 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampler
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
@@ -242,12 +250,20 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampler
         )
     }
 
     // ensure it is finished
-    pendingResult.toCompletableFuture.get()
+    try {
+      pendingResult.toCompletableFuture.get()
+    } catch {
+      case error: Throwable if interruptOf(error).isEmpty && !isTaskInterrupted =>
+        // the calls up to the failure are still worth showing
+        sendCallSampleUpdate(contextId, callSampler)
+        throw error
+    }
     callStack match {
       case Nil =>
         executionFrame.cache.runQuery(
@@ -283,6 +299,7 @@ object ProgramExecutionSupport {
           executionFrame.cache,
           executionFrame.syncState
         )
+        sendCallSampleUpdate(contextId, callSampler)
       case item :: tail =>
         val callInfo = executionFrame.cache
           .asInstanceOf[RuntimeCache.Immutable]
@@ -302,6 +319,66 @@ object ProgramExecutionSupport {
         }
     }
   }
+
+  /** Creates the sampler of the selected lambdas' calls for an execution of
+    * a context (function frames).
+    *
+    * @param contextId an identifier of an execution context
+    * @return the sampler, or `null` if no lambda is selected
+    */
+  private def createCallSampler(
+    contextId: Api.ContextId
+  )(implicit ctx: RuntimeContext): CallSampler = {
+    val selections = ctx.contextManager.getCallSamples(contextId)
+    if (selections.isEmpty) {
+      null
+    } else {
+      val lambdas = selections.keys.toSeq.flatMap { lambdaId =>
+        ctx.executionService.getContext
+          .findModuleByExpressionId(lambdaId)
+          .toScala
+          .flatMap(module =>
+            IRUtils.findByExternalId(module.getIr, lambdaId).flatMap(_.location)
+          )
+          .map(location =>
+            new IdExecutionService.SampledLambda(
+              lambdaId,
+              location.start,
+              location.length
+            )
+          )
+      }
+      new CallSampler(
+        selections.view.mapValues(Integer.valueOf).toMap.asJava,
+        lambdas.asJava
+      )
+    }
+  }
+
+  /** Sends the calls of the sampled lambdas, if the execution evaluated the
+    * expression of at least one of them.
+    *
+    * @param contextId an identifier of an execution context
+    * @param callSampler the sampler of the execution, or `null`
+    */
+  private def sendCallSampleUpdate(
+    contextId: Api.ContextId,
+    callSampler: CallSampler
+  )(implicit ctx: RuntimeContext): Unit =
+    if (callSampler != null && !callSampler.samples.isEmpty) {
+      val samples = callSampler.samples.asScala.map { sample =>
+        Api.CallSample(
+          sample.lambdaId,
+          sample.totalCalls,
+          sample.failedCalls,
+          Option(sample.firstFailedCall).map(_.intValue),
+          Option(sample.sampledCall).map(_.intValue)
+        )
+      }.toVector
+      ctx.endpoint.sendToClient(
+        Api.Response(Api.CallSampleUpdate(contextId, samples))
+      )
+    }
 
   /** Runs the program.
     *
