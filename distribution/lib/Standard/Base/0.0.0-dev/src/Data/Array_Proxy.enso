@@ -36,7 +36,7 @@ type Array_Proxy
        ```
              Vector.from_polyglot_array (Array_Proxy.new 10000000 (i -> i))
        ```
-    new : Integer -> (Integer -> Any) -> Array
+    new : Integer -> ((index : Integer) -> Any) -> Array
     new length at = Illegal_Argument.handle_java_exception <|
         Array_Like_Helpers.new_array_proxy_builtin length at
 
