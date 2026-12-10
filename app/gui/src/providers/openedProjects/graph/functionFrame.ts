@@ -1,0 +1,105 @@
+/** @file The function frame of a node: a lambda argument whose body is shown as nodes. */
+import { Ast } from '@/util/ast'
+import type { ExternalId } from 'ydoc-shared/yjsModel'
+
+const LAMBDA_OPERATOR = '->'
+
+/** A parameter of the frame's lambda: an input chip of the frame. */
+export interface FrameInput {
+  /** The parameter's pattern AST. */
+  pattern: Ast.Ast
+  name: string
+}
+
+/** A line of the lambda's body: a node inside the frame. */
+export interface FrameBodyNode {
+  /** The expression of this line (the right-hand side for an assignment). */
+  expression: Ast.Expression
+  /** The bound name, when the line is an assignment. */
+  binding: string | undefined
+  externalId: ExternalId
+}
+
+/**
+ * A lambda written in place as an argument of a node's call, seen as a frame: its parameters are
+ * the inputs, each line of its body is a node, and the last line feeds the output.
+ *
+ * A curried chain (`index-> item-> body`) is one frame with an input per lambda.
+ */
+export interface FunctionFrame {
+  /**
+   * The outermost lambda of the chain (`->` applied to a parameter and a body); its external id
+   * is the sampling id.
+   */
+  lambda: Ast.OprApp
+  lambdaId: ExternalId
+  inputs: FrameInput[]
+  body: FrameBodyNode[]
+  /** The last body line: the frame's output. */
+  output: FrameBodyNode | undefined
+  /** Whether the body is an indented block (rather than one expression on the call's line). */
+  isBlock: boolean
+}
+
+/** The lambda `ast` is, if it is `param -> body` with a parameter and a body. */
+function asLambda(ast: Ast.Ast | undefined): Ast.OprApp | undefined {
+  if (!(ast instanceof Ast.OprApp) || ast.lhs == null || ast.rhs == null) return
+  const opr = ast.operator
+  return opr.ok && opr.value.code() === LAMBDA_OPERATOR ? ast : undefined
+}
+
+function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
+  if (statement instanceof Ast.Assignment) {
+    const expression = statement.expression
+    return { expression, binding: statement.pattern.code(), externalId: expression.externalId }
+  }
+  if (statement instanceof Ast.ExpressionStatement) {
+    const expression = statement.expression
+    return { expression, binding: undefined, externalId: expression.externalId }
+  }
+  return undefined
+}
+
+/** The frame of a lambda expression; undefined if `ast` is not a lambda. */
+export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
+  const lambda = asLambda(ast)
+  if (!lambda) return
+  const inputs: FrameInput[] = []
+  let body: Ast.Expression = lambda
+  for (let inner = asLambda(body); inner; inner = asLambda(body)) {
+    inputs.push({ pattern: inner.lhs!, name: inner.lhs!.code() })
+    body = inner.rhs!
+  }
+  const isBlock = body instanceof Ast.BodyBlock
+  const nodes: FrameBodyNode[] =
+    body instanceof Ast.BodyBlock ?
+      [...body.statements()].flatMap((statement) => bodyNode(statement) ?? [])
+    : [{ expression: body, binding: undefined, externalId: body.externalId }]
+  return {
+    lambda,
+    lambdaId: lambda.externalId,
+    inputs,
+    body: nodes,
+    output: nodes[nodes.length - 1],
+    isBlock,
+  }
+}
+
+/** The frame of a node's expression: the first lambda-literal argument of its outermost call. */
+export function functionFrameOf(nodeExpression: Ast.Expression): FunctionFrame | undefined {
+  const args: Ast.Expression[] = []
+  for (let call: Ast.Ast = nodeExpression; call instanceof Ast.App; call = call.function)
+    args.unshift(call.argument)
+  for (const arg of args) {
+    const frame = functionFrameOfLambda(arg)
+    if (frame) return frame
+  }
+  return undefined
+}
+
+/** Text for the closed node: `item -> 2 steps`; undefined for a one-line lambda (shown as code). */
+export function frameSummary(frame: FunctionFrame): string | undefined {
+  if (!frame.isBlock) return undefined
+  const steps = frame.body.length === 1 ? '1 step' : `${frame.body.length} steps`
+  return [...frame.inputs.map((input) => input.name), steps].join(' -> ')
+}
