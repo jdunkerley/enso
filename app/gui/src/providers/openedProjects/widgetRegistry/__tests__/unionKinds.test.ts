@@ -59,6 +59,11 @@ test.each([
       'Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Base.Data.Text.Text',
     ],
   ],
+  // A function type with named parameters is one member, its parentheses kept.
+  [
+    `(index : ${INTEGER}) -> (item : ${TEXT}) -> ${TEXT}`,
+    [`(index : ${INTEGER}) -> (item : ${TEXT}) -> ${TEXT}`],
+  ],
 ])('unionMembers(%s)', (repr, expected) => {
   expect(unionMembers(repr)).toEqual(expected)
 })

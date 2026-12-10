@@ -4273,6 +4273,94 @@ class SuggestionBuilderTest extends AnyWordSpecLike with Matchers {
     method.get.returnType shouldEqual "Standard.Base.Any.Any"
   }
 
+  "keep the names of a function type's parameters in an inline ascription" in {
+    val code =
+      """|type Test
+         |    foo self (function : (index : Integer) -> (item : Any) -> Any) = function 0 self
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    val function = method.get.arguments.find(_.name == "function")
+    function shouldBe defined
+    function.get.reprType shouldEqual "(index : Integer) -> (item : Any) -> Any"
+  }
+
+  "keep the names of a function type's parameters in a signature line" in {
+    val code =
+      """|foo : ((index : Integer) -> (item : Any) -> Any) -> Any
+         |foo function = function 0 1
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    val function = method.get.arguments.find(_.name == "function")
+    function shouldBe defined
+    function.get.reprType shouldEqual "(index : Integer) -> (item : Any) -> Any"
+    method.get.returnType shouldEqual "Any"
+  }
+
+  "keep the names of a function type's parameters with resolved types" in {
+    val code =
+      """|import Standard.Base.Any.Any
+         |import Standard.Base.Data.Numbers.Integer
+         |
+         |type Test
+         |    fold self init (function : (accumulator : Any) -> (item : Integer) -> Any) = function init 1
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "fold" => s
+    }
+    method shouldBe defined
+    val function = method.get.arguments.find(_.name == "function")
+    function shouldBe defined
+    function.get.reprType shouldEqual
+    "(accumulator : Standard.Base.Any.Any) -> (item : Standard.Base.Data.Numbers.Integer) -> Standard.Base.Any.Any"
+    function.get.tagValues shouldEqual None
+  }
+
+  "render a function type nested in a named parameter's type" in {
+    val code =
+      """|foo : ((f : Integer -> Integer) -> (xs : Vector Integer) -> Any) -> Any
+         |foo function = function (x-> x) [1]
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    val function = method.get.arguments.find(_.name == "function")
+    function shouldBe defined
+    function.get.reprType shouldEqual
+    "(f : Integer -> Integer) -> (xs : Vector Integer) -> Any"
+  }
+
+  "not name a method's own arguments after a named parameter of its signature" in {
+    val code =
+      """|foo : (x : Integer) -> Integer
+         |foo x = x
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    val x = method.get.arguments.find(_.name == "x")
+    x shouldBe defined
+    x.get.reprType shouldEqual "Integer"
+    method.get.returnType shouldEqual "Integer"
+  }
+
   "parse method with partially inlined types (2)" in {
     val code =
       """|import Standard.Base.Data.Text.Text

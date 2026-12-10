@@ -32,12 +32,16 @@ public final class NamedParameters {
    *
    * - `TypeSignatures` leaves the ascription in place instead of turning it
    *   into its typed expression with a signature attached;
-   * - `TypeNames` resolves the parameter's type, never its name;
-   * - `SuggestionBuilder` and `DocsUtils` render it as `(name : Type)`, so the
-   *   suggestion database's `reprType` keeps the name.
-   *
-   * Every pass goes through `mapTypes`, so a pass that walks a function type
-   * with it treats both forms of a parameter alike.
+   * - `TypeNames` and `GlobalNames` resolve the parameter's type, never its
+   *   name (both through `mapTypes`);
+   * - `AliasAnalysis` defines the name in a scope of its own, as it defines a
+   *   type set member's label: every name keeps its alias information (later
+   *   passes require it), and the name neither refers to a variable of the
+   *   same spelling nor clashes with another parameter's;
+   * - `SuggestionBuilder` renders it as `(name : Type)`, so the suggestion
+   *   database's `reprType` keeps the name, and `DocsUtils` as `(name:Type)`
+   *   in the API signature files (`docs/api`). A method's own arguments are
+   *   never named after a named parameter of its signature.
    */
 
   /**

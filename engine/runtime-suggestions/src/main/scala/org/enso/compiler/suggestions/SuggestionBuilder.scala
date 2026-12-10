@@ -23,6 +23,7 @@ import org.enso.compiler.pass.resolve.{
   DocumentationComments,
   GenericAnnotations,
   MethodDefinitions,
+  NamedParameters,
   TypeNames,
   TypeSignatures
 }
@@ -510,7 +511,9 @@ final class SuggestionBuilder[A: IndexedSource](
       case Some(TypeSignatures.Signature(typeExpr, _)) =>
         buildTypeSignature(typeExpr) match {
           case fn: TypeArg.Function if deconstructFunctionType =>
-            fn.arguments :+ fn.result
+            // A method's own arguments have names of their own: a name given
+            // in its signature is not their type.
+            fn.arguments.map(TypeArg.unnamed) :+ fn.result
           case tpe =>
             Vector(tpe)
         }
@@ -527,7 +530,7 @@ final class SuggestionBuilder[A: IndexedSource](
   ): TypeArg = {
     def go(expr: Expression): TypeArg = expr match {
       case fn: Type.Function =>
-        TypeArg.Function(fn.args.map(go).toVector, go(fn.result))
+        TypeArg.Function(fn.args.map(goParameter).toVector, go(fn.result))
       case union: `type`.Set.Union =>
         TypeArg.Sum(None, union.operands.map(go))
       case inter: `type`.Set.Intersection =>
@@ -564,6 +567,13 @@ final class SuggestionBuilder[A: IndexedSource](
       case _ =>
         TypeArg.Value(QualifiedName.fromString(Any))
     }
+    // Note [Named Parameters In Function Types].
+    def goParameter(param: Expression): TypeArg =
+      Option(NamedParameters.nameOf(param)) match {
+        case Some(name) =>
+          TypeArg.Named(name.name, go(NamedParameters.typeOf(param)))
+        case None => go(param)
+      }
     go(typeExpr)
   }
 
@@ -732,6 +742,8 @@ final class SuggestionBuilder[A: IndexedSource](
       targ match {
         case TypeArg.Value(name)   => name.toString
         case TypeArg.TypeDef(name) => name.toString
+        // The parentheses delimit the parameter, so its type needs none.
+        case TypeArg.Named(name, tpe) => s"($name : ${go(tpe, 0)})"
         case TypeArg.Function(args, ret) =>
           val types    = args :+ ret
           val typeList = types.map(go(_, level + 1))
@@ -961,6 +973,20 @@ object SuggestionBuilder {
       */
     case class Function(arguments: Vector[TypeArg], result: TypeArg)
         extends TypeArg
+
+    /** A named parameter of a function type, like `(item : A)`.
+      *
+      * @param name the parameter's name, descriptive only
+      * @param tpe the parameter's type
+      */
+    case class Named(name: String, tpe: TypeArg) extends TypeArg
+
+    /** The type of a parameter, without its name. */
+    def unnamed(targ: TypeArg): TypeArg =
+      targ match {
+        case Named(_, tpe) => tpe
+        case other         => other
+      }
 
     /** Binary operator, like `A | B`
       *

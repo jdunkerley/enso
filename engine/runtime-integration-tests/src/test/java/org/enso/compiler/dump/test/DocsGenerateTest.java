@@ -376,6 +376,30 @@ public class DocsGenerateTest {
   }
 
   @Test
+  public void namedParametersOfFunctionTypes() throws Exception {
+    var code =
+        """
+        type A
+        type B
+
+        one (f : (index : A) -> (item : B) -> B) -> B = f A B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("NamedFn", code, v);
+
+    assertEquals("One methods", 1, v.visitMethod.size());
+    var m = v.visitMethod.get(0).ir();
+    assertEquals("one", m.methodName().name());
+    var sig = DocsVisit.toSignature(m);
+    assertEquals(
+        "The parameters keep their names",
+        "one f:((index:local.NamedFn.Main.A) -> (item:local.NamedFn.Main.B)"
+            + " -> local.NamedFn.Main.B) -> local.NamedFn.Main.B",
+        sig);
+  }
+
+  @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =
         """

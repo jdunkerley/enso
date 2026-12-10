@@ -17,6 +17,7 @@ import org.enso.compiler.core.ir.module.scope.definition.Method;
 import org.enso.compiler.core.ir.type.Set;
 import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.pass.resolve.MethodDefinitions;
+import org.enso.compiler.pass.resolve.NamedParameters;
 import org.enso.compiler.pass.resolve.TypeNames$;
 import org.enso.compiler.pass.resolve.TypeSignatures;
 import org.enso.compiler.pass.resolve.TypeSignatures$;
@@ -162,8 +163,16 @@ final class DocsUtils {
         sb.append("(");
         var sep = "";
         for (var a : asJava(fn.args())) {
-          var typ = extractFromSignature(a);
-          sb.append(sep).append(typ);
+          // Note [Named Parameters In Function Types]: `(item:Type)`, in the
+          // style of an argument here.
+          var name = NamedParameters.nameOf(a);
+          var typ = extractFromSignature(NamedParameters.typeOf(a));
+          sb.append(sep);
+          if (name != null) {
+            sb.append("(").append(name.name()).append(":").append(typ).append(")");
+          } else {
+            sb.append(typ);
+          }
           sep = " -> ";
         }
         var res = extractFromSignature(fn.result());
