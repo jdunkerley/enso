@@ -97,6 +97,50 @@ const primaryApplication = computed(() => props.node.primaryApplication)
  * deleted) or connected. Hover and its visualization work as for any node.
  */
 const readonly = computed(() => props.node.frameHost != null)
+
+/**
+ * The events that edit, drag, drop on or start a connection from a widget. A read-only node stops
+ * them before they reach its widgets, which still get the pointer's enter, leave, move and hover.
+ */
+const EDITING_EVENTS = [
+  'pointerdown',
+  'pointerup',
+  'mousedown',
+  'mouseup',
+  'click',
+  'dblclick',
+  'auxclick',
+  'keydown',
+  'keyup',
+  'keypress',
+  'beforeinput',
+  'input',
+  'change',
+  'cut',
+  'paste',
+  'dragstart',
+  'dragenter',
+  'dragover',
+  'drop',
+] as const
+const readonlyBlockers = Object.fromEntries([
+  ...EDITING_EVENTS.map((name) => [
+    `${name}Capture`,
+    (event: Event) => {
+      if (!readonly.value) return
+      event.stopPropagation()
+      // Without it, the press still focuses the widget under it.
+      if (event.type === 'mousedown') event.preventDefault()
+    },
+  ]),
+  // A widget cannot keep the focus a keyboard or script gave it.
+  [
+    'focusinCapture',
+    (event: FocusEvent) => {
+      if (readonly.value && event.target instanceof HTMLElement) event.target.blur()
+    },
+  ],
+])
 /**
  * The node is inside a function frame whose body never ran (zero calls): it has no value for any
  * call, so it shows none, rather than one left from an earlier run.
@@ -301,6 +345,7 @@ const { isDragged, isPointerDown, pointerEvents } = useClickableDraggable({
     if (!readonly.value) emit('enterNode')
   },
 })
+const contentEvents = { ...readonlyBlockers, ...pointerEvents }
 watch(isDragged, () => graph.db.moveNodeToTop(nodeId.value))
 const popOutGhost = computed(() => {
   const ghost = popOutDrag.ghost.value
@@ -626,8 +671,8 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       <div
         :class="{ content: true, dragged: isDragged }"
         :style="contentNodeStyle"
-        @pointerdown.capture="popOutDrag.pointerdown"
-        v-on="pointerEvents"
+        @pointerdown.capture="!readonly && popOutDrag.pointerdown($event)"
+        v-on="contentEvents"
         @pointerenter="((nodeHovered = true), updateNodeHover($event))"
         @pointerleave="((nodeHovered = false), updateNodeHover(undefined))"
         @pointermove="updateNodeHover"
@@ -692,11 +737,6 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
 
 .ComponentWidgetTree {
   height: 100%;
-}
-
-/* A node inside a function frame is read-only: its widgets take no input. */
-.readonly .ComponentWidgetTree {
-  pointer-events: none;
 }
 
 .frameNotRun {

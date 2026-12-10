@@ -32,6 +32,7 @@ test.describe('Function frames', () => {
     },
   })
 
+  const ITEM_RATE = /item\s*\*\s*rate/
   const bodyNodes = (page: Page) => page.locator('.GraphNode[data-frame-host]')
   const frame = (page: Page) => page.getByTestId('function-frame')
 
@@ -104,5 +105,64 @@ test.describe('Function frames', () => {
     await expect(frame(page).getByTestId('frame-stepper')).toHaveCount(0)
     // Its body nodes show no value from an earlier run.
     await expect(bodyNodes(page).first()).toHaveClass(/frameNotRun/)
+  })
+
+  test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
+    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
+    const node = bodyNodes(page).nth(0)
+    await expect(node).toContainText(ITEM_RATE)
+    const port = node.getByText('rate', { exact: true })
+    // Hover reaches the widgets: ports highlight, tooltips show.
+    await port.hover({ timeout: 3000 })
+    await expect.poll(() => port.evaluate((el) => el.matches(':hover'))).toBe(true)
+
+    // But nothing edits the lambda, drags the node or selects it.
+    const before = await node.boundingBox()
+    await port.click()
+    await port.dblclick()
+    await page.keyboard.type('x')
+    await page.mouse.down()
+    await page.mouse.move((before?.x ?? 0) + 150, (before?.y ?? 0) + 80, { steps: 5 })
+    await page.mouse.up()
+    await expect(node).toContainText(ITEM_RATE)
+    await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
+    expect(await node.boundingBox()).toEqual(before)
+    await expect(bodyNodes(page)).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: editing widgets', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        label = "abc"',
+            '        label + item.to_text',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('the widgets of a body node take no editing input', async ({ editorPage, page }) => {
+    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
+    const node = page.locator('.GraphNode[data-frame-host]').nth(0)
+    await expect(node).toContainText('abc')
+    const text = node.getByText('abc')
+    await text.click()
+    await text.dblclick()
+    await page.keyboard.type('xyz')
+    await page.keyboard.press('Enter')
+    await expect(node).toContainText('abc')
+    await expect(node).not.toContainText('xyz')
+    await expect(page.locator('.GraphNode[data-frame-host] .cm-focused')).toHaveCount(0)
+    await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
   })
 })
