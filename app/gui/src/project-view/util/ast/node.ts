@@ -1,4 +1,4 @@
-import type { NodeDataFromAst } from '$/providers/openedProjects/graph'
+import type { NodeDataFromAst, NodeId } from '$/providers/openedProjects/graph'
 import {
   emptyPrimaryApplication,
   type PrimaryApplication,
@@ -51,6 +51,7 @@ export function inputNodeFromAst(ast: Ast.Expression, argIndex: number): NodeDat
     primaryApplication: { function: null, accessChain: null, selfArgument: null },
     conditionalPorts: new Set(),
     argIndex,
+    frameHost: undefined,
   }
 }
 
@@ -70,6 +71,35 @@ export function nodeFromAst(ast: Ast.Statement, isOutput: boolean): NodeDataFrom
     primaryApplication: primaryApp,
     conditionalPorts: new Set(primaryApp?.accessChain ?? []),
     argIndex: undefined,
+    frameHost: undefined,
+  }
+}
+
+/**
+ * Create a node for a line of a function frame's body (see `functionFrame.ts`): a statement of a
+ * block lambda, or the body expression of a one-line lambda.
+ */
+export function frameBodyNodeFromAst(
+  ast: Ast.Statement | Ast.Expression,
+  frameHost: NodeId,
+): NodeDataFromAst | undefined {
+  if (ast.isStatement()) {
+    const node = nodeFromAst(ast, false)
+    return node && { ...node, type: 'component', frameHost }
+  }
+  const { innerExpr, matches } = prefixes.value.extractMatches(ast)
+  const primaryApp = primaryApplication(innerExpr)
+  return {
+    type: 'component',
+    outerAst: ast,
+    pattern: undefined,
+    rootExpr: ast,
+    innerExpr,
+    prefixes: { enableRecording: matches.enableRecording ?? matches.enableRecordingLegacy },
+    primaryApplication: primaryApp,
+    conditionalPorts: new Set(primaryApp?.accessChain ?? []),
+    argIndex: undefined,
+    frameHost,
   }
 }
 

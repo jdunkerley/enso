@@ -18,6 +18,8 @@ export interface FrameBodyNode {
   /** The bound name, when the line is an assignment. */
   binding: string | undefined
   externalId: ExternalId
+  /** The whole line: the statement in a block, the expression itself in a one-line lambda. */
+  outerAst: Ast.Statement | Ast.Expression
 }
 
 /**
@@ -51,11 +53,21 @@ function asLambda(ast: Ast.Ast | undefined): Ast.OprApp | undefined {
 function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
   if (statement instanceof Ast.Assignment) {
     const expression = statement.expression
-    return { expression, binding: statement.pattern.code(), externalId: expression.externalId }
+    return {
+      expression,
+      binding: statement.pattern.code(),
+      externalId: expression.externalId,
+      outerAst: statement,
+    }
   }
   if (statement instanceof Ast.ExpressionStatement) {
     const expression = statement.expression
-    return { expression, binding: undefined, externalId: expression.externalId }
+    return {
+      expression,
+      binding: undefined,
+      externalId: expression.externalId,
+      outerAst: statement,
+    }
   }
   return undefined
 }
@@ -74,7 +86,7 @@ export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   const nodes: FrameBodyNode[] =
     body instanceof Ast.BodyBlock ?
       [...body.statements()].flatMap((statement) => bodyNode(statement) ?? [])
-    : [{ expression: body, binding: undefined, externalId: body.externalId }]
+    : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
   return {
     lambda,
     lambdaId: lambda.externalId,
