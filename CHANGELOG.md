@@ -426,6 +426,12 @@
 
 #### Enso Language & Runtime
 
+- [A function's parameters can be named in a type][976]:
+  `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
+  describe what the function is given: they change no check, and the IDE shows
+  them in an argument's type. The standard library's `map`, `filter`, `fold`,
+  `each` and similar methods on vectors, arrays, ranges, dictionaries and
+  columns now name theirs (`item`, `index`, `accumulator`, `key`, `value`).
 - [The native engine is gone][694]. The IDE and the `enso` command run on the
   bundled JVM, so libraries with Java code of their own work everywhere.
   `ENSO_ENGINE_MODE=native` and `jvm: false` in a project's `package.yaml` are
@@ -635,6 +641,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
