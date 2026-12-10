@@ -635,4 +635,46 @@ class RuntimeCallSampleTest
       Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
     )
   }
+
+  it should "count an inner lambda within the outer lambda's sampled call" in {
+    val inner = "cell->\n            cell * 2"
+    val outer = s"row->\n        row.map $inner"
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("outer", outer, outer),
+        ("inner", inner, inner),
+        ("body", "cell * 2", "cell * 2")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    val outerOnly = setCallSample(contextId, program.id("outer"), Some(2))
+    samplesIn(outerOnly) shouldEqual Seq(
+      Api.CallSample(program.id("outer"), 2, 0, None, Some(2))
+    )
+
+    // outer call 2 is `[10, 20, 30]`; its inner call 3 is `30`
+    val both = setCallSample(contextId, program.id("inner"), Some(3))
+    visualizationTexts(both, visBody) shouldEqual Seq("60")
+    updatesFor(both, program.id("body")).size shouldEqual 1
+    samplesIn(both) should contain theSameElementsAs Seq(
+      Api.CallSample(program.id("outer"), 2, 0, None, Some(2)),
+      Api.CallSample(program.id("inner"), 3, 0, None, Some(3))
+    )
+
+    // outer call 1 is `[1, 2]`: the inner call 3 is clamped to its call 2
+    val clamped = setCallSample(contextId, program.id("outer"), Some(1))
+    visualizationTexts(clamped, visBody) shouldEqual Seq("4")
+    updatesFor(clamped, program.id("body")).size shouldEqual 1
+    samplesIn(clamped) should contain theSameElementsAs Seq(
+      Api.CallSample(program.id("outer"), 2, 0, None, Some(1)),
+      Api.CallSample(program.id("inner"), 2, 0, None, Some(2))
+    )
+  }
 }
