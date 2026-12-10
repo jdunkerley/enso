@@ -95,8 +95,12 @@ class RuntimeCallSampleTest
       ids.map { case (name, anchor, text) =>
         val anchorAt = code.indexOf(anchor, from)
         val start    = code.indexOf(text, anchorAt)
-        if (anchorAt < 0 || start < 0 || start + text.length > anchorAt + anchor.length) {
-          throw new IllegalArgumentException(s"`$text` of `$name` is not in the program")
+        if (
+          anchorAt < 0 || start < 0 || start + text.length > anchorAt + anchor.length
+        ) {
+          throw new IllegalArgumentException(
+            s"`$text` of `$name` is not in the program"
+          )
         }
         from = anchorAt
         name -> metadata.addItem(start, text.length)
@@ -178,9 +182,9 @@ class RuntimeCallSampleTest
     reports.size should be <= 1
     reports.headOption.foreach { case (_, at) =>
       at should be < responses.lastIndexWhere {
-        case Api.Response(_, Api.ExecutionComplete(_))    => true
+        case Api.Response(_, Api.ExecutionComplete(_))  => true
         case Api.Response(_, Api.ExecutionFailed(_, _)) => true
-        case _                                            => false
+        case _                                          => false
       }
     }
     reports.headOption.map(_._1).getOrElse(Vector())
@@ -223,7 +227,10 @@ class RuntimeCallSampleTest
     received.toList
   }
 
-  private def openAndPush(program: Program, contextId: UUID): List[Api.Response] = {
+  private def openAndPush(
+    program: Program,
+    contextId: UUID
+  ): List[Api.Response] = {
     val requestId = UUID.randomUUID()
     val mainFile  = context.writeMain(program.contents)
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
@@ -464,8 +471,8 @@ class RuntimeCallSampleTest
 
     val responses = setCallSample(contextId, program.id("lambda"), None)
     samplesIn(responses) shouldBe empty
-    responses.collect {
-      case Api.Response(None, Api.CallSampleUpdate(_, _)) => ()
+    responses.collect { case Api.Response(None, Api.CallSampleUpdate(_, _)) =>
+      ()
     } shouldBe empty
     // the body is not instrumented without a selection
     updatesFor(responses, program.id("gross")) shouldBe empty

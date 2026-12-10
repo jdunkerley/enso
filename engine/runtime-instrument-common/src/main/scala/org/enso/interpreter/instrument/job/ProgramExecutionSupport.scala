@@ -259,7 +259,8 @@ object ProgramExecutionSupport {
     try {
       pendingResult.toCompletableFuture.get()
     } catch {
-      case error: Throwable if interruptOf(error).isEmpty && !isTaskInterrupted =>
+      case error: Throwable
+          if interruptOf(error).isEmpty && !isTaskInterrupted =>
         // the calls up to the failure are still worth showing
         sendCallSampleUpdate(contextId, callSampler)
         throw error

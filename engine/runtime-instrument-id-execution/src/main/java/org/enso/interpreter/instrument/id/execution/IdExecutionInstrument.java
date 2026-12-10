@@ -80,8 +80,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * @param entryCallTarget the call target being observed.
      * @param callbacks communication with users
      * @param timer the timer for timing execution
-     * @param sampledLambdas the lambdas whose calls are counted, or {@code null} for the binding
-     *     of the entered function itself
+     * @param sampledLambdas the lambdas whose calls are counted, or {@code null} for the binding of
+     *     the entered function itself
      */
     IdEventNodeFactory(
         CallTarget entryCallTarget,
@@ -109,7 +109,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         var lambdaId = sampledLambdaOf(context.getInstrumentedNode());
         return lambdaId == null ? null : new LambdaCallEventNode(context, lambdaId);
       }
-      if (sampledLambdas != null && !startsInSampledLambda(context.getInstrumentedSourceSection())) {
+      if (sampledLambdas != null
+          && !startsInSampledLambda(context.getInstrumentedSourceSection())) {
         // an expression enclosing a sampled lambda, within another inline lambda
         return null;
       }
@@ -151,8 +152,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     }
 
     /**
-     * Checks if we're not inside a recursive call, i.e. the {@link #entryCallTarget} only appears in
-     * the stack trace once.
+     * Checks if we're not inside a recursive call, i.e. the {@link #entryCallTarget} only appears
+     * in the stack trace once.
      *
      * @return {@code true} if it's not a recursive call, {@code false} otherwise.
      */

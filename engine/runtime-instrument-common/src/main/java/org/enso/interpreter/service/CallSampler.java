@@ -12,8 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Counts the calls of the sampled lambdas during one execution and decides which call's
- * expressions report their values (function frames). See Note [Sampling One Call Of A Lambda].
+ * Counts the calls of the sampled lambdas during one execution and decides which call's expressions
+ * report their values (function frames). See Note [Sampling One Call Of A Lambda].
  *
  * <p>Not thread safe: an execution runs on one thread.
  */
