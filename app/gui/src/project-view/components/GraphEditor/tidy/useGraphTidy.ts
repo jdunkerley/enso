@@ -25,9 +25,10 @@ export function buildTidyModel(
   defaultSize: Vec2,
   pickInCodeOrder: (ids: Set<NodeId>) => readonly NodeId[],
 ): LayoutComponent<NodeId>[] {
-  const inScopeUnordered = [...db.nodeIdToNode.keys()].filter(
-    (id) => scope == null || scope.has(id),
-  )
+  // The body nodes of an open function frame are laid out by their frame, not with the graph.
+  const inScopeUnordered = [...db.nodeIdToNode.entries()]
+    .filter(([id, node]) => node.frameHost == null && (scope == null || scope.has(id)))
+    .map(([id]) => id)
   const isInput = (id: NodeId) => db.nodeIdToNode.get(id)!.type === 'input'
   const [inputIds, bodyIds] = [
     inScopeUnordered.filter(isInput),

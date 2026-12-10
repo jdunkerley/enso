@@ -365,6 +365,9 @@ export function createGraphStore(
   }
 
   function setNodePosition(nodeId: NodeId, position: Vec2, edit?: MutableModule) {
+    // A body node of a function frame is placed by its frame; a position written here would be
+    // read back as relative to the frame.
+    if (db.nodeIdToNode.get(nodeId)?.frameHost != null) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
     if (!metadata) return
     const oldPos = metadata.get('position')
@@ -485,7 +488,9 @@ export function createGraphStore(
    * only when the transaction commits.
    */
   function setNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
-    const positions = new Map(moves)
+    const positions = new Map(
+      [...moves].filter(([id]) => db.nodeIdToNode.get(id)?.frameHost == null),
+    )
     if (positions.size === 0) return
     module.batchEdits(() => {
       displacement.afterMove(positions)

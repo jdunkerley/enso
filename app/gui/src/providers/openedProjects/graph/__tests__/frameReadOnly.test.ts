@@ -1,0 +1,63 @@
+/** @file The body nodes of an open function frame are read-only in the graph store. */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { assert } from '@/util/assert'
+import { Vec2 } from '@/util/data/vec2'
+import { expect, test } from 'vitest'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+const CODE = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        gross.round
+    result
+`
+
+function rangeOf(text: string, occurrence = 0): SourceRange {
+  let from = -1
+  for (let i = 0; i <= occurrence; i++) from = CODE.indexOf(text, from + 1)
+  assert(from >= 0)
+  return SourceRange.unsafeFromBounds(from, from + text.length)
+}
+
+const spans = {
+  host: rangeOf(`prices.map item->
+        gross = item * rate
+        gross.round`),
+  grossExpr: rangeOf('item * rate'),
+  roundExpr: rangeOf('gross.round'),
+  rate: rangeOf('1.2'),
+} satisfies Record<string, SourceRange>
+
+function setup() {
+  return setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+}
+
+test('the store sees the body nodes', () => {
+  const { store, nodeId } = setup()
+  expect(store.db.nodeIdToNode.get(nodeId('grossExpr'))?.frameHost).toBe(nodeId('host'))
+})
+
+/** The saved `position` metadata of a node. */
+function savedPosition(ctx: ReturnType<typeof setup>, name: 'grossExpr' | 'rate') {
+  const id = ctx.store.db.idFromExternal(ctx.nodeId(name))
+  assert(id != null)
+  return ctx.mod.get(id).nodeMetadata.get('position')
+}
+
+test('setNodePositions ignores body nodes', () => {
+  const ctx = setup()
+  ctx.store.setNodePositions([
+    [ctx.nodeId('grossExpr'), new Vec2(500, 600)],
+    [ctx.nodeId('rate'), new Vec2(10, 20)],
+  ])
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+  expect(savedPosition(ctx, 'rate')).toMatchObject({ x: 10, y: 20 })
+})
+
+test('setNodePosition ignores a body node', () => {
+  const ctx = setup()
+  ctx.store.setNodePosition(ctx.nodeId('grossExpr'), new Vec2(500, 600))
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+})

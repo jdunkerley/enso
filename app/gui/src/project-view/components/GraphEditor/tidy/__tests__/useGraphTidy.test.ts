@@ -11,6 +11,7 @@ import { Vec2 } from '@/util/data/vec2'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test, vi } from 'vitest'
 import { watchEffect } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
 import { buildForest } from '../streamLayout'
 import { buildTidyModel, useGraphTidy } from '../useGraphTidy'
 
@@ -295,4 +296,43 @@ test('useGraphTidy: does nothing with fewer than two in-scope components', () =>
 
   expect(setNodePositions).not.toHaveBeenCalled()
   expect(setNodePosition).not.toHaveBeenCalled()
+})
+
+const FRAME_CODE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        gross.round
+    result
+`
+
+test('buildTidyModel: the body nodes of an open function frame are not laid out', () => {
+  const from = FRAME_CODE.indexOf('prices.map')
+  const to = FRAME_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open: true, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_CODE, getSpan })
+  assignPositions(db)
+  expect([...db.nodeIdToNode.values()].filter((n) => n.frameHost != null)).toHaveLength(2)
+  const model = buildTidyModel(
+    db,
+    undefined,
+    () => new Vec2(100, 32),
+    new Vec2(100, 32),
+    pickInCodeOrder(func),
+  )
+  expect(model.map((c) => db.nodeIdToNode.get(c.id)?.frameHost)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ])
 })
