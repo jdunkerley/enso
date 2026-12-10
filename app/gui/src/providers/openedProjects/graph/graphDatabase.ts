@@ -248,10 +248,16 @@ export class GraphDb {
     return exprId && set.first(this.nodeIdToPatternExprIds.reverseLookup(exprId))
   }
 
-  /** TODO: Add docs */
+  /**
+   * The node whose pattern binds the identifier. Only the nodes of the graph count: a name bound
+   * inside a function frame's lambda defines no node, the frame being open or closed.
+   */
   getIdentDefiningNode(ident: string): NodeId | undefined {
-    const binding = set.first(this.identifierToBindingId.lookup(ident))
-    return this.getPatternExpressionNodeId(binding)
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const nodeId = this.getPatternExpressionNodeId(binding)
+      if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost == null) return nodeId
+    }
+    return undefined
   }
 
   /** TODO: Add docs */

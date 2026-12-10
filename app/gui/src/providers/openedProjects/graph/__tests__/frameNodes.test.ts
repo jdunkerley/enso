@@ -135,3 +135,50 @@ test('closing and opening the frame through the metadata removes and adds the bo
   expect(db.nodeIdToNode.get(asNodeId(eid('grossExpr')))?.frameHost).toBe(eid('host'))
   expect(db.nodeIdToNode.get(asNodeId(eid('host')))?.frame).toEqual({ open: true, call: 3 })
 })
+
+/** A name bound inside the lambda, and (optionally) by a node of the method too. */
+const SHADOW_CODE = (outer: boolean) => `main =
+    result = [1, 2].map item->
+        gross = item * 2
+        gross.round
+    ${outer ? 'gross = result.length' : 'other = result.length'}
+    gross
+`
+
+function setupShadow(outer: boolean, open: boolean) {
+  const code = SHADOW_CODE(outer)
+  const from = code.indexOf('[1, 2].map')
+  const to = code.indexOf('\n    ' + (outer ? 'gross = result' : 'other'))
+  const { ast, id, eid, getSpan } = parseWithSpans(code, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  watchEffect(() => db.updateNodes(func, { watchEffect }))
+  db.updateBindings(func, { text: code, getSpan })
+  return { db, eid }
+}
+
+test.each([true, false])(
+  'a name bound only inside the lambda defines no node (frame open: %s)',
+  (open) => {
+    const { db } = setupShadow(false, open)
+    expect(db.getIdentDefiningNode('gross')).toBeUndefined()
+    // The name is bound in the method, with the frame open or closed.
+    expect(db.identifierUsed('gross')).toBe(true)
+    expect(db.identifierUsed('item')).toBe(true)
+  },
+)
+
+test('a name bound both inside the lambda and by a node of the method finds the node', () => {
+  const { db } = setupShadow(true, true)
+  const found = db.getIdentDefiningNode('gross')
+  expect(found).toBeDefined()
+  expect(db.nodeIdToNode.get(found!)?.frameHost).toBeUndefined()
+  expect(db.nodeIdToNode.get(found!)?.innerExpr.code()).toBe('result.length')
+})
