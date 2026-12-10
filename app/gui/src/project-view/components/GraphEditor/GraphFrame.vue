@@ -1,0 +1,139 @@
+<script setup lang="ts">
+import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.vue'
+import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
+import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
+import { computed } from 'vue'
+
+/**
+ * An open function frame below its host node: its border, the stepper that picks the sampled call,
+ * the lambda's parameters as input chips and the output port. The body nodes are ordinary graph
+ * nodes, drawn by the node layer on the places this frame's layout gives them.
+ */
+const props = defineProps<{ openFrame: OpenFrame }>()
+
+const graph = useGraphStore()
+const project = useProjectStore()
+
+const layout = computed(() => props.openFrame.layout)
+const origin = computed(() => layout.value.rect.pos)
+const hostColor = computed(() => graph.db.getNodeColorStyle(props.openFrame.hostId))
+const call = computed(() => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1)
+const sample = computed(() =>
+  project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
+)
+const notRun = computed(() => sample.value?.totalCalls === 0)
+
+function setCall(newCall: number) {
+  graph.setNodeFrame(props.openFrame.hostId, { open: true, call: newCall })
+}
+
+const frameStyle = computed(() => ({
+  transform: `translate(${origin.value.x}px, ${origin.value.y}px)`,
+  width: `${layout.value.rect.width}px`,
+  height: `${layout.value.rect.height}px`,
+  '--node-group-color': hostColor.value,
+}))
+
+function relative(pos: { x: number; y: number }) {
+  return { left: `${pos.x - origin.value.x}px`, top: `${pos.y - origin.value.y}px` }
+}
+
+const inputs = computed(() =>
+  props.openFrame.frame.inputs.map((input, index) => {
+    const rect = layout.value.inputs[index]
+    return {
+      name: input.name,
+      style: rect && {
+        ...relative(rect.pos),
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+      },
+    }
+  }),
+)
+</script>
+
+<template>
+  <div
+    class="GraphFrame define-node-colors"
+    :class="{ notRun }"
+    :style="frameStyle"
+    data-testid="function-frame"
+    :data-frame-host="openFrame.hostId"
+  >
+    <div class="controls" :style="relative(layout.stepperPos)">
+      <span v-if="notRun" class="notRunLabel" data-testid="frame-not-run" v-text="'not run'" />
+      <FrameStepper v-else :call="call" :totalCalls="sample?.totalCalls" @update:call="setCall" />
+    </div>
+    <div
+      v-for="input in inputs"
+      :key="input.name"
+      class="input"
+      :style="input.style"
+      data-testid="frame-input"
+      v-text="input.name"
+    />
+    <div class="outputPort" :style="relative(layout.outputPort)" />
+  </div>
+</template>
+
+<style scoped>
+.GraphFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 2px solid color-mix(in oklab, var(--node-group-color) 55%, transparent);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--node-group-color) 6%, transparent);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.controls {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  height: 24px;
+}
+
+.notRunLabel {
+  padding: 0 10px;
+  height: 24px;
+  line-height: 24px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  color: white;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.input {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--node-group-color) 30%, rgb(16, 24, 32));
+  border: 1px solid var(--node-group-color);
+  color: white;
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.outputPort {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--node-group-color);
+}
+
+.notRun .outputPort {
+  background: transparent;
+  border: 2px solid var(--node-group-color);
+}
+</style>

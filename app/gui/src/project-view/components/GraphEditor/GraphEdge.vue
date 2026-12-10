@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
-import type { Edge } from '$/providers/openedProjects/graph'
+import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
 import { connectedEdgeEquals } from '$/providers/openedProjects/graph/graph'
 import { junctionPoints, pathElements, toSvgPath } from '@/components/GraphEditor/GraphEdge/layout'
@@ -23,11 +23,14 @@ const {
   maskSource,
   animateFromSourceHover,
   arrow = true,
+  sourceNodeId,
 } = defineProps<{
   edge: Edge
   maskSource?: boolean
   animateFromSourceHover?: boolean
   arrow?: boolean
+  /** The node the edge starts from, when its source is not one of the node's output ports. */
+  sourceNodeId?: NodeId | undefined
 }>()
 defineOptions({
   inheritAttrs: false,
@@ -50,7 +53,21 @@ const hoveredPort = computed(() => (mouseAnchor.value ? selection?.hoveredPort :
 
 const isSuggestion = computed(() => 'suggestion' in edge && edge.suggestion)
 
-const connectedSourceNode = computed(() => edge.source && graph.getSourceNodeId(edge.source))
+const connectedSourceNode = computed(
+  () =>
+    sourceNodeId ??
+    (edge.source && (graph.getSourceNodeId(edge.source) ?? graph.frameInputHosts.get(edge.source))),
+)
+
+/**
+ * An edge from a function frame's input chip or into a node inside a frame: the frame is
+ * read-only, so the edge cannot be clicked to disconnect or edit it.
+ */
+const isReadOnlyFrameEdge = computed(() => {
+  if (edge.source != null && graph.frameInputHosts.has(edge.source)) return true
+  const target = targetNode.value
+  return target != null && graph.db.nodeIdToNode.get(target)?.frameHost != null
+})
 
 const sourceNode = computed(() => {
   if (connectedSourceNode.value) {
@@ -104,7 +121,10 @@ const targetPos = computed<Vec2 | undefined>(() => {
 })
 
 const sourceNodeRect = computed<Rect | undefined>(() => {
-  return sourceNode.value && graph.nodeRects.get(sourceNode.value)
+  // In an open function frame, a parameter's edges start at its input chip and the host's value
+  // leaves from the frame's output port.
+  const frameSource = edge.source != null ? graph.frameSourceRects.get(edge.source) : undefined
+  return frameSource ?? (sourceNode.value && graph.nodeRects.get(sourceNode.value))
 })
 
 const sourceRect = computed<Rect | undefined>(() => {
@@ -349,7 +369,7 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
         :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
       />
       <path
-        v-if="isConnected(edge)"
+        v-if="isConnected(edge) && !isReadOnlyFrameEdge"
         :d="basePath"
         class="edge io clickable"
         :data-testid="edgeIsBroken ? 'broken-edge' : null"

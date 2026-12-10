@@ -1,4 +1,5 @@
 import { createDisplacement } from '$/providers/openedProjects/graph/displacement'
+import { useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
   nodeIdFromOuterAst,
@@ -175,12 +176,13 @@ export function createGraphStore(
     return andThen(currentMethodPointer.value, (ptr) => module.getMethodAst(ptr, edit))
   }
 
-  // The currently visible nodes' areas (including visualization).
+  // The currently visible nodes' areas (including visualization), and the open function frames.
   const visibleNodeAreas = computed(() => {
     const result: Rect[] = []
     for (const [id, rect] of nodeRects.entries()) {
       if (db.isNodeId(id)) result.push(rect)
     }
+    for (const { layout } of frames.openFrames.value.values()) result.push(layout.rect)
     return result
   })
   function visibleArea(nodeId: NodeId): Rect | undefined {
@@ -195,6 +197,7 @@ export function createGraphStore(
     projectNames,
     toRef(suggestionDb, 'loaded'),
   )
+  const frames = useFrames(db, (id) => nodeState.nodeBareSizes.get(id))
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
   const immediateMethodAst = computed<Result<Ast.FunctionDef>>(() => getExecutedMethodAst())
@@ -371,13 +374,17 @@ export function createGraphStore(
 
   const displacement = createDisplacement({
     nodes: function* () {
-      for (const [id, node] of db.nodeIdToNode.entries())
+      for (const [id, node] of db.nodeIdToNode.entries()) {
+        // A node in a frame is laid out by its frame, which is part of its host's box.
+        if (node.frameHost != null) continue
         yield {
           id,
           position: node.position,
           vis: node.vis,
+          frame: node.frame?.open ? frames.frameSize(id) : undefined,
           fixed: node.type === 'input',
         }
+      }
     },
     bareSize: (id) => nodeState.nodeBareSizes.get(id),
     readDisplaced: (id, edit) =>
@@ -485,6 +492,71 @@ export function createGraphStore(
       for (const [id, position] of positions) setNodePosition(id, position)
     })
   }
+
+  /**
+   * Set the function frame of a node: open or closed, and the sampled call. Opening and closing
+   * make room for the frame as a visualization does, in the same edit; a change of the call alone
+   * is view state, kept off the undo stack.
+   */
+  function setNodeFrame(nodeId: NodeId, frame: { open: boolean; call: number }) {
+    const node = db.nodeIdToNode.get(nodeId)
+    if (!node || node.frameHost != null) return
+    const openChanges = (node.frame?.open ?? false) !== frame.open
+    module.batchEdits(
+      () => {
+        if (openChanges) {
+          const size = frame.open ? frames.frameSize(nodeId) : undefined
+          displacement.afterChange(new Map([[nodeId, { frame: size }]]), true)
+        }
+        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { ...frame })
+      },
+      openChanges ? undefined : 'local:derivedMetadata',
+    )
+  }
+
+  // The engine samples the chosen call of each open frame's lambda: tell it when a frame opens,
+  // closes or changes its call, whoever changed the metadata (this view, undo, another client).
+  const sampledCalls = computed(() => {
+    const calls = new Map<ExternalId, number>()
+    for (const [id, node] of db.nodeIdToNode.entries()) {
+      if (node.frameHost != null || !node.frame?.open) continue
+      const frame = db.getNodeFrame(id)
+      if (frame) calls.set(frame.lambdaId, node.frame.call)
+    }
+    return calls
+  })
+  watch(
+    sampledCalls,
+    (now, before) => {
+      for (const [id, call] of now)
+        if (before?.get(id) !== call) proj.executionContext.setCallSample(id, call)
+      for (const id of before?.keys() ?? [])
+        if (!now.has(id)) proj.executionContext.setCallSample(id, null)
+    },
+    { immediate: true },
+  )
+  // When the engine had fewer calls than the one chosen (the input shrank), it sampled the last
+  // one; the frame follows.
+  watch(
+    () => {
+      const clamped: [NodeId, number][] = []
+      for (const { hostId, frame } of frames.openFrames.value.values()) {
+        const sample = proj.executionContext.callSamples.get(frame.lambdaId)
+        const call = db.nodeIdToNode.get(hostId)?.frame?.call
+        if (
+          sample?.sampledCall != null &&
+          call != null &&
+          sample.sampledCall < call &&
+          sample.sampledCall === sample.totalCalls
+        )
+          clamped.push([hostId, sample.sampledCall])
+      }
+      return clamped
+    },
+    (clamped) => {
+      for (const [hostId, call] of clamped) setNodeFrame(hostId, { open: true, call })
+    },
+  )
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
@@ -789,6 +861,11 @@ export function createGraphStore(
     setNodeVisualization,
     setNodesVisualization,
     setNodePositions,
+    setNodeFrame,
+    openFrames: frames.openFrames,
+    frameSourceRects: frames.sourceRects,
+    frameInputHosts: frames.inputHosts,
+    frameOutputEdges: frames.outputEdges,
     releasePushedBy,
     updateNodeRect,
     updateNodeOutputAnim,

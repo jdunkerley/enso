@@ -92,6 +92,22 @@ const nodeExecution = useNodeExecution()
 
 const nodeId = computed(() => asNodeId(props.node.rootExpr.externalId))
 const primaryApplication = computed(() => props.node.primaryApplication)
+/**
+ * A node inside a function frame is read-only: it cannot be edited, dragged, selected (so not
+ * deleted) or connected. Hover and its visualization work as for any node.
+ */
+const readonly = computed(() => props.node.frameHost != null)
+/**
+ * The node is inside a function frame whose body never ran (zero calls): it has no value for any
+ * call, so it shows none, rather than one left from an earlier run.
+ */
+const frameNotRun = computed(() => {
+  const host = props.node.frameHost
+  const lambdaId = host != null ? graph.db.getNodeFrame(host)?.lambdaId : undefined
+  return (
+    lambdaId != null && projectStore.executionContext.callSamples.get(lambdaId)?.totalCalls === 0
+  )
+})
 
 const scale = computed(() => navigator?.scale ?? 1)
 
@@ -236,7 +252,7 @@ const {
   isFocused: detailedView,
   typeinfo: () => expressionInfo.value?.typeInfo,
   dataSource: () => ({ type: 'node', nodeId: props.node.rootExpr.externalId }) as const,
-  hidden: toRef(props, 'edited'),
+  hidden: computed(() => props.edited || frameNotRun.value),
   emit,
   onResizingChange: setVisualizationResizing,
 })
@@ -265,19 +281,25 @@ const popOutDrag = usePopOutDrag({
 })
 const { isDragged, isPointerDown, pointerEvents } = useClickableDraggable({
   dragMove: (fullOffset) => {
+    if (readonly.value) return
     if (!popOutDrag.dragMove(fullOffset)) emit('dragging', fullOffset)
   },
   dragCommit: () => {
+    if (readonly.value) return
     if (!popOutDrag.dragCommit()) emit('draggingCommited')
   },
   dragCancel: () => {
+    if (readonly.value) return
     if (!popOutDrag.dragCancel()) emit('draggingCancelled')
   },
   click: (e: MouseEvent) => {
+    if (readonly.value) return
     nodeSelection?.handleSelectionOf(e, new Set([nodeId.value]))
     nodeEditHandler(e)
   },
-  doubleClick: () => emit('enterNode'),
+  doubleClick: () => {
+    if (!readonly.value) emit('enterNode')
+  },
 })
 watch(isDragged, () => graph.db.moveNodeToTop(nodeId.value))
 const popOutGhost = computed(() => {
@@ -397,6 +419,8 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     menuFull: menuFull.value,
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
+    readonly: readonly.value,
+    frameNotRun: frameNotRun.value,
   }
 })
 
@@ -525,8 +549,14 @@ const spacingMenuActions: DisplayableActionName[] = [
 const selectionSize = computed(() => nodeSelection?.selected.size ?? 0)
 const hasMultiSelection = computed(() => selectionSize.value > 1)
 
+const readonlyMenuActions: DisplayableActionName[] = ['component.toggleVisualization']
+
+const menuActions = computed(() => (readonly.value ? readonlyMenuActions : nodeMenuActions))
+
 const contextMenuActions = computed<DisplayableActionName[]>(() =>
-  hasMultiSelection.value ? multiSelectionMenuActions : nodeMenuActions,
+  readonly.value ? readonlyMenuActions
+  : hasMultiSelection.value ? multiSelectionMenuActions
+  : nodeMenuActions,
 )
 
 onWindowBlur(() => {
@@ -552,6 +582,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :style="nodeStyle"
     :class="nodeClass"
     :data-node-id="nodeId"
+    :data-frame-host="props.node.frameHost"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />
@@ -568,7 +599,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       :colorPickerOpened="colorPickerOpened"
       :currentNodeColor="nodeColor"
       :matchableColors="matchableColors"
-      :actions="nodeMenuActions"
+      :actions="menuActions"
       @setNodeColor="emit('setNodeColor', $event)"
       @closeColorPicker="colorPickerOpened = false"
       @update:hovered="menuHovered = $event"
@@ -612,7 +643,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :showDetails="detailedView"
           :expanded="expanded"
         />
-        <ResizeHandles v-if="isExpanded" bottom v-on="resizeHandles.events" />
+        <ResizeHandles v-if="isExpanded && !readonly" bottom v-on="resizeHandles.events" />
         <div
           v-if="popOutGhost"
           class="popOutGhost"
@@ -661,6 +692,15 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
 
 .ComponentWidgetTree {
   height: 100%;
+}
+
+/* A node inside a function frame is read-only: its widgets take no input. */
+.readonly .ComponentWidgetTree {
+  pointer-events: none;
+}
+
+.frameNotRun {
+  opacity: 0.5;
 }
 
 .content {

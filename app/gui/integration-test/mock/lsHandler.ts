@@ -687,6 +687,22 @@ export function clearMockExecutionContexts() {
   executionContexts.clear()
 }
 
+/** How many calls of every sampled lambda the mock engine reports (`callSampleUpdate`). */
+let mockCallSampleTotal = 3
+/** The `executionContext/setCallSample` requests received since the last reset, in order. */
+export const mockCallSampleRequests: { expressionId: string; call: number | null }[] = []
+
+/** Set how many calls the mock engine reports for every sampled lambda (0: the body never ran). */
+export function setMockCallSampleTotal(total: number) {
+  mockCallSampleTotal = total
+}
+
+/** Restore the default call count (3) and forget the requests received. */
+export function restoreMockCallSamples() {
+  mockCallSampleTotal = 3
+  mockCallSampleRequests.length = 0
+}
+
 export const mockLSHandler = async (
   method: string,
   params: object,
@@ -716,6 +732,36 @@ export const mockLSHandler = async (
     case 'executionContext/setExecutionEnvironment':
       lastExecutionEnvironment = (params as { executionEnvironment?: string }).executionEnvironment
       return {}
+    case 'executionContext/setCallSample': {
+      // The engine re-runs the lambda's host and reports the counts of the selected call, as
+      // `callSampleUpdate`, before the execution completes.
+      const { contextId, expressionId, call } = params as {
+        contextId: ContextId
+        expressionId: string
+        call: number | null
+      }
+      mockCallSampleRequests.push({ expressionId, call })
+      if (call != null) {
+        const totalCalls = mockCallSampleTotal
+        setTimeout(() =>
+          sendMessage({
+            method: 'executionContext/callSampleUpdate',
+            params: {
+              contextId,
+              samples: [
+                {
+                  expressionId,
+                  totalCalls,
+                  failedCalls: 0,
+                  ...(totalCalls > 0 ? { sampledCall: Math.min(call, totalCalls) } : {}),
+                },
+              ],
+            },
+          }),
+        )
+      }
+      return null
+    }
     case 'executionContext/push':
     case 'executionContext/pop':
     case 'executionContext/recompute': {
