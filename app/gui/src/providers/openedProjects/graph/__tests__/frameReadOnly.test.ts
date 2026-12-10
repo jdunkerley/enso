@@ -1,8 +1,11 @@
 /** @file The body nodes of an open function frame are read-only in the graph store. */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
+import { stdPath } from '@/util/projectPath'
 import { expect, test } from 'vitest'
+import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 const CODE = `main =
@@ -28,6 +31,9 @@ const spans = {
   grossExpr: rangeOf('item * rate'),
   roundExpr: rangeOf('gross.round'),
   rate: rangeOf('1.2'),
+  lambda: rangeOf(`item->
+        gross = item * rate
+        gross.round`),
 } satisfies Record<string, SourceRange>
 
 function setup() {
@@ -75,4 +81,38 @@ test('setNodeContent does not rewrite a line of the lambda', () => {
   const result = store.setNodeContent(nodeId('grossExpr'), 'item * 100')
   expect(result.ok).toBe(false)
   expect(ast.code()).toBe(before)
+})
+
+test('the body nodes of a frame whose body never ran show no value', async () => {
+  const { store, nodeId, registry, executionContext, eid } = setupFrameStore(CODE, spans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const info = () => ({
+    typeInfo: TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], []),
+    methodCall: undefined,
+    payload: { type: 'Value' as const },
+    profilingInfo: [],
+    evaluationId: 1,
+  })
+  const ids = ['host', 'grossExpr', 'roundExpr'] as const
+  for (const name of ids) registry.db.set(nodeId(name), info())
+  const read = (name: (typeof ids)[number]) => store.db.getExpressionInfo(nodeId(name))
+  // The lambda ran: its lines keep their values.
+  executionContext.callSamples.set(eid('lambda'), {
+    expressionId: eid('lambda'),
+    totalCalls: 2,
+    failedCalls: 0,
+    sampledCall: 1,
+  })
+  await nextTick()
+  expect(ids.map((name) => read(name) != null)).toEqual([true, true, true])
+  // It did not run (the input is empty): the lines show nothing, the host still has its value.
+  executionContext.callSamples.set(eid('lambda'), {
+    expressionId: eid('lambda'),
+    totalCalls: 0,
+    failedCalls: 0,
+  })
+  await nextTick()
+  expect(ids.map((name) => read(name) != null)).toEqual([true, false, false])
 })

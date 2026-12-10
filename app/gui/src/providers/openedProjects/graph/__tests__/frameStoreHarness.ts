@@ -12,8 +12,10 @@ import type { Identifier } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { vi } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, shallowReactive } from 'vue'
+import type { CallSample } from 'ydoc-shared/languageServerTypes'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
+import type { ExternalId } from 'ydoc-shared/yjsModel'
 
 const pointer: MethodPointer = {
   module: stdPath('Standard.Base.Main'),
@@ -55,9 +57,10 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const executionContext = {
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
-    callSamples: new Map(),
+    callSamples: shallowReactive(new Map<ExternalId, CallSample>()),
   }
-  const proj = { executionContext, computedValueRegistry: ComputedValueRegistry.Mock() }
+  const registry = ComputedValueRegistry.Mock()
+  const proj = { executionContext, computedValueRegistry: registry }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
   const scope = effectScope()
   const store = scope.run(() =>
@@ -65,5 +68,5 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   )!
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
-  return { store, module, mod, ast, id, eid, nodeId, executionContext, scope }
+  return { store, module, mod, ast, id, eid, nodeId, executionContext, registry, scope }
 }

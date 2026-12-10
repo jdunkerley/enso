@@ -567,6 +567,18 @@ export function createGraphStore(
     },
   )
 
+  // A lambda that was never called has no values for its lines: show none, not those of an earlier
+  // run (the input was longer then).
+  watchEffect(() => {
+    for (const [hostId, node] of db.nodeIdToNode.entries()) {
+      if (node.frameHost != null || !node.frame?.open) continue
+      const frame = db.getNodeFrame(hostId)
+      if (frame == null) continue
+      if (proj.executionContext.callSamples.get(frame.lambdaId)?.totalCalls !== 0) continue
+      for (const line of frame.body) proj.computedValueRegistry.db.delete(line.externalId)
+    }
+  })
+
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
     displacement.afterRemoval(ids, edit)
