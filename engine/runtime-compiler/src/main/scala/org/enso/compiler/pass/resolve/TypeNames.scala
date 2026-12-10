@@ -6,7 +6,14 @@ import org.enso.compiler.core.ir.MetadataStorage.MetadataPair
 import org.enso.compiler.core.ir.expression.errors
 import org.enso.compiler.core.ir.module.scope.Definition
 import org.enso.compiler.core.ir.module.scope.definition.Method
-import org.enso.compiler.core.ir.{`type`, Expression, Function, Module, Name}
+import org.enso.compiler.core.ir.{
+  `type`,
+  Expression,
+  Function,
+  Module,
+  Name,
+  Type
+}
 import org.enso.compiler.core.{CompilerError, IR}
 import org.enso.compiler.data.BindingsMap
 import org.enso.compiler.data.BindingsMap.{Resolution, ResolvedModule}
@@ -187,6 +194,13 @@ case object TypeNames extends IRPass {
   ): Expression =
     expression.transformExpressions {
       case expr if SuspendedArguments.representsSuspended(expr) => expr
+      // Only the type of a named parameter is resolved, never its name: Note
+      // [Named Parameters In Function Types].
+      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
+        NamedParameters.mapTypes(
+          fn,
+          resolveSignature(selfTypeInfo, bindingsMap, _)
+        )
       case n: Name.Literal =>
         if (selfTypeInfo.typeParams.exists(_.name == n.name)) {
           n

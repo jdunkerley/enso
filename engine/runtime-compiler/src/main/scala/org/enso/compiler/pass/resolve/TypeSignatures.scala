@@ -307,7 +307,11 @@ case object TypeSignatures extends IRPass {
   private def resolveExpression(expr: Expression): Expression = {
     expr.transformExpressions {
       case block: Expression.Block => resolveBlock(block)
-      case sig: Type.Ascription    => resolveAscription(sig)
+      // A named parameter is not an ascription to resolve: Note [Named
+      // Parameters In Function Types].
+      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
+        NamedParameters.mapTypes(fn, resolveExpression(_))
+      case sig: Type.Ascription => resolveAscription(sig)
     }
   }
 

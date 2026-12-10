@@ -12,6 +12,14 @@ The IR itself lives in `engine/runtime-parser`.
   its `knownTypingFunctions`, walked by `pass/analyse/DataflowAnalysis.scala`,
   and read by `pass/analyse/types/TypeCheckAlgorithm.java`. Grep for an existing
   node's name to find every site.
+- **A function type's parameter may be named**: `(item : Any) -> Any`. In the IR
+  it is a `Type.Ascription` of a lowercase `Name.Literal`, directly in
+  `Type.Function.args`; the name is descriptive only (no run-time check, never
+  looked up). `pass/resolve/NamedParameters.java` recognises it, and a pass that
+  walks types goes through its `mapTypes` (`TypeSignatures`, `TypeNames`,
+  `GlobalNames`, `AliasAnalysis`, which defines the name in a scope of its own,
+  and the renderers `SuggestionBuilder` and `DocsUtils`). Note [Named Parameters
+  In Function Types].
 - **`pass/lint/ArgumentDisplayCheck`** (`Warning.ArgumentDisplay`) checks the
   `arguments:` map of a definition's doc front matter (block form only): an
   unknown argument, an argument without a default, an unknown value (not

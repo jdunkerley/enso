@@ -31,6 +31,7 @@ import org.enso.compiler.pass.IRProcessingPass
 import org.enso.compiler.pass.analyse.alias.graph.GraphBuilder
 import org.enso.compiler.pass.analyse.alias.graph.Graph.Scope
 import org.enso.compiler.pass.desugar._
+import org.enso.compiler.pass.resolve.NamedParameters
 import org.enso.compiler.pass.lint.UnusedBindings
 import org.enso.persist.Persistance
 
@@ -505,6 +506,38 @@ case object AliasAnalysis extends IRPass {
               definition.id
             )
           )
+      // The name of a parameter is not a use of a variable. Like a set
+      // member's label, it is a definition, here in a scope of its own, so
+      // that it neither refers to a variable of the same name nor clashes
+      // with another parameter's: Note [Named Parameters In Function Types].
+      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
+        val args = fn.args.map { arg =>
+          val name = NamedParameters.nameOf(arg)
+          if (name == null) {
+            analyseExpression(arg, builder)
+          } else {
+            val asc        = arg.asInstanceOf[Type.Ascription]
+            val paramScope = builder.addChild()
+            val definition =
+              paramScope.newDef(name.name, name.getId, name.getExternalId)
+            val namedName = alias.AliasMetadata.updateMetadata(
+              name,
+              new alias.AliasMetadata.Occurrence(
+                paramScope.toGraph(),
+                definition.id
+              )
+            )
+            asc
+              .copyBuilder()
+              .typed(namedName)
+              .signature(analyseExpression(asc.signature, builder))
+              .build()
+          }
+        }
+        fn.copyBuilder()
+          .args(args)
+          .result(analyseExpression(fn.result, builder))
+          .build()
       case x =>
         x.mapExpressions(analyseExpression(_, builder))
     }
