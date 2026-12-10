@@ -567,6 +567,26 @@ export function createGraphStore(
     },
   )
 
+  // The `frame` metadata belongs to the lambda it was saved for. When the node holds none any more
+  // (the code was changed), drop it, or it would open a frame on a lambda written there later.
+  watch(
+    () => {
+      const stale: NodeId[] = []
+      for (const [id, node] of db.nodeIdToNode.entries()) {
+        if (node.frameHost == null && node.frame != null && db.getNodeFrame(id) == null)
+          stale.push(id)
+      }
+      return stale
+    },
+    (stale) => {
+      if (stale.length === 0) return
+      module.batchEdits(() => {
+        for (const id of stale)
+          module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
+      }, 'local:derivedMetadata')
+    },
+    { immediate: true, flush: 'post' },
+  )
   // A lambda that was never called has no values for its lines: show none, not those of an earlier
   // run (the input was longer then).
   watchEffect(() => {

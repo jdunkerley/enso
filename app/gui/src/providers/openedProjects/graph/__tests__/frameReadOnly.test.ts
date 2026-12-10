@@ -116,3 +116,24 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
   await nextTick()
   expect(ids.map((name) => read(name) != null)).toEqual([true, false, false])
 })
+
+test('the frame metadata of a node that no longer holds a lambda is cleared', async () => {
+  const code = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map 5
+    result
+`
+  const from = code.indexOf('prices.map')
+  const { store, module, mod, nodeId } = setupFrameStore(
+    code,
+    { host: SourceRange.unsafeFromBounds(from, from + 'prices.map 5'.length) },
+    'host',
+    { open: true, call: 3 },
+  )
+  await nextTick()
+  const id = store.db.idFromExternal(nodeId('host'))
+  assert(id != null)
+  expect(mod.get(id).nodeMetadata.get('frame')).toBeUndefined()
+  // Derived: not a step to undo.
+  expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')
+})
