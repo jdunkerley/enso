@@ -21,6 +21,7 @@ import {
   type LanguageServer,
 } from 'ydoc-shared/languageServer'
 import type {
+  CallSample,
   ContextId,
   Diagnostic,
   ExecutionEnvironment,
@@ -103,6 +104,8 @@ type ExecutionContextState =
        * no-op, a modify, or a detach+attach.
        */
       visualizations: Map<Uuid, NodeVisualizationConfiguration>
+      /** The sampled call of each lambda as last sent to the language server. */
+      callSampleSelections: Map<ExternalId, number>
       stack: StackItem[]
       environment: ExecutionEnvironment
     }
@@ -143,6 +146,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private _desiredStack: StackItem[] = reactive([])
   private visualizationConfigs: Map<Uuid, NodeVisualizationConfiguration> = new Map()
   private _executionEnvironment: ExecutionEnvironment = 'Design'
+  private desiredCallSamples = new Map<ExternalId, number>()
+  private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -198,6 +203,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStatus', (event) => {
       if (event.contextId == this.id) this.emit('executionStatus', [event.diagnostics])
+    })
+    this.abort.handleObserve(this.lsRpc, 'executionContext/callSampleUpdate', (event) => {
+      if (event.contextId != this.id) return
+      for (const sample of event.samples) this._callSamples.set(sample.expressionId, sample)
     })
     this.lsRpc.on('transport/closed', () => {
       // Connection closed: the created execution context is no longer available
@@ -266,6 +275,21 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       this.visualizationConfigs.set(id, configuration)
     }
     this.sync()
+  }
+
+  /**
+   * Select the sampled call of a lambda (1-based); null clears it. Re-sent when the context is
+   * recreated.
+   */
+  setCallSample(lambdaId: ExternalId, call: number | null) {
+    if (call == null) this.desiredCallSamples.delete(lambdaId)
+    else this.desiredCallSamples.set(lambdaId, call)
+    this.sync()
+  }
+
+  /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */
+  get callSamples(): ReadonlyMap<ExternalId, CallSample> {
+    return this._callSamples
   }
 
   /** See {@link LanguageServer.recomputeExecutionContext}. */
@@ -380,6 +404,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             status: 'created',
             visualizationSlotByVisId: new Map(),
             visualizations: new Map(),
+            callSampleSelections: new Map(),
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
           }
@@ -439,6 +464,37 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         return Ok()
       }
 
+      const syncCallSamples = async () => {
+        const state = newState
+        if (state.status !== 'created')
+          return Err('Cannot sync call samples when execution context is not created')
+        const send = async (lambdaId: ExternalId, call: number | null) => {
+          const result = await this.withBackoff(
+            () => this.lsRpc.setCallSample(this.id, lambdaId, call),
+            'Failed to select the sampled call',
+          )
+          if (!result.ok) return result
+          if (call == null) state.callSampleSelections.delete(lambdaId)
+          else state.callSampleSelections.set(lambdaId, call)
+          return Ok()
+        }
+        // The desired selections can change while a request is in flight: compare afresh each time.
+        while (true) {
+          const changed = Array.from(this.desiredCallSamples).find(
+            ([id, call]) => state.callSampleSelections.get(id) !== call,
+          )
+          const cleared =
+            changed ? undefined : (
+              Array.from(state.callSampleSelections.keys()).find(
+                (id) => !this.desiredCallSamples.has(id),
+              )
+            )
+          if (changed == null && cleared == null) return Ok()
+          const result = changed ? await send(...changed) : await send(cleared!, null)
+          if (!result.ok) return result
+        }
+      }
+
       const syncVisualizations = async () => {
         const state = newState
         if (state.status !== 'created')
@@ -490,6 +546,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
 
         const syncEnvResult = await syncEnvironment()
         if (!syncEnvResult.ok) return handleError(syncEnvResult.error)
+        if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
+
+        const syncCallSamplesResult = await syncCallSamples()
+        if (!syncCallSamplesResult.ok) return handleError(syncCallSamplesResult.error)
         if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
 
         this.emit('newVisualizationConfiguration', [new Set(this.visualizationConfigs.keys())])

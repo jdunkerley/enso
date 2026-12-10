@@ -424,6 +424,18 @@ export class LanguageServer extends ObservableV2<Notifications & TransportEvents
     })
   }
 
+  /**
+   * Select which call of a lambda the engine samples: expressions in the lambda's body report
+   * values for that call only. `call` is 1-based; `null` clears the selection.
+   */
+  setCallSample(
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    call: number | null,
+  ): Promise<LsRpcResult<null>> {
+    return this.request('executionContext/setCallSample', { contextId, expressionId, call })
+  }
+
   /** [Documentation](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextinterrupt) */
   interruptExecutionContext(contextId: ContextId): Promise<LsRpcResult<void>> {
     return this.request('executionContext/interrupt', { contextId })

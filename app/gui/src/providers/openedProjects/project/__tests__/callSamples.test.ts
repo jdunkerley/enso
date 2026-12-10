@@ -1,0 +1,156 @@
+/**
+ * @file The execution context's call sampling: `setCallSample` selects the sampled call of a lambda
+ * on the Language Server, and `callSampleUpdate` notifications fill `callSamples`.
+ */
+import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
+import { AbortScope } from '@/util/net'
+import { ProjectPath } from '@/util/projectPath'
+import type { Identifier } from '@/util/qualifiedName'
+import { afterEach, expect, test, vi } from 'vitest'
+import { YjsChannel } from 'ydoc-channel'
+import { LanguageServer } from 'ydoc-shared/languageServer'
+import type { CallSample, ContextId, Uuid } from 'ydoc-shared/languageServerTypes'
+import { YjsTransport } from 'ydoc-shared/util/net/YjsTransport'
+import { DistributedProject, type ExternalId } from 'ydoc-shared/yjsModel'
+import * as Y from 'yjs'
+import { ExecutionContext } from '../executionContext'
+
+const LAMBDA = '11111111-1111-1111-1111-111111111111' as ExternalId
+const OTHER_LAMBDA = '22222222-2222-2222-2222-222222222222' as ExternalId
+
+interface Request {
+  method: string
+  params: Record<string, unknown>
+}
+
+const scopes: AbortScope[] = []
+afterEach(() => {
+  for (const scope of scopes.splice(0)) scope.dispose('test end')
+})
+
+/** An execution context connected to a stand-in Language Server that records the requests. */
+function setup() {
+  const doc = new Y.Doc()
+  const server = new YjsChannel<string>(doc, 'ls')
+  const requests: Request[] = []
+  server.subscribe((raw) => {
+    const message = JSON.parse(raw)
+    if (typeof message.method !== 'string' || message.id == null) return
+    requests.push({ method: message.method, params: message.params })
+    const result =
+      message.method === 'session/initProtocolConnection' ? { contentRoots: [] }
+      : message.method === 'executionContext/create' ?
+        {
+          contextId: message.params.contextId,
+          canModify: { method: 'canModify', registerOptions: {} },
+          receivesUpdates: { method: 'receivesUpdates', registerOptions: {} },
+        }
+      : null
+    queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result })))
+  })
+  const notify = (method: string, params: object) =>
+    server.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
+  const ls = new LanguageServer(crypto.randomUUID() as Uuid, new YjsTransport(doc, 'ls'))
+  const abort = new AbortScope()
+  scopes.push(abort)
+  const main = ProjectPath.create(undefined, 'Main' as Identifier)
+  const context = new ExecutionContext(
+    ls,
+    {
+      methodPointer: { module: main, definedOnType: main, name: 'main' as Identifier },
+      positionalArgumentsExpressions: [],
+    },
+    abort,
+    mockProjectNameStore(),
+    new DistributedProject(new Y.Doc()),
+  )
+  const sampleRequests = () =>
+    requests.filter((r) => r.method === 'executionContext/setCallSample').map((r) => r.params)
+  const creations = () => requests.filter((r) => r.method === 'executionContext/create').length
+  return { ls, context, notify, sampleRequests, creations }
+}
+
+function sample(expressionId: ExternalId, totalCalls: number, sampledCall?: number): CallSample {
+  return {
+    expressionId,
+    totalCalls,
+    failedCalls: 0,
+    ...(sampledCall != null ? { sampledCall } : {}),
+  }
+}
+
+test('setCallSample sends the selection, and null clears it', async () => {
+  const { context, sampleRequests } = setup()
+  context.setCallSample(LAMBDA, 2)
+  await vi.waitFor(() =>
+    expect(sampleRequests()).toEqual([{ contextId: context.id, expressionId: LAMBDA, call: 2 }]),
+  )
+  context.setCallSample(LAMBDA, null)
+  await vi.waitFor(() =>
+    expect(sampleRequests()).toEqual([
+      { contextId: context.id, expressionId: LAMBDA, call: 2 },
+      { contextId: context.id, expressionId: LAMBDA, call: null },
+    ]),
+  )
+})
+
+test('an unchanged selection is not sent again', async () => {
+  const { context, sampleRequests } = setup()
+  context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
+  context.setCallSample(LAMBDA, 1)
+  context.setCallSample(OTHER_LAMBDA, 3)
+  await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2))
+  expect(sampleRequests()[1]).toEqual({
+    contextId: context.id,
+    expressionId: OTHER_LAMBDA,
+    call: 3,
+  })
+})
+
+test('a callSampleUpdate for this context fills callSamples', async () => {
+  const { context, notify } = setup()
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 3, 2), sample(OTHER_LAMBDA, 0)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 2)))
+  expect(context.callSamples.get(OTHER_LAMBDA)).toEqual(sample(OTHER_LAMBDA, 0))
+  // A later update replaces the counts of the lambdas it names and keeps the others.
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 5, 5)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)?.totalCalls).toBe(5))
+  expect(context.callSamples.get(OTHER_LAMBDA)?.totalCalls).toBe(0)
+})
+
+test('a callSampleUpdate for another context is ignored', async () => {
+  const { context, notify } = setup()
+  notify('executionContext/callSampleUpdate', {
+    contextId: crypto.randomUUID() as ContextId,
+    samples: [sample(LAMBDA, 3, 1)],
+  })
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(OTHER_LAMBDA, 1, 1)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+})
+
+test('the selections are sent again after the context is recreated', async () => {
+  const { ls, context, sampleRequests, creations } = setup()
+  context.setCallSample(LAMBDA, 2)
+  context.setCallSample(OTHER_LAMBDA, 1)
+  await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2))
+  context.setCallSample(OTHER_LAMBDA, null)
+  await vi.waitFor(() => expect(sampleRequests().at(-1)?.call).toBe(null))
+  const before = sampleRequests().length
+  // The connection was lost: the context on the server is gone and is created again.
+  ls.emit('transport/closed', [])
+  await vi.waitFor(() => expect(creations()).toBe(2))
+  await vi.waitFor(() => expect(sampleRequests().length).toBe(before + 1))
+  // Only the live selection is sent; a cleared one needs nothing on a new context.
+  expect(sampleRequests().at(-1)).toEqual({ contextId: context.id, expressionId: LAMBDA, call: 2 })
+})

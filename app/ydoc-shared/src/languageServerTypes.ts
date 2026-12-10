@@ -349,6 +349,20 @@ export interface VisualizationConfiguration {
   positionalArgumentsExpressions?: string[]
 }
 
+/**
+ * The counts of one sampled lambda after an execution (`executionContext/callSampleUpdate`). A
+ * call is one execution of the lambda's body; call numbers are 1-based.
+ */
+export interface CallSample {
+  /** The lambda expression; the outermost lambda of a curried chain. */
+  expressionId: ExpressionId
+  totalCalls: number
+  failedCalls: number
+  firstFailedCall?: number
+  /** The call whose values were reported: the selected one, clamped to `totalCalls`. */
+  sampledCall?: number
+}
+
 export type SuggestionDatabaseUpdates = {
   updates: SuggestionsDatabaseUpdate[]
   currentVersion: number
@@ -364,6 +378,10 @@ export type Notifications = {
   }) => void
   'executionContext/executionFailed': (param: { contextId: ContextId; message: string }) => void
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
+  'executionContext/callSampleUpdate': (param: {
+    contextId: ContextId
+    samples: CallSample[]
+  }) => void
   'executionContext/executionStatus': (param: {
     contextId: ContextId
     diagnostics: Diagnostic[]
