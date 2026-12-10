@@ -18,8 +18,10 @@ The IR itself lives in `engine/runtime-parser`.
   looked up). `pass/resolve/NamedParameters.java` recognises it, and a pass that
   walks types goes through its `mapTypes` (`TypeSignatures`, `TypeNames`,
   `GlobalNames`, `AliasAnalysis`, which defines the name in a scope of its own,
-  and the renderers `SuggestionBuilder` and `DocsUtils`). Note [Named Parameters
-  In Function Types].
+  and the renderers `SuggestionBuilder` and `DocsUtils`). Code that reads the
+  arguments of a method's signature (`SuspendedArguments.toSegments`) must
+  unwrap a name with `NamedParameters.typeOf`. Note [Named Parameters In
+  Function Types].
 - **`pass/lint/ArgumentDisplayCheck`** (`Warning.ArgumentDisplay`) checks the
   `arguments:` map of a definition's doc front matter (block form only): an
   unknown argument, an argument without a default, an unknown value (not

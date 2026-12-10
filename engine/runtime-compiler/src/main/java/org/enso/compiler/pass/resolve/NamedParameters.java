@@ -38,6 +38,8 @@ public final class NamedParameters {
    *   type set member's label: every name keeps its alias information (later
    *   passes require it), and the name neither refers to a variable of the
    *   same spelling nor clashes with another parameter's;
+   * - `SuspendedArguments` reads the arguments of a method's signature, and
+   *   unwraps a name (`typeOf`): `(x : Suspended)` suspends as `Suspended`;
    * - `SuggestionBuilder` renders it as `(name : Type)`, so the suggestion
    *   database's `reprType` keeps the name, and `DocsUtils` as `(name:Type)`
    *   in the API signature files (`docs/api`). A method's own arguments are
