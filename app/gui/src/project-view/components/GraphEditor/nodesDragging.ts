@@ -27,6 +27,17 @@ interface PartialVec2 {
 }
 
 /**
+ * The ids of the nodes dragged nodes snap to: the others, except the lines of a function frame,
+ * which only their frame places.
+ */
+export function snapTargets(
+  nodes: ReadonlyMap<NodeId, { frameHost: NodeId | undefined }>,
+  dragged: { has(id: NodeId): boolean },
+): Iterable<NodeId> {
+  return iter.filter(nodes.keys(), (id) => !dragged.has(id) && nodes.get(id)?.frameHost == null)
+}
+
+/**
  * Snap Grid for dragged nodes.
  *
  * Created from existing nodes' rects, it allows "snapping" dragged nodes to another nodes on
@@ -236,11 +247,8 @@ export function useNodesDragging() {
 
     private createSnapGrid() {
       const nonDraggedRects = computed(() => {
-        const nonDraggedNodes = iter.filter(
-          graph.value.db.nodeIds(),
-          (id) => !this.draggedNodes.has(id),
-        )
-        return Array.from(nonDraggedNodes, (id) => graph.value.nodeRects.get(id)!)
+        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes)
+        return Array.from(targets, (id) => graph.value.nodeRects.get(id)!)
       })
       return new SnapGrid(nonDraggedRects)
     }
