@@ -980,6 +980,63 @@ object Runtime {
     final case class RecomputeContextResponse(contextId: ContextId)
         extends ApiResponse
 
+    /** A Request sent from the client to the runtime server, to select which
+      * call of a lambda is sampled: the expressions in the lambda's body
+      * report their values only during that call. A call is one execution of
+      * the lambda's body.
+      *
+      * @param contextId the context's id
+      * @param expressionId the id of the lambda expression; for a curried
+      * chain (`index-> item-> body`) the outermost lambda's
+      * @param call the 1-based call number, or `None` to clear the selection
+      */
+    @named("setCallSampleRequest")
+    final case class SetCallSampleRequest(
+      contextId: ContextId,
+      expressionId: ExpressionId,
+      call: Option[Int]
+    ) extends ApiRequest
+
+    /** A response sent from the server upon handling the
+      * [[SetCallSampleRequest]].
+      *
+      * @param contextId the context's id
+      */
+    @named("setCallSampleResponse")
+    final case class SetCallSampleResponse(contextId: ContextId)
+        extends ApiResponse
+
+    /** The calls of a selected lambda during one execution.
+      *
+      * @param expressionId the id of the lambda expression
+      * @param totalCalls how many times the lambda's body ran
+      * @param failedCalls how many of those calls returned a dataflow error
+      * or were left by a panic
+      * @param firstFailedCall the number of the first failed call
+      * @param sampledCall the call whose values were reported: the selected
+      * call, or the last one when there were fewer calls; `None` when there
+      * were no calls
+      */
+    final case class CallSample(
+      expressionId: ExpressionId,
+      totalCalls: Int,
+      failedCalls: Int,
+      firstFailedCall: Option[Int],
+      sampledCall: Option[Int]
+    )
+
+    /** Sent after an execution that ran the expression holding at least one
+      * selected lambda, before [[ExecutionComplete]].
+      *
+      * @param contextId the context's id
+      * @param samples one entry per selected lambda that was evaluated
+      */
+    @named("callSampleUpdate")
+    final case class CallSampleUpdate(
+      contextId: ContextId,
+      samples: Vector[CallSample]
+    ) extends ApiNotification
+
     /** A Request sent from the client to the runtime server, to interrupt
       * the execution context.
       *

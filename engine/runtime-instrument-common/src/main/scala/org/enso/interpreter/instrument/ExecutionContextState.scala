@@ -1,6 +1,6 @@
 package org.enso.interpreter.instrument
 
-import org.enso.polyglot.runtime.Runtime.Api.StackItem
+import org.enso.polyglot.runtime.Runtime.Api.{ExpressionId, StackItem}
 
 import scala.collection.mutable
 
@@ -9,10 +9,13 @@ import scala.collection.mutable
   * @param stack the current call stack for the execution context
   * @param visualizations the holder of all visualizations attached to the
   *                       execution context
+  * @param callSamples the sampled call (1-based) of each selected lambda, by
+  *                    the lambda's expression id
   */
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
-  visualizations: VisualizationHolder
+  visualizations: VisualizationHolder,
+  callSamples: mutable.Map[ExpressionId, Int] = mutable.Map()
 ) {
   def close(): Unit = {
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())

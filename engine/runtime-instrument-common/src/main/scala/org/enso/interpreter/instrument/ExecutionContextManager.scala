@@ -93,6 +93,40 @@ class ExecutionContextManager {
     * @param contextId the identifier of the execution context
     * @return true if the context is stored or false otherwise
     */
+  /** Selects which call of a lambda is sampled, or clears the selection.
+    *
+    * @param contextId the execution context
+    * @param expressionId the id of the lambda expression
+    * @param call the 1-based call number, or `None` to clear it
+    * @return `false` if the context does not exist
+    */
+  def setCallSample(
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    call: Option[Int]
+  ): Boolean =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state) =>
+          call match {
+            case Some(n) => state.callSamples.update(expressionId, n)
+            case None    => state.callSamples.remove(expressionId)
+          }
+          true
+        case None => false
+      }
+    }
+
+  /** The sampled call of each selected lambda of a context.
+    *
+    * @param contextId the execution context
+    * @return the selected call by the lambda's expression id
+    */
+  def getCallSamples(contextId: ContextId): Map[ExpressionId, Int] =
+    synchronized {
+      contexts.get(contextId).map(_.callSamples.toMap).getOrElse(Map())
+    }
+
   def contains(contextId: ContextId): Boolean =
     synchronized {
       contexts.contains(contextId)

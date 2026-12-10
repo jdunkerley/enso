@@ -301,4 +301,37 @@ class RuntimeCallSampleTest
     visualizationTexts(responses, visMain) shouldEqual Seq("[38.5, 25, 61]")
     visGross should not be null
   }
+
+  it should "refuse a call sample for an unknown context" in {
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, UUID.randomUUID(), Some(2))
+      )
+    )
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.ContextNotExistError(contextId))
+    )
+  }
+
+  it should "accept a call sample for a known context" in {
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, UUID.randomUUID(), Some(2))
+      )
+    )
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.SetCallSampleResponse(contextId))
+    )
+    context.receiveNone shouldEqual None
+  }
 }
