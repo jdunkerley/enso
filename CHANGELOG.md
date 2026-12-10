@@ -2,6 +2,13 @@
 
 #### Enso IDE
 
+- [A function written in place as an argument, such as the `item-> ...` of
+  `prices.map`, can be opened below its component as a frame of components: its
+  parameters are inputs, each line of its body is a component, and values from
+  outside connect straight in. A stepper picks which call of the function the
+  components show values for. Closed, the component shows the function's
+  parameters and its number of steps (`item -> 2 steps`). The frame cannot be
+  edited yet.][977]
 - [The slider of a number argument with a minimum and a maximum, such as the
   month of `Date.new`, shows its filled part clearly, also on a selected
   node.][967]
@@ -635,6 +642,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[977]: https://github.com/jdunkerley/enso/pull/977
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
