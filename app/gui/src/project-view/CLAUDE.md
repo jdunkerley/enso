@@ -121,6 +121,29 @@ saved in its metadata (`displaced`). Four things to keep:
 
 The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
+## Function frames
+
+A lambda written as an argument (`prices.map item-> …`) opens into a frame below
+its node (spec `docs/superpowers/specs/2026-12-10-function-frames-design.md`).
+Read-only for now (#977):
+
+- **The model** is `$/providers/openedProjects/graph/functionFrame.ts`
+  (`functionFrameOf`: the first lambda-literal argument of the node's outermost
+  call; a curried chain is one frame). The host's `frame` metadata
+  (`{ open, call }`) is saved in the file and is the only state.
+- **Body nodes are real graph-database nodes** (`frameHost` set), created by
+  `GraphDb.updateNodes` while the frame is open, so values, hover and
+  visualizations work unchanged. Their `position` is not metadata: the graph
+  store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory.
+  Anything that iterates `nodeIdToNode` for editing must skip them: selection
+  (`isValid`), displacement and the output ports already do.
+- **Edges**: a parameter's edges start at its input chip, the host's value
+  leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
+  frame are not clickable.
+- **Call sampling**: the graph store sends `setCallSample` for every open
+  frame's lambda (and `null` when it closes); the counts come back in
+  `executionContext.callSamples`. The GUI computes no values itself.
+
 ## Visualizations
 
 Each visualization in `components/visualizations/` is compiled as a **custom
