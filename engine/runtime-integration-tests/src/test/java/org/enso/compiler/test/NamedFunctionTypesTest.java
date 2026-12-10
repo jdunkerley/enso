@@ -138,12 +138,144 @@ public class NamedFunctionTypesTest {
     assertTrue("It fails: " + named, named.startsWith("exception: "));
   }
 
+  /**
+   * A signature line adds no run-time check, so a non-function is passed through to the call
+   * (`function 3`) and fails only there, named or not. This verifies equal behaviour, not that the
+   * signature line checks anything.
+   */
   @Test
-  public void aNonFunctionFailsAsForAnUnnamedFunctionTypeOnASignatureLine() {
+  public void aSignatureLineBehavesAsForAnUnnamedFunctionType() {
     var unnamed = failureOfSignatureApplyingTo("(Any -> Any)", "named_sig_unnamed");
     var named = failureOfSignatureApplyingTo("((item : Any) -> Any)", "named_sig_named");
     assertEquals(unnamed, named);
     assertTrue("It fails: " + named, named.startsWith("exception: "));
+  }
+
+  @Test
+  public void theTypeOfANamedParameterIsStillResolvedOnASignatureLine() {
+    var code =
+        """
+        from Standard.Base import all
+
+        my_map : ((item : Missing_Type) -> Any) -> Any
+        my_map function = function 3
+
+        main = my_map (x-> x+1)
+        """;
+    var out = compilationFailure(code, "named_sig_missing");
+    assertTrue(
+        "Reports the missing type: " + out,
+        out.contains("The name `Missing_Type` could not be found"));
+    assertTrue("Does not report the parameter name: " + out, !out.contains("`item`"));
+  }
+
+  /**
+   * An ascription anywhere but directly in the parameters of a function type keeps its meaning (the
+   * name is looked up as a type name). The outcome is the one of the compiler before named
+   * parameters existed: ``The name `x` could not be found``.
+   */
+  @Test
+  public void anAscriptionOutsideTheParametersKeepsItsMeaning() {
+    var resultOnASignatureLine =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : Integer -> (x : Integer)
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_result_ascription");
+    assertTrue(
+        resultOnASignatureLine, resultOnASignatureLine.contains("The name `x` could not be found"));
+
+    var resultInAnArgument =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            type My
+                Value v
+
+                apply self (function : Integer -> (x : Integer)) = function self.v
+
+            main = (My.Value 3).apply x-> x
+            """,
+            "named_result_ascription_arg");
+    assertTrue(resultInAnArgument, resultInAnArgument.contains("The name `x` could not be found"));
+  }
+
+  /** A parameter spelled like a type is not a name: the old meaning, an unknown type, is kept. */
+  @Test
+  public void aParameterNamedLikeATypeIsNotANamedParameter() {
+    var onASignatureLine =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : (Foo : Any) -> Any
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_upper_sig");
+    assertTrue(onASignatureLine, onASignatureLine.contains("The name `Foo` could not be found"));
+
+    var inAnArgument =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            type My
+                Value v
+
+                apply self (function : (Foo : Any) -> Any) = function self.v
+
+            main = (My.Value 3).apply x-> x
+            """,
+            "named_upper_arg");
+    assertTrue(inAnArgument, inAnArgument.contains("The name `Foo` could not be found"));
+  }
+
+  /** {@code (x : Suspended)} suspends the argument exactly as {@code Suspended} does. */
+  @Test
+  public void aNamedSuspendedParameterIsNotEvaluatedWhenUnused() {
+    var code =
+        """
+        from Standard.Base import all
+
+        ignore_unnamed : Suspended -> Integer
+        ignore_unnamed x = 1
+
+        ignore_named : (x : Suspended) -> Integer
+        ignore_named x = 1
+
+        ignore_second : Integer -> (x : Suspended) -> Integer
+        ignore_second n x = n
+
+        main =
+            IO.println (ignore_unnamed (IO.println "evaluated unnamed"))
+            IO.println (ignore_named (IO.println "evaluated named"))
+            IO.println (ignore_named (Panic.throw "unused"))
+            IO.println (ignore_second 2 (IO.println "evaluated second"))
+        """;
+    ctx.evalModule(code, "named_suspended", "main");
+    // The unused arguments are reported as warnings; only the program's output matters.
+    var output =
+        ctx.getStdOut().replace("\r\n", "\n").lines().filter(l -> !l.contains("warning:")).toList();
+    assertEquals(java.util.List.of("1", "1", "1", "2"), output);
+  }
+
+  private static String compilationFailure(String code, String moduleName) {
+    try {
+      var res = ctx.evalModule(code, moduleName, "main");
+      fail("Expecting a compilation failure, not: " + res);
+      return null;
+    } catch (PolyglotException e) {
+      assertTrue("It is a syntax error: " + e.getMessage(), e.isSyntaxError());
+      return ctx.getOut();
+    }
   }
 
   private static String failureOfApplyingTo(String argument, String moduleName) {

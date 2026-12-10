@@ -3,6 +3,7 @@ package org.enso.compiler.pass.analyse.alias.graph.test
 import org.enso.compiler.Passes
 import org.enso.compiler.pass.analyse.FramePointer
 import org.enso.compiler.pass.analyse.FrameAnalysisMeta
+import org.enso.compiler.pass.analyse.FrameVariableNames
 import org.enso.compiler.context.{FreshNameSupply, ModuleContext}
 import org.enso.compiler.core.IR
 import org.enso.compiler.core.ir.{
@@ -28,6 +29,7 @@ import org.enso.compiler.pass.analyse.{
 import org.enso.compiler.pass.resolve.GlobalNames
 import org.enso.compiler.test.CompilerTest
 
+import scala.jdk.CollectionConverters._
 import scala.reflect.ClassTag
 
 class FramePointerAnalysisTest extends CompilerTest {
@@ -235,6 +237,57 @@ class FramePointerAnalysisTest extends CompilerTest {
         findIRElement[DefinitionArgument.Specified](ir, _.name.name == "y")
       expectFramePointer(xArg, new FramePointer(0, 1))
       expectFramePointer(yArg, new FramePointer(0, 2))
+    }
+
+    "give the names of a function type's parameters no frame slot" in {
+      // Alias analysis defines such a name in a scope of its own: Note [Named
+      // Parameters In Function Types]. No frame (so no debugger local, no
+      // slot) may pick it up.
+      implicit val ctx: ModuleContext = mkModuleContext
+      val ir =
+        """
+          |type My_Any
+          |type My_Type
+          |    Cons (function : (item : My_Any) -> My_Any)
+          |
+          |    apply self (callback : (index : My_Any) -> (value : My_Any) -> My_Any) = callback self self
+          |
+          |fold_all : My_Any -> ((accumulator : My_Any) -> (element : My_Any) -> My_Any) -> My_Any
+          |fold_all init function = function init init
+          |""".stripMargin.preprocessModule.analyse
+      val parameterNames =
+        Set("item", "index", "value", "accumulator", "element")
+
+      val namesInTypes = findIRElements[Name.Literal](
+        ir,
+        n => parameterNames.contains(n.name)
+      )
+      withClue("The names of the parameters are in the IR, with alias info") {
+        namesInTypes.map(_.name).toSet shouldEqual Set(
+          "item",
+          "index",
+          "value"
+        )
+        namesInTypes.foreach { n =>
+          n.passData.get(AliasAnalysis) shouldBe defined
+        }
+      }
+      withClue("No parameter name has a frame pointer") {
+        namesInTypes.foreach { n => findFP(n) shouldBe empty }
+      }
+      withClue("No frame lists a parameter name as a variable") {
+        val frameNames = ir
+          .preorder()
+          .flatMap { child =>
+            child.passData.get(FramePointerAnalysis) match {
+              case Some(v: FrameVariableNames) =>
+                v.variableNames().asScala.toList
+              case _ => Nil
+            }
+          }
+        frameNames should not be empty
+        frameNames.filter(parameterNames.contains) shouldBe empty
+      }
     }
 
     "attach frame pointers to synthetic self argument" in {
