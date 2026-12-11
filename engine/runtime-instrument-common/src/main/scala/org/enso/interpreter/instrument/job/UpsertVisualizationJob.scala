@@ -142,6 +142,8 @@ class UpsertVisualizationJob(
 
     if (result.isDefined) {
       // the run computes the value only if the sampled call runs again
+      // (unless the frame keeps it: Note [A Selection Is Answered Once] in
+      // CallSampler)
       ProgramExecutionSupport.markSampledBodyUnanswered(
         config.executionContextId,
         expressionId

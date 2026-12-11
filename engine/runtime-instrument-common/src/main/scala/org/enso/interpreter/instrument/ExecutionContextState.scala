@@ -20,14 +20,17 @@ import scala.collection.mutable
   * @param callSampleAsks how many times each selected lambda was asked to be
   *                       answered again (Note [A Selection Is Answered Once]
   *                       in CallSampler)
+  * @param answeredCallSamples the call a run answered for each selected
+  *                            lambda, kept until the selection changes
   */
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
   visualizations: VisualizationHolder,
-  callSamples: mutable.Map[ExpressionId, Int]      = mutable.Map(),
-  unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set(),
-  resolvedCallSamples: mutable.Set[ExpressionId]   = mutable.Set(),
-  callSampleAsks: mutable.Map[ExpressionId, Long]  = mutable.Map()
+  callSamples: mutable.Map[ExpressionId, Int]         = mutable.Map(),
+  unansweredCallSamples: mutable.Set[ExpressionId]    = mutable.Set(),
+  resolvedCallSamples: mutable.Set[ExpressionId]      = mutable.Set(),
+  callSampleAsks: mutable.Map[ExpressionId, Long]     = mutable.Map(),
+  answeredCallSamples: mutable.Map[ExpressionId, Int] = mutable.Map()
 ) {
   def close(): Unit = {
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())

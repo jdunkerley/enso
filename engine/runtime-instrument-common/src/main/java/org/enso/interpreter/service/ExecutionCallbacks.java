@@ -354,6 +354,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       if (!info.isInSampledLambda()) {
         // Note [A Sampled Body Holds No Method Calls Of The Frame]
         cache.putCall(nodeId, call);
+      } else if (alwaysSend) {
+        // Note [The Sampled Call's Values Are Kept]
+        cache.retain(nodeId, result);
       }
     } else {
       newValueCached = new RuntimeCache.CacheOfferResult(false, false);
@@ -387,6 +390,22 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       methodCallsCache.setExecuted(nodeId);
     }
   }
+
+  /* Note [The Sampled Call's Values Are Kept]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The cache keeps only the values of cache preferences, and the
+   * expressions of a lambda's body are rarely among them, so a
+   * visualization attached to a body node found no value and asked for
+   * the sampled call to run again: a whole evaluation of the host (all
+   * 100,000 calls of a `map`) for a value the run had just computed. The
+   * values the sampled call reports are therefore kept in the frame's
+   * cache. They never answer the body's expressions themselves (Note [No
+   * Cached Values In A Sampled Lambda]); they serve the visualizations
+   * attached after the run (UpsertVisualizationJob takes a cached value
+   * at once, and a deferred one is evaluated from the cache when a run
+   * ends). A new selection drops them (SetCallSampleCmd), since they
+   * belong to the call selected before.
+   */
 
   /* Note [A Sampled Body Holds No Method Calls Of The Frame]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
