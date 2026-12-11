@@ -295,4 +295,7 @@ object ExecutionApi {
   case class ModuleNotFoundError(moduleName: String)
       extends Error(2005, s"Module not found [$moduleName]")
 
+  case object InvalidCallSampleError
+      extends Error(2006, "Invalid call sample: calls are numbered from 1")
+
 }

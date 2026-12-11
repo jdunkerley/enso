@@ -122,6 +122,20 @@ class ExecutionContextManager {
       }
     }
 
+  /** Clears the selections of lambdas, as [[setCallSample]] with `None`
+    * does for one.
+    *
+    * @param contextId the execution context
+    * @param expressionIds the ids of the lambda expressions
+    */
+  def removeCallSamples(
+    contextId: ContextId,
+    expressionIds: Iterable[ExpressionId]
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach(_.callSamples --= expressionIds)
+    }
+
   /** The sampled call of each selected lambda of a context.
     *
     * @param contextId the execution context

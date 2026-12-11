@@ -25,12 +25,19 @@ class SetCallSampleCmd(
     ctx: RuntimeContext,
     ec: ExecutionContext
   ): Future[Unit] =
-    if (ctx.contextManager.contains(request.contextId)) {
-      setSample() flatMap (scheduleExecutionIfNeeded(_))
-    } else {
+    if (!ctx.contextManager.contains(request.contextId)) {
       Future {
         reply(Api.ContextNotExistError(request.contextId))
       }
+    } else if (request.call.exists(_ < 1)) {
+      // calls are numbered from 1; the selection is left as it was
+      Future {
+        reply(
+          Api.InvalidCallSampleError(request.contextId, request.call.get)
+        )
+      }
+    } else {
+      setSample() flatMap (scheduleExecutionIfNeeded(_))
     }
 
   private def setSample()(implicit
@@ -50,7 +57,7 @@ class SetCallSampleCmd(
           ctx.contextManager.setCallSample(
             request.contextId,
             request.expressionId,
-            request.call.map(Math.max(_, 1))
+            request.call
           )
           val stack = ctx.contextManager.getStack(request.contextId)
           if (stack.nonEmpty) {

@@ -358,12 +358,27 @@ object ProgramExecutionSupport {
               )
           )
       }
+      // Note [A Selection Ends With Its Lambda]
+      val gone = selections.keySet -- lambdas.map(_.lambda.id)
+      if (gone.nonEmpty) {
+        ctx.contextManager.removeCallSamples(contextId, gone)
+      }
       new CallSampler(
         selections.view.mapValues(Integer.valueOf).toMap.asJava,
         lambdas.asJava
       )
     }
   }
+
+  /* Note [A Selection Ends With Its Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A selection names a lambda by its expression id. When an edit removes
+   * the lambda, no module holds the id any more, and the selection is
+   * forgotten when the context next runs: a lambda given the same id later
+   * (by an id map, say) is not sampled until it is selected again. The
+   * modules are compiled before a run (EnsureCompiledJob), so the lookup
+   * sees the edit.
+   */
 
   /** The ranges of the lambdas written inside a sampled lambda that have no
     * selection of their own: their expressions must not report once per call

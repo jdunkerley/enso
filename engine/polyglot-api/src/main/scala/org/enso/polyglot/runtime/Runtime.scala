@@ -1154,6 +1154,17 @@ object Runtime {
     @named("emptyStackError")
     final case class EmptyStackError(contextId: ContextId) extends Error
 
+    /** An error response signifying that a [[SetCallSampleRequest]] selects a
+      * call below 1 (calls are numbered from 1). The selection is left as it
+      * was.
+      *
+      * @param contextId the context's id
+      * @param call the call that was asked for
+      */
+    @named("invalidCallSampleError")
+    final case class InvalidCallSampleError(contextId: ContextId, call: Int)
+        extends Error
+
     /** An error response signifying that stack item is invalid.
       *
       * @param contextId the context's id

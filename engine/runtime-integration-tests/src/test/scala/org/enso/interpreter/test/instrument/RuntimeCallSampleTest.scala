@@ -1050,4 +1050,73 @@ class RuntimeCallSampleTest
       )
     )
   }
+
+  it should "refuse a call below 1" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSample(contextId, program.id("lambda"), Some(2))
+
+    for (call <- Seq(0, -1)) {
+      val requestId = UUID.randomUUID()
+      context.send(
+        Api.Request(
+          requestId,
+          Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(call))
+        )
+      )
+      context.receive shouldEqual Some(
+        Api.Response(requestId, Api.InvalidCallSampleError(contextId, call))
+      )
+      context.receiveNone shouldEqual None
+    }
+    // the selection made before is kept: clearing an unselected id runs the
+    // context again from `rate`, which feeds the lambda's host
+    val responses = setCallSample(contextId, program.id("rate"), None)
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+    )
+  }
+
+  it should "forget the selection of a lambda that an edit removed" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) should not be empty
+
+    // the lambda is replaced: its id is gone
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val from   = program.position(lambda)
+    val to = model.Position(
+      from.line + 2,
+      "        gross + 1".length
+    )
+    editFile(from, to, "item-> item")
+    val removed = receiveExecution(contextId)
+    sampleUpdates(removed) shouldBe empty
+
+    // a lambda gets the old id again: it was not selected
+    val start = program.code.indexOf(lambda)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(start, start + "item-> item".length) ->
+                program.id("lambda")
+              )
+            )
+          )
+        )
+      )
+    )
+    val again = receiveExecution(contextId)
+    sampleUpdates(again) shouldBe empty
+  }
 }

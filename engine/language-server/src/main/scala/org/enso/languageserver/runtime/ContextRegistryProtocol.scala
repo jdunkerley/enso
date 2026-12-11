@@ -426,6 +426,14 @@ object ContextRegistryProtocol {
     */
   case class EmptyStackError(contextId: ContextId) extends Failure
 
+  /** Signals that a call sample selects a call below 1.
+    *
+    * @param contextId execution context identifier
+    * @param call the call that was asked for
+    */
+  case class InvalidCallSampleError(contextId: ContextId, call: Int)
+      extends Failure
+
   /** Signals that stack item is invalid in this context.
     *
     * @param contextId execution context identifier

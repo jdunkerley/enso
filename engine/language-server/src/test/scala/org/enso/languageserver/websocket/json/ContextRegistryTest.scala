@@ -710,6 +710,63 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
       client.expectJson(json.ok(3))
     }
 
+    "refuse a call sample below 1" in {
+      val client = getInitialisedWsClient()
+
+      // create context
+      client.send(json.executionContextCreateRequest(1))
+      val (requestId, contextId) =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(requestId, Api.CreateContextRequest(contextId)) =>
+            (requestId, contextId)
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId,
+        Api.CreateContextResponse(contextId)
+      )
+      client.expectJson(json.executionContextCreateResponse(1, contextId))
+
+      val lambdaId = UUID.randomUUID()
+      client.send(
+        json"""
+          { "jsonrpc": "2.0",
+            "method": "executionContext/setCallSample",
+            "id": 2,
+            "params": {
+              "contextId": $contextId,
+              "expressionId": $lambdaId,
+              "call": 0
+            }
+          }
+          """
+      )
+      val requestId2 =
+        runtimeConnectorProbe.receiveN(1).head match {
+          case Api.Request(
+                requestId,
+                Api.SetCallSampleRequest(`contextId`, `lambdaId`, Some(0))
+              ) =>
+            requestId
+          case msg =>
+            fail(s"Unexpected message: $msg")
+        }
+      runtimeConnectorProbe.lastSender ! Api.Response(
+        requestId2,
+        Api.InvalidCallSampleError(contextId, 0)
+      )
+      client.expectJson(json"""
+          { "jsonrpc": "2.0",
+            "id" : 2,
+            "error" : {
+              "code" : 2006,
+              "message" : "Invalid call sample: calls are numbered from 1"
+            }
+          }
+          """)
+    }
+
     "reply AccessDenied when setting a call sample of a context it doesn't hold" in {
       val client = getInitialisedWsClient()
       client.send(
