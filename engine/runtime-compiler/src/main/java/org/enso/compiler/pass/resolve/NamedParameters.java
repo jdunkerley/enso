@@ -31,7 +31,10 @@ public final class NamedParameters {
    * type must not look the name up:
    *
    * - `TypeSignatures` leaves the ascription in place instead of turning it
-   *   into its typed expression with a signature attached;
+   *   into its typed expression with a signature attached. That holds for a
+   *   function type reached through an expression-level ascription too
+   *   (`(x-> x) : (item : Integer) -> Integer`), whose signature is a
+   *   `Type.Function` itself and so is not walked by `resolveExpression`;
    * - `TypeNames` and `GlobalNames` resolve the parameter's type, never its
    *   name (both through `mapTypes`);
    * - `AliasAnalysis` defines the name in a scope of its own, as it defines a

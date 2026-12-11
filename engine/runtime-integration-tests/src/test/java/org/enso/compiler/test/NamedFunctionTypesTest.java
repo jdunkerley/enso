@@ -267,6 +267,220 @@ public class NamedFunctionTypesTest {
     assertEquals(java.util.List.of("1", "1", "1", "2"), output);
   }
 
+  @Test
+  public void namedParametersInExpressionAscriptions() {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            f = (x-> x+1) : (item : Integer) -> Integer
+            IO.println (f 2)
+            g = (a-> b-> a+b) : ((index : Integer) -> (item : Integer) -> Integer)
+            IO.println (g 1 2)
+            h = ((x-> x*2) : (item : Integer) -> Integer) 4
+            IO.println h
+        """;
+    ctx.evalModule(code, "named_expression_ascription", "main");
+    assertEquals("3\n3\n8\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersInExpressionAscriptionsBehaveAsUnnamed() {
+    var unnamed = failureOfAscribing("Integer -> Integer", "named_expr_cmp_unnamed");
+    var named = failureOfAscribing("(item : Integer) -> Integer", "named_expr_cmp_named");
+    assertEquals(unnamed, named);
+    assertTrue("It fails: " + named, named.startsWith("exception: "));
+  }
+
+  @Test
+  public void namedParametersInAUnionOfAnExpressionAscription() {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            f = (x-> x+1) : Text | ((item : Integer) -> Integer)
+            IO.println (f 2)
+        """;
+    ctx.evalModule(code, "named_expression_union", "main");
+    assertEquals("3\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersOnALocalSignatureLine() {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            f : (item : Integer) -> Integer
+            f x = x + 1
+            g : (index : Integer) -> (item : Integer) -> Integer
+            g = a-> b-> a+b
+            IO.println (f 2)
+            IO.println (g 1 2)
+        """;
+    ctx.evalModule(code, "named_local_signature", "main");
+    assertEquals("3\n3\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  /**
+   * A lambda cannot ascribe its parameters (`(f : T) -> ...` is a syntax error, named or not), so
+   * the position is a local function with ascribed arguments.
+   */
+  @Test
+  public void namedParametersInALocalFunctionWithSeveralArguments() {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            k (a : Integer) (function : (index : Integer) -> (item : Integer) -> Integer) = function a 2
+            IO.println (k 1 (i-> x-> i+x))
+        """;
+    ctx.evalModule(code, "named_local_function", "main");
+    assertEquals("3\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersInAReturnType() {
+    var code =
+        """
+        from Standard.Base import all
+
+        make : Integer -> ((item : Integer) -> Integer)
+        make n = x-> x+n
+
+        type My
+            Value v
+
+            apply self (maker : Integer -> ((item : Integer) -> Integer)) = (maker 1) self.v
+
+        main =
+            IO.println ((make 2) 3)
+            IO.println ((My.Value 3).apply make)
+            f = (n-> x-> x*n) : Integer -> ((item : Integer) -> Integer)
+            IO.println ((f 2) 5)
+        """;
+    ctx.evalModule(code, "named_return_type", "main");
+    assertEquals("5\n4\n10\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersNestedInANamedParameter() {
+    var code =
+        """
+        from Standard.Base import all
+
+        type My
+            Value v
+
+            apply self (function : (callback : (item : Integer) -> Integer) -> Integer) = function (x-> x+self.v)
+
+        main =
+            IO.println ((My.Value 3).apply (cb-> cb 10))
+            f = (cb-> cb 1) : (callback : (item : Integer) -> Integer) -> Integer
+            IO.println (f (x-> x+1))
+        """;
+    ctx.evalModule(code, "named_nested", "main");
+    assertEquals("13\n2\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersInATypeApplicationAndATypeParameter() {
+    var code =
+        """
+        from Standard.Base import all
+
+        type Holder (function : (item : Integer) -> Integer)
+            Value x
+
+            run self = self.function self.x
+
+        count : Vector ((item : Integer) -> Integer) -> Integer
+        count fs = fs.length
+
+        main =
+            IO.println (count [(x-> x), (x-> x+1)])
+            v = [(x-> x)] : Vector ((item : Integer) -> Integer)
+            IO.println v.length
+        """;
+    ctx.evalModule(code, "named_type_application", "main");
+    assertEquals("2\n1\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  /**
+   * A conversion's source must be a type name, so a function type there is rejected whether or not
+   * it names its parameters. The named form gives the same error.
+   */
+  @Test
+  public void aFunctionTypeAsAConversionSourceIsRejectedAsWithoutNames() {
+    var template =
+        """
+        from Standard.Base import all
+
+        type My
+            Value v
+
+        My.from (that : %s) = My.Value (that 1)
+
+        main = My.from (x-> x+41)
+        """;
+    var expected = "Arbitrary expressions are not yet supported as source types";
+    var unnamed = compilationFailure(template.formatted("Integer -> Integer"), "conv_unnamed");
+    var named = compilationFailure(template.formatted("(item : Integer) -> Integer"), "conv_named");
+    assertTrue(unnamed, unnamed.contains(expected));
+    assertTrue(named, named.contains(expected));
+  }
+
+  @Test
+  public void namedParametersInAnInlineReturnType() {
+    var code =
+        """
+        from Standard.Base import all
+
+        make (n : Integer) -> ((item : Integer) -> Integer) = x-> x+n
+
+        main =
+            IO.println ((make 2) 3)
+            local (n : Integer) -> ((item : Integer) -> Integer) = x-> x*n
+            IO.println ((local 2) 3)
+        """;
+    ctx.evalModule(code, "named_inline_return", "main");
+    assertEquals("5\n6\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  @Test
+  public void namedParametersInABlocksLastAscription() {
+    var code =
+        """
+        from Standard.Base import all
+
+        make n =
+            f = x-> x+n
+            f : (item : Integer) -> Integer
+
+        main =
+            IO.println ((make 2) 3)
+        """;
+    ctx.evalModule(code, "named_block_last", "main");
+    assertEquals("5\n", ctx.getStdOut().replace("\r\n", "\n"));
+  }
+
+  private static String failureOfAscribing(String type, String moduleName) {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            f = 42 : %s
+            f 1
+        """
+            .formatted(type);
+    return failureMessage(code, moduleName);
+  }
+
   private static String compilationFailure(String code, String moduleName) {
     // The context is shared: without this a second compilation in the same test would also see
     // the first one's diagnostics.
