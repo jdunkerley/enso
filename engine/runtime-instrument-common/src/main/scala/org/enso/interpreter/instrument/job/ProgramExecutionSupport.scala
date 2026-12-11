@@ -881,7 +881,10 @@ object ProgramExecutionSupport {
    * the run that answers the selection evaluates it when it publishes the
    * sample (and a sample sent again evaluates the visualizations it has not
    * served yet). The stored sample of a lambda is dropped when its call
-   * changes, so a visualization never shows another call's value. A one-shot
+   * changes, so a visualization never shows another call's value. The job
+   * looks the stored sample up again after registering the visualization: a
+   * run that stored the value in between published it before the
+   * visualization was there (seen as a lost value in a test). A one-shot
    * (InFrame) visualization of a body expression fails explicitly: there is
    * no frame of the sampled call to evaluate it in.
    */

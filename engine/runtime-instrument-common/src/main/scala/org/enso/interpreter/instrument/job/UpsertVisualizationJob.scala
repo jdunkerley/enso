@@ -219,7 +219,13 @@ class UpsertVisualizationJob(
       expressionId
     )
 
-    sampledBody match {
+    // looked up again now that it is registered: a run that stored the value
+    // in between did not see it (Note [A Body Visualization Is Served From
+    // The Stored Sample])
+    sampledBody.flatMap(_ =>
+      ProgramExecutionSupport
+        .sampledBody(config.executionContextId, expressionId)
+    ) match {
       case Some(ProgramExecutionSupport.WaitsForSample) =>
         // the run that answers the selection evaluates it
         None
@@ -354,7 +360,13 @@ class UpsertVisualizationJob(
       stack,
       visualizationId
     )
-    val cachedValue = sampledBody match {
+    // looked up again now that it is registered: a run that stored the value
+    // in between did not see it (Note [A Body Visualization Is Served From
+    // The Stored Sample])
+    val cachedValue = sampledBody.flatMap(_ =>
+      ProgramExecutionSupport
+        .sampledBody(config.executionContextId, expressionId)
+    ) match {
       case Some(ProgramExecutionSupport.StoredValue(value)) => Some(value)
       case Some(ProgramExecutionSupport.WaitsForSample)     =>
         // the run that answers the selection evaluates it
