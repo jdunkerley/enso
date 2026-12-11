@@ -48,15 +48,20 @@ function rectOfBox(box: { left: number; top: number; right: number; bottom: numb
  * body nodes in the graph database (not their metadata) on their laid-out places.
  */
 export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefined) {
-  /** The measured width of each frame's input chips, by host and chip index. */
-  const inputWidths = shallowReactive(new Map<NodeId, readonly (number | undefined)[]>())
+  /**
+   * The measured width of each frame's input chips, by host and parameter name: a width stays with
+   * its parameter when the parameters are reordered.
+   */
+  const inputWidths = shallowReactive(new Map<NodeId, ReadonlyMap<string, number>>())
 
-  /** Record the measured width of a frame's input chip; `undefined` when it is gone. */
-  function setInputWidth(hostId: NodeId, index: number, width: number | undefined) {
-    const widths = [...(inputWidths.get(hostId) ?? [])]
-    if (widths[index] === width) return
-    widths[index] = width
-    if (widths.every((w) => w == null)) inputWidths.delete(hostId)
+  /** Record the measured width of the chip of a frame's parameter; `undefined` when it is gone. */
+  function setInputWidth(hostId: NodeId, name: string, width: number | undefined) {
+    const old = inputWidths.get(hostId)
+    if (old?.get(name) === width) return
+    const widths = new Map(old)
+    if (width == null) widths.delete(name)
+    else widths.set(name, width)
+    if (widths.size === 0) inputWidths.delete(hostId)
     else inputWidths.set(hostId, widths)
   }
 
@@ -70,7 +75,7 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
     const widths = inputWidths.get(hostId)
     return (
       frame.body.every((line) => bareSize(asNodeId(line.externalId)) != null) &&
-      frame.inputs.every((_, index) => widths?.[index] != null)
+      frame.inputs.every((input) => widths?.has(input.name))
     )
   }
 
@@ -94,7 +99,7 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
     return layoutFrame({
       hostBox: rectOfBox(nodeBox(host.position, bare, host.vis)),
       inputNames: frame.inputs.map((input) => input.name),
-      inputWidths: inputWidths.get(hostId),
+      inputWidths: frame.inputs.map((input) => inputWidths.get(hostId)?.get(input.name)),
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
         return {

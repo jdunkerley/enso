@@ -55,7 +55,7 @@ function setup(afterY = AFTER_Y) {
   store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
   store.nodeBareSizes.set(nodeId('roundExpr'), BODY_NODE)
   // The `item` chip, as `GraphFrame` measures it.
-  store.setFrameInputWidth(nodeId('host'), 0, 48)
+  store.setFrameInputWidth(nodeId('host'), 'item', 48)
   const savedY = (name: keyof typeof spans) => {
     const id = store.db.idFromExternal(nodeId(name))
     assert(id != null)
@@ -148,7 +148,7 @@ test('an input chip is laid out at its measured width', async () => {
   const before = frameBottom()
   assert(before != null)
   // Measured wider than its estimate: the frame is as wide as its chips, and no taller.
-  store.setFrameInputWidth(nodeId('host'), 0, 400)
+  store.setFrameInputWidth(nodeId('host'), 'item', 400)
   await settle()
   const layout = store.openFrames.get(nodeId('host'))?.layout
   expect(layout?.inputs[0]?.width).toBe(400)

@@ -3,7 +3,7 @@ import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.
 import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { computed, onUnmounted } from 'vue'
+import { computed, onUnmounted, watch } from 'vue'
 
 /**
  * An open function frame below its host node: its border, the stepper that picks the sampled call,
@@ -56,12 +56,19 @@ const inputs = computed(() =>
   }),
 )
 
-function setInputWidth(index: number, width: number | undefined) {
-  graph.setFrameInputWidth(props.openFrame.hostId, index, width)
+function setInputWidth(name: string, width: number | undefined) {
+  graph.setFrameInputWidth(props.openFrame.hostId, name, width)
 }
+// A renamed parameter's chip is measured afresh; the old name's width is forgotten.
+watch(
+  () => props.openFrame.frame.inputs.map((input) => input.name),
+  (names, before) => {
+    for (const name of before ?? []) if (!names.includes(name)) setInputWidth(name, undefined)
+  },
+)
 // Reopened, the chips are measured afresh.
 onUnmounted(() =>
-  props.openFrame.frame.inputs.forEach((_, index) => setInputWidth(index, undefined)),
+  props.openFrame.frame.inputs.forEach((input) => setInputWidth(input.name, undefined)),
 )
 </script>
 
@@ -85,11 +92,11 @@ onUnmounted(() =>
       <FrameStepper v-else :call="call" :totalCalls="totalCalls" @update:call="setCall" />
     </div>
     <FrameInputChip
-      v-for="(input, index) in inputs"
+      v-for="input in inputs"
       :key="input.name"
       :name="input.name"
       :style="input.style"
-      @measured="setInputWidth(index, $event)"
+      @measured="setInputWidth(input.name, $event)"
     />
     <div class="outputPort" :style="relative(layout.outputPort)" />
   </div>
