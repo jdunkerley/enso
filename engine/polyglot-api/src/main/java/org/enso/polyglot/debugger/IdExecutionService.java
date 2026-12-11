@@ -152,6 +152,17 @@ public interface IdExecutionService {
      * @param failed {@code true} if the call returned a dataflow error or was left by a panic
      */
     default void onLambdaExit(UUID lambdaId, boolean failed) {}
+
+    /**
+     * Whether the expressions of a sampled lambda's body running now report anything. They do not
+     * during a call that is neither the sampled call nor a candidate for it, and are then not
+     * observed at all, as without a selection.
+     *
+     * @return {@code false} to leave the expressions running now alone
+     */
+    default boolean isReporting() {
+      return true;
+    }
   }
 
   /**

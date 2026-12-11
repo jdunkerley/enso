@@ -195,6 +195,12 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
 
   @Override
   @CompilerDirectives.TruffleBoundary
+  public boolean isReporting() {
+    return callSamplerOrNull == null || callSamplerOrNull.isReporting();
+  }
+
+  @Override
+  @CompilerDirectives.TruffleBoundary
   public void onLambdaExit(UUID lambdaId, boolean failed) {
     if (callSamplerOrNull != null) {
       callSamplerOrNull.onLambdaExit(lambdaId, failed);

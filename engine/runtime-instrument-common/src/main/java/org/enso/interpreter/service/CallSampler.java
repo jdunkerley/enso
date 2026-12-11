@@ -273,6 +273,15 @@ public final class CallSampler {
   }
 
   /**
+   * @return whether the expressions evaluated now report: outside the calls of sampled lambdas, or
+   *     in a sampled or candidate call
+   */
+  boolean isReporting() {
+    var call = calls.peek();
+    return call == null || call.sink() != null;
+  }
+
+  /**
    * Records that the expression of a sampled lambda was evaluated, so that it gets a sample even
    * when it is never called.
    *

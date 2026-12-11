@@ -404,7 +404,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onEnter(VirtualFrame frame) {
-        if (!isTopFrame()) {
+        if (isSkipped() || !isTopFrame()) {
           return;
         }
 
@@ -428,7 +428,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       @Override
       public void onReturnValue(VirtualFrame frame, Object result) {
         nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
-        if (!isTopFrame()) {
+        if (isSkipped() || !isTopFrame()) {
           return;
         }
         Node node = context.getInstrumentedNode();
@@ -468,6 +468,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+        if (isSkipped()) {
+          return;
+        }
         if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
         } else if (exception instanceof PanicSentinel) {
@@ -475,6 +478,21 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         } else if (exception instanceof AbstractTruffleException ex) {
           onReturnValue(frame, new PanicSentinel(ex, context.getInstrumentedNode()));
         }
+      }
+
+      /**
+       * Whether the node is in a sampled lambda's body during a call that reports nothing: it is
+       * then left alone, before any stack walk or {@link NodeInfo}, as without a selection.
+       *
+       * @return {@code true} if the node must do nothing now
+       */
+      private boolean isSkipped() {
+        return sampledLambdas != null && !isReporting();
+      }
+
+      @CompilerDirectives.TruffleBoundary
+      private boolean isReporting() {
+        return callbacks.isReporting();
       }
 
       @CompilerDirectives.TruffleBoundary
