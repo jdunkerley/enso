@@ -631,7 +631,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :style="nodeStyle"
     :class="nodeClass"
     :data-node-id="nodeId"
-    :data-frame-host="props.node.frameHost"
+    :data-testid="readonly ? 'frame-body-node' : undefined"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />

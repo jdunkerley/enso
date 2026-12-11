@@ -1,10 +1,21 @@
-import { expect, test, type Page } from 'integration-test/base'
+import { expect, test } from 'integration-test/base'
 import {
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleTotal,
   setMockMainFile,
 } from 'integration-test/mock/lsHandler'
+import {
+  frameBodyNodes as bodyNodes,
+  containsFocus,
+  functionFrame as frame,
+  frameInputs,
+  frameNotRunLabel,
+  frameStepper,
+  frameSummary,
+  frameToggle,
+  selectedNodes,
+} from 'integration-test/project-view/locate'
 
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
@@ -34,37 +45,35 @@ test.describe('Function frames', () => {
   })
 
   const ITEM_RATE = /item\s*\*\s*rate/
-  const bodyNodes = (page: Page) => page.locator('.GraphNode[data-frame-host]')
-  const frame = (page: Page) => page.getByTestId('function-frame')
 
   test('a block lambda shows its parameters and steps; a one-line lambda stays as code', async ({
     editorPage,
     page,
   }) => {
     const result = editorPage.locateNodes('result')
-    await expect(result.getByTestId('frame-summary')).toHaveText('item -> 2 steps')
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
     await expect(result).not.toContainText('gross.round')
-    await expect(result.getByTestId('frame-toggle')).toBeVisible()
+    await expect(frameToggle(result)).toBeVisible()
 
     const indexed = editorPage.locateNodes('indexed')
-    await expect(indexed.getByTestId('frame-summary')).toHaveCount(0)
+    await expect(frameSummary(indexed)).toHaveCount(0)
     await expect(indexed).toContainText(/index\s*->\s*item\s*->\s*index\s*\*\s*item/)
-    await expect(indexed.getByTestId('frame-toggle')).toBeVisible()
+    await expect(frameToggle(indexed)).toBeVisible()
     await expect(frame(page)).toHaveCount(0)
   })
 
   test('open, step through the calls and close', async ({ editorPage, page }) => {
     const result = editorPage.locateNodes('result')
-    await result.getByTestId('frame-toggle').click()
+    await frameToggle(result).click()
 
     await expect(frame(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toHaveCount(2)
     await expect(bodyNodes(page).nth(0)).toContainText('item')
     await expect(bodyNodes(page).nth(1)).toContainText('round')
-    await expect(frame(page).getByTestId('frame-input')).toHaveText(['item'])
+    await expect(frameInputs(frame(page))).toHaveText(['item'])
     // Opening selects the first call.
     await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
-    const stepper = frame(page).getByTestId('frame-stepper')
+    const stepper = frameStepper(frame(page))
     await expect(stepper).toContainText('call 1 of 3')
     await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeDisabled()
 
@@ -81,14 +90,14 @@ test.describe('Function frames', () => {
     await expect(stepper.getByRole('button', { name: 'Next call' })).toBeDisabled()
 
     // The body nodes are read-only: a click selects nothing and opens no editor.
-    await bodyNodes(page).nth(0).locator('.content').click()
-    await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
+    await bodyNodes(page).nth(0).click()
+    await expect(selectedNodes(page)).toHaveCount(0)
 
-    await result.getByTestId('frame-toggle').click()
+    await frameToggle(result).click()
     await expect(bodyNodes(page)).toHaveCount(0)
     await expect(frame(page)).toHaveCount(0)
     await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(null)
-    await expect(result.getByTestId('frame-summary')).toHaveText('item -> 2 steps')
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
   })
 
   test('a lambda in parentheses opens too, its parenthesised parameter is a chip', async ({
@@ -96,34 +105,34 @@ test.describe('Function frames', () => {
     page,
   }) => {
     const scaled = editorPage.locateNodes('scaled')
-    await scaled.getByTestId('frame-toggle').click()
+    await frameToggle(scaled).click()
     await expect(frame(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toHaveCount(1)
-    await expect(frame(page).getByTestId('frame-input')).toHaveText(['price'])
+    await expect(frameInputs(frame(page))).toHaveText(['price'])
     // The engine is asked about the lambda itself.
     await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
-    await expect(frame(page).getByTestId('frame-stepper')).toContainText('call 1 of 3')
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
   })
 
   test('a curried lambda has an input per parameter', async ({ editorPage, page }) => {
     const indexed = editorPage.locateNodes('indexed')
-    await indexed.getByTestId('frame-toggle').click()
-    await expect(frame(page).getByTestId('frame-input')).toHaveText(['index', 'item'])
+    await frameToggle(indexed).click()
+    await expect(frameInputs(frame(page))).toHaveText(['index', 'item'])
     await expect(bodyNodes(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toContainText('index')
   })
 
   test('a body that never ran shows `not run`', async ({ editorPage, page }) => {
     setMockCallSampleTotal(0)
-    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
-    await expect(frame(page).getByTestId('frame-not-run')).toHaveText('not run')
-    await expect(frame(page).getByTestId('frame-stepper')).toHaveCount(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
     // Its body nodes show no value from an earlier run.
     await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
   })
 
   test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
-    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
+    await frameToggle(editorPage.locateNodes('result')).click()
     const node = bodyNodes(page).nth(0)
     await expect(node).toContainText(ITEM_RATE)
     const port = node.getByText('rate', { exact: true })
@@ -140,7 +149,7 @@ test.describe('Function frames', () => {
     await page.mouse.move((before?.x ?? 0) + 150, (before?.y ?? 0) + 80, { steps: 5 })
     await page.mouse.up()
     await expect(node).toContainText(ITEM_RATE)
-    await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
+    await expect(selectedNodes(page)).toHaveCount(0)
     expect(await node.boundingBox()).toEqual(before)
     await expect(bodyNodes(page)).toHaveCount(2)
   })
@@ -167,8 +176,8 @@ test.describe('Function frames: editing widgets', () => {
   })
 
   test('the widgets of a body node take no editing input', async ({ editorPage, page }) => {
-    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
-    const node = page.locator('.GraphNode[data-frame-host]').nth(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const node = bodyNodes(page).nth(0)
     await expect(node).toContainText('abc')
     const text = node.getByText('abc')
     await text.click()
@@ -177,8 +186,8 @@ test.describe('Function frames: editing widgets', () => {
     await page.keyboard.press('Enter')
     await expect(node).toContainText('abc')
     await expect(node).not.toContainText('xyz')
-    await expect(page.locator('.GraphNode[data-frame-host] .cm-focused')).toHaveCount(0)
-    await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
+    expect(await containsFocus(bodyNodes(page))).toBe(false)
+    await expect(selectedNodes(page)).toHaveCount(0)
   })
 })
 
@@ -206,14 +215,13 @@ test.describe('Function frames: keyboard', () => {
     editorPage,
     page,
   }) => {
-    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
-    const bodyNodes = page.locator('.GraphNode[data-frame-host]')
-    await expect(bodyNodes).toHaveCount(2)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
     // The number is an input: its value is not text.
-    const number = bodyNodes.nth(0).locator('input')
+    const number = body.nth(0).getByRole('textbox')
     await expect(number).toHaveValue('2')
-    const insideBody = () =>
-      page.evaluate(() => document.activeElement?.closest('.GraphNode[data-frame-host]') != null)
+    const insideBody = () => containsFocus(body)
     // Walk the whole tab order twice, typing at every stop.
     for (let i = 0; i < 40; i++) {
       await page.keyboard.press('Tab')
@@ -224,8 +232,8 @@ test.describe('Function frames: keyboard', () => {
     }
     await page.keyboard.press('Enter')
     await expect(number).toHaveValue('2')
-    await expect(bodyNodes.nth(1).locator('input')).toHaveValue('1')
-    await expect(bodyNodes.nth(0)).toContainText('item')
-    await expect(bodyNodes).toHaveCount(2)
+    await expect(body.nth(1).getByRole('textbox')).toHaveValue('1')
+    await expect(body.nth(0)).toContainText('item')
+    await expect(body).toHaveCount(2)
   })
 })
