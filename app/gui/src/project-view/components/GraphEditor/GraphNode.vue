@@ -205,6 +205,13 @@ const visibleMessage = computed(() =>
 const hiddenMessage = computed(() =>
   frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
 )
+// An open function frame hangs below the message, shown in full or as an icon (the icon expands
+// when the node is hovered), so the graph store lays out around it.
+watch(
+  () => visibleMessage.value != null || hiddenMessage.value != null,
+  (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
+  { immediate: true },
+)
 
 const detailedView = computed<boolean>(
   () => nodeSelection != null && nodeSelection.isSoleSelection(nodeId.value),

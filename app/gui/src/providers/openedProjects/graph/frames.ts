@@ -47,7 +47,11 @@ function rectOfBox(box: { left: number; top: number; right: number; bottom: numb
  * The open function frames of the graph, laid out below their hosts. Keeps the positions of the
  * body nodes in the graph database (not their metadata) on their laid-out places.
  */
-export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefined) {
+export function useFrames(
+  db: GraphDb,
+  bareSize: (id: NodeId) => Vec2 | undefined,
+  hasMessage: (id: NodeId) => boolean,
+) {
   /**
    * The measured width of each frame's input chips, by host and parameter name: a width stays with
    * its parameter when the parameters are reordered.
@@ -98,6 +102,7 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
     return layoutFrame({
       hostBox: rectOfBox(nodeBox(host.position, bare, host.vis)),
+      hostMessage: hasMessage(hostId),
       inputNames: frame.inputs.map((input) => input.name),
       inputWidths: frame.inputs.map((input) => inputWidths.get(hostId)?.get(input.name)),
       body: frame.body.map((line) => {

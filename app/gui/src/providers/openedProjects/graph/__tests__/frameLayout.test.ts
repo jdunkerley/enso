@@ -1,7 +1,14 @@
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
-import { DEFAULT_BODY_NODE_SIZE, FRAME_MARGIN_TOP, chipWidth, layoutFrame } from '../frameLayout'
+import {
+  DEFAULT_BODY_NODE_SIZE,
+  FRAME_MARGIN_TOP,
+  NODE_MESSAGE_GAP,
+  NODE_MESSAGE_HEIGHT,
+  chipWidth,
+  layoutFrame,
+} from '../frameLayout'
 
 const HOST = new Rect(new Vec2(100, 50), new Vec2(180, 32))
 
@@ -84,4 +91,25 @@ test('a saved position outside the frame is clamped, and the frame contains all 
     expect(savedNode!.x).toBeGreaterThan(layout.rect.left)
     for (const chip of layout.inputs) expect(savedNode!.y).toBeGreaterThan(chip.bottom)
   }
+})
+
+test('the frame hangs below the message of the host, never over it', () => {
+  const without = layoutFrame({ hostBox: HOST, inputNames: ['item'], body: [] })
+  const withMessage = layoutFrame({
+    hostBox: HOST,
+    hostMessage: true,
+    inputNames: ['item'],
+    body: [],
+  })
+  // The message sits under the host's box, after a gap, and is `NODE_MESSAGE_HEIGHT` tall.
+  const messageBottom = HOST.bottom + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT
+  expect(withMessage.rect.top).toBeGreaterThanOrEqual(messageBottom)
+  expect(withMessage.rect.top).toBe(messageBottom + FRAME_MARGIN_TOP)
+  // Everything in the frame moves down by the same amount.
+  const shift = withMessage.rect.top - without.rect.top
+  expect(shift).toBeGreaterThan(0)
+  expect(withMessage.stepperPos.y - without.stepperPos.y).toBe(shift)
+  expect(withMessage.inputs[0]!.top - without.inputs[0]!.top).toBe(shift)
+  expect(withMessage.outputPort.y - without.outputPort.y).toBe(shift)
+  expect(withMessage.rect.height).toBe(without.rect.height)
 })

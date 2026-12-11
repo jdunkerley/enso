@@ -4,6 +4,12 @@ import { Vec2 } from '@/util/data/vec2'
 
 /** Space between the host node's box and the frame's top edge. */
 export const FRAME_MARGIN_TOP = 12
+/**
+ * Where a node's message (an error, a panic, a warning) hangs: this far under the node's box, and
+ * this tall (`GraphNodeMessage.vue`, `GraphNode.vue`'s `.afterNode`).
+ */
+export const NODE_MESSAGE_GAP = 5
+export const NODE_MESSAGE_HEIGHT = 24
 /** Inner horizontal padding of the frame. */
 export const FRAME_PADDING_X = 16
 /** From the frame's top edge to the stepper row. */
@@ -34,6 +40,11 @@ export function chipWidth(name: string): number {
 export interface FrameLayoutInput {
   /** The host node's box: the node and its visualization. */
   hostBox: Rect
+  /**
+   * Whether the host has a message below its box. The frame then hangs under the message: the
+   * message's height is reserved whether or not it is expanded, so hovering the host moves nothing.
+   */
+  hostMessage?: boolean | undefined
   inputNames: readonly string[]
   /** The measured width of each input chip; an estimate from its name is used until then. */
   inputWidths?: readonly (number | undefined)[] | undefined
@@ -65,11 +76,13 @@ export interface FrameLayout {
  */
 export function layoutFrame({
   hostBox,
+  hostMessage,
   inputNames,
   inputWidths,
   body,
 }: FrameLayoutInput): FrameLayout {
-  const origin = new Vec2(hostBox.left, hostBox.bottom + FRAME_MARGIN_TOP)
+  const messageSpace = hostMessage ? NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT : 0
+  const origin = new Vec2(hostBox.left, hostBox.bottom + messageSpace + FRAME_MARGIN_TOP)
   const stepperPos = origin.add(new Vec2(FRAME_PADDING_X, STEPPER_TOP))
   const chipsTop = STEPPER_TOP + STEPPER_HEIGHT + CHIPS_GAP
   let chipX = FRAME_PADDING_X

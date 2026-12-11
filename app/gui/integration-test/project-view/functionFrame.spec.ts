@@ -21,7 +21,7 @@ import {
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
-import { mockMethodCallInfo } from './expressionUpdates'
+import { mockExpressionUpdate, mockMethodCallInfo } from './expressionUpdates'
 
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
@@ -317,6 +317,42 @@ test.describe('Function frames: layout', () => {
     // And it stays clear once everything has settled.
     await page.waitForTimeout(1000)
     expect((await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
+  test('an error message of the host never covers its frame, whenever it appears or goes', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(700)
+    const top = async () => (await frame(page).boundingBox())!.y
+    const quiet = await top()
+    const afterQuiet = (await after.boundingBox())!.y
+
+    // The host's call fails: its message hangs below it, above the frame.
+    await mockExpressionUpdate(page, 'result', {
+      payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
+    })
+    const message = result.locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    await expect.poll(async () => (await overlap(message, frame(page))).overlaps).toBe(false)
+    const messageBox = (await message.boundingBox())!
+    expect(await top()).toBeGreaterThanOrEqual(messageBox.y + messageBox.height)
+    // Nor the stepper or the input chips, which are inside the frame.
+    expect((await overlap(message, frameStepper(frame(page)))).overlaps).toBe(false)
+    expect((await overlap(message, frameInputs(frame(page)).first())).overlaps).toBe(false)
+    // The nodes below made room for the taller frame.
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // The message goes: the frame comes back up, and so does what it pushed.
+    await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
+    await expect(message).toHaveCount(0)
+    await expect.poll(top).toBe(quiet)
+    await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
   })
 
   test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
