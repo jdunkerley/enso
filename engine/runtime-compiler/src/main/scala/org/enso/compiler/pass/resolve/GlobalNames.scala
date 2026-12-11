@@ -160,19 +160,6 @@ case object GlobalNames extends IRPass {
     isInsideApplication: Boolean = false
   ): Expression = {
     ir.transformExpressions {
-      // The name of a parameter is not looked up: Note [Named Parameters In
-      // Function Types].
-      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
-        NamedParameters.mapTypes(
-          fn,
-          processExpression(
-            _,
-            bindings,
-            params,
-            freshNameSupply,
-            selfTypeResolution
-          )
-        )
       case selfTp: Name.SelfType =>
         selfTypeResolution
           .map(res => selfTp.updateMetadata(new MetadataPair(this, res)))

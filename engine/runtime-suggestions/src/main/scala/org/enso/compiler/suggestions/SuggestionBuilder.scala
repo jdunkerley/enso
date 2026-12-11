@@ -23,7 +23,6 @@ import org.enso.compiler.pass.resolve.{
   DocumentationComments,
   GenericAnnotations,
   MethodDefinitions,
-  NamedParameters,
   TypeNames,
   TypeSignatures
 }
@@ -530,7 +529,12 @@ final class SuggestionBuilder[A: IndexedSource](
   ): TypeArg = {
     def go(expr: Expression): TypeArg = expr match {
       case fn: Type.Function =>
-        TypeArg.Function(fn.args.map(goParameter).toVector, go(fn.result))
+        // Note [Named Parameters In Function Types].
+        val params = fn.args.zipWithIndex.map { case (param, i) =>
+          val tpe = go(param)
+          fn.labelOf(i).map(TypeArg.Named(_, tpe)).getOrElse(tpe)
+        }
+        TypeArg.Function(params.toVector, go(fn.result))
       case union: `type`.Set.Union =>
         TypeArg.Sum(None, union.operands.map(go))
       case inter: `type`.Set.Intersection =>
@@ -567,13 +571,6 @@ final class SuggestionBuilder[A: IndexedSource](
       case _ =>
         TypeArg.Value(QualifiedName.fromString(Any))
     }
-    // Note [Named Parameters In Function Types].
-    def goParameter(param: Expression): TypeArg =
-      Option(NamedParameters.nameOf(param)) match {
-        case Some(name) =>
-          TypeArg.Named(name.name, go(NamedParameters.typeOf(param)))
-        case None => go(param)
-      }
     go(typeExpr)
   }
 

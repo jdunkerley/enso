@@ -284,11 +284,8 @@ case object SuspendedArguments extends IRPass {
     */
   private def toSegments(signature: Expression): List[Expression] = {
     signature match {
-      // A named parameter suspends as its type does: `(x : Suspended)` is
-      // `Suspended`. Note [Named Parameters In Function Types].
-      case fn: Type.Function =>
-        fn.args().map(NamedParameters.typeOf) :+ fn.result()
-      case _ => List(signature)
+      case fn: Type.Function => fn.args() :+ fn.result()
+      case _                 => List(signature)
     }
   }
 

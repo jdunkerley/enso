@@ -307,11 +307,7 @@ case object TypeSignatures extends IRPass {
   private def resolveExpression(expr: Expression): Expression = {
     expr.transformExpressions {
       case block: Expression.Block => resolveBlock(block)
-      // A named parameter is not an ascription to resolve: Note [Named
-      // Parameters In Function Types].
-      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
-        NamedParameters.mapTypes(fn, resolveExpression(_))
-      case sig: Type.Ascription => resolveAscription(sig)
+      case sig: Type.Ascription    => resolveAscription(sig)
     }
   }
 
@@ -349,14 +345,7 @@ case object TypeSignatures extends IRPass {
     */
   private def resolveAscription(sig: Type.Ascription): Expression = {
     val newTyped = sig.typed.mapExpressions(resolveExpression)
-    val newSig = sig.signature match {
-      // `mapExpressions` would walk the function type's parameters and
-      // resolve a named one as an ascription: Note [Named Parameters In
-      // Function Types].
-      case fn: Type.Function if NamedParameters.hasNamedParameters(fn) =>
-        NamedParameters.mapTypes(fn, resolveExpression(_))
-      case other => other.mapExpressions(resolveExpression)
-    }
+    val newSig   = sig.signature.mapExpressions(resolveExpression)
     newTyped
       .setLocation(sig.location())
       .updateMetadata(

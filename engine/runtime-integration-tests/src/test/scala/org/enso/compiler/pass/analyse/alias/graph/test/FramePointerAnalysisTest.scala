@@ -11,7 +11,8 @@ import org.enso.compiler.core.ir.{
   DefinitionArgument,
   Expression,
   Module,
-  Name
+  Name,
+  Type
 }
 import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.pass.analyse.alias.graph.{
@@ -239,8 +240,8 @@ class FramePointerAnalysisTest extends CompilerTest {
       expectFramePointer(yArg, new FramePointer(0, 2))
     }
 
-    "give the names of a function type's parameters no frame slot" in {
-      // Alias analysis defines such a name in a scope of its own: Note [Named
+    "give the labels of a function type's parameters no frame slot" in {
+      // A label is data on the function type, never an IR name: Note [Named
       // Parameters In Function Types]. No frame (so no debugger local, no
       // slot) may pick it up.
       implicit val ctx: ModuleContext = mkModuleContext
@@ -258,22 +259,17 @@ class FramePointerAnalysisTest extends CompilerTest {
       val parameterNames =
         Set("item", "index", "value", "accumulator", "element")
 
-      val namesInTypes = findIRElements[Name.Literal](
-        ir,
-        n => parameterNames.contains(n.name)
-      )
-      withClue("The names of the parameters are in the IR, with alias info") {
-        namesInTypes.map(_.name).toSet shouldEqual Set(
-          "item",
-          "index",
-          "value"
-        )
-        namesInTypes.foreach { n =>
-          n.passData.get(AliasAnalysis) shouldBe defined
-        }
+      withClue("No IR name spells a label") {
+        findIRElements[Name.Literal](
+          ir,
+          n => parameterNames.contains(n.name)
+        ) shouldBe empty
       }
-      withClue("No parameter name has a frame pointer") {
-        namesInTypes.foreach { n => findFP(n) shouldBe empty }
+      withClue("The labels are on the function types") {
+        val labels = findIRElements[Type.Function](ir, _ => true)
+          .flatMap(_.labels.flatten)
+          .toSet
+        labels shouldEqual Set("item", "index", "value")
       }
       withClue("No frame lists a parameter name as a variable") {
         val frameNames = ir

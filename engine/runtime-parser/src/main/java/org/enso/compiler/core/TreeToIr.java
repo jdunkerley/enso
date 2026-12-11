@@ -1534,20 +1534,44 @@ final class TreeToIr {
         }
         yield switch (op.codeRepr()) {
           case "->" -> {
-            var literal = translateType(app.getLhs());
+            var param = translateType(app.getLhs());
             var body = translateType(app.getRhs());
             if (body == null) {
               yield Syntax.create(getIdentifiedLocation(app), UnexpectedExpression.INSTANCE);
             }
-            var args =
-                switch (body) {
-                  case Type.Function fn -> {
-                    body = fn.result();
-                    yield join(literal, fn.args());
-                  }
-                  default -> join(literal, nil());
-                };
-            yield new Type.Function(args, body, null, meta());
+            // A labelled parameter, `(item : Integer)`, becomes its type, `Integer`, and the label
+            // becomes data: Note [Named Parameters In Function Types].
+            Option<String> label = Option.empty();
+            var labelName = parameterLabel(param);
+            if (labelName != null) {
+              if (!isParameterLabel(labelName.name())) {
+                yield translateSyntaxError(app.getLhs(), Syntax.InvalidParameterLabel.UPPER_CASE);
+              }
+              label = Option.apply(labelName.name());
+              param = ((Operator.Binary) param).right().value();
+            }
+            var resultName = parameterLabel(body);
+            if (resultName != null && isParameterLabel(resultName.name())) {
+              yield translateSyntaxError(
+                  app.getRhs(), Syntax.InvalidParameterLabel.NOT_A_PARAMETER);
+            }
+            List<Expression> args;
+            List<Option<String>> labels;
+            if (body instanceof Type.Function fn) {
+              args = join(param, fn.args());
+              if (label.isEmpty() && fn.labels().isEmpty()) {
+                labels = nil();
+              } else if (fn.labels().isEmpty()) {
+                labels = join(label, noLabels(fn.args().size()));
+              } else {
+                labels = join(label, fn.labels());
+              }
+              body = fn.result();
+            } else {
+              args = join(param, nil());
+              labels = label.isEmpty() ? nil() : join(label, nil());
+            }
+            yield new Type.Function(args, body, labels, null, meta());
           }
           default -> {
             var lhs = translateTypeCallArgument(app.getLhs());
@@ -2298,6 +2322,38 @@ final class TreeToIr {
   private static final <T> scala.collection.immutable.List<T> join(
       T head, scala.collection.immutable.List<T> tail) {
     return scala.collection.immutable.$colon$colon$.MODULE$.apply(head, tail);
+  }
+
+  /**
+   * The name written where a function type's parameter is labelled, {@code item} in {@code (item :
+   * Integer)}, whatever its case; {@code null} when {@code type} is not of that form. See Note
+   * [Named Parameters In Function Types].
+   *
+   * @param type a translated type (an ascription in a type is still an {@code Operator.Binary})
+   */
+  private static Name.Literal parameterLabel(Expression type) {
+    if (type instanceof Operator.Binary bin
+        && Type.Ascription.NAME.equals(bin.operator().name())
+        && bin.left().name().isEmpty()
+        && bin.left().value() instanceof Name.Literal name
+        && !name.isMethod()) {
+      return name;
+    }
+    return null;
+  }
+
+  /** Whether {@code name} is spelled as a label: it does not start with an upper-case letter. */
+  private static boolean isParameterLabel(String name) {
+    return !name.isEmpty() && !Character.isUpperCase(name.charAt(0));
+  }
+
+  /** {@code count} parameters without a label. */
+  private static List<Option<String>> noLabels(int count) {
+    List<Option<String>> labels = nil();
+    for (var i = 0; i < count; i++) {
+      labels = join(Option.empty(), labels);
+    }
+    return labels;
   }
 
   private static boolean isDotOperator(Token.Operator op) {
