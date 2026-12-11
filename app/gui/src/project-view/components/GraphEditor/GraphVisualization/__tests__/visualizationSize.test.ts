@@ -1,17 +1,18 @@
 import {
   handleResize,
+  MIN_WIDTH_PX,
   visualizationSize,
 } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 
-// A default visualization under a 120px node at (100, 50): drawn 200 wide, its right edge at 300.
-const drag = (dx: number) => new Rect(new Vec2(100 + dx, 50), new Vec2(200 - dx, 150))
+// A default visualization under a 120px node at (100, 50): drawn `MIN_WIDTH_PX` wide.
+const drag = (dx: number) => new Rect(new Vec2(100 + dx, 50), new Vec2(MIN_WIDTH_PX - dx, 150))
 
 test('a left drag inwards past the floor keeps the right edge fixed', () => {
   expect(handleResize(drag(60), { left: true }, 120)).toEqual({
-    width: 200,
+    width: MIN_WIDTH_PX,
     position: new Vec2(100, 50),
   })
 })
@@ -26,16 +27,16 @@ test('a left drag inwards is floored at the node width when that is wider', () =
 })
 
 test('a left drag onto the right edge still sends the width with the position', () => {
-  const collapsed = new Rect(new Vec2(300, 50), new Vec2(0, 150))
+  const collapsed = new Rect(new Vec2(100 + MIN_WIDTH_PX, 50), new Vec2(0, 150))
   expect(handleResize(collapsed, { left: true }, 120)).toEqual({
-    width: 200,
+    width: MIN_WIDTH_PX,
     position: new Vec2(100, 50),
   })
 })
 
 test('a left drag outwards widens and moves left by the same amount', () => {
   expect(handleResize(drag(-40), { left: true }, 120)).toEqual({
-    width: 240,
+    width: MIN_WIDTH_PX + 40,
     position: new Vec2(60, 50),
   })
 })
@@ -61,7 +62,7 @@ test.each([
     width: null,
     height: null,
     node: 120,
-    expected: new Vec2(200, 150),
+    expected: new Vec2(MIN_WIDTH_PX, 150),
   },
   {
     name: 'saved size',
@@ -82,8 +83,16 @@ test.each([
     width: 50,
     height: 10,
     node: 120,
-    expected: new Vec2(200, 32),
+    expected: new Vec2(MIN_WIDTH_PX, 32),
   },
 ])('visualizationSize: $name', ({ width, height, node, expected }) => {
   expect(visualizationSize(width, height, node)).toEqual(expected)
+})
+
+test('a visualization is at least as wide as its toolbar with a type name needs', () => {
+  // The toolbar of a table: toggle (31), fullscreen and selector (57), the table's own buttons (60),
+  // three 4px gaps, then the type name (`Integer`, 65) and its margin (8), measured in the IDE.
+  const toolbarWidth = 31 + 57 + 60 + 3 * 4 + 65 + 8
+  expect(visualizationSize(undefined, undefined, 100).x).toBeGreaterThanOrEqual(toolbarWidth)
+  expect(visualizationSize(undefined, undefined, 100).x).toBe(MIN_WIDTH_PX)
 })

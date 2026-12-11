@@ -75,7 +75,7 @@ test('nodeBox: the visualization sits under the node and may be wider', () => {
   expect(nodeBox(new Vec2(10, 20), new Vec2(100, 32), SHOWN)).toEqual({
     left: 10,
     top: 20,
-    right: 210,
+    right: 250,
     bottom: 202,
   })
   expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), { ...SHOWN, visible: false })).toEqual({
@@ -102,7 +102,7 @@ test('showing a visualization pushes the node below, hiding it puts it back', ()
 test('widening by the right handle pushes right; by the left handle pushes nothing', () => {
   const start: Spec[] = [
     { id: 'A', x: 0, y: 0, vis: SHOWN },
-    { id: 'C', x: 220, y: 40 },
+    { id: 'C', x: 260, y: 40 },
   ]
   const right = graph(start)
   right.change('A', { vis: { ...SHOWN, width: 300 } })
@@ -113,7 +113,7 @@ test('widening by the right handle pushes right; by the left handle pushes nothi
     vis: { ...SHOWN, width: 300 },
     position: new Vec2(-100, 0),
   })
-  expect(left.x('C')).toBe(220)
+  expect(left.x('C')).toBe(260)
   expect(left.displaced.size).toBe(0)
 })
 

@@ -355,6 +355,28 @@ test.describe('Function frames: layout', () => {
     await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
   })
 
+  test('a body node visualization is wide enough for its toolbar, as any visualization is', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    const widths = await body.nth(0).evaluate((el) => ({
+      viz: el.querySelector('.GraphVisualization')!.getBoundingClientRect().width,
+      toolbar: el.querySelector('.VisualizationToolbar')!.getBoundingClientRect().width,
+    }))
+    expect(widths.viz).toBeGreaterThanOrEqual(240)
+    expect(widths.toolbar).toBeGreaterThanOrEqual(240)
+    // The frame grew to contain it.
+    const frameBox = (await frame(page).boundingBox())!
+    const vizBox = (await anyVisualization(body.nth(0)).boundingBox())!
+    expect(vizBox.x + vizBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width)
+  })
+
   test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
     editorPage,
     page,

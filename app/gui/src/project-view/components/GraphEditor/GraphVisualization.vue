@@ -330,7 +330,6 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
 }
 
 .VisualizationPanel {
-  --permanent-toolbar-width: 240px;
   color: var(--color-text);
   cursor: default;
   position: relative;
