@@ -441,7 +441,7 @@ type Date_Range
        weekdays = range.map (date-> date.day_of_week.to_text)
        # → [Wednesday, Thursday, Friday]
        ```
-    map self (function : Date -> Any) -> Vector Any =
+    map self (function : (item : Date) -> Any) -> Vector Any =
         Vector.new self.length (i -> function (self.internal_at i))
 
     ## ---
@@ -530,7 +530,7 @@ type Date_Range
        # → [2020-10-05, 2020-10-12]
        ```
     @filter date_range_default_filter_condition_widget
-    filter self (filter : Filter_Condition | (Date -> Boolean)) -> Vector Date =
+    filter self (filter : Filter_Condition | ((item : Date) -> Boolean)) -> Vector Date =
         predicate = unify_condition_or_predicate filter
         Vector.build builder->
             self.map elem->
@@ -568,7 +568,7 @@ type Date_Range
        # → [2020-10-04, 2020-10-05]
        ```
     @condition date_range_default_filter_condition_widget
-    partition self (condition : Filter_Condition | (Date -> Boolean)) -> Pair (Vector Date) (Vector Date) =
+    partition self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Pair (Vector Date) (Vector Date) =
         predicate = unify_condition_or_predicate condition
         vecs = Vector.build_multiple 2 builders->
             self.map elem->
@@ -595,7 +595,7 @@ type Date_Range
        ```
              (Date.new 2020 10 01).up_to (Date.new 2020 10 05) include_end=True . each IO.println
        ```
-    each : (Date -> Any) -> Nothing
+    each : ((item : Date) -> Any) -> Nothing
     each self function =
         (0.up_to self.length).each ix->
             function (self.internal_at ix)
@@ -611,7 +611,7 @@ type Date_Range
        ## Arguments
         - `function`: A function to apply that takes two parameters: first the
           index of a given range element and then the actual range element.
-    each_with_index : (Integer -> Date -> Nothing) -> Nothing
+    each_with_index : ((index : Integer) -> (item : Date) -> Nothing) -> Nothing
     each_with_index self function =
         (0.up_to self.length).each_with_index ix->
             function ix (self.internal_at ix)
@@ -646,7 +646,7 @@ type Date_Range
 
        ### `init`
        The running result can be any value, so `init` takes anything.
-    fold self (init : Any) (function : Any -> Date -> Any) -> Any =
+    fold self (init : Any) (function : (accumulator : Any) -> (item : Date) -> Any) -> Any =
         (0.up_to self.length).fold init acc-> ix->
             function acc (self.internal_at ix)
 
@@ -673,7 +673,7 @@ type Date_Range
 
        ### `init`
        The running result can be any value, so `init` takes anything.
-    running_fold self (init : Any) (function : Any -> Date -> Any) -> Vector Any =
+    running_fold self (init : Any) (function : (accumulator : Any) -> (item : Date) -> Any) -> Vector Any =
         (0.up_to self.length).running_fold init acc-> ix->
             function acc (self.internal_at ix)
 
@@ -702,7 +702,7 @@ type Date_Range
        # → False
        ```
     @condition date_range_default_filter_condition_widget
-    all self (condition : Filter_Condition | (Date -> Boolean)) -> Boolean =
+    all self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Boolean =
         predicate = unify_condition_or_predicate condition
         self . any (predicate >> .not) . not
 
@@ -731,7 +731,7 @@ type Date_Range
        # → True
        ```
     @condition date_range_default_filter_condition_widget
-    any self (condition : Filter_Condition | (Date -> Boolean)) -> Boolean =
+    any self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Boolean =
         self.find condition if_missing=Nothing . is_nothing . not
 
     ## ---
@@ -770,7 +770,7 @@ type Date_Range
        It is returned in place of a date, so it can be any value. It is only
        evaluated when no date satisfies the condition.
     @condition date_range_default_filter_condition_widget
-    find self (condition : Filter_Condition | (Date -> Boolean)) (start : Integer = 0) ~if_missing=(Error.throw Not_Found) -> Any =
+    find self (condition : Filter_Condition | ((item : Date) -> Boolean)) (start : Integer = 0) ~if_missing=(Error.throw Not_Found) -> Any =
         predicate = unify_condition_or_predicate condition
         index = self.index_of predicate start
         case index of
@@ -831,7 +831,7 @@ type Date_Range
        # → 14
        ```
     @condition date_range_default_filter_condition_widget
-    index_of self (condition : Date | Filter_Condition | (Date -> Boolean)) (start : Integer = 0) -> Integer | Nothing =
+    index_of self (condition : Date | Filter_Condition | ((item : Date) -> Boolean)) (start : Integer = 0) -> Integer | Nothing =
         predicate = unify_condition_for_index_of condition
         (0.up_to self.length).index_of (ix-> predicate (self.internal_at ix)) start
 
@@ -856,7 +856,7 @@ type Date_Range
        # → 25
        ```
     @condition date_range_default_filter_condition_widget
-    last_index_of self (condition : Date | Filter_Condition | (Date -> Boolean)) (start : Integer = -1) -> Integer | Nothing =
+    last_index_of self (condition : Date | Filter_Condition | ((item : Date) -> Boolean)) (start : Integer = -1) -> Integer | Nothing =
         predicate = unify_condition_for_index_of condition
         (0.up_to self.length).last_index_of (ix-> predicate (self.internal_at ix)) start
 
@@ -918,7 +918,7 @@ type Date_Range
        ### `if_empty`
        It is returned in place of a date, so it can be any value. It is only
        evaluated when the range is empty.
-    reduce self (function : Date -> Date -> Date) ~if_empty=(Error.throw (Empty_Error.Error Date_Range)) -> Any =
+    reduce self (function : (accumulator : Date) -> (item : Date) -> Date) ~if_empty=(Error.throw (Empty_Error.Error Date_Range)) -> Any =
         case self.length of
             0 -> if_empty
             1 -> self.start

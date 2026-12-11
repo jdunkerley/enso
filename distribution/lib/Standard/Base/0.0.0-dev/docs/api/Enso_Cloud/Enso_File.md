@@ -47,8 +47,8 @@
     - to_display_text self -> Standard.Base.Any.Any
     - to_js_object self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Data.Text.Text
-    - with_input_stream self open_options:Standard.Base.Data.Vector.Vector action:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - with_output_stream self open_options:Standard.Base.Data.Vector.Vector action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - with_input_stream self open_options:Standard.Base.Data.Vector.Vector action:(Standard.Base.System.Input_Stream.Input_Stream -> Standard.Base.Any.Any!Standard.Base.Errors.File_Error.File_Error) -> Standard.Base.Any.Any
+    - with_output_stream self open_options:Standard.Base.Data.Vector.Vector action:(Standard.Base.System.Output_Stream.Output_Stream -> Standard.Base.Any.Any!Standard.Base.Errors.File_Error.File_Error) -> Standard.Base.Any.Any
 - list_assets parent:Standard.Base.Enso_Cloud.Enso_File.Enso_File -> (Standard.Base.Data.Vector.Vector Standard.Base.Enso_Cloud.Internal.Existing_Enso_Asset.Existing_Enso_Asset)
 - Standard.Base.System.File_Format_Metadata.File_Format_Metadata.from that:Standard.Base.Enso_Cloud.Enso_File.Enso_File -> Standard.Base.System.File_Format_Metadata.File_Format_Metadata
 - Standard.Base.System.File.Generic.File_Like.File_Like.from that:Standard.Base.Enso_Cloud.Enso_File.Enso_File -> Standard.Base.System.File.Generic.File_Like.File_Like

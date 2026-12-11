@@ -45,3 +45,14 @@ test('type expressions: shortened, linked where known, pipes escaped in table ce
   )
   expect(escapeTableCell('[Column](x) | Text')).toBe('[Column](x) \\| Text')
 })
+
+test('a named parameter of a function type keeps its name', () => {
+  const link = (name: string) =>
+    name === 'Standard.Base.Data.Numbers.Integer' ? '../Integer/index.mdx' : undefined
+  expect(
+    linkedType(
+      '(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any',
+      link,
+    ),
+  ).toBe('(index : [Integer](../Integer/index.mdx)) -&gt; (item : Any) -&gt; Any')
+})

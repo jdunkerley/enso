@@ -7,24 +7,24 @@ import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentPlaceholder } from '@/util/callTree'
 import { isIdentifier } from '@/util/qualifiedName'
+import { unqualifiedType } from '@/util/typeText'
 
 export interface HiddenParameter {
   /** The placeholder's port, the `origin` of the update that inserts it. */
   portId: PortId
   name: string
-  /** The short type: the last segment of each union member, joined with ` | `. */
+  /**
+   * The short type: the declared type with each qualified name shortened to its last segment, so a
+   * union, a function type and a function type's named parameters keep their shape
+   * (`(item : Any) -> Any`).
+   */
   type: string | undefined
   /** The code inserted: the default value's code. */
   defaultCode: string
 }
 
 function shortType(type: string | undefined): string | undefined {
-  if (!type) return undefined
-  return type
-    .split('|')
-    .map((member) => member.trim().split('.').pop() ?? '')
-    .filter((member) => member !== '')
-    .join(' | ')
+  return type ? unqualifiedType(type) : undefined
 }
 
 /** The call's parameters that are not shown: placeholders hidden by default, in parameter order. */

@@ -2,6 +2,7 @@ package org.enso.compiler.test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
@@ -20,9 +21,12 @@ import java.util.logging.SimpleFormatter;
 import org.enso.common.LanguageInfo;
 import org.enso.common.MethodNames;
 import org.enso.common.RuntimeOptions;
+import org.enso.compiler.Compiler;
 import org.enso.compiler.core.ir.Module;
+import org.enso.compiler.suggestions.SuggestionBuilder$;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.pkg.PackageManager;
+import org.enso.polyglot.Suggestion;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.io.IOAccess;
 import org.junit.Test;
@@ -57,7 +61,70 @@ public class SerdeCompilerTest {
     parseSerializedModule("Eigentype_Test", null);
   }
 
+  /**
+   * The labels of a function type's parameters are a field of {@code Type.Function}: they must
+   * survive the IR cache, so that the suggestions built from a module loaded from it still show
+   * them. Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void testFunctionTypeLabelsSurviveCache() throws Exception {
+    parseSerializedModule(
+        "Named_Function_Types_Test",
+        null,
+        (ensoContext, compiler) -> {
+          var callbacks =
+              ensoContext
+                  .findModule("local.Named_Function_Types_Test.Callbacks")
+                  .orElseThrow(() -> new AssertionError("No Callbacks module"));
+          assertTrue("Callbacks was loaded from the IR cache", callbacks.wasLoadedFromCache());
+          var module = callbacks.asCompilerModule();
+          var types = org.enso.interpreter.runtime.Module.findTypeHierarchy(compiler.context());
+          var suggestions =
+              SuggestionBuilder$.MODULE$
+                  .apply(module, types, compiler)
+                  .build(module.getName(), module.getIr())
+                  .toVector();
+          assertEquals(
+              "(item : Standard.Base.Data.Numbers.Integer) -> Standard.Base.Data.Numbers.Integer",
+              functionArgumentType(suggestions, "apply_all"));
+          assertEquals(
+              "(accumulator : Standard.Base.Data.Numbers.Integer) -> (item :"
+                  + " Standard.Base.Data.Numbers.Integer) -> Standard.Base.Data.Numbers.Integer",
+              functionArgumentType(suggestions, "fold_all"));
+        });
+  }
+
+  /** The type of the argument {@code function} of the method {@code methodName}. */
+  private static String functionArgumentType(
+      scala.collection.immutable.Vector<Suggestion> suggestions, String methodName) {
+    var method =
+        suggestions
+            .find(s -> s instanceof Suggestion.DefinedMethod m && m.name().equals(methodName))
+            .getOrElse(
+                () -> {
+                  throw new AssertionError("No method " + methodName + " in " + suggestions);
+                });
+    var function =
+        (Suggestion.Argument)
+            ((Suggestion.DefinedMethod) method)
+                .arguments()
+                .find(a -> a.name().equals("function"))
+                .getOrElse(
+                    () -> {
+                      throw new AssertionError("No argument `function` of " + method);
+                    });
+    return function.reprType();
+  }
+
   private void parseSerializedModule(String projectName, String forbiddenMessage)
+      throws InterruptedException, ExecutionException, IOException, TimeoutException {
+    parseSerializedModule(projectName, forbiddenMessage, (ensoContext, compiler) -> {});
+  }
+
+  private void parseSerializedModule(
+      String projectName,
+      String forbiddenMessage,
+      java.util.function.BiConsumer<EnsoContext, Compiler> afterReload)
       throws InterruptedException, ExecutionException, IOException, TimeoutException {
     Module old;
     var pkgPath = new File(getClass().getClassLoader().getResource(projectName).getPath());
@@ -124,6 +191,7 @@ public class SerdeCompilerTest {
               .orElseThrow(() -> new AssertionError("No Main.main in " + methods));
       var mainValue = ctx.asValue(main);
       assertEquals(42, mainValue.execute().asInt());
+      afterReload.accept(ensoContext, compiler);
 
       now = module.getIr().duplicate(true, true, true, false);
 

@@ -3,13 +3,10 @@ import {
   entryIsStatic,
   type CallableSuggestionEntry,
 } from '$/providers/openedProjects/suggestionDatabase/entry'
-import {
-  docArguments,
-  unqualifiedType,
-  type DocArgument,
-} from '@/components/ComponentHelp/arguments'
+import { docArguments, type DocArgument } from '@/components/ComponentHelp/arguments'
+import { unqualifiedType } from '@/util/typeText'
 
-export { unqualifiedType } from '@/components/ComponentHelp/arguments'
+export { unqualifiedType } from '@/util/typeText'
 
 /**
  * A function's signature drawn as the documentation site draws it, as a component node: its name

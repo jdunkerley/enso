@@ -527,7 +527,12 @@ final class SuggestionBuilder[A: IndexedSource](
   ): TypeArg = {
     def go(expr: Expression): TypeArg = expr match {
       case fn: Type.Function =>
-        TypeArg.Function(fn.args.map(go).toVector, go(fn.result))
+        // Note [Named Parameters In Function Types].
+        val params = fn.args.zipWithIndex.map { case (param, i) =>
+          val tpe = go(param)
+          fn.labelOf(i).map(TypeArg.Named(_, tpe)).getOrElse(tpe)
+        }
+        TypeArg.Function(params.toVector, go(fn.result))
       case union: `type`.Set.Union =>
         TypeArg.Sum(None, union.operands.map(go))
       case inter: `type`.Set.Intersection =>
@@ -588,7 +593,7 @@ final class SuggestionBuilder[A: IndexedSource](
       acc: Vector[Suggestion.Argument]
     ): (Vector[Suggestion.Argument], Option[TypeArg]) =
       if (vargs.isEmpty) {
-        (acc, targs.lastOption)
+        (acc, remainingType(targs))
       } else {
         vargs match {
           case (defArg: DefinitionArgument.Specified) +: vtail
@@ -635,7 +640,7 @@ final class SuggestionBuilder[A: IndexedSource](
       acc: Vector[Suggestion.Argument]
     ): (Seq[Suggestion.Argument], Option[TypeArg]) =
       if (vargs.isEmpty) {
-        (acc, targs.lastOption)
+        (acc, remainingType(targs))
       } else {
         vargs match {
           case varg +: vtail =>
@@ -651,16 +656,34 @@ final class SuggestionBuilder[A: IndexedSource](
     go(vargs, targs, Vector())
   }
 
+  /** The type a function returns once its arguments have taken theirs from
+    * its signature: the signature's last type, or, when the function returns
+    * a function, the rest of the signature as a function type, labels and
+    * all. `make : Integer -> ((item : Integer) -> Integer)` with one argument
+    * returns `(item : Integer) -> Integer`.
+    *
+    * @param targs the types the arguments did not take
+    */
+  private def remainingType(targs: Seq[TypeArg]): Option[TypeArg] =
+    targs match {
+      case Seq()       => None
+      case Seq(single) => Some(single)
+      case _           => Some(TypeArg.Function(targs.init.toVector, targs.last))
+    }
+
   /** Build suggestion argument from a typed definition.
     *
     * @param varg the value argument
-    * @param targ the type argument
+    * @param labelledTarg the type argument, a label dropped
     * @return the suggestion argument
     */
   private def buildTypedArgument(
     varg: DefinitionArgument,
-    targ: TypeArg
-  ): Suggestion.Argument =
+    labelledTarg: TypeArg
+  ): Suggestion.Argument = {
+    // An argument has a name of its own: the label its signature gives the
+    // parameter is not part of its type.
+    val targ = TypeArg.unnamed(labelledTarg)
     Suggestion.Argument(
       name         = varg.name.name,
       reprType     = buildTypeArgumentName(targ),
@@ -669,6 +692,7 @@ final class SuggestionBuilder[A: IndexedSource](
       defaultValue = varg.defaultValue.map(buildDefaultValue),
       tagValues    = buildTagValues(targ, varg.ascribedType.nonEmpty)
     )
+  }
 
   /** Build tag values of type argument.
     *
@@ -732,6 +756,8 @@ final class SuggestionBuilder[A: IndexedSource](
       targ match {
         case TypeArg.Value(name)   => name.toString
         case TypeArg.TypeDef(name) => name.toString
+        // The parentheses delimit the parameter, so its type needs none.
+        case TypeArg.Named(name, tpe) => s"($name : ${go(tpe, 0)})"
         case TypeArg.Function(args, ret) =>
           val types    = args :+ ret
           val typeList = types.map(go(_, level + 1))
@@ -751,8 +777,18 @@ final class SuggestionBuilder[A: IndexedSource](
             }
           s"${operand(l, isLeft = true)} $op ${operand(r, isLeft = false)}"
         case TypeArg.Application(fun, args) =>
+          // An operand that is a union or a binary keeps its brackets:
+          // `Vector (Text | Integer)`, not `Vector Text | Integer`. A function
+          // type or an application brackets itself below level 0.
+          def operand(t: TypeArg): String =
+            t match {
+              case TypeArg.Sum(None, vs) if vs.size > 1 =>
+                s"(${go(t, level + 1)})"
+              case _: TypeArg.Binary => s"(${go(t, level + 1)})"
+              case _                 => go(t, level + 1)
+            }
           val funText  = go(fun, level)
-          val argsList = args.map(go(_, level + 1)).mkString(" ")
+          val argsList = args.map(operand).mkString(" ")
           val typeName = s"$funText $argsList"
           if (level > 0) s"($typeName)" else typeName
         case TypeArg.Sum(Some(n), _) => n.toString
@@ -961,6 +997,21 @@ object SuggestionBuilder {
       */
     case class Function(arguments: Vector[TypeArg], result: TypeArg)
         extends TypeArg
+
+    /** A labelled parameter of a function type, like `(item : A)`: Note
+      * [Named Parameters In Function Types].
+      *
+      * @param name the parameter's label, descriptive only
+      * @param tpe the parameter's type
+      */
+    case class Named(name: String, tpe: TypeArg) extends TypeArg
+
+    /** The type of a parameter, without its label. */
+    def unnamed(targ: TypeArg): TypeArg =
+      targ match {
+        case Named(_, tpe) => tpe
+        case other         => other
+      }
 
     /** Binary operator, like `A | B`
       *

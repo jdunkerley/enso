@@ -2,6 +2,7 @@
  * @file Composing the widget of a declared union (`A | B | Nothing`) from its members' widgets and
  * conversions.
  */
+import { unqualifiedType } from '@/util/typeText'
 import { equalityDeep } from 'lib0/function'
 import type { Choice, UnionKind, WidgetConfiguration } from './configuration'
 
@@ -77,10 +78,7 @@ export type Converts = (source: string, target: string) => boolean
 
 /** The label a kind is listed under: the member's last path segment, applied types kept (`Vector Text`). */
 export function kindLabel(typeName: string): string {
-  return stripOuterParentheses(typeName)
-    .split(/\s+/)
-    .map((part) => stripOuterParentheses(part).split('.').pop() ?? part)
-    .join(' ')
+  return unqualifiedType(stripOuterParentheses(typeName))
 }
 
 /**

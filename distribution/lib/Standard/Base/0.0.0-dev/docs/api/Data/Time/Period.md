@@ -20,5 +20,5 @@
     - total_months self -> Standard.Base.Data.Numbers.Integer
     - years self -> Standard.Base.Data.Numbers.Integer
 - catch_java_exceptions operation:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
-- ensure_period object:Standard.Base.Any.Any ~action:Standard.Base.Any.Any error_msg:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+- ensure_period object:Standard.Base.Any.Any ~action:(Standard.Base.Any.Any -> Standard.Base.Any.Any) error_msg:Standard.Base.Any.Any= -> Standard.Base.Any.Any
 - make_period_choice -> Standard.Base.Metadata.Widget

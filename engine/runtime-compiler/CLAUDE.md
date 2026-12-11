@@ -7,11 +7,19 @@ The IR itself lives in `engine/runtime-parser`.
 ## Conventions
 
 - **A new IR node has to be handled in several passes.** Typing-related nodes
-  (`Type.Function`, `Type.Error`, `type.Set.*`) are built by
+  (`Type.Ascription`, `Type.Error`, `type.Set.*`) are built by
   `pass/resolve/TypeFunctions.scala` from applications of the operator names in
-  its `knownTypingFunctions`, walked by `pass/analyse/DataflowAnalysis.scala`,
-  and read by `pass/analyse/types/TypeCheckAlgorithm.java`. Grep for an existing
-  node's name to find every site.
+  its `knownTypingFunctions` (`Type.Function` by `TreeToIr.translateType`),
+  walked by `pass/analyse/DataflowAnalysis.scala`, and read by
+  `pass/analyse/types/TypeCheckAlgorithm.java`. Grep for an existing node's name
+  to find every site.
+- **A function type's parameter may carry a label**: `(item : Any) -> Any`. The
+  label is descriptive only (no run-time check, never looked up). It is data on
+  the IR node, `Type.Function.labels` (`labelOf(i)`), set where `TreeToIr`
+  builds the function type; the parameter itself is the bare type. So no pass
+  that walks a type needs a special case. Only the renderers read it
+  (`SuggestionBuilder`, `DocsUtils`). Note [Named Parameters In Function Types]
+  in `Type.java`.
 - **`pass/lint/ArgumentDisplayCheck`** (`Warning.ArgumentDisplay`) checks the
   `arguments:` map of a definition's doc front matter (block form only): an
   unknown argument, an argument without a default, an unknown value (not

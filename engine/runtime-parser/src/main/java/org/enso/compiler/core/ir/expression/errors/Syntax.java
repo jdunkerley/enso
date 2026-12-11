@@ -93,6 +93,32 @@ public final class Syntax extends SyntaxErrorGen {
     }
   }
 
+  /**
+   * A misplaced or misspelled label in a function type: Note [Named Parameters In Function Types].
+   */
+  public static final class InvalidParameterLabel implements Reason {
+    private InvalidParameterLabel(String explanation) {
+      this.explanation = explanation;
+    }
+
+    private final String explanation;
+
+    /** {@code (Foo : Any) -> Any}: the parser classifies {@code Foo} as a type name. */
+    public static final InvalidParameterLabel UPPER_CASE =
+        new InvalidParameterLabel(
+            "A parameter label in a function type must be a variable name, such as `item` or"
+                + " `_item`, not a name that starts with an upper-case letter");
+
+    /** {@code Integer -> (x : Integer)}. */
+    public static final InvalidParameterLabel NOT_A_PARAMETER =
+        new InvalidParameterLabel("Only the parameters of a function type can be labelled");
+
+    @Override
+    public String explanation() {
+      return explanation;
+    }
+  }
+
   public static final class IncosistentConstructorVisibility implements Reason {
     private IncosistentConstructorVisibility() {}
 

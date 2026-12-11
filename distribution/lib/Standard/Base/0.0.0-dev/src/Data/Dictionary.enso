@@ -310,7 +310,7 @@ type Dictionary key value
 
              example_map = Examples.dictionary.map (+ "_word")
        ```
-    map : (Any -> Any) -> Dictionary
+    map : ((value : Any) -> Any) -> Dictionary
     map self function =
         kv_func = _ -> function
         self.map_with_key kv_func
@@ -334,7 +334,7 @@ type Dictionary key value
              example_map_with_key =
                 Examples.dictionary.map_with_key (k -> v -> k.to_text + "-" + v)
        ```
-    map_with_key : (Any -> Any -> Any) -> Dictionary
+    map_with_key : ((key : Any) -> (value : Any) -> Any) -> Dictionary
     map_with_key self function =
         Dictionary.from_vector <| self.to_vector.map pair->
             key = pair.first
@@ -358,7 +358,7 @@ type Dictionary key value
 
              example_map_keys = Examples.dictionary.map_keys *2
        ```
-    map_keys : (Any -> Any) -> Dictionary
+    map_keys : ((key : Any) -> Any) -> Dictionary
     map_keys self function =
         trans_function = k -> v -> [function k, v]
         self.transform trans_function
@@ -386,7 +386,7 @@ type Dictionary key value
        ## Errors
         - If multiple dictionary entries end up with duplicate keys after the
           transformation, an `Illegal_Argument.Error` is thrown.
-    transform : (Any -> Any -> [Any, Any]) -> Dictionary
+    transform : ((key : Any) -> (value : Any) -> [Any, Any]) -> Dictionary
     transform self function =
         func_pairs = p -> function (p.at 0) (p.at 1)
         vec_transformed = self.to_vector.map func_pairs
@@ -414,7 +414,7 @@ type Dictionary key value
 
              example_fold = Examples.dictionary.fold 0 (l -> r -> l.max r.length)
        ```
-    fold : Any -> (Any -> Any -> Any) -> Any
+    fold : Any -> ((accumulator : Any) -> (value : Any) -> Any) -> Any
     fold self init function = self.values.fold init function
 
     ## ---
@@ -436,7 +436,7 @@ type Dictionary key value
              example_fold_with_key =
                 Examples.dictionary.fold_with_key "" (l -> k -> v -> l + k.to_text + v)
        ```
-    fold_with_key : Any -> (Any -> Any -> Any -> Any) -> Any
+    fold_with_key : Any -> ((accumulator : Any) -> (key : Any) -> (value : Any) -> Any) -> Any
     fold_with_key self init function =
         self.to_vector.fold init acc-> pair->
             function acc pair.first pair.last
@@ -464,7 +464,7 @@ type Dictionary key value
 
              example_each = Examples.dictionary.each IO.println
        ```
-    each : (Any -> Any) -> Nothing
+    each : ((value : Any) -> Any) -> Nothing
     each self function =
         kv_func = _ -> function
         self.each_with_key kv_func
@@ -492,7 +492,7 @@ type Dictionary key value
                 IO.println k
                 IO.println v
        ```
-    each_with_key : (Any -> Any -> Any) -> Nothing
+    each_with_key : ((key : Any) -> (value : Any) -> Any) -> Nothing
     each_with_key self function =
         self.to_vector.each pair->
             function pair.first pair.last

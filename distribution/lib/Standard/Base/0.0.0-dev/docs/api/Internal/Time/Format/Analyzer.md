@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Base.Internal.Time.Format.Analyzer
 - type Analyzer
-    - Value nodes:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) ~flattened:Standard.Base.Any.Any
+    - Value nodes:(Standard.Base.Data.Vector.Vector (Standard.Base.Internal.Time.Format.Parser.Common_Nodes|Standard.Base.Internal.Time.Format.Parser.Standard_Date_Patterns|Standard.Base.Internal.Time.Format.Parser.ISO_Week_Year_Patterns|Standard.Base.Internal.Time.Format.Parser.Time_Patterns|Standard.Base.Internal.Time.Format.Parser.Time_Zone_Patterns)) ~flattened:Standard.Base.Any.Any
     - check_24h_and_am_pm_collision self problem_builder:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - check_missing_am_pm_in_hour_parse self problem_builder:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - check_missing_year_in_date_parse self problem_builder:Standard.Base.Any.Any -> Standard.Base.Any.Any
