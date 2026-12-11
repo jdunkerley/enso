@@ -336,3 +336,53 @@ test('buildTidyModel: the body nodes of an open function frame are not laid out'
     undefined,
   ])
 })
+
+const FRAME_RATE_CODE = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        gross.round
+    result
+`
+
+/** The tidy model of {@link FRAME_RATE_CODE}, with the frame of `result` open or closed. */
+function frameRateModel(open: boolean) {
+  const from = FRAME_RATE_CODE.indexOf('prices.map')
+  const to = FRAME_RATE_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_RATE_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_RATE_CODE, getSpan })
+  assignPositions(db)
+  expect([...db.nodeIdToNode.values()].some((n) => n.frameHost != null)).toBe(open)
+  const name = (nodeId: NodeId) => db.nodeIdToNode.get(nodeId)?.pattern?.code()
+  return buildTidyModel(
+    db,
+    undefined,
+    () => new Vec2(100, 32),
+    new Vec2(100, 32),
+    pickInCodeOrder(func),
+  ).map((c) => ({
+    name: name(c.id),
+    inputs: c.inputs.map(name),
+    selfSource: c.selfSource && name(c.selfSource),
+  }))
+}
+
+test('buildTidyModel: a name captured by a frame body is an input of the host, as when closed', () => {
+  const closed = frameRateModel(false)
+  expect([...(closed.find((c) => c.name === 'result')?.inputs ?? [])].sort()).toEqual([
+    'prices',
+    'rate',
+  ])
+  expect(frameRateModel(true)).toEqual(closed)
+})
