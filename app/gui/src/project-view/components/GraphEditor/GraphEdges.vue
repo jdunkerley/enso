@@ -196,8 +196,15 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
+// A node inside a function frame is read-only, and a host with an open frame gives its value from
+// the frame's output port: neither offers an output port to drag a connection from.
 const nodeIdsWithOutputPorts = computed(() =>
-  [...graph.value.db.nodeOutputPorts.allForward()].map(([id]) => id),
+  [...graph.value.db.nodeOutputPorts.allForward()]
+    .map(([id]) => id)
+    .filter((id) => {
+      const node = graph.value.db.nodeIdToNode.get(id)
+      return node?.frameHost == null && !graph.value.openFrames.has(id)
+    }),
 )
 
 function createNewNodeFromPort(id: AstId) {
@@ -227,6 +234,17 @@ function createNewNodeFromPort(id: AstId) {
         </marker>
 
         <GraphEdge v-for="edge in graph.connectedEdges" :key="edge.target" :edge="edge" />
+        <GraphEdge
+          v-for="edge in graph.frameOutputEdges"
+          :key="`frame-output:${edge.sourceNodeId}`"
+          :edge="{
+            source: edge.source,
+            target: undefined,
+            anchor: { type: 'fixed', scenePos: edge.outputPort },
+          }"
+          :sourceNodeId="edge.sourceNodeId"
+          :arrow="false"
+        />
         <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"

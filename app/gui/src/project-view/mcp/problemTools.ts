@@ -132,6 +132,8 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
   let pending = 0
   let index = 0
   for (const [id, node] of deps.db.nodeIdToNode) {
+    // A line of a function frame is not a node of get_graph: no tool can take its id.
+    if (node.frameHost != null) continue
     const payload = deps.db.getExpressionInfo(id)?.payload
     const name = node.pattern?.code() ?? null
     switch (payload?.type) {

@@ -19,6 +19,8 @@ export interface DisplacementNode {
   id: NodeId
   position: Vec2
   vis: Opt<VisualizationMetadata>
+  /** The size of the open function frame hanging below the node's box, if any. */
+  frame?: Vec2 | undefined
   /** Never moved: an input node. */
   fixed: boolean
 }
@@ -27,6 +29,8 @@ export interface DisplacementNode {
 export interface NodeChange {
   vis?: Opt<VisualizationMetadata>
   position?: Vec2
+  /** The size of the node's function frame: opened (a size) or closed (`undefined`). */
+  frame?: Vec2 | undefined
 }
 
 export interface DisplacementDeps {
@@ -54,10 +58,16 @@ export interface DisplacementDeps {
  * and include a previewed visualization. The visualization sits below the node's widgets and is at
  * least as wide as them.
  */
-export function nodeBox(position: Vec2, bare: Vec2, vis: Opt<VisualizationMetadata>): Box {
-  if (!vis?.visible) return boxAt(position, bare)
-  const viz = visualizationSize(vis.width, vis.height, bare.x)
-  return boxAt(position, { x: Math.max(bare.x, viz.x), y: bare.y + viz.y })
+export function nodeBox(
+  position: Vec2,
+  bare: Vec2,
+  vis: Opt<VisualizationMetadata>,
+  frame?: Vec2,
+): Box {
+  const viz = vis?.visible ? visualizationSize(vis.width, vis.height, bare.x) : undefined
+  const withViz = viz ? { x: Math.max(bare.x, viz.x), y: bare.y + viz.y } : bare
+  if (!frame) return boxAt(position, withViz)
+  return boxAt(position, { x: Math.max(withViz.x, frame.x), y: withViz.y + frame.y })
 }
 
 const NO_BOX: Box = { left: 0, top: 0, right: 0, bottom: 0 }
@@ -68,18 +78,21 @@ export function createDisplacement(deps: DisplacementDeps) {
     updates: ReadonlyMap<NodeId, NodeChange>,
     without: ReadonlySet<NodeId>,
     edit?: MutableModule,
-  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box> } {
+  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box>; present: Set<NodeId> } {
     const nodes: LayoutNode[] = []
     const oldBoxes = new Map<NodeId, Box>()
+    const present = new Set<NodeId>()
     for (const node of deps.nodes()) {
+      present.add(node.id)
       const bare = deps.bareSize(node.id)
       const measured = bare != null && bare.x > 0 && bare.y > 0
-      if (measured) oldBoxes.set(node.id, nodeBox(node.position, bare, node.vis))
+      if (measured) oldBoxes.set(node.id, nodeBox(node.position, bare, node.vis, node.frame))
       if (without.has(node.id)) continue
       const update = updates.get(node.id)
       const position = update?.position ?? node.position
       const vis = update && 'vis' in update ? update.vis : node.vis
-      const box = measured ? nodeBox(position, bare, vis) : undefined
+      const frame = update && 'frame' in update ? update.frame : node.frame
+      const box = measured ? nodeBox(position, bare, vis, frame) : undefined
       nodes.push({
         id: node.id,
         pos: { x: position.x, y: position.y },
@@ -89,7 +102,7 @@ export function createDisplacement(deps: DisplacementDeps) {
         fixed: node.fixed,
       })
     }
-    return { nodes, oldBoxes }
+    return { nodes, oldBoxes, present }
   }
 
   function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule) {
@@ -108,16 +121,18 @@ export function createDisplacement(deps: DisplacementDeps) {
   /**
    * Lay out around nodes that are about to change. Call this before writing the change. With
    * `adds` false the nodes were moved by hand: what they pushed is released and nothing new is
-   * pushed.
+   * pushed. A node already gone from the graph (removed by undo or another client while its frame
+   * was open) is a removal: what it pushed is released.
    */
   function afterChange(
     updates: ReadonlyMap<NodeId, NodeChange>,
     adds: boolean,
     edit?: MutableModule,
   ) {
-    const { nodes, oldBoxes } = layoutNodes(updates, new Set(), edit)
+    const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
     const changes = [...updates.keys()]
       .flatMap((id): Change[] => {
+        if (!present.has(id)) return [{ id, old: NO_BOX, adds: false }]
         const old = oldBoxes.get(id)
         return old ? [{ id, old, adds }] : []
       })

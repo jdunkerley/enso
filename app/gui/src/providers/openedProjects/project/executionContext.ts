@@ -13,7 +13,7 @@ import { AsyncQueue, type AbortScope } from '@/util/net'
 import { Err, Ok, ResultError, type Result } from 'enso-common/src/utilities/data/result'
 import * as array from 'lib0/array'
 import { ObservableV2 } from 'lib0/observable'
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import {
   ErrorCode,
   LsRpcError,
@@ -21,6 +21,7 @@ import {
   type LanguageServer,
 } from 'ydoc-shared/languageServer'
 import type {
+  CallSample,
   ContextId,
   Diagnostic,
   ExecutionEnvironment,
@@ -103,6 +104,12 @@ type ExecutionContextState =
        * no-op, a modify, or a detach+attach.
        */
       visualizations: Map<Uuid, NodeVisualizationConfiguration>
+      /**
+       * The sampled call of each lambda as the language server has applied it;
+       * {@link UNKNOWN_SELECTION} after a request that failed (the server may or may not have
+       * applied it). A lambda without an entry has no selection.
+       */
+      callSampleSelections: Map<ExternalId, number | typeof UNKNOWN_SELECTION>
       stack: StackItem[]
       environment: ExecutionEnvironment
     }
@@ -143,6 +150,17 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private _desiredStack: StackItem[] = reactive([])
   private visualizationConfigs: Map<Uuid, NodeVisualizationConfiguration> = new Map()
   private _executionEnvironment: ExecutionEnvironment = 'Design'
+  private desiredCallSamples = new Map<ExternalId, number>()
+  private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
+  /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
+  private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
+  private callSampleFailureReported = false
+  /** Set when the engine answered `setCallSample` with "method not found"; reset with the context. */
+  private readonly _callSamplingUnsupported = ref(false)
+  /** The synchronisation scheduled to retry call sample requests that failed, if any. */
+  private callSampleRetryTimer: ReturnType<typeof setTimeout> | undefined
+  /** How many synchronisations in a row had a call sample request fail. */
+  private callSampleFailedSyncs = 0
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -165,6 +183,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.queue = new AsyncQueue<ExecutionContextState>(Promise.resolve({ status: 'not-created' }))
     this.registerHandlers()
     this.subscribeToVisualizationsDoc(projectModel)
+    this.abort.onAbort(() => clearTimeout(this.callSampleRetryTimer))
     this.pushItem({ type: 'ExplicitCall', ...entryPoint })
   }
 
@@ -198,6 +217,18 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStatus', (event) => {
       if (event.contextId == this.id) this.emit('executionStatus', [event.diagnostics])
+    })
+    this.abort.handleObserve(this.lsRpc, 'executionContext/callSampleUpdate', (event) => {
+      if (event.contextId != this.id) return
+      for (const sample of event.samples) {
+        const id = sample.expressionId
+        // Only the answer to the current selection counts: any other answers an earlier selection
+        // (or one since cleared), and its counts and values are for another call.
+        if (sample.requestedCall !== this.desiredCallSamples.get(id)) continue
+        this._callSamples.set(id, sample)
+        if (sample.totalCalls > 0) this.lastTotalCalls.set(id, sample.totalCalls)
+        else this.lastTotalCalls.delete(id)
+      }
     })
     this.lsRpc.on('transport/closed', () => {
       // Connection closed: the created execution context is no longer available
@@ -266,6 +297,49 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       this.visualizationConfigs.set(id, configuration)
     }
     this.sync()
+  }
+
+  /**
+   * Select the sampled call of a lambda (1-based); null clears it. Re-sent when the context is
+   * recreated.
+   */
+  setCallSample(lambdaId: ExternalId, call: number | null) {
+    const previous = this.desiredCallSamples.get(lambdaId)
+    if (call == null) {
+      this.desiredCallSamples.delete(lambdaId)
+      this.lastTotalCalls.delete(lambdaId)
+    } else this.desiredCallSamples.set(lambdaId, call)
+    // The sample is for another call than the new selection, unless the engine sampled exactly
+    // that call (the frame following a clamp). The answer to the new selection fills it again.
+    if (
+      call == null ||
+      (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
+    )
+      this._callSamples.delete(lambdaId)
+    this.sync()
+  }
+
+  /**
+   * How many times the engine last counted the lambda called, kept while the answer to a new
+   * selection is awaited (the sample itself is dropped then); undefined when there was no answer
+   * yet, the lambda never ran, or the selection was cleared.
+   */
+  knownTotalCalls(lambdaId: ExternalId): number | undefined {
+    return this.lastTotalCalls.get(lambdaId)
+  }
+
+  /**
+   * Whether the engine does not sample calls (it does not know `setCallSample`): no sample will
+   * come, and the values it sends for a lambda's body are whatever it reports by itself. Asked again
+   * when the context is recreated.
+   */
+  get callSamplingUnsupported(): boolean {
+    return this._callSamplingUnsupported.value
+  }
+
+  /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */
+  get callSamples(): ReadonlyMap<ExternalId, CallSample> {
+    return this._callSamples
   }
 
   /** See {@link LanguageServer.recomputeExecutionContext}. */
@@ -352,6 +426,24 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.queue.pushTask(this.syncTask())
   }
 
+  /**
+   * Synchronise again later, after a call sample request failed for a reason that may pass. The
+   * delay doubles with each synchronisation in a row that had a failure, up to a bound; a
+   * synchronisation in between (for any reason) retries too.
+   */
+  private scheduleCallSampleRetry() {
+    if (this.callSampleRetryTimer != null || this.abort.signal.aborted) return
+    const delay = Math.min(
+      CALL_SAMPLE_RETRY_FIRST_MS * 2 ** this.callSampleFailedSyncs,
+      CALL_SAMPLE_RETRY_MAX_MS,
+    )
+    this.callSampleFailedSyncs++
+    this.callSampleRetryTimer = setTimeout(() => {
+      this.callSampleRetryTimer = undefined
+      this.sync()
+    }, delay)
+  }
+
   private withBackoff<T>(f: () => Promise<Result<T>>, message: string): Promise<Result<T>> {
     return exponentialBackoff(f, {
       onBeforeRetry: (error, _, delay) => {
@@ -376,10 +468,15 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (result.value.contextId !== this.id) {
             return Err('Unexpected Context ID returned by the language server.')
           }
+          // A new context has sampled nothing: what is known about the live selections is gone.
+          for (const lambdaId of this.desiredCallSamples.keys()) this._callSamples.delete(lambdaId)
+          // It may be another engine (restarted, updated): ask it again.
+          this._callSamplingUnsupported.value = false
           newState = {
             status: 'created',
             visualizationSlotByVisId: new Map(),
             visualizations: new Map(),
+            callSampleSelections: new Map(),
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
           }
@@ -439,6 +536,65 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         return Ok()
       }
 
+      const syncCallSamples = async () => {
+        const state = newState
+        if (state.status !== 'created')
+          return Err('Cannot sync call samples when execution context is not created')
+        // The selections that failed in this synchronisation, by the call they were sent with.
+        const failed = new Map<ExternalId, number | null>()
+        const send = async (lambdaId: ExternalId, call: number | null) => {
+          // One attempt, no backoff: an engine without the request answers 'method not found' every
+          // time, and the visualizations that follow must not wait for retries.
+          const result = await this.lsRpc.setCallSample(this.id, lambdaId, call)
+          if (!result.ok) {
+            // A lost context is for the caller to recreate. Any other failure is this lambda's alone:
+            // it has no sample (the frame shows its no-values state), and never blocks the rest.
+            if (isContextNotFound(result.error)) return result
+            if (!this.callSampleFailureReported) {
+              this.callSampleFailureReported = true
+              result.error.log('Failed to select the sampled call')
+            }
+            this._callSamples.delete(lambdaId)
+            // An engine without the request would fail every retry: that selection counts as sent,
+            // and nothing more is sent to it. Any other failure (a timeout, say) may or may not
+            // have been applied: the state is unknown, so the next synchronisation sends what is
+            // wanted then, whatever it is. It is skipped for the rest of this one, and retried
+            // later (see `scheduleCallSampleRetry`).
+            if (!isMethodNotFound(result.error)) {
+              failed.set(lambdaId, call)
+              state.callSampleSelections.set(lambdaId, UNKNOWN_SELECTION)
+              return Ok()
+            }
+            this._callSamplingUnsupported.value = true
+          }
+          if (call == null) state.callSampleSelections.delete(lambdaId)
+          else state.callSampleSelections.set(lambdaId, call)
+          return Ok()
+        }
+        // The desired selections can change while a request is in flight: compare afresh each time.
+        while (true) {
+          if (this._callSamplingUnsupported.value) {
+            state.callSampleSelections = new Map(this.desiredCallSamples)
+            return Ok()
+          }
+          const changed = Array.from(this.desiredCallSamples).find(
+            ([id, call]) => state.callSampleSelections.get(id) !== call && failed.get(id) !== call,
+          )
+          const cleared =
+            changed ? undefined : (
+              Array.from(state.callSampleSelections.keys()).find(
+                (id) => !this.desiredCallSamples.has(id) && failed.get(id) !== null,
+              )
+            )
+          if (changed == null && cleared == null) break
+          const result = changed ? await send(...changed) : await send(cleared!, null)
+          if (!result.ok) return result
+        }
+        if (failed.size > 0) this.scheduleCallSampleRetry()
+        else this.callSampleFailedSyncs = 0
+        return Ok()
+      }
+
       const syncVisualizations = async () => {
         const state = newState
         if (state.status !== 'created')
@@ -463,11 +619,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       const handleError = (error: ResultError): ExecutionContextState => {
         // If error tells us that the execution context is missing, we schedule
         // another sync to re-create it, and set proper state.
-        if (
-          error.payload instanceof LsRpcError &&
-          error.payload.cause instanceof RemoteRpcError &&
-          error.payload.cause.code === ErrorCode.CONTEXT_NOT_FOUND
-        ) {
+        if (isContextNotFound(error)) {
           this.sync()
           return { status: 'not-created' }
         } else {
@@ -492,6 +644,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (!syncEnvResult.ok) return handleError(syncEnvResult.error)
         if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
 
+        const syncCallSamplesResult = await syncCallSamples()
+        if (!syncCallSamplesResult.ok) return handleError(syncCallSamplesResult.error)
+        if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
+
         this.emit('newVisualizationConfiguration', [new Set(this.visualizationConfigs.keys())])
         const syncVisResult = await syncVisualizations()
         this.emit('visualizationsConfigured', [
@@ -510,6 +666,32 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
     }
   }
+}
+
+/** The state of a lambda's selection on the server is not known: a request for it failed. */
+const UNKNOWN_SELECTION = Symbol('unknown selection')
+/** The delay before the first retry of a call sample request that failed. */
+const CALL_SAMPLE_RETRY_FIRST_MS = 500
+/** The longest delay between retries of a call sample request that keeps failing. */
+const CALL_SAMPLE_RETRY_MAX_MS = 30_000
+
+/** The JSON-RPC code of an answer that the server has no such method. */
+const METHOD_NOT_FOUND = -32601
+
+function isMethodNotFound(error: ResultError): boolean {
+  return (
+    error.payload instanceof LsRpcError &&
+    error.payload.cause instanceof Error &&
+    (error.payload.cause as { code?: unknown }).code === METHOD_NOT_FOUND
+  )
+}
+
+function isContextNotFound(error: ResultError): boolean {
+  return (
+    error.payload instanceof LsRpcError &&
+    error.payload.cause instanceof RemoteRpcError &&
+    error.payload.cause.code === ErrorCode.CONTEXT_NOT_FOUND
+  )
 }
 
 function serializeStackItem(stackItem: StackItem, projectNames: ProjectNameStore): LSStackItem {

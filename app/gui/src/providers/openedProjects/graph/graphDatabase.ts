@@ -25,7 +25,7 @@ import { Ast } from '@/util/ast'
 import type { AstId, NodeMetadata } from '@/util/ast/abstract'
 import { isAstId, MutableModule } from '@/util/ast/abstract'
 import { analyzeBindings, type BindingInfo } from '@/util/ast/bindings'
-import { inputNodeFromAst, nodeFromAst, nodeRootExpr } from '@/util/ast/node'
+import { frameBodyNodeFromAst, inputNodeFromAst, nodeFromAst, nodeRootExpr } from '@/util/ast/node'
 import { sanitizeCachedAppearance, type ValidCachedAppearance } from '@/util/cachedAppearance'
 import { arrayEquals, tryGetIndex } from '@/util/data/array'
 import { recordEqual } from '@/util/data/object'
@@ -43,6 +43,7 @@ import type { Opt } from 'enso-common/src/utilities/data/opt'
 import { unwrap } from 'enso-common/src/utilities/data/result'
 import * as set from 'lib0/set'
 import {
+  computed,
   reactive,
   ref,
   shallowReactive,
@@ -51,8 +52,10 @@ import {
   type WatchStopHandle,
 } from 'vue'
 import type { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
+import type { ExpressionUpdatePayload, ProfilingInfo } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
+import { functionFrameOf, type FunctionFrame } from './functionFrame'
 import type { ConnectedEdge } from './graph'
 
 export interface MethodCallInfo {
@@ -117,9 +120,34 @@ export class GraphDb {
 
   private nodeIdToExprIds = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
     const exprs: AstId[] = []
-    Ast.visitRecursive(entry.innerExpr, (ast) => void exprs.push(ast.id))
+    // The lines of an open frame's body are nodes of their own; the lambda's parameters stay here.
+    const bodyLines = new Set(this.openFrameOf(entry)?.body.map((line) => line.outerAst.id) ?? [])
+    Ast.visitRecursive(entry.innerExpr, (ast) => {
+      if (bodyLines.has(ast.id)) return false
+      exprs.push(ast.id)
+      return true
+    })
     return Array.from(exprs, (expr) => [id, expr])
   })
+
+  /**
+   * Each node's function frame, open or closed (see {@link functionFrameOf}). A node inside a
+   * frame hosts none.
+   */
+  private nodeFrames = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
+    entry.frameHost == null ? functionFrameOf(entry.innerExpr) : undefined,
+  )
+
+  /** The function frame of the node, open or closed. */
+  getNodeFrame(id: NodeId): FunctionFrame | undefined {
+    return this.nodeFrames.lookup(id)
+  }
+
+  /** The node's frame if it is open: its body lines are then nodes. */
+  private openFrameOf(node: Node): FunctionFrame | undefined {
+    if (node.frameHost != null || !node.frame?.open) return undefined
+    return functionFrameOf(node.innerExpr)
+  }
 
   connections = new ReactiveIndex(this.bindings, (alias, info) => {
     const srcNode = this.getPatternExpressionNodeId(alias) ?? this.getExpressionNodeId(alias)
@@ -222,16 +250,59 @@ export class GraphDb {
     return exprId && set.first(this.nodeIdToPatternExprIds.reverseLookup(exprId))
   }
 
-  /** TODO: Add docs */
+  /**
+   * The node whose pattern binds the identifier. Only the nodes of the graph count: a name bound
+   * inside a function frame's lambda defines no node, the frame being open or closed.
+   */
   getIdentDefiningNode(ident: string): NodeId | undefined {
-    const binding = set.first(this.identifierToBindingId.lookup(ident))
-    return this.getPatternExpressionNodeId(binding)
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const nodeId = this.getPatternExpressionNodeId(binding)
+      if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost == null) return nodeId
+    }
+    return undefined
   }
 
-  /** TODO: Add docs */
+  /** Whether the values in the body of a host's open frame are hidden. See {@link hideFrameBodyValues}. */
+  private frameBodyValuesHidden: (hostId: NodeId) => boolean = () => false
+
+  /**
+   * Hide the values of every expression in the body of a host's open frame while `hidden(host)`:
+   * those the engine has are for another call than the one the frame shows, or the lambda never
+   * ran. Values reported meanwhile stay hidden too. See {@link getExpressionInfo}.
+   */
+  hideFrameBodyValues(hidden: (hostId: NodeId) => boolean) {
+    this.frameBodyValuesHidden = hidden
+  }
+
+  /** Whether a function frame is open anywhere in the graph: it then has body nodes. */
+  private readonly anyFrameOpen = computed(() => {
+    for (const node of this.nodeIdToNode.values()) if (node.frameHost != null) return true
+    return false
+  })
+
+  /** The views of expression infos whose value is hidden, one per info. */
+  private withoutValues = new WeakMap<ExpressionInfo, ExpressionInfo>()
+
+  /**
+   * What the engine last reported for the expression. In the body of a frame whose values are
+   * hidden, the value is not given: the payload is `Pending` and there is no profiling, but the
+   * type and the method call stay (the last ones known), since the widgets, the ports and the
+   * colour are laid out from them and the node keeps its size from one call to the next.
+   */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
-    return this.valuesRegistry.getExpressionInfo(externalId)
+    const info = this.valuesRegistry.getExpressionInfo(externalId)
+    if (info == null || !this.anyFrameOpen.value) return info
+    const astId = isUuid(id) ? this.idFromExternal(id) : id
+    const nodeId = this.getExpressionNodeId(astId)
+    const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
+    if (host == null || !this.frameBodyValuesHidden(host)) return info
+    let hidden = this.withoutValues.get(info)
+    if (hidden == null) {
+      hidden = withoutValue(info)
+      this.withoutValues.set(info, hidden)
+    }
+    return hidden
   }
 
   /** @returns type info of the expression bound to the given identifier, if available. */
@@ -342,6 +413,7 @@ export class GraphDb {
       isInput: boolean,
       isOutput: boolean,
       argIndex: number | undefined,
+      frameHost?: NodeId,
     ) => {
       const oldNode = nonReactiveView(this.nodeSources.get(nodeId)?.data)
       if (oldNode) {
@@ -350,8 +422,9 @@ export class GraphDb {
         if (oldNode.isInput !== isInput) node.isInput = isInput
         if (oldNode.argIndex !== argIndex) node.argIndex = argIndex
         if (oldNode.outerAst.id !== ast.id) node.outerAst = ast
+        if (oldNode.frameHost !== frameHost) node.frameHost = frameHost
       } else {
-        const data = shallowReactive({ isOutput, outerAst: ast, isInput, argIndex })
+        const data = shallowReactive({ isOutput, outerAst: ast, isInput, argIndex, frameHost })
         const stop = watchEffect(() =>
           this.updateNodeStructure(
             nodeId,
@@ -359,6 +432,7 @@ export class GraphDb {
             data.isOutput,
             data.isInput,
             data.argIndex,
+            data.frameHost,
           ),
         )
         this.nodeSources.set(nodeId, { data, stop })
@@ -375,6 +449,13 @@ export class GraphDb {
       if (!nodeId) return
       const isLastInBlock = index === body.length - 1
       update(nodeId, outerAst, false, isLastInBlock, undefined)
+      // The lines of an open frame are nodes too, marked with their host. Reading the host's
+      // `frame` here makes opening and closing it scan the nodes again.
+      const host = this.nodeIdToNode.get(nodeId)
+      const frame = host && this.openFrameOf(host)
+      for (const line of frame?.body ?? []) {
+        update(asNodeId(line.externalId), line.outerAst, false, false, undefined, nodeId)
+      }
     })
     for (const [nodeId, info] of this.nodeSources.entries()) {
       if (!currentNodeIds.has(nodeId)) {
@@ -392,23 +473,36 @@ export class GraphDb {
     isOutput: boolean,
     isInput: boolean,
     argIndex?: number,
+    frameHost?: NodeId,
   ) {
     const newNode =
-      isInput ?
-        inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
+      frameHost != null ? frameBodyNodeFromAst(ast, frameHost)
+      : isInput ? inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
       : nodeFromAst(ast as Ast.Statement, isOutput)
     if (!newNode) return
     const oldNode = this.nodeIdToNode.getUntracked(nodeId)
     if (oldNode == null) {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
+      const savedPosition = pos && new Vec2(pos.x, pos.y)
+      // A body node's place is laid out by the graph store from its host and `framePosition`;
+      // until then it sits on its host, never unplaced (which would make it place itself).
+      const hostPosition =
+        frameHost != null ? this.nodeIdToNode.getUntracked(frameHost)?.position : undefined
       const metadataFields = {
-        position: new Vec2(pos?.x ?? Infinity, pos?.y ?? Infinity),
+        position:
+          frameHost != null ?
+            hostPosition && !hostPosition.equals(Vec2.Infinity) ?
+              hostPosition
+            : Vec2.Zero
+          : (savedPosition ?? Vec2.Infinity),
+        framePosition: frameHost != null ? savedPosition : undefined,
         height: pos?.h,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
+        frame: frameHost != null ? undefined : nodeMeta.get('frame'),
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -426,9 +520,11 @@ export class GraphDb {
         prefixes,
         conditionalPorts,
         argIndex,
+        frameHost: newFrameHost,
       } = newNode
       const node = resumeReactivity(oldNode)
       if (oldNode.type !== type) node.type = type
+      if (oldNode.frameHost !== newFrameHost) node.frameHost = newFrameHost
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
       const updateAst = (field: NodeAstField) => {
         if (oldNode[field]?.id !== newNode[field]?.id) node[field] = newNode[field] as any
@@ -462,6 +558,7 @@ export class GraphDb {
         prefixes,
         conditionalPorts,
         argIndex,
+        frameHost: newFrameHost,
       } satisfies AllNodeFieldsFromAst
     }
   }
@@ -507,8 +604,15 @@ export class GraphDb {
     const newPos = changes.get('position')
     if (newPos) {
       const newPosVec = new Vec2(newPos.x, newPos.y)
-      if (!newPosVec.equals(node.position)) node.position = newPosVec
+      if (node.frameHost != null) {
+        if (!node.framePosition?.equals(newPosVec)) node.framePosition = newPosVec
+      } else if (!newPosVec.equals(node.position)) node.position = newPosVec
       if (newPos.h !== node.height) node.height = newPos.h
+    }
+    if (changes.has('frame') && node.frameHost == null) {
+      const newFrame = changes.get('frame')
+      if (newFrame?.open !== node.frame?.open || newFrame?.call !== node.frame?.call)
+        node.frame = newFrame && { open: newFrame.open, call: newFrame.call }
     }
     if (changes.has('visualization')) {
       const newVis = changes.get('visualization')
@@ -651,6 +755,9 @@ export class GraphDb {
       zIndex: this.highestZIndex,
       argIndex: undefined,
       isExpanded: false,
+      frameHost: undefined,
+      framePosition: undefined,
+      frame: undefined,
     }
     const bindingId = pattern.id
     this.nodeIdToNode.set(id, node)
@@ -660,6 +767,29 @@ export class GraphDb {
 }
 
 /** Source code data of the specific node. */
+const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
+const NO_PROFILING: ProfilingInfo[] = []
+
+/**
+ * A view of `info` without its value: the type and method call read through to it (the registry
+ * updates an info in place), the payload is `Pending`.
+ */
+function withoutValue(info: ExpressionInfo): ExpressionInfo {
+  return {
+    get typeInfo() {
+      return info.typeInfo
+    },
+    get methodCall() {
+      return info.methodCall
+    },
+    payload: PENDING,
+    profilingInfo: NO_PROFILING,
+    get evaluationId() {
+      return info.evaluationId
+    },
+  }
+}
+
 interface NodeSource {
   /** The outer AST of the node (see {@link NodeDataFromAst.outerAst}). */
   outerAst: Ast.Ast
@@ -675,6 +805,8 @@ interface NodeSource {
   isInput: boolean
   /** The index of the argument in the function's argument list, if the node is an input node. */
   argIndex: number | undefined
+  /** The node whose open function frame holds this node, if any. */
+  frameHost: NodeId | undefined
 }
 
 declare const brandNodeId: unique symbol
@@ -740,11 +872,17 @@ interface AllNodeFieldsFromAst {
   conditionalPorts: Set<Ast.AstId>
   /** The index of the argument in the function's argument list, if the node is an input node. */
   argIndex: number | undefined
+  /**
+   * The node whose open function frame holds this node, if any: the node is a line of a lambda
+   * written as an argument of the host's call (see `functionFrame.ts`).
+   */
+  frameHost: NodeId | undefined
 }
 
 export interface ComponentNodeData extends AllNodeFieldsFromAst {
   type: 'component'
-  outerAst: Ast.Statement
+  /** A statement; for the body node of a one-line lambda in a frame, that body expression. */
+  outerAst: Ast.Statement | Ast.Expression
 }
 
 export interface InputNodeData extends AllNodeFieldsFromAst {
@@ -764,7 +902,15 @@ export interface OutputNodeData extends AllNodeFieldsFromAst {
 }
 
 export interface NodeDataFromMetadata {
+  /**
+   * Where the node is drawn. For a node in a frame it is laid out by the graph store from its
+   * host and {@link framePosition}.
+   */
   position: Vec2
+  /** For a node in a frame: its saved position relative to the frame, if it has one. */
+  framePosition: Vec2 | undefined
+  /** The function frame hanging below this node, if it has been opened. */
+  frame: { open: boolean; call: number } | undefined
   height: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>

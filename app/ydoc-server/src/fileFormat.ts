@@ -54,6 +54,11 @@ const nodeMetadata = z
     cachedAppearance: cachedAppearance.optional().catch(() => undefined),
     // Layout state: a malformed value drops only this field, never the whole node record.
     displaced: displaced.optional().catch(() => undefined),
+    // View state: a malformed value drops only this field, never the whole node record.
+    frame: z
+      .object({ open: z.boolean(), call: z.number().int().min(1) })
+      .optional()
+      .catch(() => undefined),
   })
   .passthrough()
 

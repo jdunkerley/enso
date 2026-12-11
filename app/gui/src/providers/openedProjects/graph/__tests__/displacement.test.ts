@@ -23,6 +23,7 @@ interface Spec {
   w?: number
   h?: number
   vis?: VisualizationMetadata
+  frame?: Vec2
   fixed?: boolean
 }
 
@@ -34,6 +35,7 @@ function graph(specs: Spec[]) {
         id: s.id as NodeId,
         position: new Vec2(s.x, s.y),
         vis: s.vis,
+        frame: s.frame,
         fixed: s.fixed ?? false,
       },
     ]),
@@ -55,6 +57,7 @@ function graph(specs: Spec[]) {
     displacement.afterChange(new Map([[id as NodeId, update]]), adds)
     const node = nodes.get(id as NodeId)!
     if ('vis' in update) node.vis = update.vis ?? undefined
+    if ('frame' in update) node.frame = update.frame
     if (update.position) node.position = update.position
   }
   const y = (id: string) => nodes.get(id as NodeId)!.position.y
@@ -195,4 +198,41 @@ test('a node with no measured size neither moves nor pushes', () => {
   ])
   g.change('A', { vis: SHOWN })
   expect(g.y('B')).toBe(52)
+})
+
+test('opening a function frame pushes the node below, closing it puts it back', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 52 },
+    { id: 'C', x: 400, y: 52 },
+  ])
+  g.change('A', { frame: new Vec2(240, 200) })
+  expect(g.y('B')).toBe(252)
+  expect(g.y('C')).toBe(52)
+  g.change('A', { frame: undefined })
+  expect(g.y('B')).toBe(52)
+  expect(g.displaced.size).toBe(0)
+})
+
+test('a host removed with its frame open puts back what the frame pushed', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 52 },
+  ])
+  g.change('A', { frame: new Vec2(240, 200) })
+  expect(g.y('B')).toBe(252)
+  // Gone (undo, another client): the layout of its frame closing is all that is left to say so.
+  g.nodes.delete('A' as NodeId)
+  g.displacement.afterChange(new Map([['A' as NodeId, { frame: undefined }]]), true)
+  expect(g.y('B')).toBe(52)
+  expect(g.displaced.size).toBe(0)
+})
+
+test('the frame hangs below the visualization and widens the box', () => {
+  expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), undefined, new Vec2(240, 100))).toEqual({
+    left: 0,
+    top: 0,
+    right: 240,
+    bottom: 132,
+  })
 })

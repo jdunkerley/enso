@@ -25,9 +25,10 @@ export function buildTidyModel(
   defaultSize: Vec2,
   pickInCodeOrder: (ids: Set<NodeId>) => readonly NodeId[],
 ): LayoutComponent<NodeId>[] {
-  const inScopeUnordered = [...db.nodeIdToNode.keys()].filter(
-    (id) => scope == null || scope.has(id),
-  )
+  // The body nodes of an open function frame are laid out by their frame, not with the graph.
+  const inScopeUnordered = [...db.nodeIdToNode.entries()]
+    .filter(([id, node]) => node.frameHost == null && (scope == null || scope.has(id)))
+    .map(([id]) => id)
   const isInput = (id: NodeId) => db.nodeIdToNode.get(id)!.type === 'input'
   const [inputIds, bodyIds] = [
     inScopeUnordered.filter(isInput),
@@ -57,7 +58,14 @@ export function buildTidyModel(
 
   const inputs = new Map<NodeId, { source: NodeId; argIndex: number }[]>(ids.map((id) => [id, []]))
   const selfSource = new Map<NodeId, NodeId>()
-  for (const { targetExprId, targetNode, nodeWithSource } of db.iterateConnections()) {
+  // The body nodes of an open function frame are part of their host: a name the lambda captures is
+  // a dependency of the host, as it is with the frame closed.
+  const hostOf = (id: NodeId | undefined) =>
+    id != null ? (db.nodeIdToNode.get(id)?.frameHost ?? id) : undefined
+  for (const connection of db.iterateConnections()) {
+    const { targetExprId } = connection
+    const targetNode = hostOf(connection.targetNode)
+    const nodeWithSource = hostOf(connection.nodeWithSource)
     if (targetNode == null || nodeWithSource == null) continue
     if (!inScope.has(targetNode) || !inScope.has(nodeWithSource) || targetNode === nodeWithSource)
       continue

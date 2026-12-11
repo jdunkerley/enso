@@ -74,6 +74,47 @@ export function outputNode(page: Page | Locator): Node {
   return page.locator('.GraphNode.outputNode') as Node
 }
 
+// === Function frames ===
+
+/** The open function frames. */
+export function functionFrame(page: Page | Locator) {
+  return page.getByTestId('function-frame')
+}
+/** The read-only nodes in the body of open function frames. */
+export function frameBodyNodes(page: Page | Locator): Node {
+  return page.getByTestId('frame-body-node') as Node
+}
+/** The input chips (the lambda's parameters) of a frame. */
+export function frameInputs(page: Page | Locator) {
+  return page.getByTestId('frame-input')
+}
+/** The stepper that picks a frame's sampled call. */
+export function frameStepper(page: Page | Locator) {
+  return page.getByTestId('frame-stepper')
+}
+/** The `not run` label a frame shows instead of its stepper. */
+export function frameNotRunLabel(page: Page | Locator) {
+  return page.getByTestId('frame-not-run')
+}
+/** The label a frame shows instead of its stepper when the engine does not sample calls. */
+export function frameCallsNotReportedLabel(page: Page | Locator) {
+  return page.getByTestId('frame-calls-not-reported')
+}
+/** The arrow of a node's lambda argument, which opens and closes its frame. */
+export function frameToggle(node: Locator) {
+  return node.getByTestId('frame-toggle')
+}
+/** The summary a closed block lambda shows in its node. */
+export function frameSummary(node: Locator) {
+  return node.getByTestId('frame-summary')
+}
+/** Whether the element with the keyboard focus is inside one of `locator`'s elements. */
+export function containsFocus(locator: Locator): Promise<boolean> {
+  return locator.evaluateAll((elements) =>
+    elements.some((element) => element.contains(element.ownerDocument.activeElement)),
+  )
+}
+
 // === Data locators ===
 
 function componentLocator(locatorStr: string) {

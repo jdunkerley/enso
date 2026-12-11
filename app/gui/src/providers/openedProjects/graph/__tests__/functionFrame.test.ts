@@ -1,0 +1,116 @@
+import { assert } from '@/util/assert'
+import { Ast } from '@/util/ast'
+import { expect, test } from 'vitest'
+import { frameSummary, functionFrameOf } from '../functionFrame'
+
+function frameOf(code: string) {
+  const expression = Ast.parseExpression(code)
+  expect(expression).toBeDefined()
+  return functionFrameOf(expression!)
+}
+
+test('a block lambda: one input, a node per line, the last line is the output', () => {
+  const frame = frameOf('prices.map item->\n    gross = item * rate\n    gross.round')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.inputs[0]!.pattern.code()).toBe('item')
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item * rate', 'gross.round'])
+  expect(frame!.body.map((node) => node.binding)).toEqual(['gross', undefined])
+  expect(frame!.body.map((node) => node.externalId)).toEqual(
+    frame!.body.map((node) => node.expression.externalId),
+  )
+  expect(frame!.output).toBe(frame!.body[1])
+  expect(frame!.lambda.code()).toBe('item->\n    gross = item * rate\n    gross.round')
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  expect(frameSummary(frame!)).toBe('item -> 2 steps')
+})
+
+test('a curried one-line lambda: both inputs, one body node, sampled by the outer lambda', () => {
+  const frame = frameOf('prices.map_with_index index-> item-> index * item')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['index', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['index * item'])
+  expect(frame!.body[0]!.binding).toBeUndefined()
+  expect(frame!.output).toBe(frame!.body[0])
+  expect(frame!.lambda.code()).toBe('index-> item-> index * item')
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  expect(frameSummary(frame!)).toBeUndefined()
+})
+
+test('a lambda after another argument: fold', () => {
+  const frame = frameOf('prices.fold 0 accumulator-> item->\n    accumulator + item')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['accumulator', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['accumulator + item'])
+  expect(frame!.lambda.code()).toBe('accumulator-> item->\n    accumulator + item')
+  expect(frameSummary(frame!)).toBe('accumulator -> item -> 1 step')
+})
+
+test.each(['prices.map transform', 'prices.map (_ * 2)', 'prices.map .length', 'prices.sum', '42'])(
+  'no frame for `%s`',
+  (code) => {
+    expect(frameOf(code)).toBeUndefined()
+  },
+)
+
+test('a lambda in parentheses is a frame, sampled by the lambda and not by its group', () => {
+  const frame = frameOf('prices.map (item-> item * 2)')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item * 2'])
+  expect(frame!.lambda.code()).toBe('item-> item * 2')
+  expect(frame!.lambda).toBeInstanceOf(Ast.OprApp)
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  const group = Ast.parseExpression('prices.map (item-> item * 2)')
+  assert(group instanceof Ast.MutableApp)
+  expect(frame!.lambdaId).not.toBe(group.argument.externalId)
+})
+
+test('curried lambdas in parentheses, after another argument', () => {
+  const frame = frameOf('prices.fold 0 (acc-> item-> acc + item)')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['acc', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['acc + item'])
+  expect(frame!.lambda.code()).toBe('acc-> item-> acc + item')
+})
+
+test('each curried right-hand side may be parenthesised too', () => {
+  const frame = frameOf('prices.fold 0 (acc-> (item-> acc + item))')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['acc', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['acc + item'])
+  expect(frame!.lambda.code()).toBe('acc-> (item-> acc + item)')
+})
+
+test('a parenthesised lambda followed by a named argument', () => {
+  const frame = frameOf('prices.map (item-> item * 2) on_problems=..Ignore')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item * 2'])
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  expect(frame!.lambda.code()).toBe('item-> item * 2')
+})
+
+test('a lambda in nested parentheses', () => {
+  const frame = frameOf('prices.map ((item-> item))')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item'])
+  expect(frame!.lambda.code()).toBe('item-> item')
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+})
+
+test.each([
+  ['prices.map ((item) -> item * 2)', 'item'],
+  ['prices.map ((item : Integer) -> item * 2)', 'item'],
+  ['prices.fold 0 ((acc) -> (item : Integer) -> acc + item)', 'acc, item'],
+])('parentheses and a type around a parameter do not change its name: `%s`', (code, names) => {
+  const frame = frameOf(code)
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(names.split(', '))
+  // The pattern is the identifier the binding analysis binds.
+  for (const input of frame!.inputs) {
+    expect(input.pattern).toBeInstanceOf(Ast.Ident)
+    expect(input.pattern.code()).toBe(input.name)
+  }
+})

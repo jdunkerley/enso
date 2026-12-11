@@ -121,6 +121,88 @@ saved in its metadata (`displaced`). Four things to keep:
 
 The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
+## Function frames
+
+A lambda written as an argument (`prices.map item-> …`) opens into a frame below
+its node (spec `docs/superpowers/specs/2026-12-10-function-frames-design.md`).
+Read-only for now (#977):
+
+- **The model** is `$/providers/openedProjects/graph/functionFrame.ts`
+  (`functionFrameOf`: the first lambda-literal argument of the node's outermost
+  call; a curried chain is one frame). The host's `frame` metadata
+  (`{ open, call }`) is saved in the file and is the only state.
+- **Body nodes are real graph-database nodes** (`frameHost` set), created by
+  `GraphDb.updateNodes` while the frame is open, so values, hover and
+  visualizations work unchanged. Their `position` is not metadata: the graph
+  store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory. A
+  saved `framePosition` (say, from when the line was an ordinary node) is
+  clamped into the body's area, never written back; the frame is the union of
+  its parts. They are read-only: anything that iterates `nodeIdToNode` for
+  editing or for layout must skip them (`node.frameHost != null`). Selection
+  (`isValid`), displacement, tidy up, the snap grid, the appearance cache,
+  collapsing (a body node counts as its host), the MCP tools (the lambda is part
+  of the host's code) and the store's `deleteNodes`, `setNodeContent`,
+  `setNodePosition(s)`, `setNodeHeight`, `overrideNodeColor` and
+  `setNodeDisplayMode` do. `getIdentDefiningNode` finds the nodes of the graph
+  only. A frame's body shows no values (`GraphDb.getExpressionInfo` reports them
+  `Pending`, and the body nodes are dimmed with no message or visualization)
+  until the engine has answered the frame's call, and never when the lambda ran
+  zero times (`graph.frameBodyValuesHidden`). The type and method call stay (the
+  last ones known): widgets, ports and colour are laid out from them, so a body
+  node keeps its size while a step is awaited and stepping lays out nothing. A
+  node that has held no lambda for a second (`staleFrameMetadata.ts`, counted
+  from the last change; never while its code has a syntax error) loses its
+  `frame` metadata. Editing the lambda in the code editor passes through states
+  without one, and the frame survives those.
+- **Edges**: a parameter's edges start at its input chip, the host's value
+  leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
+  frame are not clickable.
+- **Call sampling**: the graph store sends `setCallSample` for every open
+  frame's lambda (and `null` when it closes); the counts come back in
+  `executionContext.callSamples`. The GUI computes no values itself. Each sample
+  names the call it answers (`requestedCall`); one that does not answer the
+  current selection is ignored, and a new selection drops the lambda's sample
+  until its answer comes. When the answer's `sampledCall` differs from the
+  frame's call (the engine clamped it), the frame's call follows. The stepper
+  meanwhile steps within the last total (`executionContext.knownTotalCalls`),
+  and reads `no samples`, with both buttons disabled, until the engine has
+  answered once. A failed request is logged once and leaves the lambda without a
+  sample, and the engine's state for that lambda unknown (`UNKNOWN_SELECTION`):
+  the next synchronisation sends what is wanted then (the call, or a clear for a
+  closed frame) even if it looks unchanged. A synchronisation is scheduled for
+  it (500 ms, doubling up to 30 s while it keeps failing), unless the engine
+  does not know the method. An engine that answers "method not found" is
+  remembered (`executionContext.callSamplingUnsupported`, reset when the context
+  is recreated): nothing more is sent to it, the body values are not hidden (it
+  shows whatever the engine reports), and the frame reads `calls not reported`
+  in place of the stepper.
+- **Frame size and layout**: the frame is as big as its measured parts: the body
+  nodes with their visualizations (`nodeBareSizes`) and the input chips
+  (`FrameInputChip` reports its width; `frames.setInputWidth`), with estimates
+  (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
+  reads a host's frame from the size it was last laid out with
+  (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
+  old box to compare with. Opening, closing and changing a body visualization
+  lay out in their own edit (`layOut`, which records the size). Any other change
+  of the measured size (the first measurement after opening, a widget growing, a
+  line added or removed, a close by undo or another client, the host removed
+  with its frame open, which `displacement.afterChange` treats as a removal and
+  so releases what the frame pushed) is laid out by `frameRelayout.ts`: at once
+  when the frame grows, after `FRAME_SHRINK_SETTLE_MS` when it shrinks (a widget
+  settling, say), only once every part is measured, and in a
+  `local:derivedMetadata` batch (view state, not an undo step). A size equal to
+  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
+  fixed, so a frame growing mid-drag does not pull a node from under the
+  pointer. That set is local to the client: another client laying out a growing
+  frame can move a node this one is dragging (the drag then lets go of it), and
+  a frame that grew over a node during a drag that is cancelled is not laid out
+  again until its size next changes. A frame this client has not laid out (open
+  when the project was loaded, or opened by another client or by undo) takes its
+  first measured size as laid out and moves nothing, so loading a project never
+  pushes a node the user placed; only a size change seen in this session, or the
+  user opening the frame, displaces. Each client lays out for itself; the writes
+  agree, except around a node one client is dragging (above).
+
 ## Visualizations
 
 Each visualization in `components/visualizations/` is compiled as a **custom

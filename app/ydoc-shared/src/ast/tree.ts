@@ -163,6 +163,8 @@ export interface NodeMetadataFields {
   displayMode?: 'expanded' | 'collapsed' | undefined
   cachedAppearance?: CachedAppearance | undefined
   displaced?: NodeDisplacementMetadata | undefined
+  /** A function frame hanging below this node. */
+  frame?: { open: boolean; call: number } | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -172,6 +174,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   displayMode: null,
   cachedAppearance: null,
   displaced: null,
+  frame: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

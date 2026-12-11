@@ -1,0 +1,393 @@
+import { expect, test, type Locator } from 'integration-test/base'
+import {
+  mockCallSampleRequests,
+  restoreMockMainFile,
+  setMockCallSampleDelay,
+  setMockCallSampleTotal,
+  setMockCallSamplingUnsupported,
+  setMockMainFile,
+} from 'integration-test/mock/lsHandler'
+import {
+  anyVisualization,
+  frameBodyNodes as bodyNodes,
+  containsFocus,
+  functionFrame as frame,
+  frameCallsNotReportedLabel,
+  frameInputs,
+  frameNotRunLabel,
+  frameStepper,
+  frameSummary,
+  frameToggle,
+  selectedNodes,
+  toggleVisualizationButton,
+} from 'integration-test/project-view/locate'
+import { mockMethodCallInfo } from './expressionUpdates'
+
+/**
+ * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
+ * `docs/superpowers/specs/2026-12-10-function-frames-design.md`, delivery step 3).
+ */
+test.describe('Function frames', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    result = prices.map item->',
+            '        gross = item * rate',
+            '        gross.round',
+            '    indexed = prices.map_with_index index-> item-> index * item',
+            '    scaled = prices.map ((price) -> price * 2)',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  const ITEM_RATE = /item\s*\*\s*rate/
+
+  test('a block lambda shows its parameters and steps; a one-line lambda stays as code', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+    await expect(result).not.toContainText('gross.round')
+    await expect(frameToggle(result)).toBeVisible()
+
+    const indexed = editorPage.locateNodes('indexed')
+    await expect(frameSummary(indexed)).toHaveCount(0)
+    await expect(indexed).toContainText(/index\s*->\s*item\s*->\s*index\s*\*\s*item/)
+    await expect(frameToggle(indexed)).toBeVisible()
+    await expect(frame(page)).toHaveCount(0)
+  })
+
+  test('open, step through the calls and close', async ({ editorPage, page }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(bodyNodes(page).nth(0)).toContainText('item')
+    await expect(bodyNodes(page).nth(1)).toContainText('round')
+    await expect(frameInputs(frame(page))).toHaveText(['item'])
+    // Opening selects the first call.
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeDisabled()
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(2)
+    await expect(stepper).toContainText('call 2 of 3')
+
+    // A typed number picks the call too.
+    await stepper.getByTestId('frame-call').click()
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('3')
+    await typed.press('Enter')
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(3)
+    await expect(stepper.getByRole('button', { name: 'Next call' })).toBeDisabled()
+
+    // The body nodes are read-only: a click selects nothing and opens no editor.
+    await bodyNodes(page).nth(0).click()
+    await expect(selectedNodes(page)).toHaveCount(0)
+
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(0)
+    await expect(frame(page)).toHaveCount(0)
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(null)
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+  })
+
+  test('a lambda in parentheses opens too, its parenthesised parameter is a chip', async ({
+    editorPage,
+    page,
+  }) => {
+    const scaled = editorPage.locateNodes('scaled')
+    await frameToggle(scaled).click()
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(frameInputs(frame(page))).toHaveText(['price'])
+    // The engine is asked about the lambda itself.
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+  })
+
+  test('a curried lambda has an input per parameter', async ({ editorPage, page }) => {
+    const indexed = editorPage.locateNodes('indexed')
+    await frameToggle(indexed).click()
+    await expect(frameInputs(frame(page))).toHaveText(['index', 'item'])
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toContainText('index')
+  })
+
+  test('a body that never ran shows `not run`', async ({ editorPage, page }) => {
+    setMockCallSampleTotal(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // Its body nodes show no value from an earlier run.
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+  })
+
+  test('an engine without call sampling opens the frame with no stepper and does not dim the body', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSamplingUnsupported(true)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect.poll(() => mockCallSampleRequests.length).toBeGreaterThan(0)
+    await expect(frameCallsNotReportedLabel(frame(page))).toHaveText('calls not reported')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // No sample will come: the body nodes show what the engine sends, not a pending state.
+    for (const node of await bodyNodes(page).all())
+      await expect(node).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const node = bodyNodes(page).nth(0)
+    await expect(node).toContainText(ITEM_RATE)
+    const port = node.getByText('rate', { exact: true })
+    // Hover reaches the widgets: ports highlight, tooltips show.
+    await port.hover({ timeout: 3000 })
+    await expect.poll(() => port.evaluate((el) => el.matches(':hover'))).toBe(true)
+
+    // But nothing edits the lambda, drags the node or selects it.
+    const before = await node.boundingBox()
+    await port.click()
+    await port.dblclick()
+    await page.keyboard.type('x')
+    await page.mouse.down()
+    await page.mouse.move((before?.x ?? 0) + 150, (before?.y ?? 0) + 80, { steps: 5 })
+    await page.mouse.up()
+    await expect(node).toContainText(ITEM_RATE)
+    await expect(selectedNodes(page)).toHaveCount(0)
+    expect(await node.boundingBox()).toEqual(before)
+    await expect(bodyNodes(page)).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: editing widgets', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        label = "abc"',
+            '        label + item.to_text',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('the widgets of a body node take no editing input', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const node = bodyNodes(page).nth(0)
+    await expect(node).toContainText('abc')
+    const text = node.getByText('abc')
+    await text.click()
+    await text.dblclick()
+    await page.keyboard.type('xyz')
+    await page.keyboard.press('Enter')
+    await expect(node).toContainText('abc')
+    await expect(node).not.toContainText('xyz')
+    expect(await containsFocus(bodyNodes(page))).toBe(false)
+    await expect(selectedNodes(page)).toHaveCount(0)
+  })
+})
+
+test.describe('Function frames: keyboard', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        double = item * 2',
+            '        double + 1',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('Tab does not reach an editing widget of a body node, and typing changes nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // The number is an input: its value is not text.
+    const number = body.nth(0).getByRole('textbox')
+    await expect(number).toHaveValue('2')
+    const insideBody = () => containsFocus(body)
+    // Walk the whole tab order twice, typing at every stop.
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab')
+      expect(await insideBody()).toBe(false)
+      await page.keyboard.type('7')
+      await page.keyboard.press('ArrowUp')
+      await page.keyboard.press('Backspace')
+    }
+    await page.keyboard.press('Enter')
+    await expect(number).toHaveValue('2')
+    await expect(body.nth(1).getByRole('textbox')).toHaveValue('1')
+    await expect(body.nth(0)).toContainText('item')
+    await expect(body).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: layout', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = Data.read',
+            '        gross.round',
+            '    after = 42',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  /** The rectangles of `a` and `b` on the page, and whether they overlap. */
+  async function overlap(a: Locator, b: Locator) {
+    const boxA = await a.boundingBox()
+    const boxB = await b.boundingBox()
+    if (!boxA || !boxB) return { overlapsX: false, overlaps: false }
+    const overlapsX = boxA.x < boxB.x + boxB.width && boxB.x < boxA.x + boxA.width
+    const overlapsY = boxA.y < boxB.y + boxB.height && boxB.y < boxA.y + boxA.height
+    return { overlapsX, overlaps: overlapsX && overlapsY }
+  }
+
+  test('a frame opened with a body visualization shown leaves the node below uncovered', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // Show the first body node's visualization from its menu.
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // Closed, then opened again: the frame opens at an estimate (its body nodes are not measured
+    // yet, nor their visualizations counted), then grows to its measured size.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    await frameToggle(result).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    // The node below is in the frame's column, so a frame that grew over it would cover it.
+    expect((await overlap(frame(page), after)).overlapsX).toBe(true)
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+    // And it stays clear once everything has settled.
+    await page.waitForTimeout(1000)
+    expect((await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
+  test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    // Longer than a frame waits before it shrinks: a frame that shrank meanwhile would be laid out.
+    setMockCallSampleDelay(1200)
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    // The engine says what `Data.read` calls: its widgets show the argument not applied, so the
+    // node is laid out from that information.
+    const narrow = (await body.nth(0).boundingBox())!.width
+    await mockMethodCallInfo(
+      page,
+      { binding: 'result', expr: 'Data.read' },
+      {
+        methodPointer: {
+          module: 'Standard.Base.Data',
+          definedOnType: 'Standard.Base.Data',
+          name: 'read',
+        },
+        notAppliedArguments: [0, 1, 2],
+      },
+    )
+    await expect.poll(async () => (await body.nth(0).boundingBox())!.width).toBeGreaterThan(narrow)
+    // Settled: the frame has grown and pushed what is below.
+    await page.waitForTimeout(1000)
+    const boxes = async () => ({
+      body: await body.nth(0).boundingBox(),
+      frame: await frame(page).boundingBox(),
+      after: await after.boundingBox(),
+    })
+    const before = await boxes()
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    // While call 2 is awaited (the body pending), and once it has come, nothing moves or resizes.
+    for (let i = 0; i < 15; i++) {
+      expect(await boxes()).toEqual(before)
+      await page.waitForTimeout(100)
+    }
+    await expect(stepper).toContainText('call 2 of 3')
+    await page.waitForTimeout(700)
+    expect(await boxes()).toEqual(before)
+  })
+
+  test('a body visualization is not shown while the answer to a step is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleDelay(1200)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    const frameBox = await frame(page).boundingBox()
+    // It would show call 1's data under call 2: hidden until call 2 is answered.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(anyVisualization(body.nth(0))).toHaveCount(0)
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+  })
+})
