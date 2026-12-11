@@ -168,18 +168,18 @@ now (#977):
   overlay (-1) and under the nodes, so an edge crossing the frame never hides
   the stepper or a chip; the frame's tint is faint enough to see it through.
 - **Edges**: a parameter's edges start at its input chip, the host's value
-  leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
-  frame are not clickable. When the host's message (shown in full) or its
-  visualization hangs below the frame, the host's value starts below them: the
-  source rectangle is the port's joined with theirs, as an edge from a node with
-  a visualization starts below the visualization, so it never runs through them.
-  Nothing is drawn from the host node's own output position while its frame is
-  open, and the node offers no output port of its own then
-  (`GraphEdges.nodeIdsWithOutputPorts`): the frame's port (`GraphFrame`,
-  `frame-output-port`) takes its place for hover (the host counts as
-  output-hovered, a suggested edge follows the pointer) and for dragging a new
-  edge out of the host (`createEdgeFromOutput`; the body stays read-only, only
-  the host's own value starts there). Other nodes' edges are not routed around a
+  leaves from the host node's own output port exactly as when the frame is
+  closed, and edges in a frame are not clickable. The edge from the lambda's
+  result (the last body line) ends in the top of the display-only `return` chip
+  (`graph.frameOutputEdges`, a fixed target). The host's output port and edges
+  use `graph.frameHostPortRects` (the node's bare rectangle, not the box with
+  the frame: `GraphNodeOutputPorts` and `GraphEdge` read it), so they sit on the
+  node's bottom and run down through the frame. When the host's message (shown
+  in full) or its visualization hangs below the frame, the rectangle is joined
+  with theirs, as an edge from a node with a visualization starts below the
+  visualization, so it never runs through them. The layout keeps the column
+  under the host's port clear of chips, the `return` chip and body nodes (they
+  start right of the node's middle). Other nodes' edges are not routed around a
   frame: one that runs down the same column (`prices` to a node below the host)
   passes behind it, as behind any node, and is not the host's edge.
 - **Call sampling**: the graph store sends `setCallSample` for every open
@@ -207,26 +207,32 @@ now (#977):
   recreated): nothing more is sent to it, the body values are not hidden (it
   shows whatever the engine reports), and the frame reads `calls not reported`
   in place of the stepper.
-- **Frame geometry** (`frameLayout.ts`, decided with the owner on #977: "the
-  frame is attached to its node"): the host node is the frame's header. The
-  frame's top edge runs through the node's vertical middle
-  (`node.top + node.height / 2`), its left edge is the node's left edge, and it
-  is at least `node.width + FRAME_PADDING_X` (16) and `MIN_WIDTH` (280) wide, so
-  the node never hangs off its right. Its content starts below the node: the
-  stepper row 10px under the node's bottom, starting 40px in (the body nodes'
-  column: the host's component menu, shown while it is hovered or selected,
-  hangs over the first ~32px below the node's left end, so the row never sits
-  under it and never moves), then the chips at 16px. Below the frame, in this
-  order: the host's message (`hostMessageTop`, `HOST_MESSAGE_GAP` = 10 under the
-  frame, clear of the output port drawn across its bottom edge; 24px tall, its
-  room kept whether it is shown in full or as an icon, so hovering moves
-  nothing), then the host's own visualization (`hostVisualizationTop`,
-  `HOST_VISUALIZATION_GAP` = 8 under the frame or the message). `layout.bottom`
-  is the bottom of the frame, or of the message when there is one. `GraphNode`
-  draws the message and the visualization there while the frame is open
-  (`GraphVisualization`'s `panelTop`; the message's inline `top`), and as before
-  directly under the node when it is closed. The frame layer is under the nodes,
-  so the node covers the frame's border and tint where they meet.
+- **Frame geometry** (`frameLayout.ts`, decided with the owner on #977): the
+  host node is the frame's header, flush in its top-left corner. The frame's top
+  and left edges are the node's, its top-left corner has the node's radius
+  (`--node-border-radius`), and it is at least wide enough for the node, a gap
+  and the call picker (`CONTROLS_WIDTH`). The call picker (`FrameStepper`, or
+  the `not run` / `calls not reported` labels, with the failed chip left of it)
+  is on the node's row: vertically centred on the node, right-aligned to the
+  frame's inner padding (`FRAME_PADDING_X`), plain text in a muted colour of the
+  host's group colour (`--frame-text-color`) with no background. The chips row
+  is 10px under the node's bottom and starts clear of both the host's component
+  menu (shown while it is hovered or selected; it hangs over the first ~32px
+  below the node's left end) and the host's output port column. The body nodes
+  are indented from the chips, then the `return` chip (`FrameInputChip` styled,
+  `frame-return`) 36px under the last body node and centred on it, then
+  `FRAME_PADDING_BOTTOM` of padding to the frame's bottom edge. There is no
+  output port on the frame. Below the frame, in this order: the host's message
+  (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the frame;
+  24px tall, its room kept whether it is shown in full or as an icon, so
+  hovering moves nothing), then the host's own visualization
+  (`hostVisualizationTop`, `HOST_VISUALIZATION_GAP` = 8 under the frame or the
+  message). `layout.bottom` is the bottom of the frame, or of the message when
+  there is one. `GraphNode` draws the message and the visualization there while
+  the frame is open (`GraphVisualization`'s `panelTop`; the message's inline
+  `top`), and as before directly under the node when it is closed. The frame
+  layer is under the nodes, so the node covers the frame's border and tint where
+  they meet.
 - **One box**: a host with an open frame is one object made of its node, its
   frame, its message and its visualization. `frames.frameSize` is the extent
   from the node's top down to `layout.bottom` (frame width by that height), and
@@ -241,7 +247,7 @@ now (#977):
   of the body nodes (an error or a panic hangs under its node: `GraphNode`
   reports `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the
   fixed message height under the node and the measured width beside it, so the
-  frame contains it and the output port is below it), with estimates
+  frame contains it and the `return` chip is below it), with estimates
   (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
   reads a host's frame from the size it was last laid out with
   (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
@@ -285,7 +291,7 @@ now (#977):
   moves the frame. `NODE_MESSAGE_GAP` and `NODE_MESSAGE_HEIGHT` repeat what
   `GraphNodeMessage.vue` and `.afterNode` draw.
 - **A failed-calls chip** (`FrameFailedChip.vue`, `1 failed`, `2 failed`) sits
-  beside the stepper when the accepted sample has `failedCalls > 0`. Display
+  left of the stepper when the accepted sample has `failedCalls > 0`. Display
   only.
 - **What the engine reports for a parameter** (seen with a real engine): an
   expression update for the parameter's id, with its type for the sampled call
