@@ -467,6 +467,29 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        */
       @Override
       public void onReturnValue(VirtualFrame frame, Object result) {
+        onReturn(frame, result, true);
+      }
+
+      /* Note [A Panic Goes On Through A Sampled Body]
+       * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       * An identified expression of an entered function stops a panic: the
+       * panic's sentinel becomes the expression's value, so that the nodes
+       * after it still run and show it. An expression of a sampled lambda's
+       * body must not: the panic has to leave the lambda as it does without
+       * a selection, or sampling would change what the program does (`map`
+       * stops at the first panic; with the panic stopped inside the sampled
+       * call it went on to the next element). Such an expression reports
+       * the panic and lets it go on.
+       */
+
+      /**
+       * Reports the value of a node.
+       *
+       * @param frame the current execution frame
+       * @param result the node's value, or a {@link PanicSentinel} for a panic
+       * @param stopPanic whether a panic stops at the node, its sentinel becoming the node's value
+       */
+      private void onReturn(VirtualFrame frame, Object result, boolean stopPanic) {
         nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
         if (isSkipped() || !isTopFrame()) {
           return;
@@ -498,7 +521,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           callbacks.updateCachedResult(info);
           resetExecutionEnvironment(info.getId());
 
-          if (info.isPanic()) {
+          if (info.isPanic() && stopPanic) {
             throw context.createUnwind(result);
           }
         } else if (node instanceof ExpressionNode expressionNode) {
@@ -529,9 +552,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         } else if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
         } else if (exception instanceof PanicSentinel) {
-          onReturnValue(frame, exception);
+          // Note [A Panic Goes On Through A Sampled Body]
+          onReturn(frame, exception, sampledLambdas == null);
         } else if (exception instanceof AbstractTruffleException ex) {
-          onReturnValue(frame, new PanicSentinel(ex, context.getInstrumentedNode()));
+          onReturn(
+              frame, new PanicSentinel(ex, context.getInstrumentedNode()), sampledLambdas == null);
         }
       }
 

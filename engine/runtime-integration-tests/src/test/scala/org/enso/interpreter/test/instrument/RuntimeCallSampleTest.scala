@@ -470,6 +470,8 @@ class RuntimeCallSampleTest
     setCallSample(contextId, program.id("lambda"), Some(2))
 
     val responses = setCallSample(contextId, program.id("lambda"), Some(3))
+    updatesFor(responses, program.id("gross")).size shouldEqual 1
+    updatesFor(responses, program.id("last")).size shouldEqual 1
     visualizationTexts(responses, visGross) shouldEqual Seq("40")
     visualizationTexts(responses, visLast) shouldEqual Seq("41")
     samplesIn(responses) shouldEqual Seq(
@@ -593,15 +595,29 @@ class RuntimeCallSampleTest
     val program = lambdaProgram(
       "[12.5, 'n/a', 20]",
       s"prices.map $lambda",
-      Seq(("lambda", lambda, lambda))
+      Seq(("lambda", lambda, lambda), ("body", lambda, "rate * item"))
     )
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
 
     val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     samplesIn(responses) shouldEqual Seq(
       Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
     )
+    // the sampled call's value is sent although the run fails afterwards
+    updatesFor(responses, program.id("body")).size shouldEqual 1
+    visualizationTexts(responses, visBody) shouldEqual Seq("25.0")
+
+    // the failed call reports its panic, and nothing else does
+    val failed = setCallSample(contextId, program.id("lambda"), Some(2))
+    samplesIn(failed) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(2))
+    )
+    val bodyUpdates = updatesFor(failed, program.id("body"))
+    bodyUpdates.size shouldEqual 1
+    bodyUpdates.head.payload shouldBe a[Api.ExpressionUpdate.Payload.Panic]
+    visualizationTexts(failed, visBody) shouldBe empty
   }
 
   it should "not answer a sampled body's expressions from the cache" in {
@@ -678,17 +694,32 @@ class RuntimeCallSampleTest
       s"prices.map $lambda",
       Seq(
         ("result", s"prices.map $lambda", s"prices.map $lambda"),
-        ("lambda", lambda, lambda)
+        ("lambda", lambda, lambda),
+        ("body", lambda, "rate * item")
       )
     )
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
 
     val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     responses.last shouldEqual context.executionComplete(contextId)
     samplesIn(responses) shouldEqual Seq(
       Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
     )
+    updatesFor(responses, program.id("body")).size shouldEqual 1
+    visualizationTexts(responses, visBody) shouldEqual Seq("25.0")
+    // the host holds the panic
+    updatesFor(responses, program.id("result")).map(
+      _.payload.getClass
+    ) shouldEqual Seq(classOf[Api.ExpressionUpdate.Payload.Panic])
+
+    val failed = setCallSample(contextId, program.id("lambda"), Some(2))
+    failed.last shouldEqual context.executionComplete(contextId)
+    val bodyUpdates = updatesFor(failed, program.id("body"))
+    bodyUpdates.size shouldEqual 1
+    bodyUpdates.head.payload shouldBe a[Api.ExpressionUpdate.Payload.Panic]
+    visualizationTexts(failed, visBody) shouldBe empty
   }
 
   it should "count an inner lambda within the outer lambda's sampled call" in {
@@ -1178,6 +1209,41 @@ class RuntimeCallSampleTest
     visualizationTexts(beyond, visBody) shouldEqual Seq("5000")
     samplesIn(beyond) shouldEqual Seq(
       Api.CallSample(program.id("lambda"), 5001, 0, None, Some(5001))
+    )
+  }
+
+  // the spec's accepted limit: the calls are counted across every place that
+  // calls the lambda, in the order they run
+  it should "count a lambda called from two places across both" in {
+    val lambda = "item-> item * rate"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    f = $lambda
+         |    first = prices.map f
+         |    second = [100, 200].map f
+         |    second
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", lambda, "item * rate")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    // calls 1-3 come from `first`, 4-5 from `second`
+    val third = setCallSample(contextId, program.id("lambda"), Some(3))
+    visualizationTexts(third, visBody) shouldEqual Seq("40")
+    samplesIn(third) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 5, 0, None, Some(3))
+    )
+    val fourth = setCallSample(contextId, program.id("lambda"), Some(4))
+    updatesFor(fourth, program.id("body")).size shouldEqual 1
+    visualizationTexts(fourth, visBody) shouldEqual Seq("200")
+    samplesIn(fourth) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 5, 0, None, Some(4))
     )
   }
 }
