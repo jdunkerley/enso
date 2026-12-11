@@ -200,8 +200,21 @@ Read-only for now (#977):
   when the project was loaded, or opened by another client or by undo) takes its
   first measured size as laid out and moves nothing, so loading a project never
   pushes a node the user placed; only a size change seen in this session, or the
-  user opening the frame, displaces. Each client lays out for itself; the writes
-  agree, except around a node one client is dragging (above).
+  user opening the frame, displaces. Two cases count as the user's own layout
+  all the same, and lay out the first measured size as growth (`frameRelayout`'s
+  `toLayOut` marks): a host that was laid out in this session and is away for a
+  moment (its line edited into something that is not a node and retyped: it
+  comes back with the same id and `frame.open` set) after its neighbours were
+  released, if it is back within `FRAME_RETURN_MEMORY_MS` (5 minutes) and its
+  frame was not closed meanwhile; and a frame opened where it could not be sized
+  yet (the host not placed, so `frames.frameSize` is undefined), through
+  `setNodeFrame`. A host that stays away or is removed for good still releases
+  its neighbours. Each client lays out for itself; the writes agree, except
+  around a node one client is dragging (above).
+- **A body node's method call** is also read from the `functionSchema` of the
+  value the engine reported (a partially applied function). The view that hides
+  a body node's value keeps that, as it keeps the type and `methodCall`, so the
+  widgets do not change with the step.
 
 ## Visualizations
 
