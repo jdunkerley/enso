@@ -206,6 +206,12 @@ class VisualizationHolder {
     visualizationMap.values.flatten.toList
   }
 
+  /** @return whether a oneshot expression waits for the `expressionId` */
+  def hasOneshotExpression(expressionId: ExpressionId): Boolean =
+    synchronized {
+      oneshotExpressions.contains(expressionId)
+    }
+
   /** @return the oneshot expression attached to the `expressionId`. */
   def getOneshotExpression(
     expressionId: ExpressionId

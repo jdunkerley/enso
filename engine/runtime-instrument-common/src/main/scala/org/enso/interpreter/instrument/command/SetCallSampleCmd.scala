@@ -2,7 +2,11 @@ package org.enso.interpreter.instrument.command
 
 import org.enso.interpreter.instrument.CacheInvalidation
 import org.enso.interpreter.instrument.execution.RuntimeContext
-import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
+import org.enso.interpreter.instrument.job.{
+  EnsureCompiledJob,
+  ExecuteJob,
+  ProgramExecutionSupport
+}
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.RequestId
 
@@ -121,6 +125,20 @@ object SetCallSampleCmd {
           () => {
             val commands = RecomputeContextCmd.invalidateDependent(lambdaId)
             CacheInvalidation.runAll(stack, commands)
+            // Note [The Sampled Call's Values Are Kept] in ExecutionCallbacks:
+            // they are the previous call's; no pending update is sent for them
+            CacheInvalidation.runAll(
+              stack,
+              Seq(
+                CacheInvalidation(
+                  CacheInvalidation.StackSelector.Top,
+                  CacheInvalidation.Command.InvalidateKeys(
+                    ProgramExecutionSupport.sampledBodyIds(lambdaId),
+                    "a new call is sampled"
+                  )
+                )
+              )
+            )
             commands
           }
         )

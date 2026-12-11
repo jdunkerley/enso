@@ -212,16 +212,31 @@ public final class ExecutionService {
                   onExecutedVisualizationCallback,
                   this.context.isProgressReportEnabled() ? onComputedCallback : null,
                   callSamplerOrNull);
-          Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory =
-              idExecutionInstrument.map(
-                  service ->
-                      service.bind(
-                          module, call.getFunction().getCallTarget(), callbacks, this.timer));
           // Note [Only The Entered Function's Lambdas Are Sampled]
-          Optional<EventBinding<ExecutionEventNodeFactory>> sampledLambdasFactory =
-              callSamplerOrNull == null
-                      || !callSamplerOrNull.enter(
-                          call.getFunction().getCallTarget().getRootNode().getSourceSection())
+          var sampling =
+              callSamplerOrNull != null
+                  && callSamplerOrNull.enter(
+                      call.getFunction().getCallTarget().getRootNode().getSourceSection());
+          // Note [The Sampled Binding Outlives An Execution] in IdExecutionInstrument: while
+          // lambdas are sampled both bindings are kept from one execution to the next
+          Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory = Optional.empty();
+          Optional<IdExecutionService.BindingUse> keptBinding = Optional.empty();
+          if (sampling) {
+            keptBinding =
+                idExecutionInstrument.map(
+                    service ->
+                        service.bindKept(
+                            module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          } else {
+            idExecutionInstrument.ifPresent(IdExecutionService::disposeKeptBindings);
+            eventNodeFactory =
+                idExecutionInstrument.map(
+                    service ->
+                        service.bind(
+                            module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          }
+          Optional<IdExecutionService.BindingUse> sampledLambdasFactory =
+              !sampling
                   ? Optional.empty()
                   : idExecutionInstrument.map(
                       service ->
@@ -254,7 +269,8 @@ public final class ExecutionService {
               }
             } finally {
               eventNodeFactory.ifPresent(EventBinding::dispose);
-              sampledLambdasFactory.ifPresent(EventBinding::dispose);
+              sampledLambdasFactory.ifPresent(IdExecutionService.BindingUse::close);
+              keptBinding.ifPresent(IdExecutionService.BindingUse::close);
               if (prevEnv != null) {
                 PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
               }

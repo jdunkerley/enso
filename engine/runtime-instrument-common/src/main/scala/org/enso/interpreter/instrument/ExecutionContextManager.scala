@@ -124,6 +124,7 @@ class ExecutionContextManager {
           }
           // a selection is found again before it can be forgotten
           state.resolvedCallSamples.remove(expressionId)
+          state.answeredCallSamples.remove(expressionId)
           true
         case None => false
       }
@@ -148,6 +149,7 @@ class ExecutionContextManager {
             state.unansweredCallSamples.remove(expressionId)
             state.resolvedCallSamples.remove(expressionId)
             state.callSampleAsks.remove(expressionId)
+            state.answeredCallSamples.remove(expressionId)
           }
         }
       }
@@ -229,15 +231,87 @@ class ExecutionContextManager {
     answered: collection.Map[ExpressionId, Int],
     asksAtStart: collection.Map[ExpressionId, Long]
   ): Unit =
+    markCallSamplesAnswered(contextId, answered, asksAtStart, answered.keySet)
+
+  /** Records that a run sent the samples of selected lambdas. A selection
+    * asked again since the run started stays unanswered only if a
+    * visualization that asked is still waiting for a value: one the run has
+    * served (it computed the value after the visualization was attached, or
+    * the frame keeps it) needs no further run (Note [A Selection Is Answered
+    * Once] in CallSampler).
+    *
+    * @param contextId the execution context
+    * @param answered the call each sample answered, by the lambda's id
+    * @param asksAtStart [[getCallSampleAsks]] as the run read it when it started
+    * @param stillAsked the lambdas whose body has a visualization still
+    *                   waiting for a value when the run ended
+    */
+  def markCallSamplesAnswered(
+    contextId: ContextId,
+    answered: collection.Map[ExpressionId, Int],
+    asksAtStart: collection.Map[ExpressionId, Long],
+    stillAsked: collection.Set[ExpressionId]
+  ): Unit =
     synchronized {
       contexts.get(contextId).foreach { state =>
         answered.foreach { case (expressionId, call) =>
           val askedSince =
             state.callSampleAsks.getOrElse(expressionId, 0L) !=
-              asksAtStart.getOrElse(expressionId, 0L)
-          if (state.callSamples.get(expressionId).contains(call) && !askedSince) {
+            asksAtStart.getOrElse(expressionId, 0L)
+          if (
+            state.callSamples.get(expressionId).contains(call) &&
+            !(askedSince && stillAsked.contains(expressionId))
+          ) {
             state.unansweredCallSamples.remove(expressionId)
+            state.answeredCallSamples.update(expressionId, call)
           }
+        }
+      }
+    }
+
+  /** The selections that are unanswered only because a visualization asked
+    * for them again: a run has answered the selected call, and the selection
+    * has not changed since (Note [A Selection Is Answered Once] in
+    * CallSampler).
+    *
+    * @param contextId the execution context
+    * @return the selected call, by the lambda's id
+    */
+  def getAskedCallSamples(contextId: ContextId): Map[ExpressionId, Int] =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map { state =>
+          state.unansweredCallSamples.iterator
+            .flatMap(id => state.callSamples.get(id).map(id -> _))
+            .filter { case (id, call) =>
+              state.answeredCallSamples.get(id).contains(call)
+            }
+            .toMap
+        }
+        .getOrElse(Map())
+    }
+
+  /** Takes back the asks of a selection that [[getAskedCallSamples]] gave,
+    * if it has not changed since: the values the visualizations that asked
+    * need are kept already.
+    *
+    * @param contextId the execution context
+    * @param expressionId the id of the selected lambda
+    * @param call the selected call, as [[getAskedCallSamples]] gave it
+    */
+  def withdrawCallSampleAsks(
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    call: Int
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        if (
+          state.callSamples.get(expressionId).contains(call) &&
+          state.answeredCallSamples.get(expressionId).contains(call)
+        ) {
+          state.unansweredCallSamples.remove(expressionId)
         }
       }
     }

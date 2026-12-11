@@ -69,6 +69,12 @@ final class RuntimeCacheImpl extends RuntimeCache
     return new CacheOfferResult(false, false);
   }
 
+  @CompilerDirectives.TruffleBoundary
+  @Override
+  public void retain(UUID key, Object value) {
+    cache.put(key, new CacheReference<>(value, key));
+  }
+
   /** Get the value from the cache. */
   public Object get(UUID key) {
     var ref = cache.get(key);

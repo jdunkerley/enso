@@ -80,6 +80,9 @@ object ProgramExecutionSupport {
 
     val methodCallsCache = new MethodCallsCache
 
+    if (callStack.isEmpty) {
+      withdrawKeptAsks(contextId, executionFrame.cache)
+    }
     // read before the sampler: an ask made after it is not answered by this
     // run (Note [A Selection Is Answered Once] in CallSampler)
     val callSampleAsks = ctx.contextManager.getCallSampleAsks(contextId)
@@ -502,17 +505,60 @@ object ProgramExecutionSupport {
     expressionId: UUID
   )(implicit ctx: RuntimeContext): Unit =
     ctx.contextManager.getCallSamples(contextId).keys.foreach { lambdaId =>
-      ctx.executionService.getContext
-        .findModuleByExpressionId(lambdaId)
-        .toScala
-        .flatMap(module => findLambda(module.getIr, lambdaId))
-        .filter(
-          _.body.preorder().exists(_.getExternalId.contains(expressionId))
-        )
-        .foreach(_ =>
-          ctx.contextManager.markCallSampleUnanswered(contextId, lambdaId)
-        )
+      if (sampledBodyIds(lambdaId).contains(expressionId)) {
+        ctx.contextManager.markCallSampleUnanswered(contextId, lambdaId)
+      }
     }
+
+  /** Takes back the asks of selections whose visualizations the frame's
+    * cache can serve: every visualized expression of the lambda's body has
+    * the value the answered call gave it (Note [The Sampled Call's Values Are
+    * Kept] in ExecutionCallbacks). The visualizations waiting for a run get
+    * it from the cache when the run ends, so the host need not run again.
+    * Called by the run itself, before it reads the selections, so that the
+    * cache is not read while another run writes it.
+    *
+    * @param contextId an identifier of an execution context
+    * @param cache the cache of the frame the run shows
+    */
+  private def withdrawKeptAsks(
+    contextId: Api.ContextId,
+    cache: RuntimeCache
+  )(implicit ctx: RuntimeContext): Unit = {
+    val asked = ctx.contextManager.getAskedCallSamples(contextId)
+    if (asked.nonEmpty) {
+      val holder  = ctx.contextManager.getVisualizationHolder(contextId)
+      val waiting = holder.getAllUnevaluated.map(_.expressionId).toSet
+      asked.foreach { case (lambdaId, call) =>
+        val visualized = sampledBodyIds(lambdaId).filter(id =>
+          waiting.contains(id) || holder.find(id).nonEmpty ||
+          holder.hasOneshotExpression(id)
+        )
+        val kept = visualized.forall(id =>
+          !holder.hasOneshotExpression(id) &&
+          cache.runQuery(null, _.get(id)) != null
+        )
+        if (kept) {
+          ctx.contextManager.withdrawCallSampleAsks(contextId, lambdaId, call)
+        }
+      }
+    }
+  }
+
+  /** The ids of the expressions in a selected lambda's body.
+    *
+    * @param lambdaId the lambda's id
+    * @return the ids, empty if no module holds the lambda
+    */
+  def sampledBodyIds(
+    lambdaId: UUID
+  )(implicit ctx: RuntimeContext): Set[UUID] =
+    ctx.executionService.getContext
+      .findModuleByExpressionId(lambdaId)
+      .toScala
+      .flatMap(module => findLambda(module.getIr, lambdaId))
+      .map(_.body.preorder().flatMap(_.getExternalId.toList).toSet)
+      .getOrElse(Set())
 
   /** The range of an IR node in the module's current source.
     *
@@ -591,11 +637,26 @@ object ProgramExecutionSupport {
       ctx.endpoint.sendToClient(
         Api.Response(Api.CallSampleUpdate(contextId, samples))
       )
-      // Note [A Selection Is Answered Once] in CallSampler
+      // Note [A Selection Is Answered Once] in CallSampler: a visualization
+      // that asked during the run and is still waiting needs another run; one
+      // the run has served (its value was computed after it was attached, or
+      // kept) does not
+      val waiting = ctx.contextManager
+        .getVisualizationHolder(contextId)
+        .getAllUnevaluated
+        .map(_.expressionId)
+        .toSet
+      val stillAsked = samples
+        .map(_.expressionId)
+        .filter(lambdaId => sampledBodyIds(lambdaId).exists(waiting.contains))
+        .toSet
       ctx.contextManager.markCallSamplesAnswered(
         contextId,
-        samples.map(sample => sample.expressionId -> sample.requestedCall).toMap,
-        asksAtStart
+        samples
+          .map(sample => sample.expressionId -> sample.requestedCall)
+          .toMap,
+        asksAtStart,
+        stillAsked
       )
     }
 

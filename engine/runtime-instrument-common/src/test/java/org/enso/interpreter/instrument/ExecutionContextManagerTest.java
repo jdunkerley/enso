@@ -128,4 +128,49 @@ public class ExecutionContextManagerTest {
     manager.markCallSamplesAnswered(contextId, answered, manager.getCallSampleAsks(contextId));
     assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
   }
+
+  @Test
+  public void aSelectionAskedDuringARunThatServedTheVisualizationIsAnswered() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    manager.create(contextId);
+    manager.setCallSample(contextId, lambda, call(1));
+    var answered = scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 1);
+
+    // asked during the run, but no visualization of the body waits any more when it ends
+    var asks = manager.getCallSampleAsks(contextId);
+    manager.markCallSampleUnanswered(contextId, lambda);
+    manager.markCallSamplesAnswered(
+        contextId, answered, asks, scala.collection.immutable.Set$.MODULE$.<UUID>empty());
+    assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
+  }
+
+  @Test
+  public void onlyAnAskOfAnAnsweredUnchangedSelectionIsWithdrawn() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    manager.create(contextId);
+    manager.setCallSample(contextId, lambda, call(2));
+    // unanswered because it was selected: nothing to withdraw
+    assertTrue(manager.getAskedCallSamples(contextId).isEmpty());
+
+    manager.markCallSamplesAnswered(
+        contextId,
+        scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 2));
+    manager.markCallSampleUnanswered(contextId, lambda);
+    // unanswered only because a visualization asked
+    assertEquals(Option.apply(2), manager.getAskedCallSamples(contextId).get(lambda));
+    manager.withdrawCallSampleAsks(contextId, lambda, 2);
+    assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
+
+    // a new selection is not withdrawn, even if it comes back to the answered call
+    manager.markCallSampleUnanswered(contextId, lambda);
+    manager.setCallSample(contextId, lambda, call(3));
+    manager.setCallSample(contextId, lambda, call(2));
+    assertTrue(manager.getAskedCallSamples(contextId).isEmpty());
+    manager.withdrawCallSampleAsks(contextId, lambda, 2);
+    assertTrue(manager.getUnansweredCallSamples(contextId).contains(lambda));
+  }
 }

@@ -160,6 +160,16 @@ public abstract class RuntimeCache {
     public CacheOfferResult offer(UUID key, Object value);
 
     /**
+     * Keeps a value in the cache whatever the cache preferences say: the value an expression of a
+     * sampled lambda's body had in the sampled call (Note [The Sampled Call's Values Are Kept] in
+     * ExecutionCallbacks).
+     *
+     * @param key the expression's id
+     * @param value its value
+     */
+    public void retain(UUID key, Object value);
+
+    /**
      * Cache the type of expression.
      *
      * @return the previously cached type.
