@@ -339,14 +339,19 @@ object ProgramExecutionSupport {
           .findModuleByExpressionId(lambdaId)
           .toScala
           .flatMap(module =>
-            IRUtils.findByExternalId(module.getIr, lambdaId).flatMap(_.location)
-          )
-          .map(location =>
-            new IdExecutionService.SampledLambda(
-              lambdaId,
-              location.start,
-              location.length
-            )
+            IRUtils
+              .findByExternalId(module.getIr, lambdaId)
+              .flatMap(_.location)
+              .map(location =>
+                new CallSampler.Selected(
+                  new IdExecutionService.SampledLambda(
+                    lambdaId,
+                    location.start,
+                    location.length
+                  ),
+                  module
+                )
+              )
           )
       }
       new CallSampler(

@@ -1,12 +1,15 @@
 package org.enso.interpreter.service;
 
+import com.oracle.truffle.api.source.SourceSection;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.enso.interpreter.runtime.Module;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -154,29 +157,94 @@ public final class CallSampler {
     }
   }
 
-  private final Map<UUID, Integer> selections;
-  private final List<SampledLambda> lambdas;
+  /**
+   * A selected lambda, where it is written.
+   *
+   * @param lambda the lambda's id and source range
+   * @param module the module whose source holds the lambda
+   */
+  public record Selected(SampledLambda lambda, Module module) {}
+
+  /* Note [Only The Entered Function's Lambdas Are Sampled]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A lambda's source range is a pair of character offsets into its module's
+   * source, so it means nothing in another module, and the selections of a
+   * context outlive the frame they were made in (the IDE may enter another
+   * function while a frame is open). An execution therefore samples only the
+   * selected lambdas written inside the function it enters: in that
+   * function's module and within its source section. Elsewhere the offsets
+   * would pick unrelated nodes, and a lambda of the entered function would
+   * be counted under the id of a lambda of another one.
+   */
+
+  private final List<Selected> selected;
+  private final Map<UUID, Integer> allSelections;
+  // the selections of the entered function only
+  private Map<UUID, Integer> selections = Map.of();
+  private List<SampledLambda> lambdas = List.of();
+  private Module module;
   private final List<Sample> samples = new ArrayList<>();
   private final Scope top = new Scope(new Sink(null, samples));
   private final ArrayDeque<Call> calls = new ArrayDeque<>();
   private boolean finished;
 
   /**
-   * Creates a sampler for one execution.
+   * Creates a sampler for one execution. Nothing is sampled until {@link #enter(SourceSection)}
+   * says which function runs.
    *
    * @param selections the selected call (1-based) of each sampled lambda
-   * @param lambdas the sampled lambdas with their source ranges, as found in the module
+   * @param selected the sampled lambdas with their source ranges and modules
    */
-  public CallSampler(Map<UUID, Integer> selections, List<SampledLambda> lambdas) {
-    this.selections = Map.copyOf(selections);
-    this.lambdas = List.copyOf(lambdas);
+  public CallSampler(Map<UUID, Integer> selections, List<Selected> selected) {
+    this.selected = List.copyOf(selected);
+    this.allSelections = Map.copyOf(selections);
   }
 
   /**
-   * @return the sampled lambdas with their source ranges
+   * Restricts sampling to the selected lambdas written inside the function an execution enters
+   * (Note [Only The Entered Function's Lambdas Are Sampled]).
+   *
+   * @param function the source section of the entered function, or {@code null} if it has none
+   * @return whether any selected lambda is written inside it
+   */
+  public boolean enter(SourceSection function) {
+    if (function == null || !function.isAvailable()) {
+      return false;
+    }
+    var from = function.getCharIndex();
+    var to = function.getCharEndIndex();
+    var inside = new ArrayList<SampledLambda>();
+    var insideSelections = new HashMap<UUID, Integer>();
+    Module owner = null;
+    for (var s : selected) {
+      var lambda = s.lambda();
+      if (s.module().isModuleSource(function.getSource())
+          && from <= lambda.start()
+          && lambda.start() < to
+          && allSelections.containsKey(lambda.id())) {
+        inside.add(lambda);
+        insideSelections.put(lambda.id(), allSelections.get(lambda.id()));
+        owner = s.module();
+      }
+    }
+    lambdas = List.copyOf(inside);
+    selections = Map.copyOf(insideSelections);
+    module = owner;
+    return !lambdas.isEmpty();
+  }
+
+  /**
+   * @return the sampled lambdas of the entered function, with their source ranges
    */
   public List<SampledLambda> lambdas() {
     return lambdas;
+  }
+
+  /**
+   * @return the module of the entered function, if it holds a sampled lambda
+   */
+  public Module module() {
+    return module;
   }
 
   /**

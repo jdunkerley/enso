@@ -86,9 +86,16 @@ class RuntimeCallSampleTest
     * @param ids for each id name, an anchor and the expression's text: the
     *            text is looked for inside the first occurrence of the anchor
     *            at or after the previous id's anchor
+    * @param header the imports before `main`
+    * @param trailer the definitions after `main`
     */
-  final class Program(body: String, ids: Seq[(String, String, String)]) {
-    val code: String     = "from Standard.Base import all\n\nmain =\n" + body
+  final class Program(
+    body: String,
+    ids: Seq[(String, String, String)],
+    header: String  = "from Standard.Base import all\n",
+    trailer: String = ""
+  ) {
+    val code: String     = header + "\nmain =\n" + body + trailer
     private val metadata = new Metadata
     val id: Map[String, UUID] = {
       var from = 0
@@ -340,6 +347,39 @@ class RuntimeCallSampleTest
       )
     )
   }
+
+  /** Pushes a stack item and receives the execution it starts. */
+  private def push(
+    contextId: UUID,
+    item: Api.StackItem
+  ): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    context.send(
+      Api.Request(requestId, Api.PushContextRequest(contextId, item))
+    )
+    val responses = receiveExecution(contextId)
+    responses should contain(
+      Api.Response(requestId, Api.PushContextResponse(contextId))
+    )
+    responses
+  }
+
+  /** Writes and opens a module of the test project. */
+  private def openModule(name: String, contents: String): Unit = {
+    val requestId = UUID.randomUUID()
+    val file      = new java.io.File(context.pkg.sourceDir, s"$name.enso")
+    java.nio.file.Files.write(file.toPath, contents.getBytes)
+    context.send(Api.Request(requestId, Api.OpenFileRequest(file, contents)))
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+  }
+
+  /** Every call sample update in the responses. */
+  private def sampleUpdates(responses: Seq[Api.Response]): Seq[Api.Response] =
+    responses.collect {
+      case r @ Api.Response(None, Api.CallSampleUpdate(_, _)) => r
+    }
 
   it should "compute a binding in a lambda body for every call (cache hazard)" in {
     val program   = mapProgram()
@@ -683,5 +723,108 @@ class RuntimeCallSampleTest
       Api.CallSample(program.id("outer"), 2, 0, None, Some(1)),
       Api.CallSample(program.id("inner"), 2, 0, None, Some(2))
     )
+  }
+
+  /** Pops the top of the stack; the execution it starts, if any, is received.
+    */
+  private def pop(contextId: UUID, executes: Boolean): Unit = {
+    val requestId = UUID.randomUUID()
+    val response  = Api.Response(requestId, Api.PopContextResponse(contextId))
+    context.send(Api.Request(requestId, Api.PopContextRequest(contextId)))
+    if (executes) {
+      receiveExecution(contextId) should contain(response)
+    } else {
+      context.receive shouldEqual Some(response)
+    }
+  }
+
+  it should "not sample a lambda of another module at the same offset" in {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    other = A.run
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1"),
+        ("other", "other = A.run", "A.run")
+      ),
+      header = "from Standard.Base import all\nimport project.A\n"
+    )
+    // the lambda of module A starts at the same character index as Main's
+    val start   = program.code.indexOf(lambda)
+    val aLambda = "x->\n        y = x * 1000\n        y + 1"
+    val aBefore = "from Standard.Base import all\n\nrun =\n    # \n    [1, 2].map "
+    val aCode =
+      "from Standard.Base import all\n\nrun =\n    # " +
+      ("p" * (start - aBefore.length)) + "\n    [1, 2].map " + aLambda + "\n"
+    aCode.indexOf(aLambda) shouldEqual start
+    val aMetadata = new Metadata
+    val idY       = aMetadata.addItem(aCode.indexOf("x * 1000"), 8)
+    val idYPlus   = aMetadata.addItem(aCode.indexOf("y + 1"), 5)
+    openModule("A", aMetadata.appendToCode(aCode))
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+    )
+
+    // entering A.run from main
+    val entered = push(contextId, Api.StackItem.LocalCall(program.id("other")))
+    sampleUpdates(entered) shouldBe empty
+    updatesFor(entered, idY) shouldBe empty
+    updatesFor(entered, idYPlus) shouldBe empty
+
+    // A.run at the bottom of the stack; the selection is still there
+    pop(contextId, executes = true)
+    pop(contextId, executes = false)
+    val explicitly = push(
+      contextId,
+      Api.StackItem.ExplicitCall(
+        Api.MethodPointer("Enso_Test.Test.A", "Enso_Test.Test.A", "run"),
+        None,
+        Vector()
+      )
+    )
+    sampleUpdates(explicitly) shouldBe empty
+    updatesFor(explicitly, idY) shouldBe empty
+    updatesFor(explicitly, idYPlus) shouldBe empty
+  }
+
+  it should "not sample a lambda of the caller in an entered function" in {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    f = $lambda
+         |    result = prices.map f
+         |    other = apply prices f
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1"),
+        ("other", "other = apply prices f", "apply prices f")
+      ),
+      trailer = "\napply xs g = xs.map g\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) should not be empty
+
+    // the lambda is called inside `apply`, but it is not `apply`'s lambda
+    val entered = push(contextId, Api.StackItem.LocalCall(program.id("other")))
+    sampleUpdates(entered) shouldBe empty
+    updatesFor(entered, program.id("gross")) shouldBe empty
+    updatesFor(entered, program.id("last")) shouldBe empty
   }
 }

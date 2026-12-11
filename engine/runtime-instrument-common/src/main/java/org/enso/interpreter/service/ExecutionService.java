@@ -217,13 +217,16 @@ public final class ExecutionService {
                   service ->
                       service.bind(
                           module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          // Note [Only The Entered Function's Lambdas Are Sampled]
           Optional<EventBinding<ExecutionEventNodeFactory>> sampledLambdasFactory =
-              callSamplerOrNull == null || callSamplerOrNull.lambdas().isEmpty()
+              callSamplerOrNull == null
+                      || !callSamplerOrNull.enter(
+                          call.getFunction().getCallTarget().getRootNode().getSourceSection())
                   ? Optional.empty()
                   : idExecutionInstrument.map(
                       service ->
                           service.bindSampledLambdas(
-                              module,
+                              callSamplerOrNull.module(),
                               call.getFunction().getCallTarget(),
                               callbacks,
                               this.timer,
