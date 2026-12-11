@@ -139,10 +139,11 @@ Read-only for now (#977):
   layout must skip them (`node.frameHost != null`). Selection (`isValid`),
   displacement, tidy up, the snap grid, the appearance cache, collapsing (a body
   node counts as its host), the MCP tools (the lambda is part of the host's
-  code) and the store's `deleteNodes`, `setNodeContent` and `setNodePosition(s)`
-  do. `getIdentDefiningNode` finds the nodes of the graph only. A frame's body
-  shows no values (`GraphDb.getExpressionInfo` hides them, and the body nodes
-  are dimmed with no message or visualization) until the engine has answered the
+  code) and the store's `deleteNodes`, `setNodeContent`, `setNodePosition(s)`,
+  `setNodeHeight`, `overrideNodeColor` and `setNodeDisplayMode` do.
+  `getIdentDefiningNode` finds the nodes of the graph only. A frame's body shows
+  no values (`GraphDb.getExpressionInfo` hides them, and the body nodes are
+  dimmed with no message or visualization) until the engine has answered the
   frame's call, and never when the lambda ran zero times
   (`graph.frameBodyValuesHidden`). A node that has held no lambda for a second
   (`staleFrameMetadata.ts`, counted from the last change; never while its code

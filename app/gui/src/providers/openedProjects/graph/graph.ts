@@ -435,7 +435,13 @@ export function createGraphStore(
       ),
   })
 
+  /** Whether the node is a line of a function frame: read-only, and laid out by its frame. */
+  function isFrameBodyNode(nodeId: NodeId): boolean {
+    return db.nodeIdToNode.get(nodeId)?.frameHost != null
+  }
+
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     if (!metadata) return
     const oldPos = metadata.get('position')
@@ -444,6 +450,7 @@ export function createGraphStore(
   }
 
   function setNodeDisplayMode(nodeId: NodeId, mode: 'expanded' | 'collapsed') {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     if (!metadata) return
     const oldMode = metadata.get('displayMode')
@@ -451,6 +458,7 @@ export function createGraphStore(
   }
 
   function overrideNodeColor(nodeId: NodeId, color: string | undefined) {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     metadata?.set('colorOverride', color)
   }

@@ -159,3 +159,23 @@ test('auto-layout does not save a position for a body node', async () => {
   expect(savedPosition(ctx, 'rate')).toBeDefined()
   expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })
+
+test('height, colour and display mode are not set on a body node', () => {
+  const ctx = setup()
+  const id = ctx.store.db.idFromExternal(ctx.nodeId('grossExpr'))
+  assert(id != null)
+  const metadata = () => ctx.mod.get(id).nodeMetadata
+  // A saved place in the frame: the node has a position a height could be written into.
+  ctx.mod.get(id).mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  ctx.store.setNodeHeight(ctx.nodeId('grossExpr'), 300)
+  ctx.store.overrideNodeColor(ctx.nodeId('grossExpr'), '#ff0000')
+  ctx.store.setNodeDisplayMode(ctx.nodeId('grossExpr'), 'expanded')
+  expect(metadata().get('position')).toEqual({ x: 10, y: 20 })
+  expect(metadata().get('colorOverride')).toBeUndefined()
+  expect(metadata().get('displayMode')).toBeUndefined()
+  // An ordinary node takes them.
+  ctx.store.overrideNodeColor(ctx.nodeId('host'), '#ff0000')
+  const hostId = ctx.store.db.idFromExternal(ctx.nodeId('host'))
+  assert(hostId != null)
+  expect(ctx.mod.get(hostId).nodeMetadata.get('colorOverride')).toBe('#ff0000')
+})
