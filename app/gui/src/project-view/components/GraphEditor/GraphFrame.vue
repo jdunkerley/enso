@@ -7,7 +7,7 @@ import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import { computed, onUnmounted, watch } from 'vue'
 
 /**
- * An open function frame below its host node: its border, the stepper that picks the sampled call,
+ * An open function frame, attached to its host node (the node sits on its top edge): its border, the stepper that picks the sampled call,
  * the lambda's parameters as input chips and the output port. The body nodes are ordinary graph
  * nodes, drawn by the node layer on the places this frame's layout gives them.
  */

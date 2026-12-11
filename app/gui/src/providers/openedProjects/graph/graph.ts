@@ -182,7 +182,8 @@ export function createGraphStore(
     return andThen(currentMethodPointer.value, (ptr) => module.getMethodAst(ptr, edit))
   }
 
-  // The currently visible nodes' areas (including visualization), and the open function frames.
+  // The currently visible nodes' areas (including visualization; a host with an open function frame
+  // reports its frame, message and visualization too), and the open function frames.
   const visibleNodeAreas = computed(() => {
     const result: Rect[] = []
     for (const [id, rect] of nodeRects.entries()) {

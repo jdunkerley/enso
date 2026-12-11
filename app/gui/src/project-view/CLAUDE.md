@@ -123,9 +123,10 @@ The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
 ## Function frames
 
-A lambda written as an argument (`prices.map item-> …`) opens into a frame below
-its node (spec `docs/superpowers/specs/2026-12-10-function-frames-design.md`).
-Read-only for now (#977):
+A lambda written as an argument (`prices.map item-> …`) opens into a frame
+attached to its node (spec
+`docs/superpowers/specs/2026-12-10-function-frames-design.md`). Read-only for
+now (#977):
 
 - **The model** is `$/providers/openedProjects/graph/functionFrame.ts`
   (`functionFrameOf`: the first lambda-literal argument of the node's outermost
@@ -158,16 +159,20 @@ Read-only for now (#977):
   last change; never while its code has a syntax error) loses its `frame`
   metadata. Editing the lambda in the code editor passes through states without
   one, and the frame survives those.
-- **Tidy up** lays out a host with an open frame as one box: its node plus its
-  frame's rectangle (`useGraphTidy.tidySize`), so nothing is placed over the
-  frame. The body nodes are left out, and what a lambda captures stays a
-  dependency of the host.
+- **Tidy up** lays out a host with an open frame as one box: its node, its
+  frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
+  area, which holds all of them once drawn, and the frame's layout down to
+  `layout.bottom` until then), so nothing is placed over them. The body nodes
+  are left out, and what a lambda captures stays a dependency of the host.
 - **Stacking**: the frame layer (`GraphFrames`, z-index 0) is above the edges'
   overlay (-1) and under the nodes, so an edge crossing the frame never hides
   the stepper or a chip; the frame's tint is faint enough to see it through.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
-  frame are not clickable.
+  frame are not clickable. When the host's message (shown in full) or its
+  visualization hangs below the frame, the host's value starts below them: the
+  source rectangle is the port's joined with theirs, as an edge from a node with
+  a visualization starts below the visualization, so it never runs through them.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
   `executionContext.callSamples`. The GUI computes no values itself. Each sample
@@ -193,6 +198,34 @@ Read-only for now (#977):
   recreated): nothing more is sent to it, the body values are not hidden (it
   shows whatever the engine reports), and the frame reads `calls not reported`
   in place of the stepper.
+- **Frame geometry** (`frameLayout.ts`, decided with the owner on #977: "the
+  frame is attached to its node"): the host node is the frame's header. The
+  frame's top edge runs through the node's vertical middle
+  (`node.top + node.height / 2`), its left edge is the node's left edge, and it
+  is at least `node.width + FRAME_PADDING_X` (16) and `MIN_WIDTH` (280) wide, so
+  the node never hangs off its right. Its content starts below the node: the
+  stepper row 10px under the node's bottom, starting 40px in (the body nodes'
+  column: the host's component menu, shown while it is hovered or selected,
+  hangs over the first ~32px below the node's left end, so the row never sits
+  under it and never moves), then the chips at 16px. Below the frame, in this
+  order: the host's message (`hostMessageTop`, `HOST_MESSAGE_GAP` = 10 under the
+  frame, clear of the output port drawn across its bottom edge; 24px tall, its
+  room kept whether it is shown in full or as an icon, so hovering moves
+  nothing), then the host's own visualization (`hostVisualizationTop`,
+  `HOST_VISUALIZATION_GAP` = 8 under the frame or the message). `layout.bottom`
+  is the bottom of the frame, or of the message when there is one. `GraphNode`
+  draws the message and the visualization there while the frame is open
+  (`GraphVisualization`'s `panelTop`; the message's inline `top`), and as before
+  directly under the node when it is closed. The frame layer is under the nodes,
+  so the node covers the frame's border and tint where they meet.
+- **One box**: a host with an open frame is one object made of its node, its
+  frame, its message and its visualization. `frames.frameSize` is the extent
+  from the node's top down to `layout.bottom` (frame width by that height), and
+  `displacement.nodeBox` hangs the visualization below it, so the displacement
+  sees the visualization of a host with an open frame appear, change or go like
+  any other. `GraphNode` reports the whole box as the node's rectangle
+  (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
+  view, placement, the MCP areas and tidy up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`) and the input chips
   (`FrameInputChip` reports its width; `frames.setInputWidth`) and the messages
@@ -237,13 +270,11 @@ Read-only for now (#977):
   a body node's value keeps that, as it keeps the type and `methodCall`, so the
   widgets do not change with the step.
 - **The host's message** (an error, a panic or a warning, shown in full or as an
-  icon) hangs 5px under the host's box and is 24px tall. The frame is laid out
-  below it (`frameLayout`'s `hostMessage`; `GraphNode` reports it in
-  `graph.nodeHasMessage`), whether or not it is expanded, so hovering the host
-  moves nothing. A message appearing or going changes the frame's size and is
-  laid out like any other growth or shrink. `NODE_MESSAGE_GAP` and
-  `NODE_MESSAGE_HEIGHT` repeat what `GraphNodeMessage.vue` and `.afterNode`
-  draw.
+  icon) hangs under the frame (above, **Frame geometry**); `GraphNode` reports
+  it in `graph.nodeHasMessage`. A message appearing or going changes the frame's
+  extent (`frameSize`) and is laid out like any other growth or shrink; it never
+  moves the frame. `NODE_MESSAGE_GAP` and `NODE_MESSAGE_HEIGHT` repeat what
+  `GraphNodeMessage.vue` and `.afterNode` draw.
 - **A failed-calls chip** (`FrameFailedChip.vue`, `1 failed`, `2 failed`) sits
   beside the stepper when the accepted sample has `failedCalls > 0`. Display
   only.
