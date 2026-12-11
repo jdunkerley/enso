@@ -167,21 +167,24 @@ now (#977):
 - **Stacking**: the frame layer (`GraphFrames`, z-index 0) is above the edges'
   overlay (-1) and under the nodes, so an edge crossing the frame never hides
   the stepper or a chip; the frame's tint is faint enough to see it through.
-- **Edges**: a parameter's edges start at its input chip, the host's value
-  leaves from the host node's own output port exactly as when the frame is
-  closed, and edges in a frame are not clickable. The edge from the lambda's
-  result (the last body line) ends in the top of the display-only `return` chip
-  (`graph.frameOutputEdges`, a fixed target). The host's output port and edges
-  use `graph.frameHostPortRects` (the node's bare rectangle, not the box with
-  the frame: `GraphNodeOutputPorts` and `GraphEdge` read it), so they sit on the
-  node's bottom and run down through the frame. When the host's message (shown
-  in full) or its visualization hangs below the frame, the rectangle is joined
-  with theirs, as an edge from a node with a visualization starts below the
-  visualization, so it never runs through them. The layout keeps the column
-  under the host's port clear of chips, the `return` chip and body nodes (they
-  start right of the node's middle). Other nodes' edges are not routed around a
-  frame: one that runs down the same column (`prices` to a node below the host)
-  passes behind it, as behind any node, and is not the host's edge.
+- **Edges**: a parameter's edges start at its input chip, and the host's value
+  leaves from the host's output port on the frame's **bottom edge**, at the x of
+  the node's own port (`frames.sourceRects`: a zero-height rectangle on the
+  edge, so even a sideways edge starts on it). There is no dot: the port is the
+  node's own band (`GraphNodeOutputPorts` takes the frame's rectangle for a host
+  with an open frame, so the band wraps the whole bottom edge and both corners,
+  and `CreateNodeFromPortButton` hangs from the frame's bottom). It shows by the
+  rules of a node's port, except that hovering the host node does not show it:
+  only the pointer near the frame's bottom edge (its hover area), a dragged
+  suggestion or an unconnected port. The host node shows none of its own. The
+  edge from the lambda's result (the last body line) ends in the top of the
+  display-only `return` chip (`graph.frameOutputEdges`, a fixed target); nothing
+  inside the frame is linked to the port. When the host's message (shown in
+  full) or visualization hangs below the frame, the rectangle reaches down past
+  them, so the host's edges never run through them. Edges in a frame are not
+  clickable. Other nodes' edges are not routed around a frame: one that runs
+  down the same column (`prices` to a node below the host) passes behind it, as
+  behind any node, and is not the host's edge.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
   `executionContext.callSamples`. The GUI computes no values itself. Each sample
@@ -218,13 +221,13 @@ now (#977):
   host's group colour (`--frame-text-color`) with no background. The chips row
   is 10px under the node's bottom and starts clear of both the host's component
   menu (shown while it is hovered or selected; it hangs over the first ~32px
-  below the node's left end) and the host's output port column. The body nodes
-  are indented from the chips, then the `return` chip (`FrameInputChip` styled,
-  `frame-return`) 36px under the last body node and centred on it, then
-  `FRAME_PADDING_BOTTOM` of padding to the frame's bottom edge. There is no
-  output port on the frame. Below the frame, in this order: the host's message
-  (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the frame;
-  24px tall, its room kept whether it is shown in full or as an icon, so
+  below the node's left end). The body nodes are indented from the chips, then
+  the `return` chip (`FrameInputChip` styled, `frame-return`) 36px under the
+  last body node and centred on it, then `FRAME_PADDING_BOTTOM` of padding to
+  the frame's bottom edge. There is no output port inside the frame: the port is
+  the band on the bottom edge. Below the frame, in this order: the host's
+  message (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the
+  frame; 24px tall, its room kept whether it is shown in full or as an icon, so
   hovering moves nothing), then the host's own visualization
   (`hostVisualizationTop`, `HOST_VISUALIZATION_GAP` = 8 under the frame or the
   message). `layout.bottom` is the bottom of the frame, or of the message when

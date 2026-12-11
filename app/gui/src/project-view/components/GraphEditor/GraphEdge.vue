@@ -122,7 +122,7 @@ const targetPos = computed<Vec2 | undefined>(() => {
 
 const sourceNodeRect = computed<Rect | undefined>(() => {
   // In an open function frame, a parameter's edges start at its input chip and the host's value
-  // leaves from the host's own output port, not from the frame.
+  // leaves from the frame's output port.
   const frameSource = edge.source != null ? graph.frameSourceRects.get(edge.source) : undefined
   return frameSource ?? (sourceNode.value && graph.nodeRects.get(sourceNode.value))
 })

@@ -31,16 +31,16 @@ test("the frame is attached to its host: the node sits in the frame's top-left c
   expect(chip!.left - layout.rect.left).toBeGreaterThanOrEqual(40)
 })
 
-test("the chips and body nodes start right of the host's output port, so its edges run clear", () => {
+test("the output port is on the frame's bottom edge, at the x of the node's own port", () => {
   const layout = layoutFrame({
     hostNode: HOST,
     inputNames: ['item'],
     body: [{ size: new Vec2(150, 32), framePosition: undefined }],
   })
-  const portX = HOST.left + HOST.width / 2
-  expect(layout.inputs[0]!.left).toBeGreaterThan(portX)
-  expect(layout.body[0]!.x).toBeGreaterThan(portX)
-  expect(layout.returnChip.left).toBeGreaterThan(portX)
+  expect(layout.outputPort.y).toBe(layout.rect.bottom)
+  expect(layout.outputPort.x).toBe(HOST.left + HOST.width / 2)
+  // Nothing in the frame reaches the port: the return chip is clear of the bottom edge.
+  expect(layout.returnChip.bottom).toBeLessThan(layout.rect.bottom)
 })
 
 test('a wide host widens its frame', () => {
@@ -144,7 +144,7 @@ test("the host's message hangs below the frame, and its visualization below that
   // The message does not move the frame.
   expect(withMessage.rect).toEqual(without.rect)
   expect(withMessage.returnChip).toEqual(without.returnChip)
-  // It hangs under the frame as a message hangs under a node.
+  // It hangs under the frame as a message hangs under a node (clear of the port band).
   expect(HOST_MESSAGE_GAP).toBe(NODE_MESSAGE_GAP)
   expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + HOST_MESSAGE_GAP)
   // The visualization is below the frame, and below the message when there is one.

@@ -1,11 +1,9 @@
 /**
- * @file Where the edges that leave a function frame's host start: at the host node's own output
- * port, the same place while the frame is open as while it is closed (the frame is not part of the
- * node's rectangle for this).
+ * @file Where the edges that leave a function frame's host start: at the frame's output port while
+ * the frame is open, at the node while it is closed.
  */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { assert } from '@/util/assert'
-import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { SourceRange } from 'ydoc-shared/util/data/text'
@@ -51,20 +49,20 @@ function setup(open: boolean) {
   return { ...ctx, hostSources }
 }
 
-test("with the frame open every edge from the host starts at the node's own output port", () => {
+test("with the frame open every edge from the host starts at the frame's output port", () => {
   const { store, nodeId, hostSources } = setup(true)
   const { layout } = store.openFrames.get(nodeId('host'))!
   const sources = hostSources()
   expect(sources.length).toBeGreaterThan(1)
-  const nodeRect = new Rect(new Vec2(0, 100), new Vec2(160, 32))
   for (const source of sources) {
     const rect = store.frameSourceRects.get(source)
     assert(rect != null)
-    // The node's bottom edge, not the frame's: the frame reaches far below it.
-    expect(rect).toEqual(nodeRect)
-    expect(rect.bottom).toBeLessThan(layout.rect.bottom)
+    // On the frame's bottom edge, at the x of the node's own port (the node is 160 wide).
+    expect(rect.bottom).toBe(layout.rect.bottom)
+    expect(rect.center().x).toBe(layout.outputPort.x)
+    expect(layout.outputPort.x).toBe(layout.rect.left + 80)
+    expect(layout.outputPort.y).toBe(layout.rect.bottom)
   }
-  expect(store.frameHostPortRects.get(nodeId('host'))).toEqual(nodeRect)
 })
 
 test('with the frame closed the host has no anchor of its own: its edges start at the node', () => {

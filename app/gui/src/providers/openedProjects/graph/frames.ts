@@ -158,42 +158,12 @@ export function useFrames(
   }
 
   /**
-   * The rectangle the host's own output port and edges start from while its frame is open: the
-   * node, and what hangs below the frame (its message shown in full, its visualization), as when
-   * the frame is closed. The frame is not part of it, so the edges leave the node's own output port
-   * "as if the block was not there", and an edge from a node with a visualization still starts
-   * below the visualization: it never runs through it.
-   */
-  const hostPortRects = computed(() => {
-    const rects = new Map<NodeId, Rect>()
-    for (const { hostId, layout } of openFrames.value.values()) {
-      const host = db.nodeIdToNode.get(hostId)
-      if (!host) continue
-      const nodeRect = new Rect(host.position, bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE)
-      const below = belowFrame(hostId, layout)
-      // As far down as the message and the visualization reach, but as wide as the node and the
-      // visualization only (a closed node's rectangle does not include its message either).
-      const viz =
-        host.vis?.visible ?
-          visualizationSize(host.vis.width, host.vis.height, nodeRect.width)
-        : undefined
-      rects.set(
-        hostId,
-        below ?
-          new Rect(
-            nodeRect.pos,
-            new Vec2(Math.max(nodeRect.width, viz?.x ?? 0), below.bottom - nodeRect.top),
-          )
-        : nodeRect,
-      )
-    }
-    return rects
-  })
-
-  /**
    * Where an edge starts whose source is in an open frame: a lambda parameter starts at its input
-   * chip, and the host's own value at the host's output port ({@link hostPortRects}), not at the
-   * frame.
+   * chip, and the host's own value at the host's output port on the frame's bottom edge, at the x
+   * of the node's own port. When the host's message (shown in full) or visualization hangs below
+   * the frame, the host's value starts below them, as an edge from a node with a visualization
+   * starts below the visualization: it never runs through them. Nothing in the frame is linked to
+   * the port.
    */
   const sourceRects = computed(() => {
     const rects = new Map<AstId, Rect>()
@@ -202,8 +172,20 @@ export function useFrames(
         const chip = layout.inputs[index]
         if (chip) rects.set(input.pattern.id, chip)
       })
-      const port = hostPortRects.value.get(hostId)
-      if (!port) continue
+      const host = db.nodeIdToNode.get(hostId)
+      if (!host) continue
+      const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
+      // A rectangle as wide as the node, starting on the frame's bottom edge: an edge leaves from
+      // that edge, under the node's own port x, never from inside the frame. (A rectangle as tall
+      // as the frame would start a sideways edge half a corner radius inside it.)
+      const top = layout.rect.bottom
+      const below = belowFrame(hostId, layout)
+      const vizWidth =
+        host.vis?.visible ? visualizationSize(host.vis.width, host.vis.height, bare.x).x : 0
+      const port = new Rect(
+        new Vec2(host.position.x, top),
+        new Vec2(Math.max(bare.x, vizWidth), below ? below.bottom - top : 0),
+      )
       for (const source of db.nodeOutputPorts.lookup(hostId)) rects.set(source, port)
       const root = db.idFromExternal(hostId)
       if (root) rects.set(root, port)
@@ -249,7 +231,6 @@ export function useFrames(
   return {
     openFrames,
     sourceRects,
-    hostPortRects,
     inputHosts,
     outputEdges,
     frameSize,

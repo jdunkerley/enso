@@ -196,7 +196,9 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
-// A node inside a function frame is read-only: it offers no output port to drag a connection from.
+// A node inside a function frame is read-only and offers no output port to drag a connection from.
+// A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
+// it there).
 const nodeIdsWithOutputPorts = computed(() =>
   [...graph.value.db.nodeOutputPorts.allForward()]
     .map(([id]) => id)

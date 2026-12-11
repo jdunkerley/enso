@@ -10,7 +10,8 @@ import { Vec2 } from '@/util/data/vec2'
 export const NODE_MESSAGE_GAP = 5
 export const NODE_MESSAGE_HEIGHT = 24
 /**
- * From the frame's bottom to the host's message under it: as far as a message hangs under a node.
+ * From the frame's bottom to the host's message under it: as far as a message hangs under a node,
+ * whose output port band (up to 6px wide, centred on its outline) the message clears the same way.
  */
 export const HOST_MESSAGE_GAP = NODE_MESSAGE_GAP
 /** Inner horizontal padding of the frame. */
@@ -44,11 +45,6 @@ const BODY_INDENT = 24
  * frame; the row starts clear of it, so the menu never covers a chip.
  */
 const STEPPER_LEFT = FRAME_PADDING_X + BODY_INDENT
-/**
- * Room between the host's output port (the middle of the node's bottom edge, where its edges leave
- * and run down through the frame) and the chips and body nodes.
- */
-const PORT_CLEARANCE = 12
 /** From the lowest body node to the `return` chip: room for the edge into its top. */
 const RETURN_GAP = 36
 /** The `return` chip's label. */
@@ -111,6 +107,12 @@ export interface FrameLayout {
   /** One position (top-left) per body node. */
   body: Vec2[]
   /**
+   * Where the host's edges leave: the middle of the frame's bottom edge's stretch under the host
+   * node (the x of the node's own output port). The frame's bottom edge carries the host's output
+   * port; nothing inside the frame is linked to it.
+   */
+  outputPort: Vec2
+  /**
    * The `return` chip, under the last body node and centred on it. The edge from the lambda's
    * result ends in the middle of its top edge.
    */
@@ -135,9 +137,9 @@ export interface FrameLayout {
  * an ordinary node); the others are stacked top to bottom in code order. The `return` chip is under
  * the last body node. The frame is the union of its parts: it contains every chip and body node,
  * wherever they are, and is wide enough for the node, a gap and the picker. The chips and body
- * nodes start right of the host's output port, so the host's edges (which leave the node as if the
- * frame were not there) run down through the frame clear of them. The host's message and
- * visualization hang below the frame, in that order: they describe the result of the whole call.
+ * nodes. The host's output port is on the frame's bottom edge, under the node's own port's x;
+ * nothing inside the frame is linked to it. The host's message and visualization hang below the
+ * frame, in that order: they describe the result of the whole call.
  */
 export function layoutFrame({
   hostNode,
@@ -150,7 +152,7 @@ export function layoutFrame({
   const controlsTop = origin.y + (hostNode.height - STEPPER_HEIGHT) / 2
   // Relative to the frame's top edge, which is the node's.
   const chipsTop = hostNode.height + CHIPS_TOP
-  const contentLeft = Math.max(STEPPER_LEFT, Math.ceil(hostNode.width / 2) + PORT_CLEARANCE)
+  const contentLeft = STEPPER_LEFT
   let chipX = contentLeft
   const inputs = inputNames.map((name, index) => {
     const width = inputWidths?.[index] ?? chipWidth(name)
@@ -195,6 +197,7 @@ export function layoutFrame({
   return {
     rect,
     controlsTop,
+    outputPort: new Vec2(origin.x + hostNode.width / 2, rect.bottom),
     inputs,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
