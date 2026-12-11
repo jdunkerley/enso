@@ -109,6 +109,11 @@ export interface GraphImageDeps {
   readonly db: GraphDb
   /** The room the node takes on screen (`graph.visibleArea`); undefined before it is drawn. */
   readonly area: (id: NodeId) => Rect | undefined
+  /**
+   * The rectangle of the open function frame of a host node (below the host, in scene units);
+   * undefined for a node whose frame is closed.
+   */
+  readonly frameArea: (id: NodeId) => Rect | undefined
   /** The graph editor's viewport, in CSS pixels of the window's client area. */
   readonly viewRect: () => Edges
   /**
@@ -237,7 +242,9 @@ export async function prepareGraphImage(
   }
   if (ids.length === 0) return toolError(EMPTY_METHOD_ERROR)
   const areas = ids.map((id) => deps.area(id)).filter((area) => area != null)
-  const framing = graphImageFrame(areas, deps.viewRect(), deps.clearRect())
+  // An open frame is drawn below its host, and may reach further down than any node.
+  const frames = ids.map((id) => deps.frameArea(id)).filter((area) => area != null)
+  const framing = graphImageFrame([...areas, ...frames], deps.viewRect(), deps.clearRect())
   if (framing == null) return toolError(NOT_DRAWN_ERROR)
   deps.frame(framing.frame, framing.scale)
   const until = deps.deadline - REPLY_MARGIN_MS

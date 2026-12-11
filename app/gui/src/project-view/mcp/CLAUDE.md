@@ -420,20 +420,21 @@ reads is updated only when the transaction commits).
   the scene is scrollable, but always laid out) and, while the dock is closed,
   `BottomPanel`'s buttons (`bottomDockButtons`, absolute at the bottom left of
   the editor, so over the viewport). Each takes its whole edge. **Framing**
-  (`graphImageFrame`): the drawn areas' bounding rectangle with
-  `GRAPH_IMAGE_MARGIN` (40) around it, at the largest zoom at which it fits the
-  clear area, clamped to 0.1–1, and shifted by the offset between the clear
-  area's centre and the viewport's, because `McpEditorDeps.frameScene`
-  (`panAndZoomTo(rect, scale, scale, true)`) centres in the whole viewport. So
-  no framed node sits under the top bar at any scale that fits. It then waits
-  while the view moves and for two still frames (giving up 2 s before the call's
-  deadline), and answers `{ rect, scale, nodes }`: the client rectangle of the
-  nodes and their margin as now drawn (`viewport` and `viewRect` convert scene
-  to client), cut to the clear area (at 10% a graph too large to fit is cut),
-  for main to capture; the zoom; and the nodes framed (a node not drawn yet is
-  skipped). An empty method is `EMPTY_METHOD_ERROR`; none drawn, "The nodes are
-  not drawn yet". It edits nothing, so it works in Live, and leaves the view
-  where it framed it.
+  (`graphImageFrame`): the drawn areas' bounding rectangle (and the rectangle of
+  each framed host's open function frame, `frameArea`: a frame may reach below
+  the lowest node) with `GRAPH_IMAGE_MARGIN` (40) around it, at the largest zoom
+  at which it fits the clear area, clamped to 0.1–1, and shifted by the offset
+  between the clear area's centre and the viewport's, because
+  `McpEditorDeps.frameScene` (`panAndZoomTo(rect, scale, scale, true)`) centres
+  in the whole viewport. So no framed node sits under the top bar at any scale
+  that fits. It then waits while the view moves and for two still frames (giving
+  up 2 s before the call's deadline), and answers `{ rect, scale, nodes }`: the
+  client rectangle of the nodes and their margin as now drawn (`viewport` and
+  `viewRect` convert scene to client), cut to the clear area (at 10% a graph too
+  large to fit is cut), for main to capture; the zoom; and the nodes framed (a
+  node not drawn yet is skipped). An empty method is `EMPTY_METHOD_ERROR`; none
+  drawn, "The nodes are not drawn yet". It edits nothing, so it works in Live,
+  and leaves the view where it framed it.
 
 ## Documentation and images (`documentationTools.ts`, `imageTools.ts`)
 
