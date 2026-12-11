@@ -431,9 +431,13 @@
   describe what the function is given: they change no check, and the IDE shows
   them in an argument's type. `(name : Type)` in a function type's parameter
   position is now always such a name, even when a variable or method of that
-  name exists. The standard library's `map`, `filter`, `fold`, `each`, `sort`,
-  `distinct` and similar methods on vectors, arrays, ranges, dictionaries and
-  columns now name theirs (`item`, `index`, `accumulator`, `key`, `value`).
+  name exists. A name starting with an upper-case letter in that position, as in
+  `(Integer : Text) -> Integer`, and a named result, as in
+  `Integer -> (x : Integer)`, are compile errors, even where the name exists
+  (they compiled before but meant nothing). The standard library's `map`,
+  `filter`, `fold`, `each`, `sort`, `distinct` and similar methods on vectors,
+  arrays, ranges, dictionaries and columns now name theirs (`item`, `index`,
+  `accumulator`, `key`, `value`).
 - [The native engine is gone][694]. The IDE and the `enso` command run on the
   bundled JVM, so libraries with Java code of their own work everywhere.
   `ENSO_ENGINE_MODE=native` and `jvm: false` in a project's `package.yaml` are
