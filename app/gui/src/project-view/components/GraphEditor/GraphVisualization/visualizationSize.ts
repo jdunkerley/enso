@@ -4,14 +4,11 @@ import type { BoundsSet, Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 
 /**
- * The minimum width must be at least the total width of the toolbar a table has, with a type name:
- * - the toggle (31px), the fullscreen button with the selector (57px) and the visualization's own
- *   buttons (60px),
- * - the 4px flex gaps between them and before the type name,
- * - the type name (65px, `Integer`) and its 8px margin.
- * A narrower visualization clips the type name. Function frames' body nodes are the narrow ones.
+ * The minimum width must be at least the total width of:
+ * - both of toolbars that are always visible (32px + 60px), and
+ * - the 4px flex gap between the toolbars.
  */
-export const MIN_WIDTH_PX = 240
+export const MIN_WIDTH_PX = 200
 export const MIN_CONTENT_HEIGHT_PX = 32
 export const DEFAULT_CONTENT_HEIGHT_PX = 150
 

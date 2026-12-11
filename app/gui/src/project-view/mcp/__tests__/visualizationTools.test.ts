@@ -438,9 +438,9 @@ test('an error when nothing was edited is unchanged', async () => {
 })
 
 test('the size as drawn: the stored size, or the default, never below the minimums', () => {
-  // The default: the node's width or 240, and 150 high.
+  // The default: the node's width or 200, and 150 high.
   expect(drawnVisualizationSize(undefined, 120)).toEqual({
-    width: 240,
+    width: 200,
     height: 150,
     default_width: true,
     default_height: true,
@@ -457,7 +457,7 @@ test('the size as drawn: the stored size, or the default, never below the minimu
     default_width: false,
     default_height: false,
   })
-  // Never narrower than the node or 240, never lower than 32.
+  // Never narrower than the node or 200, never lower than 32.
   expect(drawnVisualizationSize({ width: 100, height: 10 }, 250)).toEqual({
     width: 250,
     height: 32,
