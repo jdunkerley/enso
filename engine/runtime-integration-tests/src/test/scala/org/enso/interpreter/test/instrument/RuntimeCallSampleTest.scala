@@ -88,6 +88,9 @@ class RuntimeCallSampleTest
 
   private val moduleName = "Enso_Test.Test.Main"
 
+  /** The text with `\n` line ends (see [[Program]]). */
+  private def lf(text: String): String = text.replace("\r\n", "\n")
+
   /** A test program with an id on each expression the tests look at.
     *
     * @param body the body of `main`, every line indented by four spaces
@@ -96,6 +99,11 @@ class RuntimeCallSampleTest
     *            at or after the previous id's anchor
     * @param header the imports before `main`
     * @param trailer the definitions after `main`
+    *
+    * The program's text has `\n` line ends whatever the line ends of this
+    * source file are: a multi-line literal takes the file's own (`\r\n` in a
+    * Windows checkout), while the escaped snippets the tests look for have
+    * `\n`. The offsets sent to the runtime are offsets into that text.
     */
   final class Program(
     body: String,
@@ -103,11 +111,13 @@ class RuntimeCallSampleTest
     header: String  = "from Standard.Base import all\n",
     trailer: String = ""
   ) {
-    val code: String     = header + "\nmain =\n" + body + trailer
+    val code: String     = lf(header + "\nmain =\n" + body + trailer)
     private val metadata = new Metadata
     val id: Map[String, UUID] = {
       var from = 0
-      ids.map { case (name, anchor, text) =>
+      ids.map { case (name, anchorText, snippet) =>
+        val anchor   = lf(anchorText)
+        val text     = lf(snippet)
         val anchorAt = code.indexOf(anchor, from)
         val start    = code.indexOf(text, anchorAt)
         if (
@@ -125,7 +135,7 @@ class RuntimeCallSampleTest
 
     /** The 0-based line and column of the first occurrence of `text`. */
     def position(text: String): model.Position = {
-      val at     = code.indexOf(text)
+      val at     = code.indexOf(lf(text))
       val before = code.substring(0, at)
       model.Position(
         before.count(_ == '\n'),
