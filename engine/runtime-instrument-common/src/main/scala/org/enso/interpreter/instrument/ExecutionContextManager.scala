@@ -120,6 +120,7 @@ class ExecutionContextManager {
             case None =>
               state.callSamples.remove(expressionId)
               state.unansweredCallSamples.remove(expressionId)
+              state.callSampleAsks.remove(expressionId)
           }
           // a selection is found again before it can be forgotten
           state.resolvedCallSamples.remove(expressionId)
@@ -146,6 +147,7 @@ class ExecutionContextManager {
             state.callSamples.remove(expressionId)
             state.unansweredCallSamples.remove(expressionId)
             state.resolvedCallSamples.remove(expressionId)
+            state.callSampleAsks.remove(expressionId)
           }
         }
       }
@@ -196,10 +198,44 @@ class ExecutionContextManager {
     contextId: ContextId,
     answered: collection.Map[ExpressionId, Int]
   ): Unit =
+    markCallSamplesAnswered(contextId, answered, getCallSampleAsks(contextId))
+
+  /** The number of times each selection was asked again since it was made
+    * ([[markCallSampleUnanswered]]), read when a run starts.
+    *
+    * @param contextId the execution context
+    * @return the count, by the lambda's id
+    */
+  def getCallSampleAsks(contextId: ContextId): Map[ExpressionId, Long] =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map(_.callSampleAsks.toMap)
+        .getOrElse(Map())
+    }
+
+  /** Records that a run sent the samples of selected lambdas, as the
+    * two-argument overload does, but keeps unanswered a selection asked again
+    * ([[markCallSampleUnanswered]]) since the run started: the run may have
+    * computed the body before the visualization that asked was attached
+    * (Note [A Selection Is Answered Once] in CallSampler).
+    *
+    * @param contextId the execution context
+    * @param answered the call each sample answered, by the lambda's id
+    * @param asksAtStart [[getCallSampleAsks]] as the run read it when it started
+    */
+  def markCallSamplesAnswered(
+    contextId: ContextId,
+    answered: collection.Map[ExpressionId, Int],
+    asksAtStart: collection.Map[ExpressionId, Long]
+  ): Unit =
     synchronized {
       contexts.get(contextId).foreach { state =>
         answered.foreach { case (expressionId, call) =>
-          if (state.callSamples.get(expressionId).contains(call)) {
+          val askedSince =
+            state.callSampleAsks.getOrElse(expressionId, 0L) !=
+              asksAtStart.getOrElse(expressionId, 0L)
+          if (state.callSamples.get(expressionId).contains(call) && !askedSince) {
             state.unansweredCallSamples.remove(expressionId)
           }
         }
@@ -221,6 +257,10 @@ class ExecutionContextManager {
       contexts.get(contextId).foreach { state =>
         if (state.callSamples.contains(expressionId)) {
           state.unansweredCallSamples.add(expressionId)
+          state.callSampleAsks.update(
+            expressionId,
+            state.callSampleAsks.getOrElse(expressionId, 0L) + 1
+          )
         }
       }
     }

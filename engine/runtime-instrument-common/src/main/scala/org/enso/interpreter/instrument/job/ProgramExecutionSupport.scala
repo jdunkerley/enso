@@ -80,6 +80,9 @@ object ProgramExecutionSupport {
 
     val methodCallsCache = new MethodCallsCache
 
+    // read before the sampler: an ask made after it is not answered by this
+    // run (Note [A Selection Is Answered Once] in CallSampler)
+    val callSampleAsks = ctx.contextManager.getCallSampleAsks(contextId)
     // the lambdas of the shown function only: the last frame of the stack
     val callSampler =
       if (callStack.isEmpty) createCallSampler(contextId) else null
@@ -264,7 +267,7 @@ object ProgramExecutionSupport {
       case error: Throwable
           if interruptOf(error).isEmpty && !isTaskInterrupted =>
         // the calls up to the failure are still worth showing
-        sendCallSampleUpdate(contextId, callSampler)
+        sendCallSampleUpdate(contextId, callSampler, callSampleAsks)
         throw error
     }
     callStack match {
@@ -302,7 +305,7 @@ object ProgramExecutionSupport {
           executionFrame.cache,
           executionFrame.syncState
         )
-        sendCallSampleUpdate(contextId, callSampler)
+        sendCallSampleUpdate(contextId, callSampler, callSampleAsks)
       case item :: tail =>
         val callInfo = executionFrame.cache
           .asInstanceOf[RuntimeCache.Immutable]
@@ -567,10 +570,12 @@ object ProgramExecutionSupport {
     *
     * @param contextId an identifier of an execution context
     * @param callSampler the sampler of the execution, or `null`
+    * @param asksAtStart the asks of the selections when the execution started
     */
   private def sendCallSampleUpdate(
     contextId: Api.ContextId,
-    callSampler: CallSampler
+    callSampler: CallSampler,
+    asksAtStart: Map[UUID, Long]
   )(implicit ctx: RuntimeContext): Unit =
     if (callSampler != null && !callSampler.samples.isEmpty) {
       val samples = callSampler.samples.asScala.map { sample =>
@@ -589,7 +594,8 @@ object ProgramExecutionSupport {
       // Note [A Selection Is Answered Once] in CallSampler
       ctx.contextManager.markCallSamplesAnswered(
         contextId,
-        samples.map(sample => sample.expressionId -> sample.requestedCall).toMap
+        samples.map(sample => sample.expressionId -> sample.requestedCall).toMap,
+        asksAtStart
       )
     }
 
