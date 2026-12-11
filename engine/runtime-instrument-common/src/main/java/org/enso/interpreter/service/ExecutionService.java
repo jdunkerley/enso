@@ -21,9 +21,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -327,35 +325,24 @@ public final class ExecutionService {
         context.findModule(moduleName).orElseThrow(() -> new ModuleNotFoundException(moduleName));
     CompletionStage<FunctionCallInstrumentationNode.FunctionCall> callFuture =
         prepareFunctionCall(module, typeName, methodName);
-    // Note [Cancelling A Guest Task Interrupts It] in ThreadManager: the execution must be a guest
-    // task of its own, whose future the caller can cancel. Composed on callFuture, it ran inside
-    // the task that prepared the call whenever that task completed after the composition, and a
-    // composed future does not pass a cancel on anyway.
-    FunctionCallInstrumentationNode.FunctionCall call;
-    try {
-      call = callFuture.toCompletableFuture().get();
-    } catch (ExecutionException ex) {
-      return CompletableFuture.failedFuture(ex.getCause() != null ? ex.getCause() : ex);
-    } catch (InterruptedException ex) {
-      Thread.currentThread().interrupt();
-      return CompletableFuture.failedFuture(ex);
-    }
-    return execute(
-        visualizationHolder,
-        module,
-        call,
-        cache,
-        methodCallsCache,
-        syncState,
-        nextExecutionItem,
-        envOrNull,
-        expressionExecutionState,
-        progressTimingCollector,
-        funCallCallback,
-        onComputedCallback,
-        onCachedCallback,
-        onExecutedVisualizationCallback,
-        callSamplerOrNull);
+    return callFuture.thenCompose(
+        call ->
+            execute(
+                visualizationHolder,
+                module,
+                call,
+                cache,
+                methodCallsCache,
+                syncState,
+                nextExecutionItem,
+                envOrNull,
+                expressionExecutionState,
+                progressTimingCollector,
+                funCallCallback,
+                onComputedCallback,
+                onCachedCallback,
+                onExecutedVisualizationCallback,
+                callSamplerOrNull));
   }
 
   /**

@@ -5,7 +5,6 @@ import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -91,10 +90,6 @@ public final class ThreadManager extends GuestCodeExecutor {
   /**
    * Schedules a computation of provided action on one of available <em>guest threads</em>.
    *
-   * <p>Cancelling the returned future with {@code mayInterruptIfRunning} interrupts the task, as
-   * {@link #interruptThreads} does but for this task only (Note [Cancelling A Guest Task Interrupts
-   * It]).
-   *
    * @param <T> type of the value to operate on
    * @param action the action to perform to obtain a value
    * @return observable future filled with the computed value
@@ -102,95 +97,21 @@ public final class ThreadManager extends GuestCodeExecutor {
   public final <T> CompletableFuture<T> submit(Supplier<T> action) {
     var notYetEntered = tasks.get(Thread.currentThread()) == null;
     if (notYetEntered) {
-      var future = new GuestTaskFuture<T>();
-      guestCode.execute(
+      Supplier<T> wrap =
           () -> {
-            if (future.isDone()) {
-              // cancelled before it started
-              return;
-            }
-            var task = new Task();
-            tasks.put(Thread.currentThread(), task);
+            tasks.put(Thread.currentThread(), new Task());
             try {
-              future.started(Thread.currentThread(), task);
-              future.complete(action.get());
-            } catch (Throwable t) {
-              // as CompletableFuture.supplyAsync completes it
-              future.completeExceptionally(
-                  t instanceof CompletionException ? t : new CompletionException(t));
+              return action.get();
             } finally {
-              future.ended();
               tasks.remove(Thread.currentThread());
             }
-          });
-      return future;
+          };
+      return CompletableFuture.supplyAsync(wrap, guestCode);
     } else {
       try {
         return CompletableFuture.completedFuture(action.get());
       } catch (Exception ex) {
         return CompletableFuture.failedFuture(ex);
-      }
-    }
-  }
-
-  /* Note [Cancelling A Guest Task Interrupts It]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * The instrument's jobs submit guest code here and wait for it on their own
-   * thread. Aborting a job (a new edit, recompute or call selection) cancels
-   * the job's future, which interrupts the job's thread while it waits; the
-   * guest task went on to the end, and the next run waited for it. Stepping a
-   * function frame through a large input three times ran three whole
-   * evaluations, one after the other, before the last step showed anything.
-   * So the future of a guest task interrupts the task when it is cancelled
-   * with mayInterruptIfRunning, and a job that is interrupted while it waits
-   * cancels it (ProgramExecutionSupport.executeProgram). The execution must
-   * be a task of its own for that: ExecutionService waits for the function
-   * call it prepares rather than composing the execution on it, which ran
-   * the execution inside the preparing task whenever that task ended after
-   * the composition, out of reach of the cancel. The interrupt is the
-   * one interruptThreads makes, for this task only: its Task is flagged and an
-   * Interrupt submitted to its thread. It does not move the interrupts count,
-   * so it does not cut short another task's suspendInterrupts section. A task
-   * that has not started does not run; one that has ended is not affected,
-   * even if its thread already runs another task (the Interrupt looks the
-   * task up by thread and finds the new one unflagged).
-   */
-
-  /** The future of a task submitted by {@link #submit}: cancelling it interrupts the task. */
-  private final class GuestTaskFuture<T> extends CompletableFuture<T> {
-    private Thread thread;
-    private Task task;
-    private boolean interruptRequested;
-
-    synchronized void started(Thread thread, Task task) {
-      this.thread = thread;
-      this.task = task;
-      if (interruptRequested) {
-        interrupt();
-      }
-    }
-
-    synchronized void ended() {
-      this.thread = null;
-      this.task = null;
-    }
-
-    @Override
-    public boolean cancel(boolean mayInterruptIfRunning) {
-      var cancelled = super.cancel(mayInterruptIfRunning);
-      if (mayInterruptIfRunning) {
-        synchronized (this) {
-          interruptRequested = true;
-          interrupt();
-        }
-      }
-      return cancelled;
-    }
-
-    private void interrupt() {
-      if (task != null && !task.interrupted) {
-        task.interrupted = true;
-        submitThreadLocal(new Thread[] {thread}, new Interrupt());
       }
     }
   }

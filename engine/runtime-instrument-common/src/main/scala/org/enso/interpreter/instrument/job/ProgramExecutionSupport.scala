@@ -267,11 +267,6 @@ object ProgramExecutionSupport {
     try {
       pendingResult.toCompletableFuture.get()
     } catch {
-      case aborted: InterruptedException =>
-        // the job was aborted: Note [Cancelling A Guest Task Interrupts It] in
-        // ThreadManager
-        pendingResult.toCompletableFuture.cancel(true)
-        throw aborted
       case error: Throwable
           if interruptOf(error).isEmpty && !isTaskInterrupted =>
         // the calls up to the failure are still worth showing
