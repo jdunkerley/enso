@@ -2,8 +2,8 @@ import { useOpenedProjects } from '$/providers/openedProjects'
 import { ComputedValueRegistry } from '$/providers/openedProjects/project/computedValueRegistry'
 import {
   ExecutionContext,
+  keyedConfiguration,
   visualizationConfigPreprocessorEqual,
-  withSampleKey,
   type NodeVisualizationConfiguration,
 } from '$/providers/openedProjects/project/executionContext'
 import { createModuleFlusher } from '$/providers/openedProjects/project/flush'
@@ -32,7 +32,6 @@ import {
   onScopeDispose,
   ref,
   shallowRef,
-  toValue,
   watch,
   watchEffect,
   type WritableComputedRef,
@@ -206,10 +205,7 @@ export function createProjectStore(
     const visId = ref<Uuid>()
     // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
     // text) is for the sampled call: none while there is none, a new slot for each call.
-    const configuration = computed(() => {
-      const config = toValue(unkeyed)
-      return config ? withSampleKey(config, frameSampleKey.value(config.expressionId)) : config
-    })
+    const configuration = keyedConfiguration(unkeyed, () => frameSampleKey.value)
 
     watch(
       configuration,

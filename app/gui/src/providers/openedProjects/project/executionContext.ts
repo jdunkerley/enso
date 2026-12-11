@@ -17,7 +17,7 @@ import { AsyncQueue, type AbortScope } from '@/util/net'
 import { Err, Ok, ResultError, type Result } from 'enso-common/src/utilities/data/result'
 import * as array from 'lib0/array'
 import { ObservableV2 } from 'lib0/observable'
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, toValue, type ComputedRef, type WatchSource } from 'vue'
 import {
   ErrorCode,
   LsRpcError,
@@ -118,6 +118,20 @@ export function withSampleKey(
 ): NodeVisualizationConfiguration | undefined {
   if (sampleKey === undefined) return config
   return sampleKey === null ? undefined : { ...config, sampleKey }
+}
+
+/**
+ * A visualization configuration, given the sample key of its expression (see {@link withSampleKey};
+ * `keyOf` is read reactively). A configuration that is none stays none.
+ */
+export function keyedConfiguration(
+  configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+  keyOf: () => (id: ExternalId) => string | null | undefined,
+): ComputedRef<Opt<NodeVisualizationConfiguration>> {
+  return computed(() => {
+    const config = toValue(configuration)
+    return config ? withSampleKey(config, keyOf()(config.expressionId)) : config
+  })
 }
 
 type ExecutionContextState =

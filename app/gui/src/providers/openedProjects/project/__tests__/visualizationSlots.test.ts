@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { ref } from 'vue'
 import type { Uuid } from 'ydoc-shared/languageServerTypes'
 import {
   Visualizations,
@@ -9,6 +10,7 @@ import {
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 import {
+  keyedConfiguration,
   reconcileVisualizationSlots,
   withSampleKey,
   type NodeVisualizationConfiguration,
@@ -144,4 +146,23 @@ test('withSampleKey: not a body node, not sampled, sampled', () => {
   // `null`: in the body of a frame that is not sampled: no data to ask for, so no slot.
   expect(withSampleKey(plain, null)).toBeUndefined()
   expect(withSampleKey(plain, 'lambda:3')).toEqual({ ...plain, sampleKey: 'lambda:3' })
+})
+
+test('keyedConfiguration keys every visualization of a body expression, whoever asks, as the key changes', () => {
+  const key = ref<string | null | undefined>(undefined)
+  const asked = ref<NodeVisualizationConfiguration | null>(config(['a']))
+  const keyed = keyedConfiguration(asked, () => (id) => (id === NODE_ID ? key.value : undefined))
+  // Not a body expression: the configuration as asked, the same object.
+  expect(keyed.value).toBe(asked.value)
+  // A body expression of a frame without a sampled call: no slot.
+  key.value = null
+  expect(keyed.value).toBeUndefined()
+  // Sampled: the call's key; the next call, the next key.
+  key.value = 'lambda:3'
+  expect(keyed.value?.sampleKey).toBe('lambda:3')
+  key.value = 'lambda:5'
+  expect(keyed.value?.sampleKey).toBe('lambda:5')
+  // A configuration given up stays given up.
+  asked.value = null
+  expect(keyed.value).toBeNull()
 })
