@@ -59,6 +59,11 @@ test.each([
       'Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Base.Data.Text.Text',
     ],
   ],
+  // A type applied to a bracketed union, as the engine renders it, is one member.
+  [
+    `Standard.Base.Data.Vector.Vector (${TEXT} | ${INTEGER})`,
+    [`Standard.Base.Data.Vector.Vector (${TEXT} | ${INTEGER})`],
+  ],
   // A function type with named parameters is one member, its parentheses kept.
   [
     `(index : ${INTEGER}) -> (item : ${TEXT}) -> ${TEXT}`,

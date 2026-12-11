@@ -28,6 +28,14 @@ test('an applied type is a value of its head type', () => {
   expect(info?.visibleTypes).toEqual([stdPath('Standard.Base.Data.Vector.Vector'), stdPath(any)])
 })
 
+test('a type applied to a bracketed union is a value of its head type', () => {
+  // The engine brackets a union operand: `Vector (Text | Integer)`.
+  const info = returnTypeInfo(
+    `Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text | ${any})`,
+  )
+  expect(info?.visibleTypes).toEqual([stdPath('Standard.Base.Data.Vector.Vector')])
+})
+
 test('a union gives no type information', () => {
   expect(returnTypeInfo(`${table} | ${any}`)).toBeUndefined()
   expect(
