@@ -523,6 +523,55 @@ public class DocsGenerateTest {
         sigs.get("plain"));
   }
 
+  /**
+   * A callback wrapped in an error type, {@code ((item : A) -> B) ! Err}, is a function type too,
+   * so the argument shows it from the signature line. A wrapped type with no function inside stays
+   * as it was.
+   */
+  @Test
+  public void functionTypeInsideAnErrorTypeFromASignatureLine() throws Exception {
+    var code =
+        """
+        type A
+        type B
+        type Err
+
+        wrapped : (((item : A) -> B) ! Err) -> B
+        wrapped f = f A
+
+        in_error : (A ! ((item : A) -> B)) -> B
+        in_error x = B
+
+        plain : (A ! Err) -> B
+        plain x = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureError", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    var a = "local.SignatureError.Main.A";
+    var b = "local.SignatureError.Main.B";
+    var err = "local.SignatureError.Main.Err";
+    var fn = "((item:" + a + ") -> " + b + ")";
+    var any = "Standard.Base.Any.Any";
+    assertEquals(
+        "A callback wrapped in an error type",
+        "wrapped f:" + fn + "!" + err + " -> " + any,
+        sigs.get("wrapped"));
+    assertEquals(
+        "A callback as the error of the type",
+        "in_error x:" + a + "!" + fn + " -> " + any,
+        sigs.get("in_error"));
+    assertEquals(
+        "An error type without a function is left as before",
+        "plain x:" + any + " -> " + any,
+        sigs.get("plain"));
+  }
+
   @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =

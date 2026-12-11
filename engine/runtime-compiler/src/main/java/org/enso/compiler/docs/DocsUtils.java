@@ -134,8 +134,9 @@ final class DocsUtils {
   }
 
   /**
-   * Is the type a function type, or a union, intersection or type application with one inside (such
-   * as {@code Filter_Condition | ((item : Any) -> Boolean)} or {@code Vector (A -> B)})?
+   * Is the type a function type, or a union, intersection, error type or type application with one
+   * inside (such as {@code Filter_Condition | ((item : Any) -> Boolean)}, {@code ((item : A) -> B)
+   * ! Err} or {@code Vector (A -> B)})?
    */
   private static boolean containsFunctionType(Expression type) {
     return switch (type) {
@@ -144,6 +145,8 @@ final class DocsUtils {
           asJava(union.operands()).stream().anyMatch(DocsUtils::containsFunctionType);
       case Set.Intersection inter ->
           collectInter(inter, new ArrayList<>()).stream().anyMatch(DocsUtils::containsFunctionType);
+      case Type.Error error ->
+          containsFunctionType(error.typed()) || containsFunctionType(error.error());
       case Application.Prefix app ->
           asJava(app.arguments()).stream().anyMatch(a -> containsFunctionType(a.value()));
       default -> false;
