@@ -163,6 +163,16 @@ public interface IdExecutionService {
     default boolean isReporting() {
       return true;
     }
+
+    /**
+     * Whether the expressions running now belong to the sampled call of a sampled lambda, or to no
+     * call of a sampled lambda at all.
+     *
+     * @return {@code false} during a call that is not the sampled one
+     */
+    default boolean isSampledCall() {
+      return true;
+    }
   }
 
   /**

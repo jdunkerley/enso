@@ -168,6 +168,38 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     }
 
     /**
+     * @param tailCall a tail call leaving a sampled lambda's body
+     * @return whether it calls a sampled lambda (Note [Counting The Calls Of A Sampled Lambda])
+     */
+    @CompilerDirectives.TruffleBoundary
+    private boolean callsSampledLambda(TailCallException tailCall) {
+      var function = tailCall.getFunction();
+      var target = function == null ? null : function.getCallTarget();
+      return target instanceof RootCallTarget root && sampledLambdaOf(root.getRootNode()) != null;
+    }
+
+    /**
+     * Runs a tail call where it was made, to learn its result.
+     *
+     * @param node the node running it
+     * @param tailCallException the tail call
+     * @return the call's result
+     */
+    @CompilerDirectives.TruffleBoundary
+    private static Object runTailCall(Node node, TailCallException tailCallException) {
+      try {
+        var state = EnsoContext.get(node).currentState();
+        var functionCall =
+            new FunctionCallInstrumentationNode.FunctionCall(
+                tailCallException.getFunction(), state, tailCallException.getArguments());
+        return InteropLibrary.getFactory().getUncached().execute(functionCall);
+      } catch (InteropException e) {
+        var ctx = EnsoContext.get(node);
+        throw ctx.raiseAssertionPanic(node, null, e);
+      }
+    }
+
+    /**
      * Checks if we're not inside a recursive call, i.e. the {@link #entryCallTarget} only appears
      * in the stack trace once.
      *
@@ -214,9 +246,25 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      *
      * The event node on that block reports the start and end of each call to
      * the callbacks, which count calls and decide which call's expressions
-     * report values (CallSampler). A tail call leaving the body is run right
-     * there, so that the call's result is known: sampling gives up tail-call
-     * elimination for the sampled lambda only.
+     * report values (CallSampler).
+     *
+     * A body often ends in a tail call: its last expression calls a function
+     * (`row.map cell-> ...`) and leaves by a TailCallException, which the
+     * caller's loop runs. Such a call still belongs to the lambda's call (the
+     * lambdas it calls are counted within it, and its value is the call's
+     * result), so the event node, and an identified expression of the body
+     * that makes it, run it right there and go on with its result.
+     *
+     * A tail call into a sampled lambda (one that calls itself with
+     * `@Tail_Call`, say) is different: it is a further call of that lambda,
+     * so it ends the current call there, as not failed, and goes on to the
+     * caller's loop as usual. Running it in place nested one Java frame per
+     * call and overflowed the stack after a few thousand calls; this way
+     * tail-call elimination is kept. Only the sampled call itself still runs
+     * such a tail call in place, to report the value of the expression that
+     * makes it: one extra level, once. A candidate call does not, so the
+     * expression with which a candidate calls a sampled lambda in tail
+     * position reports no value.
      */
 
     /** Counts the calls of a sampled lambda: an event node on the lambda's root block. */
@@ -247,10 +295,13 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
-        if (exception instanceof TailCallException tailCall && isTopFrame()) {
+        // Note [Counting The Calls Of A Sampled Lambda]
+        if (exception instanceof TailCallException tailCall
+            && !callsSampledLambda(tailCall)
+            && isTopFrame()) {
           Object result;
           try {
-            result = runTailCall(tailCall);
+            result = runTailCall(this, tailCall);
           } catch (AbstractTruffleException ex) {
             exit(true);
             throw ex;
@@ -258,7 +309,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           exit(isFailure(result));
           throw context.createUnwind(result);
         }
-        exit(exception instanceof AbstractTruffleException);
+        exit(
+            !(exception instanceof TailCallException)
+                && exception instanceof AbstractTruffleException);
       }
 
       @CompilerDirectives.TruffleBoundary
@@ -275,21 +328,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         }
       }
 
-      @CompilerDirectives.TruffleBoundary
-      private Object runTailCall(TailCallException tailCallException) {
-        try {
-          var state = EnsoContext.get(this).currentState();
-          var functionCall =
-              new FunctionCallInstrumentationNode.FunctionCall(
-                  tailCallException.getFunction(), state, tailCallException.getArguments());
-          return InteropLibrary.getFactory().getUncached().execute(functionCall);
-        } catch (InteropException e) {
-          var ctx = EnsoContext.get(this);
-          throw ctx.raiseAssertionPanic(this, null, e);
-        }
-      }
-
       private static boolean isFailure(Object result) {
+        // a panic sentinel is an AbstractTruffleException
         return result instanceof DataflowError || result instanceof AbstractTruffleException;
       }
     }
@@ -471,7 +511,22 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isSkipped()) {
           return;
         }
-        if (exception instanceof TailCallException) {
+        if (exception instanceof TailCallException tailCall && sampledLambdas != null) {
+          // Note [Counting The Calls Of A Sampled Lambda]
+          if (!callsSampledLambda(tailCall) || isSampledCall()) {
+            if (isTopFrame()) {
+              // the expression's value is the tail call's result; it is not run twice
+              Object result;
+              try {
+                result = runTailCall(this, tailCall);
+              } catch (AbstractTruffleException ex) {
+                result = new PanicSentinel(ex, context.getInstrumentedNode());
+              }
+              onReturnValue(null, result);
+              throw context.createUnwind(result);
+            }
+          }
+        } else if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
         } else if (exception instanceof PanicSentinel) {
           onReturnValue(frame, exception);
@@ -493,6 +548,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       @CompilerDirectives.TruffleBoundary
       private boolean isReporting() {
         return callbacks.isReporting();
+      }
+
+      @CompilerDirectives.TruffleBoundary
+      private boolean isSampledCall() {
+        return callbacks.isSampledCall();
       }
 
       @CompilerDirectives.TruffleBoundary

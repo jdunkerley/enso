@@ -1119,4 +1119,65 @@ class RuntimeCallSampleTest
     val again = receiveExecution(contextId)
     sampleUpdates(again) shouldBe empty
   }
+
+  it should "run a tail-call loop inside a sampled body" in {
+    val lambda =
+      "item->\n        loop n acc = if n == 0 then acc else\n            @Tail_Call loop n-1 acc+item\n        loop 10000 0"
+    val program = lambdaProgram(
+      "[1, 2, 3]",
+      s"prices.map $lambda",
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", "loop 10000 0", "loop 10000 0")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(2))
+    responses.last shouldEqual context.executionComplete(contextId)
+    visualizationTexts(responses, visBody) shouldEqual Seq("20000")
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+    )
+  }
+
+  it should "run a sampled lambda that tail-calls itself thousands of times" in {
+    val lambda =
+      "n-> acc-> if n == 0 then acc else @Tail_Call f n-1 acc+1"
+    val program = new Program(
+      s"""    f = $lambda
+         |    result = [5000].map n-> f n 0
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", lambda, "if n == 0 then acc else @Tail_Call f n-1 acc+1"),
+        ("mainLast", "    result\n", "result")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visMain, _) = attachToText(contextId, program.id("mainLast"))
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    // the sampled call's own tail call runs in place, to report its value
+    val first = setCallSample(contextId, program.id("lambda"), Some(1))
+    first.last shouldEqual context.executionComplete(contextId)
+    visualizationTexts(first, visMain) shouldEqual Seq("[5000]")
+    visualizationTexts(first, visBody) shouldEqual Seq("5000")
+    samplesIn(first) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 5001, 0, None, Some(1))
+    )
+
+    // every call is a candidate; the last one (n = 0) does not tail-call
+    val beyond = setCallSample(contextId, program.id("lambda"), Some(9000))
+    beyond.last shouldEqual context.executionComplete(contextId)
+    visualizationTexts(beyond, visMain) shouldEqual Seq("[5000]")
+    visualizationTexts(beyond, visBody) shouldEqual Seq("5000")
+    samplesIn(beyond) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 5001, 0, None, Some(5001))
+    )
+  }
 }

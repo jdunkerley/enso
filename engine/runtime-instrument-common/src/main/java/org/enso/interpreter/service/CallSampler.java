@@ -282,6 +282,15 @@ public final class CallSampler {
   }
 
   /**
+   * @return whether the expressions evaluated now belong to a sampled call, or to no call of a
+   *     sampled lambda
+   */
+  boolean isSampledCall() {
+    var call = calls.peek();
+    return call == null || call.mode() == Mode.SAMPLED;
+  }
+
+  /**
    * Records that the expression of a sampled lambda was evaluated, so that it gets a sample even
    * when it is never called.
    *
