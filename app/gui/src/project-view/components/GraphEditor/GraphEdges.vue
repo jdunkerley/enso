@@ -196,14 +196,13 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
-// A node inside a function frame is read-only, and a host with an open frame gives its value from
-// the frame's output port: neither offers an output port to drag a connection from.
+// A node inside a function frame is read-only: it offers no output port to drag a connection from.
 const nodeIdsWithOutputPorts = computed(() =>
   [...graph.value.db.nodeOutputPorts.allForward()]
     .map(([id]) => id)
     .filter((id) => {
       const node = graph.value.db.nodeIdToNode.get(id)
-      return node?.frameHost == null && !graph.value.openFrames.has(id)
+      return node?.frameHost == null
     }),
 )
 
@@ -240,7 +239,7 @@ function createNewNodeFromPort(id: AstId) {
           :edge="{
             source: edge.source,
             target: undefined,
-            anchor: { type: 'fixed', scenePos: edge.outputPort },
+            anchor: { type: 'fixed', scenePos: edge.target },
           }"
           :sourceNodeId="edge.sourceNodeId"
           :arrow="false"

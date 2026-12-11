@@ -8,23 +8,39 @@ import {
   HOST_VISUALIZATION_GAP,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
+  STEPPER_HEIGHT,
   chipWidth,
   layoutFrame,
 } from '../frameLayout'
 
 const HOST = new Rect(new Vec2(100, 50), new Vec2(180, 32))
 
-test('the frame is attached to its host: the node sits on its top edge, at its left', () => {
+test("the frame is attached to its host: the node sits in the frame's top-left corner", () => {
   const layout = layoutFrame({ hostNode: HOST, inputNames: ['item'], body: [] })
-  // The top edge runs through the node's vertical middle: the node is the frame's header.
-  expect(layout.rect.top).toBe(HOST.top + HOST.height / 2)
+  // The frame's top and left edges are the node's: the node is the frame's header.
+  expect(layout.rect.top).toBe(HOST.top)
   expect(layout.rect.left).toBe(HOST.left)
-  // The node never hangs off the right of its own frame.
-  expect(layout.rect.right).toBeGreaterThanOrEqual(HOST.right + FRAME_PADDING_X)
-  // The content starts below the node; the stepper row clear of the host's component menu, which
-  // hangs below the node's left end (some 32px wide).
-  expect(layout.stepperPos.y).toBeGreaterThan(HOST.bottom)
-  expect(layout.stepperPos.x - layout.rect.left).toBeGreaterThanOrEqual(40)
+  // The node, a gap and the call picker fit on one row.
+  expect(layout.rect.right).toBeGreaterThanOrEqual(HOST.right + FRAME_PADDING_X + 150)
+  // The picker's row is centred on the node.
+  expect(layout.controlsTop + STEPPER_HEIGHT / 2).toBe(HOST.center().y)
+  // The chips are below the node, clear of the host's component menu, which hangs below the
+  // node's left end (some 32px wide).
+  const [chip] = layout.inputs
+  expect(chip!.top).toBeGreaterThan(HOST.bottom)
+  expect(chip!.left - layout.rect.left).toBeGreaterThanOrEqual(40)
+})
+
+test("the chips and body nodes start right of the host's output port, so its edges run clear", () => {
+  const layout = layoutFrame({
+    hostNode: HOST,
+    inputNames: ['item'],
+    body: [{ size: new Vec2(150, 32), framePosition: undefined }],
+  })
+  const portX = HOST.left + HOST.width / 2
+  expect(layout.inputs[0]!.left).toBeGreaterThan(portX)
+  expect(layout.body[0]!.x).toBeGreaterThan(portX)
+  expect(layout.returnChip.left).toBeGreaterThan(portX)
 })
 
 test('a wide host widens its frame', () => {
@@ -33,14 +49,15 @@ test('a wide host widens its frame', () => {
   expect(layout.rect.right).toBeGreaterThanOrEqual(wide.right + FRAME_PADDING_X)
 })
 
-test("a tall host's frame starts at its middle, its content below it", () => {
+test("a tall host's frame starts at its top, the picker centred on it, its content below it", () => {
   const tall = new Rect(new Vec2(100, 50), new Vec2(180, 120))
   const layout = layoutFrame({ hostNode: tall, inputNames: ['item'], body: [] })
-  expect(layout.rect.top).toBe(tall.top + 60)
-  expect(layout.stepperPos.y).toBeGreaterThan(tall.bottom)
+  expect(layout.rect.top).toBe(tall.top)
+  expect(layout.controlsTop + STEPPER_HEIGHT / 2).toBe(tall.center().y)
+  expect(layout.inputs[0]!.top).toBeGreaterThan(tall.bottom)
 })
 
-test('inputs sit in a row, body nodes are stacked below them, the output port is under the last', () => {
+test('inputs sit in a row, body nodes are stacked below them, the return chip is under the last', () => {
   const sizes = [new Vec2(150, 32), new Vec2(120, 40)]
   const layout = layoutFrame({
     hostNode: HOST,
@@ -51,15 +68,17 @@ test('inputs sit in a row, body nodes are stacked below them, the output port is
   expect(first!.width).toBe(chipWidth('accumulator'))
   expect(second!.top).toBe(first!.top)
   expect(second!.left).toBeGreaterThan(first!.right)
-  expect(first!.top).toBeGreaterThan(layout.stepperPos.y)
+  expect(first!.top).toBeGreaterThan(HOST.bottom)
 
   const [top, bottom] = layout.body
   expect(top!.y).toBeGreaterThan(first!.bottom)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
-  expect(layout.outputPort.y).toBe(layout.rect.bottom)
-  expect(layout.outputPort.y).toBeGreaterThan(bottom!.y + sizes[1]!.y)
-  expect(layout.outputPort.x).toBe(bottom!.x + sizes[1]!.x / 2)
+  // The return chip is under the last body node, centred on it, inside the frame's bottom padding.
+  expect(layout.returnChip.top).toBeGreaterThan(bottom!.y + sizes[1]!.y)
+  expect(layout.returnChip.center().x).toBe(bottom!.x + sizes[1]!.x / 2)
+  expect(layout.returnChip.width).toBe(chipWidth('return'))
+  expect(layout.returnChip.bottom).toBeLessThan(layout.rect.bottom)
 })
 
 test('an unmeasured body node takes the default size', () => {
@@ -124,9 +143,9 @@ test("the host's message hangs below the frame, and its visualization below that
   })
   // The message does not move the frame.
   expect(withMessage.rect).toEqual(without.rect)
-  expect(withMessage.outputPort).toEqual(without.outputPort)
-  // It hangs under the frame, clear of the output port drawn across the frame's bottom edge.
-  expect(HOST_MESSAGE_GAP).toBeGreaterThan(NODE_MESSAGE_GAP)
+  expect(withMessage.returnChip).toEqual(without.returnChip)
+  // It hangs under the frame as a message hangs under a node.
+  expect(HOST_MESSAGE_GAP).toBe(NODE_MESSAGE_GAP)
   expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + HOST_MESSAGE_GAP)
   // The visualization is below the frame, and below the message when there is one.
   expect(without.hostVisualizationTop).toBe(without.rect.bottom + HOST_VISUALIZATION_GAP)
@@ -138,7 +157,7 @@ test("the host's message hangs below the frame, and its visualization below that
   expect(withMessage.bottom).toBe(withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT)
 })
 
-test('the frame contains the message of a body node, and the output port is below it', () => {
+test('the frame contains the message of a body node, and the return chip is below it', () => {
   const size = new Vec2(150, 32)
   const messageWidth = 640
   const layout = layoutFrame({
@@ -153,11 +172,11 @@ test('the frame contains the message of a body node, and the output port is belo
   const messageBottom = (node: Vec2) => node.y + size.y + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT
   // The message of the first line is clear of the second line.
   expect(second!.y).toBeGreaterThan(messageBottom(first!))
-  // The frame reaches under and to the right of the last message, and the port is below it.
+  // The frame reaches under and to the right of the last message, and the chip is below it.
   expect(layout.rect.bottom).toBeGreaterThan(messageBottom(second!))
-  expect(layout.outputPort.y).toBeGreaterThan(messageBottom(second!))
+  expect(layout.returnChip.top).toBeGreaterThan(messageBottom(second!))
   expect(layout.rect.right).toBeGreaterThan(second!.x + messageWidth)
-  expect(layout.rect.bottom).toBe(layout.outputPort.y)
+  expect(layout.rect.bottom).toBeGreaterThan(layout.returnChip.bottom)
 })
 
 test('a body node without a message reserves no room for one', () => {

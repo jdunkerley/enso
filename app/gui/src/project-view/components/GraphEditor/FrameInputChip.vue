@@ -4,10 +4,11 @@ import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { ref, watch } from 'vue'
 
 /**
- * An input chip of a function frame: one of the lambda's parameters. It is as wide as its name,
- * and reports its width (in scene px) so the frame is laid out around it.
+ * An input chip of a function frame: one of the lambda's parameters (or the `return` chip, which
+ * is styled like them). It is as wide as its name, and reports its width (in scene px) so the
+ * frame is laid out around it.
  */
-defineProps<{ name: string }>()
+withDefaults(defineProps<{ name: string; testId?: string }>(), { testId: 'frame-input' })
 const emit = defineEmits<{ measured: [width: number] }>()
 
 const navigator = injectGraphNavigator(true)
@@ -25,7 +26,7 @@ watch(
 </script>
 
 <template>
-  <div ref="root" class="FrameInputChip" data-testid="frame-input" v-text="name" />
+  <div ref="root" class="FrameInputChip" :data-testid="testId" v-text="name" />
 </template>
 
 <style scoped>

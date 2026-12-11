@@ -20,9 +20,11 @@ import {
   frameFailedChip,
   frameInputs,
   frameNotRunLabel,
+  frameReturn,
   frameStepper,
   frameSummary,
   frameToggle,
+  outputPortCoordinates,
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
@@ -138,6 +140,15 @@ test.describe('Function frames', () => {
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
     await expect(frameStepper(frame(page))).toHaveCount(0)
+    // Quiet like the picker: in the picker's place, with no background of its own.
+    const label = await frameNotRunLabel(frame(page)).boundingBox()
+    const frameBox = (await frame(page).boundingBox())!
+    expect(label!.x + label!.width).toBeLessThanOrEqual(frameBox.x + frameBox.width - 8)
+    expect(
+      await frameNotRunLabel(frame(page)).evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe('rgba(0, 0, 0, 0)')
+    // The return chip is dimmed with the rest.
+    await expect(frameReturn(frame(page))).toHaveCSS('opacity', '0.55')
     // Its body nodes show no value from an earlier run.
     await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
   })
@@ -175,10 +186,13 @@ test.describe('Function frames', () => {
       stepper: (await stepper.boundingBox())!,
       chip: (await chip.boundingBox())!,
       frame: (await frame(page).boundingBox())!,
+      node: (await editorPage.locateNodes('result').boundingBox())!,
     })
     const { stepper: s, chip: c, frame: f } = await boxes()
-    expect(c.x).toBeGreaterThanOrEqual(s.x + s.width)
-    expect(c.x + c.width).toBeLessThanOrEqual(f.x + f.width)
+    // Left of the picker, which stays at the frame's right.
+    expect(c.x + c.width).toBeLessThanOrEqual(s.x)
+    expect(s.x + s.width).toBeLessThanOrEqual(f.x + f.width)
+    expect(c.x).toBeGreaterThanOrEqual(f.x)
     // The longest labels at the narrowest frame: a three-digit call and count.
     await stepper.getByTestId('frame-call').click()
     setMockCallSampleTotal(120)
@@ -188,8 +202,10 @@ test.describe('Function frames', () => {
     await typed.press('Enter')
     await expect(chip).toHaveText('112 failed')
     const wide = await boxes()
-    expect(wide.chip.x).toBeGreaterThanOrEqual(wide.stepper.x + wide.stepper.width)
-    expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
+    expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.stepper.x)
+    expect(wide.stepper.x + wide.stepper.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
+    // Still right of the host node: the frame is wide enough for the node, the chip and the picker.
+    expect(wide.chip.x).toBeGreaterThan(wide.node.x + wide.node.width)
   })
 
   test('the failed chip stays, dimmed, while the answer to a step is awaited', async ({
@@ -415,7 +431,7 @@ test.describe('Function frames: layout', () => {
     return rect!
   }
 
-  test('the frame is attached to its node: the node sits on its top edge, at its left', async ({
+  test("the frame's top-left corner is the node's: the node sits flush in it", async ({
     editorPage,
     page,
   }) => {
@@ -425,14 +441,37 @@ test.describe('Function frames: layout', () => {
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
     const node = await box(result)
     const frameBox = await box(frame(page))
-    // The frame's top edge runs through the node: no gap between them.
-    expect(frameBox.y).toBeGreaterThan(node.y)
-    expect(frameBox.y).toBeLessThan(node.y + node.height)
-    // Its left edge lines up with the node's, and the node does not hang off its right.
-    expect(Math.abs(frameBox.x - node.x)).toBeLessThanOrEqual(4)
+    // The frame's top and left edges are the node's.
+    expect(Math.abs(frameBox.y - node.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(frameBox.x - node.x)).toBeLessThanOrEqual(1)
+    // The two outlines coincide in the corner: the frame has the node's corner radius.
+    const radius = (target: Locator, selector?: string) =>
+      (selector ? target.locator(selector).first() : target).evaluate(
+        (el) => getComputedStyle(el).borderTopLeftRadius,
+      )
+    expect(await radius(frame(page))).toBe(await radius(result, '.content'))
+    // The node, a gap and the call picker fit on one row, the node not hanging off the right.
     expect(frameBox.x + frameBox.width).toBeGreaterThan(node.x + node.width)
-    // The frame's content starts below the node.
-    expect((await box(frameStepper(frame(page)))).y).toBeGreaterThanOrEqual(node.y + node.height)
+    const picker = await box(frameStepper(frame(page)))
+    expect(picker.x).toBeGreaterThan(node.x + node.width)
+    // The picker's right edge is in the frame's inner right padding, and it is centred on the node.
+    const gap = frameBox.x + frameBox.width - (picker.x + picker.width)
+    expect(gap).toBeGreaterThanOrEqual(8)
+    expect(gap).toBeLessThanOrEqual(24)
+    expect(Math.abs(picker.y + picker.height / 2 - (node.y + node.height / 2))).toBeLessThanOrEqual(
+      2,
+    )
+    // Quiet: plain text, no background of its own.
+    const opaque = (target: Locator) =>
+      target.evaluate((el) => {
+        const colour = getComputedStyle(el).backgroundColor
+        return colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent'
+      })
+    expect(await opaque(frameStepper(frame(page)))).toBe(false)
+    // The chips are below the node, clear of the host's component menu at its left end.
+    const chip = await box(frameInputs(frame(page)).first())
+    expect(chip.y).toBeGreaterThanOrEqual(node.y + node.height)
+    expect(chip.x - frameBox.x).toBeGreaterThanOrEqual(40)
     expect((await overlap(result, frameInputs(frame(page)).first())).overlaps).toBe(false)
     // The node is drawn above the frame's border and tint: where both are, the node is on top. The
     // frame takes no pointer events, so it is made to for the probe.
@@ -557,7 +596,7 @@ test.describe('Function frames: layout', () => {
     expect(await layerOf(frame(page))).toBeGreaterThan(edges)
   })
 
-  test('the message of a body node is inside the frame, clear of the output port', async ({
+  test('the message of a body node is inside the frame, clear of its border', async ({
     editorPage,
     page,
   }) => {
@@ -783,74 +822,129 @@ test.describe('Function frames: the host edge', () => {
       )
   }
 
-  /** How far from the port's centre (10px wide) an edge may start, on the side it leaves from. */
-  const PORT_REACH = 12
+  /** How far (px) the start of an edge may be from where the closed frame's edge starts. */
+  const START_REACH = 1
 
-  const center = (box: { x: number; y: number; width: number; height: number }) => ({
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-  })
+  const boxOf = async (target: Locator) => (await target.boundingBox())!
 
-  test('every edge leaves from the frame’s output port, none runs through the frame', async ({
+  test('the return chip is below the body, an edge ends in its top, and the frame has no port', async ({
     editorPage,
     page,
   }) => {
     const result = editorPage.locateNodes('result')
-    const nodeBox = (await result.boundingBox())!
-    // Closed: the edge starts at the node.
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const chip = frameReturn(frame(page))
+    await expect(chip).toHaveText('return')
+    await expect(frame(page).getByTestId('frame-output-port')).toHaveCount(0)
+    const chipBox = await boxOf(chip)
+    const lastBody = bodyNodes(page).nth(1)
+    const lastBox = await boxOf(lastBody)
+    const frameBox = await boxOf(frame(page))
+    // Under the last body node, inside the frame with room to spare.
+    expect(chipBox.y).toBeGreaterThanOrEqual(lastBox.y + lastBox.height)
+    expect(chipBox.y + chipBox.height).toBeLessThan(frameBox.y + frameBox.height - 8)
+    expect(chipBox.x).toBeGreaterThanOrEqual(frameBox.x)
+    // Styled like the input chips.
+    const style = (target: Locator) =>
+      target.evaluate((el) => {
+        const s = getComputedStyle(el)
+        return [s.backgroundColor, s.color, s.fontSize, s.height, s.borderRadius].join('|')
+      })
+    expect(await style(chip)).toBe(await style(frameInputs(frame(page)).first()))
+    // The edge from the last body line ends in the top of the chip.
+    const lastId = await lastBody.getAttribute('data-node-id')
+    const edge = page.locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
+    await expect(edge).toHaveCount(1)
+    const [end] = await edge.evaluateAll((groups) =>
+      groups.map((group) => {
+        const path = group.querySelector('path')!
+        const p = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      }),
+    )
+    expect(Math.abs(end!.x - (chipBox.x + chipBox.width / 2))).toBeLessThanOrEqual(3)
+    expect(Math.abs(end!.y - chipBox.y)).toBeLessThanOrEqual(3)
+  })
+
+  test("every edge leaves from the host node's own output port, as if the frame were not there", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    // Closed: where the edges start.
+    const closed: Point[] = []
     for (const name of ['total', 'other']) {
-      const [closed] = await edgePoints(page, result, editorPage.locateNodes(name))
-      expect(closed?.[0]!.y).toBeGreaterThan(nodeBox.y)
-      expect(closed![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
+      const [edge] = await edgePoints(page, result, editorPage.locateNodes(name))
+      closed.push(edge![0]!)
+    }
+    const nodeBox = await boxOf(result)
+    for (const start of closed) {
+      expect(start.y).toBeGreaterThan(nodeBox.y)
+      expect(start.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
     }
 
     await frameToggle(result).click()
     await expect(frame(page)).toHaveCount(1)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
     await page.mouse.move(5, 5)
-    const frameBox = (await frame(page).boundingBox())!
-    const port = center((await frame(page).getByTestId('frame-output-port').boundingBox())!)
-    // The port is at the bottom of the frame.
-    expect(port.y).toBeGreaterThan(frameBox.y + frameBox.height - 12)
-    for (const name of ['total', 'other']) {
+    await expect(frame(page).getByTestId('frame-output-port')).toHaveCount(0)
+    const frameBox = await boxOf(frame(page))
+    const covered = [
+      ...(await bodyNodes(page).all()),
+      ...(await frameInputs(frame(page)).all()),
+      frameReturn(frame(page)),
+    ]
+    const boxes = await Promise.all(covered.map(boxOf))
+    for (const [index, name] of ['total', 'other'].entries()) {
       const edges = await edgePoints(page, result, editorPage.locateNodes(name))
       expect(edges).toHaveLength(1)
       const points = edges[0]!
-      // An edge leaving sideways starts on the port's side: within its width of the centre.
-      expect(Math.abs(points[0]!.x - port.x)).toBeLessThanOrEqual(PORT_REACH)
-      expect(Math.abs(points[0]!.y - port.y)).toBeLessThanOrEqual(PORT_REACH)
-      // Nothing of it above the port lies inside the frame.
-      for (const p of points) {
-        const insideFrame =
-          p.x > frameBox.x + 1 &&
-          p.x < frameBox.x + frameBox.width - 1 &&
-          p.y > frameBox.y + 1 &&
-          p.y < port.y - 6
-        expect(insideFrame, `${name}: (${p.x}, ${p.y}) is inside the frame`).toBe(false)
-      }
+      // The same point as with the frame closed: the bottom of the node, not of the frame.
+      expect(Math.abs(points[0]!.x - closed[index]!.x)).toBeLessThanOrEqual(START_REACH)
+      expect(Math.abs(points[0]!.y - closed[index]!.y)).toBeLessThanOrEqual(START_REACH)
+      expect(points[0]!.y).toBeLessThan(frameBox.y + frameBox.height / 2)
+      // It runs down through the frame, clear of the chips and the body nodes.
+      expect(
+        points.some(
+          (p) => p.y > nodeBox.y + nodeBox.height + 20 && p.y < frameBox.y + frameBox.height - 20,
+        ),
+      ).toBe(true)
+      for (const p of points)
+        for (const [i, b] of boxes.entries())
+          expect(
+            p.x > b.x && p.x < b.x + b.width && p.y > b.y && p.y < b.y + b.height,
+            `${name}: (${p.x}, ${p.y}) is inside element ${i}`,
+          ).toBe(false)
     }
-    // Closed again, back at the node.
+    // Closed again, back where it was.
     await frameToggle(result).click()
     await expect(frame(page)).toHaveCount(0)
     const [again] = await edgePoints(page, result, editorPage.locateNodes('total'))
     expect(again![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
   })
 
-  test('the port highlights on hover and a new edge is dragged out of it', async ({
+  test("the host's own output port takes a drag out of it, as when the frame is closed", async ({
     editorPage,
     page,
   }) => {
     const result = editorPage.locateNodes('result')
+    await result.hover()
+    const closed = await outputPortCoordinates(page, result)
     await frameToggle(result).click()
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
-    const port = frame(page).getByTestId('frame-output-port')
-    await expect(port).not.toHaveAttribute('data-hovered', 'true')
-    await port.hover()
-    await expect(port).toHaveAttribute('data-hovered', 'true')
-
-    const start = center((await port.boundingBox())!)
+    await result.hover()
+    const port = await outputPortCoordinates(page, result)
+    // The port is where it is with the frame closed, not at the bottom of the frame.
+    // (The node itself narrows when the frame opens: its lambda no longer shows as a summary.)
+    const nodeBox = await boxOf(result)
+    expect(Math.abs(port.x - (nodeBox.x + nodeBox.width / 2))).toBeLessThanOrEqual(START_REACH)
+    expect(Math.abs(port.y - closed.y)).toBeLessThanOrEqual(START_REACH)
+    await page.mouse.move(port.x, port.y)
     await page.mouse.down()
-    await page.mouse.move(start.x + 150, start.y + 20, { steps: 5 })
+    await page.mouse.move(port.x + 150, port.y + 20, { steps: 5 })
     const dragged = page.getByTestId('mouse-edited-edge')
     await expect(dragged).toBeAttached()
     const edgeStart = await dragged
@@ -860,8 +954,9 @@ test.describe('Function frames: the host edge', () => {
         const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
         return { x: p.x, y: p.y }
       })
-    expect(Math.abs(edgeStart.x - start.x)).toBeLessThanOrEqual(PORT_REACH)
-    expect(Math.abs(edgeStart.y - start.y)).toBeLessThanOrEqual(PORT_REACH)
+    // It leaves the node, not the frame.
+    expect(edgeStart.y).toBeGreaterThan(nodeBox.y)
+    expect(edgeStart.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
     // The body is read-only: no node of the frame offers an output port.
     await expect(bodyNodes(page)).toHaveCount(2)
     await page.keyboard.press('Escape')

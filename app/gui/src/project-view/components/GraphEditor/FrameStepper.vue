@@ -97,10 +97,10 @@ function commitTyped() {
   display: inline-flex;
   align-items: center;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 2px;
   border-radius: 12px;
-  background: var(--color-frame-control-background, rgba(0, 0, 0, 0.6));
-  color: white;
+  /* Quiet: plain text in the frame's own colour, no background of its own. */
+  color: var(--frame-text-color);
   font-size: 12px;
   pointer-events: auto;
   white-space: nowrap;
@@ -111,16 +111,20 @@ button {
   padding: 0 4px;
   border-radius: 8px;
   &:disabled {
-    opacity: 0.35;
+    opacity: 0.4;
   }
   &:not(:disabled):hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in oklab, var(--node-group-color) 18%, transparent);
   }
 }
 
-span.callText {
+.callText {
   padding: 0 4px;
-  opacity: 0.7;
+  border-radius: 8px;
+}
+
+span.callText {
+  font-style: italic;
 }
 
 .step {

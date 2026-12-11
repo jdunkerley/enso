@@ -4,12 +4,15 @@ import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { FRAME_PADDING_X, RETURN_LABEL } from '$/providers/openedProjects/graph/frameLayout'
+import { computed, onUnmounted, watch } from 'vue'
 
 /**
- * An open function frame, attached to its host node (the node sits on its top edge): its border, the stepper that picks the sampled call,
- * the lambda's parameters as input chips and the output port. The body nodes are ordinary graph
- * nodes, drawn by the node layer on the places this frame's layout gives them.
+ * An open function frame, attached to its host node (the node sits in its top-left corner): its
+ * border, the quiet call picker on the node's row at the right, the lambda's parameters as input
+ * chips and the `return` chip under the body. The body nodes are ordinary graph nodes, drawn by the
+ * node layer on the places this frame's layout gives them. The host's value leaves from the host
+ * node's own output port, as when the frame is closed.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 
@@ -26,7 +29,7 @@ const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
-// The failed count, shown beside the stepper only while there is a stepper. While the answer to a
+// The failed count, shown left of the stepper only while there is a stepper. While the answer to a
 // step is awaited the last known count stays (dimmed), as the stepper keeps its last total.
 const failedCalls = computed(() =>
   project.executionContext.knownFailedCalls(props.openFrame.frame.lambdaId),
@@ -59,6 +62,21 @@ function relative(pos: { x: number; y: number }) {
   return { left: `${pos.x - origin.value.x}px`, top: `${pos.y - origin.value.y}px` }
 }
 
+// The picker row is centred on the host node and right-aligned to the frame's inner padding.
+const controlsStyle = computed(() => ({
+  top: `${layout.value.controlsTop - origin.value.y}px`,
+  right: `${FRAME_PADDING_X}px`,
+}))
+// The `return` chip is centred on the place the edge from the body ends.
+const returnStyle = computed(() => {
+  const chip = layout.value.returnChip
+  return {
+    ...relative({ x: chip.center().x, y: chip.top }),
+    height: `${chip.height}px`,
+    transform: 'translateX(-50%)',
+  }
+})
+
 const inputs = computed(() =>
   props.openFrame.frame.inputs.map((input, index) => {
     const rect = layout.value.inputs[index]
@@ -80,25 +98,6 @@ watch(
     for (const name of before ?? []) if (!names.includes(name)) setInputWidth(name, undefined)
   },
 )
-// === Output port ===
-
-// The host's value leaves from this port, so it takes the interactions of the host's own output
-// port: hover, and dragging an edge out of it. The body is read-only and offers no port of its own.
-const sourceId = computed(() => {
-  const [first] = graph.db.nodeOutputPorts.lookup(props.openFrame.hostId)
-  return first ?? graph.db.idFromExternal(props.openFrame.hostId)
-})
-const pointerOverPort = ref(false)
-// An edge being dragged is dropped on the node or port under it, not on this one.
-const portHovered = computed(() => pointerOverPort.value && !graph.mouseEditedEdge)
-watchEffect(() => graph.nodeOutputHovered.set(props.openFrame.hostId, portHovered.value))
-onUnmounted(() => graph.nodeOutputHovered.delete(props.openFrame.hostId))
-graph.suggestEdgeFromOutput(() => (portHovered.value ? sourceId.value : undefined))
-
-function startEdge(event: PointerEvent) {
-  if (sourceId.value) graph.createEdgeFromOutput(sourceId.value, event)
-}
-
 // Reopened, the chips are measured afresh.
 onUnmounted(() =>
   props.openFrame.frame.inputs.forEach((input) => setInputWidth(input.name, undefined)),
@@ -113,7 +112,7 @@ onUnmounted(() =>
     data-testid="function-frame"
     :data-frame-host="openFrame.hostId"
   >
-    <div class="controls" :style="relative(layout.stepperPos)">
+    <div class="controls" :style="controlsStyle">
       <span
         v-if="samplingUnsupported"
         class="label"
@@ -123,8 +122,8 @@ onUnmounted(() =>
       />
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
       <template v-else>
-        <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
         <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" :pending="sample == null" />
+        <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
       </template>
     </div>
     <FrameInputChip
@@ -134,14 +133,12 @@ onUnmounted(() =>
       :style="input.style"
       @measured="setInputWidth(input.name, $event)"
     />
-    <div
-      class="outputPort"
-      data-testid="frame-output-port"
-      :data-hovered="portHovered"
-      :style="relative(layout.outputPort)"
-      @pointerenter="pointerOverPort = true"
-      @pointerleave="pointerOverPort = false"
-      @pointerdown.stop="startEdge"
+    <FrameInputChip
+      class="returnChip"
+      :name="RETURN_LABEL"
+      :style="returnStyle"
+      testId="frame-return"
+      @measured="() => {}"
     />
   </div>
 </template>
@@ -152,8 +149,10 @@ onUnmounted(() =>
   top: 0;
   left: 0;
   border: 2px solid color-mix(in oklab, var(--node-group-color) 55%, transparent);
-  border-radius: 16px;
+  /* The node sits flush in the top-left corner: the two outlines coincide. */
+  border-radius: var(--node-border-radius);
   background: color-mix(in oklab, var(--node-group-color) 6%, transparent);
+  --frame-text-color: color-mix(in oklab, var(--node-group-color) 75%, var(--color-text, #444));
   box-sizing: border-box;
   pointer-events: none;
 }
@@ -166,47 +165,23 @@ onUnmounted(() =>
   height: 24px;
 }
 
+/* Quiet text in the frame's own colour: no background, so it reads as part of the frame. */
 .label {
-  padding: 0 10px;
+  padding: 0 4px;
   height: 24px;
   line-height: 24px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.45);
-  color: white;
+  color: var(--frame-text-color);
   font-size: 12px;
   font-style: italic;
+  white-space: nowrap;
 }
 
-/* The dot is 10px; the area that takes the pointer is the 24px circle around it. */
-.outputPort {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  margin: -5px 0 0 -5px;
-  border-radius: 50%;
-  background: var(--node-group-color);
-  pointer-events: auto;
-  cursor: pointer;
-  transition: transform 0.1s ease;
-
-  &::before {
-    content: '';
-    position: absolute;
-    inset: -7px;
-    border-radius: 50%;
-  }
-
-  &[data-hovered='true'] {
-    transform: scale(1.6);
-  }
-}
-
-.GraphEditor.draggingEdge .outputPort {
+/* The chip is display only. */
+.returnChip {
   pointer-events: none;
 }
 
-.notRun .outputPort {
-  background: transparent;
-  border: 2px solid var(--node-group-color);
+.notRun .returnChip {
+  opacity: 0.55;
 }
 </style>

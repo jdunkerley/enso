@@ -5,6 +5,7 @@
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import { assert } from '@/util/assert'
+import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
@@ -110,14 +111,14 @@ test("the host's edges leave from below its message and visualization, not throu
     assert(root != null)
     return store.frameSourceRects.get(root)!
   }
-  const port = store.openFrames.get(nodeId('host'))!.layout.outputPort
-  // Nothing under the frame: the edge starts at the output port.
-  expect(hostSource().center()).toEqual(port)
+  const hostRect = new Rect(db.nodeIdToNode.get(nodeId('host'))!.position, new Vec2(160, 32))
+  // Nothing under the frame: the edge starts at the node's own output port, not at the frame.
+  expect(hostSource()).toEqual(hostRect)
   // A message shown in full under the frame: the edge starts below it.
   store.nodeHasMessage.add(nodeId('host'))
   store.nodeMessageWidths.set(nodeId('host'), 300)
   const layout = store.openFrames.get(nodeId('host'))!.layout
-  expect(hostSource().top).toBeLessThanOrEqual(port.y)
+  expect(hostSource().top).toBe(hostRect.top)
   expect(hostSource().bottom).toBe(layout.bottom)
   // The visualization under it: the edge starts below the visualization.
   db.nodeIdToNode.get(nodeId('host'))!.vis = {

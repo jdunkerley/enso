@@ -75,9 +75,8 @@ test("the host's message hangs below the frame, which stays attached to the node
   const { store, nodeId, frame, settle } = setup(900)
   await settle()
   const before = frame().layout
-  // Attached: the frame's top edge runs through the node (at y 100, 32 tall).
-  expect(before.rect.top).toBeGreaterThan(100)
-  expect(before.rect.top).toBeLessThan(100 + 32)
+  // Attached: the frame's top edge is the node's (at y 100).
+  expect(before.rect.top).toBe(100)
   store.nodeHasMessage.add(nodeId('host'))
   const withMessage = frame().layout
   expect(withMessage.rect).toEqual(before.rect)

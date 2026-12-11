@@ -33,7 +33,12 @@ const emit = defineEmits<{
 
 const { graph } = useCurrentProject()
 
-const nodeRect = computed(() => graph.value?.nodeRects.get(props.nodeId))
+// A host with an open function frame has its output port on the node itself, as if the frame were
+// not there: the frame is not part of the rectangle the port is placed on.
+const nodeRect = computed(
+  () =>
+    graph.value?.frameHostPortRects.get(props.nodeId) ?? graph.value?.nodeRects.get(props.nodeId),
+)
 const nodeHovered = computed(
   (): boolean => graph.value != null && graph.value.nodeHovered.get(props.nodeId),
 )

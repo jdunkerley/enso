@@ -9,22 +9,27 @@ import { Vec2 } from '@/util/data/vec2'
  */
 export const NODE_MESSAGE_GAP = 5
 export const NODE_MESSAGE_HEIGHT = 24
-/** Half the output port's size: the port is drawn across the frame's bottom edge. */
-const OUTPUT_PORT_RADIUS = 5
-/** From the frame's bottom to the host's message under it: the message clears the output port. */
-export const HOST_MESSAGE_GAP = OUTPUT_PORT_RADIUS + NODE_MESSAGE_GAP
+/**
+ * From the frame's bottom to the host's message under it: as far as a message hangs under a node.
+ */
+export const HOST_MESSAGE_GAP = NODE_MESSAGE_GAP
 /** Inner horizontal padding of the frame. */
 export const FRAME_PADDING_X = 16
-/** From the host node's bottom to the stepper row: the frame's content starts below the node. */
-const STEPPER_TOP = 10
-/**
- * From the frame's bottom (or the host's message under it) to the host's visualization: clear of
- * the output port, which is drawn across the frame's bottom edge.
- */
+/** Inner padding under the `return` chip, to the frame's bottom edge. */
+const FRAME_PADDING_BOTTOM = 16
+/** From the frame's bottom (or the host's message under it) to the host's visualization. */
 export const HOST_VISUALIZATION_GAP = 8
+/** The height of the call picker (and of the labels and the failed chip beside it). */
 export const STEPPER_HEIGHT = 24
-/** From the stepper row to the input chips row. */
-const CHIPS_GAP = 8
+/**
+ * Room reserved for the call picker with its longest labels (`call 120 of 120`, `112 failed`) at
+ * the frame's top right.
+ */
+const CONTROLS_WIDTH = 210
+/** Between the host node and the call picker. */
+const CONTROLS_GAP = 16
+/** From the host node's bottom to the chips row. */
+const CHIPS_TOP = 10
 export const CHIP_HEIGHT = 24
 const CHIP_GAP_X = 12
 /** Room under the chips for the edges into the first body node. */
@@ -34,19 +39,20 @@ const BODY_GAP = 40
 /** Body nodes are indented from the chips, so that an edge from a chip bends into them. */
 const BODY_INDENT = 24
 /**
- * Where the stepper row starts, from the frame's left edge: in the body nodes' column. The host's
- * component menu (shown while it is hovered or selected) hangs below the node's left end, over the
- * first 32 or so pixels of the frame; the row starts clear of it, so it never moves under the
- * pointer and the menu never covers its buttons.
+ * Where the chips row starts, from the frame's left edge. The host's component menu (shown while
+ * it is hovered or selected) hangs below the node's left end, over the first 32 or so pixels of the
+ * frame; the row starts clear of it, so the menu never covers a chip.
  */
 const STEPPER_LEFT = FRAME_PADDING_X + BODY_INDENT
-/** From the lowest body node to the output port, on the frame's bottom edge. */
-const OUTPUT_GAP = 28
 /**
- * Wide enough for the stepper row with the longest labels (`call 120 of 120`, `112 failed`), from
- * where it starts ({@link STEPPER_LEFT}).
+ * Room between the host's output port (the middle of the node's bottom edge, where its edges leave
+ * and run down through the frame) and the chips and body nodes.
  */
-const MIN_WIDTH = 280
+const PORT_CLEARANCE = 12
+/** From the lowest body node to the `return` chip: room for the edge into its top. */
+const RETURN_GAP = 36
+/** The `return` chip's label. */
+export const RETURN_LABEL = 'return'
 /** A body node's size until it is measured. */
 export const DEFAULT_BODY_NODE_SIZE = new Vec2(160, 32)
 
@@ -58,8 +64,8 @@ export function chipWidth(name: string): number {
 /** What the layout of one frame needs. */
 export interface FrameLayoutInput {
   /**
-   * The host node's box, without its visualization: the node is the frame's header, on its top
-   * edge. The host's visualization hangs below the frame.
+   * The host node's box, without its visualization: the node is the frame's header, in its top-left
+   * corner. The host's visualization hangs below the frame.
    */
   hostNode: Rect
   /**
@@ -84,7 +90,7 @@ export interface FrameLayoutBodyNode {
   framePosition?: Vec2 | undefined
   /**
    * Whether the node has a message below it. The frame reserves its height and, when `messageWidth`
-   * is known, its width, so the message is never drawn across the frame's border or its output port.
+   * is known, its width, so the message is never drawn across the frame's border or the edge below.
    */
   hasMessage?: boolean | undefined
   /** The measured width of the node's message, if it is shown in full. */
@@ -95,15 +101,21 @@ export interface FrameLayoutBodyNode {
 export interface FrameLayout {
   /** The frame's border. */
   rect: Rect
-  /** The stepper row's top-left corner. */
-  stepperPos: Vec2
+  /**
+   * The top of the call picker row (the picker, its labels and the failed chip): the row is
+   * vertically centred on the host node, and right-aligned to the frame's inner right padding.
+   */
+  controlsTop: number
   /** One rectangle per input chip. */
   inputs: Rect[]
   /** One position (top-left) per body node. */
   body: Vec2[]
-  /** The centre of the output port, on the frame's bottom edge. */
-  outputPort: Vec2
-  /** The top of the host's message, under the frame, clear of the output port. */
+  /**
+   * The `return` chip, under the last body node and centred on it. The edge from the lambda's
+   * result ends in the middle of its top edge.
+   */
+  returnChip: Rect
+  /** The top of the host's message, under the frame. */
   hostMessageTop: number
   /** The top of the host's visualization, under the frame and the host's message. */
   hostVisualizationTop: number
@@ -115,16 +127,17 @@ export interface FrameLayout {
 }
 
 /**
- * Lay out an open frame attached to its host: the host node sits on the frame's top edge, at its
- * left (the edge runs through the node's vertical middle), and is the frame's header. Below the
- * node come the stepper, then the input chips in a row, then the body nodes. A body node with a
- * saved position is put there, relative to the frame's top-left corner, but never left of the
- * padding nor above the body's area (a saved position may come from when the line was an ordinary
- * node); the others are stacked top to bottom in code order. The output port sits on the bottom
- * edge, under the last body node. The frame is the union of its parts: it contains every chip and
- * body node, wherever they are, and is wide enough that the host never hangs off its right. The
- * host's message and visualization hang below the frame, in that order: they describe the result
- * of the whole call, which leaves the frame through its output port.
+ * Lay out an open frame attached to its host: the host node sits in the frame's top-left corner,
+ * flush with its top and left edges, and is the frame's header. The call picker is on the node's
+ * row, at the frame's right. Below the node come the input chips in a row, then the body nodes. A
+ * body node with a saved position is put there, relative to the frame's top-left corner, but never
+ * left of the padding nor above the body's area (a saved position may come from when the line was
+ * an ordinary node); the others are stacked top to bottom in code order. The `return` chip is under
+ * the last body node. The frame is the union of its parts: it contains every chip and body node,
+ * wherever they are, and is wide enough for the node, a gap and the picker. The chips and body
+ * nodes start right of the host's output port, so the host's edges (which leave the node as if the
+ * frame were not there) run down through the frame clear of them. The host's message and
+ * visualization hang below the frame, in that order: they describe the result of the whole call.
  */
 export function layoutFrame({
   hostNode,
@@ -133,12 +146,12 @@ export function layoutFrame({
   inputWidths,
   body,
 }: FrameLayoutInput): FrameLayout {
-  const origin = new Vec2(hostNode.left, hostNode.top + hostNode.height / 2)
-  // Relative to the frame's top edge: the content starts below the node.
-  const stepperTop = hostNode.bottom - origin.y + STEPPER_TOP
-  const stepperPos = origin.add(new Vec2(STEPPER_LEFT, stepperTop))
-  const chipsTop = stepperTop + STEPPER_HEIGHT + CHIPS_GAP
-  let chipX = FRAME_PADDING_X
+  const origin = hostNode.pos
+  const controlsTop = origin.y + (hostNode.height - STEPPER_HEIGHT) / 2
+  // Relative to the frame's top edge, which is the node's.
+  const chipsTop = hostNode.height + CHIPS_TOP
+  const contentLeft = Math.max(STEPPER_LEFT, Math.ceil(hostNode.width / 2) + PORT_CLEARANCE)
+  let chipX = contentLeft
   const inputs = inputNames.map((name, index) => {
     const width = inputWidths?.[index] ?? chipWidth(name)
     const rect = new Rect(origin.add(new Vec2(chipX, chipsTop)), new Vec2(width, CHIP_HEIGHT))
@@ -156,30 +169,35 @@ export function layoutFrame({
     const pos =
       framePosition ?
         new Vec2(Math.max(FRAME_PADDING_X, framePosition.x), Math.max(bodyTop, framePosition.y))
-      : new Vec2(FRAME_PADDING_X + BODY_INDENT, stackY)
+      : new Vec2(contentLeft + BODY_INDENT, stackY)
     if (!framePosition) stackY += nodeSize.y + BODY_GAP
     return { rect: new Rect(pos, nodeSize), node }
   })
   const bodyBottom = Math.max(stackY - BODY_GAP, ...relative.map(({ rect }) => rect.bottom))
   const bodyRight = Math.max(0, ...relative.map(({ rect }) => rect.right))
   const last = relative[relative.length - 1]
-  const portY = bodyBottom + OUTPUT_GAP
+  const returnWidth = chipWidth(RETURN_LABEL)
+  const returnCenterX = last ? last.rect.left + last.node.x / 2 : contentLeft + BODY_INDENT + 80
+  const returnTop = bodyBottom + RETURN_GAP
+  const returnRelative = new Rect(
+    new Vec2(returnCenterX - returnWidth / 2, returnTop),
+    new Vec2(returnWidth, CHIP_HEIGHT),
+  )
   const width = Math.max(
-    MIN_WIDTH,
-    hostNode.width + FRAME_PADDING_X,
+    hostNode.width + CONTROLS_GAP + CONTROLS_WIDTH + FRAME_PADDING_X,
     chipX - CHIP_GAP_X + FRAME_PADDING_X,
     bodyRight + FRAME_PADDING_X,
+    returnRelative.right + FRAME_PADDING_X,
   )
-  const portX = last ? last.rect.left + last.node.x / 2 : width / 2
-  const rect = new Rect(origin, new Vec2(width, portY))
+  const rect = new Rect(origin, new Vec2(width, returnRelative.bottom + FRAME_PADDING_BOTTOM))
   const hostMessageTop = rect.bottom + HOST_MESSAGE_GAP
   const bottom = hostMessage ? hostMessageTop + NODE_MESSAGE_HEIGHT : rect.bottom
   return {
     rect,
-    stepperPos,
+    controlsTop,
     inputs,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
-    outputPort: origin.add(new Vec2(portX, portY)),
+    returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
     hostMessageTop,
     hostVisualizationTop: bottom + HOST_VISUALIZATION_GAP,
     bottom,
