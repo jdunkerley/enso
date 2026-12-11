@@ -8,9 +8,17 @@ import {
 import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, type GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import type { AstId } from '@/util/ast/abstract'
+import type { Opt } from '@/util/data/opt'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { computed, watchEffect } from 'vue'
+import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
+
+/**
+ * Visualization metadata to use instead of the saved one when sizing a frame's body nodes: the
+ * change about to be written (it is not in the node database until the edit commits).
+ */
+export type VisualizationOverrides = ReadonlyMap<NodeId, Opt<VisualizationMetadata>>
 
 /** An open frame: its host, the frame and where its parts are drawn. */
 export interface OpenFrame {
@@ -40,16 +48,20 @@ function rectOfBox(box: { left: number; top: number; right: number; bottom: numb
  * body nodes in the graph database (not their metadata) on their laid-out places.
  */
 export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefined) {
-  function nodeSize(id: NodeId): Vec2 | undefined {
+  function nodeSize(id: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const node = db.nodeIdToNode.get(id)
     const bare = bareSize(id)
     if (!node || !bare) return undefined
-    const box = nodeBox(Vec2.Zero, bare, node.vis)
+    const box = nodeBox(Vec2.Zero, bare, overrides?.has(id) ? overrides.get(id) : node.vis)
     return new Vec2(box.right - box.left, box.bottom - box.top)
   }
 
   /** Lay out the frame of `hostId`, whether or not it is open. */
-  function layoutOf(hostId: NodeId, frame: FunctionFrame): FrameLayout | undefined {
+  function layoutOf(
+    hostId: NodeId,
+    frame: FunctionFrame,
+    overrides?: VisualizationOverrides,
+  ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !host.position.isFinite()) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
@@ -58,7 +70,10 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
       inputNames: frame.inputs.map((input) => input.name),
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
-        return { size: nodeSize(id), framePosition: db.nodeIdToNode.get(id)?.framePosition }
+        return {
+          size: nodeSize(id, overrides),
+          framePosition: db.nodeIdToNode.get(id)?.framePosition,
+        }
       }),
     })
   }
@@ -129,12 +144,13 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
 
   /**
    * The size of the box a frame adds below its host when open, for the layout of the nodes
-   * around it.
+   * around it. It is measured from the body nodes, with their visualizations; `overrides` say
+   * which of these are about to change.
    */
-  function frameSize(hostId: NodeId): Vec2 | undefined {
+  function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
     const host = db.nodeIdToNode.get(hostId)
-    const layout = frame && layoutOf(hostId, frame)
+    const layout = frame && layoutOf(hostId, frame, overrides)
     if (!layout || !host) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
     const hostBottom = nodeBox(host.position, bare, host.vis).bottom

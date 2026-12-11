@@ -148,7 +148,22 @@ Read-only for now (#977):
   frame are not clickable.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
-  `executionContext.callSamples`. The GUI computes no values itself.
+  `executionContext.callSamples`. The GUI computes no values itself. A new
+  selection drops the lambda's sample until the engine answers, so the stepper
+  reads `of …` and the clamp that follows the engine never sees an old sample. A
+  failed request is logged once and leaves the lambda without a sample.
+- **Frame size and layout**: the frame is as big as its measured body nodes with
+  their visualizations (`frames.frameSize`). Displacement is told the host's new
+  frame size when the frame opens or closes and when a body node's visualization
+  is changed (`setNodesVisualization`, through `withHostFrames`). It is **not**
+  told when a body node's measured size changes by itself (a widget growing, the
+  first measurement after opening, which the opening layout estimated at
+  `DEFAULT_BODY_NODE_SIZE`): that needs the host's last laid-out frame size kept
+  per host (the `frame` that `displacement`'s `nodes()` reports is today the
+  live measurement, so the old box would equal the new one), a watcher that
+  compares it with `frameSize(host)` and calls `displacement.afterChange` in a
+  `batchEdits`, and a decision about who writes it (every client's watcher would
+  write the same displacement) and whether it goes on the undo stack.
 
 ## Visualizations
 

@@ -1,4 +1,4 @@
-import { createDisplacement } from '$/providers/openedProjects/graph/displacement'
+import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
@@ -466,12 +466,38 @@ export function createGraphStore(
         changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
       // Lay out first: until this edit commits, the node database describes the graph as it was.
-      displacement.afterChange(changes, true)
+      displacement.afterChange(withHostFrames(changes), true)
       for (const [nodeId, { vis, position }] of changes) {
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('visualization', vis)
         if (position) setNodePosition(nodeId, position)
       }
     })
+  }
+
+  /**
+   * A body node of a function frame is not laid out itself (its frame places it), but its
+   * visualization changes the size of the frame, so the layout takes the frame's new size for its
+   * host. The changes of the body nodes are replaced by that.
+   */
+  function withHostFrames<C extends { vis: VisualizationMetadata | undefined }>(
+    changes: ReadonlyMap<NodeId, C>,
+  ): ReadonlyMap<NodeId, NodeChange> {
+    const overrides = new Map<NodeId, VisualizationMetadata | undefined>()
+    const hosts = new Set<NodeId>()
+    for (const [id, { vis }] of changes) {
+      const host = db.nodeIdToNode.get(id)?.frameHost
+      if (host == null) continue
+      overrides.set(id, vis)
+      hosts.add(host)
+    }
+    if (hosts.size === 0) return changes
+    const laidOut = new Map<NodeId, NodeChange>()
+    for (const [id, change] of changes) if (!overrides.has(id)) laidOut.set(id, change)
+    for (const host of hosts) {
+      if (!db.nodeIdToNode.get(host)?.frame?.open) continue
+      laidOut.set(host, { ...laidOut.get(host), frame: frames.frameSize(host, overrides) })
+    }
+    return laidOut
   }
 
   function setNodeVisualization(
