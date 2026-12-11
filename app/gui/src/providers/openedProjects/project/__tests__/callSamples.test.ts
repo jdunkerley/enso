@@ -191,3 +191,101 @@ test('a rejected setCallSample does not block the synchronisation that follows',
     error.mockRestore()
   }
 })
+
+test('a new selection drops the old sample until the engine answers', async () => {
+  const { context, notify, sampleRequests } = setup()
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 3, 1), sample(OTHER_LAMBDA, 5, 5)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 1)))
+  // The same selection again, or the call the sample is for, keeps it.
+  context.setCallSample(LAMBDA, 1)
+  expect(context.callSamples.has(LAMBDA)).toBe(true)
+  // Another call: the old count and values are not those of the new call.
+  context.setCallSample(LAMBDA, 2)
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  // Other lambdas are left alone.
+  expect(context.callSamples.get(OTHER_LAMBDA)).toEqual(sample(OTHER_LAMBDA, 5, 5))
+  await vi.waitFor(() => expect(sampleRequests().at(-1)?.call).toBe(2))
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 3, 2)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 2)))
+})
+
+test('an update for the previous selection, arriving late, is not taken for the answer', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 1)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
+  context.setCallSample(LAMBDA, 3)
+  // The answer to the first selection, still on its way.
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 1)],
+  })
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(OTHER_LAMBDA, 1, 1)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 3)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 3)))
+})
+
+test('the engine clamping the call to the last one is an answer', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 1)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
+  context.setCallSample(LAMBDA, 9)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 2, 2)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 2)))
+})
+
+test('clearing the selection drops the sample', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 1)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
+  context.setCallSample(LAMBDA, null)
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+})
+
+test('a recreated context has no sample for a live selection until it answers', async () => {
+  const { ls, context, notify, creations, sampleRequests } = setup()
+  context.setCallSample(LAMBDA, 2)
+  await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 2)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
+  ls.emit('transport/closed', [])
+  await vi.waitFor(() => expect(creations()).toBe(2))
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 2)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 2)))
+})

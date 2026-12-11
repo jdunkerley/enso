@@ -149,6 +149,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private desiredCallSamples = new Map<ExternalId, number>()
   private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
   private callSampleFailureReported = false
+  /** The lambdas whose selection changed and has not been answered by a `callSampleUpdate` yet. */
+  private awaitingCallSamples = new Set<ExternalId>()
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -207,7 +209,16 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/callSampleUpdate', (event) => {
       if (event.contextId != this.id) return
-      for (const sample of event.samples) this._callSamples.set(sample.expressionId, sample)
+      for (const sample of event.samples) {
+        const id = sample.expressionId
+        const wanted = this.desiredCallSamples.get(id)
+        if (this.awaitingCallSamples.has(id)) {
+          // Not the answer to the selection: the answer to an earlier one, still on its way.
+          if (wanted != null && !answersSelection(sample, wanted)) continue
+          this.awaitingCallSamples.delete(id)
+        }
+        this._callSamples.set(id, sample)
+      }
     })
     this.lsRpc.on('transport/closed', () => {
       // Connection closed: the created execution context is no longer available
@@ -283,9 +294,23 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    * recreated.
    */
   setCallSample(lambdaId: ExternalId, call: number | null) {
+    const previous = this.desiredCallSamples.get(lambdaId)
     if (call == null) this.desiredCallSamples.delete(lambdaId)
     else this.desiredCallSamples.set(lambdaId, call)
+    if (call == null) this.dropCallSample(lambdaId, false)
+    else if (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
+      this.dropCallSample(lambdaId, true)
     this.sync()
+  }
+
+  /**
+   * Forget the sample of a lambda: its count and values are for another call than the selected
+   * one. With `awaitAnswer`, the next update that answers the selection fills it again.
+   */
+  private dropCallSample(lambdaId: ExternalId, awaitAnswer: boolean) {
+    this._callSamples.delete(lambdaId)
+    if (awaitAnswer) this.awaitingCallSamples.add(lambdaId)
+    else this.awaitingCallSamples.delete(lambdaId)
   }
 
   /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */
@@ -401,6 +426,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (result.value.contextId !== this.id) {
             return Err('Unexpected Context ID returned by the language server.')
           }
+          // A new context has sampled nothing: what is known about the live selections is gone.
+          for (const lambdaId of this.desiredCallSamples.keys()) this.dropCallSample(lambdaId, true)
           newState = {
             status: 'created',
             visualizationSlotByVisId: new Map(),
@@ -481,7 +508,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
               this.callSampleFailureReported = true
               result.error.log('Failed to select the sampled call')
             }
-            this._callSamples.delete(lambdaId)
+            this.dropCallSample(lambdaId, false)
           }
           if (call == null) state.callSampleSelections.delete(lambdaId)
           else state.callSampleSelections.set(lambdaId, call)
@@ -575,6 +602,15 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
     }
   }
+}
+
+/**
+ * Whether `sample` answers the selection of call `wanted`: it is the sample of that call, or the
+ * engine had fewer calls and sampled the last one.
+ */
+function answersSelection(sample: CallSample, wanted: number): boolean {
+  if (sample.sampledCall == null) return true
+  return sample.sampledCall === wanted || sample.sampledCall === sample.totalCalls
 }
 
 function isContextNotFound(error: ResultError): boolean {
