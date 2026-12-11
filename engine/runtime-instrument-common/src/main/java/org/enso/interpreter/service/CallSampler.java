@@ -163,13 +163,21 @@ public final class CallSampler {
   private final class Scope {
     private final Sink sink;
     private final Map<UUID, Counter> counters = new LinkedHashMap<>();
+    // the counter asked for last: a lambda is usually called many times in a row, with the same id
+    // object
+    private UUID lastLambdaId;
+    private Counter lastCounter;
 
     Scope(Sink sink) {
       this.sink = sink;
     }
 
     Counter counter(UUID lambdaId) {
-      return counters.computeIfAbsent(lambdaId, id -> new Counter());
+      if (lambdaId != lastLambdaId) {
+        lastCounter = counters.computeIfAbsent(lambdaId, id -> new Counter());
+        lastLambdaId = lambdaId;
+      }
+      return lastCounter;
     }
 
     void close() {
@@ -194,31 +202,117 @@ public final class CallSampler {
       var candidates = new ArrayList<Call>();
       counters.values().forEach(c -> candidates.add(c.candidate));
       counters.clear();
+      lastLambdaId = null;
+      lastCounter = null;
       for (var candidate : candidates) {
         if (candidate != null) {
-          candidate.sink().commitTo(sink);
+          // Note [A Candidate Call Records Its Values]
+          var values = candidate.values != null ? candidate.values : valuesOf(candidate);
+          if (values != null) {
+            sink.report(values);
+          }
+          if (candidate.sink != null) {
+            candidate.sink.commitTo(sink);
+          }
         }
       }
     }
   }
 
-  /**
-   * A running call of a sampled lambda.
-   *
-   * @param lambdaId the lambda's id
-   * @param number the call's number within its scope, from 1
-   * @param mode whether the call reports
-   * @param scope the scope the call is counted in, or {@code null} if it is not counted
-   * @param counter the counter of the lambda in that scope, or {@code null}
-   * @param sink where the call's reports go, or {@code null} if they are dropped
-   * @param inner the scope of the sampled lambdas called inside it, or {@code null}
-   */
-  private record Call(
-      UUID lambdaId, int number, Mode mode, Scope scope, Counter counter, Sink sink, Scope inner) {
+  /** A running call of a sampled lambda. */
+  private final class Call {
+    // the lambda's id
+    private final UUID lambdaId;
+    // the call's number within its scope, from 1
+    private final int number;
+    // whether the call reports
+    private final Mode mode;
+    // the scope the call is counted in, or null if it is not counted
+    private final Scope scope;
+    // the counter of the lambda in that scope, or null
+    private final Counter counter;
+    // a CANDIDATE's number for the instrument (candidateCall), unique in the execution; else 0
+    private final int stamp;
+    // where a CANDIDATE's reports go, made when the first one comes
+    private Sink sink;
+    // the scope of the sampled lambdas called inside it, made when the first one is
+    private Scope inner;
+    // a kept CANDIDATE's recorded values, taken when it ended inside another call
+    private Runnable values;
 
-    static Call ignored(UUID lambdaId) {
-      return new Call(lambdaId, 0, Mode.SKIPPED, null, null, null, null);
+    Call(UUID lambdaId, int number, Mode mode, Scope scope, Counter counter, int stamp) {
+      this.lambdaId = lambdaId;
+      this.number = number;
+      this.mode = mode;
+      this.scope = scope;
+      this.counter = counter;
+      this.stamp = stamp;
     }
+
+    /**
+     * @return where the call's reports go, or {@code null} if they are dropped
+     */
+    Sink sink() {
+      return switch (mode) {
+        case SAMPLED -> scope.sink;
+        case CANDIDATE -> {
+          if (sink == null) {
+            sink = Sink.buffer();
+          }
+          yield sink;
+        }
+        case SKIPPED -> null;
+      };
+    }
+
+    /**
+     * @return the scope of the sampled lambdas called inside it, or {@code null} if they are not
+     *     counted
+     */
+    Scope inner() {
+      if (mode == Mode.SKIPPED || scope == null) {
+        return null;
+      }
+      if (inner == null) {
+        inner = new Scope(sink());
+      }
+      return inner;
+    }
+  }
+
+  /* Note [A Candidate Call Records Its Values]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every call before the selected one is a CANDIDATE, since any of them may
+   * turn out to be the last, but at most one per lambda and scope is ever
+   * sent: the last. Reporting each of them (a NodeInfo, a materialised frame
+   * and a buffered report per expression, a buffer per call) cost a 100,000
+   * element map four times its unsampled time at call 50,000. So the
+   * expressions of a candidate's own body do not report: each records its
+   * value in its event node, with the call's number (candidateCall), in
+   * compiled code, and only the one call kept to the end has its values
+   * asked for (CandidateValues, through setCandidateValues) and turned into
+   * reports, in the order they were computed. An expression keeps only its
+   * last value, which is enough: a later call of the same lambda drops the
+   * candidate it overwrites. The one case where a kept candidate's values
+   * could be overwritten while it is still kept, by the call it was nested
+   * in going on (recursion, or a lambda sampled inside another), is covered
+   * by taking its values when it ends inside another call; a candidate that
+   * ends with no call running is taken when its scope closes. Other reports
+   * made during a candidate (those of sampled lambdas nested in it) are
+   * buffered as before, in a sink made when the first one comes. The values
+   * replayed this way have no evaluation time and no frame, so a one-shot
+   * (InFrame) visualization of a body expression gets no value from a call
+   * that is sampled only because it was the last.
+   */
+
+  /**
+   * The reports of a kept candidate's recorded values (Note [A Candidate Call Records Its Values]).
+   *
+   * @param call the candidate
+   * @return the reports, or {@code null} if the instrument records nothing
+   */
+  private Runnable valuesOf(Call call) {
+    return candidateValues == null ? null : candidateValues.apply(call.stamp);
   }
 
   /**
@@ -280,6 +374,10 @@ public final class CallSampler {
   private final List<Sample> samples = new ArrayList<>();
   private final Scope top = new Scope(new Sink(null, samples));
   private final ArrayDeque<Call> calls = new ArrayDeque<>();
+  // the last stamp given to a CANDIDATE: Note [A Candidate Call Records Its Values]
+  private int lastStamp;
+  // turns the values recorded during a candidate into its reports
+  private java.util.function.IntFunction<Runnable> candidateValues;
   private boolean finished;
   // how many runs of visualization code are under way: Note [Visualization Code Is Not Counted]
   private int uncounted;
@@ -413,7 +511,26 @@ public final class CallSampler {
    */
   boolean isReporting() {
     var call = calls.peek();
-    return call == null || call.sink() != null;
+    return call == null || call.mode != Mode.SKIPPED;
+  }
+
+  /**
+   * @return the stamp of the running call if it is a CANDIDATE, {@code 0} otherwise (Note [A
+   *     Candidate Call Records Its Values])
+   */
+  int candidateCall() {
+    var call = calls.peek();
+    return call == null ? 0 : call.stamp;
+  }
+
+  /**
+   * Gives the sampler what turns the values recorded during a candidate into its reports.
+   *
+   * @param candidateValues the reports of the values recorded during the candidate with the given
+   *     stamp
+   */
+  void setCandidateValues(java.util.function.IntFunction<Runnable> candidateValues) {
+    this.candidateValues = candidateValues;
   }
 
   /**
@@ -430,7 +547,7 @@ public final class CallSampler {
     if (call == null) {
       return true;
     }
-    if (reportsValue && call.mode() == Mode.SAMPLED) {
+    if (reportsValue && call.mode == Mode.SAMPLED) {
       // one level more, once per scope, to show the value of the expression that makes it
       return true;
     }
@@ -444,7 +561,7 @@ public final class CallSampler {
 
   private boolean isRunning(UUID lambdaId) {
     for (var call : calls) {
-      if (call.lambdaId().equals(lambdaId)) {
+      if (call.lambdaId.equals(lambdaId)) {
         return true;
       }
     }
@@ -456,7 +573,7 @@ public final class CallSampler {
     for (var call : calls) {
       if (first) {
         first = false;
-      } else if (call.lambdaId().equals(top.lambdaId())) {
+      } else if (call.lambdaId.equals(top.lambdaId)) {
         return true;
       }
     }
@@ -486,36 +603,32 @@ public final class CallSampler {
       // code run by the replay of a candidate's reports (the samples are taken already), or
       // visualization code (Note [Visualization Code Is Not Counted]): a call that is not
       // counted must not report (Note [Sampling One Call Of A Lambda])
-      calls.push(Call.ignored(lambdaId));
+      calls.push(ignored(lambdaId));
       return;
     }
     var selected = selections.get(lambdaId);
     // a lambda entered again before its call ends (recursion) makes a further call of the same
     // lambda, counted with the running one: Note [A Sampled Lambda Called Within Itself]
     var running = runningCallOf(lambdaId);
-    var scope = running != null ? running.scope() : currentScope();
+    var scope = running != null ? running.scope : currentScope();
     if (scope == null || selected == null) {
-      calls.push(Call.ignored(lambdaId));
+      calls.push(ignored(lambdaId));
       return;
     }
-    var counter = running != null ? running.counter() : scope.counter(lambdaId);
+    var counter = running != null ? running.counter : scope.counter(lambdaId);
     var number = ++counter.total;
     // a new call means the previous candidate was not the last call
     counter.candidate = null;
-    Mode mode;
-    Sink sink;
     if (number < selected) {
-      mode = Mode.CANDIDATE;
-      sink = Sink.buffer();
-    } else if (number == selected) {
-      mode = Mode.SAMPLED;
-      sink = scope.sink;
+      calls.push(new Call(lambdaId, number, Mode.CANDIDATE, scope, counter, ++lastStamp));
     } else {
-      mode = Mode.SKIPPED;
-      sink = null;
+      var mode = number == selected ? Mode.SAMPLED : Mode.SKIPPED;
+      calls.push(new Call(lambdaId, number, mode, scope, counter, 0));
     }
-    var inner = sink == null ? null : new Scope(sink);
-    calls.push(new Call(lambdaId, number, mode, scope, counter, sink, inner));
+  }
+
+  private Call ignored(UUID lambdaId) {
+    return new Call(lambdaId, 0, Mode.SKIPPED, null, null, 0);
   }
 
   /**
@@ -559,8 +672,11 @@ public final class CallSampler {
    */
 
   private Call runningCallOf(UUID lambdaId) {
+    if (calls.isEmpty()) {
+      return null;
+    }
     for (var call : calls) {
-      if (call.counter() != null && call.lambdaId().equals(lambdaId)) {
+      if (call.counter != null && call.lambdaId.equals(lambdaId)) {
         return call;
       }
     }
@@ -575,28 +691,32 @@ public final class CallSampler {
    */
   void onLambdaExit(UUID lambdaId, boolean failed) {
     var call = calls.peek();
-    if (call == null || !call.lambdaId().equals(lambdaId)) {
+    if (call == null || !call.lambdaId.equals(lambdaId)) {
       LOGGER.warn("Unbalanced end of a call of {}", lambdaId);
       return;
     }
     calls.pop();
-    var counter = call.counter();
+    var counter = call.counter;
     if (counter == null) {
       return;
     }
     if (failed) {
       counter.failed++;
       // with recursion the calls end in the reverse order they started
-      if (counter.firstFailed == null || call.number() < counter.firstFailed) {
-        counter.firstFailed = call.number();
+      if (counter.firstFailed == null || call.number < counter.firstFailed) {
+        counter.firstFailed = call.number;
       }
     }
-    if (call.inner() != null) {
-      call.inner().close();
+    if (call.inner != null) {
+      call.inner.close();
     }
-    if (call.mode() == Mode.CANDIDATE && call.number() == counter.total) {
+    if (call.mode == Mode.CANDIDATE && call.number == counter.total) {
       // Note [A Sampled Lambda Called Within Itself]
       counter.candidate = call;
+      if (!calls.isEmpty()) {
+        // Note [A Candidate Call Records Its Values]: the call it ran in may run its body again
+        call.values = valuesOf(call);
+      }
     }
   }
 
@@ -610,8 +730,11 @@ public final class CallSampler {
     var call = calls.peek();
     if (call == null) {
       report.run();
-    } else if (call.sink() != null) {
-      call.sink().report(report);
+    } else {
+      var sink = call.sink();
+      if (sink != null) {
+        sink.report(report);
+      }
     }
   }
 

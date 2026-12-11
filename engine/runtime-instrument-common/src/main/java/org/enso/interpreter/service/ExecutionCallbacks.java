@@ -235,6 +235,41 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
 
   @Override
   @CompilerDirectives.TruffleBoundary
+  public int candidateCall() {
+    return callSamplerOrNull == null ? 0 : callSamplerOrNull.candidateCall();
+  }
+
+  @Override
+  public void setCandidateValues(IdExecutionService.CandidateValues values) {
+    if (callSamplerOrNull != null) {
+      // Note [A Candidate Call Records Its Values] in CallSampler: the values are taken now, the
+      // reports run when the candidate is sent
+      callSamplerOrNull.setCandidateValues(
+          call -> {
+            var recorded = values.valuesOf(call);
+            if (recorded.isEmpty()) {
+              return null;
+            }
+            return () -> recorded.forEach(this::reportCandidateValue);
+          });
+    }
+  }
+
+  /**
+   * Reports a value a kept candidate call recorded, as the expression would have reported it.
+   *
+   * @param info the recorded value
+   */
+  private void reportCandidateValue(IdExecutionService.Info info) {
+    if (info.getResult() instanceof FunctionCallInstrumentationNode.FunctionCall) {
+      onFunctionReturn(info);
+    } else {
+      updateCachedResultNow(info, true, functionCallInfoById(info.getId()));
+    }
+  }
+
+  @Override
+  @CompilerDirectives.TruffleBoundary
   public boolean runsTailCallInPlace(UUID targetLambdaOrNull, boolean reportsValue) {
     return callSamplerOrNull == null
         || callSamplerOrNull.runsTailCallInPlace(targetLambdaOrNull, reportsValue);

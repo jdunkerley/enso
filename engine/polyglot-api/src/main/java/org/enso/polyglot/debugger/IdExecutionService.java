@@ -187,6 +187,41 @@ public interface IdExecutionService {
     default boolean runsTailCallInPlace(UUID targetLambdaOrNull, boolean reportsValue) {
       return true;
     }
+
+    /**
+     * The running call of a sampled lambda, if it is a candidate: a call before the sampled one,
+     * which is sampled only if it turns out to be the last. The expressions of its body record
+     * their values in the instrument instead of reporting them (Note [A Candidate Call Records Its
+     * Values] in CallSampler), and the values of the one call that is kept are asked for through
+     * the {@link CandidateValues} given to {@link #setCandidateValues}.
+     *
+     * @return a number identifying the running call if it is a candidate, {@code 0} otherwise
+     */
+    default int candidateCall() {
+      return 0;
+    }
+
+    /**
+     * Gives the callbacks the values the expressions of candidate calls recorded.
+     *
+     * @param values the recorded values
+     */
+    default void setCandidateValues(CandidateValues values) {}
+  }
+
+  /** The values recorded by the expressions of candidate calls of sampled lambdas. */
+  public interface CandidateValues {
+
+    /**
+     * The values the expressions recorded during a candidate call and still hold, in the order they
+     * were computed. An expression holds only its last value, so a call's values are complete only
+     * until an expression of the same lambda runs again.
+     *
+     * @param call the number of the candidate call, from {@link Callbacks#candidateCall()}
+     * @return the values, as for {@link Callbacks#updateCachedResult} (a function call node's value
+     *     is a function call, as for {@link Callbacks#onFunctionReturn})
+     */
+    List<Info> valuesOf(int call);
   }
 
   /**
@@ -202,22 +237,57 @@ public interface IdExecutionService {
       TruffleObject module, CallTarget entryCallTarget, Callbacks callbacks, Object timer);
 
   /**
-   * Attach a new event node factory observing the bodies of sampled lambdas within given function.
-   * An inline lambda's body is left out by {@link #bind}, which keeps loops fast; this binding
-   * instruments the identified expressions of the given lambdas and counts their calls through
-   * {@link Callbacks#onLambdaEnter} and {@link Callbacks#onLambdaExit}.
+   * One execution's use of a binding kept across executions (Note [The Sampled Binding Outlives An
+   * Execution] in IdExecutionInstrument). Closing it ends that use: the binding's nodes do nothing
+   * until an execution uses it again.
+   */
+  interface BindingUse extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  /**
+   * Like {@link #bind}, but reuses the binding an earlier execution of the same function made, and
+   * keeps it for the next one. An execution that samples lambdas uses it, so that attaching and
+   * disposing the regular binding does not make the sampled lambdas' code run in the interpreter
+   * again on every execution.
+   *
+   * @param module module that contains the code
+   * @param entryCallTarget the call target being observed.
+   * @param callbacks the interface to receive notifications
+   * @param timer the execution timer.
+   * @return this execution's use of the binding, to close when the execution ends
+   */
+  BindingUse bindKept(
+      TruffleObject module, CallTarget entryCallTarget, Callbacks callbacks, Object timer);
+
+  /**
+   * Attach an event node factory observing the bodies of sampled lambdas within given function, or
+   * reuse the one an earlier execution of the same function with the same lambdas attached (Note
+   * [The Sampled Binding Outlives An Execution] in IdExecutionInstrument). An inline lambda's body
+   * is left out by {@link #bind}, which keeps loops fast; this binding instruments the identified
+   * expressions of the given lambdas and counts their calls through {@link Callbacks#onLambdaEnter}
+   * and {@link Callbacks#onLambdaExit}.
    *
    * @param module module that contains the code
    * @param entryCallTarget the call target being observed.
    * @param callbacks the interface to receive notifications
    * @param timer the execution timer.
    * @param lambdas the sampled lambdas, with their source ranges
-   * @return a reference to the attached event node factory.
+   * @return this execution's use of the binding, to close when the execution ends
    */
-  EventBinding<ExecutionEventNodeFactory> bindSampledLambdas(
+  BindingUse bindSampledLambdas(
       TruffleObject module,
       CallTarget entryCallTarget,
       Callbacks callbacks,
       Object timer,
       List<SampledLambda> lambdas);
+
+  /**
+   * Disposes the bindings kept for later executions ({@link #bindKept}, {@link
+   * #bindSampledLambdas}) that no execution uses: an execution that samples nothing calls it, so
+   * that the lambdas run without instrumentation again and the regular binding is made per
+   * execution, as without sampling.
+   */
+  void disposeKeptBindings();
 }
