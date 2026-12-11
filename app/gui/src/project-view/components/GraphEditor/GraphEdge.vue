@@ -11,6 +11,7 @@ import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import theme from '@/util/theme'
+import { isDef } from '@vueuse/core'
 import { computed, type CSSProperties, ref, useAttrs } from 'vue'
 import { EDGE_ARROW_MARKER_ID } from './GraphEdges.vue'
 
@@ -40,6 +41,8 @@ defineOptions({
 // is animated together with node's port opening. Required to correctly not draw the edge in space
 // between the port path and node.
 const VISIBLE_PORT_MASK_PADDING = 6
+// The corner radius of a function frame (the node's).
+const FRAME_RADIUS = 16
 // A distance from edge's end target below which click will disconnect it instead of selecting.
 const TARGET_DISCONNECT_THRESHOLD = 10
 
@@ -170,8 +173,10 @@ const sourceMask = computed<NodeMask | undefined>(() => {
   if (!maskSource && !startsInPort.value && !hostFrame) return
   const nodeRect = hostFrame ?? sourceNodeRect.value
   if (!nodeRect) return
+  // A host's port on its frame animates (the band) whether or not the edge starts "in" it: the cut
+  // grows with the band, so a sideways run along the border never shows under it.
   const animProgress =
-    startsInPort.value ?
+    startsInPort.value || hostFrame ?
       ((sourceNode.value && graph.nodeOutputAnimations.get(sourceNode.value)) ?? 0)
     : 0
   const padding = animProgress * VISIBLE_PORT_MASK_PADDING
@@ -338,19 +343,42 @@ const colorClasses = computed(() => {
   return { selected: selected.value, pending: pending.value }
 })
 
+/**
+ * The open function frames an edge crosses without belonging to them: it is hidden inside them, as
+ * if it passed behind an opaque panel. It belongs to a frame (and is fully visible in it) when its
+ * source or target is one of the frame's body nodes, parameter chips or `return` chip. The host's
+ * own edges are not cut here: its incoming edge ends at the node on the frame's top edge, and its
+ * outgoing edges are cut out of the frame by {@link sourceMask}.
+ */
+const crossedFrameMasks = computed<NodeMask[]>(() => {
+  const masks: NodeMask[] = []
+  const source = edge.source
+  const sourceId = typeof sourceNode.value === 'string' ? sourceNode.value : undefined
+  const targetId = targetNode.value
+  for (const [hostId, { layout }] of graph.openFrames) {
+    if (hostId === sourceId || hostId === targetId) continue
+    const belongs = (id: NodeId | undefined) =>
+      id != null && graph.db.nodeIdToNode.get(id)?.frameHost === hostId
+    if (belongs(sourceId) || belongs(targetId)) continue
+    if (source != null && graph.frameInputHosts.get(source) === hostId) continue
+    masks.push({ rect: layout.rect, radius: FRAME_RADIUS })
+  }
+  return masks
+})
+
 const clipPath = computed(() => {
-  const mask = sourceMask.value
-  if (!mask) return
+  const masks = [sourceMask.value, ...crossedFrameMasks.value].filter(isDef)
+  if (masks.length === 0) return
   const bounds = pathBoundingBox.value
   const origin = sourceOriginPoint.value
   if (!bounds || !origin) return
 
   // Expand bounding box enough to account for path width and all attached markers.
   const boundsPath = bounds.offsetBy(origin).expand(10).asSvgPath()
-  const maskPath = mask.rect.asSvgPath(mask.radius)
-  // Draw two paths on top of each other using `evenodd` clip rule, so in effect we
-  // end up creating a `maskPath`-shaped hole within the path's bounds.
-  return `path(evenodd, "${boundsPath} ${maskPath}") view-box`
+  const maskPaths = masks.map((mask) => mask.rect.asSvgPath(mask.radius)).join(' ')
+  // Draw the paths on top of each other using `evenodd` clip rule, so in effect we end up creating
+  // a hole shaped like each mask within the path's bounds. (Masks do not overlap.)
+  return `path(evenodd, "${boundsPath} ${maskPaths}") view-box`
 })
 
 const $attrs = useAttrs()

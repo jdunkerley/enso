@@ -932,6 +932,114 @@ test.describe('Function frames: the host edge', () => {
     expect(again![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
   })
 
+  test('an edge that only crosses an open frame is hidden inside it; the frame’s own edges are not', async ({
+    editorPage,
+    page,
+  }) => {
+    const prices = editorPage.locateNodes('prices')
+    const lone = editorPage.locateNodes('lone')
+    const result = editorPage.locateNodes('result')
+    const rate = editorPage.locateNodes('rate')
+    /** The edge is among the elements at `p` (a point of its line, in page coordinates). */
+    const hits = (edge: { from: Locator; to: Locator }, p: Point) =>
+      Promise.all([
+        edge.from.getAttribute('data-node-id'),
+        edge.to.getAttribute('data-node-id'),
+      ]).then(([source, target]) =>
+        page.evaluate(
+          ({ p, source, target }) => {
+            return document
+              .elementsFromPoint(p.x, p.y)
+              .map((el) => el.closest('.GraphEdge'))
+              .some(
+                (el) =>
+                  el != null &&
+                  el.getAttribute('data-source-node-id') === source &&
+                  el.getAttribute('data-target-node-id') === target,
+              )
+          },
+          { p, source, target },
+        ),
+      )
+    const clipOf = async (from: Locator, to: Locator) => {
+      const [source, target] = await Promise.all([
+        from.getAttribute('data-node-id'),
+        to.getAttribute('data-node-id'),
+      ])
+      return page
+        .locator(`.GraphEdge[data-source-node-id="${source}"][data-target-node-id="${target}"]`)
+        .evaluateAll((groups) => groups.map((group) => getComputedStyle(group).clipPath))
+    }
+    const insideFrame = (
+      points: Point[],
+      box: { x: number; y: number; width: number; height: number },
+    ) =>
+      points.filter(
+        (p) =>
+          p.x > box.x + 8 &&
+          p.x < box.x + box.width - 8 &&
+          p.y > box.y + 8 &&
+          p.y < box.y + box.height - 8,
+      )
+
+    // Closed: nothing is cut, and the edge is hit.
+    const [closedCrossing] = await edgePoints(page, prices, lone)
+    for (const clip of await clipOf(prices, lone)) expect(clip).toBe('none')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = await boxOf(frame(page))
+    expect(closedCrossing).toBeDefined()
+
+    // Open: the crossing edge is cut out of the frame's rectangle, and nothing there hits it.
+    const [crossing] = await edgePoints(page, prices, lone)
+    const inside = insideFrame(crossing!, frameBox)
+    expect(inside.length).toBeGreaterThan(5)
+    const clips = await clipOf(prices, lone)
+    expect(clips).toHaveLength(1)
+    const hole = (clips[0]!.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+    expect(Math.max(...hole) - hole[1]!).toBeGreaterThanOrEqual(frameBox.height)
+    for (const p of [
+      inside[0]!,
+      inside[Math.floor(inside.length / 2)]!,
+      inside[inside.length - 1]!,
+    ])
+      expect(await hits({ from: prices, to: lone }, p), `(${p.x}, ${p.y})`).toBe(false)
+    // Outside the frame it is still there: somewhere above it, the edge is the topmost thing.
+    const outside = crossing!.filter((p) => p.y < frameBox.y - 4)
+    let seen = false
+    for (const p of outside) seen ||= await hits({ from: prices, to: lone }, p)
+    expect(seen).toBe(true)
+
+    // The frame's own edges are fully visible inside it: a capture, and the body's.
+    const body = bodyNodes(page)
+    const [capture] = await edgePoints(page, rate, body.first())
+    expect(capture).toBeDefined()
+    const captureInside = insideFrame(capture!, frameBox)
+    expect(captureInside.length).toBeGreaterThan(0)
+    // (Those edges are read-only, with no hit area: their clip path shows they are not cut.)
+    const covers = (clip: string) => {
+      const hole = (clip.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+      return hole.length > 0 && Math.max(...hole) - hole[1]! >= frameBox.height
+    }
+    for (const clip of await clipOf(rate, body.first())) expect(covers(clip)).toBe(false)
+    const [between] = await edgePoints(page, body.first(), body.nth(1))
+    expect(insideFrame(between!, frameBox).length).toBeGreaterThan(0)
+    for (const clip of await clipOf(body.first(), body.nth(1))) expect(clip).toBe('none')
+    // The edge from the last line ends in the return chip: not cut either.
+    const lastId = await body.nth(1).getAttribute('data-node-id')
+    const returnEdge = page.locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
+    for (const clip of await returnEdge.evaluateAll((gs) =>
+      gs.map((g) => getComputedStyle(g).clipPath),
+    ))
+      expect(covers(clip)).toBe(false)
+
+    // Closed again, nothing is cut.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    for (const clip of await clipOf(prices, lone)) expect(clip).toBe('none')
+  })
+
   test('the port band is drawn only near the frame’s bottom edge, wraps it all, and the host node has none', async ({
     editorPage,
     page,
