@@ -365,7 +365,12 @@ object ProgramExecutionSupport {
       }
       new CallSampler(
         selections.view.mapValues(Integer.valueOf).toMap.asJava,
-        lambdas.asJava
+        lambdas.asJava,
+        new CallSampler.Outbox {
+          override def hold(): Unit = ctx.endpoint.hold()
+          override def release(send: Boolean): Unit =
+            ctx.endpoint.release(send)
+        }
       )
     }
   }

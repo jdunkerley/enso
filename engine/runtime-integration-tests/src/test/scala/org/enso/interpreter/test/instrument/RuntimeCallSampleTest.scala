@@ -1676,6 +1676,9 @@ class RuntimeCallSampleTest
     )
     val interrupted = receiveInterrupted(contextId, interrupt)
     sampleUpdates(interrupted) shouldBe empty
+    // the replayed call's values are dropped with its counts
+    updatesFor(interrupted, program.id("body")) shouldBe empty
+    visualizationTexts(interrupted, visBody) shouldBe empty
   }
 
   it should "run a sampled lambda's tail call that needs the caller's frame as without a selection" in {

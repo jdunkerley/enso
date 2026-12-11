@@ -177,6 +177,22 @@ public final class CallSampler {
   }
 
   /**
+   * Holds the responses the execution's thread sends while the remaining candidates' reports are
+   * replayed, so that an interrupted replay sends none of them.
+   */
+  public interface Outbox {
+    /** Starts holding the responses the current thread sends. */
+    void hold();
+
+    /**
+     * Stops holding the current thread's responses.
+     *
+     * @param send whether the held responses are sent or dropped
+     */
+    void release(boolean send);
+  }
+
+  /**
    * A selected lambda, where it is written.
    *
    * @param lambda the lambda's id and source range
@@ -198,6 +214,7 @@ public final class CallSampler {
 
   private final List<Selected> selected;
   private final Map<UUID, Integer> allSelections;
+  private final Outbox outbox;
   // the selections of the entered function only
   private Map<UUID, Integer> selections = Map.of();
   private List<SampledLambda> lambdas = List.of();
@@ -213,10 +230,12 @@ public final class CallSampler {
    *
    * @param selections the selected call (1-based) of each sampled lambda
    * @param selected the sampled lambdas with their source ranges and modules
+   * @param outbox holds the responses sent by the replay at the end of the execution
    */
-  public CallSampler(Map<UUID, Integer> selections, List<Selected> selected) {
+  public CallSampler(Map<UUID, Integer> selections, List<Selected> selected, Outbox outbox) {
     this.selected = List.copyOf(selected);
     this.allSelections = Map.copyOf(selections);
+    this.outbox = outbox;
   }
 
   /**
@@ -467,8 +486,9 @@ public final class CallSampler {
    *
    * <p>An interrupted (aborted) execution sends and records nothing: its counts are incomplete and
    * the next execution replaces it. That holds also when the interrupt comes while the remaining
-   * candidates' reports are replayed (they run visualizations): the samples are then dropped and
-   * the interrupt goes on. The reports already sent cannot be taken back.
+   * candidates' reports are replayed (they run visualizations): the responses the replay sent are
+   * held until it ends (the {@link Outbox}), so they are dropped with the samples, and the
+   * interrupt goes on.
    *
    * @param interrupted tells whether the execution is interrupted; asked before and after the
    *     replay
@@ -486,18 +506,26 @@ public final class CallSampler {
       LOGGER.warn("Execution ended inside {} call(s) of sampled lambdas", calls.size());
       calls.clear();
     }
+    var send = false;
+    outbox.hold();
     try {
-      top.close();
-    } catch (RuntimeException ex) {
+      try {
+        top.close();
+      } catch (RuntimeException ex) {
+        if (interrupted.getAsBoolean()) {
+          samples.clear();
+          throw ex;
+        }
+        // a candidate's reports failed otherwise; the counts are kept
+        LOGGER.warn("Reporting the sampled call failed", ex);
+      }
       if (interrupted.getAsBoolean()) {
         samples.clear();
-        throw ex;
+      } else {
+        send = true;
       }
-      // a candidate's reports failed otherwise; the counts are kept
-      LOGGER.warn("Reporting the sampled call failed", ex);
-    }
-    if (interrupted.getAsBoolean()) {
-      samples.clear();
+    } finally {
+      outbox.release(send);
     }
   }
 
