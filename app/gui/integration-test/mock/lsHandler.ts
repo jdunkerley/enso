@@ -137,9 +137,35 @@ export function setMockLibraryLoadFailures(
   mockEditionCheck = check
 }
 
+/**
+ * The nodes whose function frame is saved open in the mock project, as `binding`, and the call
+ * the frame has selected: a project reopened with frames open. The mock reads no metadata from the
+ * file, so the open state is set on the node after the code is read.
+ */
+let mockOpenFrames: { binding: string; call: number }[] = []
+
+/** Have the frames of the nodes `frames` open when the mock project loads, until restored. */
+export function setMockOpenFrames(frames: { binding: string; call: number }[]) {
+  mockOpenFrames = frames
+}
+
+function applyMockOpenFrames(mod: Ast.MutableModule) {
+  const root = mod.root()
+  if (!root) return
+  for (const { binding, call } of mockOpenFrames) {
+    let expression: Ast.AstId | undefined
+    Ast.visitRecursive(root, (ast) => {
+      if (ast instanceof Ast.Assignment && ast.pattern.code() === binding)
+        expression = ast.expression.id
+    })
+    if (expression) mod.get(expression).mutableNodeMetadata().set('frame', { open: true, call })
+  }
+}
+
 /** Serve the standard mock `Main.enso`, no declared types and no load failures again. */
 export function restoreMockMainFile() {
   mainFileOverride = undefined
+  mockOpenFrames = []
   mockPublicTypes = []
   mockLoadFailures = []
   mockEditionCheck = undefined
@@ -685,7 +711,26 @@ export function mockExpressionValues(expressionIds: readonly string[]) {
 /** Forgets the execution contexts of an earlier test's page. */
 export function clearMockExecutionContexts() {
   executionContexts.clear()
+  pushedExecutionContexts.clear()
 }
+
+/** The contexts whose stack has had an item pushed: a real engine selects calls only then. */
+const pushedExecutionContexts = new Set<ContextId>()
+
+/**
+ * Forget every execution context, as an engine that restarted does: the next request on one is
+ * answered with `ContextNotFound`, and the IDE creates it again.
+ */
+export function dropMockExecutionContexts() {
+  clearMockExecutionContexts()
+}
+
+/**
+ * The `setCallSample` requests a strict engine refused, with the reason: no such context, or no
+ * stack item pushed yet. A real engine may answer such a request with an error, and the IDE must
+ * not send it then.
+ */
+export const mockCallSampleRefused: { contextId: string; reason: string }[] = []
 
 /** How many calls of every sampled lambda the mock engine reports (`callSampleUpdate`). */
 let mockCallSampleTotal = 3
@@ -718,6 +763,7 @@ export function restoreMockCallSamples() {
   mockCallSamplingUnsupported = false
   mockCallSampleDelayMs = 0
   mockCallSampleRequests.length = 0
+  mockCallSampleRefused.length = 0
 }
 
 export const mockLSHandler = async (
@@ -736,6 +782,7 @@ export const mockLSHandler = async (
         contextId: ContextId
       }
       executionContexts.set(data_.contextId, sendMessage)
+      pushedExecutionContexts.delete(data_.contextId)
       setTimeout(
         () =>
           sendMessage({
@@ -760,6 +807,21 @@ export const mockLSHandler = async (
       mockCallSampleRequests.push({ expressionId, call })
       if (mockCallSamplingUnsupported)
         return Promise.reject({ code: -32601, message: 'Method not found' })
+      // Strict, as a real engine may be: the context must exist and have its first stack item.
+      if (!executionContexts.has(contextId)) {
+        mockCallSampleRefused.push({ contextId, reason: 'no such context' })
+        return Promise.reject({
+          code: ErrorCode.CONTEXT_NOT_FOUND,
+          message: `Context ${contextId} not found.`,
+        })
+      }
+      if (!pushedExecutionContexts.has(contextId)) {
+        mockCallSampleRefused.push({ contextId, reason: 'stack is empty' })
+        return Promise.reject({
+          code: ErrorCode.EMPTY_STACK,
+          message: `Context ${contextId} has an empty stack.`,
+        })
+      }
       if (call != null) {
         const totalCalls = mockCallSampleTotal
         setTimeout(
@@ -787,6 +849,14 @@ export const mockLSHandler = async (
     case 'executionContext/push':
     case 'executionContext/pop':
     case 'executionContext/recompute': {
+      const { contextId } = params as { contextId?: ContextId }
+      if (contextId != null && !executionContexts.has(contextId))
+        return Promise.reject({
+          code: ErrorCode.CONTEXT_NOT_FOUND,
+          message: `Context ${contextId} not found.`,
+        })
+      if (method === 'executionContext/push' && contextId != null)
+        pushedExecutionContexts.add(contextId)
       return {}
     }
     case 'search/getSuggestionsDatabase':
@@ -1362,7 +1432,9 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
   } else if (room.startsWith('mock-')) {
     const fileContents = srcFiles[room.slice('mock-'.length)]
     if (fileContents) {
-      new Ast.MutableModule(doc).syncToCode(fileContents)
+      const mod = new Ast.MutableModule(doc)
+      mod.syncToCode(fileContents)
+      if (room === 'mock-Main.enso') applyMockOpenFrames(mod)
       mockModuleDocs.add(doc)
     }
   }

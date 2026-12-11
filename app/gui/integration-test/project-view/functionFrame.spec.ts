@@ -1,11 +1,14 @@
 import { expect, test, type Locator } from 'integration-test/base'
 import {
+  dropMockExecutionContexts,
+  mockCallSampleRefused,
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleDelay,
   setMockCallSampleTotal,
   setMockCallSamplingUnsupported,
   setMockMainFile,
+  setMockOpenFrames,
 } from 'integration-test/mock/lsHandler'
 import {
   anyVisualization,
@@ -447,5 +450,64 @@ test.describe('Function frames: layout', () => {
     await expect(stepper).toContainText('call 2 of 3')
     await expect(anyVisualization(body.nth(0))).toBeVisible()
     expect(await frame(page).boundingBox()).toEqual(frameBox)
+  })
+})
+
+/**
+ * The engine selects calls only on a context that exists and has had its stack pushed (the mock is
+ * strict about that: it refuses a request earlier), so the IDE must send the selection of a frame
+ * that was open when the project was loaded only then, and again for a context made anew.
+ */
+test.describe('Function frames: selections and the execution context', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      // `result` has its frame saved open, as a reopened project has it.
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        )
+        setMockOpenFrames([{ binding: 'result', call: 2 }])
+      },
+    },
+  })
+
+  test('a frame open at load gets its samples once the context is ready', async ({
+    editorPage,
+    page,
+  }) => {
+    await expect(bodyNodes(page)).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(stepper.getByRole('button', { name: 'Next call' })).toBeEnabled()
+    await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeEnabled()
+    // Nothing was sent too early.
+    expect(mockCallSampleRefused).toEqual([])
+    expect(mockCallSampleRequests.at(-1)?.call).toBe(2)
+    await expect(frameSummary(editorPage.locateNodes('result'))).toHaveCount(0)
+  })
+
+  test('a context made anew is told the selection again', async ({ editorPage, page }) => {
+    await expect(editorPage.locateNodes('result')).toBeVisible()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    const before = mockCallSampleRequests.length
+    // The engine forgets its contexts; the next request finds none and the IDE creates it again.
+    dropMockExecutionContexts()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    expect(mockCallSampleRequests.length).toBeGreaterThan(before)
+    expect(mockCallSampleRequests.at(-1)?.call).toBe(3)
+    // The only refusal is the one the dropped context deserved; none is for an empty stack.
+    expect(mockCallSampleRefused.every(({ reason }) => reason === 'no such context')).toBe(true)
   })
 })
