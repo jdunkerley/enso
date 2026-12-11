@@ -135,8 +135,14 @@ Read-only for now (#977):
   `GraphDb.updateNodes` while the frame is open, so values, hover and
   visualizations work unchanged. Their `position` is not metadata: the graph
   store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory.
-  Anything that iterates `nodeIdToNode` for editing must skip them: selection
-  (`isValid`), displacement and the output ports already do.
+  They are read-only: anything that iterates `nodeIdToNode` for editing or for
+  layout must skip them (`node.frameHost != null`). Selection (`isValid`),
+  displacement, tidy up, the snap grid, the appearance cache, collapsing (a body
+  node counts as its host), the MCP tools (the lambda is part of the host's
+  code) and the store's `deleteNodes`, `setNodeContent` and `setNodePosition(s)`
+  do. `getIdentDefiningNode` finds the nodes of the graph only. A frame with
+  zero calls clears its lines' values, and a node that holds no lambda any more
+  loses its `frame` metadata.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.
