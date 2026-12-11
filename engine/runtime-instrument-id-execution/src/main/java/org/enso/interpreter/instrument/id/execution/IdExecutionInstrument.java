@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.enso.interpreter.node.ClosureRootNode;
 import org.enso.interpreter.node.EnsoRootNode;
 import org.enso.interpreter.node.ExpressionNode;
+import org.enso.interpreter.node.callable.ExecuteCallNodeGen;
 import org.enso.interpreter.node.callable.FunctionCallInstrumentationNode;
 import org.enso.interpreter.node.expression.debug.EvalNode;
 import org.enso.interpreter.runtime.EnsoContext;
@@ -208,8 +209,10 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     }
 
     /**
-     * Runs a tail call where it was made, as the caller's call would have run it: its warnings are
-     * attached to its result (LoopingCallOptimiserNode), and a panic leaves unchanged.
+     * Runs a tail call where it was made, as the caller's loop would have run it
+     * (LoopingCallOptimiserNode): with the caller info the call carries (`Debug.eval` needs the
+     * caller's frame and scope), further tail calls in a loop, its warnings attached to its result,
+     * and a panic leaving unchanged.
      *
      * @param node the node running it
      * @param tailCallException the tail call
@@ -217,16 +220,22 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      */
     @CompilerDirectives.TruffleBoundary
     private static Object runTailCall(Node node, TailCallException tailCallException) {
+      var state = EnsoContext.get(node).currentState();
+      var executeCall = ExecuteCallNodeGen.getUncached();
+      var function = tailCallException.getFunction();
+      var callerInfo = tailCallException.getCallerInfo();
+      var arguments = tailCallException.getArguments();
       Object result;
-      try {
-        var state = EnsoContext.get(node).currentState();
-        var functionCall =
-            new FunctionCallInstrumentationNode.FunctionCall(
-                tailCallException.getFunction(), state, tailCallException.getArguments());
-        result = InteropLibrary.getFactory().getUncached().execute(functionCall);
-      } catch (InteropException e) {
-        var ctx = EnsoContext.get(node);
-        throw ctx.raiseAssertionPanic(node, null, e);
+      while (true) {
+        try {
+          result = executeCall.executeCall(null, function, callerInfo, state, arguments);
+          break;
+        } catch (TailCallException next) {
+          // the loop drops a further tail call's warnings (RepeatedCallNode)
+          function = next.getFunction();
+          callerInfo = next.getCallerInfo();
+          arguments = next.getArguments();
+        }
       }
       var warnings = tailCallException.getWarnings();
       return warnings == null

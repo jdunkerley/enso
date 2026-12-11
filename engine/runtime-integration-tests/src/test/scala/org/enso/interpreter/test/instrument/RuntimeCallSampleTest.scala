@@ -1677,4 +1677,35 @@ class RuntimeCallSampleTest
     val interrupted = receiveInterrupted(contextId, interrupt)
     sampleUpdates(interrupted) shouldBe empty
   }
+
+  it should "run a sampled lambda's tail call that needs the caller's frame as without a selection" in {
+    val tail   = "@Tail_Call Debug.eval \"item * 2\""
+    val lambda = s"item-> $tail"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("tail", lambda, tail),
+        ("mainLast", "    result\n", "result")
+      ),
+      header =
+        "from Standard.Base import all\nimport Standard.Base.Runtime.Debug\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visResult, attached) = attachToText(contextId, program.id("mainLast"))
+    visualizationTexts(attached, visResult) shouldEqual Seq("[25.0, 16, 40]")
+    val (visTail, _) = attachToText(contextId, program.id("tail"))
+
+    // call 1 is a candidate, call 2 is sampled, call 3 is skipped
+    val sampled = setCallSample(contextId, program.id("lambda"), Some(2))
+    visualizationTexts(sampled, visResult) shouldEqual Seq("[25.0, 16, 40]")
+    visualizationTexts(sampled, visTail) shouldEqual Seq("16")
+    samplesIn(sampled) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+  }
 }
