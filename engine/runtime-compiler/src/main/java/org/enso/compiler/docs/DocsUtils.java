@@ -30,20 +30,45 @@ final class DocsUtils {
   static String toSignature(Method.Explicit m) {
     var sb = new StringBuilder();
     sb.append(m.methodName().name());
-    var ret = processFnBody(m.body(), m.isStatic(), sb);
+    var ret = processFnBody(m.body(), m.isStatic(), signatureParameters(m), sb);
     sb.append(" -> ").append(ret);
     return sb.toString();
   }
 
-  private static String processFnBody(Expression body, boolean isStatic, StringBuilder sb) {
+  /**
+   * The parameter types of the signature line of {@code method}, {@code foo : A -> B -> C} giving
+   * {@code A, B}; empty without one. {@code self} has no parameter on a signature line.
+   */
+  private static List<Expression> signatureParameters(IR method) {
+    var meta = method.passData().get(TypeSignatures$.MODULE$);
+    if (meta.isDefined()
+        && meta.get() instanceof TypeSignatures.Signature sig
+        && sig.signature() instanceof Type.Function fn) {
+      return asJava(fn.args());
+    }
+    return List.of();
+  }
+
+  /**
+   * @param signature the parameter types of the method's signature line, see {@link
+   *     #signatureParameters}
+   */
+  private static String processFnBody(
+      Expression body, boolean isStatic, List<Expression> signature, StringBuilder sb) {
     if (body instanceof Lambda fn) {
       var first = isStatic;
+      var next = 0;
       for (var a : asJava(fn.arguments())) {
+        Expression fromSignature = null;
+        if (!(a.name() instanceof Name.Self)) {
+          fromSignature = next < signature.size() ? signature.get(next) : null;
+          next++;
+        }
         if (first) {
           first = false;
           continue;
         }
-        sb.append(" ").append(toSignature(a));
+        sb.append(" ").append(toSignature(a, fromSignature));
       }
       return extractTypeOrAny(fn.body());
     }
@@ -53,7 +78,7 @@ final class DocsUtils {
   static String toSignature(Method.Conversion m) {
     var sb = new StringBuilder();
     sb.append(m.methodName().name());
-    processFnBody(m.body(), true, sb);
+    processFnBody(m.body(), true, List.of(), sb);
     return sb.toString();
   }
 
@@ -76,6 +101,16 @@ final class DocsUtils {
   }
 
   static String toSignature(DefinitionArgument a) {
+    return toSignature(a, null);
+  }
+
+  /**
+   * @param fromSignature the argument's parameter type on the method's signature line, or {@code
+   *     null}. An argument without an inline ascription takes it when it is a function type, so its
+   *     labels show: {@code map : ((item : Any) -> Any) -> Vector Any} / {@code map self function}
+   *     renders {@code function:((item:Any) -> Any)}. Note [Named Parameters In Function Types].
+   */
+  private static String toSignature(DefinitionArgument a, Expression fromSignature) {
     var sb = new StringBuilder();
     if (a.suspended()) {
       sb.append("~");
@@ -83,7 +118,11 @@ final class DocsUtils {
     var name = argName(a);
     sb.append(name);
     if (!ConstantsNames.SELF_ARGUMENT.equals(name)) {
-      var type = extractTypeOrAny(a);
+      var type =
+          fromSignature instanceof Type.Function fn
+                  && a.passData().get(TypeSignatures$.MODULE$).isEmpty()
+              ? extractFromSignature(fn)
+              : extractTypeOrAny(a);
       sb.append(":").append(type);
     }
     if (a.defaultValue().isDefined()) {

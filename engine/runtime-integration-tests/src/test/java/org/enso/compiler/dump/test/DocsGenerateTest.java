@@ -425,6 +425,46 @@ public class DocsGenerateTest {
         sig);
   }
 
+  /**
+   * A function-typed argument without an inline ascription takes its type, labels included, from
+   * the method's signature line, as the suggestion database does.
+   */
+  @Test
+  public void functionTypeFromASignatureLine() throws Exception {
+    var code =
+        """
+        type A
+        type B
+
+        type C
+            Value v
+
+            each : ((item : A) -> B) -> B
+            each self function = function self.v
+
+        one : ((index : A) -> (item : A) -> B) -> B
+        one function = function A A
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureOnly", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    assertEquals(
+        "A module method",
+        "one function:((index:local.SignatureOnly.Main.A) -> (item:local.SignatureOnly.Main.A)"
+            + " -> local.SignatureOnly.Main.B) -> Standard.Base.Any.Any",
+        sigs.get("one"));
+    assertEquals(
+        "An instance method: self takes no type from the signature line",
+        "each self function:((item:local.SignatureOnly.Main.A) -> local.SignatureOnly.Main.B)"
+            + " -> Standard.Base.Any.Any",
+        sigs.get("each"));
+  }
+
   @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =
