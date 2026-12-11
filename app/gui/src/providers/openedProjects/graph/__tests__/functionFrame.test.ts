@@ -97,3 +97,18 @@ test('a lambda in nested parentheses', () => {
   expect(frame!.lambda.code()).toBe('item-> item')
   expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
 })
+
+test.each([
+  ['prices.map ((item) -> item * 2)', 'item'],
+  ['prices.map ((item : Integer) -> item * 2)', 'item'],
+  ['prices.fold 0 ((acc) -> (item : Integer) -> acc + item)', 'acc, item'],
+])('parentheses and a type around a parameter do not change its name: `%s`', (code, names) => {
+  const frame = frameOf(code)
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(names.split(', '))
+  // The pattern is the identifier the binding analysis binds.
+  for (const input of frame!.inputs) {
+    expect(input.pattern).toBeInstanceOf(Ast.Ident)
+    expect(input.pattern.code()).toBe(input.name)
+  }
+})

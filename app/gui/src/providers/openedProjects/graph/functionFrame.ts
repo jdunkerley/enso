@@ -6,7 +6,7 @@ const LAMBDA_OPERATOR = '->'
 
 /** A parameter of the frame's lambda: an input chip of the frame. */
 export interface FrameInput {
-  /** The parameter's pattern AST, */
+  /** The parameter's pattern AST, without parentheses and type. */
   pattern: Ast.Ast
   name: string
 }
@@ -54,6 +54,16 @@ function asLambda(ast: Ast.Ast | undefined): Ast.OprApp | undefined {
   return opr.ok && opr.value.code() === LAMBDA_OPERATOR ? ast : undefined
 }
 
+/**
+ * The parameter a lambda's left-hand side binds: `item` for `item`, `(item)` and
+ * `(item : Integer)`. It is the identifier the binding analysis binds, so the edges from the
+ * parameter start at it.
+ */
+function parameterPattern(lhs: Ast.Expression): Ast.Ast {
+  const pattern = Ast.unwrapGroups(lhs)
+  return pattern instanceof Ast.TypeAnnotated ? parameterPattern(pattern.expression) : pattern
+}
+
 function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
   if (statement instanceof Ast.Assignment) {
     const expression = statement.expression
@@ -83,7 +93,8 @@ export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   const inputs: FrameInput[] = []
   let body: Ast.Expression = lambda
   for (let inner = asLambda(body); inner; inner = asLambda(body)) {
-    inputs.push({ pattern: inner.lhs!, name: inner.lhs!.code() })
+    const pattern = parameterPattern(inner.lhs!)
+    inputs.push({ pattern, name: pattern.code() })
     body = inner.rhs!
   }
   const isBlock = body instanceof Ast.BodyBlock
