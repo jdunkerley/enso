@@ -107,4 +107,25 @@ public class ExecutionContextManagerTest {
     manager.setCallSample(contextId, lambda, Option.empty());
     assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
   }
+
+  @Test
+  public void aSelectionAskedAgainDuringARunStaysUnanswered() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    manager.create(contextId);
+    manager.setCallSample(contextId, lambda, call(1));
+    var answered = scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 1);
+
+    // a run starts, then a visualization of the body is attached and asks again
+    var asks = manager.getCallSampleAsks(contextId);
+    manager.markCallSampleUnanswered(contextId, lambda);
+    // the run had computed the body before: its sample does not answer the new ask
+    manager.markCallSamplesAnswered(contextId, answered, asks);
+    assertTrue(manager.getUnansweredCallSamples(contextId).contains(lambda));
+
+    // the next run answers it
+    manager.markCallSamplesAnswered(contextId, answered, manager.getCallSampleAsks(contextId));
+    assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
+  }
 }

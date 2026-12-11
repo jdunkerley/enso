@@ -17,13 +17,17 @@ import scala.collection.mutable
   * @param resolvedCallSamples the selected lambdas a run has found in a module
   *                            since they were selected (Note [A Selection
   *                            Ends With Its Lambda] in ProgramExecutionSupport)
+  * @param callSampleAsks how many times each selected lambda was asked to be
+  *                       answered again (Note [A Selection Is Answered Once]
+  *                       in CallSampler)
   */
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
   visualizations: VisualizationHolder,
   callSamples: mutable.Map[ExpressionId, Int]      = mutable.Map(),
   unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set(),
-  resolvedCallSamples: mutable.Set[ExpressionId]   = mutable.Set()
+  resolvedCallSamples: mutable.Set[ExpressionId]   = mutable.Set(),
+  callSampleAsks: mutable.Map[ExpressionId, Long]  = mutable.Map()
 ) {
   def close(): Unit = {
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())
