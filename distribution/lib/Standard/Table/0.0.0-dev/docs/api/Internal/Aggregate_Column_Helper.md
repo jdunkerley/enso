@@ -4,7 +4,7 @@
 - type Internal_Order_By_Column_Reference
     - Value column:Standard.Base.Any.Any direction:Standard.Base.Any.Any
 - type Validated_Aggregate_Columns
-    - Value key_columns:(Standard.Base.Data.Vector.Vector Standard.Table.Column.Column) valid_columns:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) problems:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) old_style:Standard.Base.Data.Boolean.Boolean
+    - Value key_columns:(Standard.Base.Data.Vector.Vector Standard.Table.Column.Column) valid_columns:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Table.Aggregate_Column.Aggregate_Column)) problems:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) old_style:Standard.Base.Data.Boolean.Boolean
 - all_same_column aggregates:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - default_aggregate_column_name aggregate_column:Standard.Base.Any.Any include_column:Standard.Base.Any.Any= -> Standard.Base.Any.Any
 - invoke_java_aggregator name:Standard.Base.Any.Any aggregate_column:Standard.Base.Any.Any indexes:Standard.Base.Any.Any -> Standard.Base.Any.Any

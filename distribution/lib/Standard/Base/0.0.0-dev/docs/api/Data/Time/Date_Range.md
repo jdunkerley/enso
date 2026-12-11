@@ -7,8 +7,8 @@
     - at self index:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Data.Time.Date.Date!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - contains self value:Standard.Base.Data.Time.Date.Date -> Standard.Base.Data.Boolean.Boolean
     - default_column_name self -> Standard.Base.Any.Any
-    - each self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - each_with_index self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - each self function:((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - each_with_index self function:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Nothing.Nothing) -> Standard.Base.Any.Any
     - end self -> Standard.Base.Data.Time.Date.Date
     - filter self filter:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Time.Date.Date)
     - find self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any
@@ -26,7 +26,7 @@
     - new start:Standard.Base.Data.Time.Date.Date= end:Standard.Base.Data.Time.Date.Date= step:(Standard.Base.Data.Time.Date_Period.Date_Period|Standard.Base.Data.Time.Period.Period)= -> Standard.Base.Data.Time.Date_Range.Date_Range!Standard.Base.Errors.Illegal_Argument.Illegal_Argument
     - new_internal start:Standard.Base.Any.Any end:Standard.Base.Any.Any increasing:Standard.Base.Any.Any step:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - not_empty self -> Standard.Base.Data.Boolean.Boolean
-    - partition self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) -> (Standard.Base.Data.Pair.Pair Standard.Base.Any.Any Standard.Base.Any.Any)
+    - partition self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) -> (Standard.Base.Data.Pair.Pair (Standard.Base.Data.Vector.Vector Standard.Base.Data.Time.Date.Date) (Standard.Base.Data.Vector.Vector Standard.Base.Data.Time.Date.Date))
     - pretty self -> Standard.Base.Any.Any
     - reduce self function:((accumulator:Standard.Base.Data.Time.Date.Date) -> (item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Time.Date.Date) ~if_empty:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - reverse self -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Time.Date.Date)

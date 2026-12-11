@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.EDI.EDI_Format
 - type EDI_Definition
-    - Custom structure:Standard.Base.Data.Text.Text field_map:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text Standard.Base.Any.Any)=
+    - Custom structure:Standard.Base.Data.Text.Text field_map:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text (Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text))=
     - EDI_822
     - From_Json path:Standard.Base.Any.Any
     - Raw_Segments

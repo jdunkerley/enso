@@ -36,8 +36,8 @@
     - uri self -> Standard.Base.Data.Text.Text
     - version_id self -> (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)
     - versions self -> (Standard.Base.Data.Vector.Vector Standard.AWS.S3.S3_File.S3_File)
-    - with_input_stream self open_options:Standard.Base.Data.Vector.Vector action:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - with_output_stream self open_options:Standard.Base.Data.Vector.Vector action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - with_input_stream self open_options:Standard.Base.Data.Vector.Vector action:(Standard.Base.System.Input_Stream.Input_Stream -> Standard.Base.Any.Any!Standard.Base.Errors.File_Error.File_Error) -> Standard.Base.Any.Any
+    - with_output_stream self open_options:Standard.Base.Data.Vector.Vector action:(Standard.Base.System.Output_Stream.Output_Stream -> Standard.Base.Any.Any!Standard.Base.Errors.File_Error.File_Error) -> Standard.Base.Any.Any
 - type S3_File_Comparator
     - compare x:Standard.Base.Any.Any y:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - hash x:Standard.Base.Any.Any -> Standard.Base.Any.Any

@@ -7,21 +7,19 @@ The IR itself lives in `engine/runtime-parser`.
 ## Conventions
 
 - **A new IR node has to be handled in several passes.** Typing-related nodes
-  (`Type.Function`, `Type.Error`, `type.Set.*`) are built by
+  (`Type.Ascription`, `Type.Error`, `type.Set.*`) are built by
   `pass/resolve/TypeFunctions.scala` from applications of the operator names in
-  its `knownTypingFunctions`, walked by `pass/analyse/DataflowAnalysis.scala`,
-  and read by `pass/analyse/types/TypeCheckAlgorithm.java`. Grep for an existing
-  node's name to find every site.
-- **A function type's parameter may be named**: `(item : Any) -> Any`. In the IR
-  it is a `Type.Ascription` of a lowercase `Name.Literal`, directly in
-  `Type.Function.args`; the name is descriptive only (no run-time check, never
-  looked up). `pass/resolve/NamedParameters.java` recognises it, and a pass that
-  walks types goes through its `mapTypes` (`TypeSignatures`, `TypeNames`,
-  `GlobalNames`, `AliasAnalysis`, which defines the name in a scope of its own,
-  and the renderers `SuggestionBuilder` and `DocsUtils`). Code that reads the
-  arguments of a method's signature (`SuspendedArguments.toSegments`) must
-  unwrap a name with `NamedParameters.typeOf`. Note [Named Parameters In
-  Function Types].
+  its `knownTypingFunctions` (`Type.Function` by `TreeToIr.translateType`),
+  walked by `pass/analyse/DataflowAnalysis.scala`, and read by
+  `pass/analyse/types/TypeCheckAlgorithm.java`. Grep for an existing node's name
+  to find every site.
+- **A function type's parameter may carry a label**: `(item : Any) -> Any`. The
+  label is descriptive only (no run-time check, never looked up). It is data on
+  the IR node, `Type.Function.labels` (`labelOf(i)`), set where `TreeToIr`
+  builds the function type; the parameter itself is the bare type. So no pass
+  that walks a type needs a special case. Only the renderers read it
+  (`SuggestionBuilder`, `DocsUtils`). Note [Named Parameters In Function Types]
+  in `Type.java`.
 - **`pass/lint/ArgumentDisplayCheck`** (`Warning.ArgumentDisplay`) checks the
   `arguments:` map of a definition's doc front matter (block form only): an
   unknown argument, an argument without a default, an unknown value (not

@@ -26,48 +26,48 @@
     - at self index:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - build function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Data.Vector.Vector
     - build_multiple count:Standard.Base.Data.Numbers.Integer function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Vector.Vector)
-    - collect seq:Standard.Base.Any.Any element:(Standard.Base.Any.Any -> Standard.Base.Any.Any) next:(Standard.Base.Any.Any -> Standard.Base.Any.Any) limit:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= stop_at:(Standard.Base.Any.Any -> Standard.Base.Data.Boolean.Boolean)= -> Standard.Base.Any.Any
+    - collect seq:Standard.Base.Any.Any element:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) next:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) limit:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= stop_at:((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)= -> Standard.Base.Any.Any
     - contains self elem:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - distinct self on:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - distinct self on:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)= -> Standard.Base.Any.Any
     - drop self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> Standard.Base.Any.Any
-    - duplicates self on:Standard.Base.Any.Any= -> Standard.Base.Any.Any
-    - each self f:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - each_with_index self f:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - duplicates self on:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)= -> Standard.Base.Any.Any
+    - each self f:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - each_with_index self f:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - fill length:Standard.Base.Any.Any item:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - filter self filter:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
-    - filter_with_index self predicate:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - filter_with_index self predicate:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean) -> Standard.Base.Any.Any
     - find self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - first self -> Standard.Base.Any.Any
-    - flat_map self function:Standard.Base.Any.Any on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
+    - flat_map self function:((item:Standard.Base.Any.Any) -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)) on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
     - flatten self -> Standard.Base.Any.Any
-    - fold self init:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - fold_with_index self init:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - fold self init:Standard.Base.Any.Any function:((accumulator:Standard.Base.Any.Any) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - fold_with_index self init:Standard.Base.Any.Any function:((accumulator:Standard.Base.Any.Any) -> (index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - from_array array:Standard.Base.Data.Array.Array -> Standard.Base.Data.Vector.Vector
     - from_polyglot_array array:Standard.Base.Any.Any -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)
     - get self index:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any
-    - index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - index_of self condition:(Standard.Base.Any.Any|Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - insert self at:Standard.Base.Any.Any= item:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - is_empty self -> Standard.Base.Any.Any
     - join self separator:Standard.Base.Data.Text.Text= prefix:Standard.Base.Data.Text.Text= suffix:Standard.Base.Data.Text.Text= -> Standard.Base.Any.Any
     - last self -> Standard.Base.Any.Any
-    - last_index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - last_index_of self condition:(Standard.Base.Any.Any|Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - length self -> Standard.Base.Any.Any
-    - map self function:Standard.Base.Any.Any on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
-    - map_with_index self function:Standard.Base.Any.Any on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
-    - new length:Standard.Base.Any.Any constructor:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - map self function:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
+    - map_with_index self function:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) on_problems:(Standard.Base.Errors.Problem_Behavior.Problem_Behavior|Standard.Base.Data.Vector.No_Wrap)= -> Standard.Base.Any.Any
+    - new length:Standard.Base.Any.Any constructor:((index:Standard.Base.Data.Numbers.Integer) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - not_empty self -> Standard.Base.Any.Any
     - pad self n:Standard.Base.Any.Any elem:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - partition self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
-    - partition_with_index self predicate:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - partition_with_index self predicate:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean) -> Standard.Base.Any.Any
     - pretty self -> Standard.Base.Any.Any
-    - reduce self function:Standard.Base.Any.Any ~if_empty:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - reduce self function:((accumulator:Standard.Base.Any.Any) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) ~if_empty:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - remove self at:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - reverse self -> Standard.Base.Any.Any
-    - running_fold self init:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - running_fold self init:Standard.Base.Any.Any function:((accumulator:Standard.Base.Any.Any) -> (item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - second self -> Standard.Base.Any.Any
     - short_display_text self max_entries:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - slice self start:Standard.Base.Any.Any end:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - sort self order:Standard.Base.Any.Any= on:Standard.Base.Any.Any= by:Standard.Base.Any.Any= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
+    - sort self order:Standard.Base.Any.Any= on:(((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= by:((Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering|Standard.Base.Nothing.Nothing))|Standard.Base.Nothing.Nothing)= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
     - take self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> Standard.Base.Any.Any
     - to_array self -> Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any

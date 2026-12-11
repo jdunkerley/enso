@@ -4,22 +4,37 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.util.ArrayList;
+import java.util.TreeSet;
+import org.enso.common.MethodNames;
+import org.enso.compiler.core.IR;
+import org.enso.compiler.core.ir.Name;
+import org.enso.compiler.core.ir.Type;
+import org.enso.compiler.pass.resolve.TypeSignatures;
+import org.enso.compiler.pass.resolve.TypeSignatures$;
 import org.enso.test.utils.ContextUtils;
 import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.Source;
 import org.junit.After;
 import org.junit.ClassRule;
 import org.junit.Test;
 
 /**
- * A parameter of a function type may be named: {@code (item : Any) -> Any}. The name is descriptive
- * only; the type resolves as if it were {@code Any -> Any}.
+ * A parameter of a function type may carry a label: {@code (item : Any) -> Any}. The label is
+ * descriptive only; the type resolves as if it were {@code Any -> Any}. See Note [Named Parameters
+ * In Function Types].
  */
 public class NamedFunctionTypesTest {
   @ClassRule public static final ContextUtils ctx = ContextUtils.createDefault();
 
+  /** The context the tests run in; {@link NamedFunctionTypesStaticAnalysisTest} replaces it. */
+  protected ContextUtils ctx() {
+    return ctx;
+  }
+
   @After
   public void resetOut() {
-    ctx.resetOut();
+    ctx().resetOut();
   }
 
   @Test
@@ -43,8 +58,8 @@ public class NamedFunctionTypesTest {
             IO.println ((My.Value 3).apply2 i-> x-> x+i)
             IO.println (my_map [1, 2] (x-> x*2))
         """;
-    ctx.evalModule(code, "named_function_types", "main");
-    assertEquals("4\n3\n[2, 4]\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_function_types", "main");
+    assertEquals("4\n3\n[2, 4]\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -58,7 +73,7 @@ public class NamedFunctionTypesTest {
 
         main = my_fold 10 (acc-> x-> acc+x) [1, 2, 3]
         """;
-    var res = ctx.evalModule(code, "named_fold", "main");
+    var res = ctx().evalModule(code, "named_fold", "main");
     assertEquals(16, res.asInt());
   }
 
@@ -79,8 +94,8 @@ public class NamedFunctionTypesTest {
             IO.println ((Holder.Value (x-> x*3)).run 2)
             IO.println (apply (x-> x+1))
         """;
-    ctx.evalModule(code, "named_constructor", "main");
-    assertEquals("6\n11\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_constructor", "main");
+    assertEquals("6\n11\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -100,8 +115,8 @@ public class NamedFunctionTypesTest {
             IO.println ((My.Value 3).check (x-> x > 2))
             IO.println ((My.Value 3).check "t")
         """;
-    ctx.evalModule(code, "named_union", "main");
-    assertEquals("True\nt\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_union", "main");
+    assertEquals("True\nt\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -118,11 +133,11 @@ public class NamedFunctionTypesTest {
         main = (My.Value 3).apply x-> x+1
         """;
     try {
-      var res = ctx.evalModule(code, "named_missing", "main");
+      var res = ctx().evalModule(code, "named_missing", "main");
       fail("Expecting a compilation failure, not: " + res);
     } catch (PolyglotException e) {
       assertTrue("It is a syntax error: " + e.getMessage(), e.isSyntaxError());
-      var out = ctx.getOut();
+      var out = ctx().getOut();
       assertTrue(
           "Reports the missing type: " + out,
           out.contains("The name `Missing_Type` could not be found"));
@@ -170,12 +185,11 @@ public class NamedFunctionTypesTest {
   }
 
   /**
-   * An ascription anywhere but directly in the parameters of a function type keeps its meaning (the
-   * name is looked up as a type name). The outcome is the one of the compiler before named
-   * parameters existed: ``The name `x` could not be found``.
+   * A labelled result is rejected with its own message. (Before labels existed, the name was looked
+   * up as a type: ``The name `x` could not be found``.)
    */
   @Test
-  public void anAscriptionOutsideTheParametersKeepsItsMeaning() {
+  public void aLabelledResultIsRejected() {
     var resultOnASignatureLine =
         compilationFailure(
             """
@@ -187,8 +201,8 @@ public class NamedFunctionTypesTest {
             main = foo 1
             """,
             "named_result_ascription");
-    assertTrue(
-        resultOnASignatureLine, resultOnASignatureLine.contains("The name `x` could not be found"));
+    assertTrue(resultOnASignatureLine, resultOnASignatureLine.contains(ONLY_PARAMETERS));
+    assertTrue(resultOnASignatureLine, !resultOnASignatureLine.contains("`x`"));
 
     var resultInAnArgument =
         compilationFailure(
@@ -203,12 +217,15 @@ public class NamedFunctionTypesTest {
             main = (My.Value 3).apply x-> x
             """,
             "named_result_ascription_arg");
-    assertTrue(resultInAnArgument, resultInAnArgument.contains("The name `x` could not be found"));
+    assertTrue(resultInAnArgument, resultInAnArgument.contains(ONLY_PARAMETERS));
   }
 
-  /** A parameter spelled like a type is not a name: the old meaning, an unknown type, is kept. */
+  /**
+   * A label spelled like a type is rejected with its own message. (Before labels existed: ``The
+   * name `Foo` could not be found``.)
+   */
   @Test
-  public void aParameterNamedLikeATypeIsNotANamedParameter() {
+  public void aLabelSpelledLikeATypeIsRejected() {
     var onASignatureLine =
         compilationFailure(
             """
@@ -220,7 +237,8 @@ public class NamedFunctionTypesTest {
             main = foo 1
             """,
             "named_upper_sig");
-    assertTrue(onASignatureLine, onASignatureLine.contains("The name `Foo` could not be found"));
+    assertTrue(onASignatureLine, onASignatureLine.contains(LOWER_CASE));
+    assertTrue(onASignatureLine, !onASignatureLine.contains("`Foo`"));
 
     var inAnArgument =
         compilationFailure(
@@ -235,7 +253,113 @@ public class NamedFunctionTypesTest {
             main = (My.Value 3).apply x-> x
             """,
             "named_upper_arg");
-    assertTrue(inAnArgument, inAnArgument.contains("The name `Foo` could not be found"));
+    assertTrue(inAnArgument, inAnArgument.contains(LOWER_CASE));
+  }
+
+  /**
+   * A label spelled like a type is rejected even when that name resolves. On {@code develop} before
+   * labels this compiled: {@code Integer : Text} was looked up as a type and meant nothing. This
+   * differs from {@code develop} on purpose: Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void aLabelSpelledLikeAResolvedTypeIsRejected() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            f : (Integer : Text) -> Integer
+            f x = 1
+
+            main = f "a"
+            """,
+            "named_upper_resolved");
+    assertTrue(res, res.contains(LOWER_CASE));
+  }
+
+  /**
+   * A labelled result is rejected even when a binding of that name exists. On {@code develop}
+   * before labels this compiled: {@code x} was looked up and found the module binding. This differs
+   * from {@code develop} on purpose: Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void aLabelledResultIsRejectedEvenWhenItsNameIsBound() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            x = 0
+
+            foo : Integer -> (x : Integer)
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_result_bound");
+    assertTrue(res, res.contains(ONLY_PARAMETERS));
+  }
+
+  /**
+   * Whether a label is spelled like a type is the parser's own classification, so an upper-case
+   * letter outside the Basic Multilingual Plane (U+1D400, a mathematical bold capital A) counts as
+   * upper case.
+   */
+  @Test
+  public void aLabelStartingWithASupplementaryUpperCaseLetterIsRejected() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : (𝐀 : Any) -> Any
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_upper_supplementary");
+    assertTrue(res, res.contains(LOWER_CASE));
+  }
+
+  /**
+   * A leading underscore is allowed: {@code _item} is a variable name elsewhere in Enso (a binding,
+   * a constructor field), so it is a label here.
+   */
+  @Test
+  public void aLabelMayStartWithAnUnderscore() {
+    var code =
+        """
+        from Standard.Base import all
+
+        apply_to_one : ((_item : Integer) -> Integer) -> Integer
+        apply_to_one function = function 1
+
+        main = apply_to_one (x-> x + 41)
+        """;
+    var res = ctx().evalModule(code, "named_underscore", "main");
+    assertEquals(42, res.asInt());
+  }
+
+  /**
+   * {@code (~action : Any)} is not a label: a suspended parameter is spelled with the {@code
+   * Suspended} type, {@code (action : Suspended)}.
+   */
+  @Test
+  public void aSuspendedNameIsNotALabel() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : ((~action : Any) -> Any) -> Any
+            foo function = function 1
+
+            main = foo (x-> x)
+            """,
+            "named_tilde");
+    assertTrue(res, !res.contains(LOWER_CASE));
+    assertTrue(res, !res.contains(ONLY_PARAMETERS));
+    assertTrue(res, !res.contains("`action`"));
   }
 
   /** {@code (x : Suspended)} suspends the argument exactly as {@code Suspended} does. */
@@ -260,10 +384,15 @@ public class NamedFunctionTypesTest {
             IO.println (ignore_named (Panic.throw "unused"))
             IO.println (ignore_second 2 (IO.println "evaluated second"))
         """;
-    ctx.evalModule(code, "named_suspended", "main");
+    ctx().evalModule(code, "named_suspended", "main");
     // The unused arguments are reported as warnings; only the program's output matters.
     var output =
-        ctx.getStdOut().replace("\r\n", "\n").lines().filter(l -> !l.contains("warning:")).toList();
+        ctx()
+            .getStdOut()
+            .replace("\r\n", "\n")
+            .lines()
+            .filter(l -> !l.contains("warning:"))
+            .toList();
     assertEquals(java.util.List.of("1", "1", "1", "2"), output);
   }
 
@@ -281,8 +410,8 @@ public class NamedFunctionTypesTest {
             h = ((x-> x*2) : (item : Integer) -> Integer) 4
             IO.println h
         """;
-    ctx.evalModule(code, "named_expression_ascription", "main");
-    assertEquals("3\n3\n8\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_expression_ascription", "main");
+    assertEquals("3\n3\n8\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -303,8 +432,8 @@ public class NamedFunctionTypesTest {
             f = (x-> x+1) : Text | ((item : Integer) -> Integer)
             IO.println (f 2)
         """;
-    ctx.evalModule(code, "named_expression_union", "main");
-    assertEquals("3\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_expression_union", "main");
+    assertEquals("3\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -321,8 +450,8 @@ public class NamedFunctionTypesTest {
             IO.println (f 2)
             IO.println (g 1 2)
         """;
-    ctx.evalModule(code, "named_local_signature", "main");
-    assertEquals("3\n3\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_local_signature", "main");
+    assertEquals("3\n3\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   /**
@@ -339,8 +468,8 @@ public class NamedFunctionTypesTest {
             k (a : Integer) (function : (index : Integer) -> (item : Integer) -> Integer) = function a 2
             IO.println (k 1 (i-> x-> i+x))
         """;
-    ctx.evalModule(code, "named_local_function", "main");
-    assertEquals("3\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_local_function", "main");
+    assertEquals("3\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -363,8 +492,8 @@ public class NamedFunctionTypesTest {
             f = (n-> x-> x*n) : Integer -> ((item : Integer) -> Integer)
             IO.println ((f 2) 5)
         """;
-    ctx.evalModule(code, "named_return_type", "main");
-    assertEquals("5\n4\n10\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_return_type", "main");
+    assertEquals("5\n4\n10\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -383,8 +512,8 @@ public class NamedFunctionTypesTest {
             f = (cb-> cb 1) : (callback : (item : Integer) -> Integer) -> Integer
             IO.println (f (x-> x+1))
         """;
-    ctx.evalModule(code, "named_nested", "main");
-    assertEquals("13\n2\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_nested", "main");
+    assertEquals("13\n2\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -406,8 +535,8 @@ public class NamedFunctionTypesTest {
             v = [(x-> x)] : Vector ((item : Integer) -> Integer)
             IO.println v.length
         """;
-    ctx.evalModule(code, "named_type_application", "main");
-    assertEquals("2\n1\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_type_application", "main");
+    assertEquals("2\n1\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   /**
@@ -447,8 +576,8 @@ public class NamedFunctionTypesTest {
             local (n : Integer) -> ((item : Integer) -> Integer) = x-> x*n
             IO.println ((local 2) 3)
         """;
-    ctx.evalModule(code, "named_inline_return", "main");
-    assertEquals("5\n6\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_inline_return", "main");
+    assertEquals("5\n6\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
   @Test
@@ -464,11 +593,173 @@ public class NamedFunctionTypesTest {
         main =
             IO.println ((make 2) 3)
         """;
-    ctx.evalModule(code, "named_block_last", "main");
-    assertEquals("5\n", ctx.getStdOut().replace("\r\n", "\n"));
+    ctx().evalModule(code, "named_block_last", "main");
+    assertEquals("5\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
-  private static String failureOfAscribing(String type, String moduleName) {
+  private static final String ONLY_PARAMETERS =
+      "Only the parameters of a function type can be labelled";
+  private static final String LOWER_CASE =
+      "A parameter label in a function type must be a variable name, such as `item` or `_item`,"
+          + " not a name that starts with an upper-case letter";
+
+  /**
+   * A lower-case name ascribed in a function type's parameter position is always a label, even when
+   * a binding of that name exists. On {@code develop} before labels, {@code label} here resolved to
+   * the module method, so {@code x} was not suspended and {@code ignore (Panic.throw "boom")}
+   * threw. This differs from {@code develop} on purpose: Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void aLabelIsALabelEvenWhenABindingOfThatNameExists() {
+    var code =
+        """
+        from Standard.Base import all
+
+        label = 0
+
+        ignore : (label : Suspended) -> Integer
+        ignore x = 1
+
+        main = ignore (Panic.throw "boom")
+        """;
+    var res = ctx().evalModule(code, "named_shadowing_binding", "main");
+    assertEquals(1, res.asInt());
+  }
+
+  /**
+   * A label adds no check: a valid function passes through a labelled and an unlabelled ascription
+   * alike, even when applied to a value its parameter type does not admit.
+   */
+  @Test
+  public void aLabelAddsNoCheckOnAValidFunction() {
+    var code =
+        """
+        from Standard.Base import all
+
+        main =
+            unnamed = (x-> x) : Integer -> Integer
+            named = (x-> x) : (item : Integer) -> Integer
+            [unnamed "text", named "text"].to_text
+        """;
+    var res = ctx().evalModule(code, "named_no_check", "main");
+    assertEquals("[text, text]", res.asString());
+  }
+
+  /**
+   * A labelled function type in every position the language has, compiled with all passes: the
+   * program runs, and after the pipeline no labelled parameter is left in the IR as a {@code
+   * Type.Ascription} of a name (the labels are data on {@code Type.Function}).
+   */
+  @Test
+  public void labelsInEveryPositionLeaveNoAscriptionBehind() {
+    var code =
+        """
+        from Standard.Base import all
+
+        type Holder (parameter : (item : Integer) -> Integer)
+            Value (callback : (item : Integer) -> Integer)
+
+            run self x = self.callback x
+
+            apply self (function : (index : Integer) -> (item : Integer) -> Integer) = function 0 1
+
+            choose self (condition : Text | ((item : Integer) -> Boolean)) = case condition of
+                t : Text -> t
+                f -> f 2
+
+            nested self (function : (callback : (item : Integer) -> Integer) -> Integer) = function (x-> x+1)
+
+            returning self (maker : Integer -> ((item : Integer) -> Integer)) = (maker 1) 2
+
+        my_fold : Integer -> ((accumulator : Integer) -> (item : Integer) -> Integer) -> Vector Integer -> Integer
+        my_fold init function vec = vec.fold init function
+
+        make : Integer -> ((item : Integer) -> Integer)
+        make n = x-> x+n
+
+        inline_make (n : Integer) -> ((item : Integer) -> Integer) = x-> x*n
+
+        count : Vector ((item : Integer) -> Integer) -> Integer
+        count fs = fs.length
+
+        count_inline (fs : Vector ((item : Integer) -> Integer)) = fs.length
+
+        block_last n =
+            f = x-> x+n
+            f : (item : Integer) -> Integer
+
+        main =
+            h = Holder.Value (x-> x*3)
+            local : (item : Integer) -> Integer
+            local x = x + 1
+            k (a : Integer) (function : (index : Integer) -> (item : Integer) -> Integer) = function a 2
+            local_make (n : Integer) -> ((item : Integer) -> Integer) = x-> x-n
+            f = (x-> x+1) : (item : Integer) -> Integer
+            g = ((x-> x*2) : (item : Integer) -> Integer) 4
+            u = (x-> x+1) : Text | ((item : Integer) -> Integer)
+            r = (n-> x-> x*n) : Integer -> ((item : Integer) -> Integer)
+            v = [(x-> x)] : Vector ((item : Integer) -> Integer)
+            nested = (cb-> cb 1) : (callback : (item : Integer) -> Integer) -> Integer
+            results = [h.run 2, h.apply (i-> x-> i+x), h.choose (x-> x > 1), h.nested (cb-> cb 10), h.returning make, my_fold 10 (acc-> x-> acc+x) [1, 2], (make 2) 3, (inline_make 2) 3, count [(x-> x)], count_inline [(x-> x)], (block_last 2) 3, local 1, k 1 (i-> x-> i+x), (local_make 5) 2, f 2, g, u 2, (r 2) 5, v.length, nested (x-> x+1)]
+            results.to_text
+        """;
+    var source = Source.newBuilder("enso", code, "Named_Everywhere.enso").buildLiteral();
+    var module = ctx().eval(source);
+    var assocType = module.invokeMember(MethodNames.Module.GET_ASSOCIATED_TYPE);
+    var main = module.invokeMember(MethodNames.Module.GET_METHOD, assocType, "main");
+    assertEquals(
+        "[6, 1, True, 11, 3, 13, 5, 6, 1, 1, 5, 2, 3, -3, 3, 8, 3, 10, 1, 2]",
+        main.execute().asString());
+
+    var runtimeModule = (org.enso.interpreter.runtime.Module) ctx().unwrapValue(module);
+    if (runtimeModule.getIr() == null) {
+      runtimeModule.compileScope(ctx().ensoContext());
+    }
+    var leftovers = new ArrayList<String>();
+    var labels = new TreeSet<String>();
+    walkTypes(runtimeModule.getIr(), leftovers, labels);
+    assertEquals("No labelled parameter is an ascription", java.util.List.of(), leftovers);
+    assertEquals(
+        "The labels are data on the function types",
+        new TreeSet<>(java.util.List.of("accumulator", "callback", "index", "item")),
+        labels);
+  }
+
+  /**
+   * Walks {@code ir}, and the signatures kept as {@code TypeSignatures} metadata (signature lines
+   * are not children), collecting every function type's labels and every parameter that is still an
+   * ascription of a lower-case name.
+   */
+  private static void walkTypes(
+      IR ir, java.util.List<String> leftovers, java.util.Set<String> labels) {
+    ir.preorder()
+        .foreach(
+            node -> {
+              var signature = node.passData().get(TypeSignatures$.MODULE$);
+              if (signature.isDefined()
+                  && signature.get() instanceof TypeSignatures.Signature sig
+                  && sig.signature() != node) {
+                walkTypes(sig.signature(), leftovers, labels);
+              }
+              if (node instanceof Type.Function fn) {
+                fn.labels().foreach(l -> l.isDefined() ? labels.add(l.get()) : false);
+                fn.args()
+                    .foreach(
+                        arg -> {
+                          if (arg instanceof Type.Ascription asc
+                              && asc.typed() instanceof Name.Literal name
+                              && !name.name().isEmpty()
+                              && Character.isLowerCase(name.name().charAt(0))) {
+                            leftovers.add(fn.showCode());
+                          }
+                          return null;
+                        });
+              }
+              return null;
+            });
+  }
+
+  private String failureOfAscribing(String type, String moduleName) {
     var code =
         """
         from Standard.Base import all
@@ -481,21 +772,21 @@ public class NamedFunctionTypesTest {
     return failureMessage(code, moduleName);
   }
 
-  private static String compilationFailure(String code, String moduleName) {
+  private String compilationFailure(String code, String moduleName) {
     // The context is shared: without this a second compilation in the same test would also see
     // the first one's diagnostics.
-    ctx.resetOut();
+    ctx().resetOut();
     try {
-      var res = ctx.evalModule(code, moduleName, "main");
+      var res = ctx().evalModule(code, moduleName, "main");
       fail("Expecting a compilation failure, not: " + res);
       return null;
     } catch (PolyglotException e) {
       assertTrue("It is a syntax error: " + e.getMessage(), e.isSyntaxError());
-      return ctx.getOut();
+      return ctx().getOut();
     }
   }
 
-  private static String failureOfApplyingTo(String argument, String moduleName) {
+  private String failureOfApplyingTo(String argument, String moduleName) {
     var code =
         """
         from Standard.Base import all
@@ -511,7 +802,7 @@ public class NamedFunctionTypesTest {
     return failureMessage(code, moduleName);
   }
 
-  private static String failureOfSignatureApplyingTo(String type, String moduleName) {
+  private String failureOfSignatureApplyingTo(String type, String moduleName) {
     var code =
         """
         from Standard.Base import all
@@ -525,9 +816,9 @@ public class NamedFunctionTypesTest {
     return failureMessage(code, moduleName);
   }
 
-  private static String failureMessage(String code, String moduleName) {
+  private String failureMessage(String code, String moduleName) {
     try {
-      var res = ctx.evalModule(code, moduleName, "main");
+      var res = ctx().evalModule(code, moduleName, "main");
       return "value: " + res;
     } catch (PolyglotException e) {
       return "exception: " + e.getMessage();

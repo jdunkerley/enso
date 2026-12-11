@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Base.Metadata
 - type Choice
-    - Option label:Standard.Base.Data.Text.Text value:(Standard.Base.Data.Text.Text|(Standard.Base.Data.Vector.Vector Standard.Base.Metadata.Choice))= parameters:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)= icon:Standard.Base.Data.Text.Text= requires:Standard.Base.Data.Text.Text= patterns:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)=
+    - Option label:Standard.Base.Data.Text.Text value:(Standard.Base.Data.Text.Text|(Standard.Base.Data.Vector.Vector Standard.Base.Metadata.Choice))= parameters:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Base.Metadata.Widget))= icon:Standard.Base.Data.Text.Text= requires:Standard.Base.Data.Text.Text= patterns:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)=
     - to_json self -> Standard.Base.Data.Text.Text
 - type File_Action
     - Open
@@ -28,10 +28,10 @@
     - Single_Choice values:(Standard.Base.Data.Vector.Vector Standard.Base.Metadata.Choice) allow_custom:Standard.Base.Data.Boolean.Boolean=
     - Text_Input quote_values:Standard.Base.Data.Boolean.Boolean= suggestions:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)= syntax:(Standard.Base.Nothing.Nothing|Standard.Base.Data.Text.Text)=
     - Time_Input
-    - Union kinds:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) include_nothing:Standard.Base.Data.Boolean.Boolean=
+    - Union kinds:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Base.Metadata.Widget)) include_nothing:Standard.Base.Data.Boolean.Boolean=
     - Vector_Editor item_editor:Standard.Base.Metadata.Widget item_default:Standard.Base.Data.Text.Text
     - collect_column_sources self builder:Standard.Base.Any.Any -> Standard.Base.Nothing.Nothing
-    - column_sources self -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)
+    - column_sources self -> (Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing))
     - nested_resolver_error -> Standard.Base.Any.Any
     - to_js_object self -> Standard.Base.Any.Any
     - to_json self -> Standard.Base.Data.Text.Text

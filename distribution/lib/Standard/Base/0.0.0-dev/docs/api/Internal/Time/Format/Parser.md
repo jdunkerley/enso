@@ -10,7 +10,7 @@
 - type Numeric_Representation
     - Value digits:Standard.Base.Data.Numbers.Integer
 - type Parser
-    - Instance tokens:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) position:(Standard.Base.Runtime.Ref.Ref Standard.Base.Data.Numbers.Integer) mode:Standard.Base.Internal.Time.Format.Parser.Parser_Mode
+    - Instance tokens:(Standard.Base.Data.Vector.Vector (Standard.Base.Internal.Time.Format.Tokenizer.Format_Token|Standard.Base.Nothing.Nothing)) position:(Standard.Base.Runtime.Ref.Ref Standard.Base.Data.Numbers.Integer) mode:Standard.Base.Internal.Time.Format.Parser.Parser_Mode
     - consume_curly_parameter_if_exists self -> Standard.Base.Any.Any
     - consume_token self -> Standard.Base.Any.Any
     - fail_invalid_pattern self character:Standard.Base.Any.Any count:Standard.Base.Any.Any extra_message:Standard.Base.Any.Any= -> Standard.Base.Any.Any

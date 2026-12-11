@@ -59,6 +59,11 @@ test.each([
       'Standard.Base.Data.Pair.Pair Standard.Base.Data.Text.Text Standard.Base.Data.Text.Text',
     ],
   ],
+  // A type applied to a bracketed union, as the engine renders it, is one member.
+  [
+    `Standard.Base.Data.Vector.Vector (${TEXT} | ${INTEGER})`,
+    [`Standard.Base.Data.Vector.Vector (${TEXT} | ${INTEGER})`],
+  ],
   // A function type with named parameters is one member, its parentheses kept.
   [
     `(index : ${INTEGER}) -> (item : ${TEXT}) -> ${TEXT}`,
@@ -75,6 +80,32 @@ test('kindLabel', () => {
     'Vector Text',
   )
   expect(kindLabel('(Standard.Base.Data.Text.Text)')).toBe('Text')
+})
+
+test('kindLabel keeps the grouping of a union applied to a type', () => {
+  const vectorOfTextOrInteger =
+    'Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer)'
+  expect(kindLabel(vectorOfTextOrInteger)).toBe('Vector (Text | Integer)')
+  expect(kindLabel(`(${vectorOfTextOrInteger})`)).toBe('Vector (Text | Integer)')
+  expect(kindLabel('Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text)')).toBe(
+    'Vector (Text)',
+  )
+})
+
+test('a vector of a union beside Text is labelled with its brackets balanced', () => {
+  const vectorOfTextOrInteger =
+    'Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer)'
+  const [text, list] = unionMembers(`${TEXT} | ${vectorOfTextOrInteger}`)
+  expect(list).toBe(vectorOfTextOrInteger)
+  expect(
+    composeUnion([m(text!, textInput), { ...m(list!, numeric), list: true }], converts),
+  ).toEqual({
+    kind: 'Union',
+    kinds: [
+      { label: 'Text', config: textInput },
+      { label: 'Vector (Text | Integer)', config: numeric },
+    ],
+  })
 })
 
 test('Text | Integer | Nothing is a Union with Nothing last', () => {

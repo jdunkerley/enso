@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Database.Internal.Base_Generator
 - type Dialect_Operations
-    - Value operations_dict:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text Standard.Base.Any.Any)
+    - Value operations_dict:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text (Standard.Base.Data.Vector.Vector (Standard.Database.SQL.SQL_Builder -> Standard.Database.SQL.SQL_Builder)))
     - extend_with self mappings:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - is_operation_supported self operation:Standard.Base.Data.Text.Text -> Standard.Base.Data.Boolean.Boolean
 - type Let_Binder_Renamer
@@ -35,9 +35,9 @@
 - generate_query dialect:Standard.Base.Any.Any query:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - is_empty -> Standard.Base.Any.Any
 - length -> Standard.Base.Any.Any
-- lift_binary_op name:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- lift_binary_op name:Standard.Base.Any.Any function:(Standard.Database.SQL.SQL_Builder -> Standard.Database.SQL.SQL_Builder -> Standard.Database.SQL.SQL_Builder) -> Standard.Base.Any.Any
 - lift_binary_sql_function name:Standard.Base.Data.Text.Text sql_function:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
-- lift_unary_op name:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- lift_unary_op name:Standard.Base.Any.Any function:(Standard.Database.SQL.SQL_Builder -> Standard.Database.SQL.SQL_Builder) -> Standard.Base.Any.Any
 - make_between arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_binary_op name:Standard.Base.Any.Any arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_case_sensitive -> Standard.Base.Any.Any

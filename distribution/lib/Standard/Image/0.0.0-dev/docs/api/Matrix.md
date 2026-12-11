@@ -22,6 +22,6 @@
 - type Matrix_Comparator
     - compare x:Standard.Base.Any.Any y:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - hash x:Standard.Base.Any.Any -> Standard.Base.Any.Any
-- core_op mat:Standard.Base.Any.Any value:Standard.Base.Any.Any function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- core_op mat:Standard.Base.Any.Any value:Standard.Base.Any.Any function:(Standard.Image.Matrix.Mat -> Standard.Image.Matrix.Scalar -> Standard.Image.Matrix.Mat -> Standard.Base.Nothing.Nothing) -> Standard.Base.Any.Any
 - core_op_handler error:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - Standard.Base.Data.Ordering.Comparable.from that:Standard.Image.Matrix.Matrix -> Standard.Base.Data.Ordering.Comparable

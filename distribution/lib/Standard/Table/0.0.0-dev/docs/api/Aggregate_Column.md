@@ -1,25 +1,25 @@
 ## Enso Signatures 1.0
 ## module Standard.Table.Aggregate_Column
 - type Aggregate_Column
-    - Array_Agg column:Standard.Base.Any.Any= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))=
+    - Array_Agg column:Standard.Base.Any.Any= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.Table.Sort_Column.Sort_Column)))=
     - Average column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Concatenate column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text= separator:Standard.Base.Data.Text.Text= prefix:Standard.Base.Data.Text.Text= suffix:Standard.Base.Data.Text.Text= quote_char:Standard.Base.Data.Text.Text=
     - Count as:Standard.Base.Data.Text.Text=
-    - Count_Distinct columns:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Text.Regex.Regex|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean=
+    - Count_Distinct columns:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Text.Regex.Regex|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Text.Text|Standard.Base.Data.Text.Regex.Regex|Standard.Base.Any.Any)))= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean=
     - Count_Empty column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Count_Not_Empty column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Count_Not_Nothing column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Count_Nothing column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
-    - First column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))=
+    - First column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.Table.Sort_Column.Sort_Column)))=
     - Group_By column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
-    - Last column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))=
+    - Last column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text= ignore_nothing:Standard.Base.Data.Boolean.Boolean= order_by:(Standard.Table.Sort_Column.Sort_Column|Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.Table.Sort_Column.Sort_Column)))=
     - Longest column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Maximum column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Median column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Minimum column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Mode column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - Percentile percentile:Standard.Base.Data.Numbers.Number= column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
-    - SQL function:Standard.Base.Data.Text.Text= arguments:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
+    - SQL function:Standard.Base.Data.Text.Text= arguments:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.Table.Sort_Column.Sort_Column))= as:Standard.Base.Data.Text.Text=
     - ST_Extent column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - ST_Intersection column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
     - ST_Union column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer|Standard.Base.Any.Any)= as:Standard.Base.Data.Text.Text=
