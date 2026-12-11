@@ -49,27 +49,33 @@ class SetCallSampleCmd(
         ctx.locking.getOrCreateContextLock(request.contextId),
         this.getClass,
         () => {
-          ctx.jobControlPlane.abortJobs(
-            request.contextId,
-            "set call sample",
-            false
-          )
-          ctx.contextManager.setCallSample(
+          val stored = ctx.contextManager.setCallSample(
             request.contextId,
             request.expressionId,
             request.call
           )
-          val stack = ctx.contextManager.getStack(request.contextId)
-          if (stack.nonEmpty) {
-            ctx.state.executionHooks.add(
-              SetCallSampleCmd.InvalidateHost(
-                request.contextId,
-                request.expressionId
-              )
+          if (!stored) {
+            // the context was destroyed since it was looked up
+            reply(Api.ContextNotExistError(request.contextId))
+            false
+          } else {
+            ctx.jobControlPlane.abortJobs(
+              request.contextId,
+              "set call sample",
+              false
             )
+            val stack = ctx.contextManager.getStack(request.contextId)
+            if (stack.nonEmpty) {
+              ctx.state.executionHooks.add(
+                SetCallSampleCmd.InvalidateHost(
+                  request.contextId,
+                  request.expressionId
+                )
+              )
+            }
+            reply(Api.SetCallSampleResponse(request.contextId))
+            stack.nonEmpty
           }
-          reply(Api.SetCallSampleResponse(request.contextId))
-          stack.nonEmpty
         }
       )
     }

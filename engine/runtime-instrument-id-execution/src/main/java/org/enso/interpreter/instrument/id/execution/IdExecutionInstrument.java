@@ -20,10 +20,13 @@ import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.enso.interpreter.node.ClosureRootNode;
 import org.enso.interpreter.node.EnsoRootNode;
 import org.enso.interpreter.node.ExpressionNode;
@@ -43,6 +46,7 @@ import org.enso.interpreter.runtime.state.GetStateNode;
 import org.enso.interpreter.runtime.state.PutStateNode;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
+import org.enso.interpreter.runtime.warning.AppendWarningNode;
 import org.enso.polyglot.debugger.IdExecutionService;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 
@@ -72,6 +76,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final Callbacks callbacks;
     private final Timer timer;
     private final List<SampledLambda> sampledLambdas;
+    // the thread of the execution that attached the sampled binding: another context running the
+    // same code at the same time must not feed this execution's sampler
+    private final Thread owner;
+    // the root node of each sampled lambda whose call counting node exists, by identity
+    private final Map<RootNode, UUID> sampledRoots = new ConcurrentHashMap<>();
     private final EvalNode evalNode = EvalNode.build();
 
     /**
@@ -92,6 +101,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       this.callbacks = callbacks;
       this.timer = timer;
       this.sampledLambdas = sampledLambdas;
+      this.owner = sampledLambdas == null ? null : Thread.currentThread();
+    }
+
+    /**
+     * @return whether the events seen now belong to the execution that attached this binding
+     */
+    private boolean isOwnThread() {
+      return owner == null || Thread.currentThread() == owner;
     }
 
     /**
@@ -106,8 +123,13 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       if (sampledLambdas != null
           && context.hasTag(StandardTags.RootTag.class)
           && !context.hasTag(IdentifiedTag.class)) {
-        var lambdaId = sampledLambdaOf(context.getInstrumentedNode());
-        return lambdaId == null ? null : new LambdaCallEventNode(context, lambdaId);
+        var node = context.getInstrumentedNode();
+        var lambdaId = sampledLambdaOf(node);
+        if (lambdaId == null) {
+          return null;
+        }
+        sampledRoots.put(node.getRootNode(), lambdaId);
+        return new LambdaCallEventNode(context, lambdaId);
       }
       if (sampledLambdas != null && !isInSampledBody(context.getInstrumentedSourceSection())) {
         // an expression enclosing a sampled lambda, within another inline lambda, or an
@@ -168,18 +190,26 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     }
 
     /**
-     * @param tailCall a tail call leaving a sampled lambda's body
-     * @return whether it calls a sampled lambda (Note [Counting The Calls Of A Sampled Lambda])
+     * Whether a tail call leaving a sampled lambda's body runs in place (Note [A Tail Call Leaving
+     * A Sampled Body]).
+     *
+     * @param tailCall the tail call
+     * @param reportsValue whether an expression asks, to report the call's result as its value
+     * @return {@code true} to run it in place, {@code false} to let it go on to the caller's loop
      */
     @CompilerDirectives.TruffleBoundary
-    private boolean callsSampledLambda(TailCallException tailCall) {
+    private boolean runsInPlace(TailCallException tailCall, boolean reportsValue) {
       var function = tailCall.getFunction();
       var target = function == null ? null : function.getCallTarget();
-      return target instanceof RootCallTarget root && sampledLambdaOf(root.getRootNode()) != null;
+      // by identity: a root of another module at the same offset is not a sampled lambda
+      var targetLambda =
+          target instanceof RootCallTarget root ? sampledRoots.get(root.getRootNode()) : null;
+      return callbacks.runsTailCallInPlace(targetLambda, reportsValue);
     }
 
     /**
-     * Runs a tail call where it was made, to learn its result.
+     * Runs a tail call where it was made, as the caller's call would have run it: its warnings are
+     * attached to its result (LoopingCallOptimiserNode), and a panic leaves unchanged.
      *
      * @param node the node running it
      * @param tailCallException the tail call
@@ -187,16 +217,21 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      */
     @CompilerDirectives.TruffleBoundary
     private static Object runTailCall(Node node, TailCallException tailCallException) {
+      Object result;
       try {
         var state = EnsoContext.get(node).currentState();
         var functionCall =
             new FunctionCallInstrumentationNode.FunctionCall(
                 tailCallException.getFunction(), state, tailCallException.getArguments());
-        return InteropLibrary.getFactory().getUncached().execute(functionCall);
+        result = InteropLibrary.getFactory().getUncached().execute(functionCall);
       } catch (InteropException e) {
         var ctx = EnsoContext.get(node);
         throw ctx.raiseAssertionPanic(node, null, e);
       }
+      var warnings = tailCallException.getWarnings();
+      return warnings == null
+          ? result
+          : AppendWarningNode.getUncached().executeAppend(null, result, warnings);
     }
 
     /**
@@ -246,25 +281,57 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      *
      * The event node on that block reports the start and end of each call to
      * the callbacks, which count calls and decide which call's expressions
-     * report values (CallSampler).
+     * report values (CallSampler). Note [A Tail Call Leaving A Sampled Body]
+     * says what happens when the body ends in a tail call.
+     */
+
+    /* Note [A Tail Call Leaving A Sampled Body]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * A body can end in a tail call that leaves it by a TailCallException
+     * (`@Tail_Call f x`, or any call in tail position once the engine's
+     * stack-depth profile has switched it to looping). The caller's loop then
+     * runs the call; the lambda's own frame is gone. Sampling must not change
+     * what that computes: the same result, the same panic, the same warnings,
+     * and a bounded stack for a lambda that calls itself.
      *
-     * A body often ends in a tail call: its last expression calls a function
-     * (`row.map cell-> ...`) and leaves by a TailCallException, which the
-     * caller's loop runs. Such a call still belongs to the lambda's call (the
-     * lambdas it calls are counted within it, and its value is the call's
-     * result), so the event node, and an identified expression of the body
-     * that makes it, run it right there and go on with its result.
+     * There are two ways to treat it, and one rule picks between them
+     * (CallSampler.runsTailCallInPlace):
      *
-     * A tail call into a sampled lambda (one that calls itself with
-     * `@Tail_Call`, say) is different: it is a further call of that lambda,
-     * so it ends the current call there, as not failed, and goes on to the
-     * caller's loop as usual. Running it in place nested one Java frame per
-     * call and overflowed the stack after a few thousand calls; this way
-     * tail-call elimination is kept. Only the sampled call itself still runs
-     * such a tail call in place, to report the value of the expression that
-     * makes it: one extra level, once. A candidate call does not, so the
-     * expression with which a candidate calls a sampled lambda in tail
-     * position reports no value.
+     * - Go on: the call ends there, as not failed, and the exception goes on
+     *   to the caller's loop untouched, exactly as without a selection. This
+     *   is chosen when the tail call calls a sampled lambda that is running
+     *   (itself, or one that called it), or when the running call is itself a
+     *   recursive call of its lambda. Recursion through the sampled lambda is
+     *   then a loop again, so the stack stays bounded however many calls
+     *   there are, also when the recursion goes through other functions.
+     *   The price: the tail call's own work is not part of the ending call
+     *   (lambdas it calls are counted in the enclosing scope, and its failure
+     *   is not this call's failure), and its expression reports no value.
+     *
+     * - Run in place: otherwise the call still belongs to the lambda's call
+     *   (the lambdas it calls are counted within it, its failure is this
+     *   call's failure), so the node runs it right there, one Java frame
+     *   deeper, as the caller's loop would: the warnings the exception
+     *   carries are attached to the result (LoopingCallOptimiserNode), and a
+     *   panic leaves the body unchanged, so `map` still stops at the first
+     *   one. The node then unwinds with the result. A tail call to a
+     *   different, not running, sampled lambda (one written inside this one,
+     *   say) runs in place too, so it is counted within this call.
+     *
+     * An identified expression of the body that makes the tail call sees the
+     * exception first. It applies the same rule, except that in the sampled
+     * call it always runs the call in place, to report its value: one level
+     * more, once per scope. A candidate's expression that goes on reports
+     * nothing.
+     *
+     * Whether a target is a sampled lambda is decided by its root node's
+     * identity (the roots whose call counters exist), not by source offsets,
+     * which would match a function of another module at the same offset.
+     *
+     * Known difference: a sampled lambda that runs as a continuation of the
+     * caller's loop and tail-calls a function value carrying warnings keeps
+     * those warnings, while the engine's loop (RepeatedCallNode) drops a
+     * further tail call's warnings.
      */
 
     /** Counts the calls of a sampled lambda: an event node on the lambda's root block. */
@@ -295,15 +362,16 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
-        // Note [Counting The Calls Of A Sampled Lambda]
+        // Note [A Tail Call Leaving A Sampled Body]
         if (exception instanceof TailCallException tailCall
-            && !callsSampledLambda(tailCall)
-            && isTopFrame()) {
+            && isCounted()
+            && runsInPlace(tailCall, false)) {
           Object result;
           try {
             result = runTailCall(this, tailCall);
-          } catch (AbstractTruffleException ex) {
-            exit(true);
+          } catch (Throwable ex) {
+            // a panic (or an interrupt) leaves the body unchanged
+            exit(ex instanceof AbstractTruffleException);
             throw ex;
           }
           exit(isFailure(result));
@@ -315,15 +383,20 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       }
 
       @CompilerDirectives.TruffleBoundary
+      private boolean isCounted() {
+        return isOwnThread() && isTopFrame();
+      }
+
+      @CompilerDirectives.TruffleBoundary
       private void enter() {
-        if (isTopFrame()) {
+        if (isCounted()) {
           callbacks.onLambdaEnter(lambdaId);
         }
       }
 
       @CompilerDirectives.TruffleBoundary
       private void exit(boolean failed) {
-        if (isTopFrame()) {
+        if (isCounted()) {
           callbacks.onLambdaExit(lambdaId, failed);
         }
       }
@@ -401,6 +474,12 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       @Override
       public long getElapsedTime() {
         return elapsedTime;
+      }
+
+      @Override
+      public boolean isInSampledLambda() {
+        // only the sampled binding observes the bodies of inline lambdas
+        return sampledLambdas != null;
       }
 
       @Override
@@ -535,19 +614,23 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           return;
         }
         if (exception instanceof TailCallException tailCall && sampledLambdas != null) {
-          // Note [Counting The Calls Of A Sampled Lambda]
-          if (!callsSampledLambda(tailCall) || isSampledCall()) {
-            if (isTopFrame()) {
-              // the expression's value is the tail call's result; it is not run twice
-              Object result;
-              try {
-                result = runTailCall(this, tailCall);
-              } catch (AbstractTruffleException ex) {
-                result = new PanicSentinel(ex, context.getInstrumentedNode());
-              }
-              onReturnValue(null, result);
-              throw context.createUnwind(result);
+          // Note [A Tail Call Leaving A Sampled Body]
+          if (isTopFrame() && runsInPlace(tailCall, true)) {
+            // the expression's value is the tail call's result; it is not run twice
+            Object result;
+            try {
+              result = runTailCall(this, tailCall);
+            } catch (AbstractTruffleException ex) {
+              // Note [A Panic Goes On Through A Sampled Body]: reported, then it goes on
+              var panic =
+                  ex instanceof PanicSentinel sentinel
+                      ? sentinel
+                      : new PanicSentinel(ex, context.getInstrumentedNode());
+              onReturn(frame, panic, false);
+              throw ex;
             }
+            onReturnValue(frame, result);
+            throw context.createUnwind(result);
           }
         } else if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
@@ -572,12 +655,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @CompilerDirectives.TruffleBoundary
       private boolean isReporting() {
-        return callbacks.isReporting();
-      }
-
-      @CompilerDirectives.TruffleBoundary
-      private boolean isSampledCall() {
-        return callbacks.isSampledCall();
+        return isOwnThread() && callbacks.isReporting();
       }
 
       @CompilerDirectives.TruffleBoundary

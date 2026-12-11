@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import org.enso.interpreter.runtime.Module;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 import org.slf4j.Logger;
@@ -290,12 +291,50 @@ public final class CallSampler {
   }
 
   /**
-   * @return whether the expressions evaluated now belong to a sampled call, or to no call of a
-   *     sampled lambda
+   * Whether a tail call leaving the body of the running call runs in place, or goes on to the
+   * caller's loop and ends the call (Note [A Tail Call Leaving A Sampled Body] in
+   * IdExecutionInstrument).
+   *
+   * @param targetLambda the sampled lambda the tail call calls, or {@code null}
+   * @param reportsValue whether an expression asks, to report the call's result as its value
+   * @return {@code true} to run it in place
    */
-  boolean isSampledCall() {
+  boolean runsTailCallInPlace(UUID targetLambda, boolean reportsValue) {
     var call = calls.peek();
-    return call == null || call.mode() == Mode.SAMPLED;
+    if (call == null) {
+      return true;
+    }
+    if (reportsValue && call.mode() == Mode.SAMPLED) {
+      // one level more, once per scope, to show the value of the expression that makes it
+      return true;
+    }
+    if (targetLambda != null && isRunning(targetLambda)) {
+      // a further call of a running lambda: the loop keeps the stack bounded
+      return false;
+    }
+    // a recursive call lets its tail calls go on, so recursion through other functions loops too
+    return !isRunningBelow(call);
+  }
+
+  private boolean isRunning(UUID lambdaId) {
+    for (var call : calls) {
+      if (call.lambdaId().equals(lambdaId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean isRunningBelow(Call top) {
+    var first = true;
+    for (var call : calls) {
+      if (first) {
+        first = false;
+      } else if (call.lambdaId().equals(top.lambdaId())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -317,6 +356,12 @@ public final class CallSampler {
    * @param lambdaId the lambda's id
    */
   void onLambdaEnter(UUID lambdaId) {
+    if (finished) {
+      // code run by the replay of a candidate's reports: the samples are taken already, and a
+      // call that is not counted must not report (Note [Sampling One Call Of A Lambda])
+      calls.push(Call.ignored(lambdaId));
+      return;
+    }
     var selected = selections.get(lambdaId);
     // a lambda entered again before its call ends (recursion) makes a further call of the same
     // lambda, counted with the running one: Note [A Sampled Lambda Called Within Itself]
@@ -420,15 +465,20 @@ public final class CallSampler {
    * Ends the execution: sends the reports of the remaining candidates and records the samples.
    * Called once, on the execution's thread.
    *
-   * @param interrupted whether the execution was interrupted (aborted): its counts are incomplete
-   *     and the next execution replaces it, so it sends and records nothing
+   * <p>An interrupted (aborted) execution sends and records nothing: its counts are incomplete and
+   * the next execution replaces it. That holds also when the interrupt comes while the remaining
+   * candidates' reports are replayed (they run visualizations): the samples are then dropped and
+   * the interrupt goes on. The reports already sent cannot be taken back.
+   *
+   * @param interrupted tells whether the execution is interrupted; asked before and after the
+   *     replay
    */
-  public void finish(boolean interrupted) {
+  public void finish(BooleanSupplier interrupted) {
     if (finished) {
       return;
     }
     finished = true;
-    if (interrupted) {
+    if (interrupted.getAsBoolean()) {
       calls.clear();
       return;
     }
@@ -439,8 +489,15 @@ public final class CallSampler {
     try {
       top.close();
     } catch (RuntimeException ex) {
-      // a candidate's reports failed (the run was interrupted, say); the counts are kept
+      if (interrupted.getAsBoolean()) {
+        samples.clear();
+        throw ex;
+      }
+      // a candidate's reports failed otherwise; the counts are kept
       LOGGER.warn("Reporting the sampled call failed", ex);
+    }
+    if (interrupted.getAsBoolean()) {
+      samples.clear();
     }
   }
 

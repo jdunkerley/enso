@@ -21,6 +21,7 @@ import org.enso.interpreter.runtime.`type`.{Types, TypesGen}
 import org.enso.interpreter.runtime.data.atom.AtomConstructor
 import org.enso.interpreter.runtime.callable.function.Function
 import org.enso.interpreter.runtime.control.ThreadInterruptedException
+import org.enso.interpreter.runtime.Module
 import org.enso.interpreter.runtime.error.{DataflowError, PanicSentinel}
 import org.enso.interpreter.service.ExecutionService.{
   ExpressionCall,
@@ -42,7 +43,6 @@ import org.enso.interpreter.runtime.warning.{
 import org.enso.polyglot.debugger.{ExecutedVisualization, IdExecutionService}
 import org.enso.compiler.core.IR
 import org.enso.compiler.core.ir.{Function => IrFunction}
-import org.enso.compiler.refactoring.IRUtils
 import org.enso.interpreter.service.CallSampler
 import org.enso.polyglot.runtime.Runtime.Api
 
@@ -341,16 +341,16 @@ object ProgramExecutionSupport {
           .findModuleByExpressionId(lambdaId)
           .toScala
           .flatMap(module =>
-            IRUtils
-              .findByExternalId(module.getIr, lambdaId)
+            // Note [A Selection Ends With Its Lambda]
+            findLambda(module.getIr, lambdaId)
               .flatMap(lambda =>
-                lambda.location.map(location =>
+                rangeOf(module, lambda).map(range =>
                   new CallSampler.Selected(
                     new IdExecutionService.SampledLambda(
                       lambdaId,
-                      location.start,
-                      location.length,
-                      unsampledLambdas(lambda, selections.keySet)
+                      range.start,
+                      range.length,
+                      unsampledLambdas(module, lambda, selections.keySet)
                     ),
                     module
                   )
@@ -375,20 +375,78 @@ object ProgramExecutionSupport {
    * A selection names a lambda by its expression id. When an edit removes
    * the lambda, no module holds the id any more, and the selection is
    * forgotten when the context next runs: a lambda given the same id later
-   * (by an id map, say) is not sampled until it is selected again. The
+   * (by an id map, say) is not sampled until it is selected again. The same
+   * holds when the id now names an expression that is not a lambda. The
    * modules are compiled before a run (EnsureCompiledJob), so the lookup
    * sees the edit.
    */
+
+  /* Note [Sampled Ranges Are In The Runtime's Coordinates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * An IR location is an offset into the text the module was compiled
+   * from. A simple edit (a literal changed, say) patches the compiled code
+   * in place and keeps the IR, so after `rate = 2` becomes `rate = 200`
+   * the IR still has the old offsets of everything after it, while the
+   * runtime's source sections, which the instrument compares, are shifted
+   * (Module.createSection applies the patch). The sampled ranges are
+   * therefore made with Module.createSection too.
+   */
+
+  /** Finds the lambda an expression id names. Other nodes can carry the same
+    * id (the argument holding a lambda written as one, say), so the search is
+    * for a lambda, not for the first node with the id.
+    *
+    * @param ir the module's IR
+    * @param id the expression id
+    * @return the lambda, if a lambda has the id
+    */
+  private def findLambda(ir: IR, id: UUID): Option[IrFunction.Lambda] = {
+    var found: Option[IrFunction.Lambda] = None
+    IR.preorder(
+      ir,
+      (node: IR) =>
+        node match {
+          case lambda: IrFunction.Lambda
+              if found.isEmpty && lambda.getExternalId.contains(id) =>
+            found = Some(lambda)
+          case _ =>
+        }
+    )
+    found
+  }
+
+  /** The range of an IR node in the module's current source.
+    *
+    * @param module the module holding the node
+    * @param ir the node
+    * @return its range, if it has a location still in the source
+    */
+  private def rangeOf(
+    module: Module,
+    ir: IR
+  ): Option[IdExecutionService.SourceRange] =
+    ir.location.flatMap { location =>
+      // Note [Sampled Ranges Are In The Runtime's Coordinates]
+      Option(module.createSection(location.start, location.length)).map(
+        section =>
+          new IdExecutionService.SourceRange(
+            section.getCharIndex,
+            section.getCharLength
+          )
+      )
+    }
 
   /** The ranges of the lambdas written inside a sampled lambda that have no
     * selection of their own: their expressions must not report once per call
     * during the sampled call, as they report nothing without a selection.
     *
+    * @param module the module holding the lambda
     * @param lambda the sampled lambda
     * @param selected the ids of the selected lambdas
     * @return the ranges of the nested lambdas that are not selected
     */
   private def unsampledLambdas(
+    module: Module,
     lambda: IR,
     selected: collection.Set[UUID]
   ): java.util.List[IdExecutionService.SourceRange] = {
@@ -401,14 +459,7 @@ object ProgramExecutionSupport {
               if (nested ne lambda) && !nested.getExternalId.exists(
                 selected.contains
               ) =>
-            nested.location.foreach(location =>
-              ranges.add(
-                new IdExecutionService.SourceRange(
-                  location.start,
-                  location.length
-                )
-              )
-            )
+            rangeOf(module, nested).foreach(ranges.add)
           case _ =>
         }
     )

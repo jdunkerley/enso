@@ -82,6 +82,16 @@ public interface IdExecutionService {
      * @return result of the evaluation.
      */
     public abstract Object eval(String code);
+
+    /**
+     * Whether the node lies in the body of a sampled lambda: it is observed only because a call of
+     * that lambda is sampled (function frames), and without the selection it would not be.
+     *
+     * @return {@code true} for a node of a sampled lambda's body
+     */
+    public boolean isInSampledLambda() {
+      return false;
+    }
   }
 
   public interface Callbacks {
@@ -165,12 +175,16 @@ public interface IdExecutionService {
     }
 
     /**
-     * Whether the expressions running now belong to the sampled call of a sampled lambda, or to no
-     * call of a sampled lambda at all.
+     * Whether a tail call leaving the body of the running call of a sampled lambda is run where it
+     * was made, or goes on to the caller's loop and so ends the call (Note [A Tail Call Leaving A
+     * Sampled Body] in the instrument).
      *
-     * @return {@code false} during a call that is not the sampled one
+     * @param targetLambdaOrNull the id of the sampled lambda the tail call calls, or {@code null}
+     *     if it calls anything else
+     * @param reportsValue whether an expression asks, to report the tail call's result as its value
+     * @return {@code true} to run the tail call in place
      */
-    default boolean isSampledCall() {
+    default boolean runsTailCallInPlace(UUID targetLambdaOrNull, boolean reportsValue) {
       return true;
     }
   }

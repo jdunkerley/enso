@@ -97,7 +97,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   @Override
   public Object findCachedResult(IdExecutionService.Info info) {
     UUID nodeId = info.getId();
-    if (callSamplerOrNull != null && isInSampledCall()) {
+    if (callSamplerOrNull != null && (info.isInSampledLambda() || isInSampledCall())) {
       // Note [No Cached Values In A Sampled Lambda]
       return null;
     }
@@ -168,9 +168,17 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
    * `[26.0, 26.0, 26.0]` for `[26.0, 17, 41]`), and a later execution with
    * the value of the call sampled before; nothing invalidates them when the
    * lambda's input changes, since a lambda's parameter has no dependency on
-   * that input. So while a call of a sampled lambda runs, nothing is answered
-   * from the cache. (Without a selection an inline lambda's body is not
-   * instrumented at all.)
+   * that input. So nothing is answered from the cache while a call of a
+   * sampled lambda runs, nor ever for a node of a sampled lambda's body
+   * (Info.isInSampledLambda), whenever it runs: such a node is observed only
+   * because of the selection (without one an inline lambda's body is not
+   * instrumented at all), so it always computes, as it would without a
+   * selection. That covers the body's code that runs after its call has
+   * ended: a suspended argument forced later, say.
+   *
+   * Such late code belongs to no counted call, so its values are not
+   * reported either; only the lambda expression itself reports outside the
+   * calls (it is evaluated where the lambda is written).
    */
 
   @CompilerDirectives.TruffleBoundary
@@ -201,8 +209,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
 
   @Override
   @CompilerDirectives.TruffleBoundary
-  public boolean isSampledCall() {
-    return callSamplerOrNull == null || callSamplerOrNull.isSampledCall();
+  public boolean runsTailCallInPlace(UUID targetLambdaOrNull, boolean reportsValue) {
+    return callSamplerOrNull == null
+        || callSamplerOrNull.runsTailCallInPlace(targetLambdaOrNull, reportsValue);
   }
 
   @Override
@@ -218,18 +227,26 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     if (callSamplerOrNull != null) {
       reportSampled(info);
     } else {
-      updateCachedResultNow(info, false);
+      updateCachedResultNow(info, false, functionCallInfoById(info.getId()));
     }
   }
 
   @CompilerDirectives.TruffleBoundary
   private void reportSampled(IdExecutionService.Info info) {
-    if (callSamplerOrNull.isSampledLambda(info.getId())) {
-      callSamplerOrNull.onLambdaCreated(info.getId());
+    var nodeId = info.getId();
+    var isLambda = callSamplerOrNull.isSampledLambda(nodeId);
+    if (isLambda) {
+      callSamplerOrNull.onLambdaCreated(nodeId);
     }
-    // the sampled call may differ from the one before: its values are always sent
     var inCall = callSamplerOrNull.inCall();
-    callSamplerOrNull.report(() -> updateCachedResultNow(info, inCall));
+    if (info.isInSampledLambda() && !inCall && !isLambda) {
+      // Note [No Cached Values In A Sampled Lambda]: the body's code after its call
+      return;
+    }
+    // the metadata as observed now: a deferred report runs after the expression may have run again
+    var call = functionCallInfoById(nodeId);
+    // the sampled call may differ from the one before: its values are always sent
+    callSamplerOrNull.report(() -> updateCachedResultNow(info, inCall, call));
   }
 
   /**
@@ -238,8 +255,10 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
    * @param info the computed value
    * @param alwaysSend whether to send the value even when the cache already had one, as for the
    *     values of a sampled call
+   * @param call the function call the expression made when the value was computed, or {@code null}
    */
-  private void updateCachedResultNow(IdExecutionService.Info info, boolean alwaysSend) {
+  private void updateCachedResultNow(
+      IdExecutionService.Info info, boolean alwaysSend, FunctionCallInfo call) {
     Object result = info.getResult();
     TypeInfo resultType = typeOf(result);
     UUID nodeId = info.getId();
@@ -248,7 +267,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       refreshObserver(null);
     }
 
-    var call = functionCallInfoById(nodeId);
     TypeInfo cachedType = cache.getType(nodeId);
     FunctionCallInfo cachedCall = cache.getCall(nodeId);
     ProfilingInfo[] profilingInfo = new ProfilingInfo[] {new ExecutionTime(info.getElapsedTime())};
@@ -317,7 +335,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     // Return cached value after capturing the enterable function call in `functionCallCallback`
     // Note [No Cached Values In A Sampled Lambda]
     Object cachedResult =
-        callSamplerOrNull != null && callSamplerOrNull.inCall() ? null : cache.get(nodeId);
+        callSamplerOrNull != null && (info.isInSampledLambda() || callSamplerOrNull.inCall())
+            ? null
+            : cache.get(nodeId);
     if (cachedResult != null) {
       return cachedResult;
     }

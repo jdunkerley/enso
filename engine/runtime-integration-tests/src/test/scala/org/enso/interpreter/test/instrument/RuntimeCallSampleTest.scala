@@ -292,6 +292,20 @@ class RuntimeCallSampleTest
   private def attachToText(
     contextId: UUID,
     expressionId: UUID
+  ): (UUID, List[Api.Response]) =
+    attach(
+      contextId,
+      expressionId,
+      Api.VisualizationExpression.Text(moduleName, "x -> x.to_text", Vector())
+    )
+
+  /** Attaches a visualization; an `InFrame` one runs once, in the frame of
+    * the expression's next evaluation.
+    */
+  private def attach(
+    contextId: UUID,
+    expressionId: UUID,
+    expression: Api.VisualizationExpression
   ): (UUID, List[Api.Response]) = {
     val requestId       = UUID.randomUUID()
     val visualizationId = UUID.randomUUID()
@@ -301,15 +315,7 @@ class RuntimeCallSampleTest
         Api.AttachVisualization(
           visualizationId,
           expressionId,
-          Api.VisualizationConfiguration(
-            contextId,
-            Api.VisualizationExpression.Text(
-              moduleName,
-              "x -> x.to_text",
-              Vector()
-            ),
-            moduleName
-          )
+          Api.VisualizationConfiguration(contextId, expression, moduleName)
         )
       )
     )
@@ -391,6 +397,31 @@ class RuntimeCallSampleTest
     context.receive shouldEqual Some(
       Api.Response(Some(requestId), Api.OpenFileResponse)
     )
+  }
+
+  /** Receives the acknowledgement of an interrupt and the end of the run it
+    * interrupted, in either order.
+    */
+  private def receiveInterrupted(
+    contextId: UUID,
+    interrupt: UUID
+  ): List[Api.Response] = {
+    val received = ListBuffer[Api.Response]()
+    def acknowledged = received.contains(
+      Api.Response(interrupt, Api.InterruptContextResponse(contextId))
+    )
+    def ended = received.exists {
+      case Api.Response(_, Api.ExecutionComplete(`contextId`))  => true
+      case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
+      case _                                                    => false
+    }
+    while (!acknowledged || !ended) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"Not interrupted; received: $received")
+      }
+    }
+    received.toList
   }
 
   /** Every call sample update in the responses. */
@@ -1064,22 +1095,15 @@ class RuntimeCallSampleTest
     context.send(
       Api.Request(interrupt, Api.InterruptContextRequest(contextId))
     )
-    val interrupted = ListBuffer[Api.Response]()
-    while (
-      !interrupted.contains(
-        Api.Response(interrupt, Api.InterruptContextResponse(contextId))
-      )
-    ) {
-      context.receiveWithTimeout(60) match {
-        case Some(msg) => interrupted += msg
-        case None      => fail(s"Not interrupted; received: $interrupted")
-      }
-    }
-    val responses =
-      interrupted.toList ++
-      setCallSample(contextId, program.id("lambda"), Some(1))
+    // the acknowledgement and the end of the interrupted run, in either order
+    val interrupted = receiveInterrupted(contextId, interrupt)
     // the interrupted run neither sent its candidate's values nor its counts
     "call".r.findAllIn(context.out.toString).size should be < 40
+    updatesFor(interrupted, program.id("body")) shouldBe empty
+    visualizationTexts(interrupted, visBody) shouldBe empty
+    sampleUpdates(interrupted) shouldBe empty
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     updatesFor(responses, program.id("body")).size shouldEqual 1
     visualizationTexts(responses, visBody) shouldEqual Seq("3")
     sampleUpdates(responses) shouldEqual Seq(
@@ -1340,5 +1364,318 @@ class RuntimeCallSampleTest
         )
       )
     )
+  }
+
+  it should "sample the right lambda after an edit moves it" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visGross, _) = attachToText(contextId, program.id("gross"))
+    val (visLast, _)  = attachToText(contextId, program.id("last"))
+    setCallSample(contextId, program.id("lambda"), Some(2))
+
+    // a longer literal moves the lambda on by two characters
+    val at = program.position("rate = 2")
+    editFile(
+      model.Position(at.line, at.character + 7),
+      model.Position(at.line, at.character + 8),
+      "200"
+    )
+    val responses = receiveExecution(contextId)
+    updatesFor(responses, program.id("gross")).size shouldEqual 1
+    updatesFor(responses, program.id("last")).size shouldEqual 1
+    visualizationTexts(responses, visGross) shouldEqual Seq("1600")
+    visualizationTexts(responses, visLast) shouldEqual Seq("1601")
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+  }
+
+  it should "not answer a sampled lambda's expression from the cache after its call" in {
+    // each call returns a function that evaluates `item + 1` later, after
+    // the call has ended
+    val lambda = "item-> delay (item + 1)"
+    val program = new Program(
+      s"""    f = $lambda
+         |    thunks = [1, 2, 3].map f
+         |    result = thunks.map g-> g Nothing
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("self", "(item + 1)", "item"),
+        ("body", "(item + 1)", "item + 1"),
+        ("mainLast", "    result\n", "result")
+      ),
+      trailer = "\ndelay ~x = _-> x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visMain, attached) = attachToText(contextId, program.id("mainLast"))
+    visualizationTexts(attached, visMain) shouldEqual Seq("[2, 3, 4]")
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(2))
+    visualizationTexts(responses, visMain) shouldEqual Seq("[2, 3, 4]")
+    // evaluated after the calls: the value belongs to no counted call
+    updatesFor(responses, program.id("body")) shouldBe empty
+    updatesFor(responses, program.id("self")) shouldBe empty
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+  }
+
+  it should "count a selected inner lambda tail-called by the outer one within the outer's call" in {
+    val inner = "r-> r.length * 10"
+    val outer = s"row->\n        inner = $inner\n        @Tail_Call inner row"
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("outer", outer, outer),
+        ("inner", inner, inner),
+        ("body", inner, "r.length * 10")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+    setCallSample(contextId, program.id("outer"), Some(2))
+
+    // the inner call 1 of the outer call 2 is `[10, 20, 30]`
+    val both = setCallSample(contextId, program.id("inner"), Some(1))
+    updatesFor(both, program.id("body")).size shouldEqual 1
+    visualizationTexts(both, visBody) shouldEqual Seq("30")
+    samplesIn(both) should contain theSameElementsAs Seq(
+      Api.CallSample(program.id("outer"), 2, 2, 0, None, Some(2)),
+      Api.CallSample(program.id("inner"), 1, 1, 0, None, Some(1))
+    )
+  }
+
+  it should "stop a map at a panic of a sampled lambda's tail call, as without a selection" in {
+    val tail = "if item > 0 then @Tail_Call fail item else 0"
+    val lambda =
+      s"item->\n        IO.println \"call\"\n        $tail"
+    val program = new Program(
+      s"""    prices = [1, 2]
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda), ("tail", tail, tail)),
+      trailer = "\nfail x = Panic.throw \"boom \"+x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    context.out.reset()
+    openAndPush(program, contextId)
+    "call".r.findAllIn(context.out.toString).size shouldEqual 1
+
+    context.out.reset()
+    val sampled = setCallSample(contextId, program.id("lambda"), Some(1))
+    "call".r.findAllIn(context.out.toString).size shouldEqual 1
+    samplesIn(sampled) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 1, 1, 1, Some(1), Some(1))
+    )
+    val tailUpdates = updatesFor(sampled, program.id("tail"))
+    tailUpdates.size shouldEqual 1
+    tailUpdates.head.payload shouldBe a[Api.ExpressionUpdate.Payload.Panic]
+  }
+
+  it should "keep the warnings of a sampled lambda's tail call" in {
+    val lambda = "item-> @Tail_Call f item"
+    val program = new Program(
+      s"""    f = Warning.attach "warn" (x-> x * 2)
+         |    g = $lambda
+         |    result = g 21
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda), ("mainLast", "    result\n", "result"))
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visWarnings, attached) = attach(
+      contextId,
+      program.id("mainLast"),
+      Api.VisualizationExpression.Text(
+        moduleName,
+        "x -> (Warning.get_all x).length.to_text",
+        Vector()
+      )
+    )
+    visualizationTexts(attached, visWarnings) shouldEqual Seq("1")
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(1))
+    visualizationTexts(responses, visWarnings) shouldEqual Seq("1")
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 1, 1, 0, None, Some(1))
+    )
+  }
+
+  it should "evaluate in the frame of a sampled lambda's tail expression" in {
+    val tail   = "if item > 0 then @Tail_Call helper item else 0"
+    val lambda = s"item->\n        $tail"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda), ("tail", tail, tail)),
+      trailer = "\nhelper x = x * 2\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visItem, _) = attach(
+      contextId,
+      program.id("tail"),
+      Api.VisualizationExpression.InFrame("item.to_text")
+    )
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(2))
+    visualizationTexts(responses, visItem) shouldEqual Seq("8")
+    responses.collect {
+      case Api.Response(None, failed: Api.VisualizationEvaluationFailed) =>
+        failed
+    } shouldBe empty
+  }
+
+  it should "forget the selection when its id names something else than a lambda" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) should not be empty
+
+    // the lambda is replaced, and its id is given to the new body, a name
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val start  = program.code.indexOf(lambda)
+    val from   = program.position(lambda)
+    val to     = model.Position(from.line + 2, "        gross + 1".length)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(from, to), "item-> item")),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(start + 7, start + 11) -> program.id("lambda")
+              )
+            )
+          )
+        )
+      )
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+
+    // the id names a lambda again: it was not selected
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(model.Span(start, start + 11) -> program.id("lambda"))
+            )
+          )
+        )
+      )
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+  }
+
+  it should "not report a sampled lambda called after the run's samples are taken" in {
+    val bLambda = "x-> x * 2"
+    val aLambda = "item-> item + 1"
+    val program = new Program(
+      s"""    b = $bLambda
+         |    a = $aLambda
+         |    first = [5].map b
+         |    second = [1, 2].map a
+         |    second
+         |""".stripMargin,
+      Seq(
+        ("b", bLambda, bLambda),
+        ("bBody", bLambda, "x * 2"),
+        ("a", aLambda, aLambda),
+        ("aBody", aLambda, "item + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visB, _) = attachToText(contextId, program.id("bBody"))
+    setCallSample(contextId, program.id("b"), Some(1))
+    // evaluated when `a`'s last call is replayed, after the counting
+    attach(
+      contextId,
+      program.id("aBody"),
+      Api.VisualizationExpression.InFrame("b 99")
+    )
+
+    val responses = setCallSample(contextId, program.id("a"), Some(10))
+    updatesFor(responses, program.id("bBody")).size shouldEqual 1
+    visualizationTexts(responses, visB) shouldEqual Seq("10")
+    samplesIn(responses) should contain theSameElementsAs Seq(
+      Api.CallSample(program.id("b"), 1, 1, 0, None, Some(1)),
+      Api.CallSample(program.id("a"), 10, 2, 0, None, Some(2))
+    )
+  }
+
+  it should "send no samples when the replay of the last call is interrupted" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item-> item * rate"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda), ("body", lambda, "item * rate")),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n",
+      trailer =
+        "\nslow_text x =\n    IO.println \"vis\"\n    Thread.sleep 3000\n    x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attach(
+      contextId,
+      program.id("body"),
+      Api.VisualizationExpression.Text(moduleName, "x -> slow_text x", Vector())
+    )
+    // every call is a candidate; the last one is replayed after the run
+    val selected = setCallSample(contextId, program.id("lambda"), Some(10))
+    visualizationTexts(selected, visBody) shouldEqual Seq("40")
+
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(Api.InvalidatedExpressions.All()),
+          None,
+          Seq()
+        )
+      )
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while (!context.out.toString.contains("vis")) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The replay did not start")
+      }
+      Thread.sleep(20)
+    }
+    val interrupt = UUID.randomUUID()
+    context.send(
+      Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+    )
+    val interrupted = receiveInterrupted(contextId, interrupt)
+    sampleUpdates(interrupted) shouldBe empty
   }
 }

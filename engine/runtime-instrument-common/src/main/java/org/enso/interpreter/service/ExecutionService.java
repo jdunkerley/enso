@@ -246,14 +246,18 @@ public final class ExecutionService {
                     execute.getCallTarget(), substituteMissingArguments(call, rootNode));
             return RunStateNode.getUncached().execute(null, cacheKey(), cache, callFn);
           } finally {
-            if (callSamplerOrNull != null) {
-              // the calls of a failed run are reported too, but not those of an aborted one
-              callSamplerOrNull.finish(context.getThreadManager().isInterrupted());
-            }
-            eventNodeFactory.ifPresent(EventBinding::dispose);
-            sampledLambdasFactory.ifPresent(EventBinding::dispose);
-            if (prevEnv != null) {
-              PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+            try {
+              if (callSamplerOrNull != null) {
+                // the calls of a failed run are reported too, but not those of an aborted one,
+                // also when the interrupt comes while the last candidate's reports are replayed
+                callSamplerOrNull.finish(() -> context.getThreadManager().isInterrupted());
+              }
+            } finally {
+              eventNodeFactory.ifPresent(EventBinding::dispose);
+              sampledLambdasFactory.ifPresent(EventBinding::dispose);
+              if (prevEnv != null) {
+                PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+              }
             }
           }
         });
