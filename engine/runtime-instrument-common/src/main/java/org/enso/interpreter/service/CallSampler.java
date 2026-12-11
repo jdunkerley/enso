@@ -5,9 +5,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import org.enso.interpreter.runtime.Module;
@@ -73,7 +75,45 @@ public final class CallSampler {
    * CANDIDATE, so that they follow the fate of the call that holds them.
    *
    * A sampled lambda whose expression was evaluated but never called gets a
-   * sample with zero calls, so the IDE can tell "no calls" from "not run".
+   * sample with zero calls, so the IDE can tell "no calls" from "not run",
+   * unless the run took the expression holding it from the cache (Note [A
+   * Run That Takes The Host From The Cache Reports Nothing]).
+   */
+
+  /* Note [A Run That Takes The Host From The Cache Reports Nothing]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The expressions holding a lambda (its hosts: `prices.map item-> ...`, and
+   * every identified expression around it) are cached like any other. A run
+   * that answers a host from the cache does not call the lambda, and that
+   * says nothing about its calls: the values the IDE shows are still those
+   * of the run that computed the host. Such a run happens after every frame
+   * opens (a visualization attached, a recompute, an edit elsewhere), and a
+   * host can be answered from the cache even after the lambda expression in
+   * it was evaluated: a nested visualization makes the host's expression run
+   * again (VisualizationHolder.checkAndClearNestedVisualizations), but the
+   * call it makes is still answered by onFunctionReturn. Reporting zero calls
+   * then turned the frame to "not run" a few milliseconds after its values
+   * arrived. So a lambda that was not called gets no sample at all when a
+   * host of it, or the lambda's own value, came from the cache: zero calls
+   * are reported only when a host really ran (an empty input).
+   */
+
+  /* Note [A Selection Is Answered Once]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A selection asks for an answer: the sample of the selected call and the
+   * values of its body. The command that makes it invalidates the host so
+   * that the next run computes it, but nothing else guarantees that run:
+   * a run already under way when the invalidation happens (one that started
+   * without the selection) caches the host again, and a selection made
+   * before the module has the lambda's id is answered only once it has.
+   * A visualization attached to a body expression needs the sampled call to
+   * run again too, since only that call computes its value. So a selection
+   * stays unanswered until a run sends its sample
+   * (ExecutionContextManager.markCallSamplesAnswered), and a visualization
+   * of a body expression makes it unanswered again. While it is unanswered
+   * no host of the lambda is answered from the cache. The run that answers
+   * it marks it answered, so it does not make the next run compute the host
+   * again.
    */
 
   private enum Mode {
@@ -135,6 +175,10 @@ public final class CallSampler {
       // the samples first: a candidate's reports run Enso code, which can fail
       counters.forEach(
           (lambdaId, counter) -> {
+            if (counter.total == 0 && fromCache.contains(lambdaId)) {
+              // Note [A Run That Takes The Host From The Cache Reports Nothing]
+              return;
+            }
             int requested = selections.get(lambdaId);
             Integer sampled = counter.total == 0 ? null : Math.min(requested, counter.total);
             sink.samples.add(
@@ -197,8 +241,13 @@ public final class CallSampler {
    *
    * @param lambda the lambda's id and source range
    * @param module the module whose source holds the lambda
+   * @param hosts the ids of the expressions holding the lambda: those it is written in
    */
-  public record Selected(SampledLambda lambda, Module module) {}
+  public record Selected(SampledLambda lambda, Module module, Set<UUID> hosts) {
+    public Selected {
+      hosts = Set.copyOf(hosts);
+    }
+  }
 
   /* Note [Only The Entered Function's Lambdas Are Sampled]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -214,7 +263,15 @@ public final class CallSampler {
 
   private final List<Selected> selected;
   private final Map<UUID, Integer> allSelections;
+  private final Set<UUID> unanswered;
   private final Outbox outbox;
+  // the sampled lambdas held by each host: Note [A Run That Takes The Host From The Cache Reports
+  // Nothing]
+  private Map<UUID, List<UUID>> lambdasByHost = Map.of();
+  // the hosts of the unanswered selections: Note [A Selection Is Answered Once]
+  private Set<UUID> computedHosts = Set.of();
+  // the lambdas whose host, or own value, came from the cache
+  private final Set<UUID> fromCache = new HashSet<>();
   // the selections of the entered function only
   private Map<UUID, Integer> selections = Map.of();
   private List<SampledLambda> lambdas = List.of();
@@ -231,12 +288,16 @@ public final class CallSampler {
    * says which function runs.
    *
    * @param selections the selected call (1-based) of each sampled lambda
+   * @param unanswered the selected lambdas no run has answered yet (Note [A Selection Is Answered
+   *     Once])
    * @param selected the sampled lambdas with their source ranges and modules
    * @param outbox holds the responses sent by the replay at the end of the execution
    */
-  public CallSampler(Map<UUID, Integer> selections, List<Selected> selected, Outbox outbox) {
+  public CallSampler(
+      Map<UUID, Integer> selections, Set<UUID> unanswered, List<Selected> selected, Outbox outbox) {
     this.selected = List.copyOf(selected);
     this.allSelections = Map.copyOf(selections);
+    this.unanswered = Set.copyOf(unanswered);
     this.outbox = outbox;
   }
 
@@ -255,6 +316,8 @@ public final class CallSampler {
     var to = function.getCharEndIndex();
     var inside = new ArrayList<SampledLambda>();
     var insideSelections = new HashMap<UUID, Integer>();
+    var byHost = new HashMap<UUID, List<UUID>>();
+    var computed = new HashSet<UUID>();
     Module owner = null;
     for (var s : selected) {
       var lambda = s.lambda();
@@ -265,10 +328,18 @@ public final class CallSampler {
         inside.add(lambda);
         insideSelections.put(lambda.id(), allSelections.get(lambda.id()));
         owner = s.module();
+        for (var host : s.hosts()) {
+          byHost.computeIfAbsent(host, h -> new ArrayList<>()).add(lambda.id());
+        }
+        if (unanswered.contains(lambda.id())) {
+          computed.addAll(s.hosts());
+        }
       }
     }
     lambdas = List.copyOf(inside);
     selections = Map.copyOf(insideSelections);
+    lambdasByHost = Map.copyOf(byHost);
+    computedHosts = Set.copyOf(computed);
     module = owner;
     return !lambdas.isEmpty();
   }
@@ -293,6 +364,34 @@ public final class CallSampler {
    */
   boolean isSampledLambda(UUID expressionId) {
     return selections.containsKey(expressionId);
+  }
+
+  /**
+   * Whether the cache may answer an expression: not when it holds a lambda whose selection is
+   * unanswered (Note [A Selection Is Answered Once]).
+   *
+   * @param expressionId the expression's id
+   * @return {@code false} if the expression must be computed
+   */
+  boolean mayAnswerFromCache(UUID expressionId) {
+    return !computedHosts.contains(expressionId);
+  }
+
+  /**
+   * Records that the cache answered an expression: the sampled lambdas it holds, or the lambda it
+   * is, are not reported unless they are called (Note [A Run That Takes The Host From The Cache
+   * Reports Nothing]).
+   *
+   * @param expressionId the expression's id
+   */
+  void onAnsweredFromCache(UUID expressionId) {
+    var held = lambdasByHost.get(expressionId);
+    if (held != null) {
+      fromCache.addAll(held);
+    }
+    if (selections.containsKey(expressionId)) {
+      fromCache.add(expressionId);
+    }
   }
 
   /**

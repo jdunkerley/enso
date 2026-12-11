@@ -336,6 +336,7 @@ object ProgramExecutionSupport {
     if (selections.isEmpty) {
       null
     } else {
+      val unanswered = ctx.contextManager.getUnansweredCallSamples(contextId)
       val lambdas = selections.keys.toSeq.flatMap { lambdaId =>
         ctx.executionService.getContext
           .findModuleByExpressionId(lambdaId)
@@ -352,7 +353,8 @@ object ProgramExecutionSupport {
                       range.length,
                       unsampledLambdas(module, lambda, selections.keySet)
                     ),
-                    module
+                    module,
+                    hostsOf(module.getIr, lambda).asJava
                   )
                 )
               )
@@ -366,6 +368,7 @@ object ProgramExecutionSupport {
       }
       new CallSampler(
         selections.view.mapValues(Integer.valueOf).toMap.asJava,
+        unanswered.asJava,
         lambdas.asJava,
         new CallSampler.Outbox {
           override def hold(): Unit = ctx.endpoint.hold()
@@ -423,6 +426,53 @@ object ProgramExecutionSupport {
     )
     found
   }
+
+  /** The ids of the expressions a lambda is written in, from the method's
+    * body down to the lambda (Note [A Run That Takes The Host From The Cache
+    * Reports Nothing] in CallSampler). The nodes carrying the lambda's own id
+    * (the argument it is written as) are left out.
+    *
+    * @param ir the module's IR
+    * @param lambda the lambda
+    * @return the ids of the expressions holding it
+    */
+  private def hostsOf(ir: IR, lambda: IrFunction.Lambda): Set[UUID] = {
+    def pathTo(node: IR): Option[List[IR]] =
+      if (node eq lambda) Some(Nil)
+      else
+        node.children.iterator
+          .map(pathTo)
+          .collectFirst { case Some(path) => node :: path }
+    pathTo(ir)
+      .getOrElse(Nil)
+      .flatMap(_.getExternalId.toList)
+      .filterNot(lambda.getExternalId.contains)
+      .toSet
+  }
+
+  /** Asks for the selection of a lambda to be answered again when a
+    * visualization is attached to an expression of its body that the next run
+    * has to compute (Note [A Selection Is Answered Once] in CallSampler).
+    *
+    * @param contextId an identifier of an execution context
+    * @param expressionId the visualized expression
+    */
+  def markSampledBodyUnanswered(
+    contextId: Api.ContextId,
+    expressionId: UUID
+  )(implicit ctx: RuntimeContext): Unit =
+    ctx.contextManager.getCallSamples(contextId).keys.foreach { lambdaId =>
+      ctx.executionService.getContext
+        .findModuleByExpressionId(lambdaId)
+        .toScala
+        .flatMap(module => findLambda(module.getIr, lambdaId))
+        .filter(
+          _.body.preorder().exists(_.getExternalId.contains(expressionId))
+        )
+        .foreach(_ =>
+          ctx.contextManager.markCallSampleUnanswered(contextId, lambdaId)
+        )
+    }
 
   /** The range of an IR node in the module's current source.
     *
@@ -498,6 +548,11 @@ object ProgramExecutionSupport {
       }.toVector
       ctx.endpoint.sendToClient(
         Api.Response(Api.CallSampleUpdate(contextId, samples))
+      )
+      // Note [A Selection Is Answered Once] in CallSampler
+      ctx.contextManager.markCallSamplesAnswered(
+        contextId,
+        samples.map(sample => sample.expressionId -> sample.requestedCall).toMap
       )
     }
 

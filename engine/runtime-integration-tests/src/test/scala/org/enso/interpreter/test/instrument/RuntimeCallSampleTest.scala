@@ -1779,4 +1779,115 @@ class RuntimeCallSampleTest
       Api.CallSample(program.id("a"), 1, 2, 0, None, Some(1))
     )
   }
+
+  /** The map program with a node after the host that does not depend on it.
+    *
+    * {{{
+    * main =
+    *     prices = [12.5, 8, 20]
+    *     rate = 2
+    *     result = prices.map item->
+    *         gross = item * rate
+    *         gross + 1
+    *     other = 5
+    *     result
+    * }}}
+    */
+  private def hostProgram: Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    other = 5
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1"),
+        ("other", "other = 5", "5"),
+        ("mainLast", "    result\n", "result")
+      )
+    )
+  }
+
+  /** Opens the host program and samples call 2, as the IDE does when a
+    * frame is opened and stepped to the second call.
+    */
+  private def sampledHost(contextId: UUID): Program = {
+    val program = hostProgram
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+    program
+  }
+
+  // Note [A Run That Takes The Host From The Cache Reports Nothing]: what the
+  // IDE does after a frame shows its values must not turn the frame to "not
+  // run" (totalCalls 0) or leave a body node's visualization without a value
+  it should "report nothing for a recompute that answers the host from the cache" in {
+    val contextId = UUID.randomUUID()
+    sampledHost(contextId)
+
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+  }
+
+  it should "report nothing for a visualization attached outside the sampled lambda" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+
+    val (visMain, attached) = attachToText(contextId, program.id("mainLast"))
+    visualizationTexts(attached, visMain) shouldEqual Seq("[26.0, 17, 41]")
+    sampleUpdates(attached) shouldBe empty
+  }
+
+  it should "send the sampled call's value to a visualization attached to a body node" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+    val earlier = Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+
+    val (visGross, gross) = attachToText(contextId, program.id("gross"))
+    samplesIn(gross).foreach(_ shouldEqual earlier)
+    visualizationTexts(gross, visGross) shouldEqual Seq("16")
+
+    val (visLast, last) = attachToText(contextId, program.id("last"))
+    samplesIn(last).foreach(_ shouldEqual earlier)
+    visualizationTexts(last, visLast) shouldEqual Seq("17")
+
+    // the run that answered the visualizations does not start another one
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    val recomputed = receiveExecution(contextId)
+    sampleUpdates(recomputed) shouldBe empty
+    visualizationTexts(recomputed, visGross) shouldBe empty
+    context.receiveNone shouldEqual None
+  }
+
+  it should "report nothing for an edit of a line below the host" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+
+    val at = program.position("other = 5")
+    editFile(
+      model.Position(at.line, at.character + 8),
+      model.Position(at.line, at.character + 9),
+      "6"
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+  }
 }

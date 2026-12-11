@@ -101,7 +101,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       // Note [No Cached Values In A Sampled Lambda]
       return null;
     }
-    Object result = getCachedResult(nodeId);
+    // Note [A Selection Is Answered Once]
+    Object result = mayAnswerFromCache(nodeId) ? getCachedResult(nodeId) : null;
     if (result != null && callSamplerOrNull != null) {
       onCachedLambda(nodeId);
     }
@@ -119,14 +120,39 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     if (result != null && !nodeId.equals(nextExecutionItem)) {
       callOnCachedCallback(nodeId, result);
       // Return null to force re-execution if nested visualization is pending
-      return requiresReExecution ? null : result;
+      return answeredFromCache(nodeId, requiresReExecution ? null : result);
     } else {
       if (onProgressCallbackOrNull != null) {
         reportEvaluationProgress(nodeId);
       }
     }
 
-    return requiresReExecution ? null : result;
+    return answeredFromCache(nodeId, requiresReExecution ? null : result);
+  }
+
+  /**
+   * Tells the sampler that the cache answered an expression (Note [A Run That Takes The Host From
+   * The Cache Reports Nothing] in CallSampler).
+   *
+   * @param nodeId the expression's id
+   * @param answer the value the cache answered with, or {@code null} if the expression runs
+   * @return the answer
+   */
+  private Object answeredFromCache(UUID nodeId, Object answer) {
+    if (answer != null && callSamplerOrNull != null) {
+      onAnsweredFromCache(nodeId);
+    }
+    return answer;
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private void onAnsweredFromCache(UUID nodeId) {
+    callSamplerOrNull.onAnsweredFromCache(nodeId);
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private boolean mayAnswerFromCache(UUID nodeId) {
+    return callSamplerOrNull == null || callSamplerOrNull.mayAnswerFromCache(nodeId);
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -334,12 +360,16 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     functionCallCallback.accept(new ExpressionCall(nodeId, fnCall));
     // Return cached value after capturing the enterable function call in `functionCallCallback`
     // Note [No Cached Values In A Sampled Lambda]
+    // Note [A Selection Is Answered Once]
     Object cachedResult =
-        callSamplerOrNull != null && (info.isInSampledLambda() || callSamplerOrNull.inCall())
+        callSamplerOrNull != null
+                && (info.isInSampledLambda()
+                    || callSamplerOrNull.inCall()
+                    || !callSamplerOrNull.mayAnswerFromCache(nodeId))
             ? null
             : cache.get(nodeId);
     if (cachedResult != null) {
-      return cachedResult;
+      return answeredFromCache(nodeId, cachedResult);
     }
     methodCallsCache.setExecuted(nodeId);
     return null;

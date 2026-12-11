@@ -11,11 +11,15 @@ import scala.collection.mutable
   *                       execution context
   * @param callSamples the sampled call (1-based) of each selected lambda, by
   *                    the lambda's expression id
+  * @param unansweredCallSamples the selected lambdas no run has sent a sample
+  *                              for since they were selected (Note [A
+  *                              Selection Is Answered Once] in CallSampler)
   */
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
   visualizations: VisualizationHolder,
-  callSamples: mutable.Map[ExpressionId, Int] = mutable.Map()
+  callSamples: mutable.Map[ExpressionId, Int]   = mutable.Map(),
+  unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set()
 ) {
   def close(): Unit = {
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())

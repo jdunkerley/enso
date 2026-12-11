@@ -86,6 +86,10 @@ class UpsertVisualizationJob(
           oneshot
         )
         val stack = ctx.contextManager.getStack(config.executionContextId)
+        ProgramExecutionSupport.markSampledBodyUnanswered(
+          config.executionContextId,
+          expressionId
+        )
         return Some(Executable(config.executionContextId, stack))
       case _ => ()
     }
@@ -136,6 +140,13 @@ class UpsertVisualizationJob(
       result = deferVisualizationEvaluation()
     }
 
+    if (result.isDefined) {
+      // the run computes the value only if the sampled call runs again
+      ProgramExecutionSupport.markSampledBodyUnanswered(
+        config.executionContextId,
+        expressionId
+      )
+    }
     result
   }
 
