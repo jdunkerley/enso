@@ -148,6 +148,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private _executionEnvironment: ExecutionEnvironment = 'Design'
   private desiredCallSamples = new Map<ExternalId, number>()
   private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
+  private callSampleFailureReported = false
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -469,11 +470,19 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (state.status !== 'created')
           return Err('Cannot sync call samples when execution context is not created')
         const send = async (lambdaId: ExternalId, call: number | null) => {
-          const result = await this.withBackoff(
-            () => this.lsRpc.setCallSample(this.id, lambdaId, call),
-            'Failed to select the sampled call',
-          )
-          if (!result.ok) return result
+          // One attempt, no backoff: an engine without the request answers 'method not found' every
+          // time, and the visualizations that follow must not wait for retries.
+          const result = await this.lsRpc.setCallSample(this.id, lambdaId, call)
+          if (!result.ok) {
+            // A lost context is for the caller to recreate. Any other failure is this lambda's alone:
+            // it has no sample (the frame shows its no-values state) and the selection is not retried.
+            if (isContextNotFound(result.error)) return result
+            if (!this.callSampleFailureReported) {
+              this.callSampleFailureReported = true
+              result.error.log('Failed to select the sampled call')
+            }
+            this._callSamples.delete(lambdaId)
+          }
           if (call == null) state.callSampleSelections.delete(lambdaId)
           else state.callSampleSelections.set(lambdaId, call)
           return Ok()
@@ -519,11 +528,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       const handleError = (error: ResultError): ExecutionContextState => {
         // If error tells us that the execution context is missing, we schedule
         // another sync to re-create it, and set proper state.
-        if (
-          error.payload instanceof LsRpcError &&
-          error.payload.cause instanceof RemoteRpcError &&
-          error.payload.cause.code === ErrorCode.CONTEXT_NOT_FOUND
-        ) {
+        if (isContextNotFound(error)) {
           this.sync()
           return { status: 'not-created' }
         } else {
@@ -570,6 +575,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
     }
   }
+}
+
+function isContextNotFound(error: ResultError): boolean {
+  return (
+    error.payload instanceof LsRpcError &&
+    error.payload.cause instanceof RemoteRpcError &&
+    error.payload.cause.code === ErrorCode.CONTEXT_NOT_FOUND
+  )
 }
 
 function serializeStackItem(stackItem: StackItem, projectNames: ProjectNameStore): LSStackItem {
