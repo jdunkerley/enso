@@ -1,11 +1,15 @@
 import { expect, test, type Locator } from 'integration-test/base'
 import {
+  dropMockExecutionContexts,
+  mockCallSampleRefused,
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleDelay,
+  setMockCallSampleFailed,
   setMockCallSampleTotal,
   setMockCallSamplingUnsupported,
   setMockMainFile,
+  setMockOpenFrames,
 } from 'integration-test/mock/lsHandler'
 import {
   anyVisualization,
@@ -13,6 +17,7 @@ import {
   containsFocus,
   functionFrame as frame,
   frameCallsNotReportedLabel,
+  frameFailedChip,
   frameInputs,
   frameNotRunLabel,
   frameStepper,
@@ -21,7 +26,7 @@ import {
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
-import { mockMethodCallInfo } from './expressionUpdates'
+import { mockExpressionUpdate, mockMethodCallInfo } from './expressionUpdates'
 
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
@@ -150,6 +155,47 @@ test.describe('Function frames', () => {
     // No sample will come: the body nodes show what the engine sends, not a pending state.
     for (const node of await bodyNodes(page).all())
       await expect(node).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('the failed calls are counted in a chip beside the stepper, clear of it', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleFailed(1)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    // Display only: it takes no pointer, and stepping goes on beside it.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(chip).toHaveText('1 failed')
+    const boxes = async () => ({
+      stepper: (await stepper.boundingBox())!,
+      chip: (await chip.boundingBox())!,
+      frame: (await frame(page).boundingBox())!,
+    })
+    const { stepper: s, chip: c, frame: f } = await boxes()
+    expect(c.x).toBeGreaterThanOrEqual(s.x + s.width)
+    expect(c.x + c.width).toBeLessThanOrEqual(f.x + f.width)
+    // The longest labels at the narrowest frame: a three-digit call and count.
+    await stepper.getByTestId('frame-call').click()
+    setMockCallSampleTotal(120)
+    setMockCallSampleFailed(112)
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('1')
+    await typed.press('Enter')
+    await expect(chip).toHaveText('112 failed')
+    const wide = await boxes()
+    expect(wide.chip.x).toBeGreaterThanOrEqual(wide.stepper.x + wide.stepper.width)
+    expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
+  })
+
+  test('no chip while no call failed', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(frameFailedChip(frame(page))).toHaveCount(0)
   })
 
   test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
@@ -319,6 +365,42 @@ test.describe('Function frames: layout', () => {
     expect((await overlap(frame(page), after)).overlaps).toBe(false)
   })
 
+  test('an error message of the host never covers its frame, whenever it appears or goes', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(700)
+    const top = async () => (await frame(page).boundingBox())!.y
+    const quiet = await top()
+    const afterQuiet = (await after.boundingBox())!.y
+
+    // The host's call fails: its message hangs below it, above the frame.
+    await mockExpressionUpdate(page, 'result', {
+      payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
+    })
+    const message = result.locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    await expect.poll(async () => (await overlap(message, frame(page))).overlaps).toBe(false)
+    const messageBox = (await message.boundingBox())!
+    expect(await top()).toBeGreaterThanOrEqual(messageBox.y + messageBox.height)
+    // Nor the stepper or the input chips, which are inside the frame.
+    expect((await overlap(message, frameStepper(frame(page)))).overlaps).toBe(false)
+    expect((await overlap(message, frameInputs(frame(page)).first())).overlaps).toBe(false)
+    // The nodes below made room for the taller frame.
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // The message goes: the frame comes back up, and so does what it pushed.
+    await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
+    await expect(message).toHaveCount(0)
+    await expect.poll(top).toBe(quiet)
+    await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
+  })
+
   test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
     editorPage,
     page,
@@ -389,5 +471,64 @@ test.describe('Function frames: layout', () => {
     await expect(stepper).toContainText('call 2 of 3')
     await expect(anyVisualization(body.nth(0))).toBeVisible()
     expect(await frame(page).boundingBox()).toEqual(frameBox)
+  })
+})
+
+/**
+ * The engine selects calls only on a context that exists and has had its stack pushed (the mock is
+ * strict about that: it refuses a request earlier), so the IDE must send the selection of a frame
+ * that was open when the project was loaded only then, and again for a context made anew.
+ */
+test.describe('Function frames: selections and the execution context', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      // `result` has its frame saved open, as a reopened project has it.
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        )
+        setMockOpenFrames([{ binding: 'result', call: 2 }])
+      },
+    },
+  })
+
+  test('a frame open at load gets its samples once the context is ready', async ({
+    editorPage,
+    page,
+  }) => {
+    await expect(bodyNodes(page)).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(stepper.getByRole('button', { name: 'Next call' })).toBeEnabled()
+    await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeEnabled()
+    // Nothing was sent too early.
+    expect(mockCallSampleRefused).toEqual([])
+    expect(mockCallSampleRequests.at(-1)?.call).toBe(2)
+    await expect(frameSummary(editorPage.locateNodes('result'))).toHaveCount(0)
+  })
+
+  test('a context made anew is told the selection again', async ({ editorPage, page }) => {
+    await expect(editorPage.locateNodes('result')).toBeVisible()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    const before = mockCallSampleRequests.length
+    // The engine forgets its contexts; the next request finds none and the IDE creates it again.
+    dropMockExecutionContexts()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    expect(mockCallSampleRequests.length).toBeGreaterThan(before)
+    expect(mockCallSampleRequests.at(-1)?.call).toBe(3)
+    // The only refusal is the one the dropped context deserved; none is for an empty stack.
+    expect(mockCallSampleRefused.every(({ reason }) => reason === 'no such context')).toBe(true)
   })
 })

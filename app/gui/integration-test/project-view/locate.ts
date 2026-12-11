@@ -100,6 +100,10 @@ export function frameNotRunLabel(page: Page | Locator) {
 export function frameCallsNotReportedLabel(page: Page | Locator) {
   return page.getByTestId('frame-calls-not-reported')
 }
+/** The chip counting the failed calls of a frame's body, beside its stepper. */
+export function frameFailedChip(page: Page | Locator) {
+  return page.getByTestId('frame-failed')
+}
 /** The arrow of a node's lambda argument, which opens and closes its frame. */
 export function frameToggle(node: Locator) {
   return node.getByTestId('frame-toggle')

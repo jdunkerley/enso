@@ -149,6 +149,8 @@ export function createGraphStore(
     nodeDetailedView: useAssociatedFlag({ onCleanup }),
     nodeOutputVisible: useAssociatedFlag({ onCleanup }),
     nodeOutputHovered: useAssociatedFlag({ onCleanup }),
+    /** Nodes with a message (error, panic, warning) below them, reported by `GraphNode`. */
+    nodeHasMessage: useAssociatedFlag({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
@@ -199,7 +201,11 @@ export function createGraphStore(
     projectNames,
     toRef(suggestionDb, 'loaded'),
   )
-  const frames = useFrames(db, (id) => nodeState.nodeBareSizes.get(id))
+  const frames = useFrames(
+    db,
+    (id) => nodeState.nodeBareSizes.get(id),
+    (id) => nodeState.nodeHasMessage.get(id),
+  )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
   const immediateMethodAst = computed<Result<Ast.FunctionDef>>(() => getExecutedMethodAst())
