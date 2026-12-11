@@ -393,12 +393,19 @@ public final class CallSampler {
   /**
    * Ends the execution: sends the reports of the remaining candidates and records the samples.
    * Called once, on the execution's thread.
+   *
+   * @param interrupted whether the execution was interrupted (aborted): its counts are incomplete
+   *     and the next execution replaces it, so it sends and records nothing
    */
-  public void finish() {
+  public void finish(boolean interrupted) {
     if (finished) {
       return;
     }
     finished = true;
+    if (interrupted) {
+      calls.clear();
+      return;
+    }
     if (!calls.isEmpty()) {
       LOGGER.warn("Execution ended inside {} call(s) of sampled lambdas", calls.size());
       calls.clear();
@@ -412,7 +419,7 @@ public final class CallSampler {
   }
 
   /**
-   * @return the samples of the execution, once it {@link #finish() finished}
+   * @return the samples of the execution, once it {@link #finish(boolean) finished}
    */
   public List<Sample> samples() {
     return Collections.unmodifiableList(samples);

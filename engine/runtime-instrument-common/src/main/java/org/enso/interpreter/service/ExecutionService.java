@@ -247,8 +247,8 @@ public final class ExecutionService {
             return RunStateNode.getUncached().execute(null, cacheKey(), cache, callFn);
           } finally {
             if (callSamplerOrNull != null) {
-              // the calls of a failed run are reported too
-              callSamplerOrNull.finish();
+              // the calls of a failed run are reported too, but not those of an aborted one
+              callSamplerOrNull.finish(context.getThreadManager().isInterrupted());
             }
             eventNodeFactory.ifPresent(EventBinding::dispose);
             sampledLambdasFactory.ifPresent(EventBinding::dispose);

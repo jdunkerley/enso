@@ -30,7 +30,10 @@ class RuntimeCallSampleTest
 
   var context: TestContext = _
 
-  class TestContext(packageName: String)
+  /** @param sequential whether commands run one after another; a command can
+    *                   interrupt a running execution only when they do not
+    */
+  class TestContext(packageName: String, sequential: Boolean = true)
       extends InstrumentTestContext(packageName) {
 
     val out: ByteArrayOutputStream    = new ByteArrayOutputStream()
@@ -46,7 +49,10 @@ class RuntimeCallSampleTest
           java.util.logging.Level.WARNING.getName
         )
         .option(RuntimeOptions.CHECK_CWD, "false")
-        .option(RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION, "true")
+        .option(
+          RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION,
+          sequential.toString
+        )
         .option(RuntimeOptions.ENABLE_PROJECT_SUGGESTIONS, "false")
         .option(RuntimeOptions.ENABLE_PROGRESS_REPORT, "false")
         .option(RuntimeOptions.ENABLE_GLOBAL_SUGGESTIONS, "false")
@@ -64,8 +70,10 @@ class RuntimeCallSampleTest
         .build()
   }
 
-  override protected def beforeEach(): Unit = {
-    context = new TestContext("Test")
+  override protected def beforeEach(): Unit = startContext(sequential = true)
+
+  private def startContext(sequential: Boolean): Unit = {
+    context = new TestContext("Test", sequential)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -964,6 +972,82 @@ class RuntimeCallSampleTest
       "acc + item",
       3,
       "40.5"
+    )
+  }
+
+  it should "send nothing for a sampled run that is interrupted" in {
+    // a command can interrupt a running execution only when commands do not
+    // wait for each other
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 100\n        item * rate"
+    val program = new Program(
+      s"""    prices = (1.up_to 21).to_vector
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+    // every call is a candidate for call 30; the last one is sampled
+    val selected = setCallSample(contextId, program.id("lambda"), Some(30))
+    visualizationTexts(selected, visBody) shouldEqual Seq("40")
+
+    // an edit runs the program again (a command that does not wait for the
+    // run), which is interrupted while its calls are candidates
+    context.out.reset()
+    val at = program.position("rate = 2")
+    editFile(
+      model.Position(at.line, at.character + 7),
+      model.Position(at.line, at.character + 8),
+      "3"
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while ("call".r.findAllIn(context.out.toString).size < 3) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The run after the edit did not start")
+      }
+      Thread.sleep(20)
+    }
+    val interrupt = UUID.randomUUID()
+    context.send(
+      Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+    )
+    val interrupted = ListBuffer[Api.Response]()
+    while (
+      !interrupted.contains(
+        Api.Response(interrupt, Api.InterruptContextResponse(contextId))
+      )
+    ) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => interrupted += msg
+        case None      => fail(s"Not interrupted; received: $interrupted")
+      }
+    }
+    val responses =
+      interrupted.toList ++
+      setCallSample(contextId, program.id("lambda"), Some(1))
+    // the interrupted run neither sent its candidate's values nor its counts
+    "call".r.findAllIn(context.out.toString).size should be < 40
+    updatesFor(responses, program.id("body")).size shouldEqual 1
+    visualizationTexts(responses, visBody) shouldEqual Seq("3")
+    sampleUpdates(responses) shouldEqual Seq(
+      Api.Response(
+        None,
+        Api.CallSampleUpdate(
+          contextId,
+          Vector(Api.CallSample(program.id("lambda"), 20, 0, None, Some(1)))
+        )
+      )
     )
   }
 }
