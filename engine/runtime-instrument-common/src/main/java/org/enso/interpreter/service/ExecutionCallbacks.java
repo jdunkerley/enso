@@ -314,7 +314,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     return calls.get(nodeId);
   }
 
-  private TypeInfo typeOf(Object value) {
+  static TypeInfo typeOf(Object value) {
     if (value instanceof UnresolvedSymbol) {
       return TypeInfo.ofType(Constants.UNRESOLVED_SYMBOL);
     }

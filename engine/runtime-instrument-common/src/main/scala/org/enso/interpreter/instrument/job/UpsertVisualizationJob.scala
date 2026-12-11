@@ -74,6 +74,25 @@ class UpsertVisualizationJob(
     // run ExecuteJob, which fires the oneshot exactly once and auto-detaches
     // it via VisualizationHolder.getOneshotExpression.remove().
     config.expression match {
+      case Api.VisualizationExpression.InFrame(_)
+          if ProgramExecutionSupport
+            .sampledBody(config.executionContextId, expressionId)
+            .isDefined =>
+        // Note [A Body Visualization Is Served From The Stored Sample]
+        ctx.endpoint.sendToClient(
+          Api.Response(
+            Api.VisualizationEvaluationFailed(
+              Api.VisualizationContext(
+                visualizationId,
+                config.executionContextId,
+                expressionId
+              ),
+              "An InFrame visualization is not available for an expression in a function frame.",
+              None
+            )
+          )
+        )
+        return None
       case Api.VisualizationExpression.InFrame(expression) =>
         val oneshot = OneshotExpression(
           visualizationId,
@@ -145,9 +164,16 @@ class UpsertVisualizationJob(
   private def deferVisualizationEvaluation()(implicit
     ctx: RuntimeContext
   ): Option[Executable] = {
+    // Note [A Body Visualization Is Served From The Stored Sample]
+    val sampledBody =
+      ProgramExecutionSupport.sampledBody(
+        config.executionContextId,
+        expressionId
+      )
     // Find parent expression if this is a subexpression
     val optParentExpressionId =
-      UpsertVisualizationJob.findParentExpressionId(expressionId)
+      if (sampledBody.isDefined) None
+      else UpsertVisualizationJob.findParentExpressionId(expressionId)
 
     optParentExpressionId.foreach { parentID =>
       UpsertVisualizationJob.logger.trace(
@@ -193,8 +219,14 @@ class UpsertVisualizationJob(
       expressionId
     )
 
-    // Reschedule the program execution
-    Some(Executable(config.executionContextId, stack))
+    sampledBody match {
+      case Some(ProgramExecutionSupport.WaitsForSample) =>
+        // the run that answers the selection evaluates it
+        None
+      case _ =>
+        // Reschedule the program execution
+        Some(Executable(config.executionContextId, stack))
+    }
   }
 
   /** Attempts to evaluate the visualization expression associated with this job.
@@ -263,9 +295,16 @@ class UpsertVisualizationJob(
       expressionId
     )
 
+    // Note [A Body Visualization Is Served From The Stored Sample]
+    val sampledBody =
+      ProgramExecutionSupport.sampledBody(
+        config.executionContextId,
+        expressionId
+      )
     // Find parent expression if this is a subexpression
     val optParentExpressionId =
-      UpsertVisualizationJob.findParentExpressionId(expressionId)
+      if (sampledBody.isDefined) None
+      else UpsertVisualizationJob.findParentExpressionId(expressionId)
 
     optParentExpressionId.foreach { parentID =>
       UpsertVisualizationJob.logger.trace(
@@ -311,12 +350,19 @@ class UpsertVisualizationJob(
       ctx.contextManager.getStack(config.executionContextId)
     val runtimeCache = stack.headOption
       .flatMap(frame => Option(frame.cache))
-    val cachedValue = runtimeCache
-      .flatMap(c => Option(c.runQuery(null, _.get(expressionId))))
     UpsertVisualizationJob.requireVisualizationSynchronization(
       stack,
       visualizationId
     )
+    val cachedValue = sampledBody match {
+      case Some(ProgramExecutionSupport.StoredValue(value)) => Some(value)
+      case Some(ProgramExecutionSupport.WaitsForSample)     =>
+        // the run that answers the selection evaluates it
+        return None
+      case None =>
+        runtimeCache
+          .flatMap(c => Option(c.runQuery(null, _.get(expressionId))))
+    }
     cachedValue match {
       case Some(value) =>
         ProgramExecutionSupport.executeAndSendVisualizationUpdate(

@@ -33,3 +33,19 @@ caches and visualizations.
 ## Testing
 
 Covered mainly by `runtime-integration-tests` (the `instrument` tests).
+
+## Call samples (function frames)
+
+The client selects calls of lambdas with `SetCallSamplesRequest` (the whole set,
+with a client revision). The selections are a parameter of the context
+(`ExecutionContextState.callSampleParams`); the context also keeps one
+`StoredSample` per selection, the only owner of sampled values (never the
+`RuntimeCache`), and a `CallSampleSession` (the instrument bindings kept between
+runs). Each top-frame run (`ProgramExecutionSupport`) reads the selections once,
+invalidates the hosts of the ones the stored samples do not answer, observes the
+run through a `service/CallSampleRun`, and sends one `CallSamplesUpdate` before
+its `ExecutionComplete`/`ExecutionFailed`. Body visualizations are served from
+the stored sample (`UpsertVisualizationJob`). With no selection none of this
+runs. The Notes in `ProgramExecutionSupport`, `CallSampleRun` and the
+id-execution instrument say why each rule exists; the tests are
+`RuntimeCallSampleTest` and `ExecutionContextManagerTest`.
