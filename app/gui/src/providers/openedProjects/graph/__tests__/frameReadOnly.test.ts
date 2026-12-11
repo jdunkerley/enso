@@ -1,11 +1,12 @@
 /** @file The body nodes of an open function frame are read-only in the graph store. */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { FRAME_METADATA_SETTLE_MS } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { stdPath } from '@/util/projectPath'
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
@@ -118,6 +119,9 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
   expect(ids.map((name) => read(name) != null)).toEqual([true, false, false])
 })
 
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
+
 test('the frame metadata of a node that no longer holds a lambda is cleared', async () => {
   const code = `main =
     prices = [12.5, 8, 20]
@@ -134,6 +138,9 @@ test('the frame metadata of a node that no longer holds a lambda is cleared', as
   await nextTick()
   const id = store.db.idFromExternal(nodeId('host'))
   assert(id != null)
+  // Not at once: the lambda may be typed back.
+  expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true, call: 3 })
+  await vi.advanceTimersByTimeAsync(FRAME_METADATA_SETTLE_MS + 100)
   expect(mod.get(id).nodeMetadata.get('frame')).toBeUndefined()
   // Derived: not a step to undo.
   expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')

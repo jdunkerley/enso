@@ -7,6 +7,7 @@
 import type { Node, NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { Ast } from '@/util/ast'
 import { nodeMutableDocumentation } from '@/util/ast/node'
+import { hasSyntaxError } from '@/util/ast/syntax'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier, type Identifier } from '@/util/qualifiedName'
 import type { McpCaller, McpToolResult } from 'enso-common/src/mcp'
@@ -24,7 +25,7 @@ import {
   type GraphToolDeps,
   type NodeSummary,
 } from './graphTools'
-import { hasSyntaxError, parseImportLines, quote } from './importLines'
+import { parseImportLines, quote } from './importLines'
 import type { VisualizationSize } from './visualizationTools'
 import { writeRefusal } from './writeGuard'
 

@@ -5,6 +5,7 @@ import {
   nodeIdFromOuterAst,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
   type UnconnectedEdge,
@@ -593,26 +594,15 @@ export function createGraphStore(
     },
   )
 
-  // The `frame` metadata belongs to the lambda it was saved for. When the node holds none any more
-  // (the code was changed), drop it, or it would open a frame on a lambda written there later.
-  watch(
-    () => {
-      const stale: NodeId[] = []
-      for (const [id, node] of db.nodeIdToNode.entries()) {
-        if (node.frameHost == null && node.frame != null && db.getNodeFrame(id) == null)
-          stale.push(id)
-      }
-      return stale
-    },
-    (stale) => {
-      if (stale.length === 0) return
-      module.batchEdits(() => {
-        for (const id of stale)
-          module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
-      }, 'local:derivedMetadata')
-    },
-    { immediate: true, flush: 'post' },
-  )
+  // The `frame` metadata belongs to the lambda it was saved for: drop it once the node has held
+  // none for a while (not on every keystroke), or it would open a frame on a lambda written there
+  // later.
+  useStaleFrameMetadata(db, (stale) => {
+    module.batchEdits(() => {
+      for (const id of stale)
+        module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
+    }, 'local:derivedMetadata')
+  })
   // A lambda that was never called has no values for its lines: show none, not those of an earlier
   // run (the input was longer then).
   watchEffect(() => {

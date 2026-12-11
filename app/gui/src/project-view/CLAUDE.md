@@ -141,8 +141,10 @@ Read-only for now (#977):
   node counts as its host), the MCP tools (the lambda is part of the host's
   code) and the store's `deleteNodes`, `setNodeContent` and `setNodePosition(s)`
   do. `getIdentDefiningNode` finds the nodes of the graph only. A frame with
-  zero calls clears its lines' values, and a node that holds no lambda any more
-  loses its `frame` metadata.
+  zero calls clears its lines' values, and a node that has held no lambda for a
+  second (`staleFrameMetadata.ts`, counted from the last change; never while its
+  code has a syntax error) loses its `frame` metadata. Editing the lambda in the
+  code editor passes through states without one, and the frame survives those.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.
