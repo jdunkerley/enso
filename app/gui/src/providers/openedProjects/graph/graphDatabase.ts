@@ -43,6 +43,7 @@ import type { Opt } from 'enso-common/src/utilities/data/opt'
 import { unwrap } from 'enso-common/src/utilities/data/result'
 import * as set from 'lib0/set'
 import {
+  computed,
   reactive,
   ref,
   shallowReactive,
@@ -273,6 +274,12 @@ export class GraphDb {
     this.frameBodyValuesHidden = hidden
   }
 
+  /** Whether a function frame is open anywhere in the graph: it then has body nodes. */
+  private readonly anyFrameOpen = computed(() => {
+    for (const node of this.nodeIdToNode.values()) if (node.frameHost != null) return true
+    return false
+  })
+
   /** The views of expression infos whose value is hidden, one per info. */
   private withoutValues = new WeakMap<ExpressionInfo, ExpressionInfo>()
 
@@ -285,7 +292,7 @@ export class GraphDb {
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
     const info = this.valuesRegistry.getExpressionInfo(externalId)
-    if (info == null) return undefined
+    if (info == null || !this.anyFrameOpen.value) return info
     const astId = isUuid(id) ? this.idFromExternal(id) : id
     const nodeId = this.getExpressionNodeId(astId)
     const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined

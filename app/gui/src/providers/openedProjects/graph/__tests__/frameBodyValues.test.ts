@@ -9,7 +9,7 @@ import { assert } from '@/util/assert'
 import type { MethodCall } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
@@ -174,4 +174,21 @@ test('the body values show again when the frame closes', async () => {
   await nextTick()
   // Closed: the lines are part of the host again, and nothing is hidden.
   expect(visible()).toEqual([true, true, true, true])
+})
+
+test('with no frame open, reading a value looks up no node', async () => {
+  const { store, eid, report, visible, setFrame } = setup(1)
+  setFrame({ open: false, call: 1 })
+  report(shown)
+  await nextTick()
+  // A hot path for every value of every graph: with no frame open it is a plain registry read.
+  const lookup = vi.spyOn(store.db, 'getExpressionNodeId')
+  expect(visible()).toEqual([true, true, true, true])
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload.type).toBe('Value')
+  expect(lookup).not.toHaveBeenCalled()
+  // Open, the body is checked again.
+  setFrame({ open: true, call: 1 })
+  await nextTick()
+  expect(visible()).toEqual([true, false, false, false])
+  expect(lookup).toHaveBeenCalled()
 })
