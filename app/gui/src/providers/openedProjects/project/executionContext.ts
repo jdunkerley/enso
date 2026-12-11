@@ -104,8 +104,12 @@ type ExecutionContextState =
        * no-op, a modify, or a detach+attach.
        */
       visualizations: Map<Uuid, NodeVisualizationConfiguration>
-      /** The sampled call of each lambda as last sent to the language server. */
-      callSampleSelections: Map<ExternalId, number>
+      /**
+       * The sampled call of each lambda as the language server has applied it;
+       * {@link UNKNOWN_SELECTION} after a request that failed (the server may or may not have
+       * applied it). A lambda without an entry has no selection.
+       */
+      callSampleSelections: Map<ExternalId, number | typeof UNKNOWN_SELECTION>
       stack: StackItem[]
       environment: ExecutionEnvironment
     }
@@ -153,6 +157,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private callSampleFailureReported = false
   /** Set when the engine answered `setCallSample` with "method not found"; reset with the context. */
   private readonly _callSamplingUnsupported = ref(false)
+  /** The synchronisation scheduled to retry call sample requests that failed, if any. */
+  private callSampleRetryTimer: ReturnType<typeof setTimeout> | undefined
+  /** How many synchronisations in a row had a call sample request fail. */
+  private callSampleFailedSyncs = 0
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -175,6 +183,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.queue = new AsyncQueue<ExecutionContextState>(Promise.resolve({ status: 'not-created' }))
     this.registerHandlers()
     this.subscribeToVisualizationsDoc(projectModel)
+    this.abort.onAbort(() => clearTimeout(this.callSampleRetryTimer))
     this.pushItem({ type: 'ExplicitCall', ...entryPoint })
   }
 
@@ -417,6 +426,24 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.queue.pushTask(this.syncTask())
   }
 
+  /**
+   * Synchronise again later, after a call sample request failed for a reason that may pass. The
+   * delay doubles with each synchronisation in a row that had a failure, up to a bound; a
+   * synchronisation in between (for any reason) retries too.
+   */
+  private scheduleCallSampleRetry() {
+    if (this.callSampleRetryTimer != null || this.abort.signal.aborted) return
+    const delay = Math.min(
+      CALL_SAMPLE_RETRY_FIRST_MS * 2 ** this.callSampleFailedSyncs,
+      CALL_SAMPLE_RETRY_MAX_MS,
+    )
+    this.callSampleFailedSyncs++
+    this.callSampleRetryTimer = setTimeout(() => {
+      this.callSampleRetryTimer = undefined
+      this.sync()
+    }, delay)
+  }
+
   private withBackoff<T>(f: () => Promise<Result<T>>, message: string): Promise<Result<T>> {
     return exponentialBackoff(f, {
       onBeforeRetry: (error, _, delay) => {
@@ -529,10 +556,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             }
             this._callSamples.delete(lambdaId)
             // An engine without the request would fail every retry: that selection counts as sent,
-            // and nothing more is sent to it. Any other failure (a timeout, say) may pass: leave it
-            // unsent for the next synchronisation, and skip it for the rest of this one.
+            // and nothing more is sent to it. Any other failure (a timeout, say) may or may not
+            // have been applied: the state is unknown, so the next synchronisation sends what is
+            // wanted then, whatever it is. It is skipped for the rest of this one, and retried
+            // later (see `scheduleCallSampleRetry`).
             if (!isMethodNotFound(result.error)) {
               failed.set(lambdaId, call)
+              state.callSampleSelections.set(lambdaId, UNKNOWN_SELECTION)
               return Ok()
             }
             this._callSamplingUnsupported.value = true
@@ -556,10 +586,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
                 (id) => !this.desiredCallSamples.has(id) && failed.get(id) !== null,
               )
             )
-          if (changed == null && cleared == null) return Ok()
+          if (changed == null && cleared == null) break
           const result = changed ? await send(...changed) : await send(cleared!, null)
           if (!result.ok) return result
         }
+        if (failed.size > 0) this.scheduleCallSampleRetry()
+        else this.callSampleFailedSyncs = 0
+        return Ok()
       }
 
       const syncVisualizations = async () => {
@@ -634,6 +667,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     }
   }
 }
+
+/** The state of a lambda's selection on the server is not known: a request for it failed. */
+const UNKNOWN_SELECTION = Symbol('unknown selection')
+/** The delay before the first retry of a call sample request that failed. */
+const CALL_SAMPLE_RETRY_FIRST_MS = 500
+/** The longest delay between retries of a call sample request that keeps failing. */
+const CALL_SAMPLE_RETRY_MAX_MS = 30_000
 
 /** The JSON-RPC code of an answer that the server has no such method. */
 const METHOD_NOT_FOUND = -32601

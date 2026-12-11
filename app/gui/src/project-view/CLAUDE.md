@@ -165,10 +165,13 @@ Read-only for now (#977):
   meanwhile steps within the last total (`executionContext.knownTotalCalls`),
   and reads `no samples`, with both buttons disabled, until the engine has
   answered once. A failed request is logged once and leaves the lambda without a
-  sample; it is sent again by the next synchronisation, unless the engine does
-  not know the method. An engine that answers "method not found" is remembered
-  (`executionContext.callSamplingUnsupported`, reset when the context is
-  recreated): nothing more is sent to it, the body values are not hidden (it
+  sample, and the engine's state for that lambda unknown (`UNKNOWN_SELECTION`):
+  the next synchronisation sends what is wanted then (the call, or a clear for a
+  closed frame) even if it looks unchanged. A synchronisation is scheduled for
+  it (500 ms, doubling up to 30 s while it keeps failing), unless the engine
+  does not know the method. An engine that answers "method not found" is
+  remembered (`executionContext.callSamplingUnsupported`, reset when the context
+  is recreated): nothing more is sent to it, the body values are not hidden (it
   shows whatever the engine reports), and the frame reads `calls not reported`
   in place of the stepper.
 - **Frame size and layout**: the frame is as big as its measured parts: the body

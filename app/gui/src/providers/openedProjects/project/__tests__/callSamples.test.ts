@@ -32,11 +32,15 @@ afterEach(() => {
 function setup(
   options: {
     rejectSetCallSample?: boolean
-    /** The next `times` `setCallSample` requests fail with an internal error, then they succeed. */
-    failSetCallSample?: { times: number }
+    /**
+     * After `skip` successful `setCallSample` requests (default 0), the next `times` fail with an
+     * internal error (as a timeout or any other transient failure does), then they succeed.
+     */
+    failSetCallSample?: { times: number; skip?: number }
   } = {},
 ) {
   let failures = options.failSetCallSample?.times ?? 0
+  let skips = options.failSetCallSample?.skip ?? 0
   const doc = new Y.Doc()
   const server = new YjsChannel<string>(doc, 'ls')
   const requests: Request[] = []
@@ -58,7 +62,7 @@ function setup(
       queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
       return
     }
-    if (failures > 0 && message.method === 'executionContext/setCallSample') {
+    if (failures > 0 && message.method === 'executionContext/setCallSample' && skips-- <= 0) {
       failures--
       const error = { code: -32603, message: 'Internal error' }
       queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
@@ -447,3 +451,87 @@ test('a selection that failed for a transient reason is sent again by the next s
     error.mockRestore()
   }
 })
+
+/** Silence the failure reports of a test whose requests fail on purpose. */
+async function withConsoleSilenced(body: () => Promise<void>) {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await body()
+  } finally {
+    warn.mockRestore()
+    error.mockRestore()
+  }
+}
+
+test('a selection whose request failed is unknown: closing the frame sends a clear', () =>
+  withConsoleSilenced(async () => {
+    const { context, sampleRequests } = setup({ failSetCallSample: { times: 1 } })
+    let configured = 0
+    context.on('visualizationsConfigured', () => configured++)
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
+    expect(sampleRequests()).toHaveLength(1)
+    // The engine may or may not have applied it: the frame closing must clear it.
+    context.setCallSample(LAMBDA, null)
+    await vi.waitFor(() =>
+      expect(sampleRequests()).toEqual([
+        { contextId: context.id, expressionId: LAMBDA, call: 2 },
+        { contextId: context.id, expressionId: LAMBDA, call: null },
+      ]),
+    )
+  }))
+
+test('a clear whose request failed is unknown: reopening on the same call selects it again', () =>
+  withConsoleSilenced(async () => {
+    const { context, notify, sampleRequests } = setup({ failSetCallSample: { times: 1, skip: 1 } })
+    let configured = 0
+    context.on('visualizationsConfigured', () => configured++)
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
+    expect(sampleRequests()).toHaveLength(1)
+    const before = configured
+    context.setCallSample(LAMBDA, null)
+    // The clear fails; the synchronisation goes on.
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(before))
+    expect(sampleRequests()).toHaveLength(2)
+    // The frame opens again on call 2: the engine may have cleared it, so it is selected afresh.
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(3))
+    expect(sampleRequests()[2]).toEqual({ contextId: context.id, expressionId: LAMBDA, call: 2 })
+    // And its values come back with the answer.
+    notify('executionContext/callSampleUpdate', {
+      contextId: context.id,
+      samples: [sample(LAMBDA, 2, 3)],
+    })
+    await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 3)))
+  }))
+
+test('a transient failure is retried without any other activity', () =>
+  withConsoleSilenced(async () => {
+    const { context, sampleRequests } = setup({ failSetCallSample: { times: 1 } })
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2), { timeout: 3000 })
+    expect(sampleRequests()[1]).toEqual({ contextId: context.id, expressionId: LAMBDA, call: 2 })
+    // It succeeded: nothing more is sent.
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    expect(sampleRequests()).toHaveLength(2)
+  }))
+
+test('a request that keeps failing is retried ever more slowly, and blocks nothing', () =>
+  withConsoleSilenced(async () => {
+    const { context, sampleRequests } = setup({ failSetCallSample: { times: 100 } })
+    let configured = 0
+    context.on('visualizationsConfigured', () => configured++)
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2), { timeout: 3000 })
+    // The first retry waits half a second, the next twice that: not a loop.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(sampleRequests().length).toBeLessThanOrEqual(2)
+    // Other selections go through meanwhile.
+    const before = configured
+    context.setCallSample(OTHER_LAMBDA, 1)
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(before))
+    expect(sampleRequests().some((r) => r.expressionId === OTHER_LAMBDA)).toBe(true)
+  }))
