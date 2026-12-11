@@ -215,6 +215,28 @@ Read-only for now (#977):
   value the engine reported (a partially applied function). The view that hides
   a body node's value keeps that, as it keeps the type and `methodCall`, so the
   widgets do not change with the step.
+- **The host's message** (an error, a panic or a warning, shown in full or as an
+  icon) hangs 5px under the host's box and is 24px tall. The frame is laid out
+  below it (`frameLayout`'s `hostMessage`; `GraphNode` reports it in
+  `graph.nodeHasMessage`), whether or not it is expanded, so hovering the host
+  moves nothing. A message appearing or going changes the frame's size and is
+  laid out like any other growth or shrink. `NODE_MESSAGE_GAP` and
+  `NODE_MESSAGE_HEIGHT` repeat what `GraphNodeMessage.vue` and `.afterNode`
+  draw.
+- **A failed-calls chip** (`FrameFailedChip.vue`, `1 failed`, `2 failed`) sits
+  beside the stepper when the accepted sample has `failedCalls > 0`. Display
+  only.
+- **What the engine reports for a parameter** (seen with a real engine): an
+  expression update for the parameter's id, with its type for the sampled call
+  (`item: Float`, then `Integer`), never a value; expression updates carry no
+  values for any expression. So an input chip cannot show a value without the
+  engine sending a display text for it, or a visualization attached to the id.
+- **The mock engine is strict about selections**: `setCallSample` before the
+  context exists or has had its stack pushed is refused
+  (`mockCallSampleRefused`), as a real engine may. The sync task creates the
+  context, pushes the stack, then selects calls, and does so again for a context
+  made anew (`dropMockExecutionContexts`). `setMockOpenFrames` opens frames at
+  load (the mock reads no metadata from the file).
 
 ## Visualizations
 
