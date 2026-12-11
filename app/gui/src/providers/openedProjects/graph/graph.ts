@@ -583,6 +583,9 @@ export function createGraphStore(
         if (openChanges) {
           const size = frame.open ? frames.frameSize(nodeId) : undefined
           layOut(new Map([[nodeId, { frame: size }]]))
+          // No size yet (the host is not placed): lay the frame out once it can be sized, rather
+          // than take that first size for the layout of a project just loaded.
+          if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
         }
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { ...frame })
       },

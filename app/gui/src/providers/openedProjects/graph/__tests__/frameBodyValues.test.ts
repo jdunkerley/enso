@@ -192,3 +192,35 @@ test('with no frame open, reading a value looks up no node', async () => {
   expect(visible()).toEqual([true, false, false, false])
   expect(lookup).toHaveBeenCalled()
 })
+
+test('while the new call is awaited, a method call known only from the function schema stays', async () => {
+  const { executionContext, eid, id, registry, store, answer, setFrame } = setup(1)
+  // A partially applied function: the engine reports its schema in the value, not a method call.
+  registry.db.set(eid('roundExpr'), {
+    typeInfo: undefined,
+    methodCall: undefined,
+    payload: {
+      type: 'Value',
+      functionSchema: {
+        methodPointer: {
+          module: 'Standard.Base.Data.Numbers',
+          definedOnType: 'Standard.Base.Data.Numbers.Float',
+          name: 'round',
+        },
+        notAppliedArguments: [1, 2],
+      },
+    },
+    profilingInfo: [],
+    evaluationId: 1,
+  })
+  answer(1, 3)
+  await nextTick()
+  const shownCall = store.db.getMethodCall(id('roundExpr'))
+  expect(shownCall?.methodPointer.name).toBe('round')
+  setFrame({ open: true, call: 2 })
+  executionContext.callSamples.delete(eid('lambda'))
+  await nextTick()
+  // The value is hidden, the widgets are still laid out from the method call.
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload.type).toBe('Pending')
+  expect(store.db.getMethodCall(id('roundExpr'))).toEqual(shownCall)
+})

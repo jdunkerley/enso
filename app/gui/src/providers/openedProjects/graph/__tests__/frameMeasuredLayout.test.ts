@@ -181,3 +181,89 @@ test('a host removed with its frame open (undo, another client) puts back what i
   await settle()
   expect(savedY('after')).toBe(AFTER_Y)
 })
+
+/** The host leaves the graph for a moment, as when its line is edited into a non-node and back. */
+async function withHostAbsent(ctx: ReturnType<typeof setup>, absentMs: number): Promise<void> {
+  const { store, nodeId, settle } = ctx
+  const host = store.db.nodeIdToNode.get(nodeId('host'))
+  assert(host != null)
+  store.db.nodeIdToNode.delete(nodeId('host'))
+  await settle()
+  if (absentMs > 0) await vi.advanceTimersByTimeAsync(absentMs)
+  store.db.nodeIdToNode.set(nodeId('host'), host)
+  await settle()
+}
+
+test('a host that returns after a moment away is laid out as growth again', async () => {
+  const ctx = setup()
+  const { store, nodeId, savedY, frameBottom, settle } = ctx
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(savedY('after')).toBeGreaterThan(AFTER_Y)
+  // The host is away: what the frame pushed returns.
+  const host = store.db.nodeIdToNode.get(nodeId('host'))
+  assert(host != null)
+  store.db.nodeIdToNode.delete(nodeId('host'))
+  await settle()
+  expect(savedY('after')).toBe(AFTER_Y)
+  // It is back with its frame open: the frame is not left over the node.
+  store.db.nodeIdToNode.set(nodeId('host'), host)
+  await settle()
+  const bottom = frameBottom()
+  assert(bottom != null)
+  expect(savedY('after')).toBeCloseTo(bottom + 32)
+})
+
+test('a host that is back after a long time is not laid out as growth', async () => {
+  const ctx = setup()
+  const { store, nodeId, savedY, settle } = ctx
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  await withHostAbsent(ctx, 60 * 60_000)
+  // Nobody remembers what was laid out: the graph stands as the user left it.
+  expect(savedY('after')).toBe(AFTER_Y)
+})
+
+test('a frame closed while its host was away is not laid out when the host returns', async () => {
+  const ctx = setup()
+  const { store, nodeId, savedY, settle } = ctx
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  const host = store.db.nodeIdToNode.get(nodeId('host'))
+  assert(host != null)
+  store.db.nodeIdToNode.delete(nodeId('host'))
+  await settle()
+  store.db.nodeIdToNode.set(nodeId('host'), { ...host, frame: undefined })
+  await settle()
+  expect(savedY('after')).toBe(AFTER_Y)
+})
+
+test('a frame opened on a host that is not placed yet pushes once the host is', async () => {
+  const ctx = setupFrameStore(CODE, spans, 'host', undefined)
+  const { store, nodeId, mod } = ctx
+  const node = (name: 'host' | 'after') => {
+    const n = store.db.nodeIdToNode.get(nodeId(name))
+    assert(n != null)
+    return n
+  }
+  for (const name of ['host', 'after'] as const) store.nodeBareSizes.set(nodeId(name), BODY_NODE)
+  store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
+  store.nodeBareSizes.set(nodeId('roundExpr'), BODY_NODE)
+  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  // The node below sits where the frame will reach; the host is not placed yet.
+  node('after').position = new Vec2(0, 150)
+  expect(node('host').position.isFinite()).toBe(false)
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  // Let the node database see the new metadata, as the module observer does.
+  store.db.updateMetadata(ctx.id('host'), mod.get(ctx.id('host')).nodeMetadata)
+  await nextTick()
+  node('host').position = new Vec2(0, 100)
+  await nextTick()
+  const id = store.db.idFromExternal(nodeId('after'))
+  assert(id != null)
+  const y = mod.get(id).nodeMetadata.get('position')?.y
+  expect(y).toBeGreaterThan(150)
+})

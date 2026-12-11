@@ -286,7 +286,8 @@ export class GraphDb {
   /**
    * What the engine last reported for the expression. In the body of a frame whose values are
    * hidden, the value is not given: the payload is `Pending` and there is no profiling, but the
-   * type and the method call stay (the last ones known), since the widgets, the ports and the
+   * type and the method call stay (the last ones known, also a method call that is only in the
+   * value's function schema, see {@link getMethodCall}), since the widgets, the ports and the
    * colour are laid out from them and the node keeps its size from one call to the next.
    */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
@@ -342,8 +343,11 @@ export class GraphDb {
     const info = this.getExpressionInfo(id)
     if (info == null) return
     if (info.methodCall) return info.methodCall
-    if (info.payload.type === 'Value' && info.payload.functionSchema) {
-      const translated = translateMethodCall(info.payload.functionSchema, this.projectNames)
+    // The schema is part of how the widgets are laid out, so it is read from what the engine
+    // reported even where the value itself is hidden (the body of a frame).
+    const payload = this.valuesRegistry.getExpressionInfo(this.idToExternal(id))?.payload
+    if (payload?.type === 'Value' && payload.functionSchema) {
+      const translated = translateMethodCall(payload.functionSchema, this.projectNames)
       if (translated.ok) return translated.value
       else
         translated.error.log(

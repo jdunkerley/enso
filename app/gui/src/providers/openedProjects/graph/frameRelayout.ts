@@ -14,6 +14,12 @@ import { computed, onScopeDispose, watch } from 'vue'
  */
 export const FRAME_SHRINK_SETTLE_MS = 500
 
+/**
+ * How long a frame's host may be away (its line edited into something that is not a node, then
+ * back) and still count, on its return, as a frame laid out in this session.
+ */
+export const FRAME_RETURN_MEMORY_MS = 5 * 60_000
+
 /** Sizes closer than this are the same: measurements are fractional. */
 const EPS = 0.5
 
@@ -51,6 +57,13 @@ function near(a: Vec2, b: Vec2): boolean {
  */
 export function useFrameRelayout(deps: FrameRelayoutDeps) {
   const laidOut = new Map<NodeId, Vec2>()
+  /**
+   * Hosts whose frame is open in the graph but not laid out, though it was in this session: the
+   * layout was released while its host was away, or the frame was opened where it could not be
+   * sized yet. Their next measured size is laid out as growth, not adopted as where the graph
+   * stands. The value is when the mark was made; it lapses after {@link FRAME_RETURN_MEMORY_MS}.
+   */
+  const toLayOut = new Map<NodeId, number>()
 
   const liveSizes = computed(() => {
     const sizes = new Map<NodeId, Vec2 | typeof UNMEASURED>()
@@ -79,7 +92,11 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
       // Not laid out in this session (open when the project was loaded, or opened by another client
       // or by undo, which bring their own layout): its first measurement is where the graph stands.
       if (old == null) {
-        laidOut.set(hostId, size)
+        const markedAt = toLayOut.get(hostId)
+        if (markedAt != null && Date.now() - markedAt <= FRAME_RETURN_MEMORY_MS)
+          changes.set(hostId, size)
+        else laidOut.set(hostId, size)
+        toLayOut.delete(hostId)
         continue
       }
       if (near(old, size)) continue
@@ -88,8 +105,14 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
       else waiting = true
     }
     // Closed or removed by something other than an action that laid it out (undo, another client).
-    for (const hostId of laidOut.keys()) if (!sizes.has(hostId)) changes.set(hostId, undefined)
+    const released = [...laidOut.keys()].filter((hostId) => !sizes.has(hostId))
+    for (const hostId of released) changes.set(hostId, undefined)
     if (changes.size > 0) deps.layOut(changes)
+    // A host that is only away (its line being edited) comes back with its frame still open: its
+    // return is growth, so what it pushed is pushed again.
+    for (const hostId of released) toLayOut.set(hostId, Date.now())
+    for (const [hostId, markedAt] of toLayOut)
+      if (Date.now() - markedAt > FRAME_RETURN_MEMORY_MS) toLayOut.delete(hostId)
     if (waiting) shrinkTimer = setTimeout(() => relayout(true), FRAME_SHRINK_SETTLE_MS)
   }
 
@@ -105,6 +128,14 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
     record(hostId: NodeId, size: Vec2 | undefined) {
       if (size) laidOut.set(hostId, size)
       else laidOut.delete(hostId)
+      toLayOut.delete(hostId)
+    },
+    /**
+     * The user opened the host's frame but it could not be sized (the host is not placed yet): its
+     * first measured size is laid out, not adopted.
+     */
+    expectLayout(hostId: NodeId) {
+      toLayOut.set(hostId, Date.now())
     },
   }
 }
