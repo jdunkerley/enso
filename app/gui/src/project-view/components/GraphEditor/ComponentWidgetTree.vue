@@ -4,6 +4,7 @@ import type { NodeId } from '$/providers/openedProjects/graph'
 import type { NodeType, PrimaryApplication } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   applyWidgetUpdates,
+  changesCode,
   WidgetInput,
   type WidgetUpdate,
 } from '$/providers/openedProjects/widgetRegistry'
@@ -14,7 +15,7 @@ import { useGraphSelection } from '@/providers/graphSelection'
 import { Ast } from '@/util/ast'
 import type { Opt } from '@/util/data/opt'
 import { iconOfNode, useDisplayedIcon } from '@/util/getIconName'
-import { Ok } from 'enso-common/src/utilities/data/result'
+import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { computed, toRef } from 'vue'
 
 const props = defineProps<{
@@ -59,6 +60,10 @@ function selectNode() {
 }
 
 function handleWidgetUpdates(update: WidgetUpdate) {
+  // A node inside a function frame is read-only: whatever reaches a widget's update (a key, a
+  // focus the browser gave it), the code stays as it is.
+  if (graph.value.db.nodeIdToNode.get(props.nodeId)?.frameHost != null && changesCode(update))
+    return Err('The nodes of a function frame are read-only.')
   if (update.directInteraction) {
     selectNode()
   }

@@ -166,3 +166,51 @@ test.describe('Function frames: editing widgets', () => {
     await expect(page.locator('.GraphNode.selected')).toHaveCount(0)
   })
 })
+
+test.describe('Function frames: keyboard', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        double = item * 2',
+            '        double + 1',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('Tab does not reach an editing widget of a body node, and typing changes nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage.locateNodes('result').getByTestId('frame-toggle').click()
+    const bodyNodes = page.locator('.GraphNode[data-frame-host]')
+    await expect(bodyNodes).toHaveCount(2)
+    // The number is an input: its value is not text.
+    const number = bodyNodes.nth(0).locator('input')
+    await expect(number).toHaveValue('2')
+    const insideBody = () =>
+      page.evaluate(() => document.activeElement?.closest('.GraphNode[data-frame-host]') != null)
+    // Walk the whole tab order twice, typing at every stop.
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab')
+      expect(await insideBody()).toBe(false)
+      await page.keyboard.type('7')
+      await page.keyboard.press('ArrowUp')
+      await page.keyboard.press('Backspace')
+    }
+    await page.keyboard.press('Enter')
+    await expect(number).toHaveValue('2')
+    await expect(bodyNodes.nth(1).locator('input')).toHaveValue('1')
+    await expect(bodyNodes.nth(0)).toContainText('item')
+    await expect(bodyNodes).toHaveCount(2)
+  })
+})
