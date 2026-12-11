@@ -893,4 +893,77 @@ class RuntimeCallSampleTest
     visualizationTexts(beyond, visBody) shouldEqual Seq("0")
   }
 
+  /** Samples a call of a lambda written as `lambda` in `resultLine`, whose
+    * body is `body`, and checks the call's value and the total (three calls).
+    *
+    * The selection names the lambda itself: for `(item-> ...)` that is the
+    * lambda inside the parentheses. A group leaves no node in the IR (the
+    * lambda keeps its own location and id), so the id of the parenthesised
+    * group selects nothing. The block lambda is `mapProgram`'s.
+    */
+  private def checkShape(
+    resultLine: String,
+    lambda: String,
+    body: String,
+    call: Int,
+    expected: String
+  ): Unit = {
+    val program = lambdaProgram(
+      "[12.5, 8, 20]",
+      resultLine,
+      Seq(("lambda", lambda, lambda), ("body", lambda, body))
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    val responses = setCallSample(contextId, program.id("lambda"), Some(call))
+    withClue(resultLine) {
+      updatesFor(responses, program.id("body")).size shouldEqual 1
+      visualizationTexts(responses, visBody) shouldEqual Seq(expected)
+      samplesIn(responses) shouldEqual Seq(
+        Api.CallSample(program.id("lambda"), 3, 0, None, Some(call))
+      )
+    }
+  }
+
+  it should "sample a lambda in parentheses" in {
+    checkShape(
+      "prices.map (item-> item * rate)",
+      "item-> item * rate",
+      "item * rate",
+      2,
+      "16"
+    )
+  }
+
+  it should "sample a one-line lambda without parentheses" in {
+    checkShape(
+      "prices.map item-> item * rate",
+      "item-> item * rate",
+      "item * rate",
+      2,
+      "16"
+    )
+  }
+
+  it should "sample a lambda that is not the last argument" in {
+    checkShape(
+      "prices.map (item-> item * rate) on_problems=..Ignore",
+      "item-> item * rate",
+      "item * rate",
+      2,
+      "16"
+    )
+  }
+
+  it should "sample a curried lambda in parentheses" in {
+    checkShape(
+      "prices.fold 0 (acc-> item-> acc + item)",
+      "acc-> item-> acc + item",
+      "acc + item",
+      3,
+      "40.5"
+    )
+  }
 }
