@@ -26,6 +26,7 @@ test.describe('Function frames', () => {
             '        gross = item * rate',
             '        gross.round',
             '    indexed = prices.map_with_index index-> item-> index * item',
+            '    scaled = prices.map ((price) -> price * 2)',
             '',
           ].join('\n'),
         ),
@@ -88,6 +89,20 @@ test.describe('Function frames', () => {
     await expect(frame(page)).toHaveCount(0)
     await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(null)
     await expect(result.getByTestId('frame-summary')).toHaveText('item -> 2 steps')
+  })
+
+  test('a lambda in parentheses opens too, its parenthesised parameter is a chip', async ({
+    editorPage,
+    page,
+  }) => {
+    const scaled = editorPage.locateNodes('scaled')
+    await scaled.getByTestId('frame-toggle').click()
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(frame(page).getByTestId('frame-input')).toHaveText(['price'])
+    // The engine is asked about the lambda itself.
+    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
+    await expect(frame(page).getByTestId('frame-stepper')).toContainText('call 1 of 3')
   })
 
   test('a curried lambda has an input per parameter', async ({ editorPage, page }) => {

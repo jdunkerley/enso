@@ -12,11 +12,16 @@ import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
-import { computed } from 'vue'
+import { computed, inject, provide } from 'vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
 const graph = useGraphStore()
 const tree = injectWidgetTree()
+
+// The same lambda must not get a second arrow when the closed lambda is drawn again below this
+// widget (its input is passed on to the widgets that draw the code, and a pair of parentheses
+// around the lambda changes the port the usage tracking goes by).
+provide(FRAMED_LAMBDA, () => props.input.value.id)
 
 const hostId = computed(() => (tree.externalId ? asNodeId(tree.externalId) : undefined))
 const host = computed(() => (hostId.value ? graph.db.nodeIdToNode.get(hostId.value) : undefined))
@@ -31,6 +36,9 @@ function toggle() {
 </script>
 
 <script lang="ts">
+/** The id of the lambda an ancestor {@link widgetDefinition} widget already shows an arrow for. */
+const FRAMED_LAMBDA = Symbol('framedLambda')
+
 /**
  * The lambda of a node's function frame (see `functionFrame.ts`): an arrow that opens the frame
  * below the node, and closes it. Closed, a block lambda shows its parameters and its number of
@@ -44,6 +52,10 @@ export const widgetDefinition = defineWidget(
     score: (props, db) => {
       const tree = injectWidgetTree(true)
       if (!tree?.externalId) return Score.Mismatch
+      if (
+        inject<(() => unknown) | undefined>(FRAMED_LAMBDA, undefined)?.() === props.input.value.id
+      )
+        return Score.Mismatch
       const frame = db.getNodeFrame(asNodeId(tree.externalId))
       return frame?.lambda.id === props.input.value.id ? Score.Perfect : Score.Mismatch
     },
