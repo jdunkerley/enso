@@ -123,6 +123,54 @@ object ExecutionApi {
       }
   }
 
+  /** Selects which call of a lambda is sampled (function frames): the
+    * expressions in the lambda's body report their values only during that
+    * call. A call is one execution of the lambda's body.
+    */
+  case object ExecutionContextSetCallSample
+      extends Method("executionContext/setCallSample") {
+
+    /** @param contextId the execution context
+      * @param expressionId the id of the lambda expression; for a curried
+      * chain (`index-> item-> body`) the outermost lambda's
+      * @param call the 1-based call number; `null` clears the selection
+      */
+    case class Params(
+      contextId: ContextId,
+      expressionId: ExpressionId,
+      call: Option[Int]
+    )
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextSetCallSample.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextSetCallSample.Params
+      }
+    implicit val hasResult: HasResult.Aux[this.type, Unused.type] =
+      new HasResult[this.type] {
+        type Result = Unused.type
+      }
+  }
+
+  /** The calls of the selected lambdas after an execution that ran the
+    * expression holding at least one of them; sent before
+    * `executionContext/executionComplete`.
+    */
+  case object ExecutionContextCallSampleUpdate
+      extends Method("executionContext/callSampleUpdate") {
+
+    case class Params(
+      contextId: ContextId,
+      samples: Vector[ContextRegistryProtocol.CallSample]
+    )
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextCallSampleUpdate.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextCallSampleUpdate.Params
+      }
+  }
+
   case object ExecutionContextInterrupt
       extends Method("executionContext/interrupt") {
 
@@ -246,5 +294,8 @@ object ExecutionApi {
 
   case class ModuleNotFoundError(moduleName: String)
       extends Error(2005, s"Module not found [$moduleName]")
+
+  case object InvalidCallSampleError
+      extends Error(2006, "Invalid call sample: calls are numbered from 1")
 
 }

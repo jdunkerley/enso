@@ -67,6 +67,18 @@ final class ContextEventsListener(
 
       message.pipeTo(sessionRouter)
 
+    case Api.CallSampleUpdate(`contextId`, samples) =>
+      // the sampled call's values are batched: they go out before its counts
+      if (expressionUpdates.nonEmpty) {
+        runExpressionUpdates(expressionUpdates)
+        context.become(withState(Vector()))
+      }
+      val payload = ContextRegistryProtocol.CallSampleUpdateNotification(
+        contextId,
+        samples.map(ContextRegistryProtocol.CallSample.fromApi)
+      )
+      sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+
     case Api.ExecutionComplete(`contextId`) =>
       val payload =
         ContextRegistryProtocol.ExecutionCompleteNotification(contextId)

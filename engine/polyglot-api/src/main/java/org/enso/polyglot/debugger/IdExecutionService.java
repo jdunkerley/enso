@@ -4,12 +4,54 @@ import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.instrumentation.EventBinding;
 import com.oracle.truffle.api.instrumentation.ExecutionEventNodeFactory;
 import com.oracle.truffle.api.interop.TruffleObject;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
 public interface IdExecutionService {
   String INSTRUMENT_ID = "id-value-extractor";
+
+  /**
+   * A range of characters in a module's source.
+   *
+   * @param start the index of the first character
+   * @param length the number of characters
+   */
+  record SourceRange(int start, int length) {
+
+    /**
+     * @param index a character index
+     * @return whether the range holds the character
+     */
+    public boolean contains(int index) {
+      return start <= index && index < start + length;
+    }
+  }
+
+  /**
+   * A lambda whose calls are sampled during an execution (function frames).
+   *
+   * @param id the id of the lambda expression
+   * @param start the index of the lambda's first character in the module's source
+   * @param length the number of characters of the lambda, its body included
+   * @param unsampled the ranges of the lambdas written inside this one that are not sampled
+   *     themselves: their expressions report nothing, as without a selection
+   */
+  record SampledLambda(UUID id, int start, int length, List<SourceRange> unsampled) {
+
+    public SampledLambda {
+      unsampled = List.copyOf(unsampled);
+    }
+
+    /**
+     * @param index a character index
+     * @return whether the lambda's range holds the character
+     */
+    public boolean contains(int index) {
+      return start <= index && index < start + length;
+    }
+  }
 
   public abstract class Info {
 
@@ -40,6 +82,16 @@ public interface IdExecutionService {
      * @return result of the evaluation.
      */
     public abstract Object eval(String code);
+
+    /**
+     * Whether the node lies in the body of a sampled lambda: it is observed only because a call of
+     * that lambda is sampled (function frames), and without the selection it would not be.
+     *
+     * @return {@code true} for a node of a sampled lambda's body
+     */
+    public boolean isInSampledLambda() {
+      return false;
+    }
   }
 
   public interface Callbacks {
@@ -94,6 +146,47 @@ public interface IdExecutionService {
      */
     void updateLocalExecutionEnvironment(
         UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onSuccess);
+
+    /**
+     * Notification that the body of a sampled lambda starts running: one call of the lambda.
+     *
+     * @param lambdaId the id of the lambda expression
+     */
+    default void onLambdaEnter(UUID lambdaId) {}
+
+    /**
+     * Notification that the body of a sampled lambda stopped running, normally or not. Always
+     * paired with {@link #onLambdaEnter(UUID)}.
+     *
+     * @param lambdaId the id of the lambda expression
+     * @param failed {@code true} if the call returned a dataflow error or was left by a panic
+     */
+    default void onLambdaExit(UUID lambdaId, boolean failed) {}
+
+    /**
+     * Whether the expressions of a sampled lambda's body running now report anything. They do not
+     * during a call that is neither the sampled call nor a candidate for it, and are then not
+     * observed at all, as without a selection.
+     *
+     * @return {@code false} to leave the expressions running now alone
+     */
+    default boolean isReporting() {
+      return true;
+    }
+
+    /**
+     * Whether a tail call leaving the body of the running call of a sampled lambda is run where it
+     * was made, or goes on to the caller's loop and so ends the call (Note [A Tail Call Leaving A
+     * Sampled Body] in the instrument).
+     *
+     * @param targetLambdaOrNull the id of the sampled lambda the tail call calls, or {@code null}
+     *     if it calls anything else
+     * @param reportsValue whether an expression asks, to report the tail call's result as its value
+     * @return {@code true} to run the tail call in place
+     */
+    default boolean runsTailCallInPlace(UUID targetLambdaOrNull, boolean reportsValue) {
+      return true;
+    }
   }
 
   /**
@@ -107,4 +200,24 @@ public interface IdExecutionService {
    */
   EventBinding<ExecutionEventNodeFactory> bind(
       TruffleObject module, CallTarget entryCallTarget, Callbacks callbacks, Object timer);
+
+  /**
+   * Attach a new event node factory observing the bodies of sampled lambdas within given function.
+   * An inline lambda's body is left out by {@link #bind}, which keeps loops fast; this binding
+   * instruments the identified expressions of the given lambdas and counts their calls through
+   * {@link Callbacks#onLambdaEnter} and {@link Callbacks#onLambdaExit}.
+   *
+   * @param module module that contains the code
+   * @param entryCallTarget the call target being observed.
+   * @param callbacks the interface to receive notifications
+   * @param timer the execution timer.
+   * @param lambdas the sampled lambdas, with their source ranges
+   * @return a reference to the attached event node factory.
+   */
+  EventBinding<ExecutionEventNodeFactory> bindSampledLambdas(
+      TruffleObject module,
+      CallTarget entryCallTarget,
+      Callbacks callbacks,
+      Object timer,
+      List<SampledLambda> lambdas);
 }

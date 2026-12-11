@@ -175,6 +175,7 @@ public final class ExecutionService {
    * @param onComputedCallback the consumer of the computed value events
    * @param onCachedCallback the consumer of the cached value events
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
+   * @param callSamplerOrNull the sampler of the lambdas' calls, if any lambda is sampled
    * @return computation of call to a function
    */
   public CompletionStage<Object> execute(
@@ -191,7 +192,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
-      Consumer<ExecutedVisualization> onExecutedVisualizationCallback) {
+      Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
+      CallSampler callSamplerOrNull) {
     return submitExecutionWithCacheAccess(
         cache,
         (cacheMut) -> {
@@ -208,12 +210,27 @@ public final class ExecutionService {
                   onComputedCallback,
                   funCallCallback,
                   onExecutedVisualizationCallback,
-                  this.context.isProgressReportEnabled() ? onComputedCallback : null);
+                  this.context.isProgressReportEnabled() ? onComputedCallback : null,
+                  callSamplerOrNull);
           Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory =
               idExecutionInstrument.map(
                   service ->
                       service.bind(
                           module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          // Note [Only The Entered Function's Lambdas Are Sampled]
+          Optional<EventBinding<ExecutionEventNodeFactory>> sampledLambdasFactory =
+              callSamplerOrNull == null
+                      || !callSamplerOrNull.enter(
+                          call.getFunction().getCallTarget().getRootNode().getSourceSection())
+                  ? Optional.empty()
+                  : idExecutionInstrument.map(
+                      service ->
+                          service.bindSampledLambdas(
+                              callSamplerOrNull.module(),
+                              call.getFunction().getCallTarget(),
+                              callbacks,
+                              this.timer,
+                              callSamplerOrNull.lambdas()));
           Object prevEnv = null;
           try {
             if (envOrNull != null) {
@@ -229,9 +246,18 @@ public final class ExecutionService {
                     execute.getCallTarget(), substituteMissingArguments(call, rootNode));
             return RunStateNode.getUncached().execute(null, cacheKey(), cache, callFn);
           } finally {
-            eventNodeFactory.ifPresent(EventBinding::dispose);
-            if (prevEnv != null) {
-              PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+            try {
+              if (callSamplerOrNull != null) {
+                // the calls of a failed run are reported too, but not those of an aborted one,
+                // also when the interrupt comes while the last candidate's reports are replayed
+                callSamplerOrNull.finish(() -> context.getThreadManager().isInterrupted());
+              }
+            } finally {
+              eventNodeFactory.ifPresent(EventBinding::dispose);
+              sampledLambdasFactory.ifPresent(EventBinding::dispose);
+              if (prevEnv != null) {
+                PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+              }
             }
           }
         });
@@ -253,6 +279,7 @@ public final class ExecutionService {
    * @param onComputedCallback the consumer of the computed value events
    * @param onCachedCallback the consumer of the cached value events
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
+   * @param callSamplerOrNull the sampler of the lambdas' calls, if any lambda is sampled
    * @return computation of execution
    */
   public CompletionStage<Object> execute(
@@ -270,7 +297,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
-      Consumer<ExecutedVisualization> onExecutedVisualizationCallback)
+      Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
+      CallSampler callSamplerOrNull)
       throws ArityException,
           TypeNotFoundException,
           MethodNotFoundException,
@@ -297,7 +325,8 @@ public final class ExecutionService {
                 funCallCallback,
                 onComputedCallback,
                 onCachedCallback,
-                onExecutedVisualizationCallback));
+                onExecutedVisualizationCallback,
+                callSamplerOrNull));
   }
 
   /**
@@ -426,7 +455,8 @@ public final class ExecutionService {
                   onComputedCallback,
                   funCallCallback,
                   onExecutedVisualizationCallback,
-                  onProgressCallback);
+                  onProgressCallback,
+                  null);
           Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory =
               idExecutionInstrument.map(
                   service -> service.bind(module, entryCallTarget, callbacks, this.timer));

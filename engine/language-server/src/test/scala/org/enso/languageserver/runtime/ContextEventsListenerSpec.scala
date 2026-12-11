@@ -285,6 +285,73 @@ class ContextEventsListenerSpec
         )
     }
 
+    "send the pending expression updates before a call sample update" taggedAs Retry in withEventsListener(
+      0.seconds
+    ) { (clientId, contextId, router, _, listener) =>
+      val lambdaId = UUID.randomUUID()
+      listener ! Api.ExpressionUpdates(
+        contextId,
+        Set(
+          Api.ExpressionUpdate(
+            Suggestions.local.externalId.get,
+            None,
+            None,
+            Vector(),
+            false,
+            false,
+            Api.ExpressionUpdate.Payload.Value()
+          )
+        )
+      )
+      listener ! Api.CallSampleUpdate(
+        contextId,
+        Vector(Api.CallSample(lambdaId, 2, 3, 0, None, Some(2)))
+      )
+
+      // the sampled call's values come before its counts
+      router.expectMsg(
+        DeliverToJsonController(
+          clientId,
+          ExpressionUpdatesNotification(
+            contextId,
+            Vector(
+              ContextRegistryProtocol.ExpressionUpdate(
+                Suggestions.local.externalId.get,
+                Vector(),
+                Vector(),
+                None,
+                Vector(),
+                false,
+                ContextRegistryProtocol.ExpressionUpdate.Payload
+                  .Value(None, None)
+              )
+            )
+          )
+        )
+      )
+      router.expectMsg(
+        DeliverToJsonController(
+          clientId,
+          CallSampleUpdateNotification(
+            contextId,
+            Vector(
+              ContextRegistryProtocol.CallSample(
+                lambdaId,
+                2,
+                3,
+                0,
+                None,
+                Some(2)
+              )
+            )
+          )
+        )
+      )
+      // nothing is left to send
+      listener ! ContextEventsListener.RunExpressionUpdates
+      router.expectNoMessage()
+    }
+
     "send execution complete notification" taggedAs Retry in withEventsListener {
       (clientId, contextId, router, _, listener) =>
         listener ! Api.ExecutionComplete(contextId)

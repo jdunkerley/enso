@@ -21,6 +21,7 @@ import org.enso.interpreter.runtime.`type`.{Types, TypesGen}
 import org.enso.interpreter.runtime.data.atom.AtomConstructor
 import org.enso.interpreter.runtime.callable.function.Function
 import org.enso.interpreter.runtime.control.ThreadInterruptedException
+import org.enso.interpreter.runtime.Module
 import org.enso.interpreter.runtime.error.{DataflowError, PanicSentinel}
 import org.enso.interpreter.service.ExecutionService.{
   ExpressionCall,
@@ -39,7 +40,10 @@ import org.enso.interpreter.runtime.warning.{
   WarningsLibrary,
   WithWarnings
 }
-import org.enso.polyglot.debugger.ExecutedVisualization
+import org.enso.polyglot.debugger.{ExecutedVisualization, IdExecutionService}
+import org.enso.compiler.core.IR
+import org.enso.compiler.core.ir.{Function => IrFunction}
+import org.enso.interpreter.service.CallSampler
 import org.enso.polyglot.runtime.Runtime.Api
 
 import java.io.File
@@ -50,6 +54,7 @@ import java.util.concurrent.{
   ExecutionException
 }
 import java.util.function.{Consumer, Supplier}
+import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
 
@@ -74,6 +79,10 @@ object ProgramExecutionSupport {
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
+
+    // the lambdas of the shown function only: the last frame of the stack
+    val callSampler =
+      if (callStack.isEmpty) createCallSampler(contextId) else null
 
     val onCachedMethodCallCallback: Consumer[ExpressionValue] = { value =>
       logger.trace("ON_CACHED_CALL {}", value.getExpressionId)
@@ -198,7 +207,8 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampler
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
@@ -242,12 +252,21 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampler
         )
     }
 
     // ensure it is finished
-    pendingResult.toCompletableFuture.get()
+    try {
+      pendingResult.toCompletableFuture.get()
+    } catch {
+      case error: Throwable
+          if interruptOf(error).isEmpty && !isTaskInterrupted =>
+        // the calls up to the failure are still worth showing
+        sendCallSampleUpdate(contextId, callSampler)
+        throw error
+    }
     callStack match {
       case Nil =>
         executionFrame.cache.runQuery(
@@ -283,6 +302,7 @@ object ProgramExecutionSupport {
           executionFrame.cache,
           executionFrame.syncState
         )
+        sendCallSampleUpdate(contextId, callSampler)
       case item :: tail =>
         val callInfo = executionFrame.cache
           .asInstanceOf[RuntimeCache.Immutable]
@@ -302,6 +322,184 @@ object ProgramExecutionSupport {
         }
     }
   }
+
+  /** Creates the sampler of the selected lambdas' calls for an execution of
+    * a context (function frames).
+    *
+    * @param contextId an identifier of an execution context
+    * @return the sampler, or `null` if no lambda is selected
+    */
+  private def createCallSampler(
+    contextId: Api.ContextId
+  )(implicit ctx: RuntimeContext): CallSampler = {
+    val selections = ctx.contextManager.getCallSamples(contextId)
+    if (selections.isEmpty) {
+      null
+    } else {
+      val lambdas = selections.keys.toSeq.flatMap { lambdaId =>
+        ctx.executionService.getContext
+          .findModuleByExpressionId(lambdaId)
+          .toScala
+          .flatMap(module =>
+            // Note [A Selection Ends With Its Lambda]
+            findLambda(module.getIr, lambdaId)
+              .flatMap(lambda =>
+                rangeOf(module, lambda).map(range =>
+                  new CallSampler.Selected(
+                    new IdExecutionService.SampledLambda(
+                      lambdaId,
+                      range.start,
+                      range.length,
+                      unsampledLambdas(module, lambda, selections.keySet)
+                    ),
+                    module
+                  )
+                )
+              )
+          )
+      }
+      // Note [A Selection Ends With Its Lambda]
+      val found = lambdas.map(_.lambda.id).toSet
+      val gone  = selections.filter { case (id, _) => !found.contains(id) }
+      if (gone.nonEmpty) {
+        ctx.contextManager.removeCallSamples(contextId, gone)
+      }
+      new CallSampler(
+        selections.view.mapValues(Integer.valueOf).toMap.asJava,
+        lambdas.asJava,
+        new CallSampler.Outbox {
+          override def hold(): Unit = ctx.endpoint.hold()
+          override def release(send: Boolean): Unit =
+            ctx.endpoint.release(send)
+        }
+      )
+    }
+  }
+
+  /* Note [A Selection Ends With Its Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A selection names a lambda by its expression id. When an edit removes
+   * the lambda, no module holds the id any more, and the selection is
+   * forgotten when the context next runs: a lambda given the same id later
+   * (by an id map, say) is not sampled until it is selected again. The same
+   * holds when the id now names an expression that is not a lambda. The
+   * modules are compiled before a run (EnsureCompiledJob), so the lookup
+   * sees the edit. The selections are read before the lookup and cleared
+   * after it, so a selection sent again in between, with another call, is
+   * kept: only an entry still equal to what was read is removed
+   * (ExecutionContextManager.removeCallSamples).
+   */
+
+  /* Note [Sampled Ranges Are In The Runtime's Coordinates]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * An IR location is an offset into the text the module was compiled
+   * from. A simple edit (a literal changed, say) patches the compiled code
+   * in place and keeps the IR, so after `rate = 2` becomes `rate = 200`
+   * the IR still has the old offsets of everything after it, while the
+   * runtime's source sections, which the instrument compares, are shifted
+   * (Module.createSection applies the patch). The sampled ranges are
+   * therefore made with Module.createSection too.
+   */
+
+  /** Finds the lambda an expression id names. Other nodes can carry the same
+    * id (the argument holding a lambda written as one, say), so the search is
+    * for a lambda, not for the first node with the id.
+    *
+    * @param ir the module's IR
+    * @param id the expression id
+    * @return the lambda, if a lambda has the id
+    */
+  private def findLambda(ir: IR, id: UUID): Option[IrFunction.Lambda] = {
+    var found: Option[IrFunction.Lambda] = None
+    IR.preorder(
+      ir,
+      (node: IR) =>
+        node match {
+          case lambda: IrFunction.Lambda
+              if found.isEmpty && lambda.getExternalId.contains(id) =>
+            found = Some(lambda)
+          case _ =>
+        }
+    )
+    found
+  }
+
+  /** The range of an IR node in the module's current source.
+    *
+    * @param module the module holding the node
+    * @param ir the node
+    * @return its range, if it has a location still in the source
+    */
+  private def rangeOf(
+    module: Module,
+    ir: IR
+  ): Option[IdExecutionService.SourceRange] =
+    ir.location.flatMap { location =>
+      // Note [Sampled Ranges Are In The Runtime's Coordinates]
+      Option(module.createSection(location.start, location.length)).map(
+        section =>
+          new IdExecutionService.SourceRange(
+            section.getCharIndex,
+            section.getCharLength
+          )
+      )
+    }
+
+  /** The ranges of the lambdas written inside a sampled lambda that have no
+    * selection of their own: their expressions must not report once per call
+    * during the sampled call, as they report nothing without a selection.
+    *
+    * @param module the module holding the lambda
+    * @param lambda the sampled lambda
+    * @param selected the ids of the selected lambdas
+    * @return the ranges of the nested lambdas that are not selected
+    */
+  private def unsampledLambdas(
+    module: Module,
+    lambda: IR,
+    selected: collection.Set[UUID]
+  ): java.util.List[IdExecutionService.SourceRange] = {
+    val ranges = new java.util.ArrayList[IdExecutionService.SourceRange]()
+    IR.preorder(
+      lambda,
+      (ir: IR) =>
+        ir match {
+          case nested: IrFunction.Lambda
+              if (nested ne lambda) && !nested.getExternalId.exists(
+                selected.contains
+              ) =>
+            rangeOf(module, nested).foreach(ranges.add)
+          case _ =>
+        }
+    )
+    ranges
+  }
+
+  /** Sends the calls of the sampled lambdas, if the execution evaluated the
+    * expression of at least one of them.
+    *
+    * @param contextId an identifier of an execution context
+    * @param callSampler the sampler of the execution, or `null`
+    */
+  private def sendCallSampleUpdate(
+    contextId: Api.ContextId,
+    callSampler: CallSampler
+  )(implicit ctx: RuntimeContext): Unit =
+    if (callSampler != null && !callSampler.samples.isEmpty) {
+      val samples = callSampler.samples.asScala.map { sample =>
+        Api.CallSample(
+          sample.lambdaId,
+          sample.requestedCall,
+          sample.totalCalls,
+          sample.failedCalls,
+          Option(sample.firstFailedCall).map(_.intValue),
+          Option(sample.sampledCall).map(_.intValue)
+        )
+      }.toVector
+      ctx.endpoint.sendToClient(
+        Api.Response(Api.CallSampleUpdate(contextId, samples))
+      )
+    }
 
   /** Runs the program.
     *

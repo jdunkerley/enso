@@ -36,8 +36,35 @@ class Endpoint(handler: Handler)
     *
     * @param msg the message to send.
     */
-  def sendToClient(msg: Api.Response): Unit =
-    client.sendBinary(ApiSerde.serialize(msg))
+  // the responses held for each thread, see [[hold]]
+  private val held = new ThreadLocal[java.util.List[Api.Response]]()
+
+  def sendToClient(msg: Api.Response): Unit = {
+    val buffer = held.get()
+    if (buffer ne null) {
+      buffer.add(msg)
+    } else {
+      client.sendBinary(ApiSerde.serialize(msg))
+    }
+  }
+
+  /** Holds the responses the current thread sends until [[release]], which
+    * sends or drops them. Responses sent from other threads go out at once.
+    */
+  def hold(): Unit =
+    held.set(new java.util.ArrayList[Api.Response]())
+
+  /** Ends the current thread's [[hold]].
+    *
+    * @param send whether the held responses are sent or dropped
+    */
+  def release(send: Boolean): Unit = {
+    val buffer = held.get()
+    held.remove()
+    if (send && (buffer ne null)) {
+      buffer.forEach(msg => sendToClient(msg))
+    }
+  }
 
   /** Sends a notification to the runtime.
     *

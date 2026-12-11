@@ -1,14 +1,16 @@
 package org.enso.languageserver.runtime
 
 import io.circe.generic.auto._
+import io.circe.generic.semiauto.deriveEncoder
 import io.circe.syntax._
 import io.circe.{Decoder, Encoder, Json}
 import org.enso.languageserver.data.ClientId
 import org.enso.languageserver.filemanager.{FileSystemFailure, Path}
 import org.enso.languageserver.libraries.LibraryComponentGroup
-import org.enso.languageserver.runtime.ExecutionApi.ContextId
+import org.enso.languageserver.runtime.ExecutionApi.{ContextId, ExpressionId}
 import org.enso.languageserver.session.JsonSession
 import org.enso.logger.masking.ToLogString
+import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.text.editing.model
 
 import java.util.UUID
@@ -116,6 +118,73 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class RecomputeContextResponse(contextId: ContextId)
+
+  /** A request selecting which call of a lambda is sampled.
+    *
+    * @param rpcSession reference to the client
+    * @param contextId execution context identifier
+    * @param expressionId the id of the lambda expression
+    * @param call the 1-based call number, or `None` to clear the selection
+    */
+  case class SetCallSampleRequest(
+    rpcSession: JsonSession,
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    call: Option[Int]
+  )
+
+  /** A response about selecting a sampled call.
+    *
+    * @param contextId execution context identifier
+    */
+  case class SetCallSampleResponse(contextId: ContextId)
+
+  /** The calls of a selected lambda during one execution.
+    *
+    * @param expressionId the id of the lambda expression
+    * @param requestedCall the selected call this sample answers: the one in
+    * force when the execution started
+    * @param totalCalls how many times the lambda's body ran
+    * @param failedCalls how many of those calls failed
+    * @param firstFailedCall the number of the first failed call
+    * @param sampledCall the call whose values were reported
+    */
+  case class CallSample(
+    expressionId: ExpressionId,
+    requestedCall: Int,
+    totalCalls: Int,
+    failedCalls: Int,
+    firstFailedCall: Option[Int],
+    sampledCall: Option[Int]
+  )
+
+  object CallSample {
+
+    /** Absent options are left out, not sent as `null`. */
+    implicit val encoder: Encoder[CallSample] =
+      deriveEncoder[CallSample].mapJson(_.dropNullValues)
+
+    /** Converts the runtime's call sample. */
+    def fromApi(sample: Api.CallSample): CallSample =
+      CallSample(
+        sample.expressionId,
+        sample.requestedCall,
+        sample.totalCalls,
+        sample.failedCalls,
+        sample.firstFailedCall,
+        sample.sampledCall
+      )
+  }
+
+  /** The calls of the selected lambdas after an execution.
+    *
+    * @param contextId execution context identifier
+    * @param samples one entry per selected lambda that was evaluated
+    */
+  case class CallSampleUpdateNotification(
+    contextId: ContextId,
+    samples: Vector[CallSample]
+  )
 
   /** A request to the context registry to interrupt an execution context.
     *
@@ -360,6 +429,14 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class EmptyStackError(contextId: ContextId) extends Failure
+
+  /** Signals that a call sample selects a call below 1.
+    *
+    * @param contextId execution context identifier
+    * @param call the call that was asked for
+    */
+  case class InvalidCallSampleError(contextId: ContextId, call: Int)
+      extends Failure
 
   /** Signals that stack item is invalid in this context.
     *

@@ -98,6 +98,61 @@ class ExecutionContextManager {
       contexts.contains(contextId)
     }
 
+  /** Selects which call of a lambda is sampled, or clears the selection.
+    *
+    * @param contextId the execution context
+    * @param expressionId the id of the lambda expression
+    * @param call the 1-based call number, or `None` to clear it
+    * @return `false` if the context does not exist
+    */
+  def setCallSample(
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    call: Option[Int]
+  ): Boolean =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state) =>
+          call match {
+            case Some(n) => state.callSamples.update(expressionId, n)
+            case None    => state.callSamples.remove(expressionId)
+          }
+          true
+        case None => false
+      }
+    }
+
+  /** Clears the selections of lambdas, as [[setCallSample]] with `None`
+    * does for one, unless they changed since they were read: a selection
+    * sent again for the same lambda in between is kept.
+    *
+    * @param contextId the execution context
+    * @param snapshot the selections to clear, as [[getCallSamples]] read them
+    */
+  def removeCallSamples(
+    contextId: ContextId,
+    snapshot: collection.Map[ExpressionId, Int]
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        snapshot.foreach { case (expressionId, call) =>
+          if (state.callSamples.get(expressionId).contains(call)) {
+            state.callSamples.remove(expressionId)
+          }
+        }
+      }
+    }
+
+  /** The sampled call of each selected lambda of a context.
+    *
+    * @param contextId the execution context
+    * @return the selected call by the lambda's expression id
+    */
+  def getCallSamples(contextId: ContextId): Map[ExpressionId, Int] =
+    synchronized {
+      contexts.get(contextId).map(_.callSamples.toMap).getOrElse(Map())
+    }
+
   /** Set oneshot expression for the specified context.
     *
     * @param contextId the identifier of the execution context

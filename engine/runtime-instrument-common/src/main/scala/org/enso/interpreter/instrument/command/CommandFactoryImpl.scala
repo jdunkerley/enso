@@ -28,6 +28,9 @@ class CommandFactory {
       case payload: Api.RecomputeContextRequest =>
         new RecomputeContextCmd(request.requestId, payload)
 
+      case payload: Api.SetCallSampleRequest =>
+        new SetCallSampleCmd(request.requestId, payload)
+
       case payload: Api.InterruptContextRequest =>
         new InterruptContextCmd(request.requestId, payload)
 
