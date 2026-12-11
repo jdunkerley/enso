@@ -169,3 +169,15 @@ test('a frame open when the project is loaded is measured without pushing anythi
   await settle()
   expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')
 })
+
+test('a host removed with its frame open (undo, another client) puts back what it pushed', async () => {
+  const { store, nodeId, savedY, settle } = setup()
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(savedY('after')).toBeGreaterThan(AFTER_Y)
+  // The node is gone from the graph without this client removing it.
+  store.db.nodeIdToNode.delete(nodeId('host'))
+  await settle()
+  expect(savedY('after')).toBe(AFTER_Y)
+})

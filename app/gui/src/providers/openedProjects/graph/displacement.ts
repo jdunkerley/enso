@@ -78,10 +78,12 @@ export function createDisplacement(deps: DisplacementDeps) {
     updates: ReadonlyMap<NodeId, NodeChange>,
     without: ReadonlySet<NodeId>,
     edit?: MutableModule,
-  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box> } {
+  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box>; present: Set<NodeId> } {
     const nodes: LayoutNode[] = []
     const oldBoxes = new Map<NodeId, Box>()
+    const present = new Set<NodeId>()
     for (const node of deps.nodes()) {
+      present.add(node.id)
       const bare = deps.bareSize(node.id)
       const measured = bare != null && bare.x > 0 && bare.y > 0
       if (measured) oldBoxes.set(node.id, nodeBox(node.position, bare, node.vis, node.frame))
@@ -100,7 +102,7 @@ export function createDisplacement(deps: DisplacementDeps) {
         fixed: node.fixed,
       })
     }
-    return { nodes, oldBoxes }
+    return { nodes, oldBoxes, present }
   }
 
   function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule) {
@@ -119,16 +121,18 @@ export function createDisplacement(deps: DisplacementDeps) {
   /**
    * Lay out around nodes that are about to change. Call this before writing the change. With
    * `adds` false the nodes were moved by hand: what they pushed is released and nothing new is
-   * pushed.
+   * pushed. A node already gone from the graph (removed by undo or another client while its frame
+   * was open) is a removal: what it pushed is released.
    */
   function afterChange(
     updates: ReadonlyMap<NodeId, NodeChange>,
     adds: boolean,
     edit?: MutableModule,
   ) {
-    const { nodes, oldBoxes } = layoutNodes(updates, new Set(), edit)
+    const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
     const changes = [...updates.keys()]
       .flatMap((id): Change[] => {
+        if (!present.has(id)) return [{ id, old: NO_BOX, adds: false }]
         const old = oldBoxes.get(id)
         return old ? [{ id, old, adds }] : []
       })

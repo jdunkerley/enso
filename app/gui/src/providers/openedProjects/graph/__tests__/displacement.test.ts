@@ -214,6 +214,20 @@ test('opening a function frame pushes the node below, closing it puts it back', 
   expect(g.displaced.size).toBe(0)
 })
 
+test('a host removed with its frame open puts back what the frame pushed', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 52 },
+  ])
+  g.change('A', { frame: new Vec2(240, 200) })
+  expect(g.y('B')).toBe(252)
+  // Gone (undo, another client): the layout of its frame closing is all that is left to say so.
+  g.nodes.delete('A' as NodeId)
+  g.displacement.afterChange(new Map([['A' as NodeId, { frame: undefined }]]), true)
+  expect(g.y('B')).toBe(52)
+  expect(g.displaced.size).toBe(0)
+})
+
 test('the frame hangs below the visualization and widens the box', () => {
   expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), undefined, new Vec2(240, 100))).toEqual({
     left: 0,
