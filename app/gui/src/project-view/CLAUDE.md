@@ -193,11 +193,15 @@ Read-only for now (#977):
   `local:derivedMetadata` batch (view state, not an undo step). A size equal to
   the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
   fixed, so a frame growing mid-drag does not pull a node from under the
-  pointer. A frame this client has not laid out (open when the project was
-  loaded, or opened by another client or by undo) takes its first measured size
-  as laid out and moves nothing, so loading a project never pushes a node the
-  user placed; only a size change seen in this session, or the user opening the
-  frame, displaces. Each client lays out for itself; the writes agree.
+  pointer. That set is local to the client: another client laying out a growing
+  frame can move a node this one is dragging (the drag then lets go of it), and
+  a frame that grew over a node during a drag that is cancelled is not laid out
+  again until its size next changes. A frame this client has not laid out (open
+  when the project was loaded, or opened by another client or by undo) takes its
+  first measured size as laid out and moves nothing, so loading a project never
+  pushes a node the user placed; only a size change seen in this session, or the
+  user opening the frame, displaces. Each client lays out for itself; the writes
+  agree, except around a node one client is dragging (above).
 
 ## Visualizations
 
