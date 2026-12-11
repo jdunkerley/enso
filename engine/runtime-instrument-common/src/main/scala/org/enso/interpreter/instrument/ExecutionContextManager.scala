@@ -22,6 +22,7 @@ class ExecutionContextManager {
     */
   def create(id: ContextId): Unit =
     synchronized {
+      contexts.get(id).foreach(_.closeCallSampleSession())
       contexts += id -> ExecutionContextState.empty
     }
 
@@ -72,7 +73,10 @@ class ExecutionContextManager {
     synchronized {
       for {
         state <- contexts.get(id)
-      } yield state.stack.push(InstrumentFrame(item))
+      } yield {
+        forgetCallSamples(state)
+        state.stack.push(InstrumentFrame(item))
+      }
     }
 
   /** If the context exists and stack not empty, pop the item from the stack.
@@ -85,8 +89,19 @@ class ExecutionContextManager {
       for {
         state <- contexts.get(id)
         if state.stack.nonEmpty
-      } yield state.stack.pop()
+      } yield {
+        forgetCallSamples(state)
+        state.stack.pop()
+      }
     }
+
+  /** The function a context shows changes: its stored samples and kept
+    * bindings are of the old one. The selections stay.
+    */
+  private def forgetCallSamples(state: ExecutionContextState): Unit = {
+    state.callSampleStore.clear()
+    state.closeCallSampleSession()
+  }
 
   /** Tests if a context specified by its id is stored by the manager.
     *
@@ -189,6 +204,125 @@ class ExecutionContextManager {
       } yield visualization
     }
   }
+
+  /** Replaces the selected calls of a context (function frames), and drops
+    * the stored samples of the lambdas that are no longer selected or whose
+    * call changed.
+    *
+    * @param contextId the identifier of the execution context
+    * @param params the new selections
+    * @return whether some selection was added or its call changed, or `None`
+    *         if the context does not exist
+    */
+  def setCallSamples(
+    contextId: ContextId,
+    params: CallSampleParams
+  ): Option[Boolean] =
+    synchronized {
+      contexts.get(contextId).map { state =>
+        val before = state.callSampleParams.selections
+        state.callSampleParams = params
+        state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
+          params.selections.get(lambdaId).contains(stored.sample.requestedCall)
+        }
+        if (params.selections.isEmpty) {
+          // without selections the runs bind as without sampling
+          state.closeCallSampleSession()
+        }
+        params.selections.exists { case (lambdaId, call) =>
+          !before.get(lambdaId).contains(call)
+        }
+      }
+    }
+
+  /** @param contextId the identifier of the execution context
+    * @return the selected calls of the context
+    */
+  def getCallSampleParams(contextId: ContextId): CallSampleParams =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map(_.callSampleParams)
+        .getOrElse(CallSampleParams.empty)
+    }
+
+  /** @param contextId the identifier of the execution context
+    * @return the stored samples of the context, by lambda
+    */
+  def getStoredSamples(contextId: ContextId): Map[ExpressionId, StoredSample] =
+    synchronized {
+      contexts.get(contextId).map(_.callSampleStore.toMap).getOrElse(Map())
+    }
+
+  /** Stores what a run found for its selections. An entry is kept only if
+    * its lambda is still selected with the same call: a selection changed
+    * while the run ran is answered by the next run.
+    *
+    * @param contextId the identifier of the execution context
+    * @param samples the samples by lambda
+    */
+  def storeSamples(
+    contextId: ContextId,
+    samples: Map[ExpressionId, StoredSample]
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        val selections = state.callSampleParams.selections
+        samples.foreach { case (lambdaId, stored) =>
+          if (selections.get(lambdaId).contains(stored.sample.requestedCall)) {
+            state.callSampleStore.update(lambdaId, stored)
+          }
+        }
+      }
+    }
+
+  /** @param contextId the identifier of the execution context
+    * @return a new snapshot number for a stored sample of the context
+    */
+  def nextCallSampleSnapshot(contextId: ContextId): Long =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map { state =>
+          state.lastCallSampleSnapshot += 1
+          state.lastCallSampleSnapshot
+        }
+        .getOrElse(0L)
+    }
+
+  /** @param contextId the identifier of the execution context
+    * @return the instrument bindings kept between the context's runs
+    */
+  def getCallSampleSession(
+    contextId: ContextId
+  ): Option[org.enso.interpreter.service.CallSampleSession] =
+    synchronized {
+      contexts.get(contextId).flatMap(_.callSampleSession)
+    }
+
+  /** Keeps a session for the context's next runs, closing the one it had.
+    *
+    * @param contextId the identifier of the execution context
+    * @param session the session, or `None` to close the current one
+    * @return whether the context exists (else the session is closed)
+    */
+  def setCallSampleSession(
+    contextId: ContextId,
+    session: Option[org.enso.interpreter.service.CallSampleSession]
+  ): Boolean =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state) =>
+          if (state.callSampleSession != session) {
+            state.closeCallSampleSession()
+            state.callSampleSession = session
+          }
+          true
+        case None =>
+          session.foreach(_.close())
+          false
+      }
+    }
 
   /** Registers a visualization for a subexpression of a potentially cached expression.
     *

@@ -980,6 +980,131 @@ object Runtime {
     final case class RecomputeContextResponse(contextId: ContextId)
         extends ApiResponse
 
+    /** One selected call of a lambda (function frames). A call is one
+      * execution of the lambda's body.
+      *
+      * @param expressionId the id of the lambda expression; for a curried
+      * chain (`index-> item-> body`) the outermost lambda's
+      * @param call the 1-based call number
+      */
+    final case class CallSampleSelection(expressionId: ExpressionId, call: Int)
+
+    /** A request sent from the client to the runtime server to replace the
+      * whole set of selected calls of a context. Each run of the context that
+      * reaches its end then sends a [[CallSamplesUpdate]] with one entry per
+      * selection. An empty set clears every selection.
+      *
+      * @param contextId the context's id
+      * @param revision a number the client picks for this set; the runtime
+      * only echoes it in the [[CallSamplesUpdate]] of the runs that start
+      * with this set
+      * @param selections the selected calls, at most one per lambda
+      */
+    @named("setCallSamplesRequest")
+    final case class SetCallSamplesRequest(
+      contextId: ContextId,
+      revision: Long,
+      selections: Vector[CallSampleSelection]
+    ) extends ApiRequest
+
+    /** A response sent from the server upon handling the
+      * [[SetCallSamplesRequest]].
+      *
+      * @param contextId the context's id
+      */
+    @named("setCallSamplesResponse")
+    final case class SetCallSamplesResponse(contextId: ContextId)
+        extends ApiResponse
+
+    /** What a run found for a selected call. */
+    sealed trait CallSampleStatus
+    object CallSampleStatus {
+
+      /** The selected call ran; its values are in the sample. */
+      @named("callSampleSampled")
+      case class Sampled() extends CallSampleStatus
+
+      /** The lambda ran fewer times than the selected call (possibly never). */
+      @named("callSampleNotReached")
+      case class NotReached() extends CallSampleStatus
+
+      /** The run did not evaluate the lambda expression. */
+      @named("callSampleNotEvaluated")
+      case class NotEvaluated() extends CallSampleStatus
+
+      /** The function the context runs has no lambda with this id. */
+      @named("callSampleNotFound")
+      case class NotFound() extends CallSampleStatus
+    }
+
+    /** Why the value of a body expression is not in a sample. */
+    sealed trait UnavailableReason
+    object UnavailableReason {
+
+      /** The expression did not complete during the sampled call. */
+      @named("notExecuted")
+      case class NotExecuted() extends UnavailableReason
+
+      /** The expression left the body by a tail call that the engine's loop
+        * finished, so its value was not observed.
+        */
+      @named("tailCall")
+      case class TailCall() extends UnavailableReason
+    }
+
+    /** A body expression with no value in a sample.
+      *
+      * @param expressionId the expression's id
+      * @param reason why it has no value
+      */
+    final case class UnavailableValue(
+      expressionId: ExpressionId,
+      reason: UnavailableReason
+    )
+
+    /** What a run found for one selected call.
+      *
+      * @param expressionId the id of the lambda expression
+      * @param requestedCall the selected call
+      * @param status what the run found
+      * @param snapshot a number the runtime assigns per context, changed only
+      * when the entry's contents are new
+      * @param totalCalls how many times the lambda's body ran
+      * @param failedCalls how many of those calls returned a dataflow error
+      * or were left by a panic
+      * @param firstFailedCall the number of the first failed call
+      * @param values the values of the body expressions that completed in the
+      * sampled call, as [[ExpressionUpdates]] would carry them; only when
+      * the status is [[CallSampleStatus.Sampled]]
+      * @param unavailable every other body expression; only when the status
+      * is [[CallSampleStatus.Sampled]]
+      */
+    final case class CallSample(
+      expressionId: ExpressionId,
+      requestedCall: Int,
+      status: CallSampleStatus,
+      snapshot: Long,
+      totalCalls: Int,
+      failedCalls: Int,
+      firstFailedCall: Option[Int],
+      values: Vector[ExpressionUpdate],
+      unavailable: Vector[UnavailableValue]
+    )
+
+    /** Sent after every run of a context with selected calls that reaches its
+      * end, before [[ExecutionComplete]] or [[ExecutionFailed]].
+      *
+      * @param contextId the context's id
+      * @param revision the revision of the selections the run started with
+      * @param samples one entry per selection
+      */
+    @named("callSamplesUpdate")
+    final case class CallSamplesUpdate(
+      contextId: ContextId,
+      revision: Long,
+      samples: Vector[CallSample]
+    ) extends ApiNotification
+
     /** A Request sent from the client to the runtime server, to interrupt
       * the execution context.
       *
@@ -1096,6 +1221,22 @@ object Runtime {
       */
     @named("emptyStackError")
     final case class EmptyStackError(contextId: ContextId) extends Error
+
+    /** An error response signifying that a [[SetCallSamplesRequest]] is
+      * invalid: a call below 1 (calls are numbered from 1), or a lambda
+      * selected twice. The whole request is refused and the selections in
+      * force stay as they were.
+      *
+      * @param contextId the context's id
+      * @param expressionId the lambda whose selection is invalid
+      * @param reason what is wrong with it
+      */
+    @named("invalidCallSampleError")
+    final case class InvalidCallSampleError(
+      contextId: ContextId,
+      expressionId: ExpressionId,
+      reason: String
+    ) extends Error
 
     /** An error response signifying that stack item is invalid.
       *
