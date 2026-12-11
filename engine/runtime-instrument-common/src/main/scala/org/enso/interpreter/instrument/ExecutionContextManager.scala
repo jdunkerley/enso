@@ -93,6 +93,11 @@ class ExecutionContextManager {
     * @param contextId the identifier of the execution context
     * @return true if the context is stored or false otherwise
     */
+  def contains(contextId: ContextId): Boolean =
+    synchronized {
+      contexts.contains(contextId)
+    }
+
   /** Selects which call of a lambda is sampled, or clears the selection.
     *
     * @param contextId the execution context
@@ -125,11 +130,6 @@ class ExecutionContextManager {
   def getCallSamples(contextId: ContextId): Map[ExpressionId, Int] =
     synchronized {
       contexts.get(contextId).map(_.callSamples.toMap).getOrElse(Map())
-    }
-
-  def contains(contextId: ContextId): Boolean =
-    synchronized {
-      contexts.contains(contextId)
     }
 
   /** Set oneshot expression for the specified context.
