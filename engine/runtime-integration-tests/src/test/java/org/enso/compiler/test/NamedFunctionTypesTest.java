@@ -268,6 +268,9 @@ public class NamedFunctionTypesTest {
   }
 
   private static String compilationFailure(String code, String moduleName) {
+    // The context is shared: without this a second compilation in the same test would also see
+    // the first one's diagnostics.
+    ctx.resetOut();
     try {
       var res = ctx.evalModule(code, moduleName, "main");
       fail("Expecting a compilation failure, not: " + res);
