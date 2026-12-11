@@ -1708,4 +1708,35 @@ class RuntimeCallSampleTest
       Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
   }
+
+  it should "drop a tail call's warnings in a caller's loop as without a selection" in {
+    val inner = "item-> @Tail_Call f item"
+    val program = new Program(
+      s"""    f = Warning.attach "warn" (x-> x * 2)
+         |    result = [1].map (i-> @Tail_Call apply ($inner) i)
+         |    result
+         |""".stripMargin,
+      Seq(("inner", inner, inner), ("mainLast", "    result\n", "result")),
+      trailer = "\napply h x = @Tail_Call h x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visResult, attached) = attach(
+      contextId,
+      program.id("mainLast"),
+      Api.VisualizationExpression.Text(
+        moduleName,
+        "x -> x.to_text + \" \" + (Warning.get_all x).length.to_text",
+        Vector()
+      )
+    )
+    val unsampled = visualizationTexts(attached, visResult)
+    unsampled.size shouldEqual 1
+
+    val sampled = setCallSample(contextId, program.id("inner"), Some(1))
+    visualizationTexts(sampled, visResult) shouldEqual unsampled
+    samplesIn(sampled) shouldEqual Seq(
+      Api.CallSample(program.id("inner"), 1, 1, 0, None, Some(1))
+    )
+  }
 }

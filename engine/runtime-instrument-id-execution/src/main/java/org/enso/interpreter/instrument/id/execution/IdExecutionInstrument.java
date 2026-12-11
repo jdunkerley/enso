@@ -47,7 +47,6 @@ import org.enso.interpreter.runtime.state.GetStateNode;
 import org.enso.interpreter.runtime.state.PutStateNode;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
-import org.enso.interpreter.runtime.warning.AppendWarningNode;
 import org.enso.polyglot.debugger.IdExecutionService;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 
@@ -200,6 +199,10 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      */
     @CompilerDirectives.TruffleBoundary
     private boolean runsInPlace(TailCallException tailCall, boolean reportsValue) {
+      if (tailCall.getWarnings() != null) {
+        // only the caller's loop knows what becomes of these warnings
+        return false;
+      }
       var function = tailCall.getFunction();
       var target = function == null ? null : function.getCallTarget();
       // by identity: a root of another module at the same offset is not a sampled lambda
@@ -211,8 +214,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     /**
      * Runs a tail call where it was made, as the caller's loop would have run it
      * (LoopingCallOptimiserNode): with the caller info the call carries (`Debug.eval` needs the
-     * caller's frame and scope), further tail calls in a loop, its warnings attached to its result,
-     * and a panic leaving unchanged.
+     * caller's frame and scope), further tail calls in a loop, and a panic leaving unchanged. A
+     * tail call carrying warnings never runs in place.
      *
      * @param node the node running it
      * @param tailCallException the tail call
@@ -237,10 +240,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           arguments = next.getArguments();
         }
       }
-      var warnings = tailCallException.getWarnings();
-      return warnings == null
-          ? result
-          : AppendWarningNode.getUncached().executeAppend(null, result, warnings);
+      return result;
     }
 
     /**
@@ -320,10 +320,10 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * - Run in place: otherwise the call still belongs to the lambda's call
      *   (the lambdas it calls are counted within it, its failure is this
      *   call's failure), so the node runs it right there, one Java frame
-     *   deeper, as the caller's loop would: the warnings the exception
-     *   carries are attached to the result (LoopingCallOptimiserNode), and a
-     *   panic leaves the body unchanged, so `map` still stops at the first
-     *   one. The node then unwinds with the result. A tail call to a
+     *   deeper, as the caller's loop would: with the caller info it carries,
+     *   further tail calls in a loop, and a panic leaving the body unchanged,
+     *   so `map` still stops at the first one. The node then unwinds with the
+     *   result. A tail call to a
      *   different, not running, sampled lambda (one written inside this one,
      *   say) runs in place too, so it is counted within this call.
      *
@@ -337,10 +337,15 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * identity (the roots whose call counters exist), not by source offsets,
      * which would match a function of another module at the same offset.
      *
-     * Known difference: a sampled lambda that runs as a continuation of the
-     * caller's loop and tail-calls a function value carrying warnings keeps
-     * those warnings, while the engine's loop (RepeatedCallNode) drops a
-     * further tail call's warnings.
+     * A tail call carrying warnings (one to a function value with warnings
+     * attached) always goes on, whatever the rule above says. What becomes of
+     * the warnings depends on who catches the exception: the first call
+     * optimiser attaches them to the result, but the engine's loop drops those
+     * of a further tail call (RepeatedCallNode, loopUntilCompletion), so a
+     * lambda that itself runs as a continuation of a loop loses them. The
+     * node cannot tell which of the two it is, so it leaves the exception to
+     * the caller. Its expression then reports no value, also in the sampled
+     * call.
      */
 
     /** Counts the calls of a sampled lambda: an event node on the lambda's root block. */
