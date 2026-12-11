@@ -257,11 +257,20 @@ class RuntimeCallSampleTest
     contextId: UUID
   ): List[Api.Response] = {
     val requestId = UUID.randomUUID()
-    val mainFile  = context.writeMain(program.contents)
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
     context.receive shouldEqual Some(
       Api.Response(requestId, Api.CreateContextResponse(contextId))
     )
+    openAndPushIn(program, contextId)
+  }
+
+  /** Opens the program and pushes `main` in an existing context. */
+  private def openAndPushIn(
+    program: Program,
+    contextId: UUID
+  ): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    val mainFile  = context.writeMain(program.contents)
     context.send(
       Api.Request(requestId, Api.OpenFileRequest(mainFile, program.contents))
     )
@@ -1777,6 +1786,315 @@ class RuntimeCallSampleTest
     samplesIn(responses) should contain theSameElementsAs Seq(
       Api.CallSample(program.id("b"), 1, 1, 0, None, Some(1)),
       Api.CallSample(program.id("a"), 1, 2, 0, None, Some(1))
+    )
+  }
+
+  /** The map program with a node after the host that does not depend on it.
+    *
+    * {{{
+    * main =
+    *     prices = [12.5, 8, 20]
+    *     rate = 2
+    *     result = prices.map item->
+    *         gross = item * rate
+    *         gross + 1
+    *     other = 5
+    *     result
+    * }}}
+    */
+  private def hostProgram: Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    other = 5
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1"),
+        ("other", "other = 5", "5"),
+        ("mainLast", "    result\n", "result")
+      )
+    )
+  }
+
+  /** Opens the host program and samples call 2, as the IDE does when a
+    * frame is opened and stepped to the second call.
+    */
+  private def sampledHost(contextId: UUID): Program = {
+    val program = hostProgram
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+    program
+  }
+
+  // Note [A Run That Takes The Host From The Cache Reports Nothing]: what the
+  // IDE does after a frame shows its values must not turn the frame to "not
+  // run" (totalCalls 0) or leave a body node's visualization without a value
+  it should "report nothing for a recompute that answers the host from the cache" in {
+    val contextId = UUID.randomUUID()
+    sampledHost(contextId)
+
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+  }
+
+  it should "report nothing for a visualization attached outside the sampled lambda" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+
+    val (visMain, attached) = attachToText(contextId, program.id("mainLast"))
+    visualizationTexts(attached, visMain) shouldEqual Seq("[26.0, 17, 41]")
+    sampleUpdates(attached) shouldBe empty
+  }
+
+  it should "send the sampled call's value to a visualization attached to a body node" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+    val earlier   = Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+
+    val (visGross, gross) = attachToText(contextId, program.id("gross"))
+    samplesIn(gross).foreach(_ shouldEqual earlier)
+    visualizationTexts(gross, visGross) shouldEqual Seq("16")
+
+    val (visLast, last) = attachToText(contextId, program.id("last"))
+    samplesIn(last).foreach(_ shouldEqual earlier)
+    visualizationTexts(last, visLast) shouldEqual Seq("17")
+
+    // the run that answered the visualizations does not start another one
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    val recomputed = receiveExecution(contextId)
+    sampleUpdates(recomputed) shouldBe empty
+    visualizationTexts(recomputed, visGross) shouldBe empty
+    context.receiveNone shouldEqual None
+  }
+
+  it should "report nothing for an edit of a line below the host" in {
+    val contextId = UUID.randomUUID()
+    val program   = sampledHost(contextId)
+
+    val at = program.position("other = 5")
+    editFile(
+      model.Position(at.line, at.character + 8),
+      model.Position(at.line, at.character + 9),
+      "6"
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+  }
+
+  // D4: the failing body expression of `bad` was shown as a plain value
+  it should "report a failing body expression only as a panic" in {
+    val lambda = "item->\n        rate * item"
+    val program = lambdaProgram(
+      "[12.5, 'n/a', 20]",
+      s"prices.map $lambda",
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("body", lambda, "rate * item")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val body = program.id("body")
+    val message =
+      "Type error: expected `that` to be Integer, but got Text."
+
+    val first = setCallSample(contextId, program.id("lambda"), Some(1))
+    updatesFor(first, body).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload.Value()
+    )
+
+    // as the host gets it, with the body where the panic started
+    val failed = setCallSample(contextId, program.id("lambda"), Some(2))
+    updatesFor(failed, body).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload
+        .Panic(message, Seq(body, program.id("result")))
+    )
+    updatesFor(failed, program.id("result")).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload.Panic(message, Seq(program.id("result")))
+    )
+
+    // the host is a panic, so it is never cached and runs again: the body
+    // is the sampled call's panic again, never a plain value
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    updatesFor(receiveExecution(contextId), body).map(_.payload).foreach {
+      _ shouldEqual Api.ExpressionUpdate.Payload
+        .Panic(message, Seq(body, program.id("result")))
+    }
+
+    // runs that do not sample the call say nothing about the body
+    updatesFor(
+      setCallSample(contextId, program.id("lambda"), None),
+      body
+    ) shouldBe empty
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    updatesFor(receiveExecution(contextId), body) shouldBe empty
+  }
+
+  /** Receives messages until the samples include one for the lambda and the
+    * execution that sent them has completed; fails on a timeout.
+    */
+  private def receiveUntilSampled(
+    contextId: UUID,
+    lambdaId: UUID
+  ): List[Api.Response] = {
+    val received = ListBuffer[Api.Response]()
+    def sampled = received.exists {
+      case Api.Response(None, Api.CallSampleUpdate(_, samples)) =>
+        samples.exists(_.expressionId == lambdaId)
+      case _ => false
+    }
+    def completedAfter = sampled && (received.last match {
+      case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
+      case _                                                   => false
+    })
+    while (!completedAfter) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"No sample; received: ${received.mkString("\n")}")
+      }
+    }
+    received.toList
+  }
+
+  // D5: a frame saved open sends its selection while the project starts
+  it should "answer a selection made before the context's stack is pushed" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(2))
+      )
+    )
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.SetCallSampleResponse(contextId))
+    )
+
+    val responses = openAndPushIn(program, contextId)
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+    updatesFor(responses, program.id("gross")).size shouldEqual 1
+  }
+
+  it should "answer a selection made before the context's first run" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    val mainFile  = context.writeMain(program.contents)
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, program.contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    // the selection follows the push at once, as the IDE sends them
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(2))
+      )
+    )
+
+    val responses = receiveUntilSampled(contextId, program.id("lambda"))
+    responses should contain(
+      Api.Response(requestId, Api.SetCallSampleResponse(contextId))
+    )
+    // what the runs still to come send does not contradict the sample
+    val rest = Iterator
+      .continually(context.receiveWithTimeout(5))
+      .takeWhile(_.isDefined)
+      .flatten
+      .toList
+    sampleUpdates(responses ++ rest)
+      .collect { case Api.Response(_, Api.CallSampleUpdate(_, samples)) =>
+        samples
+      }
+      .flatten
+      .distinct shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+  }
+
+  it should "keep a selection whose id no module holds yet" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+
+    // the id the IDE gives the lambda reaches the runtime after the selection
+    val later = UUID.randomUUID()
+    sampleUpdates(setCallSample(contextId, later, Some(2))) shouldBe empty
+
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val start  = program.code.indexOf(lambda)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(model.Span(start, start + lambda.length) -> later)
+            )
+          )
+        )
+      )
+    )
+    samplesIn(receiveUntilSampled(contextId, later)) shouldEqual Seq(
+      Api.CallSample(later, 2, 3, 0, None, Some(2))
     )
   }
 }

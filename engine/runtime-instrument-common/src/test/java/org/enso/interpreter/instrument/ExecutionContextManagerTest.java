@@ -1,6 +1,7 @@
 package org.enso.interpreter.instrument;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.UUID;
@@ -62,5 +63,48 @@ public class ExecutionContextManagerTest {
     manager.removeCallSamples(contextId, snapshot);
 
     assertEquals(Option.apply(4), manager.getCallSamples(contextId).get(lambda));
+  }
+
+  @Test
+  public void aSelectionIsUnansweredUntilARunAnswersItsCall() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    manager.create(contextId);
+    manager.setCallSample(contextId, lambda, call(2));
+    assertTrue(manager.getUnansweredCallSamples(contextId).contains(lambda));
+
+    // a run that read call 2 answers it after the selection moved to 3
+    manager.setCallSample(contextId, lambda, call(3));
+    manager.markCallSamplesAnswered(
+        contextId,
+        scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 2));
+    assertTrue(manager.getUnansweredCallSamples(contextId).contains(lambda));
+
+    manager.markCallSamplesAnswered(
+        contextId,
+        scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 3));
+    assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
+  }
+
+  @Test
+  public void onlyASelectedLambdaIsMarkedUnansweredAgain() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    var other = UUID.randomUUID();
+    manager.create(contextId);
+    manager.setCallSample(contextId, lambda, call(1));
+    manager.markCallSamplesAnswered(
+        contextId,
+        scala.collection.immutable.Map$.MODULE$.<UUID, Object>empty().updated(lambda, 1));
+
+    manager.markCallSampleUnanswered(contextId, lambda);
+    manager.markCallSampleUnanswered(contextId, other);
+    assertTrue(manager.getUnansweredCallSamples(contextId).contains(lambda));
+    assertFalse(manager.getUnansweredCallSamples(contextId).contains(other));
+
+    manager.setCallSample(contextId, lambda, Option.empty());
+    assertTrue(manager.getUnansweredCallSamples(contextId).isEmpty());
   }
 }

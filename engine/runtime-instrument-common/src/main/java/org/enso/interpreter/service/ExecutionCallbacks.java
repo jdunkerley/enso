@@ -101,7 +101,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       // Note [No Cached Values In A Sampled Lambda]
       return null;
     }
-    Object result = getCachedResult(nodeId);
+    // Note [A Selection Is Answered Once]
+    Object result = mayAnswerFromCache(nodeId) ? getCachedResult(nodeId) : null;
     if (result != null && callSamplerOrNull != null) {
       onCachedLambda(nodeId);
     }
@@ -119,14 +120,39 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     if (result != null && !nodeId.equals(nextExecutionItem)) {
       callOnCachedCallback(nodeId, result);
       // Return null to force re-execution if nested visualization is pending
-      return requiresReExecution ? null : result;
+      return answeredFromCache(nodeId, requiresReExecution ? null : result);
     } else {
       if (onProgressCallbackOrNull != null) {
         reportEvaluationProgress(nodeId);
       }
     }
 
-    return requiresReExecution ? null : result;
+    return answeredFromCache(nodeId, requiresReExecution ? null : result);
+  }
+
+  /**
+   * Tells the sampler that the cache answered an expression (Note [A Run That Takes The Host From
+   * The Cache Reports Nothing] in CallSampler).
+   *
+   * @param nodeId the expression's id
+   * @param answer the value the cache answered with, or {@code null} if the expression runs
+   * @return the answer
+   */
+  private Object answeredFromCache(UUID nodeId, Object answer) {
+    if (answer != null && callSamplerOrNull != null) {
+      onAnsweredFromCache(nodeId);
+    }
+    return answer;
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private void onAnsweredFromCache(UUID nodeId) {
+    callSamplerOrNull.onAnsweredFromCache(nodeId);
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private boolean mayAnswerFromCache(UUID nodeId) {
+    return callSamplerOrNull == null || callSamplerOrNull.mayAnswerFromCache(nodeId);
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -290,7 +316,10 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     RuntimeCache.CacheOfferResult newValueCached;
     if (!isPanic) {
       newValueCached = cache.offer(nodeId, result);
-      cache.putCall(nodeId, call);
+      if (!info.isInSampledLambda()) {
+        // Note [A Sampled Body Holds No Method Calls Of The Frame]
+        cache.putCall(nodeId, call);
+      }
     } else {
       newValueCached = new RuntimeCache.CacheOfferResult(false, false);
     }
@@ -324,6 +353,23 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     }
   }
 
+  /* Note [A Sampled Body Holds No Method Calls Of The Frame]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * After a run, every expression whose method call is in the frame's cache
+   * and that did not run is reported again, from the cache, so that a node
+   * whose value came from the cache keeps its method pointer
+   * (ProgramExecutionSupport, the `notExecuted` updates). That update has no
+   * value: its payload is a plain value of the cached type. The expressions
+   * of a sampled lambda's body run only in the runs that sample it, so in any
+   * other run (the frame closed, the host taken from the cache) they would be
+   * reported that way, with the type of whichever call ran last. When that
+   * call failed the cached type is Panic, and the panic the IDE had shown on
+   * the node turned into a plain value of type Panic. So their method calls
+   * are not stored in the frame's cache: a body expression is reported only
+   * by a run that samples its lambda, with the update the sampled call gives
+   * it (which carries its own method call).
+   */
+
   @CompilerDirectives.TruffleBoundary
   @Override
   public Object onFunctionReturn(IdExecutionService.Info info) {
@@ -334,12 +380,16 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     functionCallCallback.accept(new ExpressionCall(nodeId, fnCall));
     // Return cached value after capturing the enterable function call in `functionCallCallback`
     // Note [No Cached Values In A Sampled Lambda]
+    // Note [A Selection Is Answered Once]
     Object cachedResult =
-        callSamplerOrNull != null && (info.isInSampledLambda() || callSamplerOrNull.inCall())
+        callSamplerOrNull != null
+                && (info.isInSampledLambda()
+                    || callSamplerOrNull.inCall()
+                    || !callSamplerOrNull.mayAnswerFromCache(nodeId))
             ? null
             : cache.get(nodeId);
     if (cachedResult != null) {
-      return cachedResult;
+      return answeredFromCache(nodeId, cachedResult);
     }
     methodCallsCache.setExecuted(nodeId);
     return null;

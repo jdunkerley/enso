@@ -336,6 +336,35 @@ object ProgramExecutionSupport {
     if (selections.isEmpty) {
       null
     } else {
+      val unanswered = ctx.contextManager.getUnansweredCallSamples(contextId)
+      // Note [Selections Are Resolved When The Run Enters The Function]
+      val resolve: Supplier[java.util.List[CallSampler.Selected]] = () =>
+        resolveSelections(contextId, selections).asJava
+      new CallSampler(
+        selections.view.mapValues(Integer.valueOf).toMap.asJava,
+        unanswered.asJava,
+        resolve,
+        new CallSampler.Outbox {
+          override def hold(): Unit = ctx.endpoint.hold()
+          override def release(send: Boolean): Unit =
+            ctx.endpoint.release(send)
+        }
+      )
+    }
+  }
+
+  /** Finds the selected lambdas in the modules, and forgets the selections of
+    * lambdas that are gone (Note [A Selection Ends With Its Lambda]).
+    *
+    * @param contextId an identifier of an execution context
+    * @param selections the selections, as the run read them
+    * @return the selected lambdas found
+    */
+  private def resolveSelections(
+    contextId: Api.ContextId,
+    selections: Map[UUID, Int]
+  )(implicit ctx: RuntimeContext): Seq[CallSampler.Selected] = {
+    {
       val lambdas = selections.keys.toSeq.flatMap { lambdaId =>
         ctx.executionService.getContext
           .findModuleByExpressionId(lambdaId)
@@ -352,27 +381,24 @@ object ProgramExecutionSupport {
                       range.length,
                       unsampledLambdas(module, lambda, selections.keySet)
                     ),
-                    module
+                    module,
+                    hostsOf(module.getIr, lambda).asJava
                   )
                 )
               )
           )
       }
       // Note [A Selection Ends With Its Lambda]
-      val found = lambdas.map(_.lambda.id).toSet
-      val gone  = selections.filter { case (id, _) => !found.contains(id) }
+      val found    = lambdas.map(_.lambda.id).toSet
+      val resolved = ctx.contextManager.getResolvedCallSamples(contextId)
+      val gone = selections.filter { case (id, _) =>
+        !found.contains(id) && resolved.contains(id)
+      }
       if (gone.nonEmpty) {
         ctx.contextManager.removeCallSamples(contextId, gone)
       }
-      new CallSampler(
-        selections.view.mapValues(Integer.valueOf).toMap.asJava,
-        lambdas.asJava,
-        new CallSampler.Outbox {
-          override def hold(): Unit = ctx.endpoint.hold()
-          override def release(send: Boolean): Unit =
-            ctx.endpoint.release(send)
-        }
-      )
+      ctx.contextManager.markCallSamplesResolved(contextId, found)
+      lambdas
     }
   }
 
@@ -382,12 +408,26 @@ object ProgramExecutionSupport {
    * the lambda, no module holds the id any more, and the selection is
    * forgotten when the context next runs: a lambda given the same id later
    * (by an id map, say) is not sampled until it is selected again. The same
-   * holds when the id now names an expression that is not a lambda. The
-   * modules are compiled before a run (EnsureCompiledJob), so the lookup
-   * sees the edit. The selections are read before the lookup and cleared
-   * after it, so a selection sent again in between, with another call, is
-   * kept: only an entry still equal to what was read is removed
+   * holds when the id now names an expression that is not a lambda. Only a
+   * selection whose lambda a run has found is forgotten so: a selection can
+   * arrive before the id does (the IDE sends a frame's selection while the
+   * project opens, and the id map that names the lambda may reach the
+   * runtime later), and it is kept until a run finds the lambda. The
+   * selections are read before the lookup and cleared after it, so a
+   * selection sent again in between, with another call, is kept: only an
+   * entry still equal to what was read is removed
    * (ExecutionContextManager.removeCallSamples).
+   */
+
+  /* Note [Selections Are Resolved When The Run Enters The Function]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The lambdas are looked up in the modules' IR when the run enters the
+   * function (CallSampler.enter), not when it starts: the run that a push
+   * starts does not wait for the modules to be compiled (PushContextCmd
+   * does not wait for its EnsureCompiledJob), so a module can have no IR
+   * when the run starts. Looked up then, a selection sent before the push
+   * found no lambda and was forgotten. By the time the run enters the
+   * function, the function's module is compiled.
    */
 
   /* Note [Sampled Ranges Are In The Runtime's Coordinates]
@@ -423,6 +463,53 @@ object ProgramExecutionSupport {
     )
     found
   }
+
+  /** The ids of the expressions a lambda is written in, from the method's
+    * body down to the lambda (Note [A Run That Takes The Host From The Cache
+    * Reports Nothing] in CallSampler). The nodes carrying the lambda's own id
+    * (the argument it is written as) are left out.
+    *
+    * @param ir the module's IR
+    * @param lambda the lambda
+    * @return the ids of the expressions holding it
+    */
+  private def hostsOf(ir: IR, lambda: IrFunction.Lambda): Set[UUID] = {
+    def pathTo(node: IR): Option[List[IR]] =
+      if (node eq lambda) Some(Nil)
+      else
+        node.children.iterator
+          .map(pathTo)
+          .collectFirst { case Some(path) => node :: path }
+    pathTo(ir)
+      .getOrElse(Nil)
+      .flatMap(_.getExternalId.toList)
+      .filterNot(lambda.getExternalId.contains)
+      .toSet
+  }
+
+  /** Asks for the selection of a lambda to be answered again when a
+    * visualization is attached to an expression of its body that the next run
+    * has to compute (Note [A Selection Is Answered Once] in CallSampler).
+    *
+    * @param contextId an identifier of an execution context
+    * @param expressionId the visualized expression
+    */
+  def markSampledBodyUnanswered(
+    contextId: Api.ContextId,
+    expressionId: UUID
+  )(implicit ctx: RuntimeContext): Unit =
+    ctx.contextManager.getCallSamples(contextId).keys.foreach { lambdaId =>
+      ctx.executionService.getContext
+        .findModuleByExpressionId(lambdaId)
+        .toScala
+        .flatMap(module => findLambda(module.getIr, lambdaId))
+        .filter(
+          _.body.preorder().exists(_.getExternalId.contains(expressionId))
+        )
+        .foreach(_ =>
+          ctx.contextManager.markCallSampleUnanswered(contextId, lambdaId)
+        )
+    }
 
   /** The range of an IR node in the module's current source.
     *
@@ -498,6 +585,11 @@ object ProgramExecutionSupport {
       }.toVector
       ctx.endpoint.sendToClient(
         Api.Response(Api.CallSampleUpdate(contextId, samples))
+      )
+      // Note [A Selection Is Answered Once] in CallSampler
+      ctx.contextManager.markCallSamplesAnswered(
+        contextId,
+        samples.map(sample => sample.expressionId -> sample.requestedCall).toMap
       )
     }
 
