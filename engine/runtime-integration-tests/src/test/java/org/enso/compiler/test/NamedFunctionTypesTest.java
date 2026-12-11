@@ -256,6 +256,112 @@ public class NamedFunctionTypesTest {
     assertTrue(inAnArgument, inAnArgument.contains(LOWER_CASE));
   }
 
+  /**
+   * A label spelled like a type is rejected even when that name resolves. On {@code develop} before
+   * labels this compiled: {@code Integer : Text} was looked up as a type and meant nothing. This
+   * differs from {@code develop} on purpose: Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void aLabelSpelledLikeAResolvedTypeIsRejected() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            f : (Integer : Text) -> Integer
+            f x = 1
+
+            main = f "a"
+            """,
+            "named_upper_resolved");
+    assertTrue(res, res.contains(LOWER_CASE));
+  }
+
+  /**
+   * A labelled result is rejected even when a binding of that name exists. On {@code develop}
+   * before labels this compiled: {@code x} was looked up and found the module binding. This differs
+   * from {@code develop} on purpose: Note [Named Parameters In Function Types].
+   */
+  @Test
+  public void aLabelledResultIsRejectedEvenWhenItsNameIsBound() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            x = 0
+
+            foo : Integer -> (x : Integer)
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_result_bound");
+    assertTrue(res, res.contains(ONLY_PARAMETERS));
+  }
+
+  /**
+   * Whether a label is spelled like a type is the parser's own classification, so an upper-case
+   * letter outside the Basic Multilingual Plane (U+1D400, a mathematical bold capital A) counts as
+   * upper case.
+   */
+  @Test
+  public void aLabelStartingWithASupplementaryUpperCaseLetterIsRejected() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : (𝐀 : Any) -> Any
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_upper_supplementary");
+    assertTrue(res, res.contains(LOWER_CASE));
+  }
+
+  /**
+   * A leading underscore is allowed: {@code _item} is a variable name elsewhere in Enso (a binding,
+   * a constructor field), so it is a label here.
+   */
+  @Test
+  public void aLabelMayStartWithAnUnderscore() {
+    var code =
+        """
+        from Standard.Base import all
+
+        apply_to_one : ((_item : Integer) -> Integer) -> Integer
+        apply_to_one function = function 1
+
+        main = apply_to_one (x-> x + 41)
+        """;
+    var res = ctx().evalModule(code, "named_underscore", "main");
+    assertEquals(42, res.asInt());
+  }
+
+  /**
+   * {@code (~action : Any)} is not a label: a suspended parameter is spelled with the {@code
+   * Suspended} type, {@code (action : Suspended)}.
+   */
+  @Test
+  public void aSuspendedNameIsNotALabel() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : ((~action : Any) -> Any) -> Any
+            foo function = function 1
+
+            main = foo (x-> x)
+            """,
+            "named_tilde");
+    assertTrue(res, !res.contains(LOWER_CASE));
+    assertTrue(res, !res.contains(ONLY_PARAMETERS));
+    assertTrue(res, !res.contains("`action`"));
+  }
+
   /** {@code (x : Suspended)} suspends the argument exactly as {@code Suspended} does. */
   @Test
   public void aNamedSuspendedParameterIsNotEvaluatedWhenUnused() {
@@ -494,7 +600,8 @@ public class NamedFunctionTypesTest {
   private static final String ONLY_PARAMETERS =
       "Only the parameters of a function type can be labelled";
   private static final String LOWER_CASE =
-      "A parameter label in a function type must start with a lower-case letter";
+      "A parameter label in a function type must be a variable name, such as `item` or `_item`,"
+          + " not a name that starts with an upper-case letter";
 
   /**
    * A lower-case name ascribed in a function type's parameter position is always a label, even when

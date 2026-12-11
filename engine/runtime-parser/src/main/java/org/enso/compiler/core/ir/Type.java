@@ -35,7 +35,7 @@ public interface Type extends Expression {
    * whatever its parameters (`IrTruffleUtils.forFunction`).
    *
    * `(name : Type)` in a function type's parameter position, with `name`
-   * starting with a lower-case letter, is always a label, whether or not a
+   * spelled as a variable name (below), is always a label, whether or not a
    * binding of that name is in scope. (Before labels existed the name was
    * looked up as a type and, when a binding of that name happened to exist,
    * the parameter's type was quietly replaced by that binding; that accident
@@ -49,9 +49,20 @@ public interface Type extends Expression {
    * `reprType`) and `DocsUtils` (`(name:Type)` in the `docs/api` files). A
    * method's own arguments are never named after a label of its signature.
    *
+   * A label is a variable name as the parser classifies identifiers: `item`
+   * and `_item` (a leading underscore is a variable name elsewhere too, a
+   * binding or a constructor field) are labels; a name the parser takes for a
+   * type, one starting with an upper-case letter in any script, is not.
+   * `(~action : Any) -> Any` is not a label either: a suspended parameter is
+   * spelled with the `Suspended` type, `(action : Suspended) -> Any`.
+   *
    * Two spellings are rejected at translation, each with its own message: a
-   * label that starts with an upper-case letter (`(Foo : Any) -> Any`), and a
-   * labelled result (`Integer -> (x : Integer)`).
+   * label spelled like a type (`(Foo : Any) -> Any`), and a labelled result
+   * (`Integer -> (x : Integer)`). Both are rejected whether or not the name
+   * resolves. On `develop` before labels, `(Integer : Text) -> Integer` and,
+   * with a binding `x` in scope, `Integer -> (x : Integer)` compiled (the name
+   * was looked up as a type and the ascription meant nothing); they are syntax
+   * errors now, on purpose.
    */
 
   /** A function type, {@code A -> B -> C}. See Note [Named Parameters In Function Types]. */

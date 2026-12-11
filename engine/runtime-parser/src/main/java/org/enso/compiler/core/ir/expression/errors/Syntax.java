@@ -103,10 +103,11 @@ public final class Syntax extends SyntaxErrorGen {
 
     private final String explanation;
 
-    /** {@code (Foo : Any) -> Any}. */
+    /** {@code (Foo : Any) -> Any}: the parser classifies {@code Foo} as a type name. */
     public static final InvalidParameterLabel UPPER_CASE =
         new InvalidParameterLabel(
-            "A parameter label in a function type must start with a lower-case letter");
+            "A parameter label in a function type must be a variable name, such as `item` or"
+                + " `_item`, not a name that starts with an upper-case letter");
 
     /** {@code Integer -> (x : Integer)}. */
     public static final InvalidParameterLabel NOT_A_PARAMETER =

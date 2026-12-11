@@ -1544,14 +1544,14 @@ final class TreeToIr {
             Option<String> label = Option.empty();
             var labelName = parameterLabel(param);
             if (labelName != null) {
-              if (!isParameterLabel(labelName.name())) {
+              if (!isParameterLabel(app.getLhs())) {
                 yield translateSyntaxError(app.getLhs(), Syntax.InvalidParameterLabel.UPPER_CASE);
               }
               label = Option.apply(labelName.name());
               param = ((Operator.Binary) param).right().value();
             }
             var resultName = parameterLabel(body);
-            if (resultName != null && isParameterLabel(resultName.name())) {
+            if (resultName != null && isParameterLabel(app.getRhs())) {
               yield translateSyntaxError(
                   app.getRhs(), Syntax.InvalidParameterLabel.NOT_A_PARAMETER);
             }
@@ -2342,9 +2342,30 @@ final class TreeToIr {
     return null;
   }
 
-  /** Whether {@code name} is spelled as a label: it does not start with an upper-case letter. */
-  private static boolean isParameterLabel(String name) {
-    return !name.isEmpty() && !Character.isUpperCase(name.charAt(0));
+  /**
+   * Whether the name ascribed in {@code tree}, {@code (item : Integer)}, is spelled as a label: the
+   * parser classifies it as a variable name, not as a type or constructor name. A leading
+   * underscore is a variable name ({@code _item}); an upper-case letter, including one outside the
+   * Basic Multilingual Plane, is a type name. See Note [Named Parameters In Function Types].
+   *
+   * @param tree the parameter (or result) of a function type, as parsed
+   */
+  private static boolean isParameterLabel(Tree tree) {
+    // In a type, `item : Integer` is usually an operator application of `:`.
+    var name =
+        switch (maybeManyParensed(tree)) {
+          case Tree.TypeAnnotated anno -> anno.getExpression();
+          case Tree.OprApp app
+              when app.getOpr().getRight() != null
+                  && Type.Ascription.NAME.equals(app.getOpr().getRight().codeRepr()) ->
+              app.getLhs();
+          case null, default -> null;
+        };
+    // The name itself arrives as a `Call` of the identifier, as `translateType` sees it.
+    while (maybeManyParensed(name) instanceof Tree.Call call) {
+      name = call.getValue();
+    }
+    return maybeManyParensed(name) instanceof Tree.Ident id && !id.getToken().isTypeOrConstructor();
   }
 
   /** {@code count} parameters without a label. */
