@@ -5,6 +5,7 @@ import {
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleDelay,
+  setMockCallSampleFailed,
   setMockCallSampleTotal,
   setMockCallSamplingUnsupported,
   setMockMainFile,
@@ -16,6 +17,7 @@ import {
   containsFocus,
   functionFrame as frame,
   frameCallsNotReportedLabel,
+  frameFailedChip,
   frameInputs,
   frameNotRunLabel,
   frameStepper,
@@ -153,6 +155,47 @@ test.describe('Function frames', () => {
     // No sample will come: the body nodes show what the engine sends, not a pending state.
     for (const node of await bodyNodes(page).all())
       await expect(node).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('the failed calls are counted in a chip beside the stepper, clear of it', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleFailed(1)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    // Display only: it takes no pointer, and stepping goes on beside it.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(chip).toHaveText('1 failed')
+    const boxes = async () => ({
+      stepper: (await stepper.boundingBox())!,
+      chip: (await chip.boundingBox())!,
+      frame: (await frame(page).boundingBox())!,
+    })
+    const { stepper: s, chip: c, frame: f } = await boxes()
+    expect(c.x).toBeGreaterThanOrEqual(s.x + s.width)
+    expect(c.x + c.width).toBeLessThanOrEqual(f.x + f.width)
+    // The longest labels at the narrowest frame: a three-digit call and count.
+    await stepper.getByTestId('frame-call').click()
+    setMockCallSampleTotal(120)
+    setMockCallSampleFailed(112)
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('1')
+    await typed.press('Enter')
+    await expect(chip).toHaveText('112 failed')
+    const wide = await boxes()
+    expect(wide.chip.x).toBeGreaterThanOrEqual(wide.stepper.x + wide.stepper.width)
+    expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
+  })
+
+  test('no chip while no call failed', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(frameFailedChip(frame(page))).toHaveCount(0)
   })
 
   test('hover works in a body node, editing does not', async ({ editorPage, page }) => {

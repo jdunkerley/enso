@@ -742,6 +742,14 @@ export function setMockCallSampleTotal(total: number) {
   mockCallSampleTotal = total
 }
 
+/** How many of the calls the mock engine reports failed, the first being call 2. */
+let mockCallSampleFailed = 0
+
+/** Set how many of the calls the mock engine reports failed (`failedCalls`; the first is call 2). */
+export function setMockCallSampleFailed(failed: number) {
+  mockCallSampleFailed = failed
+}
+
 /** Whether the mock engine is an older one, answering `setCallSample` with "method not found". */
 let mockCallSamplingUnsupported = false
 /** How long the mock engine takes to answer a selection with its `callSampleUpdate`, in ms. */
@@ -760,6 +768,7 @@ export function setMockCallSampleDelay(ms: number) {
 /** Restore the default call sampling (3 calls, answered at once) and forget the requests received. */
 export function restoreMockCallSamples() {
   mockCallSampleTotal = 3
+  mockCallSampleFailed = 0
   mockCallSamplingUnsupported = false
   mockCallSampleDelayMs = 0
   mockCallSampleRequests.length = 0
@@ -834,7 +843,8 @@ export const mockLSHandler = async (
                   {
                     expressionId,
                     totalCalls,
-                    failedCalls: 0,
+                    failedCalls: mockCallSampleFailed,
+                    ...(mockCallSampleFailed > 0 ? { firstFailedCall: 2 } : {}),
                     requestedCall: call,
                     ...(totalCalls > 0 ? { sampledCall: Math.min(call, totalCalls) } : {}),
                   },

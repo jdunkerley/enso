@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.vue'
 import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
+import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import { computed, onUnmounted, watch } from 'vue'
@@ -23,6 +24,8 @@ const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
+// The accepted sample's count: shown beside the stepper only while there is a stepper.
+const failedCalls = computed(() => sample.value?.failedCalls ?? 0)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
 // The sample is dropped while the answer to a new selection is awaited: step within the last total.
@@ -89,7 +92,10 @@ onUnmounted(() =>
         v-text="'calls not reported'"
       />
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
-      <FrameStepper v-else :call="call" :totalCalls="totalCalls" @update:call="setCall" />
+      <template v-else>
+        <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
+        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" />
+      </template>
     </div>
     <FrameInputChip
       v-for="input in inputs"
@@ -118,6 +124,7 @@ onUnmounted(() =>
   position: absolute;
   display: flex;
   align-items: center;
+  gap: 6px;
   height: 24px;
 }
 
