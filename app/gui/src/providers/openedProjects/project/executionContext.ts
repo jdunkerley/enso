@@ -1,3 +1,7 @@
+import {
+  combineInfo,
+  type ExpressionInfo,
+} from '$/providers/openedProjects/project/computedValueRegistry'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { assert } from '@/util/assert'
 import { findDifferenceIndex } from '@/util/data/array'
@@ -21,7 +25,7 @@ import {
   type LanguageServer,
 } from 'ydoc-shared/languageServer'
 import type {
-  CallSample,
+  CallSampleEntry,
   ContextId,
   Diagnostic,
   ExecutionEnvironment,
@@ -30,6 +34,7 @@ import type {
   LSMethodPointer,
   StackItem as LSStackItem,
   VisualizationConfiguration as LSVisualizationConfiguration,
+  UnavailableReason,
   Uuid,
 } from 'ydoc-shared/languageServerTypes'
 import { exponentialBackoff } from 'ydoc-shared/util/net'
@@ -57,6 +62,13 @@ export type NodeVisualizationConfiguration = Omit<
   'executionContextId'
 > & {
   expressionId: ExternalId
+  /**
+   * Which call's data a visualization of an expression in a function frame's body is for: the
+   * frame's lambda and the revision at which its call was selected (see
+   * `GraphDb.frameSampleKey`). Not sent anywhere; a new key gives a new slot, so the slot's
+   * data is the data of the call shown, by construction.
+   */
+  sampleKey?: string
 }
 
 function visualizationConfigEqual(
@@ -65,6 +77,7 @@ function visualizationConfigEqual(
 ): boolean {
   return (
     visualizationConfigPreprocessorEqual(a, b) &&
+    a.sampleKey === b.sampleKey &&
     (a.positionalArgumentsExpressions === b.positionalArgumentsExpressions ||
       (Array.isArray(a.positionalArgumentsExpressions) &&
         Array.isArray(b.positionalArgumentsExpressions) &&
@@ -105,11 +118,10 @@ type ExecutionContextState =
        */
       visualizations: Map<Uuid, NodeVisualizationConfiguration>
       /**
-       * The sampled call of each lambda as the language server has applied it;
-       * {@link UNKNOWN_SELECTION} after a request that failed (the server may or may not have
-       * applied it). A lambda without an entry has no selection.
+       * The revision of the call selections the language server last accepted for this context;
+       * null while it has none (a new context has no selections, and an empty set is not sent to it).
        */
-      callSampleSelections: Map<ExternalId, number | typeof UNKNOWN_SELECTION>
+      callSampleRevision: number | null
       stack: StackItem[]
       environment: ExecutionEnvironment
     }
@@ -150,16 +162,19 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private _desiredStack: StackItem[] = reactive([])
   private visualizationConfigs: Map<Uuid, NodeVisualizationConfiguration> = new Map()
   private _executionEnvironment: ExecutionEnvironment = 'Design'
-  private desiredCallSamples = new Map<ExternalId, number>()
-  private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
-  /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
-  private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
-  /** The number of failed calls the engine last counted for each lambda, kept while pending. */
-  private readonly lastFailedCalls = reactive(new Map<ExternalId, number>())
+  /** The call selected for each lambda: what the client wants sampled, a set sent as a whole. */
+  private readonly desiredCallSamples = new Map<ExternalId, number>()
+  /** The revision of {@link desiredCallSamples}: it changes with every change of the set. */
+  private callSampleRevision = 0
+  /** What is known of the lambdas in {@link desiredCallSamples}. */
+  private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
   private callSampleFailureReported = false
-  /** Set when the engine answered `setCallSample` with "method not found"; reset with the context. */
+  /**
+   * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
+   * `setCallSamples` with "method not found"); reset with the context.
+   */
   private readonly _callSamplingUnsupported = ref(false)
-  /** The synchronisation scheduled to retry call sample requests that failed, if any. */
+  /** The synchronisation scheduled to retry a call sample request that failed, if any. */
   private callSampleRetryTimer: ReturnType<typeof setTimeout> | undefined
   /** How many synchronisations in a row had a call sample request fail. */
   private callSampleFailedSyncs = 0
@@ -220,20 +235,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStatus', (event) => {
       if (event.contextId == this.id) this.emit('executionStatus', [event.diagnostics])
     })
-    this.abort.handleObserve(this.lsRpc, 'executionContext/callSampleUpdate', (event) => {
+    this.abort.handleObserve(this.lsRpc, 'executionContext/callSamples', (event) => {
       if (event.contextId != this.id) return
-      for (const sample of event.samples) {
-        const id = sample.expressionId
-        // Only the answer to the current selection counts: any other answers an earlier selection
-        // (or one since cleared), and its counts and values are for another call.
-        if (sample.requestedCall !== this.desiredCallSamples.get(id)) continue
-        this._callSamples.set(id, sample)
-        if (sample.totalCalls > 0) this.lastTotalCalls.set(id, sample.totalCalls)
-        else this.lastTotalCalls.delete(id)
-        if (sample.totalCalls > 0 && sample.failedCalls > 0)
-          this.lastFailedCalls.set(id, sample.failedCalls)
-        else this.lastFailedCalls.delete(id)
-      }
+      for (const entry of event.samples) this.acceptCallSample(event.revision, entry)
     })
     this.lsRpc.on('transport/closed', () => {
       // Connection closed: the created execution context is no longer available
@@ -305,55 +309,112 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   }
 
   /**
-   * Select the sampled call of a lambda (1-based); null clears it. Re-sent when the context is
-   * recreated.
+   * Select the sampled call of a lambda (1-based); null clears it. The whole set of selections is
+   * sent to the engine, with a new revision: nothing is sent for an unchanged selection. Sent again
+   * when the context is recreated.
    */
   setCallSample(lambdaId: ExternalId, call: number | null) {
-    const previous = this.desiredCallSamples.get(lambdaId)
+    if (this.desiredCallSamples.get(lambdaId) === (call ?? undefined)) return
+    this.callSampleRevision++
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
-      this.lastTotalCalls.delete(lambdaId)
-      this.lastFailedCalls.delete(lambdaId)
-    } else this.desiredCallSamples.set(lambdaId, call)
-    // The sample is for another call than the new selection, unless the engine sampled exactly
-    // that call (the frame following a clamp). The answer to the new selection fills it again.
-    if (
-      call == null ||
-      (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
-    )
-      this._callSamples.delete(lambdaId)
+      this._frameSamples.delete(lambdaId)
+    } else {
+      this.desiredCallSamples.set(lambdaId, call)
+      const known = this._frameSamples.get(lambdaId)
+      // The answer to the previous call is not the answer to this one: the frame waits for it, its
+      // last counts and values staying meanwhile.
+      this._frameSamples.set(lambdaId, {
+        state: this._callSamplingUnsupported.value ? 'unsupported' : 'pending',
+        call,
+        selectedAt: this.callSampleRevision,
+        last: known?.entry ?? known?.last,
+        infos: known?.infos ?? NO_INFOS,
+        unavailable: known?.unavailable ?? NO_UNAVAILABLE,
+      })
+    }
     this.sync()
   }
 
   /**
-   * How many times the engine last counted the lambda called, kept while the answer to a new
-   * selection is awaited (the sample itself is dropped then); undefined when there was no answer
-   * yet, the lambda never ran, or the selection was cleared.
+   * What the engine said of each selected lambda, by lambda. A lambda that is selected has an entry
+   * at once (`pending`); one that is not has none.
    */
-  knownTotalCalls(lambdaId: ExternalId): number | undefined {
-    return this.lastTotalCalls.get(lambdaId)
+  get frameSamples(): ReadonlyMap<ExternalId, FrameSample> {
+    return this._frameSamples
   }
 
   /**
-   * How many calls of the lambda the engine last counted failed, kept while the answer to a new
-   * selection is awaited, like {@link knownTotalCalls}; 0 when none did or there was no answer.
-   */
-  knownFailedCalls(lambdaId: ExternalId): number {
-    return this.lastFailedCalls.get(lambdaId) ?? 0
-  }
-
-  /**
-   * Whether the engine does not sample calls (it does not know `setCallSample`): no sample will
-   * come, and the values it sends for a lambda's body are whatever it reports by itself. Asked again
-   * when the context is recreated.
+   * Whether the engine does not sample calls: no sample will come, and the values it sends for a
+   * lambda's body are whatever it reports by itself. Asked again when the context is recreated.
    */
   get callSamplingUnsupported(): boolean {
     return this._callSamplingUnsupported.value
   }
 
-  /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */
-  get callSamples(): ReadonlyMap<ExternalId, CallSample> {
-    return this._callSamples
+  private markCallSamplingUnsupported() {
+    if (this._callSamplingUnsupported.value) return
+    this._callSamplingUnsupported.value = true
+    for (const [id, sample] of this._frameSamples)
+      this._frameSamples.set(id, { ...sample, state: 'unsupported' })
+  }
+
+  /**
+   * A new context has sampled nothing: every selection waits for an answer again (its last counts
+   * staying), under a new revision, so that nothing from the context before can answer it. It may be
+   * another engine (restarted, updated), which is asked again.
+   */
+  private resetCallSamples() {
+    this._callSamplingUnsupported.value = false
+    if (this.desiredCallSamples.size === 0) return
+    this.callSampleRevision++
+    for (const [id, sample] of this._frameSamples) {
+      this._frameSamples.set(id, {
+        ...sample,
+        state: 'pending',
+        entry: undefined,
+        last: sample.entry ?? sample.last,
+        selectedAt: this.callSampleRevision,
+      })
+    }
+  }
+
+  /**
+   * Take an entry of `executionContext/callSamples`. It answers the lambda's selection when it comes
+   * from a run that started at or after the revision the selection was made at, and is for the call
+   * selected; any other answers an earlier selection and only refreshes the counts last known.
+   */
+  private acceptCallSample(revision: number, entry: CallSampleEntry) {
+    const id = entry.expressionId
+    const known = this._frameSamples.get(id)
+    if (known == null || known.state === 'unsupported') return
+    if (revision < known.selectedAt || entry.requestedCall !== known.call) {
+      this._frameSamples.set(id, { ...known, last: entry })
+      return
+    }
+    // An entry sent again for a run that took the host from the cache carries what is held.
+    const same = known.entry?.snapshot === entry.snapshot && known.entry.status === entry.status
+    const sampled = entry.status === 'sampled'
+    this._frameSamples.set(id, {
+      ...known,
+      state: entry.status,
+      entry,
+      last: entry,
+      infos: sampled && !same ? this.infosOf(entry) : known.infos,
+      unavailable:
+        sampled && !same ?
+          new Map((entry.unavailable ?? []).map((item) => [item.expressionId, item.reason]))
+        : known.unavailable,
+    })
+  }
+
+  private infosOf(entry: CallSampleEntry): ReadonlyMap<ExternalId, ExpressionInfo> {
+    return new Map(
+      (entry.values ?? []).map((update) => [
+        update.expressionId,
+        combineInfo(undefined, update, this.projectNames),
+      ]),
+    )
   }
 
   /** See {@link LanguageServer.recomputeExecutionContext}. */
@@ -482,15 +543,12 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (result.value.contextId !== this.id) {
             return Err('Unexpected Context ID returned by the language server.')
           }
-          // A new context has sampled nothing: what is known about the live selections is gone.
-          for (const lambdaId of this.desiredCallSamples.keys()) this._callSamples.delete(lambdaId)
-          // It may be another engine (restarted, updated): ask it again.
-          this._callSamplingUnsupported.value = false
+          this.resetCallSamples()
           newState = {
             status: 'created',
             visualizationSlotByVisId: new Map(),
             visualizations: new Map(),
-            callSampleSelections: new Map(),
+            callSampleRevision: null,
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
           }
@@ -554,58 +612,47 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         const state = newState
         if (state.status !== 'created')
           return Err('Cannot sync call samples when execution context is not created')
-        // The selections that failed in this synchronisation, by the call they were sent with.
-        const failed = new Map<ExternalId, number | null>()
-        const send = async (lambdaId: ExternalId, call: number | null) => {
+        // The desired set can change while a request is in flight: compare afresh each time.
+        while (!this._callSamplingUnsupported.value) {
+          const revision = this.callSampleRevision
+          // Nothing to send: the set is unchanged, or empty on a context that has none.
+          if (
+            state.callSampleRevision === revision ||
+            (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
+          )
+            break
+          if (!(await this.lsRpc.features).includes(CALL_SAMPLES_FEATURE)) {
+            this.markCallSamplingUnsupported()
+            break
+          }
+          const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
+            expressionId,
+            call,
+          }))
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
-          const result = await this.lsRpc.setCallSample(this.id, lambdaId, call)
-          if (!result.ok) {
-            // A lost context is for the caller to recreate. Any other failure is this lambda's alone:
-            // it has no sample (the frame shows its no-values state), and never blocks the rest.
-            if (isContextNotFound(result.error)) return result
-            if (!this.callSampleFailureReported) {
-              this.callSampleFailureReported = true
-              result.error.log('Failed to select the sampled call')
-            }
-            this._callSamples.delete(lambdaId)
-            // An engine without the request would fail every retry: that selection counts as sent,
-            // and nothing more is sent to it. Any other failure (a timeout, say) may or may not
-            // have been applied: the state is unknown, so the next synchronisation sends what is
-            // wanted then, whatever it is. It is skipped for the rest of this one, and retried
-            // later (see `scheduleCallSampleRetry`).
-            if (!isMethodNotFound(result.error)) {
-              failed.set(lambdaId, call)
-              state.callSampleSelections.set(lambdaId, UNKNOWN_SELECTION)
-              return Ok()
-            }
-            this._callSamplingUnsupported.value = true
+          const result = await this.lsRpc.setCallSamples(this.id, revision, selections)
+          if (result.ok) {
+            state.callSampleRevision = revision
+            continue
           }
-          if (call == null) state.callSampleSelections.delete(lambdaId)
-          else state.callSampleSelections.set(lambdaId, call)
+          // A lost context is for the caller to recreate. Any other failure leaves the selections
+          // pending (no sample, so the frame shows its no-values state) and blocks nothing.
+          if (isContextNotFound(result.error)) return result
+          if (isMethodNotFound(result.error)) {
+            this.markCallSamplingUnsupported()
+            break
+          }
+          if (!this.callSampleFailureReported) {
+            this.callSampleFailureReported = true
+            result.error.log('Failed to select the sampled calls')
+          }
+          // The request is the whole set and idempotent: it is sent again later (see
+          // `scheduleCallSampleRetry`), or by the next synchronisation.
+          this.scheduleCallSampleRetry()
           return Ok()
         }
-        // The desired selections can change while a request is in flight: compare afresh each time.
-        while (true) {
-          if (this._callSamplingUnsupported.value) {
-            state.callSampleSelections = new Map(this.desiredCallSamples)
-            return Ok()
-          }
-          const changed = Array.from(this.desiredCallSamples).find(
-            ([id, call]) => state.callSampleSelections.get(id) !== call && failed.get(id) !== call,
-          )
-          const cleared =
-            changed ? undefined : (
-              Array.from(state.callSampleSelections.keys()).find(
-                (id) => !this.desiredCallSamples.has(id) && failed.get(id) !== null,
-              )
-            )
-          if (changed == null && cleared == null) break
-          const result = changed ? await send(...changed) : await send(cleared!, null)
-          if (!result.ok) return result
-        }
-        if (failed.size > 0) this.scheduleCallSampleRetry()
-        else this.callSampleFailedSyncs = 0
+        this.callSampleFailedSyncs = 0
         return Ok()
       }
 
@@ -682,8 +729,42 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   }
 }
 
-/** The state of a lambda's selection on the server is not known: a request for it failed. */
-const UNKNOWN_SELECTION = Symbol('unknown selection')
+/** The name of the language server's feature for sampling the calls of a lambda. */
+const CALL_SAMPLES_FEATURE = 'callSamples'
+const NO_INFOS: ReadonlyMap<ExternalId, ExpressionInfo> = new Map()
+const NO_UNAVAILABLE: ReadonlyMap<ExternalId, UnavailableReason> = new Map()
+
+/** What a function frame knows of its lambda's sampled call. */
+export type FrameSampleState =
+  /** The engine has not answered the frame's call yet (a new call was chosen, or the context is new). */
+  | 'pending'
+  /** The call ran: `infos` and `unavailable` are its values. */
+  | 'sampled'
+  /** The lambda ran fewer times than the call chosen. */
+  | 'notReached'
+  /** The run did not evaluate the lambda expression. */
+  | 'notEvaluated'
+  /** The function the context runs has no lambda with this id. */
+  | 'notFound'
+  /** The engine does not sample calls. */
+  | 'unsupported'
+
+export interface FrameSample {
+  state: FrameSampleState
+  /** The call chosen (1-based). */
+  call: number
+  /** The revision of the selection set at which this call was chosen. */
+  selectedAt: number
+  /** The engine's answer to the call chosen; absent until it comes. */
+  entry?: CallSampleEntry | undefined
+  /** The latest entry of any selection of this lambda, for the counts to show while waiting. */
+  last?: CallSampleEntry | undefined
+  /** The values of the latest sampled call, by expression; kept while a new answer is awaited. */
+  infos: ReadonlyMap<ExternalId, ExpressionInfo>
+  /** The expressions of the latest sampled call that have no value, with the reason. */
+  unavailable: ReadonlyMap<ExternalId, UnavailableReason>
+}
+
 /** The delay before the first retry of a call sample request that failed. */
 const CALL_SAMPLE_RETRY_FIRST_MS = 500
 /** The longest delay between retries of a call sample request that keeps failing. */

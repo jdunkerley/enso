@@ -214,7 +214,7 @@ export function translateMethodCall(
   })
 }
 
-function combineInfo(
+export function combineInfo(
   info: ExpressionInfo | undefined,
   update: ExpressionUpdate,
   projectNames: ProjectNameStore,
