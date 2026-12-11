@@ -1742,4 +1742,41 @@ class RuntimeCallSampleTest
       Api.CallSample(program.id("inner"), 1, 1, 0, None, Some(1))
     )
   }
+
+  it should "not count a sampled lambda called by a visualization in the sampled call" in {
+    val bLambda = "x-> x * 2"
+    val aLambda = "item-> item + 1"
+    val program = new Program(
+      s"""    b = $bLambda
+         |    a = $aLambda
+         |    first = [5].map b
+         |    second = [1, 2].map a
+         |    second
+         |""".stripMargin,
+      Seq(
+        ("b", bLambda, bLambda),
+        ("bBody", bLambda, "x * 2"),
+        ("a", aLambda, aLambda),
+        ("aBody", aLambda, "item + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visB, _) = attachToText(contextId, program.id("bBody"))
+    setCallSample(contextId, program.id("b"), Some(1))
+    // evaluated in `a`'s sampled call, while the run is counting
+    attach(
+      contextId,
+      program.id("aBody"),
+      Api.VisualizationExpression.InFrame("b 99")
+    )
+
+    val responses = setCallSample(contextId, program.id("a"), Some(1))
+    updatesFor(responses, program.id("bBody")).size shouldEqual 1
+    visualizationTexts(responses, visB) shouldEqual Seq("10")
+    samplesIn(responses) should contain theSameElementsAs Seq(
+      Api.CallSample(program.id("b"), 1, 1, 0, None, Some(1)),
+      Api.CallSample(program.id("a"), 1, 2, 0, None, Some(1))
+    )
+  }
 }

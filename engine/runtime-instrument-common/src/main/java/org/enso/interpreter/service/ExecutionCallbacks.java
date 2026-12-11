@@ -368,7 +368,22 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
 
   @CompilerDirectives.TruffleBoundary
   private void callOnComputedCallback(ExpressionValue expressionValue) {
-    onComputedCallback.accept(expressionValue);
+    // runs the attached visualizations
+    runUncounted(() -> onComputedCallback.accept(expressionValue));
+  }
+
+  /**
+   * Runs code that evaluates visualizations: the calls of sampled lambdas it makes are not the
+   * program's (Note [Visualization Code Is Not Counted] in CallSampler).
+   *
+   * @param code the code
+   */
+  private void runUncounted(Runnable code) {
+    if (callSamplerOrNull == null) {
+      code.run();
+    } else {
+      callSamplerOrNull.runUncounted(code);
+    }
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -386,7 +401,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
             -1.0,
             null);
 
-    onCachedCallback.accept(expressionValue);
+    // runs the attached visualizations
+    runUncounted(() -> onCachedCallback.accept(expressionValue));
   }
 
   private void executeOneshotExpressions(UUID nodeId, Object result, IdExecutionService.Info info) {
@@ -396,7 +412,10 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       Object visualizationResult = null;
       Throwable visualizationError = null;
       try {
-        visualizationResult = info.eval(oneshotExpression.expression());
+        var expression = oneshotExpression.expression();
+        var evaluated = new Object[1];
+        runUncounted(() -> evaluated[0] = info.eval(expression));
+        visualizationResult = evaluated[0];
       } catch (Exception exception) {
         visualizationError = exception;
       }

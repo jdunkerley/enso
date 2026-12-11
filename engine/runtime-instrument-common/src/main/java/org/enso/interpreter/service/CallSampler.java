@@ -223,6 +223,8 @@ public final class CallSampler {
   private final Scope top = new Scope(new Sink(null, samples));
   private final ArrayDeque<Call> calls = new ArrayDeque<>();
   private boolean finished;
+  // how many runs of visualization code are under way: Note [Visualization Code Is Not Counted]
+  private int uncounted;
 
   /**
    * Creates a sampler for one execution. Nothing is sampled until {@link #enter(SourceSection)}
@@ -375,9 +377,10 @@ public final class CallSampler {
    * @param lambdaId the lambda's id
    */
   void onLambdaEnter(UUID lambdaId) {
-    if (finished) {
-      // code run by the replay of a candidate's reports: the samples are taken already, and a
-      // call that is not counted must not report (Note [Sampling One Call Of A Lambda])
+    if (finished || uncounted > 0) {
+      // code run by the replay of a candidate's reports (the samples are taken already), or
+      // visualization code (Note [Visualization Code Is Not Counted]): a call that is not
+      // counted must not report (Note [Sampling One Call Of A Lambda])
       calls.push(Call.ignored(lambdaId));
       return;
     }
@@ -409,6 +412,33 @@ public final class CallSampler {
     var inner = sink == null ? null : new Scope(sink);
     calls.push(new Call(lambdaId, number, mode, scope, counter, sink, inner));
   }
+
+  /**
+   * Runs visualization code: the sampled lambdas it calls are neither counted nor reported (Note
+   * [Visualization Code Is Not Counted]).
+   *
+   * @param code the code
+   */
+  void runUncounted(Runnable code) {
+    uncounted++;
+    try {
+      code.run();
+    } finally {
+      uncounted--;
+    }
+  }
+
+  /* Note [Visualization Code Is Not Counted]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A visualization runs while the program runs: an attached one when its
+   * expression's value is reported, a one-shot (InFrame) one in the frame of
+   * the expression. It may call a sampled lambda (`b 99` on a body of `a`).
+   * Such a call is not one of the program's: counted, it would add a call,
+   * and inside a sampled call even a second sample for the lambda, and its
+   * body's values would replace those of the sampled call. So while
+   * visualization code runs, calls of sampled lambdas are ignored, as after
+   * the run's samples are taken.
+   */
 
   /* Note [A Sampled Lambda Called Within Itself]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
