@@ -7,6 +7,7 @@ import {
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert, assertDefined } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test, vi } from 'vitest'
@@ -74,6 +75,7 @@ function setUpStores(db: GraphDb, func: Ast.FunctionDef) {
   const graphStore = {
     db,
     visibleArea: () => undefined,
+    openFrames: new Map(),
     setNodePosition,
     setNodePositions,
     pickInCodeOrder: pickInCodeOrder(func),
@@ -385,4 +387,53 @@ test('buildTidyModel: a name captured by a frame body is an input of the host, a
     'rate',
   ])
   expect(frameRateModel(true)).toEqual(closed)
+})
+
+test('tidy: a host with an open frame occupies its node and its frame, so nothing is put over it', () => {
+  const from = FRAME_CODE.indexOf('prices.map')
+  const to = FRAME_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open: true, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_CODE, getSpan })
+  assignPositions(db)
+  const hostId = db.getIdentDefiningNode('result')
+  assertDefined(hostId)
+  const NODE_SIZE = new Vec2(100, 32)
+  const hostNode = db.nodeIdToNode.get(hostId)!
+  // The frame hangs under the host and is much taller than the gap tidy up leaves between nodes.
+  const frameRect = new Rect(
+    new Vec2(hostNode.position.x, hostNode.position.y + NODE_SIZE.y + 12),
+    new Vec2(300, 400),
+  )
+  const { graphStore, setNodePosition } = setUpStores(db, func)
+  Object.assign(graphStore, {
+    visibleArea: (nodeId: NodeId) => {
+      const node = db.nodeIdToNode.get(nodeId)
+      return node && new Rect(node.position, NODE_SIZE)
+    },
+    openFrames: new Map([[hostId, { layout: { rect: frameRect } }]]),
+  })
+
+  useGraphTidy(graphStore).tidy()
+
+  const moved = new Map(setNodePosition.mock.calls.map(([nodeId, pos]) => [nodeId, pos as Vec2]))
+  const hostPos = moved.get(hostId) ?? hostNode.position
+  const occupied = Rect.Bounding(
+    new Rect(hostPos, NODE_SIZE),
+    new Rect(hostPos.add(new Vec2(0, NODE_SIZE.y + 12)), frameRect.size),
+  )
+  expect(moved.size).toBeGreaterThan(1)
+  for (const [nodeId, pos] of moved) {
+    if (nodeId === hostId) continue
+    expect(new Rect(pos, NODE_SIZE).intersects(occupied), `${nodeId} is on the frame`).toBe(false)
+  }
 })

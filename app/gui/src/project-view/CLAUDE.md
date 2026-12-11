@@ -158,6 +158,10 @@ Read-only for now (#977):
   last change; never while its code has a syntax error) loses its `frame`
   metadata. Editing the lambda in the code editor passes through states without
   one, and the frame survives those.
+- **Tidy up** lays out a host with an open frame as one box: its node plus its
+  frame's rectangle (`useGraphTidy.tidySize`), so nothing is placed over the
+  frame. The body nodes are left out, and what a lambda captures stays a
+  dependency of the host.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.
