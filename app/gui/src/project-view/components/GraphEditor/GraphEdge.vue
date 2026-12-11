@@ -160,8 +160,15 @@ type NodeMask = {
 
 const startsInPort = computed(() => currentJunctionPoints.value?.startsInPort)
 const sourceMask = computed<NodeMask | undefined>(() => {
-  if (!maskSource && !startsInPort.value) return
-  const nodeRect = sourceNodeRect.value
+  // An edge from a host's port on its open frame's bottom edge is cut out of the frame, as a node's
+  // is cut out of the node: nothing of it shows inside the frame (it may run along the border).
+  const hostId = edge.source != null ? graph.getSourceNodeId(edge.source) : undefined
+  const hostFrame =
+    edge.source != null && hostId != null && graph.frameHostPortSources.has(edge.source) ?
+      graph.openFrames.get(hostId)?.layout.rect
+    : undefined
+  if (!maskSource && !startsInPort.value && !hostFrame) return
+  const nodeRect = hostFrame ?? sourceNodeRect.value
   if (!nodeRect) return
   const animProgress =
     startsInPort.value ?
@@ -206,10 +213,17 @@ const currentJunctionPoints = computed(() => {
   const origin = sourceOriginPoint.value
   if (target == null || source == null || origin == null) return null
 
-  return junctionPoints({
+  const junctions = junctionPoints({
     sourceSize: source.size,
     targetOffset: target.sub(origin),
   })
+  // A host's port on its frame's bottom edge: the edge leaves that straight border at the port's x,
+  // not bent to follow a node's rounded corner (which starts it inside the frame).
+  if (junctions && edge.source != null && graph.frameHostPortSources.has(edge.source)) {
+    const [first, ...rest] = junctions.points
+    if (first) return { ...junctions, points: [new Vec2(first.x, 0), ...rest] }
+  }
+  return junctions
 })
 
 const pathBoundingBox = computed(() => {

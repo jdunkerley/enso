@@ -985,6 +985,7 @@ export function createGraphStore(
     frameBodyValuesHidden,
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
+    frameHostPortSources: frames.hostPortSources,
     frameInputHosts: frames.inputHosts,
     frameOutputEdges: frames.outputEdges,
     releasePushedBy,

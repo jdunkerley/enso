@@ -165,6 +165,16 @@ export function useFrames(
    * starts below the visualization: it never runs through them. Nothing in the frame is linked to
    * the port.
    */
+  const hostPortSources = computed(() => {
+    const sources = new Set<AstId>()
+    for (const { hostId } of openFrames.value.values()) {
+      for (const source of db.nodeOutputPorts.lookup(hostId)) sources.add(source)
+      const root = db.idFromExternal(hostId)
+      if (root) sources.add(root)
+    }
+    return sources
+  })
+
   const sourceRects = computed(() => {
     const rects = new Map<AstId, Rect>()
     for (const { hostId, frame, layout } of openFrames.value.values()) {
@@ -231,6 +241,7 @@ export function useFrames(
   return {
     openFrames,
     sourceRects,
+    hostPortSources,
     inputHosts,
     outputEdges,
     frameSize,

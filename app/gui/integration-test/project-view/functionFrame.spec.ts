@@ -908,7 +908,7 @@ test.describe('Function frames: the host edge', () => {
       expect(edges).toHaveLength(1)
       const points = edges[0]!
       // It starts on the frame's bottom border, under the node's own port, and does not go up.
-      expect(Math.abs(points[0]!.y - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(6)
+      expect(Math.abs(points[0]!.y - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
       expect(points[0]!.x).toBeGreaterThanOrEqual(nodeBox.x)
       expect(points[0]!.x).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
       expect(Math.abs(points[0]!.x - closed[index]!.x)).toBeLessThanOrEqual(START_REACH)
@@ -958,6 +958,37 @@ test.describe('Function frames: the host edge', () => {
     expect(stroke!.x + stroke!.width).toBeGreaterThanOrEqual(frameBox.x + frameBox.width - 1)
     expect(stroke!.width).toBeGreaterThan(nodeBox.width)
     expect(stroke!.y + stroke!.height).toBeGreaterThanOrEqual(frameBox.y + frameBox.height)
+    // The suggested edge from the port starts on the frame's bottom border, under the node's port, as
+    // the host's real edges do: never inside the frame.
+    const portX = nodeBox.x + nodeBox.width / 2
+    await page.mouse.move(portX + 60, frameBox.y + frameBox.height + 12)
+    const hostId = await result.getAttribute('data-node-id')
+    const suggested = page.locator(
+      `.GraphEdge[data-source-node-id="${hostId}"]:not([data-target-node-id])`,
+    )
+    await expect.poll(() => suggested.count()).toBeGreaterThan(0)
+    await page.waitForTimeout(600)
+    const starts = await suggested.evaluateAll((groups) =>
+      groups.map((group) => {
+        const path = group.querySelector('path')!
+        const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      }),
+    )
+    // Whatever runs along the border is cut out of the frame, as a node's edge is cut out of the node.
+    // (The clip path's hole is the frame, a little grown: its second subpath is as tall as the frame.)
+    const clips = await suggested.evaluateAll((groups) =>
+      groups.map((group) => getComputedStyle(group).clipPath),
+    )
+    for (const clip of clips) {
+      const hole = (clip.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+      expect(Math.max(...hole) - hole[1]!).toBeGreaterThanOrEqual(frameBox.height)
+    }
+    for (const start of starts) {
+      expect(Math.abs(start.y - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
+      expect(start.x).toBeGreaterThanOrEqual(nodeBox.x)
+      expect(start.x).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
+    }
     // Away again, it goes.
     await page.mouse.move(5, 5)
     await expect.poll(() => bandWidth(page, result)).toBe(0)
