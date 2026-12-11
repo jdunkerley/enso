@@ -18,6 +18,7 @@ import {
 import {
   anyVisualization,
   frameBodyNodes as bodyNodes,
+  componentBrowser,
   containsFocus,
   functionFrame as frame,
   frameCallsNotReportedLabel,
@@ -295,6 +296,37 @@ test.describe('Function frames', () => {
     await expect(stepper).toContainText('call 2 of 3')
     await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
     expect(visualizationSlotsOf(nodeId).filter((key) => first.includes(key))).toEqual([])
+  })
+
+  test('a failing body node shows what an ordinary node with the same panic shows', async ({
+    editorPage,
+    page,
+  }) => {
+    const panic = { type: 'Panic' as const, message: 'Type error in the call', trace: [] }
+    // An ordinary node: the error bar, and its visualization when it is shown.
+    const rate = editorPage.locateNodes('rate')
+    await mockExpressionUpdate(page, 'rate', { payload: panic })
+    await rate.hover()
+    await toggleVisualizationButton(rate).click()
+    await expect(rate.locator('.GraphNodeMessage')).toBeVisible()
+    await expect(anyVisualization(rate)).toBeVisible()
+
+    // A body node with the same panic in the sampled call: the same two things, no more.
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * rate' },
+        // Another text: a node whose input fails with the same message shows only an icon.
+        update: { payload: { ...panic, message: 'Type error in the sampled call' } },
+      },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(1)
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toHaveCount(1)
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(1)
   })
 
   test('a body expression that did not run in the sampled call keeps the pending look', async ({
@@ -1363,6 +1395,17 @@ test.describe('Function frames: the host edge', () => {
     expect(buttonBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height - 2)
     expect(buttonBox.x).toBeLessThan(frameBox.x + 60)
     await expect.poll(() => bandWidth(page, lone)).toBeGreaterThan(0)
+    // A real button: a circle with a size (not a collapsed element), well inside the viewport.
+    await expect.poll(async () => (await boxOf(button)).width).toBeGreaterThanOrEqual(16)
+    expect((await boxOf(button)).height).toBeGreaterThanOrEqual(16)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    expect(await button.evaluate((el) => getComputedStyle(el).opacity)).not.toBe('0')
+    // Clicking it opens the component browser for the host's output.
+    await button.click()
+    await expect(componentBrowser(page)).toBeVisible()
+    await expect(componentBrowser(page)).toHaveAttribute('data-self-argument', 'lone')
+    await page.keyboard.press('Escape')
+    await expect(componentBrowser(page)).toBeHidden()
     await page.mouse.move(5, 5)
     await expect(button).toBeHidden()
   })
