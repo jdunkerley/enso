@@ -92,6 +92,24 @@ export function buildTidyModel(
   }))
 }
 
+/**
+ * The size tidy up lays out for a node: its visible area. A host with an open function frame is one
+ * box: the node, the frame attached to it, the host's message under the frame and its
+ * visualization under that. The node reports all of it as its area once drawn; the frame's layout
+ * is counted as well, so the box holds the frame and the message even before. The body nodes are
+ * not laid out.
+ */
+function tidySize(graphStore: GraphStore, id: NodeId): Vec2 | undefined {
+  const area = graphStore.visibleArea(id)
+  const layout = graphStore.openFrames.get(id)?.layout
+  if (!layout) return area?.size
+  const top = area?.top ?? graphStore.db.nodeIdToNode.get(id)?.position.y ?? layout.rect.top
+  return new Vec2(
+    Math.max(area?.width ?? 0, layout.rect.width),
+    Math.max(area?.bottom ?? top, layout.bottom) - top,
+  )
+}
+
 /** Tidy up: lay out the whole graph, or the given selection, and write positions as one undoable edit. */
 export function useGraphTidy(graphStore: GraphStore) {
   const defaultSize = new Vec2(theme.node.height * 4, theme.node.height)
@@ -100,7 +118,7 @@ export function useGraphTidy(graphStore: GraphStore) {
     const model = buildTidyModel(
       graphStore.db,
       scope,
-      (id) => graphStore.visibleArea(id)?.size,
+      (id) => tidySize(graphStore, id),
       defaultSize,
       graphStore.pickInCodeOrder,
     ).filter((c) => Number.isFinite(c.position.x) && Number.isFinite(c.position.y))

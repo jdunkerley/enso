@@ -100,6 +100,10 @@ export function frameNotRunLabel(page: Page | Locator) {
 export function frameCallsNotReportedLabel(page: Page | Locator) {
   return page.getByTestId('frame-calls-not-reported')
 }
+/** The display-only `return` chip under a frame's body. */
+export function frameReturn(page: Page | Locator) {
+  return page.getByTestId('frame-return')
+}
 /** The chip counting the failed calls of a frame's body, beside its stepper. */
 export function frameFailedChip(page: Page | Locator) {
   return page.getByTestId('frame-failed')

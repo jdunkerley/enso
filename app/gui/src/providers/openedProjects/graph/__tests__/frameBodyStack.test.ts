@@ -1,0 +1,78 @@
+/** @file The body lines of a frame are stacked in code order; a saved position never places them. */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { assert } from '@/util/assert'
+import { Vec2 } from '@/util/data/vec2'
+import { expect, test } from 'vitest'
+import { nextTick } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+const CODE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        net = gross - 1
+        gross.round
+`
+
+function rangeOf(text: string): SourceRange {
+  const from = CODE.indexOf(text)
+  assert(from >= 0)
+  return SourceRange.unsafeFromBounds(from, from + text.length)
+}
+
+const spans = {
+  host: rangeOf(`prices.map item->
+        gross = item * 2
+        net = gross - 1
+        gross.round`),
+  gross: rangeOf('item * 2'),
+  net: rangeOf('gross - 1'),
+  round: rangeOf('gross.round'),
+} satisfies Record<string, SourceRange>
+
+const LINES = ['gross', 'net', 'round'] as const
+
+function layoutWith(saved: Partial<Record<(typeof LINES)[number], { x: number; y: number }>>) {
+  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 }, (mod, id) => {
+    for (const name of LINES) {
+      const meta = mod.get(id(name)).mutableNodeMetadata()
+      // What \`nodeMetadataToFile\` writes for a node with a visualization and no position.
+      meta.set('visualization', { identifier: undefined, visible: true })
+      const position = saved[name]
+      if (position) meta.set('position', position)
+    }
+  })
+  const { store, nodeId } = ctx
+  store.nodeBareSizes.set(nodeId('host'), new Vec2(160, 32))
+  store.db.nodeIdToNode.get(nodeId('host'))!.position = new Vec2(0, 100)
+  for (const name of LINES) store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
+  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  return { ...ctx, body: () => store.openFrames.get(nodeId('host'))!.layout.body }
+}
+
+test('lines with a saved position of (0, 0) are stacked, not piled on one spot', async () => {
+  const { body } = layoutWith({ gross: { x: 0, y: 0 }, net: { x: 0, y: 0 }, round: { x: 0, y: 0 } })
+  await nextTick()
+  const [first, second, third] = body()
+  expect(second!.y).toBeGreaterThan(first!.y + 32)
+  expect(third!.y).toBeGreaterThan(second!.y + 32)
+})
+
+test('a saved position changes nothing about where the lines are', async () => {
+  const none = layoutWith({})
+  const saved = layoutWith({ net: { x: 400, y: 300 }, round: { x: 0, y: 0 } })
+  await nextTick()
+  expect(saved.body()).toEqual(none.body())
+})
+
+test('a saved position arriving later does not move a line', async () => {
+  const { store, nodeId, id, mod, body } = layoutWith({})
+  await nextTick()
+  const before = body()
+  const meta = mod.get(id('net')).mutableNodeMetadata()
+  meta.set('position', { x: 0, y: 0 })
+  store.db.updateMetadata(id('net'), mod.get(id('net')).nodeMetadata)
+  await nextTick()
+  expect(body()).toEqual(before)
+  expect(store.db.nodeIdToNode.get(nodeId('net'))!.position.equals(before[1]!)).toBe(true)
+})

@@ -41,13 +41,19 @@ function setup(call: number) {
     assert(id != null)
     return ctx.mod.get(id).nodeMetadata.get('frame')
   }
-  const answer = (requestedCall: number, totalCalls: number, sampledCall?: number) => {
+  const answer = (
+    requestedCall: number,
+    totalCalls: number,
+    sampledCall?: number,
+    firstFailedCall?: number,
+  ) => {
     const lambda = ctx.eid('lambda')
     const sample: CallSample = {
       expressionId: lambda,
       totalCalls,
-      failedCalls: 0,
+      failedCalls: firstFailedCall != null ? 1 : 0,
       requestedCall,
+      ...(firstFailedCall != null ? { firstFailedCall } : {}),
       ...(sampledCall != null ? { sampledCall } : {}),
     }
     ctx.executionContext.callSamples.set(lambda, sample)
@@ -74,4 +80,23 @@ test('a lambda that never ran leaves the call as it is', async () => {
   answer(2, 0)
   await nextTick()
   expect(frame()).toEqual({ open: true, call: 2 })
+})
+
+test('a run cut short by a failing call does not move the frame: it is half-typed code', async () => {
+  const { frame, answer } = setup(2)
+  // Editing the lambda: a body that fails on its first call stops the `map` there, and the engine
+  // counts one call. Only the next answer, of the fixed body, says how many there are.
+  answer(2, 1, 1, 1)
+  await nextTick()
+  expect(frame()).toEqual({ open: true, call: 2 })
+  answer(2, 3, 2)
+  await nextTick()
+  expect(frame()).toEqual({ open: true, call: 2 })
+})
+
+test('a shrunk input still moves the frame to the last call that ran', async () => {
+  const { frame, answer } = setup(5)
+  answer(5, 3, 3, 1)
+  await nextTick()
+  expect(frame()).toEqual({ open: true, call: 3 })
 })

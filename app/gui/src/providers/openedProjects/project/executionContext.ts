@@ -154,6 +154,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
   /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
   private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
+  /** The number of failed calls the engine last counted for each lambda, kept while pending. */
+  private readonly lastFailedCalls = reactive(new Map<ExternalId, number>())
   private callSampleFailureReported = false
   /** Set when the engine answered `setCallSample` with "method not found"; reset with the context. */
   private readonly _callSamplingUnsupported = ref(false)
@@ -228,6 +230,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         this._callSamples.set(id, sample)
         if (sample.totalCalls > 0) this.lastTotalCalls.set(id, sample.totalCalls)
         else this.lastTotalCalls.delete(id)
+        if (sample.totalCalls > 0 && sample.failedCalls > 0)
+          this.lastFailedCalls.set(id, sample.failedCalls)
+        else this.lastFailedCalls.delete(id)
       }
     })
     this.lsRpc.on('transport/closed', () => {
@@ -308,6 +313,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
       this.lastTotalCalls.delete(lambdaId)
+      this.lastFailedCalls.delete(lambdaId)
     } else this.desiredCallSamples.set(lambdaId, call)
     // The sample is for another call than the new selection, unless the engine sampled exactly
     // that call (the frame following a clamp). The answer to the new selection fills it again.
@@ -326,6 +332,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    */
   knownTotalCalls(lambdaId: ExternalId): number | undefined {
     return this.lastTotalCalls.get(lambdaId)
+  }
+
+  /**
+   * How many calls of the lambda the engine last counted failed, kept while the answer to a new
+   * selection is awaited, like {@link knownTotalCalls}; 0 when none did or there was no answer.
+   */
+  knownFailedCalls(lambdaId: ExternalId): number {
+    return this.lastFailedCalls.get(lambdaId) ?? 0
   }
 
   /**

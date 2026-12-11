@@ -32,6 +32,11 @@ const props = defineProps<{
   isPreview?: boolean
   nodePosition: Vec2
   nodeSize: Vec2
+  /**
+   * Where the panel starts, from the node's top, when it does not start at the node's bottom: under
+   * the node's open function frame (and its message).
+   */
+  panelTop?: number | undefined
   width: Opt<number>
   height: Opt<number>
   scale: number
@@ -206,6 +211,14 @@ watch(handlesShown, (shown) => {
 watch(handlesResizing, (resizing) => emit('update:resizing', resizing))
 
 const style = computed(() => {
+  // Under a frame, the element starts at the panel: it does not cover the frame above it.
+  if (props.panelTop != null) {
+    return {
+      top: `${props.panelTop}px`,
+      width: `${vizSize.value.x}px`,
+      height: `${vizSize.value.y}px`,
+    }
+  }
   return {
     'padding-top': `${props.nodeSize.y}px`,
     width: `${vizSize.value.x}px`,

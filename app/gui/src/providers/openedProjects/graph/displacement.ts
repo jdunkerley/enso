@@ -1,4 +1,5 @@
 /** @file Lays the graph out around a node that changed size: the graph store's side of `nodeDisplacement`. */
+import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import {
@@ -19,7 +20,10 @@ export interface DisplacementNode {
   id: NodeId
   position: Vec2
   vis: Opt<VisualizationMetadata>
-  /** The size of the open function frame hanging below the node's box, if any. */
+  /**
+   * The extent of the node's open function frame, if any, from the node's top: the node, the frame
+   * attached to it and the node's message under the frame (see {@link nodeBox}).
+   */
   frame?: Vec2 | undefined
   /** Never moved: an input node. */
   fixed: boolean
@@ -56,7 +60,9 @@ export interface DisplacementDeps {
 /**
  * A node's rectangle, computed, not measured: the measured rectangles lag the metadata by a frame
  * and include a previewed visualization. The visualization sits below the node's widgets and is at
- * least as wide as them.
+ * least as wide as them. With a function frame open, `frame` is the extent of the node, its frame
+ * and its message from the node's top (`frames.frameSize`), and the visualization hangs below that:
+ * the node, its frame, its message and its visualization are one box.
  */
 export function nodeBox(
   position: Vec2,
@@ -65,9 +71,14 @@ export function nodeBox(
   frame?: Vec2,
 ): Box {
   const viz = vis?.visible ? visualizationSize(vis.width, vis.height, bare.x) : undefined
-  const withViz = viz ? { x: Math.max(bare.x, viz.x), y: bare.y + viz.y } : bare
-  if (!frame) return boxAt(position, withViz)
-  return boxAt(position, { x: Math.max(withViz.x, frame.x), y: withViz.y + frame.y })
+  if (!frame) {
+    return boxAt(position, viz ? { x: Math.max(bare.x, viz.x), y: bare.y + viz.y } : bare)
+  }
+  const top = Math.max(bare.y, frame.y)
+  return boxAt(position, {
+    x: Math.max(bare.x, frame.x, viz?.x ?? 0),
+    y: viz ? top + HOST_VISUALIZATION_GAP + viz.y : top,
+  })
 }
 
 const NO_BOX: Box = { left: 0, top: 0, right: 0, bottom: 0 }

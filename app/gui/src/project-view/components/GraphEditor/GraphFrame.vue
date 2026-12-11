@@ -4,12 +4,15 @@ import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
+import { FRAME_PADDING_X, RETURN_LABEL } from '$/providers/openedProjects/graph/frameLayout'
 import { computed, onUnmounted, watch } from 'vue'
 
 /**
- * An open function frame below its host node: its border, the stepper that picks the sampled call,
- * the lambda's parameters as input chips and the output port. The body nodes are ordinary graph
- * nodes, drawn by the node layer on the places this frame's layout gives them.
+ * An open function frame, attached to its host node (the node sits in its top-left corner): its
+ * border, the quiet call picker on the node's row at the right, the lambda's parameters as input
+ * chips and the `return` chip under the body. The body nodes are ordinary graph nodes, drawn by the
+ * node layer on the places this frame's layout gives them. The host's value leaves from the host
+ * node's own output port, as when the frame is closed.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 
@@ -19,18 +22,29 @@ const project = useProjectStore()
 const layout = computed(() => props.openFrame.layout)
 const origin = computed(() => layout.value.rect.pos)
 const hostColor = computed(() => graph.db.getNodeColorStyle(props.openFrame.hostId))
-const call = computed(() => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1)
+const selectedCall = computed(
+  () => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1,
+)
 const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
-// The accepted sample's count: shown beside the stepper only while there is a stepper.
-const failedCalls = computed(() => sample.value?.failedCalls ?? 0)
+// The failed count, shown left of the stepper only while there is a stepper. While the answer to a
+// step is awaited the last known count stays (dimmed), as the stepper keeps its last total.
+const failedCalls = computed(() =>
+  project.executionContext.knownFailedCalls(props.openFrame.frame.lambdaId),
+)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
 // The sample is dropped while the answer to a new selection is awaited: step within the last total.
 const totalCalls = computed(() =>
   project.executionContext.knownTotalCalls(props.openFrame.frame.lambdaId),
+)
+
+// The call the stepper shows: the one chosen, within the calls the engine counted. A count cut
+// short (a body that fails stops its `map`) leaves the chosen call where it is.
+const call = computed(() =>
+  totalCalls.value != null ? Math.min(selectedCall.value, totalCalls.value) : selectedCall.value,
 )
 
 function setCall(newCall: number) {
@@ -47,6 +61,21 @@ const frameStyle = computed(() => ({
 function relative(pos: { x: number; y: number }) {
   return { left: `${pos.x - origin.value.x}px`, top: `${pos.y - origin.value.y}px` }
 }
+
+// The picker row is centred on the host node and right-aligned to the frame's inner padding.
+const controlsStyle = computed(() => ({
+  top: `${layout.value.controlsTop - origin.value.y}px`,
+  right: `${FRAME_PADDING_X}px`,
+}))
+// The `return` chip is centred on the place the edge from the body ends.
+const returnStyle = computed(() => {
+  const chip = layout.value.returnChip
+  return {
+    ...relative({ x: chip.center().x, y: chip.top }),
+    height: `${chip.height}px`,
+    transform: 'translateX(-50%)',
+  }
+})
 
 const inputs = computed(() =>
   props.openFrame.frame.inputs.map((input, index) => {
@@ -83,7 +112,7 @@ onUnmounted(() =>
     data-testid="function-frame"
     :data-frame-host="openFrame.hostId"
   >
-    <div class="controls" :style="relative(layout.stepperPos)">
+    <div class="controls" :style="controlsStyle">
       <span
         v-if="samplingUnsupported"
         class="label"
@@ -93,8 +122,8 @@ onUnmounted(() =>
       />
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
       <template v-else>
+        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" :pending="sample == null" />
         <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
-        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" />
       </template>
     </div>
     <FrameInputChip
@@ -104,7 +133,13 @@ onUnmounted(() =>
       :style="input.style"
       @measured="setInputWidth(input.name, $event)"
     />
-    <div class="outputPort" :style="relative(layout.outputPort)" />
+    <FrameInputChip
+      class="returnChip"
+      :name="RETURN_LABEL"
+      :style="returnStyle"
+      testId="frame-return"
+      @measured="() => {}"
+    />
   </div>
 </template>
 
@@ -114,8 +149,12 @@ onUnmounted(() =>
   top: 0;
   left: 0;
   border: 2px solid color-mix(in oklab, var(--node-group-color) 55%, transparent);
-  border-radius: 16px;
+  /* The node sits flush in the top-left corner: the two outlines coincide. */
+  border-radius: var(--node-border-radius);
   background: color-mix(in oklab, var(--node-group-color) 6%, transparent);
+  /* Secondary text: the border's grey family (the group colour), darker only while in use. */
+  --frame-text-color: color-mix(in oklab, var(--node-group-color) 85%, transparent);
+  --frame-text-color-active: color-mix(in oklab, var(--node-group-color) 60%, var(--color-text));
   box-sizing: border-box;
   pointer-events: none;
 }
@@ -128,28 +167,23 @@ onUnmounted(() =>
   height: 24px;
 }
 
+/* Quiet text in the frame's own colour: no background, so it reads as part of the frame. */
 .label {
-  padding: 0 10px;
+  padding: 0 4px;
   height: 24px;
   line-height: 24px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.45);
-  color: white;
+  color: var(--frame-text-color);
   font-size: 12px;
   font-style: italic;
+  white-space: nowrap;
 }
 
-.outputPort {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  margin: -5px 0 0 -5px;
-  border-radius: 50%;
-  background: var(--node-group-color);
+/* The chip is display only. */
+.returnChip {
+  pointer-events: none;
 }
 
-.notRun .outputPort {
-  background: transparent;
-  border: 2px solid var(--node-group-color);
+.notRun .returnChip {
+  opacity: 0.55;
 }
 </style>

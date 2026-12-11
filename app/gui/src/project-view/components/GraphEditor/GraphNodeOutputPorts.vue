@@ -33,12 +33,21 @@ const emit = defineEmits<{
 
 const { graph } = useCurrentProject()
 
-const nodeRect = computed(() => graph.value?.nodeRects.get(props.nodeId))
+// A host with an open function frame has its ports on the frame's outline, which stands in for the
+// node's: the band wraps the frame's whole bottom edge and both bottom corners. The host node
+// itself shows none then. The frame is shown by the pointer being near its bottom edge (the hover
+// area), not by the pointer being over the host node.
+const frameRect = computed(() => graph.value?.openFrames.get(props.nodeId)?.layout.rect)
+const nodeRect = computed(() => frameRect.value ?? graph.value?.nodeRects.get(props.nodeId))
 const nodeHovered = computed(
-  (): boolean => graph.value != null && graph.value.nodeHovered.get(props.nodeId),
+  (): boolean =>
+    frameRect.value == null && graph.value != null && graph.value.nodeHovered.get(props.nodeId),
 )
 const nodeDetailedView = computed(
-  (): boolean => graph.value != null && graph.value.nodeDetailedView.get(props.nodeId),
+  (): boolean =>
+    frameRect.value == null &&
+    graph.value != null &&
+    graph.value.nodeDetailedView.get(props.nodeId),
 )
 const otherNodeHovered = computed(
   (): boolean => graph.value != null && !nodeHovered.value && graph.value.nodeHovered.exists.value,

@@ -151,6 +151,8 @@ export function createGraphStore(
     nodeOutputHovered: useAssociatedFlag({ onCleanup }),
     /** Nodes with a message (error, panic, warning) below them, reported by `GraphNode`. */
     nodeHasMessage: useAssociatedFlag({ onCleanup }),
+    /** The measured width of the message of each node that shows one in full, by `GraphNode`. */
+    nodeMessageWidths: useAssociatedValue<NodeId, number>({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
@@ -180,7 +182,8 @@ export function createGraphStore(
     return andThen(currentMethodPointer.value, (ptr) => module.getMethodAst(ptr, edit))
   }
 
-  // The currently visible nodes' areas (including visualization), and the open function frames.
+  // The currently visible nodes' areas (including visualization; a host with an open function frame
+  // reports its frame, message and visualization too), and the open function frames.
   const visibleNodeAreas = computed(() => {
     const result: Rect[] = []
     for (const [id, rect] of nodeRects.entries()) {
@@ -205,6 +208,7 @@ export function createGraphStore(
     db,
     (id) => nodeState.nodeBareSizes.get(id),
     (id) => nodeState.nodeHasMessage.get(id),
+    (id) => nodeState.nodeMessageWidths.get(id),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -622,7 +626,9 @@ export function createGraphStore(
   )
   // When the engine had fewer calls than the one chosen (the input shrank), it sampled another
   // (the last); the frame follows. Only the answer to the frame's own call counts: one to an earlier
-  // selection says nothing about the call chosen since.
+  // selection says nothing about the call chosen since. Not when the count ends at the first call
+  // that failed: a body that fails (half-typed code, say) stops the call that runs it, so the count
+  // is where it stopped, and the call chosen is still the right one once the code is fixed.
   watch(
     () => {
       const clamped: [NodeId, number][] = []
@@ -633,7 +639,8 @@ export function createGraphStore(
           sample?.sampledCall != null &&
           call != null &&
           sample.requestedCall === call &&
-          sample.sampledCall !== call
+          sample.sampledCall !== call &&
+          sample.firstFailedCall !== sample.totalCalls
         )
           clamped.push([hostId, sample.sampledCall])
       }
@@ -978,6 +985,7 @@ export function createGraphStore(
     frameBodyValuesHidden,
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
+    frameHostPortSources: frames.hostPortSources,
     frameInputHosts: frames.inputHosts,
     frameOutputEdges: frames.outputEdges,
     releasePushedBy,

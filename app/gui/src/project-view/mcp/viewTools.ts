@@ -242,7 +242,8 @@ export async function prepareGraphImage(
   }
   if (ids.length === 0) return toolError(EMPTY_METHOD_ERROR)
   const areas = ids.map((id) => deps.area(id)).filter((area) => area != null)
-  // An open frame is drawn below its host, and may reach further down than any node.
+  // An open frame is attached to its host, whose area holds it once drawn; the frame's own area
+  // is counted too, for a host that has not reported its area since the frame opened.
   const frames = ids.map((id) => deps.frameArea(id)).filter((area) => area != null)
   const framing = graphImageFrame([...areas, ...frames], deps.viewRect(), deps.clearRect())
   if (framing == null) return toolError(NOT_DRAWN_ERROR)

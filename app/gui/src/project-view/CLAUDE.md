@@ -123,9 +123,10 @@ The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
 ## Function frames
 
-A lambda written as an argument (`prices.map item-> …`) opens into a frame below
-its node (spec `docs/superpowers/specs/2026-12-10-function-frames-design.md`).
-Read-only for now (#977):
+A lambda written as an argument (`prices.map item-> …`) opens into a frame
+attached to its node (spec
+`docs/superpowers/specs/2026-12-10-function-frames-design.md`). Read-only for
+now (#977):
 
 - **The model** is `$/providers/openedProjects/graph/functionFrame.ts`
   (`functionFrameOf`: the first lambda-literal argument of the node's outermost
@@ -135,50 +136,121 @@ Read-only for now (#977):
   `GraphDb.updateNodes` while the frame is open, so values, hover and
   visualizations work unchanged. Their `position` is not metadata: the graph
   store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory. A
-  saved `framePosition` (say, from when the line was an ordinary node) is
-  clamped into the body's area, never written back; the frame is the union of
-  its parts. They are read-only: anything that iterates `nodeIdToNode` for
-  editing or for layout must skip them (`node.frameHost != null`). Selection
-  (`isValid`), displacement, tidy up, the snap grid, the appearance cache,
-  collapsing (a body node counts as its host), the MCP tools (the lambda is part
-  of the host's code) and the store's `deleteNodes`, `setNodeContent`,
-  `setNodePosition(s)`, `setNodeHeight`, `overrideNodeColor` and
-  `setNodeDisplayMode` do. `getIdentDefiningNode` finds the nodes of the graph
-  only. A frame's body shows no values (`GraphDb.getExpressionInfo` reports them
-  `Pending`, and the body nodes are dimmed with no message or visualization)
-  until the engine has answered the frame's call, and never when the lambda ran
-  zero times (`graph.frameBodyValuesHidden`). The type and method call stay (the
-  last ones known): widgets, ports and colour are laid out from them, so a body
-  node keeps its size while a step is awaited and stepping lays out nothing. A
-  node that has held no lambda for a second (`staleFrameMetadata.ts`, counted
-  from the last change; never while its code has a syntax error) loses its
-  `frame` metadata. Editing the lambda in the code editor passes through states
-  without one, and the frame survives those.
-- **Edges**: a parameter's edges start at its input chip, the host's value
-  leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
-  frame are not clickable.
+  saved position is never read for them: the lines are always stacked top to
+  bottom in code order (they cannot be dragged, and the file records
+  `position: [0, 0]` for a node with a visualization and no position, which once
+  piled every line on the first slot). `layoutFrame` can still place a line at a
+  given position, clamped into the body's area, but the store passes none; the
+  frame is the union of its parts. They are read-only: anything that iterates
+  `nodeIdToNode` for editing or for layout must skip them
+  (`node.frameHost != null`). Selection (`isValid`), displacement, tidy up, the
+  snap grid, the appearance cache, collapsing (a body node counts as its host),
+  the MCP tools (the lambda is part of the host's code) and the store's
+  `deleteNodes`, `setNodeContent`, `setNodePosition(s)`, `setNodeHeight`,
+  `overrideNodeColor` and `setNodeDisplayMode` do. `getIdentDefiningNode` finds
+  the nodes of the graph only. A frame's body shows no values
+  (`GraphDb.getExpressionInfo` reports them `Pending`, and the body nodes are
+  dimmed with no message or visualization) until the engine has answered the
+  frame's call, and never when the lambda ran zero times
+  (`graph.frameBodyValuesHidden`). The type and method call stay (the last ones
+  known): widgets, ports and colour are laid out from them, so a body node keeps
+  its size while a step is awaited and stepping lays out nothing. A node that
+  has held no lambda for a second (`staleFrameMetadata.ts`, counted from the
+  last change; never while its code has a syntax error) loses its `frame`
+  metadata. Editing the lambda in the code editor passes through states without
+  one, and the frame survives those.
+- **Tidy up** lays out a host with an open frame as one box: its node, its
+  frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
+  area, which holds all of them once drawn, and the frame's layout down to
+  `layout.bottom` until then), so nothing is placed over them. The body nodes
+  are left out, and what a lambda captures stays a dependency of the host.
+- **Stacking**: the frame layer (`GraphFrames`, z-index 0) is above the edges'
+  overlay (-1) and under the nodes, so an edge crossing the frame never hides
+  the stepper or a chip; the frame's tint is faint enough to see it through.
+- **Edges**: a parameter's edges start at its input chip, and the host's value
+  leaves from the host's output port on the frame's **bottom edge**, at the x of
+  the node's own port (`frames.sourceRects`: a zero-height rectangle on the
+  edge, so even a sideways edge starts on it). There is no dot: the port is the
+  node's own band (`GraphNodeOutputPorts` takes the frame's rectangle for a host
+  with an open frame, so the band wraps the whole bottom edge and both corners,
+  and `CreateNodeFromPortButton` hangs from the frame's bottom). It shows by the
+  rules of a node's port, except that hovering the host node does not show it:
+  only the pointer near the frame's bottom edge (its hover area), a dragged
+  suggestion or an unconnected port. The host node shows none of its own. The
+  edge from the lambda's result (the last body line) ends in the top of the
+  display-only `return` chip (`graph.frameOutputEdges`, a fixed target); nothing
+  inside the frame is linked to the port. When the host's message (shown in
+  full) or visualization hangs below the frame, the rectangle reaches down past
+  them, so the host's edges never run through them. Edges in a frame are not
+  clickable. Other nodes' edges are not routed around a frame: one that runs
+  down the same column (`prices` to a node below the host) passes behind it, as
+  behind any node, and is not the host's edge.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
   `executionContext.callSamples`. The GUI computes no values itself. Each sample
   names the call it answers (`requestedCall`); one that does not answer the
   current selection is ignored, and a new selection drops the lambda's sample
   until its answer comes. When the answer's `sampledCall` differs from the
-  frame's call (the engine clamped it), the frame's call follows. The stepper
-  meanwhile steps within the last total (`executionContext.knownTotalCalls`),
-  and reads `no samples`, with both buttons disabled, until the engine has
-  answered once. A failed request is logged once and leaves the lambda without a
-  sample, and the engine's state for that lambda unknown (`UNKNOWN_SELECTION`):
-  the next synchronisation sends what is wanted then (the call, or a clear for a
-  closed frame) even if it looks unchanged. A synchronisation is scheduled for
-  it (500 ms, doubling up to 30 s while it keeps failing), unless the engine
-  does not know the method. An engine that answers "method not found" is
-  remembered (`executionContext.callSamplingUnsupported`, reset when the context
-  is recreated): nothing more is sent to it, the body values are not hidden (it
+  frame's call (the engine clamped it), the frame's call follows, unless the
+  count ends at the first failed call (`firstFailedCall === totalCalls`): a body
+  that fails (code half-typed in the editor) stops its `map`, so the engine
+  counts the calls up to there, and following it would leave the frame on call 1
+  for good. The stepper shows the chosen call within the total meanwhile. The
+  stepper meanwhile steps within the last total
+  (`executionContext.knownTotalCalls`) and keeps the last known failed count,
+  dimmed (`knownFailedCalls`), and reads `no samples`, with both buttons
+  disabled, until the engine has answered once. A failed request is logged once
+  and leaves the lambda without a sample, and the engine's state for that lambda
+  unknown (`UNKNOWN_SELECTION`): the next synchronisation sends what is wanted
+  then (the call, or a clear for a closed frame) even if it looks unchanged. A
+  synchronisation is scheduled for it (500 ms, doubling up to 30 s while it
+  keeps failing), unless the engine does not know the method. An engine that
+  answers "method not found" is remembered
+  (`executionContext.callSamplingUnsupported`, reset when the context is
+  recreated): nothing more is sent to it, the body values are not hidden (it
   shows whatever the engine reports), and the frame reads `calls not reported`
   in place of the stepper.
+- **Frame geometry** (`frameLayout.ts`, decided with the owner on #977): the
+  host node is the frame's header, flush in its top-left corner. The frame's top
+  and left edges are the node's, its top-left corner has the node's radius
+  (`--node-border-radius`), and it is at least wide enough for the node, a gap
+  and the call picker (`CONTROLS_WIDTH`). The call picker (`FrameStepper`, or
+  the `not run` / `calls not reported` labels, with the failed chip left of it)
+  is on the node's row: vertically centred on the node, right-aligned to the
+  frame's inner padding (`FRAME_PADDING_X`), plain text in a muted colour of the
+  host's group colour (`--frame-text-color`) with no background. The chips row
+  is 10px under the node's bottom and starts clear of both the host's component
+  menu (shown while it is hovered or selected; it hangs over the first ~32px
+  below the node's left end). The body nodes are indented from the chips, then
+  the `return` chip (`FrameInputChip` styled, `frame-return`) 36px under the
+  last body node and centred on it, then `FRAME_PADDING_BOTTOM` of padding to
+  the frame's bottom edge. There is no output port inside the frame: the port is
+  the band on the bottom edge. Below the frame, in this order: the host's
+  message (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the
+  frame; 24px tall, its room kept whether it is shown in full or as an icon, so
+  hovering moves nothing), then the host's own visualization
+  (`hostVisualizationTop`, `HOST_VISUALIZATION_GAP` = 8 under the frame or the
+  message). `layout.bottom` is the bottom of the frame, or of the message when
+  there is one. `GraphNode` draws the message and the visualization there while
+  the frame is open (`GraphVisualization`'s `panelTop`; the message's inline
+  `top`), and as before directly under the node when it is closed. The frame
+  layer is under the nodes, so the node covers the frame's border and tint where
+  they meet.
+- **One box**: a host with an open frame is one object made of its node, its
+  frame, its message and its visualization. `frames.frameSize` is the extent
+  from the node's top down to `layout.bottom` (frame width by that height), and
+  `displacement.nodeBox` hangs the visualization below it, so the displacement
+  sees the visualization of a host with an open frame appear, change or go like
+  any other. `GraphNode` reports the whole box as the node's rectangle
+  (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
+  view, placement, the MCP areas and tidy up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`) and the input chips
-  (`FrameInputChip` reports its width; `frames.setInputWidth`), with estimates
+  (`FrameInputChip` reports its width; `frames.setInputWidth`) and the messages
+  of the body nodes (an error or a panic hangs under its node: `GraphNode`
+  reports `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the
+  fixed message height under the node and the measured width beside it, so the
+  frame contains it and the `return` chip is below it), with estimates
   (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
   reads a host's frame from the size it was last laid out with
   (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
@@ -216,15 +288,13 @@ Read-only for now (#977):
   a body node's value keeps that, as it keeps the type and `methodCall`, so the
   widgets do not change with the step.
 - **The host's message** (an error, a panic or a warning, shown in full or as an
-  icon) hangs 5px under the host's box and is 24px tall. The frame is laid out
-  below it (`frameLayout`'s `hostMessage`; `GraphNode` reports it in
-  `graph.nodeHasMessage`), whether or not it is expanded, so hovering the host
-  moves nothing. A message appearing or going changes the frame's size and is
-  laid out like any other growth or shrink. `NODE_MESSAGE_GAP` and
-  `NODE_MESSAGE_HEIGHT` repeat what `GraphNodeMessage.vue` and `.afterNode`
-  draw.
+  icon) hangs under the frame (above, **Frame geometry**); `GraphNode` reports
+  it in `graph.nodeHasMessage`. A message appearing or going changes the frame's
+  extent (`frameSize`) and is laid out like any other growth or shrink; it never
+  moves the frame. `NODE_MESSAGE_GAP` and `NODE_MESSAGE_HEIGHT` repeat what
+  `GraphNodeMessage.vue` and `.afterNode` draw.
 - **A failed-calls chip** (`FrameFailedChip.vue`, `1 failed`, `2 failed`) sits
-  beside the stepper when the accepted sample has `failedCalls > 0`. Display
+  left of the stepper when the accepted sample has `failedCalls > 0`. Display
   only.
 - **What the engine reports for a parameter** (seen with a real engine): an
   expression update for the parameter's id, with its type for the sampled call

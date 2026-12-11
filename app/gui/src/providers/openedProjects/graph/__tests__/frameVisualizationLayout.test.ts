@@ -1,8 +1,13 @@
-/** @file Pinning or resizing the visualization of a function frame's body node lays out its host. */
+/**
+ * @file Pinning or resizing the visualization of a function frame's body node lays out its host;
+ * the host's own visualization hangs below its frame.
+ */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
+import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 const CODE = `main =
@@ -74,4 +79,57 @@ test('the body node is never moved by the layout', () => {
   store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
   expect(savedY('grossExpr')).toBeUndefined()
   expect(savedY('roundExpr')).toBeUndefined()
+})
+
+test("the host's own visualization hangs below its open frame, and the node below is pushed clear of both", async () => {
+  const { store, nodeId, savedY } = setup()
+  // Every part measured: the frame open at load is taken as laid out.
+  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  await nextTick()
+  const layout = () => store.openFrames.get(nodeId('host'))!.layout
+  const frameBottom = layout().rect.bottom
+  expect(savedY('after')).toBeUndefined()
+  store.setNodeVisualization(nodeId('host'), { visible: true, height: 200 })
+  // Opening the host's visualization does not move the frame.
+  expect(layout().rect.bottom).toBe(frameBottom)
+  expect(layout().hostVisualizationTop).toBe(frameBottom + HOST_VISUALIZATION_GAP)
+  const y = savedY('after')
+  expect(y).toBeDefined()
+  expect(y!).toBeGreaterThanOrEqual(layout().hostVisualizationTop + 200)
+  store.setNodeVisualization(nodeId('host'), { visible: false })
+  expect(savedY('after')).toBe(400)
+})
+
+test("the host's edges leave from below its message and visualization, not through them", () => {
+  const { store, nodeId, db } = (() => {
+    const ctx = setup()
+    return { ...ctx, db: ctx.store.db }
+  })()
+  const hostSource = () => {
+    const root = db.idFromExternal(nodeId('host'))
+    assert(root != null)
+    return store.frameSourceRects.get(root)!
+  }
+  const port = store.openFrames.get(nodeId('host'))!.layout.outputPort
+  // Nothing under the frame: the edge starts at the output port.
+  expect(hostSource().bottom).toBe(port.y)
+  expect(hostSource().center().x).toBe(port.x)
+  // A message shown in full under the frame: the edge starts below it.
+  store.nodeHasMessage.add(nodeId('host'))
+  store.nodeMessageWidths.set(nodeId('host'), 300)
+  const layout = store.openFrames.get(nodeId('host'))!.layout
+  expect(hostSource().top).toBeLessThanOrEqual(port.y)
+  // A message wider than the node does not move where the edges start sideways.
+  expect(hostSource().center().x).toBe(port.x)
+  expect(hostSource().bottom).toBe(layout.bottom)
+  // The visualization under it: the edge starts below the visualization.
+  db.nodeIdToNode.get(nodeId('host'))!.vis = {
+    identifier: null,
+    visible: true,
+    width: null,
+    height: 200,
+  }
+  const after = store.openFrames.get(nodeId('host'))!.layout
+  expect(hostSource().bottom).toBe(after.hostVisualizationTop + 200)
+  expect(hostSource().left).toBeLessThanOrEqual(after.rect.left)
 })

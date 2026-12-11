@@ -3,7 +3,9 @@ import {
   nodeBox,
   type NodeChange,
 } from '$/providers/openedProjects/graph/displacement'
+import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import type { NodeDisplacementMetadata } from 'ydoc-shared/ast'
@@ -206,7 +208,8 @@ test('opening a function frame pushes the node below, closing it puts it back', 
     { id: 'B', x: 0, y: 52 },
     { id: 'C', x: 400, y: 52 },
   ])
-  g.change('A', { frame: new Vec2(240, 200) })
+  // The frame's extent is measured from the node's top: the node, its frame and its message.
+  g.change('A', { frame: new Vec2(240, 232) })
   expect(g.y('B')).toBe(252)
   expect(g.y('C')).toBe(52)
   g.change('A', { frame: undefined })
@@ -219,7 +222,7 @@ test('a host removed with its frame open puts back what the frame pushed', () =>
     { id: 'A', x: 0, y: 0 },
     { id: 'B', x: 0, y: 52 },
   ])
-  g.change('A', { frame: new Vec2(240, 200) })
+  g.change('A', { frame: new Vec2(240, 232) })
   expect(g.y('B')).toBe(252)
   // Gone (undo, another client): the layout of its frame closing is all that is left to say so.
   g.nodes.delete('A' as NodeId)
@@ -228,11 +231,35 @@ test('a host removed with its frame open puts back what the frame pushed', () =>
   expect(g.displaced.size).toBe(0)
 })
 
-test('the frame hangs below the visualization and widens the box', () => {
-  expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), undefined, new Vec2(240, 100))).toEqual({
+test('an open frame is measured from the node top, and widens the box', () => {
+  expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), undefined, new Vec2(240, 132))).toEqual({
     left: 0,
     top: 0,
     right: 240,
     bottom: 132,
   })
+})
+
+test("with a frame open, the host's visualization hangs below the frame", () => {
+  const vis = { ...SHOWN, width: 300, height: 150 }
+  const viz = visualizationSize(300, 150, 100)
+  expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), vis, new Vec2(240, 132))).toEqual({
+    left: 0,
+    top: 0,
+    right: Math.max(240, viz.x),
+    bottom: 132 + HOST_VISUALIZATION_GAP + viz.y,
+  })
+})
+
+test("a host's visualization opening under an open frame pushes the node below the frame", () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 300 },
+  ])
+  g.change('A', { frame: new Vec2(240, 232) })
+  expect(g.y('B')).toBe(300)
+  g.change('A', { vis: { ...SHOWN, height: 150 } })
+  expect(g.y('B')).toBeGreaterThanOrEqual(232 + HOST_VISUALIZATION_GAP + 150)
+  g.change('A', { vis: { ...SHOWN, visible: false } })
+  expect(g.y('B')).toBe(300)
 })

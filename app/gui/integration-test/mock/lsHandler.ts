@@ -844,7 +844,9 @@ export const mockLSHandler = async (
                     expressionId,
                     totalCalls,
                     failedCalls: mockCallSampleFailed,
-                    ...(mockCallSampleFailed > 0 ? { firstFailedCall: 2 } : {}),
+                    ...(mockCallSampleFailed > 0 ?
+                      { firstFailedCall: Math.min(2, totalCalls) }
+                    : {}),
                     requestedCall: call,
                     ...(totalCalls > 0 ? { sampledCall: Math.min(call, totalCalls) } : {}),
                   },

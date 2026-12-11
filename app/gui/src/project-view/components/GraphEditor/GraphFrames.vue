@@ -4,7 +4,11 @@ import GraphFrame from '@/components/GraphEditor/GraphFrame.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { computed } from 'vue'
 
-/** The layer of open function frames, under the edges and the nodes. */
+/**
+ * The layer of open function frames: above the edges, as the content of a node is, so an edge
+ * crossing the frame never hides the stepper or a chip (the frame's tint is faint enough to see
+ * the edge through it), and under the nodes.
+ */
 const graph = useGraphStore()
 const navigator = injectGraphNavigator()
 
@@ -31,7 +35,7 @@ const layerStyle = computed(() => ({
   left: 0;
   width: 0;
   height: 0;
-  z-index: -2;
+  z-index: 0;
   pointer-events: none;
 }
 </style>

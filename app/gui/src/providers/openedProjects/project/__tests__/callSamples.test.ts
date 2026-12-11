@@ -535,3 +535,33 @@ test('a request that keeps failing is retried ever more slowly, and blocks nothi
     await vi.waitFor(() => expect(configured).toBeGreaterThan(before))
     expect(sampleRequests().some((r) => r.expressionId === OTHER_LAMBDA)).toBe(true)
   }))
+
+test('the last known failed count stays while the answer to a new selection is awaited', async () => {
+  const { context, notify } = setup()
+  expect(context.knownFailedCalls(LAMBDA)).toBe(0)
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [{ ...sample(LAMBDA, 1, 4), failedCalls: 2, firstFailedCall: 3 }],
+  })
+  await vi.waitFor(() => expect(context.knownFailedCalls(LAMBDA)).toBe(2))
+  // The sample is dropped for the new call, the failed count it had is the best answer meanwhile.
+  context.setCallSample(LAMBDA, 3)
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  expect(context.knownFailedCalls(LAMBDA)).toBe(2)
+  // The answer replaces it, and none failing is an answer too.
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 3, 4)],
+  })
+  await vi.waitFor(() => expect(context.knownFailedCalls(LAMBDA)).toBe(0))
+  // A lambda whose body never ran has no failed calls, and a cleared selection forgets them.
+  context.setCallSample(LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [{ ...sample(LAMBDA, 1, 4), failedCalls: 1 }],
+  })
+  await vi.waitFor(() => expect(context.knownFailedCalls(LAMBDA)).toBe(1))
+  context.setCallSample(LAMBDA, null)
+  expect(context.knownFailedCalls(LAMBDA)).toBe(0)
+})
