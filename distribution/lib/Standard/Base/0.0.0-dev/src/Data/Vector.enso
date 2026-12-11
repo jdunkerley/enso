@@ -104,8 +104,8 @@ type Vector a
        ```
              Vector.collect (List.Cons 1 <| List.Cons 2 <| List.Nil) .x .xs stop_at=(_==List.Nil)
        ```
-    collect : Any -> (Any -> Any) -> (Any -> Any) -> Integer | Nothing -> (Any -> Boolean) -> Vector Any
-    collect seq element:(Any -> Any) next:(Any -> Any) limit:(Integer | Nothing)=Nothing stop_at:(Any -> Boolean)=(_==Nothing) =
+    collect : Any -> ((item : Any) -> Any) -> ((item : Any) -> Any) -> Integer | Nothing -> ((item : Any) -> Boolean) -> Vector Any
+    collect seq element:((item : Any) -> Any) next:((item : Any) -> Any) limit:(Integer | Nothing)=Nothing stop_at:((item : Any) -> Boolean)=(_==Nothing) =
         Vector.build initial_capacity=(if limit.is_nothing then 10 else limit) builder->
             iterate item remaining =
                 done = remaining == 0 || (stop_at item)
@@ -1407,7 +1407,7 @@ type Vector a
        It takes equal advantage of ascending and descending runs in the array,
        making it much simpler to merge two or more sorted arrays: simply
        concatenate them and sort.
-    sort : Sort_Direction -> (Any -> Any)|Nothing -> (Any -> Any -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
+    sort : Sort_Direction -> ((item : Any) -> Any)|Nothing -> (Any -> Any -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
     sort self (order = Sort_Direction.Ascending) on=Nothing by=Nothing on_problems:Problem_Behavior=..Ignore =
         Array_Like_Helpers.sort self order on by on_problems
 
@@ -1442,7 +1442,7 @@ type Vector a
        ```
              [Pair 1 "a", Pair 2 "b", Pair 1 "c"] . distinct (on = _.first) == [Pair 1 "a", Pair 2 "b"]
        ```
-    distinct : (Any -> Any) -> Vector Any
+    distinct : ((item : Any) -> Any) -> Vector Any
     distinct self (on = x->x) =
         Array_Like_Helpers.distinct self on
 
@@ -1467,7 +1467,7 @@ type Vector a
        ```
              [1, 3, 1, 2, 2, 1] . duplicates == [1, 1, 2, 2, 1]
        ```
-    duplicates : (Any -> Any) -> Vector Any
+    duplicates : ((item : Any) -> Any) -> Vector Any
     duplicates self (on = x->x) =
         Array_Like_Helpers.duplicates self on
 

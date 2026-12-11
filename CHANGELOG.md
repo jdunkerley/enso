@@ -429,8 +429,10 @@
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
-  them in an argument's type. The standard library's `map`, `filter`, `fold`,
-  `each` and similar methods on vectors, arrays, ranges, dictionaries and
+  them in an argument's type. `(name : Type)` in a function type's parameter
+  position is now always such a name, even when a variable or method of that
+  name exists. The standard library's `map`, `filter`, `fold`, `each`, `sort`,
+  `distinct` and similar methods on vectors, arrays, ranges, dictionaries and
   columns now name theirs (`item`, `index`, `accumulator`, `key`, `value`).
 - [The native engine is gone][694]. The IDE and the `enso` command run on the
   bundled JVM, so libraries with Java code of their own work everywhere.
