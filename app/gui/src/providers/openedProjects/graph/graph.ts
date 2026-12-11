@@ -625,7 +625,9 @@ export function createGraphStore(
   )
   // When the engine had fewer calls than the one chosen (the input shrank), it sampled another
   // (the last); the frame follows. Only the answer to the frame's own call counts: one to an earlier
-  // selection says nothing about the call chosen since.
+  // selection says nothing about the call chosen since. Not when the count ends at the first call
+  // that failed: a body that fails (half-typed code, say) stops the call that runs it, so the count
+  // is where it stopped, and the call chosen is still the right one once the code is fixed.
   watch(
     () => {
       const clamped: [NodeId, number][] = []
@@ -636,7 +638,8 @@ export function createGraphStore(
           sample?.sampledCall != null &&
           call != null &&
           sample.requestedCall === call &&
-          sample.sampledCall !== call
+          sample.sampledCall !== call &&
+          sample.firstFailedCall !== sample.totalCalls
         )
           clamped.push([hostId, sample.sampledCall])
       }

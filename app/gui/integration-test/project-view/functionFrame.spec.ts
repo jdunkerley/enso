@@ -213,6 +213,28 @@ test.describe('Function frames', () => {
     await expect(chip).toHaveText('1 failed')
   })
 
+  test('a count cut short by a failing call does not move the chosen call', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    // The lambda is being edited: its body fails on the first call, and the engine counts one.
+    setMockCallSampleTotal(1)
+    setMockCallSampleFailed(1)
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    await expect(stepper).toContainText('call 1 of 1')
+    await page.waitForTimeout(500)
+    // Still the call chosen (2), not clamped to the one the count stopped at.
+    expect(mockCallSampleRequests.map((request) => request.call).at(-1)).toBe(2)
+    setMockCallSampleTotal(3)
+    setMockCallSampleFailed(0)
+  })
+
   test('no chip while no call failed', async ({ editorPage, page }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')

@@ -19,7 +19,9 @@ const project = useProjectStore()
 const layout = computed(() => props.openFrame.layout)
 const origin = computed(() => layout.value.rect.pos)
 const hostColor = computed(() => graph.db.getNodeColorStyle(props.openFrame.hostId))
-const call = computed(() => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1)
+const selectedCall = computed(
+  () => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1,
+)
 const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
@@ -34,6 +36,12 @@ const samplingUnsupported = computed(() => project.executionContext.callSampling
 // The sample is dropped while the answer to a new selection is awaited: step within the last total.
 const totalCalls = computed(() =>
   project.executionContext.knownTotalCalls(props.openFrame.frame.lambdaId),
+)
+
+// The call the stepper shows: the one chosen, within the calls the engine counted. A count cut
+// short (a body that fails stops its `map`) leaves the chosen call where it is.
+const call = computed(() =>
+  totalCalls.value != null ? Math.min(selectedCall.value, totalCalls.value) : selectedCall.value,
 )
 
 function setCall(newCall: number) {

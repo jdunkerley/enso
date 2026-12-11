@@ -174,16 +174,21 @@ Read-only for now (#977):
   names the call it answers (`requestedCall`); one that does not answer the
   current selection is ignored, and a new selection drops the lambda's sample
   until its answer comes. When the answer's `sampledCall` differs from the
-  frame's call (the engine clamped it), the frame's call follows. The stepper
-  meanwhile steps within the last total (`executionContext.knownTotalCalls`) and
-  keeps the last known failed count, dimmed (`knownFailedCalls`), and reads
-  `no samples`, with both buttons disabled, until the engine has answered once.
-  A failed request is logged once and leaves the lambda without a sample, and
-  the engine's state for that lambda unknown (`UNKNOWN_SELECTION`): the next
-  synchronisation sends what is wanted then (the call, or a clear for a closed
-  frame) even if it looks unchanged. A synchronisation is scheduled for it (500
-  ms, doubling up to 30 s while it keeps failing), unless the engine does not
-  know the method. An engine that answers "method not found" is remembered
+  frame's call (the engine clamped it), the frame's call follows, unless the
+  count ends at the first failed call (`firstFailedCall === totalCalls`): a body
+  that fails (code half-typed in the editor) stops its `map`, so the engine
+  counts the calls up to there, and following it would leave the frame on call 1
+  for good. The stepper shows the chosen call within the total meanwhile. The
+  stepper meanwhile steps within the last total
+  (`executionContext.knownTotalCalls`) and keeps the last known failed count,
+  dimmed (`knownFailedCalls`), and reads `no samples`, with both buttons
+  disabled, until the engine has answered once. A failed request is logged once
+  and leaves the lambda without a sample, and the engine's state for that lambda
+  unknown (`UNKNOWN_SELECTION`): the next synchronisation sends what is wanted
+  then (the call, or a clear for a closed frame) even if it looks unchanged. A
+  synchronisation is scheduled for it (500 ms, doubling up to 30 s while it
+  keeps failing), unless the engine does not know the method. An engine that
+  answers "method not found" is remembered
   (`executionContext.callSamplingUnsupported`, reset when the context is
   recreated): nothing more is sent to it, the body values are not hidden (it
   shows whatever the engine reports), and the frame reads `calls not reported`
