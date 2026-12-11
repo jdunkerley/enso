@@ -171,7 +171,21 @@ export function useFrames(
       if (!host) continue
       const nodeRect = new Rect(host.position, bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE)
       const below = belowFrame(hostId, layout)
-      rects.set(hostId, below ? Rect.Bounding(nodeRect, below) : nodeRect)
+      // As far down as the message and the visualization reach, but as wide as the node and the
+      // visualization only (a closed node's rectangle does not include its message either).
+      const viz =
+        host.vis?.visible ?
+          visualizationSize(host.vis.width, host.vis.height, nodeRect.width)
+        : undefined
+      rects.set(
+        hostId,
+        below ?
+          new Rect(
+            nodeRect.pos,
+            new Vec2(Math.max(nodeRect.width, viz?.x ?? 0), below.bottom - nodeRect.top),
+          )
+        : nodeRect,
+      )
     }
     return rects
   })

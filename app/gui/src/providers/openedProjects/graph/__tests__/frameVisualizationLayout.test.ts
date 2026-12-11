@@ -119,6 +119,8 @@ test("the host's edges leave from below its message and visualization, not throu
   store.nodeMessageWidths.set(nodeId('host'), 300)
   const layout = store.openFrames.get(nodeId('host'))!.layout
   expect(hostSource().top).toBe(hostRect.top)
+  // A message wider than the node does not move where the edges start sideways.
+  expect(hostSource().width).toBe(hostRect.width)
   expect(hostSource().bottom).toBe(layout.bottom)
   // The visualization under it: the edge starts below the visualization.
   db.nodeIdToNode.get(nodeId('host'))!.vis = {
