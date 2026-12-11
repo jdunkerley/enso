@@ -359,7 +359,8 @@ object ProgramExecutionSupport {
           )
       }
       // Note [A Selection Ends With Its Lambda]
-      val gone = selections.keySet -- lambdas.map(_.lambda.id)
+      val found = lambdas.map(_.lambda.id).toSet
+      val gone  = selections.filter { case (id, _) => !found.contains(id) }
       if (gone.nonEmpty) {
         ctx.contextManager.removeCallSamples(contextId, gone)
       }
@@ -383,7 +384,10 @@ object ProgramExecutionSupport {
    * (by an id map, say) is not sampled until it is selected again. The same
    * holds when the id now names an expression that is not a lambda. The
    * modules are compiled before a run (EnsureCompiledJob), so the lookup
-   * sees the edit.
+   * sees the edit. The selections are read before the lookup and cleared
+   * after it, so a selection sent again in between, with another call, is
+   * kept: only an entry still equal to what was read is removed
+   * (ExecutionContextManager.removeCallSamples).
    */
 
   /* Note [Sampled Ranges Are In The Runtime's Coordinates]

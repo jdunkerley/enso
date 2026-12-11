@@ -123,17 +123,24 @@ class ExecutionContextManager {
     }
 
   /** Clears the selections of lambdas, as [[setCallSample]] with `None`
-    * does for one.
+    * does for one, unless they changed since they were read: a selection
+    * sent again for the same lambda in between is kept.
     *
     * @param contextId the execution context
-    * @param expressionIds the ids of the lambda expressions
+    * @param snapshot the selections to clear, as [[getCallSamples]] read them
     */
   def removeCallSamples(
     contextId: ContextId,
-    expressionIds: Iterable[ExpressionId]
+    snapshot: collection.Map[ExpressionId, Int]
   ): Unit =
     synchronized {
-      contexts.get(contextId).foreach(_.callSamples --= expressionIds)
+      contexts.get(contextId).foreach { state =>
+        snapshot.foreach { case (expressionId, call) =>
+          if (state.callSamples.get(expressionId).contains(call)) {
+            state.callSamples.remove(expressionId)
+          }
+        }
+      }
     }
 
   /** The sampled call of each selected lambda of a context.
