@@ -26,20 +26,27 @@ const selectedCall = computed(
   () => graph.db.nodeIdToNode.get(props.openFrame.hostId)?.frame?.call ?? 1,
 )
 const sample = computed(() =>
-  project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
+  project.executionContext.frameSamples.get(props.openFrame.frame.lambdaId),
 )
-const notRun = computed(() => sample.value?.totalCalls === 0)
-// The failed count, shown left of the stepper only while there is a stepper. While the answer to a
-// step is awaited the last known count stays (dimmed), as the stepper keeps its last total.
-const failedCalls = computed(() =>
-  project.executionContext.knownFailedCalls(props.openFrame.frame.lambdaId),
+// The counts of the answer to the call chosen, or while it is awaited the last ones known: the
+// stepper keeps its total and the failed chip its count (dimmed), so that the frame does not jump.
+const counts = computed(() => sample.value?.entry ?? sample.value?.last)
+// The lambda did not run: nothing to step through.
+const notRun = computed(
+  () =>
+    sample.value?.state === 'notEvaluated' ||
+    (sample.value?.state === 'notReached' && counts.value?.totalCalls === 0),
 )
+// The function the context runs has no such lambda (the metadata is stale, or the frame is closing).
+const notFound = computed(() => sample.value?.state === 'notFound')
+// The failed count, shown left of the stepper only while there is a stepper.
+const failedCalls = computed(() => counts.value?.failedCalls ?? 0)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
-// The sample is dropped while the answer to a new selection is awaited: step within the last total.
-const totalCalls = computed(() =>
-  project.executionContext.knownTotalCalls(props.openFrame.frame.lambdaId),
-)
+const totalCalls = computed(() => {
+  const total = counts.value?.totalCalls
+  return total != null && total > 0 ? total : undefined
+})
 
 // The call the stepper shows: the one chosen, within the calls the engine counted. A count cut
 // short (a body that fails stops its `map`) leaves the chosen call where it is.
@@ -107,7 +114,7 @@ onUnmounted(() =>
 <template>
   <div
     class="GraphFrame define-node-colors"
-    :class="{ notRun }"
+    :class="{ notRun: notRun || notFound }"
     :style="frameStyle"
     data-testid="function-frame"
     :data-frame-host="openFrame.hostId"
@@ -121,8 +128,13 @@ onUnmounted(() =>
         v-text="'calls not reported'"
       />
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
+      <span v-else-if="notFound" class="label" data-testid="frame-not-found" v-text="'not found'" />
       <template v-else>
-        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" :pending="sample == null" />
+        <FrameFailedChip
+          v-if="failedCalls > 0"
+          :count="failedCalls"
+          :pending="sample?.state !== 'sampled'"
+        />
         <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
       </template>
     </div>

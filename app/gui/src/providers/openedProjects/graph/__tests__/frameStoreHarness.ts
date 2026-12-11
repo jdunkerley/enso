@@ -1,7 +1,11 @@
 import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parseWithSpans'
 import { createGraphStore } from '$/providers/openedProjects/graph/graph'
 import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
-import { ComputedValueRegistry } from '$/providers/openedProjects/project/computedValueRegistry'
+import {
+  ComputedValueRegistry,
+  type ExpressionInfo,
+} from '$/providers/openedProjects/project/computedValueRegistry'
+import type { FrameSample } from '$/providers/openedProjects/project/executionContext'
 import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import { assert } from '@/util/assert'
@@ -13,7 +17,7 @@ import * as iter from 'enso-common/src/utilities/data/iter'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { vi } from 'vitest'
 import { effectScope, shallowReactive } from 'vue'
-import type { CallSample } from 'ydoc-shared/languageServerTypes'
+import type { CallSampleEntry, UnavailableReason } from 'ydoc-shared/languageServerTypes'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
@@ -60,8 +64,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const executionContext = shallowReactive({
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
-    callSamples: shallowReactive(new Map<ExternalId, CallSample>()),
-    /** Set when the engine answered `setCallSample` with "method not found". */
+    frameSamples: shallowReactive(new Map<ExternalId, FrameSample>()),
+    /** Set when the engine does not sample calls. */
     callSamplingUnsupported: false,
   })
   const registry = ComputedValueRegistry.Mock()
@@ -74,4 +78,48 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
   return { store, module, mod, ast, id, eid, nodeId, executionContext, registry, scope }
+}
+
+/** The engine's answer to the selection of `requestedCall`, when the lambda ran `totalCalls` times. */
+export function callSampleEntry(
+  expressionId: ExternalId,
+  requestedCall: number,
+  totalCalls: number,
+  extra: Partial<CallSampleEntry> = {},
+): CallSampleEntry {
+  return {
+    expressionId,
+    requestedCall,
+    status: totalCalls >= requestedCall ? 'sampled' : 'notReached',
+    snapshot: 1,
+    totalCalls,
+    failedCalls: 0,
+    ...extra,
+  }
+}
+
+/** What the execution context holds for a lambda whose selection the engine answered with `entry`. */
+export function answeredFrameSample(
+  entry: CallSampleEntry,
+  infos: ReadonlyMap<ExternalId, ExpressionInfo> = new Map(),
+  unavailable: ReadonlyMap<ExternalId, UnavailableReason> = new Map(),
+): FrameSample {
+  return {
+    state: entry.status,
+    call: entry.requestedCall,
+    selectedAt: 1,
+    entry,
+    last: entry,
+    infos,
+    unavailable,
+  }
+}
+
+/** What the execution context holds for a lambda whose selection is not answered yet. */
+export function pendingFrameSample(
+  call: number,
+  last?: CallSampleEntry,
+  infos: ReadonlyMap<ExternalId, ExpressionInfo> = new Map(),
+): FrameSample {
+  return { state: 'pending', call, selectedAt: 2, last, infos, unavailable: new Map() }
 }

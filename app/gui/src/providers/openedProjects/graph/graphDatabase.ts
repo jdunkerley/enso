@@ -4,6 +4,7 @@ import {
   type ExpressionInfo,
   type TypeInfo,
 } from '$/providers/openedProjects/project/computedValueRegistry'
+import type { FrameSample } from '$/providers/openedProjects/project/executionContext'
 import {
   mockProjectNameStore,
   type ProjectNameStore,
@@ -52,7 +53,11 @@ import {
   type WatchStopHandle,
 } from 'vue'
 import type { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
-import type { ExpressionUpdatePayload, ProfilingInfo } from 'ydoc-shared/languageServerTypes'
+import type {
+  ExpressionUpdatePayload,
+  ProfilingInfo,
+  UnavailableReason,
+} from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
 import { functionFrameOf, type FunctionFrame } from './functionFrame'
@@ -262,16 +267,15 @@ export class GraphDb {
     return undefined
   }
 
-  /** Whether the values in the body of a host's open frame are hidden. See {@link hideFrameBodyValues}. */
-  private frameBodyValuesHidden: (hostId: NodeId) => boolean = () => false
+  /** What the engine said of a lambda's selected call; set by the graph store. */
+  private frameSampleOf: (lambdaId: ExternalId) => FrameSample | undefined = () => undefined
 
   /**
-   * Hide the values of every expression in the body of a host's open frame while `hidden(host)`:
-   * those the engine has are for another call than the one the frame shows, or the lambda never
-   * ran. Values reported meanwhile stay hidden too. See {@link getExpressionInfo}.
+   * Read the values of the expressions in the body of an open function frame from the engine's
+   * sample of the frame's call, given the sample of each lambda. See {@link getExpressionInfo}.
    */
-  hideFrameBodyValues(hidden: (hostId: NodeId) => boolean) {
-    this.frameBodyValuesHidden = hidden
+  useFrameSamples(sampleOf: (lambdaId: ExternalId) => FrameSample | undefined) {
+    this.frameSampleOf = sampleOf
   }
 
   /** Whether a function frame is open anywhere in the graph: it then has body nodes. */
@@ -282,28 +286,85 @@ export class GraphDb {
 
   /** The views of expression infos whose value is hidden, one per info. */
   private withoutValues = new WeakMap<ExpressionInfo, ExpressionInfo>()
+  /** The infos of body expressions that have no value in the sampled call, by reason and call. */
+  private unavailableInfos = new Map<string, ExpressionInfo>()
 
   /**
-   * What the engine last reported for the expression. In the body of a frame whose values are
-   * hidden, the value is not given: the payload is `Pending` and there is no profiling, but the
-   * type and the method call stay (the last ones known, also a method call that is only in the
-   * value's function schema, see {@link getMethodCall}), since the widgets, the ports and the
-   * colour are laid out from them and the node keeps its size from one call to the next.
+   * The sample of the function frame whose body the expression is in, with the lambda it is for;
+   * undefined when it is not in the body of an open frame. A frame whose lambda the execution
+   * context has no sample for yet is `pending` with no values.
+   */
+  private frameBodyOf(
+    astId: AstId | undefined,
+  ): { lambdaId: ExternalId; sample: FrameSample } | undefined {
+    const nodeId = this.getExpressionNodeId(astId)
+    const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
+    if (host == null) return undefined
+    const lambdaId = this.getNodeFrame(host)?.lambdaId
+    if (lambdaId == null) return undefined
+    return { lambdaId, sample: this.frameSampleOf(lambdaId) ?? NOT_SAMPLED }
+  }
+
+  /**
+   * What the engine last reported for the expression. The expressions in the body of an open
+   * function frame are the exception: the engine reports them only in its sample of the frame's
+   * call, which is what is read here. In a sampled call, a body expression that did not run has a
+   * `Pending` payload with the reason. While the call is awaited or did not run, the payload is
+   * `Pending` and there is no profiling, but the type and the method call stay (the last ones known,
+   * also a method call that is only in the value's function schema, see {@link getMethodCall}),
+   * since the widgets, the ports and the colour are laid out from them and the node keeps its size
+   * from one call to the next. An engine that does not sample calls sends the values itself.
    */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
-    const info = this.valuesRegistry.getExpressionInfo(externalId)
-    if (info == null || !this.anyFrameOpen.value) return info
+    if (!this.anyFrameOpen.value) return this.valuesRegistry.getExpressionInfo(externalId)
     const astId = isUuid(id) ? this.idFromExternal(id) : id
-    const nodeId = this.getExpressionNodeId(astId)
-    const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
-    if (host == null || !this.frameBodyValuesHidden(host)) return info
-    let hidden = this.withoutValues.get(info)
+    const body = this.frameBodyOf(astId)
+    if (body == null || body.sample.state === 'unsupported')
+      return this.valuesRegistry.getExpressionInfo(externalId)
+    const { sample } = body
+    const known = externalId != null ? sample.infos.get(externalId) : undefined
+    if (sample.state === 'sampled') {
+      if (known != null) return known
+      const reason = externalId != null ? sample.unavailable.get(externalId) : undefined
+      return reason != null ? this.unavailableInfo(reason, sample.call) : undefined
+    }
+    if (known == null) return PENDING_INFO
+    let hidden = this.withoutValues.get(known)
     if (hidden == null) {
-      hidden = withoutValue(info)
-      this.withoutValues.set(info, hidden)
+      hidden = withoutValue(known)
+      this.withoutValues.set(known, hidden)
     }
     return hidden
+  }
+
+  private unavailableInfo(reason: UnavailableReason, call: number): ExpressionInfo {
+    const key = `${reason}:${call}`
+    let info = this.unavailableInfos.get(key)
+    if (info == null) {
+      info = {
+        ...PENDING_INFO,
+        payload: {
+          type: 'Pending',
+          message:
+            reason === 'tailCall' ? 'Value not observed (tail call)' : `Not run in call ${call}`,
+        },
+      }
+      this.unavailableInfos.set(key, info)
+    }
+    return info
+  }
+
+  /**
+   * What is known of the expression, its value included, where {@link getExpressionInfo} may show
+   * none: the last values of a frame's body are kept for the widgets' layout.
+   */
+  private lastKnownInfo(id: AstId): ExpressionInfo | undefined {
+    const externalId = this.idToExternal(id)
+    const body = this.anyFrameOpen.value ? this.frameBodyOf(id) : undefined
+    if (body == null || body.sample.state === 'unsupported')
+      return this.valuesRegistry.getExpressionInfo(externalId)
+    return externalId != null ? body.sample.infos.get(externalId) : undefined
   }
 
   /** @returns type info of the expression bound to the given identifier, if available. */
@@ -345,7 +406,7 @@ export class GraphDb {
     if (info.methodCall) return info.methodCall
     // The schema is part of how the widgets are laid out, so it is read from what the engine
     // reported even where the value itself is hidden (the body of a frame).
-    const payload = this.valuesRegistry.getExpressionInfo(this.idToExternal(id))?.payload
+    const payload = this.lastKnownInfo(id)?.payload
     if (payload?.type === 'Value' && payload.functionSchema) {
       const translated = translateMethodCall(payload.functionSchema, this.projectNames)
       if (translated.ok) return translated.value
@@ -771,6 +832,22 @@ export class GraphDb {
 /** Source code data of the specific node. */
 const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
 const NO_PROFILING: ProfilingInfo[] = []
+/** The info of an expression about which nothing is known yet: it has not run. */
+const PENDING_INFO: ExpressionInfo = Object.freeze({
+  typeInfo: undefined,
+  methodCall: undefined,
+  payload: PENDING,
+  profilingInfo: NO_PROFILING,
+  evaluationId: 0,
+})
+/** What the execution context holds for a frame it has not registered yet: nothing is known. */
+const NOT_SAMPLED: FrameSample = Object.freeze({
+  state: 'pending',
+  call: 1,
+  selectedAt: 0,
+  infos: new Map(),
+  unavailable: new Map(),
+})
 
 /**
  * A view of `info` without its value: the type and method call read through to it (the registry

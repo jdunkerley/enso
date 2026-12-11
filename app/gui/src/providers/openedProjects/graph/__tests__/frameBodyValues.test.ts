@@ -1,10 +1,18 @@
 /**
- * @file The values of a function frame's body are shown only for the call the engine has answered:
- * not those of the previous call while a new one is awaited, and none at all for a lambda that
- * never ran.
+ * @file The values of a function frame's body come from the engine's sample of the call the frame
+ * shows: not from the engine's own updates, not those of the previous call while a new one is
+ * awaited, and none at all for a lambda that did not run.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
-import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
+import {
+  answeredFrameSample,
+  callSampleEntry,
+  pendingFrameSample,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  TypeInfo,
+  type ExpressionInfo,
+} from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
 import type { MethodCall } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
@@ -12,6 +20,7 @@ import type { Identifier } from '@/util/qualifiedName'
 import { expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
+import type { ExternalId } from 'ydoc-shared/yjsModel'
 
 const CODE = `main =
     prices = [12.5, 8, 20]
@@ -43,33 +52,46 @@ const spans = {
         gross.round`),
 } satisfies Record<string, SourceRange>
 
-const shown = ['host', 'grossExpr', 'two', 'roundExpr'] as const
+const body = ['grossExpr', 'two', 'roundExpr'] as const
+const shown = ['host', ...body] as const
+const INTEGER = TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], [])
+
+function value(evaluationId = 1): ExpressionInfo {
+  return {
+    typeInfo: INTEGER,
+    methodCall: undefined,
+    payload: { type: 'Value' },
+    profilingInfo: [],
+    evaluationId,
+  }
+}
 
 function setup(call: number) {
   const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call })
   const { store, registry, eid, executionContext } = ctx
-  const value = (evaluationId: number) => ({
-    typeInfo: TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], []),
-    methodCall: undefined,
-    payload: { type: 'Value' as const },
-    profilingInfo: [],
-    evaluationId,
-  })
-  /** The engine reports a value for each of `names`. */
+  const lambda = eid('lambda')
+  /** The engine's own updates: the host's value (and, from an engine that has no samples, the body's). */
   const report = (names: readonly (typeof shown)[number][], evaluationId = 1) => {
     for (const name of names) registry.db.set(eid(name), value(evaluationId))
   }
-  /** The engine answers the selection of `requestedCall`. */
-  const answer = (requestedCall: number, totalCalls: number) => {
-    const lambda = eid('lambda')
-    executionContext.callSamples.set(lambda, {
-      expressionId: lambda,
-      totalCalls,
-      failedCalls: 0,
-      requestedCall,
-      ...(totalCalls > 0 ? { sampledCall: Math.min(requestedCall, totalCalls) } : {}),
-    })
-  }
+  const infosOf = (names: readonly (typeof body)[number][], make = value) =>
+    new Map<ExternalId, ExpressionInfo>(names.map((name) => [eid(name), make()]))
+  const setSample = (sample: ReturnType<typeof answeredFrameSample>) =>
+    executionContext.frameSamples.set(lambda, sample)
+  /** The engine sampled `call` and sent these values. */
+  const sampled = (
+    answeredCall: number,
+    names: readonly (typeof body)[number][] = body,
+    unavailable: [(typeof body)[number], 'notExecuted' | 'tailCall'][] = [],
+    total = 3,
+  ) =>
+    setSample(
+      answeredFrameSample(
+        callSampleEntry(lambda, answeredCall, total, { status: 'sampled' }),
+        infosOf(names),
+        new Map(unavailable.map(([name, reason]) => [eid(name), reason])),
+      ),
+    )
   /** Which of the expressions have a value to show (a hidden one is reported as pending). */
   const visible = () =>
     shown.map((name) => store.db.getExpressionInfo(eid(name))?.payload.type === 'Value')
@@ -78,33 +100,82 @@ function setup(call: number) {
     store.setNodeFrame(ctx.nodeId('host'), frame)
     store.db.updateMetadata(ctx.id('host'), ctx.mod.get(ctx.id('host')).nodeMetadata)
   }
-  return { ...ctx, report, answer, visible, setFrame }
+  return { ...ctx, lambda, report, infosOf, setSample, sampled, visible, setFrame }
 }
 
+test("a sampled frame's body shows the sample's values, and the host the engine's own", async () => {
+  const { eid, store, registry, report, sampled, visible } = setup(1)
+  report(['host'])
+  // The engine's own update for a body expression (from an earlier run) is not the sample's.
+  registry.db.set(eid('grossExpr'), {
+    ...value(),
+    payload: { type: 'DataflowError', trace: [] },
+  })
+  sampled(1, ['two', 'roundExpr'])
+  await nextTick()
+  expect(visible()).toEqual([true, false, true, true])
+  // Nothing is known of it: not the engine's earlier error.
+  expect(store.db.getExpressionInfo(eid('grossExpr'))).toBeUndefined()
+})
+
+test('a body expression with no value in the sample is pending, with the reason', async () => {
+  const { eid, store, sampled } = setup(2)
+  sampled(2, ['grossExpr', 'two'], [['roundExpr', 'notExecuted']])
+  await nextTick()
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload).toEqual({
+    type: 'Pending',
+    message: 'Not run in call 2',
+  })
+  sampled(2, ['grossExpr', 'two'], [['roundExpr', 'tailCall']])
+  await nextTick()
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload).toEqual({
+    type: 'Pending',
+    message: 'Value not observed (tail call)',
+  })
+  // The same object each time, so that what is computed from it is not recomputed.
+  expect(store.db.getExpressionInfo(eid('roundExpr'))).toBe(
+    store.db.getExpressionInfo(eid('roundExpr')),
+  )
+})
+
+test("an error in the sample shows as on any node: the sample's payload is the node's", async () => {
+  const { eid, store, setSample, lambda } = setup(2)
+  const error: ExpressionInfo = {
+    ...value(),
+    payload: { type: 'Panic', message: 'boom', trace: [] },
+  }
+  setSample(
+    answeredFrameSample(
+      callSampleEntry(lambda, 2, 3, { status: 'sampled', failedCalls: 1, firstFailedCall: 2 }),
+      new Map([[eid('roundExpr'), error]]),
+    ),
+  )
+  await nextTick()
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload).toEqual(error.payload)
+})
+
 test("the previous call's values are not shown while the new call is awaited", async () => {
-  const { executionContext, eid, report, answer, visible, setFrame } = setup(1)
-  report(shown)
-  answer(1, 3)
+  const { lambda, executionContext, report, sampled, setSample, infosOf, visible, setFrame } =
+    setup(1)
+  report(['host'])
+  sampled(1)
   await nextTick()
   expect(visible()).toEqual([true, true, true, true])
-  // The user steps to call 2: the execution context drops the sample until the engine answers.
+  // The user steps to call 2: the execution context waits for the engine's answer.
   setFrame({ open: true, call: 2 })
+  const last = callSampleEntry(lambda, 1, 3, { status: 'sampled' })
+  setSample(pendingFrameSample(2, last, infosOf(body)))
   await nextTick()
-  expect(executionContext.setCallSample).toHaveBeenCalledWith(eid('lambda'), 2)
-  executionContext.callSamples.delete(eid('lambda'))
-  await nextTick()
+  expect(executionContext.setCallSample).toHaveBeenCalledWith(lambda, 2)
   expect(visible()).toEqual([true, false, false, false])
-  // The values of call 2 arrive, then the answer: they show.
-  report(['grossExpr', 'two', 'roundExpr'], 2)
-  await nextTick()
-  expect(visible()).toEqual([true, false, false, false])
-  answer(2, 3)
+  // The answer arrives: its values show.
+  sampled(2)
   await nextTick()
   expect(visible()).toEqual([true, true, true, true])
 })
 
 test('while the new call is awaited, the body keeps its type and method information', async () => {
-  const { executionContext, eid, registry, store, answer, setFrame } = setup(1)
+  const { eid, lambda, store, setSample } = setup(1)
   const methodCall: MethodCall = {
     methodPointer: {
       module: stdPath('Standard.Base.Data.Numbers'),
@@ -113,23 +184,25 @@ test('while the new call is awaited, the body keeps its type and method informat
     },
     notAppliedArguments: [1, 2],
   }
-  const typeInfo = TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], [])
-  registry.db.set(eid('roundExpr'), {
-    typeInfo,
+  const known: ExpressionInfo = {
+    typeInfo: INTEGER,
     methodCall,
     payload: { type: 'DataflowError', trace: [] },
     profilingInfo: [{ ExecutionTime: { nanoTime: 5 } }],
     evaluationId: 1,
-  })
-  answer(1, 3)
-  await nextTick()
-  setFrame({ open: true, call: 2 })
-  executionContext.callSamples.delete(eid('lambda'))
+  }
+  setSample(
+    pendingFrameSample(
+      2,
+      callSampleEntry(lambda, 1, 3, { status: 'sampled' }),
+      new Map([[eid('roundExpr'), known]]),
+    ),
+  )
   await nextTick()
   // The widgets and ports are laid out from the type and the method: they stay, so the node keeps
   // its size. The value (here an error) and the timing are another call's: they are not shown.
   const info = store.db.getExpressionInfo(eid('roundExpr'))
-  expect(info?.typeInfo).toEqual(typeInfo)
+  expect(info?.typeInfo).toEqual(INTEGER)
   expect(info?.methodCall).toEqual(methodCall)
   expect(info?.payload).toEqual({ type: 'Pending' })
   expect(info?.profilingInfo).toEqual([])
@@ -138,41 +211,48 @@ test('while the new call is awaited, the body keeps its type and method informat
 })
 
 test('a selection the engine never answered shows no values', async () => {
-  const { report, visible } = setup(2)
-  report(shown)
+  const { eid, store, report, setSample, visible } = setup(2)
+  report(['host'])
+  setSample(pendingFrameSample(2))
   await nextTick()
   expect(visible()).toEqual([true, false, false, false])
+  expect(store.db.getExpressionInfo(eid('roundExpr'))?.typeInfo).toBeUndefined()
 })
 
-test('a lambda that never ran shows no values, also those reported later', async () => {
-  const { report, answer, visible } = setup(1)
-  report(shown)
-  answer(1, 0)
-  await nextTick()
-  expect(visible()).toEqual([true, false, false, false])
-  // A value that comes in afterwards (from an earlier execution) stays hidden.
-  report(['grossExpr', 'roundExpr'], 2)
-  await nextTick()
-  expect(visible()).toEqual([true, false, false, false])
-})
+test.each(['notReached', 'notEvaluated', 'notFound'] as const)(
+  'a %s lambda shows no values, whatever the engine reports for its body',
+  async (status) => {
+    const { lambda, report, setSample, visible } = setup(2)
+    report(shown)
+    setSample(answeredFrameSample(callSampleEntry(lambda, 2, 0, { status })))
+    await nextTick()
+    expect(visible()).toEqual([true, false, false, false])
+    // A value that comes in afterwards (from an earlier execution) stays hidden.
+    report(['grossExpr', 'roundExpr'], 2)
+    await nextTick()
+    expect(visible()).toEqual([true, false, false, false])
+  },
+)
 
 test('an engine without call sampling shows the body values it sends', async () => {
-  const { executionContext, report, visible } = setup(2)
-  // The engine answered the selection with "method not found": no sample will ever come.
+  const { executionContext, lambda, report, setSample, visible } = setup(2)
+  setSample({ ...pendingFrameSample(2), state: 'unsupported' })
   executionContext.callSamplingUnsupported = true
   report(shown)
   await nextTick()
+  expect(lambda).toBeDefined()
   expect(visible()).toEqual([true, true, true, true])
 })
 
 test('the body values show again when the frame closes', async () => {
-  const { report, answer, visible, setFrame } = setup(1)
+  const { lambda, report, setSample, visible, setFrame } = setup(1)
   report(shown)
-  answer(1, 0)
+  setSample(answeredFrameSample(callSampleEntry(lambda, 1, 0, { status: 'notEvaluated' })))
   await nextTick()
+  expect(visible()).toEqual([true, false, false, false])
   setFrame({ open: false, call: 1 })
   await nextTick()
-  // Closed: the lines are part of the host again, and nothing is hidden.
+  // Closed: the lines are part of the host again, and the engine's values show.
   expect(visible()).toEqual([true, true, true, true])
 })
 
@@ -193,10 +273,10 @@ test('with no frame open, reading a value looks up no node', async () => {
   expect(lookup).toHaveBeenCalled()
 })
 
-test('while the new call is awaited, a method call known only from the function schema stays', async () => {
-  const { executionContext, eid, id, registry, store, answer, setFrame } = setup(1)
+test('a method call known only from the function schema stays, also while the new call is awaited', async () => {
+  const { eid, id, lambda, store, setSample } = setup(1)
   // A partially applied function: the engine reports its schema in the value, not a method call.
-  registry.db.set(eid('roundExpr'), {
+  const withSchema: ExpressionInfo = {
     typeInfo: undefined,
     methodCall: undefined,
     payload: {
@@ -212,13 +292,13 @@ test('while the new call is awaited, a method call known only from the function 
     },
     profilingInfo: [],
     evaluationId: 1,
-  })
-  answer(1, 3)
+  }
+  const infos = new Map([[eid('roundExpr'), withSchema]])
+  setSample(answeredFrameSample(callSampleEntry(lambda, 1, 3, { status: 'sampled' }), infos))
   await nextTick()
   const shownCall = store.db.getMethodCall(id('roundExpr'))
   expect(shownCall?.methodPointer.name).toBe('round')
-  setFrame({ open: true, call: 2 })
-  executionContext.callSamples.delete(eid('lambda'))
+  setSample(pendingFrameSample(2, callSampleEntry(lambda, 1, 3, { status: 'sampled' }), infos))
   await nextTick()
   // The value is hidden, the widgets are still laid out from the method call.
   expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload.type).toBe('Pending')

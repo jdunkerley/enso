@@ -624,25 +624,25 @@ export function createGraphStore(
     },
     { immediate: true },
   )
-  // When the engine had fewer calls than the one chosen (the input shrank), it sampled another
-  // (the last); the frame follows. Only the answer to the frame's own call counts: one to an earlier
-  // selection says nothing about the call chosen since. Not when the count ends at the first call
-  // that failed: a body that fails (half-typed code, say) stops the call that runs it, so the count
-  // is where it stopped, and the call chosen is still the right one once the code is fixed.
+  // When the lambda ran fewer times than the call chosen (the input shrank), the frame moves to the
+  // last call that ran. Only the answer to the frame's own call counts: the execution context
+  // keeps any other from deciding anything. Not when the count ends at the first call that failed: a
+  // body that fails (half-typed code, say) stops the call that runs it, so the count is where it
+  // stopped, and the call chosen is still the right one once the code is fixed.
   watch(
     () => {
       const clamped: [NodeId, number][] = []
       for (const { hostId, frame } of frames.openFrames.value.values()) {
-        const sample = proj.executionContext.callSamples.get(frame.lambdaId)
+        const sample = proj.executionContext.frameSamples.get(frame.lambdaId)
         const call = db.nodeIdToNode.get(hostId)?.frame?.call
+        const entry = sample?.state === 'notReached' ? sample.entry : undefined
         if (
-          sample?.sampledCall != null &&
-          call != null &&
-          sample.requestedCall === call &&
-          sample.sampledCall !== call &&
-          sample.firstFailedCall !== sample.totalCalls
+          entry != null &&
+          entry.totalCalls > 0 &&
+          sample?.call === call &&
+          entry.firstFailedCall !== entry.totalCalls
         )
-          clamped.push([hostId, sample.sampledCall])
+          clamped.push([hostId, entry.totalCalls])
       }
       return clamped
     },
@@ -662,19 +662,17 @@ export function createGraphStore(
   })
   /**
    * Whether the values in the body of a host's open frame are not shown: the engine has not
-   * answered the frame's call (a new call was chosen and its answer is awaited, or the selection
-   * failed), so the values it has are another call's; or the lambda never ran, so any value it
-   * has is from an earlier run (the input was longer then). An engine that does not sample calls
-   * never answers: whatever it reports is shown.
+   * answered the frame's call yet (a new call was chosen and its answer is awaited, or the selection
+   * failed), or it answered that the call did not run. An engine that does not sample calls never
+   * answers: whatever it reports is shown.
    */
   function frameBodyValuesHidden(hostId: NodeId): boolean {
-    if (proj.executionContext.callSamplingUnsupported) return false
     const frame = db.getNodeFrame(hostId)
     if (frame == null) return false
-    const sample = proj.executionContext.callSamples.get(frame.lambdaId)
-    return sample == null || sample.totalCalls === 0
+    const state = proj.executionContext.frameSamples.get(frame.lambdaId)?.state ?? 'pending'
+    return state !== 'sampled' && state !== 'unsupported'
   }
-  db.hideFrameBodyValues(frameBodyValuesHidden)
+  db.useFrameSamples((lambdaId) => proj.executionContext.frameSamples.get(lambdaId))
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {

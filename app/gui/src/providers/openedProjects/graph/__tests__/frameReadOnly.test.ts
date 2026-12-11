@@ -1,5 +1,9 @@
 /** @file The body nodes of an open function frame are read-only in the graph store. */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  answeredFrameSample,
+  callSampleEntry,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { FRAME_METADATA_SETTLE_MS } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
@@ -85,7 +89,7 @@ test('setNodeContent does not rewrite a line of the lambda', () => {
   expect(ast.code()).toBe(before)
 })
 
-test('the body nodes of a frame whose body never ran show no value', async () => {
+test('the body nodes of a frame whose body did not run show no value', async () => {
   const { store, nodeId, registry, executionContext, eid } = setupFrameStore(CODE, spans, 'host', {
     open: true,
     call: 1,
@@ -98,27 +102,29 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
     evaluationId: 1,
   })
   const ids = ['host', 'grossExpr', 'roundExpr'] as const
-  for (const name of ids) registry.db.set(nodeId(name), info())
+  registry.db.set(nodeId('host'), info())
   // A hidden value reads as pending; the type and method stay (see `frameBodyValues.test.ts`).
   const read = (name: (typeof ids)[number]) =>
     store.db.getExpressionInfo(nodeId(name))?.payload.type === 'Value'
-  // The lambda ran: its lines keep their values.
-  executionContext.callSamples.set(eid('lambda'), {
-    expressionId: eid('lambda'),
-    totalCalls: 2,
-    failedCalls: 0,
-    requestedCall: 1,
-    sampledCall: 1,
-  })
+  // The lambda ran: its lines show the values of the sampled call.
+  const lambda = eid('lambda')
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(
+      callSampleEntry(lambda, 1, 2, { status: 'sampled' }),
+      new Map([
+        [eid('grossExpr'), info()],
+        [eid('roundExpr'), info()],
+      ]),
+    ),
+  )
   await nextTick()
   expect(ids.map(read)).toEqual([true, true, true])
   // It did not run (the input is empty): the lines show nothing, the host still has its value.
-  executionContext.callSamples.set(eid('lambda'), {
-    expressionId: eid('lambda'),
-    totalCalls: 0,
-    failedCalls: 0,
-    requestedCall: 1,
-  })
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(callSampleEntry(lambda, 1, 0, { status: 'notReached' })),
+  )
   await nextTick()
   expect(ids.map(read)).toEqual([true, false, false])
 })
