@@ -143,9 +143,8 @@ final class DocsUtils {
         sb.append("(");
         sb.append(typeConstructor);
         for (var a : asJava(app.arguments())) {
-          var fqn = extractTypeOrAny(a.value());
           sb.append(" ");
-          sb.append(fqn);
+          sb.append(operandType(a.value()));
         }
         sb.append(")");
         yield sb.toString();
@@ -184,6 +183,21 @@ final class DocsUtils {
         yield fqn == null ? ANY : fqn.toString();
       }
     };
+  }
+
+  /**
+   * The type of an operand of a type application, {@code Vector T}: a name as {@link
+   * #extractTypeOrAny} renders it, and a structured type (a function, labels included, an
+   * application, a set) in full rather than as {@code Any}.
+   */
+  private static String operandType(Expression operand) {
+    if (operand.passData().get(TypeSignatures$.MODULE$).isDefined()
+        || operand instanceof Application.Force
+        || extractFqnOrNull(operand) != null) {
+      return extractTypeOrAny(operand);
+    }
+    var type = extractFromSignature(operand);
+    return type == null ? ANY : type;
   }
 
   private static List<Expression> collectInter(Expression ir, List<Expression> append) {

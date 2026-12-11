@@ -400,6 +400,32 @@ public class DocsGenerateTest {
   }
 
   @Test
+  public void functionTypesInATypeApplication() throws Exception {
+    var code =
+        """
+        from Standard.Base import Vector
+
+        type A
+        type B
+
+        one (fs : Vector ((item : A) -> B)) (gs : Vector (A -> B)) -> B = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("AppliedFn", code, v);
+
+    assertEquals("One methods", 1, v.visitMethod.size());
+    var sig = DocsVisit.toSignature(v.visitMethod.get(0).ir());
+    assertEquals(
+        "An operand of an application is rendered in full, labels kept",
+        "one fs:(Standard.Base.Data.Vector.Vector ((item:local.AppliedFn.Main.A)"
+            + " -> local.AppliedFn.Main.B))"
+            + " gs:(Standard.Base.Data.Vector.Vector (local.AppliedFn.Main.A"
+            + " -> local.AppliedFn.Main.B)) -> local.AppliedFn.Main.B",
+        sig);
+  }
+
+  @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =
         """
