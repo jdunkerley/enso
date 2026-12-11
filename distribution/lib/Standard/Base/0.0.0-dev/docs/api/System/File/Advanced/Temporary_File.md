@@ -9,5 +9,5 @@
     - new prefix:Standard.Base.Any.Any= suffix:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
     - unsafe_get self -> Standard.Base.Any.Any
-    - with_file self action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - with_file self action:(Standard.Base.System.File.File -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
 - cleanup_tmp_file file:Standard.Base.Any.Any -> Standard.Base.Any.Any

@@ -7,8 +7,8 @@
     - at self index:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Data.Time.Date.Date!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - contains self value:Standard.Base.Data.Time.Date.Date -> Standard.Base.Data.Boolean.Boolean
     - default_column_name self -> Standard.Base.Any.Any
-    - each self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - each_with_index self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - each self function:((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - each_with_index self function:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Nothing.Nothing) -> Standard.Base.Any.Any
     - end self -> Standard.Base.Data.Time.Date.Date
     - filter self filter:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Time.Date.Date)
     - find self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Time.Date.Date) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any

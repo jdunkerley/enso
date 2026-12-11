@@ -9,4 +9,4 @@
     - Literal value:Standard.Base.Data.Text.Text
     - Operation kind:Standard.Base.Data.Text.Text expressions:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression) metadata:(Standard.Base.Any.Any|Standard.Base.Nothing.Nothing)=
     - Text_Literal value:Standard.Base.Data.Text.Text
-    - traverse self f:Standard.Base.Any.Any -> Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+    - traverse self f:(Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression

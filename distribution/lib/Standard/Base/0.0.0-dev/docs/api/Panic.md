@@ -5,7 +5,7 @@
     - payload self -> Standard.Base.Any.Any
     - stack_trace self -> Standard.Base.Any.Any
 - type Panic
-    - catch panic_type:Standard.Base.Any.Any ~action:Standard.Base.Any.Any handler:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - catch panic_type:Standard.Base.Any.Any ~action:Standard.Base.Any.Any handler:(Standard.Base.Panic.Caught_Panic -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - get_attached_stack_trace error:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - handle_wrapped_dataflow_error ~action:Standard.Base.Any.Any error_type:Standard.Base.Any.Any= handler:((Standard.Base.Any.Any -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any
     - recover expected_types:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any

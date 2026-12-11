@@ -12,7 +12,7 @@
     - read_byte self -> Standard.Base.Any.Any
     - read_n_bytes self n:Standard.Base.Data.Numbers.Integer -> Standard.Base.Any.Any
     - skip_n_bytes self n:Standard.Base.Data.Numbers.Integer -> Standard.Base.Any.Any
-    - with_java_stream self f:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - with_stream_decoder self encoding:Standard.Base.Data.Text.Encoding.Encoding on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - with_java_stream self f:(Standard.Base.System.Input_Stream.Java_Input_Stream -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - with_stream_decoder self encoding:Standard.Base.Data.Text.Encoding.Encoding on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior action:(Standard.Base.System.Input_Stream.ReportingStreamDecoder -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - write_to_file self file:Standard.Base.System.File.Generic.Writable_File.Writable_File -> Standard.Base.Any.Any
 - close_stream stream:Standard.Base.Any.Any -> Standard.Base.Any.Any

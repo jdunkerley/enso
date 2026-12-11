@@ -13,8 +13,8 @@
     - into self target_type:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - is_empty self -> Standard.Base.Any.Any
     - length self -> Standard.Base.Any.Any
-    - map self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - map_with_key self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - map self function:(Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - map_with_key self function:(Standard.Base.Any.Any -> Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - new object_node:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - not_empty self -> Standard.Base.Any.Any
     - set_value self key:Standard.Base.Data.Text.Text value:Standard.Base.Any.Any -> Standard.Base.Any.Any
