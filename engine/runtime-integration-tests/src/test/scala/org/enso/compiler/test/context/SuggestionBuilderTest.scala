@@ -4420,6 +4420,110 @@ class SuggestionBuilderTest extends AnyWordSpecLike with Matchers {
     function.get.returnType shouldEqual "(item : Integer) -> Integer"
   }
 
+  "report the table a fully applied function returns when its signature matches its definition" in {
+    val code =
+      """|type Table
+         |    Value
+         |
+         |fan_out : Table -> Text -> (Integer -> Vector Integer) -> Boolean -> Table
+         |fan_out table name:Text function at_least_one_row=False = table
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "fan_out" => s
+    }
+    method shouldBe defined
+    method.get.arguments.map(_.name) shouldEqual
+    Seq("table", "name", "function", "at_least_one_row")
+    method.get.returnType shouldEqual "Test.Table"
+  }
+
+  "report a function as the return type when a signature has a parameter more than its definition" in {
+    // The shape `Fan_Out.fan_out_to_rows` had: its signature listed a column
+    // builder its definition does not take. Keep the signature line and the
+    // definition in step: the surplus is the function the call returns.
+    val code =
+      """|type Table
+         |    Value
+         |
+         |fan_out : Table -> Text -> Boolean -> (Integer -> Any) -> Table
+         |fan_out table name:Text at_least_one_row=False = table
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "fan_out" => s
+    }
+    method shouldBe defined
+    method.get.returnType shouldEqual "(Integer -> Any) -> Test.Table"
+  }
+
+  "report the type a local function returns when its signature matches its definition" in {
+    val code =
+      """|main fill =
+         |    go : Integer -> Any -> Nothing
+         |    go list fill = fill list
+         |    go 1 fill
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val function = suggestions.collectFirst {
+      case s: Suggestion.Function if s.name == "go" => s
+    }
+    function shouldBe defined
+    function.get.arguments.map(_.name) shouldEqual Seq("list", "fill")
+    function.get.returnType shouldEqual "Nothing"
+  }
+
+  "report a function as the return type of a local function with a parameter more than its definition" in {
+    // The shape of the local `go` in `List.map`, before its signature was
+    // corrected.
+    val code =
+      """|main fill =
+         |    go : Integer -> Any -> (Any -> Any) -> Nothing
+         |    go list fill = fill list
+         |    go 1 fill
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val function = suggestions.collectFirst {
+      case s: Suggestion.Function if s.name == "go" => s
+    }
+    function shouldBe defined
+    function.get.returnType shouldEqual "(Any -> Any) -> Nothing"
+  }
+
+  "report a function type as the return type of the getter of a function-typed field" in {
+    val code =
+      """|type Holder
+         |    Value (predicate : Any -> Boolean)
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val getter = suggestions.collectFirst {
+      case s: Suggestion.Getter if s.name == "predicate" => s
+    }
+    getter shouldBe defined
+    getter.get.arguments.map(_.name) shouldEqual Seq("self")
+    getter.get.returnType shouldEqual "Any -> Boolean"
+  }
+
+  "report a labelled function type, labels kept, as the return type of a getter" in {
+    val code =
+      """|type Holder
+         |    Value (callback : (index : Integer) -> (item : Any) -> Any)
+         |    Plain (count : Integer)
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val getters = suggestions.toVector.collect { case s: Suggestion.Getter => s }
+    getters.find(_.name == "callback").map(_.returnType) shouldEqual
+    Some("(index : Integer) -> (item : Any) -> Any")
+    getters.find(_.name == "count").map(_.returnType) shouldEqual
+    Some("Integer")
+  }
+
   "keep the grouping of a union applied to a type in a labelled parameter" in {
     val code =
       """|foo : ((items : Vector (Text | Integer)) -> Any) -> Any
