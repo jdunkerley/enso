@@ -530,6 +530,8 @@ public final class CallSampler {
     finished = true;
     if (interrupted.getAsBoolean()) {
       calls.clear();
+      // an inner scope that closed in a sampled call has already recorded its samples here
+      samples.clear();
       return;
     }
     if (!calls.isEmpty()) {
