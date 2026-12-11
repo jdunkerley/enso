@@ -48,6 +48,11 @@ export function useFrames(
   bareSize: (id: NodeId) => Vec2 | undefined,
   hasMessage: (id: NodeId) => boolean,
   messageWidth: (id: NodeId) => number | undefined,
+  /**
+   * Whether the body of a host's frame did not run, so that its nodes draw no visualization (and
+   * show no value): nothing is reserved for one.
+   */
+  bodyNotRun: (hostId: NodeId) => boolean = () => false,
 ) {
   /**
    * The measured width of each frame's input chips, by host and parameter name: a width stays with
@@ -84,7 +89,9 @@ export function useFrames(
     const node = db.nodeIdToNode.get(id)
     const bare = bareSize(id)
     if (!node || !bare) return undefined
-    const box = nodeBox(Vec2.Zero, bare, overrides?.has(id) ? overrides.get(id) : node.vis)
+    const notRun = node.frameHost != null && bodyNotRun(node.frameHost)
+    const vis = overrides?.has(id) ? overrides.get(id) : node.vis
+    const box = nodeBox(Vec2.Zero, bare, notRun ? undefined : vis)
     return new Vec2(box.right - box.left, box.bottom - box.top)
   }
 

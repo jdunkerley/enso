@@ -34,6 +34,14 @@ import {
 } from 'integration-test/project-view/locate'
 import { mockExpressionUpdate, mockFrameBodyValues } from './expressionUpdates'
 
+/** The gap between two input chips of a frame (`CHIP_GAP_X` in `frameLayout.ts`), in px at scale 1. */
+const CHIP_GAP_X = 12
+/** The gap above the `return` chip and the padding under it (`frameLayout.ts`). */
+const RETURN_GAP = 36
+const FRAME_PADDING_BOTTOM = 16
+/** The height of an input chip (`FrameInputChip.vue`, 24px with its border) in scene px. */
+const CHIP_HEIGHT = 24
+
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
  * `docs/superpowers/specs/2026-12-10-function-frames-design.md`, delivery step 3).
@@ -137,6 +145,32 @@ test.describe('Function frames', () => {
     await expect(frameInputs(frame(page))).toHaveText(['index', 'item'])
     await expect(bodyNodes(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toContainText('index')
+  })
+
+  test('the chips of a curried lambda have the normal gap between them, once measured', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('indexed')).click()
+    const chips = frameInputs(frame(page))
+    await expect(chips).toHaveText(['index', 'item'])
+    // In scene units: the page is scaled by the zoom, so the chip's height (24) gives the scale.
+    const gap = async () => {
+      const first = (await chips.nth(0).boundingBox())!
+      const second = (await chips.nth(1).boundingBox())!
+      return (second.x - (first.x + first.width)) / (first.height / CHIP_HEIGHT)
+    }
+    // The widths are measured after the first layout: the gap settles at the layout's own.
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
+    // Zoomed out, the same.
+    await page.keyboard.down('Control')
+    await page.mouse.move(600, 300)
+    await page.mouse.wheel(0, 400)
+    await page.keyboard.up('Control')
+    await page.waitForTimeout(500)
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
   })
 
   test('a body that never ran shows `not run`', async ({ editorPage, page }) => {
@@ -279,6 +313,43 @@ test.describe('Function frames', () => {
     await expect(body.nth(1)).toHaveClass(/pending/)
     // Not hidden like the body of a lambda that did not run: its siblings' values show.
     await expect(body.nth(1)).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('a frame whose body never ran is as tall as its content, though a body visualization is shown', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleTotal(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await page.waitForTimeout(700)
+    const box = async (target: Locator) => (await target.boundingBox())!
+    const frameBox = await box(frame(page))
+    const returnBox = await box(frameReturn(frame(page)))
+    const lastBody = await box(body.nth(1))
+    // Nothing is drawn, nothing is reserved: the `return` chip follows the last body node with the
+    // usual gap, and the frame ends a padding below it.
+    expect(returnBox.y - (lastBody.y + lastBody.height)).toBeLessThanOrEqual(RETURN_GAP + 4)
+    expect(frameBox.y + frameBox.height - (returnBox.y + returnBox.height)).toBeLessThanOrEqual(
+      FRAME_PADDING_BOTTOM + 4,
+    )
+    await expect(anyVisualization(body.nth(0))).toHaveCount(0)
+    // The visualization is on, only not drawn: once the lambda runs it has its room, and it gives
+    // the room up again when it does not.
+    setMockCallSampleTotal(3)
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect
+      .poll(async () => (await box(frame(page))).height)
+      .toBeGreaterThan(frameBox.height + 100)
+    setMockCallSampleTotal(0)
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect.poll(async () => (await box(frame(page))).height).toBe(frameBox.height)
   })
 
   test('an engine without call sampling opens the frame with no stepper and does not dim the body', async ({

@@ -2,7 +2,11 @@
  * @file Pinning or resizing the visualization of a function frame's body node lays out its host;
  * the host's own visualization hangs below its frame.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  answeredFrameSample,
+  callSampleEntry,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
@@ -32,6 +36,9 @@ const spans = {
   grossExpr: rangeOf('item * 2'),
   roundExpr: rangeOf('gross.round'),
   after: rangeOf('42'),
+  lambda: rangeOf(`item->
+        gross = item * 2
+        gross.round`),
 } satisfies Record<string, SourceRange>
 
 /** The graph with the frame open, every node placed and measured. */
@@ -132,4 +139,39 @@ test("the host's edges leave from below its message and visualization, not throu
   const after = store.openFrames.get(nodeId('host'))!.layout
   expect(hostSource().bottom).toBe(after.hostVisualizationTop + 200)
   expect(hostSource().left).toBeLessThanOrEqual(after.rect.left)
+})
+
+test('a body visualization takes no room while the lambda did not run, as it is not drawn then', () => {
+  const ctx = setup()
+  const { store, nodeId, eid, executionContext } = ctx
+  const lambda = eid('lambda')
+  const height = () => store.openFrames.get(nodeId('host'))!.layout.rect.height
+  const bare = height()
+  store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
+  const gross = store.db.idFromExternal(nodeId('grossExpr'))!
+  store.db.updateMetadata(gross, ctx.mod.get(gross).nodeMetadata)
+  // Awaiting an answer (the frame has no sample yet): the room is kept, so the frame does not jump
+  // between one call and the next.
+  const reserved = height()
+  expect(reserved).toBeGreaterThanOrEqual(bare + 400)
+  // Sampled: the visualization is drawn.
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(callSampleEntry(lambda, 1, 3, { status: 'sampled' })),
+  )
+  expect(height()).toBe(reserved)
+  // The lambda did not run (any of the three ways): nothing is drawn, nothing is reserved.
+  for (const status of ['notEvaluated', 'notFound', 'notReached'] as const) {
+    executionContext.frameSamples.set(
+      lambda,
+      answeredFrameSample(callSampleEntry(lambda, 1, 0, { status })),
+    )
+    expect(height()).toBe(bare)
+  }
+  // A call beyond the last that ran, with calls to step back to, is not "did not run".
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(callSampleEntry(lambda, 5, 3, { status: 'notReached' })),
+  )
+  expect(height()).toBe(reserved)
 })

@@ -209,6 +209,7 @@ export function createGraphStore(
     (id) => nodeState.nodeBareSizes.get(id),
     (id) => nodeState.nodeHasMessage.get(id),
     (id) => nodeState.nodeMessageWidths.get(id),
+    (hostId) => frameBodyNotRun(hostId),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -671,6 +672,21 @@ export function createGraphStore(
     if (frame == null) return false
     const state = proj.executionContext.frameSamples.get(frame.lambdaId)?.state ?? 'pending'
     return state !== 'sampled' && state !== 'unsupported'
+  }
+  /**
+   * Whether the lambda of a host's open frame did not run in the last run (it was not evaluated,
+   * not found, or ran no call): its body nodes draw no visualization, so none has room in the frame.
+   * Not while a call is merely awaited or beyond the last that ran: the frame keeps its size then.
+   */
+  function frameBodyNotRun(hostId: NodeId): boolean {
+    const lambdaId = db.getNodeFrame(hostId)?.lambdaId
+    const sample = lambdaId != null ? proj.executionContext.frameSamples.get(lambdaId) : undefined
+    if (sample == null) return false
+    return (
+      sample.state === 'notEvaluated' ||
+      sample.state === 'notFound' ||
+      (sample.state === 'notReached' && sample.entry?.totalCalls === 0)
+    )
   }
   db.useFrameSamples((lambdaId) => proj.executionContext.frameSamples.get(lambdaId))
 
