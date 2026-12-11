@@ -192,6 +192,27 @@ test.describe('Function frames', () => {
     expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
   })
 
+  test('the failed chip stays, dimmed, while the answer to a step is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleFailed(1)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    await expect(chip).toHaveCSS('opacity', '1')
+    setMockCallSampleDelay(1500)
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    // The answer is out: the stepper has no sample yet, and the count is still there.
+    await expect(chip).toHaveText('1 failed')
+    await expect(chip).not.toHaveCSS('opacity', '1')
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(chip).toHaveCSS('opacity', '1')
+    await expect(chip).toHaveText('1 failed')
+  })
+
   test('no chip while no call failed', async ({ editorPage, page }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')

@@ -24,8 +24,11 @@ const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
-// The accepted sample's count: shown beside the stepper only while there is a stepper.
-const failedCalls = computed(() => sample.value?.failedCalls ?? 0)
+// The failed count, shown beside the stepper only while there is a stepper. While the answer to a
+// step is awaited the last known count stays (dimmed), as the stepper keeps its last total.
+const failedCalls = computed(() =>
+  project.executionContext.knownFailedCalls(props.openFrame.frame.lambdaId),
+)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
 // The sample is dropped while the answer to a new selection is awaited: step within the last total.
@@ -94,7 +97,7 @@ onUnmounted(() =>
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
       <template v-else>
         <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
-        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" />
+        <FrameFailedChip v-if="failedCalls > 0" :count="failedCalls" :pending="sample == null" />
       </template>
     </div>
     <FrameInputChip

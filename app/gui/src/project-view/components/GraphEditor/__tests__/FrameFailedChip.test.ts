@@ -16,3 +16,10 @@ test('is display only: it has no button and takes no pointer input', () => {
   expect(wrapper.attributes('data-testid')).toBe('frame-failed')
   expect(wrapper.attributes('title')).toContain('3')
 })
+
+test('a count kept while the answer to a step is awaited is dimmed', () => {
+  const wrapper = mount(FrameFailedChip, { props: { count: 2, pending: true } })
+  expect(wrapper.text()).toBe('2 failed')
+  expect(wrapper.classes()).toContain('pending')
+  expect(chip(2).classes()).not.toContain('pending')
+})

@@ -3,12 +3,17 @@
  * How many calls of a function frame's body failed, as a small chip beside the stepper. Display
  * only: the calls are found with the stepper.
  */
-defineProps<{ count: number }>()
+defineProps<{
+  count: number
+  /** The count is the last known one: the answer to a step is awaited. It is dimmed meanwhile. */
+  pending?: boolean
+}>()
 </script>
 
 <template>
   <span
     class="FrameFailedChip"
+    :class="{ pending }"
     data-testid="frame-failed"
     :title="`${count} of the calls of this function failed`"
     v-text="`${count} failed`"
@@ -30,5 +35,9 @@ defineProps<{ count: number }>()
   /* Display only: it neither takes the pointer nor looks like a button. */
   pointer-events: none;
   user-select: none;
+  transition: opacity 0.15s;
+  &.pending {
+    opacity: 0.55;
+  }
 }
 </style>
