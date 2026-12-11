@@ -200,7 +200,6 @@ watch(
 providePopoverRoot(rootNode)
 
 const nodeMessage = useNodeMessage({
-  projectStore,
   graphDb: graph.db,
   expand: () => nodeHovered.value || selected.value,
   nodeId,

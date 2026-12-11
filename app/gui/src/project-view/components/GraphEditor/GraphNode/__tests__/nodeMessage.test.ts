@@ -44,10 +44,6 @@ test('the panic of a body node, in the sampled call, is its message', async () =
     evaluationId: 0,
   })
   const { visibleMessage } = useNodeMessage({
-    projectStore: {
-      computedValueRegistry: registry,
-      dataflowErrors: { lookup: () => undefined },
-    } as never,
     graphDb: store.db,
     expand: true,
     nodeId: nodeId('grossExpr'),
@@ -78,10 +74,6 @@ test('the error text of a body node comes from the snapshot, as an ordinary node
   }
   const messageOf = (name: 'grossExpr' | 'host') =>
     useNodeMessage({
-      projectStore: {
-        computedValueRegistry: registry,
-        dataflowErrors: { lookup: () => undefined },
-      } as never,
       graphDb: store.db,
       expand: true,
       nodeId: nodeId(name),

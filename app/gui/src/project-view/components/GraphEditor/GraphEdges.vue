@@ -23,13 +23,7 @@ import { Err, Ok, unwrapOr, unwrapOrWithLog } from 'enso-common/src/utilities/da
 import { computed } from 'vue'
 import ContextMenuTrigger from '../ContextMenuTrigger.vue'
 
-const {
-  projectNames: projectNames,
-  store: project,
-  module,
-  graph,
-  suggestionDb,
-} = useCurrentProject()
+const { projectNames: projectNames, module, graph, suggestionDb } = useCurrentProject()
 const selection = useGraphSelection(true)
 const interaction = injectInteractionHandler()
 const connectionToast = useToast.error()
@@ -146,8 +140,7 @@ async function createEdge(source: AstId, target: PortId) {
         projectNames.value.parseProjectPathRaw(graph_.getPortExpectedType(target) ?? ''),
         undefined,
       )
-      const connectionType =
-        project.value.computedValueRegistry.getExpressionInfo(sourceNode)?.typeInfo
+      const connectionType = graph_.db.getExpressionInfo(sourceNode)?.typeInfo
       // Check if type cast to the target type is both possible and necessary.
       const findCompatibleType = (
         list: ProjectPath[] | undefined,

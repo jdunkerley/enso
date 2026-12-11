@@ -1,6 +1,5 @@
 import type { NodeId } from '$/providers/openedProjects/graph'
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import type { ProjectStore } from '$/providers/openedProjects/project'
 import type { ToValue } from '$/utils/reactivity'
 import type GraphNodeMessage from '@/components/GraphEditor/GraphNodeMessage.vue'
 import {
@@ -15,14 +14,13 @@ import type { ComponentProps } from 'vue-component-type-helpers'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
 interface NodeMessageOptions {
-  projectStore: ProjectStore
   graphDb: GraphDb
   expand: ToValue<boolean>
   nodeId: ToValue<NodeId>
 }
 
 /** Composable managing messages (warnings, errors, etc.) associated with a node. */
-export function useNodeMessage({ projectStore, graphDb, expand, nodeId }: NodeMessageOptions) {
+export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) {
   const inputExternalIds = computed(() => {
     const externalIds = new Array<ExternalId>()
     for (const inputId of graphDb.nodeDependents.reverseLookup(toValue(nodeId))) {
