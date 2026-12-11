@@ -31,7 +31,10 @@ interface PartialVec2 {
  * which only their frame places.
  */
 export function snapTargets(
-  nodes: ReadonlyMap<NodeId, { frameHost: NodeId | undefined }>,
+  nodes: {
+    keys(): Iterable<NodeId>
+    get(id: NodeId): { frameHost: NodeId | undefined } | undefined
+  },
   dragged: { has(id: NodeId): boolean },
 ): Iterable<NodeId> {
   return iter.filter(nodes.keys(), (id) => !dragged.has(id) && nodes.get(id)?.frameHost == null)
