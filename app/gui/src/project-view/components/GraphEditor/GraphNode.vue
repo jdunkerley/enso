@@ -142,15 +142,13 @@ const readonlyBlockers = Object.fromEntries([
   ],
 ])
 /**
- * The node is inside a function frame whose body never ran (zero calls): it has no value for any
- * call, so it shows none, rather than one left from an earlier run.
+ * The node is inside a function frame that has no values to show: the engine has not answered the
+ * frame's call yet (pending), or the body never ran. It is dimmed and shows no value, message or
+ * visualization, rather than those of another call or an earlier run.
  */
-const frameNotRun = computed(() => {
+const frameValuesHidden = computed(() => {
   const host = props.node.frameHost
-  const lambdaId = host != null ? graph.db.getNodeFrame(host)?.lambdaId : undefined
-  return (
-    lambdaId != null && projectStore.executionContext.callSamples.get(lambdaId)?.totalCalls === 0
-  )
+  return host != null && graph.frameBodyValuesHidden(host)
 })
 
 const scale = computed(() => navigator?.scale ?? 1)
@@ -195,12 +193,18 @@ watch(
 
 providePopoverRoot(rootNode)
 
-const { visibleMessage, hiddenMessage } = useNodeMessage({
+const nodeMessage = useNodeMessage({
   projectStore,
   graphDb: graph.db,
   expand: () => nodeHovered.value || selected.value,
   nodeId,
 })
+const visibleMessage = computed(() =>
+  frameValuesHidden.value ? undefined : nodeMessage.visibleMessage.value,
+)
+const hiddenMessage = computed(() =>
+  frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
+)
 
 const detailedView = computed<boolean>(
   () => nodeSelection != null && nodeSelection.isSoleSelection(nodeId.value),
@@ -296,7 +300,7 @@ const {
   isFocused: detailedView,
   typeinfo: () => expressionInfo.value?.typeInfo,
   dataSource: () => ({ type: 'node', nodeId: props.node.rootExpr.externalId }) as const,
-  hidden: computed(() => props.edited || frameNotRun.value),
+  hidden: computed(() => props.edited || frameValuesHidden.value),
   emit,
   onResizingChange: setVisualizationResizing,
 })
@@ -465,7 +469,7 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
     readonly: readonly.value,
-    frameNotRun: frameNotRun.value,
+    frameNoValues: frameValuesHidden.value,
   }
 })
 
@@ -739,7 +743,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
   height: 100%;
 }
 
-.frameNotRun {
+.frameNoValues {
   opacity: 0.5;
 }
 

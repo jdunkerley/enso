@@ -140,11 +140,14 @@ Read-only for now (#977):
   displacement, tidy up, the snap grid, the appearance cache, collapsing (a body
   node counts as its host), the MCP tools (the lambda is part of the host's
   code) and the store's `deleteNodes`, `setNodeContent` and `setNodePosition(s)`
-  do. `getIdentDefiningNode` finds the nodes of the graph only. A frame with
-  zero calls clears its lines' values, and a node that has held no lambda for a
-  second (`staleFrameMetadata.ts`, counted from the last change; never while its
-  code has a syntax error) loses its `frame` metadata. Editing the lambda in the
-  code editor passes through states without one, and the frame survives those.
+  do. `getIdentDefiningNode` finds the nodes of the graph only. A frame's body
+  shows no values (`GraphDb.getExpressionInfo` hides them, and the body nodes
+  are dimmed with no message or visualization) until the engine has answered the
+  frame's call, and never when the lambda ran zero times
+  (`graph.frameBodyValuesHidden`). A node that has held no lambda for a second
+  (`staleFrameMetadata.ts`, counted from the last change; never while its code
+  has a syntax error) loses its `frame` metadata. Editing the lambda in the code
+  editor passes through states without one, and the frame survives those.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.

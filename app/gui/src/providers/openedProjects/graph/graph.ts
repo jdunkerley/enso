@@ -604,17 +604,19 @@ export function createGraphStore(
         module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
     }, 'local:derivedMetadata')
   })
-  // A lambda that was never called has no values for its lines: show none, not those of an earlier
-  // run (the input was longer then).
-  watchEffect(() => {
-    for (const [hostId, node] of db.nodeIdToNode.entries()) {
-      if (node.frameHost != null || !node.frame?.open) continue
-      const frame = db.getNodeFrame(hostId)
-      if (frame == null) continue
-      if (proj.executionContext.callSamples.get(frame.lambdaId)?.totalCalls !== 0) continue
-      for (const line of frame.body) proj.computedValueRegistry.db.delete(line.externalId)
-    }
-  })
+  /**
+   * Whether the values in the body of a host's open frame are not shown: the engine has not
+   * answered the frame's call (a new call was chosen and its answer is awaited, or the selection
+   * failed), so the values it has are another call's; or the lambda never ran, so any value it
+   * has is from an earlier run (the input was longer then).
+   */
+  function frameBodyValuesHidden(hostId: NodeId): boolean {
+    const frame = db.getNodeFrame(hostId)
+    if (frame == null) return false
+    const sample = proj.executionContext.callSamples.get(frame.lambdaId)
+    return sample == null || sample.totalCalls === 0
+  }
+  db.hideFrameBodyValues(frameBodyValuesHidden)
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
@@ -920,6 +922,7 @@ export function createGraphStore(
     setNodesVisualization,
     setNodePositions,
     setNodeFrame,
+    frameBodyValuesHidden,
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
     frameInputHosts: frames.inputHosts,

@@ -119,7 +119,7 @@ test.describe('Function frames', () => {
     await expect(frame(page).getByTestId('frame-not-run')).toHaveText('not run')
     await expect(frame(page).getByTestId('frame-stepper')).toHaveCount(0)
     // Its body nodes show no value from an earlier run.
-    await expect(bodyNodes(page).first()).toHaveClass(/frameNotRun/)
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
   })
 
   test('hover works in a body node, editing does not', async ({ editorPage, page }) => {

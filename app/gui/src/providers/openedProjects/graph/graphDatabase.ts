@@ -260,9 +260,25 @@ export class GraphDb {
     return undefined
   }
 
-  /** TODO: Add docs */
+  /** Whether the values in the body of a host's open frame are hidden. See {@link hideFrameBodyValues}. */
+  private frameBodyValuesHidden: (hostId: NodeId) => boolean = () => false
+
+  /**
+   * Hide the values of every expression in the body of a host's open frame while `hidden(host)`:
+   * those the engine has are for another call than the one the frame shows, or the lambda never
+   * ran. Values reported meanwhile stay hidden too.
+   */
+  hideFrameBodyValues(hidden: (hostId: NodeId) => boolean) {
+    this.frameBodyValuesHidden = hidden
+  }
+
+  /** The value the engine last reported for the expression, unless it is hidden (a frame's body). */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
+    const astId = isUuid(id) ? this.idFromExternal(id) : id
+    const nodeId = this.getExpressionNodeId(astId)
+    const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
+    if (host != null && this.frameBodyValuesHidden(host)) return undefined
     return this.valuesRegistry.getExpressionInfo(externalId)
   }
 
