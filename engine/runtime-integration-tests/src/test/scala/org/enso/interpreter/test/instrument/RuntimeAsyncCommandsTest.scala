@@ -939,4 +939,114 @@ class RuntimeAsyncCommandsTest
     repliesData.map(new String(_)).sorted shouldEqual List("42", "85")
   }
 
+  // === Aborted runs (Note [Cancelling A Guest Task Interrupts It] in
+  // ThreadManager) ===========================================================
+
+  /** A program whose run prints `started`, a `tick` every 100 ms for 31 ticks
+    * and then `done`.
+    *
+    * An edit is no test of this: it aborts the running jobs softly
+    * (`abortAllJobs`), which waits up to 50 s for the run to end before it
+    * cancels it.
+    */
+  private val longRunningCode =
+    """from Standard.Base import all
+      |polyglot java import java.lang.Thread
+      |
+      |loop n s=0 =
+      |    if s > n then s else
+      |        IO.println "tick"
+      |        Thread.sleep 100
+      |        @Tail_Call loop n s+1
+      |
+      |main =
+      |    IO.println "started"
+      |    loop 30
+      |    IO.println "done"
+      |""".stripMargin.linesIterator.mkString("\n")
+
+  /** Opens the program, pushes `main` and returns once its run has started. */
+  private def startLongRun(contextId: UUID): Unit = {
+    val moduleName = "Enso_Test.Test.Main"
+    val requestId  = UUID.randomUUID()
+    val contents   = new Metadata().appendToCode(longRunningCode)
+    val mainFile   = context.writeMain(contents)
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    val item1 = Api.StackItem.ExplicitCall(
+      Api.MethodPointer(moduleName, moduleName, "main"),
+      None,
+      Vector()
+    )
+    context.send(
+      Api.Request(requestId, Api.PushContextRequest(contextId, item1))
+    )
+    context.receiveNIgnoreExpressionUpdates(
+      1
+    ) should contain theSameElementsAs Seq(
+      Api.Response(requestId, Api.PushContextResponse(contextId))
+    )
+    if (!context.out.awaitOnText(exact = false, "started")) {
+      fail("Program start timed out")
+    }
+    // a few ticks into the run
+    Thread.sleep(300)
+  }
+
+  /** Receives until nothing arrives for `quietSeconds`: longer than a whole
+    * run, and than what is left of the aborted one, so a run that is not
+    * stopped is still seen.
+    */
+  private def receiveUntilQuiet(quietSeconds: Long): Seq[Api.Response] = {
+    val received = scala.collection.mutable.ListBuffer[Api.Response]()
+    var next     = context.receiveWithTimeout(quietSeconds)
+    while (next.isDefined) {
+      received ++= next
+      next = context.receiveWithTimeout(quietSeconds)
+    }
+    received.toSeq
+  }
+
+  private def outputLines(): List[String] =
+    context.out.toString.linesIterator.toList
+
+  it should "stop the guest code of a run aborted by a recompute" in {
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    startLongRun(contextId)
+
+    context.send(
+      Api.Request(
+        requestId,
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(InvalidatedExpressions.All()),
+          None,
+          Seq()
+        )
+      )
+    )
+    val responses = receiveUntilQuiet(8)
+    responses should contain(
+      Api.Response(requestId, Api.RecomputeContextResponse(contextId))
+    )
+    responses should contain(context.executionComplete(contextId))
+
+    // the aborted run printed a few ticks and stopped; the next one printed
+    // `started`, 31 ticks and `done`. Not stopped, the aborted run would print
+    // `done` too.
+    val out = outputLines()
+    out.count(_ == "done") shouldEqual 1
+    out.count(_ == "started") shouldEqual 1
+    out.count(_ == "tick") should be < 45
+  }
+
 }
