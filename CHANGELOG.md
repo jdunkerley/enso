@@ -429,9 +429,11 @@
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
-  them in an argument's type. `(name : Type)` in a function type's parameter
-  position is now always such a name, even when a variable or method of that
-  name exists. A name starting with an upper-case letter in that position, as in
+  them in an argument's type. A method that returns a function, or a field whose
+  type is a function type, now has that function type as its result type in the
+  IDE's suggestions. `(name : Type)` in a function type's parameter position is
+  now always such a name, even when a variable or method of that name exists. A
+  name starting with an upper-case letter in that position, as in
   `(Integer : Text) -> Integer`, and a named result, as in
   `Integer -> (x : Integer)`, are compile errors, even where the name exists
   (they compiled before but meant nothing). The standard library's `map`,
