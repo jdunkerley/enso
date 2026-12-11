@@ -4420,6 +4420,39 @@ class SuggestionBuilderTest extends AnyWordSpecLike with Matchers {
     function.get.returnType shouldEqual "(item : Integer) -> Integer"
   }
 
+  "keep the grouping of a union applied to a type in a labelled parameter" in {
+    val code =
+      """|foo : ((items : Vector (Text | Integer)) -> Any) -> Any
+         |foo function = function [1]
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    val function = method.get.arguments.find(_.name == "function")
+    function shouldBe defined
+    function.get.reprType shouldEqual "(items : Vector (Text | Integer)) -> Any"
+  }
+
+  "keep the grouping of a union applied to a type in an unlabelled parameter" in {
+    val code =
+      """|foo : (Vector (Text | Integer) -> Any) -> Vector (Text | Integer) -> Any
+         |foo function items = function items
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "foo" => s
+    }
+    method shouldBe defined
+    method.get.arguments.map(a => (a.name, a.reprType)) shouldEqual Seq(
+      ("function", "(Vector (Text | Integer)) -> Any"),
+      ("items", "Vector (Text | Integer)")
+    )
+  }
+
   "parse method with partially inlined types (2)" in {
     val code =
       """|import Standard.Base.Data.Text.Text

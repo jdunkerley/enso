@@ -777,8 +777,18 @@ final class SuggestionBuilder[A: IndexedSource](
             }
           s"${operand(l, isLeft = true)} $op ${operand(r, isLeft = false)}"
         case TypeArg.Application(fun, args) =>
+          // An operand that is a union or a binary keeps its brackets:
+          // `Vector (Text | Integer)`, not `Vector Text | Integer`. A function
+          // type or an application brackets itself below level 0.
+          def operand(t: TypeArg): String =
+            t match {
+              case TypeArg.Sum(None, vs) if vs.size > 1 =>
+                s"(${go(t, level + 1)})"
+              case _: TypeArg.Binary => s"(${go(t, level + 1)})"
+              case _                 => go(t, level + 1)
+            }
           val funText  = go(fun, level)
-          val argsList = args.map(go(_, level + 1)).mkString(" ")
+          val argsList = args.map(operand).mkString(" ")
           val typeName = s"$funText $argsList"
           if (level > 0) s"($typeName)" else typeName
         case TypeArg.Sum(Some(n), _) => n.toString
