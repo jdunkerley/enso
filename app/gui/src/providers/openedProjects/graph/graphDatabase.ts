@@ -489,8 +489,10 @@ export class GraphDb {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
       const savedPosition = pos && new Vec2(pos.x, pos.y)
-      // A body node's place is laid out by the graph store from its host and `framePosition`;
-      // until then it sits on its host, never unplaced (which would make it place itself).
+      // A body node's place is laid out by the graph store: stacked under its host in code order.
+      // A saved position is not read for it (`nodeMetadataToFile` writes (0, 0) for a node with
+      // a visualization and no position); until the layout, it sits on its host, never unplaced
+      // (which would make it place itself).
       const hostPosition =
         frameHost != null ? this.nodeIdToNode.getUntracked(frameHost)?.position : undefined
       const metadataFields = {
@@ -500,7 +502,6 @@ export class GraphDb {
               hostPosition
             : Vec2.Zero
           : (savedPosition ?? Vec2.Infinity),
-        framePosition: frameHost != null ? savedPosition : undefined,
         height: pos?.h,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
@@ -608,9 +609,7 @@ export class GraphDb {
     const newPos = changes.get('position')
     if (newPos) {
       const newPosVec = new Vec2(newPos.x, newPos.y)
-      if (node.frameHost != null) {
-        if (!node.framePosition?.equals(newPosVec)) node.framePosition = newPosVec
-      } else if (!newPosVec.equals(node.position)) node.position = newPosVec
+      if (node.frameHost == null && !newPosVec.equals(node.position)) node.position = newPosVec
       if (newPos.h !== node.height) node.height = newPos.h
     }
     if (changes.has('frame') && node.frameHost == null) {
@@ -760,7 +759,6 @@ export class GraphDb {
       argIndex: undefined,
       isExpanded: false,
       frameHost: undefined,
-      framePosition: undefined,
       frame: undefined,
     }
     const bindingId = pattern.id
@@ -907,12 +905,10 @@ export interface OutputNodeData extends AllNodeFieldsFromAst {
 
 export interface NodeDataFromMetadata {
   /**
-   * Where the node is drawn. For a node in a frame it is laid out by the graph store from its
-   * host and {@link framePosition}.
+   * Where the node is drawn. For a node in a frame it is laid out by the graph store: stacked under
+   * its host, whatever position the metadata holds.
    */
   position: Vec2
-  /** For a node in a frame: its saved position relative to the frame, if it has one. */
-  framePosition: Vec2 | undefined
   /** The function frame hanging below this node, if it has been opened. */
   frame: { open: boolean; call: number } | undefined
   height: number | undefined

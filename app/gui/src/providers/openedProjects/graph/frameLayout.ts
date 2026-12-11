@@ -55,7 +55,11 @@ export interface FrameLayoutInput {
 /** One body node of a frame. */
 export interface FrameLayoutBodyNode {
   size: Vec2 | undefined
-  framePosition: Vec2 | undefined
+  /**
+   * Where the node is placed relative to the frame, if it is not stacked. The graph store never
+   * sets it: a body node's saved position is not read, since body nodes cannot be dragged.
+   */
+  framePosition?: Vec2 | undefined
   /**
    * Whether the node has a message below it. The frame reserves its height and, when `messageWidth`
    * is known, its width, so the message is never drawn across the frame's border or its output port.

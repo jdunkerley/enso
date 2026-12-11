@@ -110,7 +110,6 @@ export function useFrames(
         const id = asNodeId(line.externalId)
         return {
           size: nodeSize(id, overrides),
-          framePosition: db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
         }

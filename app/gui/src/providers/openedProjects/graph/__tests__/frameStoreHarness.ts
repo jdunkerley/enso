@@ -32,11 +32,14 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   spans: T,
   hostSpan: keyof T & string,
   frame: { open: boolean; call: number } | undefined,
+  /** Runs on the parsed module before the store reads it: put metadata on the nodes. */
+  prepare?: (mod: Ast.MutableModule, id: (name: keyof T & string) => Ast.AstId) => void,
 ) {
   const { ast, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = ast.module.get(id(hostSpan))
   assert(host instanceof Ast.MutableApp)
   if (frame) host.mutableNodeMetadata().set('frame', frame)
+  prepare?.(ast.module, id)
   const func = iter.first(ast.statements())
   assert(func instanceof Ast.FunctionDef)
   const mod = ast.module
