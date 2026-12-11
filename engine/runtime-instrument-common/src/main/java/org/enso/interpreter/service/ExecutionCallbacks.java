@@ -316,7 +316,10 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     RuntimeCache.CacheOfferResult newValueCached;
     if (!isPanic) {
       newValueCached = cache.offer(nodeId, result);
-      cache.putCall(nodeId, call);
+      if (!info.isInSampledLambda()) {
+        // Note [A Sampled Body Holds No Method Calls Of The Frame]
+        cache.putCall(nodeId, call);
+      }
     } else {
       newValueCached = new RuntimeCache.CacheOfferResult(false, false);
     }
@@ -349,6 +352,23 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       methodCallsCache.setExecuted(nodeId);
     }
   }
+
+  /* Note [A Sampled Body Holds No Method Calls Of The Frame]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * After a run, every expression whose method call is in the frame's cache
+   * and that did not run is reported again, from the cache, so that a node
+   * whose value came from the cache keeps its method pointer
+   * (ProgramExecutionSupport, the `notExecuted` updates). That update has no
+   * value: its payload is a plain value of the cached type. The expressions
+   * of a sampled lambda's body run only in the runs that sample it, so in any
+   * other run (the frame closed, the host taken from the cache) they would be
+   * reported that way, with the type of whichever call ran last. When that
+   * call failed the cached type is Panic, and the panic the IDE had shown on
+   * the node turned into a plain value of type Panic. So their method calls
+   * are not stored in the frame's cache: a body expression is reported only
+   * by a run that samples its lambda, with the update the sampled call gives
+   * it (which carries its own method call).
+   */
 
   @CompilerDirectives.TruffleBoundary
   @Override

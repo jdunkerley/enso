@@ -1890,4 +1890,63 @@ class RuntimeCallSampleTest
     )
     sampleUpdates(receiveExecution(contextId)) shouldBe empty
   }
+
+  // D4: the failing body expression of `bad` was shown as a plain value
+  it should "report a failing body expression only as a panic" in {
+    val lambda = "item->\n        rate * item"
+    val program = lambdaProgram(
+      "[12.5, 'n/a', 20]",
+      s"prices.map $lambda",
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("body", lambda, "rate * item")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val body = program.id("body")
+    val message =
+      "Type error: expected `that` to be Integer, but got Text."
+
+    val first = setCallSample(contextId, program.id("lambda"), Some(1))
+    updatesFor(first, body).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload.Value()
+    )
+
+    // as the host gets it, with the body where the panic started
+    val failed = setCallSample(contextId, program.id("lambda"), Some(2))
+    updatesFor(failed, body).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload.Panic(message, Seq(body, program.id("result")))
+    )
+    updatesFor(failed, program.id("result")).map(_.payload) shouldEqual Seq(
+      Api.ExpressionUpdate.Payload.Panic(message, Seq(program.id("result")))
+    )
+
+    // the host is a panic, so it is never cached and runs again: the body
+    // is the sampled call's panic again, never a plain value
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    updatesFor(receiveExecution(contextId), body).map(_.payload).foreach {
+      _ shouldEqual Api.ExpressionUpdate.Payload
+        .Panic(message, Seq(body, program.id("result")))
+    }
+
+    // runs that do not sample the call say nothing about the body
+    updatesFor(
+      setCallSample(contextId, program.id("lambda"), None),
+      body
+    ) shouldBe empty
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    updatesFor(receiveExecution(contextId), body) shouldBe empty
+  }
 }
