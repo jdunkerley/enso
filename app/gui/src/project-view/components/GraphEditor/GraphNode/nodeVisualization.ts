@@ -28,6 +28,11 @@ interface NodeVisualizationOptions {
   typeinfo: ToValue<Opt<TypeInfo>>
   dataSource: ToValue<Opt<VisualizationDataSource | RawDataSource>>
   hidden: ToValue<boolean>
+  /**
+   * The visualization is not rendered at all, its metadata kept: the node is in a function frame
+   * whose values are hidden, and it would show another call's data.
+   */
+  suppressed?: ToValue<boolean>
   emit: Emit
   /** A handle drag on the visualization started or ended. */
   onResizingChange?: (resizing: boolean) => void
@@ -44,6 +49,7 @@ export function useNodeVisualization({
   typeinfo,
   dataSource,
   hidden,
+  suppressed,
   emit,
   onResizingChange,
 }: NodeVisualizationOptions) {
@@ -92,6 +98,12 @@ export function useNodeVisualization({
     if (!visible && visualizationHovered.value) visualizationHovered.value = false
   })
 
+  const isSuppressed = computed(() => toValue(suppressed) ?? false)
+  // Its resize handles go with it: a drag on them that was in progress has ended.
+  watch(isSuppressed, (now) => {
+    if (now) onResizingChange?.(false)
+  })
+
   const effectiveHeight = ref<number>()
   const visibleVisHeight = computed((): number => {
     if (!isVisualizationVisible.value || toValue(hidden)) return 0
@@ -104,7 +116,7 @@ export function useNodeVisualization({
   })
   const visualization = computed((): ComponentProps<typeof GraphVisualization> => {
     return {
-      show: isVisualizationVisible.value,
+      show: isVisualizationVisible.value && !isSuppressed.value,
       width: visualizationWidth.value,
       nodeSize: toValue(nodeWidgetsSize),
       scale: toValue(scale),

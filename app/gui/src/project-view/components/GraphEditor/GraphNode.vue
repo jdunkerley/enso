@@ -301,6 +301,7 @@ const {
   typeinfo: () => expressionInfo.value?.typeInfo,
   dataSource: () => ({ type: 'node', nodeId: props.node.rootExpr.externalId }) as const,
   hidden: computed(() => props.edited || frameValuesHidden.value),
+  suppressed: frameValuesHidden,
   emit,
   onResizingChange: setVisualizationResizing,
 })

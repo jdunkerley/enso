@@ -367,4 +367,27 @@ test.describe('Function frames: layout', () => {
     await page.waitForTimeout(700)
     expect(await boxes()).toEqual(before)
   })
+
+  test('a body visualization is not shown while the answer to a step is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleDelay(1200)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    const frameBox = await frame(page).boundingBox()
+    // It would show call 1's data under call 2: hidden until call 2 is answered.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(anyVisualization(body.nth(0))).toHaveCount(0)
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+  })
 })
