@@ -1,19 +1,23 @@
-/** @file Where the parts of an open function frame are drawn, given its host's box. */
+/** @file Where the parts of an open function frame are drawn, given its host node's box. */
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 
-/** Space between the host node's box and the frame's top edge. */
-export const FRAME_MARGIN_TOP = 12
 /**
- * Where a node's message (an error, a panic, a warning) hangs: this far under the node's box, and
- * this tall (`GraphNodeMessage.vue`, `GraphNode.vue`'s `.afterNode`).
+ * Where a node's message (an error, a panic, a warning) hangs: this far under the node's box (under
+ * an open frame, the frame's), and this tall (`GraphNodeMessage.vue`, `GraphNode.vue`'s
+ * `.afterNode`).
  */
 export const NODE_MESSAGE_GAP = 5
 export const NODE_MESSAGE_HEIGHT = 24
 /** Inner horizontal padding of the frame. */
 export const FRAME_PADDING_X = 16
-/** From the frame's top edge to the stepper row. */
+/** From the host node's bottom to the stepper row: the frame's content starts below the node. */
 const STEPPER_TOP = 10
+/**
+ * From the frame's bottom (or the host's message under it) to the host's visualization: clear of
+ * the output port, which is drawn across the frame's bottom edge.
+ */
+export const HOST_VISUALIZATION_GAP = 8
 export const STEPPER_HEIGHT = 24
 /** From the stepper row to the input chips row. */
 const CHIPS_GAP = 8
@@ -38,11 +42,14 @@ export function chipWidth(name: string): number {
 
 /** What the layout of one frame needs. */
 export interface FrameLayoutInput {
-  /** The host node's box: the node and its visualization. */
-  hostBox: Rect
   /**
-   * Whether the host has a message below its box. The frame then hangs under the message: the
-   * message's height is reserved whether or not it is expanded, so hovering the host moves nothing.
+   * The host node's box, without its visualization: the node is the frame's header, on its top
+   * edge. The host's visualization hangs below the frame.
+   */
+  hostNode: Rect
+  /**
+   * Whether the host has a message. It hangs under the frame, above the host's visualization; its
+   * height is reserved whether or not it is expanded, so hovering the host moves nothing.
    */
   hostMessage?: boolean | undefined
   inputNames: readonly string[]
@@ -81,27 +88,41 @@ export interface FrameLayout {
   body: Vec2[]
   /** The centre of the output port, on the frame's bottom edge. */
   outputPort: Vec2
+  /** The top of the host's message, under the frame. */
+  hostMessageTop: number
+  /** The top of the host's visualization, under the frame and the host's message. */
+  hostVisualizationTop: number
+  /**
+   * The bottom of what hangs from the host above its visualization: the frame, and the host's
+   * message when it has one.
+   */
+  bottom: number
 }
 
 /**
- * Lay out an open frame below its host: the stepper, then the input chips in a row, then the body
- * nodes. A body node with a saved position is put there, relative to the frame's top-left corner,
- * but never left of the padding nor above the body's area (a saved position may come from when the
- * line was an ordinary node); the others are stacked top to bottom in code order. The output port
- * sits on the bottom edge, under the last body node. The frame is the union of its parts: it
- * contains every chip and body node, wherever they are.
+ * Lay out an open frame attached to its host: the host node sits on the frame's top edge, at its
+ * left (the edge runs through the node's vertical middle), and is the frame's header. Below the
+ * node come the stepper, then the input chips in a row, then the body nodes. A body node with a
+ * saved position is put there, relative to the frame's top-left corner, but never left of the
+ * padding nor above the body's area (a saved position may come from when the line was an ordinary
+ * node); the others are stacked top to bottom in code order. The output port sits on the bottom
+ * edge, under the last body node. The frame is the union of its parts: it contains every chip and
+ * body node, wherever they are, and is wide enough that the host never hangs off its right. The
+ * host's message and visualization hang below the frame, in that order: they describe the result
+ * of the whole call, which leaves the frame through its output port.
  */
 export function layoutFrame({
-  hostBox,
+  hostNode,
   hostMessage,
   inputNames,
   inputWidths,
   body,
 }: FrameLayoutInput): FrameLayout {
-  const messageSpace = hostMessage ? NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT : 0
-  const origin = new Vec2(hostBox.left, hostBox.bottom + messageSpace + FRAME_MARGIN_TOP)
-  const stepperPos = origin.add(new Vec2(FRAME_PADDING_X, STEPPER_TOP))
-  const chipsTop = STEPPER_TOP + STEPPER_HEIGHT + CHIPS_GAP
+  const origin = new Vec2(hostNode.left, hostNode.top + hostNode.height / 2)
+  // Relative to the frame's top edge: the content starts below the node.
+  const stepperTop = hostNode.bottom - origin.y + STEPPER_TOP
+  const stepperPos = origin.add(new Vec2(FRAME_PADDING_X, stepperTop))
+  const chipsTop = stepperTop + STEPPER_HEIGHT + CHIPS_GAP
   let chipX = FRAME_PADDING_X
   const inputs = inputNames.map((name, index) => {
     const width = inputWidths?.[index] ?? chipWidth(name)
@@ -130,16 +151,22 @@ export function layoutFrame({
   const portY = bodyBottom + OUTPUT_GAP
   const width = Math.max(
     MIN_WIDTH,
-    hostBox.width,
+    hostNode.width + FRAME_PADDING_X,
     chipX - CHIP_GAP_X + FRAME_PADDING_X,
     bodyRight + FRAME_PADDING_X,
   )
   const portX = last ? last.rect.left + last.node.x / 2 : width / 2
+  const rect = new Rect(origin, new Vec2(width, portY))
+  const hostMessageTop = rect.bottom + NODE_MESSAGE_GAP
+  const bottom = hostMessage ? hostMessageTop + NODE_MESSAGE_HEIGHT : rect.bottom
   return {
-    rect: new Rect(origin, new Vec2(width, portY)),
+    rect,
     stepperPos,
     inputs,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     outputPort: origin.add(new Vec2(portX, portY)),
+    hostMessageTop,
+    hostVisualizationTop: bottom + HOST_VISUALIZATION_GAP,
+    bottom,
   }
 }

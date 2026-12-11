@@ -3,10 +3,12 @@ import { nodeBox } from '$/providers/openedProjects/graph/displacement'
 import {
   DEFAULT_BODY_NODE_SIZE,
   layoutFrame,
+  NODE_MESSAGE_HEIGHT,
   type FrameLayout,
 } from '$/providers/openedProjects/graph/frameLayout'
 import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, type GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import type { AstId } from '@/util/ast/abstract'
 import type { Opt } from '@/util/data/opt'
 import { Rect } from '@/util/data/rect'
@@ -38,10 +40,6 @@ export interface FrameOutputEdge {
 
 /** Half the size of the rectangle an edge leaving the output port starts from. */
 const OUTPUT_PORT_HALF_SIZE = new Vec2(8, 4)
-
-function rectOfBox(box: { left: number; top: number; right: number; bottom: number }): Rect {
-  return Rect.FromBounds(box.left, box.top, box.right, box.bottom)
-}
 
 /**
  * The open function frames of the graph, laid out below their hosts. Keeps the positions of the
@@ -102,7 +100,7 @@ export function useFrames(
     if (!host || !host.position.isFinite()) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
     return layoutFrame({
-      hostBox: rectOfBox(nodeBox(host.position, bare, host.vis)),
+      hostNode: new Rect(host.position, bare),
       hostMessage: hasMessage(hostId),
       inputNames: frame.inputs.map((input) => input.name),
       inputWidths: frame.inputs.map((input) => inputWidths.get(hostId)?.get(input.name)),
@@ -139,8 +137,33 @@ export function useFrames(
   })
 
   /**
+   * What hangs from a host below its open frame and is drawn: its message shown in full, and its
+   * visualization. Undefined when nothing is.
+   */
+  function belowFrame(hostId: NodeId, layout: FrameLayout): Rect | undefined {
+    const host = db.nodeIdToNode.get(hostId)
+    if (!host) return undefined
+    const left = host.position.x
+    const rects: Rect[] = []
+    const message = hasMessage(hostId) ? messageWidth(hostId) : undefined
+    if (message != null) {
+      rects.push(
+        new Rect(new Vec2(left, layout.hostMessageTop), new Vec2(message, NODE_MESSAGE_HEIGHT)),
+      )
+    }
+    if (host.vis?.visible) {
+      const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
+      const viz = visualizationSize(host.vis.width, host.vis.height, bare.x)
+      rects.push(new Rect(new Vec2(left, layout.hostVisualizationTop), viz))
+    }
+    return Rect.Bounding(...rects)
+  }
+
+  /**
    * Where an edge starts whose source is in an open frame: a lambda parameter starts at its input
-   * chip, and the host's own value at the frame's output port.
+   * chip, and the host's own value at the frame's output port. When the host's message or
+   * visualization hangs below the frame, the host's value starts below them, as an edge from a node
+   * with a visualization starts below the visualization: it never runs through them.
    */
   const sourceRects = computed(() => {
     const rects = new Map<AstId, Rect>()
@@ -149,10 +172,12 @@ export function useFrames(
         const chip = layout.inputs[index]
         if (chip) rects.set(input.pattern.id, chip)
       })
-      const port = new Rect(
+      const portRect = new Rect(
         layout.outputPort.sub(OUTPUT_PORT_HALF_SIZE),
         OUTPUT_PORT_HALF_SIZE.scale(2),
       )
+      const below = belowFrame(hostId, layout)
+      const port = below ? Rect.Bounding(portRect, below) : portRect
       for (const source of db.nodeOutputPorts.lookup(hostId)) rects.set(source, port)
       const root = db.idFromExternal(hostId)
       if (root) rects.set(root, port)
@@ -182,18 +207,17 @@ export function useFrames(
   })
 
   /**
-   * The size of the box a frame adds below its host when open, for the layout of the nodes
-   * around it. It is measured from the body nodes, with their visualizations; `overrides` say
-   * which of these are about to change.
+   * The extent of a host with its frame open, from the node's top, for the layout of the nodes
+   * around it: the node, the frame attached to it and the host's message under the frame. The
+   * host's visualization hangs below that (`nodeBox`). It is measured from the body nodes, with
+   * their visualizations; `overrides` say which of these are about to change.
    */
   function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
     const host = db.nodeIdToNode.get(hostId)
     const layout = frame && layoutOf(hostId, frame, overrides)
     if (!layout || !host) return undefined
-    const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
-    const hostBottom = nodeBox(host.position, bare, host.vis).bottom
-    return new Vec2(layout.rect.width, layout.rect.bottom - hostBottom)
+    return new Vec2(layout.rect.width, layout.bottom - host.position.y)
   }
 
   return {

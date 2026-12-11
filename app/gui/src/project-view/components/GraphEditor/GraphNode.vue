@@ -93,6 +93,12 @@ const nodeExecution = useNodeExecution()
 const nodeId = computed(() => asNodeId(props.node.rootExpr.externalId))
 const primaryApplication = computed(() => props.node.primaryApplication)
 /**
+ * The layout of the node's function frame, when it is open. The frame is attached to the node, and
+ * the node's message and visualization hang below it: they describe the result of the whole call,
+ * which leaves the frame through its output port.
+ */
+const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
+/**
  * A node inside a function frame is read-only: it cannot be edited, dragged, selected (so not
  * deleted) or connected. Hover and its visualization work as for any node.
  */
@@ -205,14 +211,15 @@ const visibleMessage = computed(() =>
 const hiddenMessage = computed(() =>
   frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
 )
-// An open function frame hangs below the message, shown in full or as an icon (the icon expands
-// when the node is hovered), so the graph store lays out around it.
+// Under an open function frame, the message hangs between the frame and the visualization. Its
+// room is kept whether it is shown in full or as an icon (the icon expands when the node is
+// hovered), so the graph store lays out around it and hovering moves nothing.
 watch(
   () => visibleMessage.value != null || hiddenMessage.value != null,
   (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
   { immediate: true },
 )
-// The message is wider than its node, so a frame reaches far enough right to contain it.
+// The message may be wider than its node: under an open frame, the host's edges start below it.
 const messageNode = ref<{ $el: HTMLElement }>()
 const messageSizeClientPx = useResizeObserver(() => messageNode.value?.$el, false)
 watch(
@@ -323,6 +330,21 @@ const {
   emit,
   onResizingChange: setVisualizationResizing,
 })
+/** Where the visualization's panel starts, from the node's top, when it hangs below a frame. */
+const visualizationPanelTop = computed(() => {
+  const frame = openFrameLayout.value
+  return frame && frame.hostVisualizationTop - props.node.position.y
+})
+/** Where the message starts, from the node's top, when it hangs below a frame. */
+const messageStyle = computed(() => {
+  const frame = openFrameLayout.value
+  if (!frame) return undefined
+  return {
+    top: `${frame.hostMessageTop - props.node.position.y}px`,
+    marginTop: 0,
+    transform: 'none',
+  }
+})
 
 watch(isVisualizationPreviewed, (newVal) => {
   if (newVal) {
@@ -416,8 +438,17 @@ watchEffect(() => {
   // A previewed visualization (modifier held while hovering) floats over the graph: it is not part
   // of the node's rectangle, so the node's edges and output port stay where they are.
   const vizInRect = !isVisualizationPreviewed.value
-  const width = Math.max(nodeDomSize.value.x, vizInRect ? visualizationWidth.value : 0)
-  const height = nodeDomSize.value.y + (vizInRect ? vizHeight.value : 0)
+  const vizWidth = vizInRect ? visualizationWidth.value : 0
+  const vizShown = vizInRect ? vizHeight.value : 0
+  const frame = openFrameLayout.value
+  // With its function frame open, the node, the frame attached to it, the message under the frame
+  // and the visualization under that are one box: what selection, dragging, snapping, fitting to
+  // the view and tidy up see of the node.
+  const width = Math.max(nodeDomSize.value.x, vizWidth, frame?.rect.width ?? 0)
+  const height =
+    frame ?
+      (vizShown > 0 ? frame.hostVisualizationTop + vizShown : frame.bottom) - props.node.position.y
+    : nodeDomSize.value.y + vizShown
   const newRect = new Rect(props.node.position, new Vec2(width, height))
   if (!prevNodeRect?.equals(newRect)) {
     emit('update:rect', newRect)
@@ -675,6 +706,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     />
     <GraphVisualization
       v-bind="visualization"
+      :panelTop="visualizationPanelTop"
       @createNodes="emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
@@ -729,6 +761,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       ref="messageNode"
       v-bind="visibleMessage"
       class="afterNode shiftWhenMenuVisible"
+      :style="messageStyle"
     />
     <div class="nodeBackground" :style="backgroundStyles" v-on="backgroundProgressEvents"></div>
   </div>

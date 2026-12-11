@@ -389,7 +389,12 @@ test('buildTidyModel: a name captured by a frame body is an input of the host, a
   expect(frameRateModel(true)).toEqual(closed)
 })
 
-test('tidy: a host with an open frame occupies its node and its frame, so nothing is put over it', () => {
+/**
+ * Tidy up the graph of {@link FRAME_CODE} with the frame of `result` open: attached to its node, and
+ * reaching down to `bottom` (the frame, or the host's message under it), with `area` the room the
+ * host's node reports. Checks that no other node is put over the host's box.
+ */
+function tidyAroundOpenFrame(hostArea: (pos: Vec2) => Rect, extraBelowFrame: number) {
   const from = FRAME_CODE.indexOf('prices.map')
   const to = FRAME_CODE.indexOf('\n    result\n')
   const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
@@ -409,31 +414,48 @@ test('tidy: a host with an open frame occupies its node and its frame, so nothin
   assertDefined(hostId)
   const NODE_SIZE = new Vec2(100, 32)
   const hostNode = db.nodeIdToNode.get(hostId)!
-  // The frame hangs under the host and is much taller than the gap tidy up leaves between nodes.
-  const frameRect = new Rect(
-    new Vec2(hostNode.position.x, hostNode.position.y + NODE_SIZE.y + 12),
-    new Vec2(300, 400),
-  )
+  // The frame is attached to the node (its top edge through the node's middle) and is much taller
+  // than the gap tidy up leaves between nodes.
+  const frameAt = (pos: Vec2) => new Rect(pos.add(new Vec2(0, NODE_SIZE.y / 2)), new Vec2(300, 400))
+  const frameRect = frameAt(hostNode.position)
   const { graphStore, setNodePosition } = setUpStores(db, func)
   Object.assign(graphStore, {
     visibleArea: (nodeId: NodeId) => {
       const node = db.nodeIdToNode.get(nodeId)
-      return node && new Rect(node.position, NODE_SIZE)
+      if (!node) return undefined
+      return nodeId === hostId ? hostArea(node.position) : new Rect(node.position, NODE_SIZE)
     },
-    openFrames: new Map([[hostId, { layout: { rect: frameRect } }]]),
+    openFrames: new Map([
+      [hostId, { layout: { rect: frameRect, bottom: frameRect.bottom + extraBelowFrame } }],
+    ]),
   })
 
   useGraphTidy(graphStore).tidy()
 
   const moved = new Map(setNodePosition.mock.calls.map(([nodeId, pos]) => [nodeId, pos as Vec2]))
   const hostPos = moved.get(hostId) ?? hostNode.position
+  const frame = frameAt(hostPos)
   const occupied = Rect.Bounding(
-    new Rect(hostPos, NODE_SIZE),
-    new Rect(hostPos.add(new Vec2(0, NODE_SIZE.y + 12)), frameRect.size),
+    hostArea(hostPos),
+    new Rect(hostPos, new Vec2(frame.width, frame.bottom + extraBelowFrame - hostPos.y)),
   )
   expect(moved.size).toBeGreaterThan(1)
   for (const [nodeId, pos] of moved) {
     if (nodeId === hostId) continue
-    expect(new Rect(pos, NODE_SIZE).intersects(occupied), `${nodeId} is on the frame`).toBe(false)
+    expect(new Rect(pos, NODE_SIZE).intersects(occupied), `${nodeId} is on the host`).toBe(false)
   }
+}
+
+test('tidy: a host with an open frame occupies its node and its frame, so nothing is put over it', () => {
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(100, 32)), 0)
+})
+
+test("tidy: what hangs under the host's open frame (its message) is part of its box", () => {
+  // Far more than a message's room, so that the gap tidy up leaves cannot hide a miss.
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(100, 32)), 200)
+})
+
+test("tidy: the host's visualization under its open frame is part of its box", () => {
+  // The node reports the whole: node, frame, message and the visualization under them.
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(320, 16 + 400 + 8 + 200)), 0)
 })

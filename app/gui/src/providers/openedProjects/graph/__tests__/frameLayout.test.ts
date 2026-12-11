@@ -3,7 +3,8 @@ import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import {
   DEFAULT_BODY_NODE_SIZE,
-  FRAME_MARGIN_TOP,
+  FRAME_PADDING_X,
+  HOST_VISUALIZATION_GAP,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
   chipWidth,
@@ -12,17 +13,34 @@ import {
 
 const HOST = new Rect(new Vec2(100, 50), new Vec2(180, 32))
 
-test('the frame hangs below its host, as wide as it at least', () => {
-  const layout = layoutFrame({ hostBox: HOST, inputNames: ['item'], body: [] })
+test('the frame is attached to its host: the node sits on its top edge, at its left', () => {
+  const layout = layoutFrame({ hostNode: HOST, inputNames: ['item'], body: [] })
+  // The top edge runs through the node's vertical middle: the node is the frame's header.
+  expect(layout.rect.top).toBe(HOST.top + HOST.height / 2)
   expect(layout.rect.left).toBe(HOST.left)
-  expect(layout.rect.top).toBe(HOST.bottom + FRAME_MARGIN_TOP)
-  expect(layout.rect.width).toBeGreaterThanOrEqual(HOST.width)
+  // The node never hangs off the right of its own frame.
+  expect(layout.rect.right).toBeGreaterThanOrEqual(HOST.right + FRAME_PADDING_X)
+  // The content starts below the node.
+  expect(layout.stepperPos.y).toBeGreaterThan(HOST.bottom)
+})
+
+test('a wide host widens its frame', () => {
+  const wide = new Rect(new Vec2(100, 50), new Vec2(600, 32))
+  const layout = layoutFrame({ hostNode: wide, inputNames: ['item'], body: [] })
+  expect(layout.rect.right).toBeGreaterThanOrEqual(wide.right + FRAME_PADDING_X)
+})
+
+test("a tall host's frame starts at its middle, its content below it", () => {
+  const tall = new Rect(new Vec2(100, 50), new Vec2(180, 120))
+  const layout = layoutFrame({ hostNode: tall, inputNames: ['item'], body: [] })
+  expect(layout.rect.top).toBe(tall.top + 60)
+  expect(layout.stepperPos.y).toBeGreaterThan(tall.bottom)
 })
 
 test('inputs sit in a row, body nodes are stacked below them, the output port is under the last', () => {
   const sizes = [new Vec2(150, 32), new Vec2(120, 40)]
   const layout = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['accumulator', 'item'],
     body: sizes.map((size) => ({ size, framePosition: undefined })),
   })
@@ -43,7 +61,7 @@ test('inputs sit in a row, body nodes are stacked below them, the output port is
 
 test('an unmeasured body node takes the default size', () => {
   const layout = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['item'],
     body: [
       { size: undefined, framePosition: undefined },
@@ -55,7 +73,7 @@ test('an unmeasured body node takes the default size', () => {
 
 test('a body node with a saved position is placed relative to the frame', () => {
   const layout = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['item'],
     body: [
       { size: new Vec2(100, 32), framePosition: new Vec2(300, 120) },
@@ -71,7 +89,7 @@ test('a saved position outside the frame is clamped, and the frame contains all 
   for (const saved of [new Vec2(-500, -300), new Vec2(2000, 1500), new Vec2(0, 0)]) {
     const size = new Vec2(100, 32)
     const layout = layoutFrame({
-      hostBox: HOST,
+      hostNode: HOST,
       inputNames: ['accumulator', 'item'],
       body: [
         { size, framePosition: saved },
@@ -93,32 +111,34 @@ test('a saved position outside the frame is clamped, and the frame contains all 
   }
 })
 
-test('the frame hangs below the message of the host, never over it', () => {
-  const without = layoutFrame({ hostBox: HOST, inputNames: ['item'], body: [] })
+test("the host's message hangs below the frame, and its visualization below that", () => {
+  const without = layoutFrame({ hostNode: HOST, inputNames: ['item'], body: [] })
   const withMessage = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     hostMessage: true,
     inputNames: ['item'],
     body: [],
   })
-  // The message sits under the host's box, after a gap, and is `NODE_MESSAGE_HEIGHT` tall.
-  const messageBottom = HOST.bottom + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT
-  expect(withMessage.rect.top).toBeGreaterThanOrEqual(messageBottom)
-  expect(withMessage.rect.top).toBe(messageBottom + FRAME_MARGIN_TOP)
-  // Everything in the frame moves down by the same amount.
-  const shift = withMessage.rect.top - without.rect.top
-  expect(shift).toBeGreaterThan(0)
-  expect(withMessage.stepperPos.y - without.stepperPos.y).toBe(shift)
-  expect(withMessage.inputs[0]!.top - without.inputs[0]!.top).toBe(shift)
-  expect(withMessage.outputPort.y - without.outputPort.y).toBe(shift)
-  expect(withMessage.rect.height).toBe(without.rect.height)
+  // The message does not move the frame.
+  expect(withMessage.rect).toEqual(without.rect)
+  expect(withMessage.outputPort).toEqual(without.outputPort)
+  // It hangs under the frame, after the gap a message keeps under its node.
+  expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + NODE_MESSAGE_GAP)
+  // The visualization is below the frame, and below the message when there is one.
+  expect(without.hostVisualizationTop).toBe(without.rect.bottom + HOST_VISUALIZATION_GAP)
+  expect(withMessage.hostVisualizationTop).toBe(
+    withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT + HOST_VISUALIZATION_GAP,
+  )
+  // What is above the visualization: the bottom of the frame, or of the message.
+  expect(without.bottom).toBe(without.rect.bottom)
+  expect(withMessage.bottom).toBe(withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT)
 })
 
 test('the frame contains the message of a body node, and the output port is below it', () => {
   const size = new Vec2(150, 32)
   const messageWidth = 640
   const layout = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['item'],
     body: [
       { size, framePosition: undefined, hasMessage: true, messageWidth },
@@ -139,12 +159,12 @@ test('the frame contains the message of a body node, and the output port is belo
 test('a body node without a message reserves no room for one', () => {
   const size = new Vec2(150, 32)
   const plain = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['item'],
     body: [{ size, framePosition: undefined }],
   })
   const withFlagOff = layoutFrame({
-    hostBox: HOST,
+    hostNode: HOST,
     inputNames: ['item'],
     body: [{ size, framePosition: undefined, hasMessage: false, messageWidth: 600 }],
   })
