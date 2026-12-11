@@ -162,6 +162,9 @@ Read-only for now (#977):
   frame's rectangle (`useGraphTidy.tidySize`), so nothing is placed over the
   frame. The body nodes are left out, and what a lambda captures stays a
   dependency of the host.
+- **Stacking**: the frame layer (`GraphFrames`, z-index 0) is above the edges'
+  overlay (-1) and under the nodes, so an edge crossing the frame never hides
+  the stepper or a chip; the frame's tint is faint enough to see it through.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.

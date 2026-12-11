@@ -401,6 +401,28 @@ test.describe('Function frames: layout', () => {
     await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
   })
 
+  test('a frame, with its controls, is drawn above the edges', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The paint order of a node of the page: the z-index of the stacking context it is in.
+    const layerOf = (target: Locator) =>
+      target.evaluate((element) => {
+        for (let el: Element | null = element; el; el = el.parentElement) {
+          const style = getComputedStyle(el)
+          if (style.position !== 'static' && style.zIndex !== 'auto') return Number(style.zIndex)
+        }
+        return 0
+      })
+    const edges = await page
+      .locator('.overlay.behindNodes')
+      .first()
+      .evaluate((el) => Number(getComputedStyle(el).zIndex))
+    expect(await layerOf(frameStepper(frame(page)))).toBeGreaterThan(edges)
+    expect(await layerOf(frameInputs(frame(page)).first())).toBeGreaterThan(edges)
+    expect(await layerOf(frame(page))).toBeGreaterThan(edges)
+  })
+
   test('the message of a body node is inside the frame, clear of the output port', async ({
     editorPage,
     page,
