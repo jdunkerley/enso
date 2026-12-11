@@ -688,7 +688,32 @@ export function createGraphStore(
       (sample.state === 'notReached' && sample.entry?.totalCalls === 0)
     )
   }
-  db.useFrameSamples((lambdaId) => proj.executionContext.frameSamples.get(lambdaId))
+  db.useFrameSamples(proj.executionContext.frameSamples)
+  // The data a visualization of a body expression asks for is that of the sampled call: the
+  // project keys every visualization by the frame's call.
+  proj.setFrameSampleKey((id) => db.frameSampleKey(id))
+  db.useDataflowErrorTexts({
+    ordinary: (id) => proj.dataflowErrors.lookup(id)?.value?.message,
+    body: (id) => proj.bodyDataflowErrors.lookup(id)?.value?.message,
+  })
+  // The text of a dataflow error is fetched by a visualization of its expression: ask for it for the
+  // body expressions that failed in the sampled calls (they are not in the value registry, whose
+  // entries the project fetches the text of).
+  const bodyDataflowErrorIds = computed(() => {
+    const ids = new Set<ExternalId>()
+    for (const [id, info] of db.sampledBodyInfos())
+      if (info.payload.type === 'DataflowError') ids.add(id)
+    return ids
+  })
+  watch(
+    bodyDataflowErrorIds,
+    (now, before) => {
+      const tracked = proj.bodyDataflowErrors.db
+      for (const id of now) if (!tracked.has(id)) tracked.set(id, {})
+      for (const id of before ?? []) if (!now.has(id)) tracked.delete(id)
+    },
+    { immediate: true },
+  )
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {

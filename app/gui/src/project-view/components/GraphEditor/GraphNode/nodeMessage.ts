@@ -39,7 +39,7 @@ export function useNodeMessage({ projectStore, graphDb, expand, nodeId }: NodeMe
   }
 
   function getDataflowError(id: ExternalId) {
-    return projectStore.dataflowErrors.lookup(id)?.value?.message
+    return graphDb.getDataflowErrorMessage(id)
   }
 
   interface Message {

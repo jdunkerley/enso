@@ -39,6 +39,7 @@ import {
   type StackItem,
 } from '@/util/methodPointer'
 import { tryIdentifier } from '@/util/qualifiedName'
+import * as iter from 'enso-common/src/utilities/data/iter'
 import * as objects from 'enso-common/src/utilities/data/object'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import { unwrap } from 'enso-common/src/utilities/data/result'
@@ -267,15 +268,53 @@ export class GraphDb {
     return undefined
   }
 
-  /** What the engine said of a lambda's selected call; set by the graph store. */
-  private frameSampleOf: (lambdaId: ExternalId) => FrameSample | undefined = () => undefined
+  /** What the engine said of each selected lambda's call; set by the graph store. */
+  private frameSamples: ReadonlyMap<ExternalId, FrameSample> = new Map()
+  private frameSampleOf(lambdaId: ExternalId): FrameSample | undefined {
+    return this.frameSamples.get(lambdaId)
+  }
 
   /**
    * Read the values of the expressions in the body of an open function frame from the engine's
    * sample of the frame's call, given the sample of each lambda. See {@link getExpressionInfo}.
    */
-  useFrameSamples(sampleOf: (lambdaId: ExternalId) => FrameSample | undefined) {
-    this.frameSampleOf = sampleOf
+  useFrameSamples(samples: ReadonlyMap<ExternalId, FrameSample>) {
+    this.frameSamples = samples
+  }
+
+  /** Where the text of a dataflow error is fetched from: an ordinary expression's, and a body's. */
+  private dataflowErrorTexts = {
+    ordinary: (_id: ExternalId): string | undefined => undefined,
+    body: (_id: ExternalId): string | undefined => undefined,
+  }
+
+  /** Set where the text of a dataflow error comes from. See {@link getDataflowErrorMessage}. */
+  useDataflowErrorTexts(texts: GraphDb['dataflowErrorTexts']) {
+    this.dataflowErrorTexts = texts
+  }
+
+  /**
+   * The text of the dataflow error an expression has, once fetched. For an expression in the body
+   * of a function frame it is the text of the error in the sampled call; while the frame has no
+   * sampled call there is none. (The payload of a `DataflowError` carries no text: it is a
+   * visualization of the expression that brings it, which for a body expression is keyed to the
+   * sample.)
+   */
+  getDataflowErrorMessage(id: ExternalId): string | undefined {
+    const key = this.frameSampleKey(id)
+    if (key === undefined) return this.dataflowErrorTexts.ordinary(id)
+    return key === null ? undefined : this.dataflowErrorTexts.body(id)
+  }
+
+  /**
+   * The infos of the body expressions of every sampled frame's call: what the engine reported for
+   * them, none of which is in the value registry.
+   */
+  *sampledBodyInfos(): IterableIterator<[ExternalId, ExpressionInfo]> {
+    for (const sample of this.frameSamples.values()) {
+      if (sample.state !== 'sampled') continue
+      yield* sample.infos
+    }
   }
 
   /** Whether a function frame is open anywhere in the graph: it then has body nodes. */
@@ -345,8 +384,10 @@ export class GraphDb {
    * run, not found): the visualization has no data to ask for. `undefined` for any other node, and
    * where the engine sends the values itself.
    */
-  frameSampleKey(nodeId: NodeId): string | null | undefined {
+  frameSampleKey(id: ExternalId): string | null | undefined {
     if (!this.anyFrameOpen.value) return undefined
+    // The expression may be any inside a body line, not the line itself.
+    const nodeId = this.getExpressionNodeId(this.idFromExternal(id)) ?? (id as NodeId)
     const host = this.nodeIdToNode.get(nodeId)?.frameHost
     const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
     if (lambdaId == null) return undefined
@@ -781,7 +822,11 @@ export class GraphDb {
     oldMethodPointer: MethodPointer,
     newMethodPointer: MethodPointer,
   ) {
-    for (const value of this.valuesRegistry.db.values()) {
+    // The values of a frame's body are not in the registry.
+    for (const value of iter.chain(
+      this.valuesRegistry.db.values(),
+      iter.map(this.sampledBodyInfos(), ([, info]) => info),
+    )) {
       if (
         value.methodCall != null &&
         methodPointerEquals(value.methodCall.methodPointer, oldMethodPointer)

@@ -3,6 +3,7 @@ import { ComputedValueRegistry } from '$/providers/openedProjects/project/comput
 import {
   ExecutionContext,
   visualizationConfigPreprocessorEqual,
+  withSampleKey,
   type NodeVisualizationConfiguration,
 } from '$/providers/openedProjects/project/executionContext'
 import { createModuleFlusher } from '$/providers/openedProjects/project/flush'
@@ -16,7 +17,7 @@ import { Awareness } from '@/stores/awareness'
 import { attachProvider, useObserveYjs } from '@/util/crdt'
 import { nextEvent } from '@/util/data/observable'
 import type { Opt } from '@/util/data/opt'
-import { ReactiveMapping } from '@/util/database/reactiveDb'
+import { ReactiveDb, ReactiveMapping } from '@/util/database/reactiveDb'
 import type { MethodPointer } from '@/util/methodPointer'
 import { createDataSocket, createRpcTransport, useAbortScope } from '@/util/net'
 import { DataServer } from '@/util/net/dataServer'
@@ -31,6 +32,7 @@ import {
   onScopeDispose,
   ref,
   shallowRef,
+  toValue,
   watch,
   watchEffect,
   type WritableComputedRef,
@@ -192,10 +194,22 @@ export function createProjectStore(
     diagnostics.value = newDiagnostics
   })
 
+  /**
+   * Which call's data the visualization of an expression asks for, when the expression is in a
+   * function frame's body (`GraphDb.frameSampleKey`); set by the graph store.
+   */
+  const frameSampleKey = shallowRef<(id: ExternalId) => string | null | undefined>(() => undefined)
+
   function useVisualizationData(
-    configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    unkeyed: WatchSource<Opt<NodeVisualizationConfiguration>>,
   ): Ref<Result<unknown> | null> {
     const visId = ref<Uuid>()
+    // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
+    // text) is for the sampled call: none while there is none, a new slot for each call.
+    const configuration = computed(() => {
+      const config = toValue(unkeyed)
+      return config ? withSampleKey(config, frameSampleKey.value(config.expressionId)) : config
+    })
 
     watch(
       configuration,
@@ -225,20 +239,20 @@ export function createProjectStore(
     )
   }
 
-  const dataflowErrors = new ReactiveMapping(computedValueRegistry.db, (id, info) => {
-    const config = computed(() =>
-      info.payload.type === 'DataflowError' ?
-        {
-          expressionId: id,
-          visualizationModule: 'Standard.Visualization.Preprocessor',
-          expression: {
-            module: VISUALIZATION_PREPROCESSOR_PATH,
-            definedOnType: VISUALIZATION_PREPROCESSOR_PATH,
-            name: 'error_preprocessor' as Identifier,
-          },
-        }
-      : null,
-    )
+  /** The visualization that brings the text of the dataflow error an expression has. */
+  function dataflowErrorConfiguration(id: ExternalId): NodeVisualizationConfiguration {
+    return {
+      expressionId: id,
+      visualizationModule: 'Standard.Visualization.Preprocessor',
+      expression: {
+        module: VISUALIZATION_PREPROCESSOR_PATH,
+        definedOnType: VISUALIZATION_PREPROCESSOR_PATH,
+        name: 'error_preprocessor' as Identifier,
+      },
+    }
+  }
+
+  function dataflowErrorText(config: WatchSource<Opt<NodeVisualizationConfiguration>>) {
     const data = useVisualizationData(config)
     return computed<{ kind: 'Dataflow'; message: string } | undefined>(() => {
       const visResult = data.value
@@ -261,7 +275,30 @@ export function createProjectStore(
         return undefined
       }
     })
-  })
+  }
+
+  const dataflowErrors = new ReactiveMapping(computedValueRegistry.db, (id, info) =>
+    dataflowErrorText(
+      computed(() =>
+        info.payload.type === 'DataflowError' ? dataflowErrorConfiguration(id) : null,
+      ),
+    ),
+  )
+
+  /**
+   * The text of the dataflow errors of the expressions in the bodies of function frames, in the
+   * sampled call. They are not in the value registry (the engine sends them in its sample of the
+   * call), so the graph store lists them in `db`; the visualization that fetches the text is keyed
+   * to the sample, as any visualization of a body expression is.
+   */
+  const bodyDataflowErrorIds = new ReactiveDb<ExternalId, object>()
+  const bodyDataflowErrorTexts = new ReactiveMapping(bodyDataflowErrorIds, (id) =>
+    dataflowErrorText(computed(() => dataflowErrorConfiguration(id))),
+  )
+  const bodyDataflowErrors = {
+    db: bodyDataflowErrorIds,
+    lookup: (id: ExternalId) => bodyDataflowErrorTexts.lookup(id),
+  }
 
   const isRecordingEnabled = computed(() => executionMode.value === 'live')
 
@@ -514,6 +551,9 @@ export function createProjectStore(
     executionMode,
     recordMode,
     dataflowErrors,
+    bodyDataflowErrors,
+    setFrameSampleKey: (key: (id: ExternalId) => string | null | undefined) =>
+      (frameSampleKey.value = key),
     executeExpression,
     queuedExecuteExpression,
     queuedExecuteExpressionRaw,

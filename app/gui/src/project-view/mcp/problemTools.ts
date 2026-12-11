@@ -35,7 +35,7 @@ export interface ProblemToolDeps {
     pointer: Result<MethodPointer>
   }
   /**
-   * The text of a dataflow error (`projectStore.dataflowErrors.lookup(id)?.value?.message`):
+   * The text of a dataflow error (`graphDb.getDataflowErrorMessage(id)`):
    * undefined until the data of its small visualization arrives, and a lookup starts that
    * visualization. It must read reactive state, so that the wait is told when the text arrives.
    */

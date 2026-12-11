@@ -65,3 +65,42 @@ test('the panic of a body node, in the sampled call, is its message', async () =
   await nextTick()
   expect(visibleMessage.value?.message).toBe('in the sampled call')
 })
+
+test('the error text of a body node comes from the snapshot, as an ordinary node has its own', async () => {
+  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+  const { store, registry, executionContext, eid, nodeId, ordinaryErrors, bodyErrors } = ctx
+  const dataflowError: ExpressionInfo = {
+    typeInfo: undefined,
+    methodCall: undefined,
+    payload: { type: 'DataflowError', trace: [] },
+    profilingInfo: [],
+    evaluationId: 0,
+  }
+  const messageOf = (name: 'grossExpr' | 'host') =>
+    useNodeMessage({
+      projectStore: {
+        computedValueRegistry: registry,
+        dataflowErrors: { lookup: () => undefined },
+      } as never,
+      graphDb: store.db,
+      expand: true,
+      nodeId: nodeId(name),
+    }).visibleMessage
+  // An ordinary node: the project's text of its error.
+  registry.db.set(eid('host'), dataflowError)
+  ordinaryErrors.set(eid('host'), 'Division by zero')
+  expect(messageOf('host').value?.message).toBe('Division by zero')
+  // A body node: the snapshot's error, with the text fetched for the sampled call.
+  const lambda = eid('lambda')
+  ordinaryErrors.set(eid('grossExpr'), 'text of an earlier run')
+  bodyErrors.set(eid('grossExpr'), 'Type error in the sampled call')
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(
+      callSampleEntry(lambda, 1, 3, { status: 'sampled' }),
+      new Map([[eid('grossExpr'), dataflowError]]),
+    ),
+  )
+  await nextTick()
+  expect(messageOf('grossExpr').value?.message).toBe('Type error in the sampled call')
+})

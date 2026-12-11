@@ -10,6 +10,7 @@ import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { ReactiveDb } from '@/util/database/reactiveDb'
 import type { MethodPointer } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
@@ -69,7 +70,23 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     callSamplingUnsupported: false,
   })
   const registry = ComputedValueRegistry.Mock()
-  const proj = { executionContext, computedValueRegistry: registry }
+  /** The text of the dataflow errors the project would fetch, by expression. */
+  const ordinaryErrors = shallowReactive(new Map<ExternalId, string>())
+  const bodyErrors = shallowReactive(new Map<ExternalId, string>())
+  const lookupIn = (texts: Map<ExternalId, string>) => (id: ExternalId) => {
+    const message = texts.get(id)
+    return message != null ? { value: { kind: 'Dataflow', message } } : undefined
+  }
+  /** The expressions the graph store asked the project to fetch the text of (a body's). */
+  const bodyErrorDb = new ReactiveDb<ExternalId, object>()
+  const setFrameSampleKey = vi.fn()
+  const proj = {
+    executionContext,
+    computedValueRegistry: registry,
+    dataflowErrors: { lookup: lookupIn(ordinaryErrors) },
+    bodyDataflowErrors: { db: bodyErrorDb, lookup: lookupIn(bodyErrors) },
+    setFrameSampleKey,
+  }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
   const scope = effectScope()
   const store = scope.run(() =>
@@ -77,7 +94,23 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   )!
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
-  return { store, module, mod, ast, id, eid, nodeId, executionContext, registry, scope }
+  const trackedBodyErrors = () => bodyErrorDb.keys()
+  return {
+    store,
+    module,
+    mod,
+    ast,
+    id,
+    eid,
+    nodeId,
+    executionContext,
+    registry,
+    scope,
+    ordinaryErrors,
+    bodyErrors,
+    trackedBodyErrors,
+    setFrameSampleKey,
+  }
 }
 
 /** The engine's answer to the selection of `requestedCall`, when the lambda ran `totalCalls` times. */
