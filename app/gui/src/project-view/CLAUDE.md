@@ -191,8 +191,12 @@ Read-only for now (#977):
   every part is measured, and in a `local:derivedMetadata` batch (view state,
   not an undo step). A size equal to the one laid out writes nothing. Nodes
   being dragged (`setNodesDragged`) are fixed, so a frame growing mid-drag does
-  not pull a node from under the pointer. Each client lays out for itself; the
-  writes agree.
+  not pull a node from under the pointer. A frame this client has not laid out
+  (open when the project was loaded, or opened by another client or by undo)
+  takes its first measured size as laid out and moves nothing, so loading a
+  project never pushes a node the user placed; only a size change seen in this
+  session, or the user opening the frame, displaces. Each client lays out for
+  itself; the writes agree.
 
 ## Visualizations
 

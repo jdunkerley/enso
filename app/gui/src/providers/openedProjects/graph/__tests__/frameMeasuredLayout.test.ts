@@ -37,8 +37,11 @@ const spans = {
 const BODY_NODE = new Vec2(160, 32)
 const AFTER_Y = 600
 
-/** The graph with the frame open, the host and the node below placed, everything measured. */
-function setup() {
+/**
+ * The graph as loaded with the frame open, the host and the node below placed (at `afterY`),
+ * everything measured.
+ */
+function setup(afterY = AFTER_Y) {
   const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
   const { store, nodeId } = ctx
   const place = (name: 'host' | 'after', y: number) => {
@@ -48,7 +51,7 @@ function setup() {
     store.nodeBareSizes.set(nodeId(name), BODY_NODE)
   }
   place('host', 100)
-  place('after', AFTER_Y)
+  place('after', afterY)
   store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
   store.nodeBareSizes.set(nodeId('roundExpr'), BODY_NODE)
   // The `item` chip, as `GraphFrame` measures it.
@@ -151,4 +154,18 @@ test('an input chip is laid out at its measured width', async () => {
   expect(layout?.inputs[0]?.width).toBe(400)
   expect(layout?.rect.width).toBeGreaterThanOrEqual(400)
   expect(frameBottom()).toBeCloseTo(before)
+})
+
+test('a frame open when the project is loaded is measured without pushing anything', async () => {
+  // The user put the node below where the frame reaches, with the frame open, and saved.
+  const { store, nodeId, module, savedY, frameBottom, settle } = setup(300)
+  await settle()
+  expect(frameBottom()).toBeGreaterThan(300)
+  // Its first measurement in this client is where the layout stands: nothing is laid out.
+  expect(savedY('after')).toBeUndefined()
+  expect(module.batchEdits).not.toHaveBeenCalled()
+  // A change of size seen in this session is laid out.
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')
 })

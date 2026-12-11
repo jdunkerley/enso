@@ -40,7 +40,9 @@ function near(a: Vec2, b: Vec2): boolean {
 
 /**
  * Tracks the size each open frame was last laid out with, and lays the graph out again when the
- * measured size differs. Every layout of a frame's size, by this module or by an action (opening,
+ * measured size differs. A frame this client has not laid out (open when the project was loaded,
+ * say) takes its first measured size as laid out, moving nothing: the nodes around it are where
+ * the user left them. Every layout of a frame's size, by this module or by an action (opening,
  * closing, a body visualization changed), must be recorded with {@link record}: the layout reads
  * the old size from {@link laidOutSize}, and a size already laid out is not laid out again.
  *
@@ -74,8 +76,14 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
     for (const [hostId, size] of sizes) {
       if (size === UNMEASURED) continue
       const old = laidOut.get(hostId)
-      if (old != null && near(old, size)) continue
-      const grows = old == null || size.x > old.x + EPS || size.y > old.y + EPS
+      // Not laid out in this session (open when the project was loaded, or opened by another client
+      // or by undo, which bring their own layout): its first measurement is where the graph stands.
+      if (old == null) {
+        laidOut.set(hostId, size)
+        continue
+      }
+      if (near(old, size)) continue
+      const grows = size.x > old.x + EPS || size.y > old.y + EPS
       if (grows || shrinks) changes.set(hostId, size)
       else waiting = true
     }
