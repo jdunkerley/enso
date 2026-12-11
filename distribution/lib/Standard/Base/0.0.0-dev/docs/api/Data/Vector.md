@@ -26,7 +26,7 @@
     - at self index:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - build function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Data.Vector.Vector
     - build_multiple count:Standard.Base.Data.Numbers.Integer function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Vector.Vector)
-    - collect seq:Standard.Base.Any.Any element:(Standard.Base.Any.Any -> Standard.Base.Any.Any) next:(Standard.Base.Any.Any -> Standard.Base.Any.Any) limit:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= stop_at:(Standard.Base.Any.Any -> Standard.Base.Data.Boolean.Boolean)= -> Standard.Base.Any.Any
+    - collect seq:Standard.Base.Any.Any element:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) next:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) limit:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= stop_at:((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)= -> Standard.Base.Any.Any
     - contains self elem:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - distinct self on:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - drop self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> Standard.Base.Any.Any

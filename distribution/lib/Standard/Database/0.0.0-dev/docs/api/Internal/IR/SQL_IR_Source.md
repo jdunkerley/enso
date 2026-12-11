@@ -18,4 +18,4 @@
     - Value part_name:Standard.Database.Internal.SQL_Part.SQL_Part expressions:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression) run_generator:((Standard.Base.Data.Vector.Vector Standard.Database.SQL.SQL_Builder) -> Standard.Database.SQL.SQL_Builder)
     - traverse self f:Standard.Base.Any.Any -> Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source_Extension
 - type Subquery_Setup
-    - Value subquery:Standard.Database.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part new_columns:(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any) remap_column:(Standard.Database.Internal.IR.Internal_Column.Internal_Column -> Standard.Database.Internal.IR.Internal_Column.Internal_Column)
+    - Value subquery:Standard.Database.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part new_columns:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.Internal_Column.Internal_Column)) remap_column:(Standard.Database.Internal.IR.Internal_Column.Internal_Column -> Standard.Database.Internal.IR.Internal_Column.Internal_Column)

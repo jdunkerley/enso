@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Database.Internal.Base_Generator
 - type Dialect_Operations
-    - Value operations_dict:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text Standard.Base.Any.Any)
+    - Value operations_dict:(Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text (Standard.Base.Data.Vector.Vector (Standard.Database.SQL.SQL_Builder -> Standard.Database.SQL.SQL_Builder)))
     - extend_with self mappings:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - is_operation_supported self operation:Standard.Base.Data.Text.Text -> Standard.Base.Data.Boolean.Boolean
 - type Let_Binder_Renamer

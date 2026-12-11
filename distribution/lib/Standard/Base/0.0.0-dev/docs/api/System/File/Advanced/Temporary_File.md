@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Base.System.File.Advanced.Temporary_File
 - type Temporary_File
-    - Instance file_resource_reference:(Standard.Base.Runtime.Ref.Ref Standard.Base.Any.Any)
+    - Instance file_resource_reference:(Standard.Base.Runtime.Ref.Ref (Standard.Base.Nothing.Nothing|(Standard.Base.Runtime.Managed_Resource.Managed_Resource Standard.Base.System.File.File)))
     - access_resource self -> Standard.Base.Any.Any
     - dispose self -> Standard.Base.Any.Any
     - from_stream stream:Standard.Base.Any.Any -> Standard.Base.Any.Any
