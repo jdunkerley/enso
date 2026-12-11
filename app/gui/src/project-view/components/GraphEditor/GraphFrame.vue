@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.vue'
 import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
+import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { computed } from 'vue'
+import { computed, onUnmounted } from 'vue'
 
 /**
  * An open function frame below its host node: its border, the stepper that picks the sampled call,
@@ -45,15 +46,20 @@ function relative(pos: { x: number; y: number }) {
 const inputs = computed(() =>
   props.openFrame.frame.inputs.map((input, index) => {
     const rect = layout.value.inputs[index]
+    // The chip is as wide as its name: it is measured, and the layout places the next one after it.
     return {
       name: input.name,
-      style: rect && {
-        ...relative(rect.pos),
-        width: `${rect.width}px`,
-        height: `${rect.height}px`,
-      },
+      style: rect && { ...relative(rect.pos), height: `${rect.height}px` },
     }
   }),
+)
+
+function setInputWidth(index: number, width: number | undefined) {
+  graph.setFrameInputWidth(props.openFrame.hostId, index, width)
+}
+// Reopened, the chips are measured afresh.
+onUnmounted(() =>
+  props.openFrame.frame.inputs.forEach((_, index) => setInputWidth(index, undefined)),
 )
 </script>
 
@@ -69,13 +75,12 @@ const inputs = computed(() =>
       <span v-if="notRun" class="notRunLabel" data-testid="frame-not-run" v-text="'not run'" />
       <FrameStepper v-else :call="call" :totalCalls="totalCalls" @update:call="setCall" />
     </div>
-    <div
-      v-for="input in inputs"
+    <FrameInputChip
+      v-for="(input, index) in inputs"
       :key="input.name"
-      class="input"
+      :name="input.name"
       :style="input.style"
-      data-testid="frame-input"
-      v-text="input.name"
+      @measured="setInputWidth(index, $event)"
     />
     <div class="outputPort" :style="relative(layout.outputPort)" />
   </div>
@@ -109,22 +114,6 @@ const inputs = computed(() =>
   color: white;
   font-size: 12px;
   font-style: italic;
-}
-
-.input {
-  position: absolute;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--node-group-color) 30%, rgb(16, 24, 32));
-  border: 1px solid var(--node-group-color);
-  color: white;
-  font-family: var(--font-code);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .outputPort {

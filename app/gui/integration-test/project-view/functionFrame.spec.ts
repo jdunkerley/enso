@@ -1,4 +1,4 @@
-import { expect, test } from 'integration-test/base'
+import { expect, test, type Locator } from 'integration-test/base'
 import {
   mockCallSampleRequests,
   restoreMockMainFile,
@@ -6,6 +6,7 @@ import {
   setMockMainFile,
 } from 'integration-test/mock/lsHandler'
 import {
+  anyVisualization,
   frameBodyNodes as bodyNodes,
   containsFocus,
   functionFrame as frame,
@@ -15,6 +16,7 @@ import {
   frameSummary,
   frameToggle,
   selectedNodes,
+  toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
 
 /**
@@ -235,5 +237,66 @@ test.describe('Function frames: keyboard', () => {
     await expect(body.nth(1).getByRole('textbox')).toHaveValue('1')
     await expect(body.nth(0)).toContainText('item')
     await expect(body).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: layout', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '    after = 42',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  /** The rectangles of `a` and `b` on the page, and whether they overlap. */
+  async function overlap(a: Locator, b: Locator) {
+    const boxA = await a.boundingBox()
+    const boxB = await b.boundingBox()
+    if (!boxA || !boxB) return { overlapsX: false, overlaps: false }
+    const overlapsX = boxA.x < boxB.x + boxB.width && boxB.x < boxA.x + boxA.width
+    const overlapsY = boxA.y < boxB.y + boxB.height && boxB.y < boxA.y + boxA.height
+    return { overlapsX, overlaps: overlapsX && overlapsY }
+  }
+
+  test('a frame opened with a body visualization shown leaves the node below uncovered', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // Show the first body node's visualization from its menu.
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // Closed, then opened again: the frame opens at an estimate (its body nodes are not measured
+    // yet, nor their visualizations counted), then grows to its measured size.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    await frameToggle(result).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    // The node below is in the frame's column, so a frame that grew over it would cover it.
+    expect((await overlap(frame(page), after)).overlapsX).toBe(true)
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+    // And it stays clear once everything has settled.
+    await page.waitForTimeout(1000)
+    expect((await overlap(frame(page), after)).overlaps).toBe(false)
   })
 })

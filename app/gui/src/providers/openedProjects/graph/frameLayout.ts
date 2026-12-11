@@ -25,7 +25,7 @@ const MIN_WIDTH = 240
 /** A body node's size until it is measured. */
 export const DEFAULT_BODY_NODE_SIZE = new Vec2(160, 32)
 
-/** Width of an input chip showing `name`. */
+/** Width of an input chip showing `name`, until it is measured. */
 export function chipWidth(name: string): number {
   return Math.max(48, 20 + name.length * 8)
 }
@@ -35,6 +35,8 @@ export interface FrameLayoutInput {
   /** The host node's box: the node and its visualization. */
   hostBox: Rect
   inputNames: readonly string[]
+  /** The measured width of each input chip; an estimate from its name is used until then. */
+  inputWidths?: readonly (number | undefined)[] | undefined
   /** The body nodes in code order, each with its measured size and saved relative position. */
   body: readonly { size: Vec2 | undefined; framePosition: Vec2 | undefined }[]
 }
@@ -59,13 +61,18 @@ export interface FrameLayout {
  * the others are stacked top to bottom in code order. The output port sits on the bottom edge,
  * under the last body node.
  */
-export function layoutFrame({ hostBox, inputNames, body }: FrameLayoutInput): FrameLayout {
+export function layoutFrame({
+  hostBox,
+  inputNames,
+  inputWidths,
+  body,
+}: FrameLayoutInput): FrameLayout {
   const origin = new Vec2(hostBox.left, hostBox.bottom + FRAME_MARGIN_TOP)
   const stepperPos = origin.add(new Vec2(FRAME_PADDING_X, STEPPER_TOP))
   const chipsTop = STEPPER_TOP + STEPPER_HEIGHT + CHIPS_GAP
   let chipX = FRAME_PADDING_X
-  const inputs = inputNames.map((name) => {
-    const width = chipWidth(name)
+  const inputs = inputNames.map((name, index) => {
+    const width = inputWidths?.[index] ?? chipWidth(name)
     const rect = new Rect(origin.add(new Vec2(chipX, chipsTop)), new Vec2(width, CHIP_HEIGHT))
     chipX += width + CHIP_GAP_X
     return rect

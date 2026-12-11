@@ -1,4 +1,5 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
+import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import { useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
@@ -380,6 +381,13 @@ export function createGraphStore(
       metadata.set('position', normalizePosition({ ...oldPos, ...position.xy() }))
   }
 
+  /** The nodes the user is dragging: no layout moves them under the pointer. */
+  const draggedNodes = shallowReactive(new Set<NodeId>())
+  function setNodesDragged(ids: Iterable<NodeId>) {
+    draggedNodes.clear()
+    for (const id of ids) draggedNodes.add(id)
+  }
+
   const displacement = createDisplacement({
     nodes: function* () {
       for (const [id, node] of db.nodeIdToNode.entries()) {
@@ -389,8 +397,9 @@ export function createGraphStore(
           id,
           position: node.position,
           vis: node.vis,
-          frame: node.frame?.open ? frames.frameSize(id) : undefined,
-          fixed: node.type === 'input',
+          // The size the layout last gave the frame: its measured size may have changed since.
+          frame: frameRelayout.laidOutSize(id),
+          fixed: node.type === 'input' || draggedNodes.has(id),
         }
       }
     },
@@ -401,6 +410,29 @@ export function createGraphStore(
       setNodePosition(id, position, edit)
       module.mutableNodeMetadata(db.idFromExternal(id), edit)?.set('displaced', displaced)
     },
+  })
+
+  /**
+   * Lay out around nodes about to change (see `displacement.afterChange`), recording the frame
+   * sizes the layout was given.
+   */
+  function layOut(changes: ReadonlyMap<NodeId, NodeChange>) {
+    displacement.afterChange(changes, true)
+    for (const [id, change] of changes)
+      if ('frame' in change) frameRelayout.record(id, change.frame)
+  }
+
+  // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
+  // one opened does. The layout follows from the measurements: it is not a step to undo.
+  const frameRelayout = useFrameRelayout({
+    openHosts: () => frames.openFrames.value.keys(),
+    isMeasured: frames.isMeasured,
+    frameSize: (hostId) => frames.frameSize(hostId),
+    layOut: (sizes) =>
+      module.batchEdits(
+        () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
+        'local:derivedMetadata',
+      ),
   })
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
@@ -467,7 +499,7 @@ export function createGraphStore(
         changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
       // Lay out first: until this edit commits, the node database describes the graph as it was.
-      displacement.afterChange(withHostFrames(changes), true)
+      layOut(withHostFrames(changes))
       for (const [nodeId, { vis, position }] of changes) {
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('visualization', vis)
         if (position) setNodePosition(nodeId, position)
@@ -542,7 +574,7 @@ export function createGraphStore(
       () => {
         if (openChanges) {
           const size = frame.open ? frames.frameSize(nodeId) : undefined
-          displacement.afterChange(new Map([[nodeId, { frame: size }]]), true)
+          layOut(new Map([[nodeId, { frame: size }]]))
         }
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { ...frame })
       },
@@ -922,6 +954,8 @@ export function createGraphStore(
     setNodesVisualization,
     setNodePositions,
     setNodeFrame,
+    setFrameInputWidth: frames.setInputWidth,
+    setNodesDragged,
     frameBodyValuesHidden,
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,

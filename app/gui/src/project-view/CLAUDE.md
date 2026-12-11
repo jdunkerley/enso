@@ -163,18 +163,23 @@ Read-only for now (#977):
   answered once. A failed request is logged once and leaves the lambda without a
   sample; it is sent again by the next synchronisation, unless the engine does
   not know the method.
-- **Frame size and layout**: the frame is as big as its measured body nodes with
-  their visualizations (`frames.frameSize`). Displacement is told the host's new
-  frame size when the frame opens or closes and when a body node's visualization
-  is changed (`setNodesVisualization`, through `withHostFrames`). It is **not**
-  told when a body node's measured size changes by itself (a widget growing, the
-  first measurement after opening, which the opening layout estimated at
-  `DEFAULT_BODY_NODE_SIZE`): that needs the host's last laid-out frame size kept
-  per host (the `frame` that `displacement`'s `nodes()` reports is today the
-  live measurement, so the old box would equal the new one), a watcher that
-  compares it with `frameSize(host)` and calls `displacement.afterChange` in a
-  `batchEdits`, and a decision about who writes it (every client's watcher would
-  write the same displacement) and whether it goes on the undo stack.
+- **Frame size and layout**: the frame is as big as its measured parts: the body
+  nodes with their visualizations (`nodeBareSizes`) and the input chips
+  (`FrameInputChip` reports its width; `frames.setInputWidth`), with estimates
+  (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
+  reads a host's frame from the size it was last laid out with
+  (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
+  old box to compare with. Opening, closing and changing a body visualization
+  lay out in their own edit (`layOut`, which records the size). Any other change
+  of the measured size (the first measurement after opening, a widget growing, a
+  line added or removed, a close by undo or another client) is laid out by
+  `frameRelayout.ts`: at once when the frame grows, after
+  `FRAME_SHRINK_SETTLE_MS` when it shrinks (a body hides its values for a moment
+  between calls), only once every part is measured, and in a
+  `local:derivedMetadata` batch (view state, not an undo step). A size equal to
+  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
+  fixed, so a frame growing mid-drag does not pull a node from under the
+  pointer. Each client lays out for itself; the writes agree.
 
 ## Visualizations
 

@@ -174,6 +174,8 @@ export function useNodesDragging() {
         }
       }
       this.draggedNodes = new Map(draggedNodes())
+      // A frame growing meanwhile must not push them from under the pointer.
+      graph.value.setNodesDragged(this.draggedNodes.keys())
       this.grid = this.createSnapGrid()
       offset.value = Vec2.Zero
       snapXTarget.value = 0
@@ -213,6 +215,7 @@ export function useNodesDragging() {
       this.stopPositionUpdate()
       try {
         this.updateNodesPosition()
+        graph.value.setNodesDragged([])
         // The drag is over: the nodes the dragged ones were pushing return, and a dragged node
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
@@ -238,6 +241,7 @@ export function useNodesDragging() {
       try {
         this.updateNodesPosition()
       } finally {
+        graph.value.setNodesDragged([])
         this.releaseUndoStep()
       }
     }
@@ -245,6 +249,7 @@ export function useNodesDragging() {
     /** Drop the drag without writing anything: the editor is going away. */
     abandon(): void {
       this.stopPositionUpdate()
+      graph.value.setNodesDragged([])
       this.releaseUndoStep()
     }
 

@@ -11,7 +11,7 @@ import type { AstId } from '@/util/ast/abstract'
 import type { Opt } from '@/util/data/opt'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
-import { computed, watchEffect } from 'vue'
+import { computed, shallowReactive, watchEffect } from 'vue'
 import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
 
 /**
@@ -48,6 +48,32 @@ function rectOfBox(box: { left: number; top: number; right: number; bottom: numb
  * body nodes in the graph database (not their metadata) on their laid-out places.
  */
 export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefined) {
+  /** The measured width of each frame's input chips, by host and chip index. */
+  const inputWidths = shallowReactive(new Map<NodeId, readonly (number | undefined)[]>())
+
+  /** Record the measured width of a frame's input chip; `undefined` when it is gone. */
+  function setInputWidth(hostId: NodeId, index: number, width: number | undefined) {
+    const widths = [...(inputWidths.get(hostId) ?? [])]
+    if (widths[index] === width) return
+    widths[index] = width
+    if (widths.every((w) => w == null)) inputWidths.delete(hostId)
+    else inputWidths.set(hostId, widths)
+  }
+
+  /**
+   * Whether every part of the host's frame that has a size of its own has been measured: the host,
+   * each body node and each input chip. Until then the layout uses estimates for the rest.
+   */
+  function isMeasured(hostId: NodeId): boolean {
+    const frame = db.getNodeFrame(hostId)
+    if (!frame || !bareSize(hostId)) return false
+    const widths = inputWidths.get(hostId)
+    return (
+      frame.body.every((line) => bareSize(asNodeId(line.externalId)) != null) &&
+      frame.inputs.every((_, index) => widths?.[index] != null)
+    )
+  }
+
   function nodeSize(id: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const node = db.nodeIdToNode.get(id)
     const bare = bareSize(id)
@@ -68,6 +94,7 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
     return layoutFrame({
       hostBox: rectOfBox(nodeBox(host.position, bare, host.vis)),
       inputNames: frame.inputs.map((input) => input.name),
+      inputWidths: inputWidths.get(hostId),
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
         return {
@@ -157,5 +184,13 @@ export function useFrames(db: GraphDb, bareSize: (id: NodeId) => Vec2 | undefine
     return new Vec2(layout.rect.width, layout.rect.bottom - hostBottom)
   }
 
-  return { openFrames, sourceRects, inputHosts, outputEdges, frameSize }
+  return {
+    openFrames,
+    sourceRects,
+    inputHosts,
+    outputEdges,
+    frameSize,
+    isMeasured,
+    setInputWidth,
+  }
 }

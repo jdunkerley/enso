@@ -1,0 +1,154 @@
+/**
+ * @file The frame's rectangle comes from its measured body nodes, and the nodes around it make room
+ * whenever it changes: not only when it opens, closes or a body visualization is changed.
+ */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { FRAME_SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/frameRelayout'
+import { assert } from '@/util/assert'
+import { Vec2 } from '@/util/data/vec2'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+const CODE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        gross.round
+    after = 42
+    after
+`
+
+function rangeOf(text: string): SourceRange {
+  const from = CODE.indexOf(text)
+  assert(from >= 0)
+  return SourceRange.unsafeFromBounds(from, from + text.length)
+}
+
+const spans = {
+  host: rangeOf(`prices.map item->
+        gross = item * 2
+        gross.round`),
+  grossExpr: rangeOf('item * 2'),
+  roundExpr: rangeOf('gross.round'),
+  after: rangeOf('42'),
+} satisfies Record<string, SourceRange>
+
+const BODY_NODE = new Vec2(160, 32)
+const AFTER_Y = 600
+
+/** The graph with the frame open, the host and the node below placed, everything measured. */
+function setup() {
+  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+  const { store, nodeId } = ctx
+  const place = (name: 'host' | 'after', y: number) => {
+    const node = store.db.nodeIdToNode.get(nodeId(name))
+    assert(node != null)
+    node.position = new Vec2(0, y)
+    store.nodeBareSizes.set(nodeId(name), BODY_NODE)
+  }
+  place('host', 100)
+  place('after', AFTER_Y)
+  store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
+  store.nodeBareSizes.set(nodeId('roundExpr'), BODY_NODE)
+  // The `item` chip, as `GraphFrame` measures it.
+  store.setFrameInputWidth(nodeId('host'), 0, 48)
+  const savedY = (name: keyof typeof spans) => {
+    const id = store.db.idFromExternal(nodeId(name))
+    assert(id != null)
+    return ctx.mod.get(id).nodeMetadata.get('position')?.y
+  }
+  const frameBottom = () => store.openFrames.get(nodeId('host'))?.layout.rect.bottom
+  /** Let the watchers run, and the node database see the positions the layout wrote. */
+  const settle = async () => {
+    await nextTick()
+    for (const name of ['after'] as const) {
+      const y = savedY(name)
+      const node = store.db.nodeIdToNode.get(nodeId(name))
+      if (y != null && node) node.position = new Vec2(node.position.x, y)
+    }
+    await nextTick()
+  }
+  return { ...ctx, savedY, frameBottom, settle }
+}
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
+
+test('a body node growing enlarges the frame and pushes the node below it', async () => {
+  const { store, nodeId, savedY, frameBottom, settle } = setup()
+  await settle()
+  // The measured frame fits above the node below: nothing moves.
+  expect(savedY('after')).toBeUndefined()
+  const before = frameBottom()
+  assert(before != null)
+  expect(before).toBeLessThan(AFTER_Y)
+  // Its widget grows (a value arrived): 268px taller.
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  const after = frameBottom()
+  assert(after != null)
+  expect(after).toBeCloseTo(before + 268)
+  expect(after).toBeGreaterThan(AFTER_Y)
+  // Pushed clear of the frame, by the usual gap.
+  expect(savedY('after')).toBeCloseTo(after + 32)
+})
+
+test('the node below returns once the body node shrinks back', async () => {
+  const { store, nodeId, savedY, settle } = setup()
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(savedY('after')).toBeGreaterThan(AFTER_Y)
+  store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
+  await settle()
+  // Not at once: a shrink that is undone at once (values hidden for a step) moves nothing.
+  expect(savedY('after')).toBeGreaterThan(AFTER_Y)
+  await vi.advanceTimersByTimeAsync(FRAME_SHRINK_SETTLE_MS + 50)
+  await settle()
+  expect(savedY('after')).toBe(AFTER_Y)
+})
+
+test('a measurement that does not change the frame writes nothing', async () => {
+  const { store, nodeId, module, settle } = setup()
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  const edits = module.batchEdits.mock.calls.length
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  store.nodeBareSizes.set(nodeId('roundExpr'), new Vec2(160, 32))
+  await settle()
+  expect(module.batchEdits.mock.calls.length).toBe(edits)
+})
+
+test('the layout that follows a measurement is not a step to undo', async () => {
+  const { store, nodeId, module, settle } = setup()
+  await settle()
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(module.batchEdits).toHaveBeenLastCalledWith(expect.any(Function), 'local:derivedMetadata')
+})
+
+test('a node being dragged is not pushed by a growing frame', async () => {
+  const { store, nodeId, savedY, settle } = setup()
+  await settle()
+  store.setNodesDragged([nodeId('after')])
+  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 300))
+  await settle()
+  expect(savedY('after')).toBeUndefined()
+  store.setNodesDragged([])
+})
+
+test('an input chip is laid out at its measured width', async () => {
+  const { store, nodeId, frameBottom, settle } = setup()
+  await settle()
+  const before = frameBottom()
+  assert(before != null)
+  // Measured wider than its estimate: the frame is as wide as its chips, and no taller.
+  store.setFrameInputWidth(nodeId('host'), 0, 400)
+  await settle()
+  const layout = store.openFrames.get(nodeId('host'))?.layout
+  expect(layout?.inputs[0]?.width).toBe(400)
+  expect(layout?.rect.width).toBeGreaterThanOrEqual(400)
+  expect(frameBottom()).toBeCloseTo(before)
+})
