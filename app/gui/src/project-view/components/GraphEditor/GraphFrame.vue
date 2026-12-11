@@ -152,7 +152,9 @@ onUnmounted(() =>
   /* The node sits flush in the top-left corner: the two outlines coincide. */
   border-radius: var(--node-border-radius);
   background: color-mix(in oklab, var(--node-group-color) 6%, transparent);
-  --frame-text-color: color-mix(in oklab, var(--node-group-color) 75%, var(--color-text, #444));
+  /* Secondary text: the border's grey family (the group colour), darker only while in use. */
+  --frame-text-color: color-mix(in oklab, var(--node-group-color) 85%, transparent);
+  --frame-text-color-active: color-mix(in oklab, var(--node-group-color) 60%, var(--color-text));
   box-sizing: border-box;
   pointer-events: none;
 }

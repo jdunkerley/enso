@@ -103,6 +103,11 @@ function commitTyped() {
   color: var(--frame-text-color);
   font-size: 12px;
   pointer-events: auto;
+  transition: color 0.1s;
+  &:hover,
+  &:focus-within {
+    color: var(--frame-text-color-active);
+  }
   white-space: nowrap;
 }
 
