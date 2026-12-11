@@ -21,7 +21,7 @@ import scala.collection.mutable
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
   visualizations: VisualizationHolder,
-  callSamples: mutable.Map[ExpressionId, Int]   = mutable.Map(),
+  callSamples: mutable.Map[ExpressionId, Int]      = mutable.Map(),
   unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set(),
   resolvedCallSamples: mutable.Set[ExpressionId]   = mutable.Set()
 ) {

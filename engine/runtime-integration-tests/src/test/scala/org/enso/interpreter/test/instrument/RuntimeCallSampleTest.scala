@@ -1864,7 +1864,7 @@ class RuntimeCallSampleTest
   it should "send the sampled call's value to a visualization attached to a body node" in {
     val contextId = UUID.randomUUID()
     val program   = sampledHost(contextId)
-    val earlier = Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    val earlier   = Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
 
     val (visGross, gross) = attachToText(contextId, program.id("gross"))
     samplesIn(gross).foreach(_ shouldEqual earlier)
@@ -1926,7 +1926,8 @@ class RuntimeCallSampleTest
     // as the host gets it, with the body where the panic started
     val failed = setCallSample(contextId, program.id("lambda"), Some(2))
     updatesFor(failed, body).map(_.payload) shouldEqual Seq(
-      Api.ExpressionUpdate.Payload.Panic(message, Seq(body, program.id("result")))
+      Api.ExpressionUpdate.Payload
+        .Panic(message, Seq(body, program.id("result")))
     )
     updatesFor(failed, program.id("result")).map(_.payload) shouldEqual Seq(
       Api.ExpressionUpdate.Payload.Panic(message, Seq(program.id("result")))
@@ -2057,9 +2058,12 @@ class RuntimeCallSampleTest
       .takeWhile(_.isDefined)
       .flatten
       .toList
-    sampleUpdates(responses ++ rest).collect {
-      case Api.Response(_, Api.CallSampleUpdate(_, samples)) => samples
-    }.flatten.distinct shouldEqual Seq(
+    sampleUpdates(responses ++ rest)
+      .collect { case Api.Response(_, Api.CallSampleUpdate(_, samples)) =>
+        samples
+      }
+      .flatten
+      .distinct shouldEqual Seq(
       Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
   }
