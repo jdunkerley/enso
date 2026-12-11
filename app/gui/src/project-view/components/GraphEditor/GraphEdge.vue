@@ -175,7 +175,7 @@ const sourceMask = computed<NodeMask | undefined>(() => {
       ((sourceNode.value && graph.nodeOutputAnimations.get(sourceNode.value)) ?? 0)
     : 0
   const padding = animProgress * VISIBLE_PORT_MASK_PADDING
-  if (!maskSource && padding === 0) return
+  if (!maskSource && !hostFrame && padding === 0) return
   const rect = nodeRect.expand(padding)
   const radius = 16 + padding
   return { rect, radius }
