@@ -148,6 +148,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private _executionEnvironment: ExecutionEnvironment = 'Design'
   private desiredCallSamples = new Map<ExternalId, number>()
   private readonly _callSamples = reactive(new Map<ExternalId, CallSample>())
+  /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
+  private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
   private callSampleFailureReported = false
   /** The lambdas whose selection changed and has not been answered by a `callSampleUpdate` yet. */
   private awaitingCallSamples = new Set<ExternalId>()
@@ -218,6 +220,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           this.awaitingCallSamples.delete(id)
         }
         this._callSamples.set(id, sample)
+        if (sample.totalCalls > 0) this.lastTotalCalls.set(id, sample.totalCalls)
+        else this.lastTotalCalls.delete(id)
       }
     })
     this.lsRpc.on('transport/closed', () => {
@@ -295,8 +299,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    */
   setCallSample(lambdaId: ExternalId, call: number | null) {
     const previous = this.desiredCallSamples.get(lambdaId)
-    if (call == null) this.desiredCallSamples.delete(lambdaId)
-    else this.desiredCallSamples.set(lambdaId, call)
+    if (call == null) {
+      this.desiredCallSamples.delete(lambdaId)
+      this.lastTotalCalls.delete(lambdaId)
+    } else this.desiredCallSamples.set(lambdaId, call)
     if (call == null) this.dropCallSample(lambdaId, false)
     else if (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
       this.dropCallSample(lambdaId, true)
@@ -311,6 +317,15 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this._callSamples.delete(lambdaId)
     if (awaitAnswer) this.awaitingCallSamples.add(lambdaId)
     else this.awaitingCallSamples.delete(lambdaId)
+  }
+
+  /**
+   * How many times the engine last counted the lambda called, kept while the answer to a new
+   * selection is awaited (the sample itself is dropped then); undefined when there was no answer
+   * yet, the lambda never ran, or the selection was cleared.
+   */
+  knownTotalCalls(lambdaId: ExternalId): number | undefined {
+    return this.lastTotalCalls.get(lambdaId)
   }
 
   /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */

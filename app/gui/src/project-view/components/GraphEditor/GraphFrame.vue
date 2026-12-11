@@ -22,6 +22,10 @@ const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
+// The sample is dropped while the answer to a new selection is awaited: step within the last total.
+const totalCalls = computed(() =>
+  project.executionContext.knownTotalCalls(props.openFrame.frame.lambdaId),
+)
 
 function setCall(newCall: number) {
   graph.setNodeFrame(props.openFrame.hostId, { open: true, call: newCall })
@@ -63,7 +67,7 @@ const inputs = computed(() =>
   >
     <div class="controls" :style="relative(layout.stepperPos)">
       <span v-if="notRun" class="notRunLabel" data-testid="frame-not-run" v-text="'not run'" />
-      <FrameStepper v-else :call="call" :totalCalls="sample?.totalCalls" @update:call="setCall" />
+      <FrameStepper v-else :call="call" :totalCalls="totalCalls" @update:call="setCall" />
     </div>
     <div
       v-for="input in inputs"

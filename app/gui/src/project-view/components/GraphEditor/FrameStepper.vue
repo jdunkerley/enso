@@ -7,7 +7,10 @@ import { nextTick, ref } from 'vue'
  */
 const props = defineProps<{
   call: number
-  /** How many calls the engine counted; unknown until it reports. */
+  /**
+   * How many calls the engine counted: the last count it reported, kept while the answer to a new
+   * selection is awaited. Undefined when it never reported one: there is nothing to step through.
+   */
   totalCalls: number | undefined
 }>()
 const emit = defineEmits<{ 'update:call': [call: number] }>()
@@ -18,8 +21,7 @@ const typed = ref<number | string>('')
 const input = ref<HTMLInputElement>()
 
 function clamp(call: number) {
-  const max = props.totalCalls ?? Infinity
-  return Math.max(1, Math.min(max, Math.round(call)))
+  return Math.max(1, Math.min(props.totalCalls ?? 1, Math.round(call)))
 }
 
 function select(call: number) {
@@ -49,7 +51,7 @@ function commitTyped() {
     <button
       class="step"
       aria-label="Previous call"
-      :disabled="call <= 1"
+      :disabled="totalCalls == null || call <= 1"
       @click="select(call - 1)"
       v-text="'‹'"
     />
@@ -66,18 +68,24 @@ function commitTyped() {
       @keydown.escape.stop="typing = false"
       @blur="commitTyped"
     />
+    <span
+      v-else-if="totalCalls == null"
+      class="callText"
+      data-testid="frame-call"
+      v-text="'no samples'"
+    />
     <button
       v-else
       class="callText"
       data-testid="frame-call"
       title="Type a call number"
       @click="startTyping"
-      v-text="`call ${call} of ${totalCalls ?? '…'}`"
+      v-text="`call ${call} of ${totalCalls}`"
     />
     <button
       class="step"
       aria-label="Next call"
-      :disabled="totalCalls != null && call >= totalCalls"
+      :disabled="totalCalls == null || call >= totalCalls"
       @click="select(call + 1)"
       v-text="'›'"
     />
@@ -108,6 +116,11 @@ button {
   &:not(:disabled):hover {
     background: rgba(255, 255, 255, 0.15);
   }
+}
+
+span.callText {
+  padding: 0 4px;
+  opacity: 0.7;
 }
 
 .step {

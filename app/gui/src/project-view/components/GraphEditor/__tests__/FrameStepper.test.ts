@@ -12,7 +12,18 @@ const next = (wrapper: ReturnType<typeof stepper>) => wrapper.get('button[aria-l
 
 test('shows the call and the total', () => {
   expect(stepper(2, 3).text()).toContain('call 2 of 3')
-  expect(stepper(1, undefined).text()).toContain('call 1 of …')
+})
+
+test('with no total known there are no samples to step through', async () => {
+  const wrapper = stepper(2, undefined)
+  expect(wrapper.text()).toContain('no samples')
+  expect(wrapper.text()).not.toContain('call 2')
+  expect(previous(wrapper).attributes('disabled')).toBeDefined()
+  expect(next(wrapper).attributes('disabled')).toBeDefined()
+  // The label takes no typed call number either.
+  await wrapper.get('[data-testid="frame-call"]').trigger('click')
+  expect(wrapper.find('input').exists()).toBe(false)
+  expect(wrapper.emitted('update:call')).toBeUndefined()
 })
 
 test('previous and next step by one, and are disabled at the ends', async () => {
@@ -23,8 +34,6 @@ test('previous and next step by one, and are disabled at the ends', async () => 
 
   expect(previous(stepper(1, 3)).attributes('disabled')).toBeDefined()
   expect(next(stepper(3, 3)).attributes('disabled')).toBeDefined()
-  // Until the engine reports a total, there is no last call.
-  expect(next(stepper(3, undefined)).attributes('disabled')).toBeUndefined()
 })
 
 test('a typed number picks the call, clamped to the calls there are', async () => {

@@ -151,9 +151,13 @@ Read-only for now (#977):
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
   `executionContext.callSamples`. The GUI computes no values itself. A new
-  selection drops the lambda's sample until the engine answers, so the stepper
-  reads `of …` and the clamp that follows the engine never sees an old sample. A
-  failed request is logged once and leaves the lambda without a sample.
+  selection drops the lambda's sample until the engine answers, so the clamp
+  that follows the engine never sees an old sample; the stepper meanwhile steps
+  within the last total (`executionContext.knownTotalCalls`), and reads
+  `no samples`, with both buttons disabled, until the engine has answered once.
+  A failed request is logged once and leaves the lambda without a sample; it is
+  sent again by the next synchronisation, unless the engine does not know the
+  method.
 - **Frame size and layout**: the frame is as big as its measured body nodes with
   their visualizations (`frames.frameSize`). Displacement is told the host's new
   frame size when the frame opens or closes and when a body node's visualization

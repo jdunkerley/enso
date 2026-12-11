@@ -303,6 +303,51 @@ test('a recreated context has no sample for a live selection until it answers', 
   await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 2)))
 })
 
+test('the last known total stays the cap while the answer to a new selection is awaited', async () => {
+  const { context, notify } = setup()
+  expect(context.knownTotalCalls(LAMBDA)).toBeUndefined()
+  context.setCallSample(LAMBDA, 1)
+  expect(context.knownTotalCalls(LAMBDA)).toBeUndefined()
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 1)],
+  })
+  await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(4))
+  // The sample is dropped for the new call, the total it had is still the best cap.
+  context.setCallSample(LAMBDA, 3)
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  expect(context.knownTotalCalls(LAMBDA)).toBe(4)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 5, 3)],
+  })
+  await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(5))
+  // A lambda that never ran has no calls to step through; clearing the selection forgets the total.
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(OTHER_LAMBDA, 0)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
+  expect(context.knownTotalCalls(OTHER_LAMBDA)).toBeUndefined()
+  context.setCallSample(LAMBDA, null)
+  expect(context.knownTotalCalls(LAMBDA)).toBeUndefined()
+})
+
+test('a recreated context keeps the last known total', async () => {
+  const { ls, context, notify, creations, sampleRequests } = setup()
+  context.setCallSample(LAMBDA, 2)
+  await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 4, 2)],
+  })
+  await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(4))
+  ls.emit('transport/closed', [])
+  await vi.waitFor(() => expect(creations()).toBe(2))
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  expect(context.knownTotalCalls(LAMBDA)).toBe(4)
+})
+
 test('a selection that failed for a transient reason is sent again by the next synchronisation', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
