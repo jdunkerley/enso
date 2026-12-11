@@ -510,9 +510,7 @@ final class SuggestionBuilder[A: IndexedSource](
       case Some(TypeSignatures.Signature(typeExpr, _)) =>
         buildTypeSignature(typeExpr) match {
           case fn: TypeArg.Function if deconstructFunctionType =>
-            // A method's own arguments have names of their own: a name given
-            // in its signature is not their type.
-            fn.arguments.map(TypeArg.unnamed) :+ fn.result
+            fn.arguments :+ fn.result
           case tpe =>
             Vector(tpe)
         }
@@ -595,7 +593,7 @@ final class SuggestionBuilder[A: IndexedSource](
       acc: Vector[Suggestion.Argument]
     ): (Vector[Suggestion.Argument], Option[TypeArg]) =
       if (vargs.isEmpty) {
-        (acc, targs.lastOption)
+        (acc, remainingType(targs))
       } else {
         vargs match {
           case (defArg: DefinitionArgument.Specified) +: vtail
@@ -642,7 +640,7 @@ final class SuggestionBuilder[A: IndexedSource](
       acc: Vector[Suggestion.Argument]
     ): (Seq[Suggestion.Argument], Option[TypeArg]) =
       if (vargs.isEmpty) {
-        (acc, targs.lastOption)
+        (acc, remainingType(targs))
       } else {
         vargs match {
           case varg +: vtail =>
@@ -658,16 +656,34 @@ final class SuggestionBuilder[A: IndexedSource](
     go(vargs, targs, Vector())
   }
 
+  /** The type a function returns once its arguments have taken theirs from
+    * its signature: the signature's last type, or, when the function returns
+    * a function, the rest of the signature as a function type, labels and
+    * all. `make : Integer -> ((item : Integer) -> Integer)` with one argument
+    * returns `(item : Integer) -> Integer`.
+    *
+    * @param targs the types the arguments did not take
+    */
+  private def remainingType(targs: Seq[TypeArg]): Option[TypeArg] =
+    targs match {
+      case Seq()       => None
+      case Seq(single) => Some(single)
+      case _           => Some(TypeArg.Function(targs.init.toVector, targs.last))
+    }
+
   /** Build suggestion argument from a typed definition.
     *
     * @param varg the value argument
-    * @param targ the type argument
+    * @param labelledTarg the type argument, a label dropped
     * @return the suggestion argument
     */
   private def buildTypedArgument(
     varg: DefinitionArgument,
-    targ: TypeArg
-  ): Suggestion.Argument =
+    labelledTarg: TypeArg
+  ): Suggestion.Argument = {
+    // An argument has a name of its own: the label its signature gives the
+    // parameter is not part of its type.
+    val targ = TypeArg.unnamed(labelledTarg)
     Suggestion.Argument(
       name         = varg.name.name,
       reprType     = buildTypeArgumentName(targ),
@@ -676,6 +692,7 @@ final class SuggestionBuilder[A: IndexedSource](
       defaultValue = varg.defaultValue.map(buildDefaultValue),
       tagValues    = buildTagValues(targ, varg.ascribedType.nonEmpty)
     )
+  }
 
   /** Build tag values of type argument.
     *
@@ -971,14 +988,15 @@ object SuggestionBuilder {
     case class Function(arguments: Vector[TypeArg], result: TypeArg)
         extends TypeArg
 
-    /** A named parameter of a function type, like `(item : A)`.
+    /** A labelled parameter of a function type, like `(item : A)`: Note
+      * [Named Parameters In Function Types].
       *
-      * @param name the parameter's name, descriptive only
+      * @param name the parameter's label, descriptive only
       * @param tpe the parameter's type
       */
     case class Named(name: String, tpe: TypeArg) extends TypeArg
 
-    /** The type of a parameter, without its name. */
+    /** The type of a parameter, without its label. */
     def unnamed(targ: TypeArg): TypeArg =
       targ match {
         case Named(_, tpe) => tpe

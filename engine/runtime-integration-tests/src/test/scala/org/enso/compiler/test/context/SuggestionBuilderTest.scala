@@ -4361,6 +4361,65 @@ class SuggestionBuilderTest extends AnyWordSpecLike with Matchers {
     method.get.returnType shouldEqual "Integer"
   }
 
+  "report a returned function type, with its labels, as the return type" in {
+    val code =
+      """|helper n x = n + x
+         |
+         |make : Integer -> ((item : Integer) -> Integer)
+         |make n = helper n
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "make" => s
+    }
+    method shouldBe defined
+    method.get.arguments.map(a => (a.name, a.reprType)) shouldEqual Seq(
+      ("n", "Integer")
+    )
+    method.get.returnType shouldEqual "(item : Integer) -> Integer"
+  }
+
+  "report a returned unlabelled function type as the return type" in {
+    val code =
+      """|helper n x = n + x
+         |
+         |make : Integer -> (Integer -> Integer)
+         |make n = helper n
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val method = suggestions.collectFirst {
+      case s: Suggestion.DefinedMethod if s.name == "make" => s
+    }
+    method shouldBe defined
+    method.get.arguments.map(a => (a.name, a.reprType)) shouldEqual Seq(
+      ("n", "Integer")
+    )
+    method.get.returnType shouldEqual "Integer -> Integer"
+  }
+
+  "report a returned function type of a local function" in {
+    val code =
+      """|helper n x = n + x
+         |
+         |main =
+         |    make : Integer -> ((item : Integer) -> Integer)
+         |    make n = helper n
+         |    make 1 2
+         |""".stripMargin
+    val module      = code.preprocessModule()
+    val suggestions = build(code, module)
+    val function = suggestions.collectFirst {
+      case s: Suggestion.Function if s.name == "make" => s
+    }
+    function shouldBe defined
+    function.get.arguments.map(a => (a.name, a.reprType)) shouldEqual Seq(
+      ("n", "Integer")
+    )
+    function.get.returnType shouldEqual "(item : Integer) -> Integer"
+  }
+
   "parse method with partially inlined types (2)" in {
     val code =
       """|import Standard.Base.Data.Text.Text
