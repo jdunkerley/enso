@@ -9,6 +9,10 @@ import { Vec2 } from '@/util/data/vec2'
  */
 export const NODE_MESSAGE_GAP = 5
 export const NODE_MESSAGE_HEIGHT = 24
+/** Half the output port's size: the port is drawn across the frame's bottom edge. */
+const OUTPUT_PORT_RADIUS = 5
+/** From the frame's bottom to the host's message under it: the message clears the output port. */
+export const HOST_MESSAGE_GAP = OUTPUT_PORT_RADIUS + NODE_MESSAGE_GAP
 /** Inner horizontal padding of the frame. */
 export const FRAME_PADDING_X = 16
 /** From the host node's bottom to the stepper row: the frame's content starts below the node. */
@@ -29,9 +33,20 @@ const BODY_TOP_GAP = 36
 const BODY_GAP = 40
 /** Body nodes are indented from the chips, so that an edge from a chip bends into them. */
 const BODY_INDENT = 24
+/**
+ * Where the stepper row starts, from the frame's left edge: in the body nodes' column. The host's
+ * component menu (shown while it is hovered or selected) hangs below the node's left end, over the
+ * first 32 or so pixels of the frame; the row starts clear of it, so it never moves under the
+ * pointer and the menu never covers its buttons.
+ */
+const STEPPER_LEFT = FRAME_PADDING_X + BODY_INDENT
 /** From the lowest body node to the output port, on the frame's bottom edge. */
 const OUTPUT_GAP = 28
-const MIN_WIDTH = 240
+/**
+ * Wide enough for the stepper row with the longest labels (`call 120 of 120`, `112 failed`), from
+ * where it starts ({@link STEPPER_LEFT}).
+ */
+const MIN_WIDTH = 280
 /** A body node's size until it is measured. */
 export const DEFAULT_BODY_NODE_SIZE = new Vec2(160, 32)
 
@@ -88,7 +103,7 @@ export interface FrameLayout {
   body: Vec2[]
   /** The centre of the output port, on the frame's bottom edge. */
   outputPort: Vec2
-  /** The top of the host's message, under the frame. */
+  /** The top of the host's message, under the frame, clear of the output port. */
   hostMessageTop: number
   /** The top of the host's visualization, under the frame and the host's message. */
   hostVisualizationTop: number
@@ -121,7 +136,7 @@ export function layoutFrame({
   const origin = new Vec2(hostNode.left, hostNode.top + hostNode.height / 2)
   // Relative to the frame's top edge: the content starts below the node.
   const stepperTop = hostNode.bottom - origin.y + STEPPER_TOP
-  const stepperPos = origin.add(new Vec2(FRAME_PADDING_X, stepperTop))
+  const stepperPos = origin.add(new Vec2(STEPPER_LEFT, stepperTop))
   const chipsTop = stepperTop + STEPPER_HEIGHT + CHIPS_GAP
   let chipX = FRAME_PADDING_X
   const inputs = inputNames.map((name, index) => {
@@ -157,7 +172,7 @@ export function layoutFrame({
   )
   const portX = last ? last.rect.left + last.node.x / 2 : width / 2
   const rect = new Rect(origin, new Vec2(width, portY))
-  const hostMessageTop = rect.bottom + NODE_MESSAGE_GAP
+  const hostMessageTop = rect.bottom + HOST_MESSAGE_GAP
   const bottom = hostMessage ? hostMessageTop + NODE_MESSAGE_HEIGHT : rect.bottom
   return {
     rect,

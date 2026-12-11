@@ -1,6 +1,10 @@
 /** @file A host's message hangs below its open frame, and a message appearing lays out. */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
-import { NODE_MESSAGE_GAP, NODE_MESSAGE_HEIGHT } from '$/providers/openedProjects/graph/frameLayout'
+import {
+  HOST_MESSAGE_GAP,
+  NODE_MESSAGE_GAP,
+  NODE_MESSAGE_HEIGHT,
+} from '$/providers/openedProjects/graph/frameLayout'
 import { FRAME_SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/frameRelayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
@@ -77,7 +81,7 @@ test("the host's message hangs below the frame, which stays attached to the node
   store.nodeHasMessage.add(nodeId('host'))
   const withMessage = frame().layout
   expect(withMessage.rect).toEqual(before.rect)
-  expect(withMessage.hostMessageTop).toBe(before.rect.bottom + NODE_MESSAGE_GAP)
+  expect(withMessage.hostMessageTop).toBe(before.rect.bottom + HOST_MESSAGE_GAP)
   expect(withMessage.bottom).toBe(withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT)
   store.nodeHasMessage.delete(nodeId('host'))
   expect(frame().layout.bottom).toBe(before.rect.bottom)
@@ -90,7 +94,7 @@ test('a message appearing lays out the nodes below; it disappearing releases the
   const bottom = frameBottom()
   const room = 400 - bottom
   expect(room).toBeGreaterThan(0)
-  expect(room).toBeLessThan(NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT + 32)
+  expect(room).toBeLessThan(HOST_MESSAGE_GAP + NODE_MESSAGE_HEIGHT + 32)
   expect(savedY('after')).toBeUndefined()
   store.nodeHasMessage.add(nodeId('host'))
   await settle()

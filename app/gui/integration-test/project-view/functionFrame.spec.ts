@@ -408,7 +408,52 @@ test.describe('Function frames: layout', () => {
     expect((await overlap(frame(page), after)).overlaps).toBe(false)
   })
 
-  test('an error message of the host never covers its frame, whenever it appears or goes', async ({
+  /** The rectangle of `target` on the page; it must be drawn. */
+  async function box(target: Locator) {
+    const rect = await target.boundingBox()
+    expect(rect, 'drawn').not.toBeNull()
+    return rect!
+  }
+
+  test('the frame is attached to its node: the node sits on its top edge, at its left', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const node = await box(result)
+    const frameBox = await box(frame(page))
+    // The frame's top edge runs through the node: no gap between them.
+    expect(frameBox.y).toBeGreaterThan(node.y)
+    expect(frameBox.y).toBeLessThan(node.y + node.height)
+    // Its left edge lines up with the node's, and the node does not hang off its right.
+    expect(Math.abs(frameBox.x - node.x)).toBeLessThanOrEqual(4)
+    expect(frameBox.x + frameBox.width).toBeGreaterThan(node.x + node.width)
+    // The frame's content starts below the node.
+    expect((await box(frameStepper(frame(page)))).y).toBeGreaterThanOrEqual(node.y + node.height)
+    expect((await overlap(result, frameInputs(frame(page)).first())).overlaps).toBe(false)
+    // The node is drawn above the frame's border and tint: where both are, the node is on top. The
+    // frame takes no pointer events, so it is made to for the probe.
+    const nodeOnTop = await frame(page).evaluate(
+      (frameElement, { x, y }) => {
+        const el = frameElement as HTMLElement
+        const before = el.style.pointerEvents
+        el.style.pointerEvents = 'auto'
+        try {
+          const top = document.elementFromPoint(x, y)
+          return top != null && !el.contains(top) && top.closest('.GraphNode') != null
+        } finally {
+          el.style.pointerEvents = before
+        }
+      },
+      { x: node.x + node.width / 2, y: node.y + node.height - 4 },
+    )
+    expect(nodeOnTop).toBe(true)
+  })
+
+  test('an error message of the host hangs below its frame, whenever it appears or goes', async ({
     editorPage,
     page,
   }) => {
@@ -418,30 +463,76 @@ test.describe('Function frames: layout', () => {
     await expect(bodyNodes(page)).toHaveCount(2)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
     await page.waitForTimeout(700)
-    const top = async () => (await frame(page).boundingBox())!.y
-    const quiet = await top()
-    const afterQuiet = (await after.boundingBox())!.y
+    const quiet = await box(frame(page))
+    const afterQuiet = (await box(after)).y
 
-    // The host's call fails: its message hangs below it, above the frame.
+    // The host's call fails: its message hangs below the frame, which stays attached to the node.
     await mockExpressionUpdate(page, 'result', {
       payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
     })
     const message = result.locator('.GraphNodeMessage')
     await expect(message).toBeVisible()
-    await expect.poll(async () => (await overlap(message, frame(page))).overlaps).toBe(false)
-    const messageBox = (await message.boundingBox())!
-    expect(await top()).toBeGreaterThanOrEqual(messageBox.y + messageBox.height)
-    // Nor the stepper or the input chips, which are inside the frame.
-    expect((await overlap(message, frameStepper(frame(page)))).overlaps).toBe(false)
-    expect((await overlap(message, frameInputs(frame(page)).first())).overlaps).toBe(false)
-    // The nodes below made room for the taller frame.
-    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+    await expect
+      .poll(async () => (await box(message)).y)
+      .toBeGreaterThanOrEqual(quiet.y + quiet.height)
+    expect(await box(frame(page))).toEqual(quiet)
+    expect((await overlap(message, frame(page))).overlaps).toBe(false)
+    // The nodes below made room for the message.
+    await expect.poll(async () => (await overlap(message, after)).overlaps).toBe(false)
+    const messageBox = await box(message)
+    expect((await box(after)).y).toBeGreaterThanOrEqual(messageBox.y + messageBox.height)
 
-    // The message goes: the frame comes back up, and so does what it pushed.
+    // The message goes: what it pushed comes back.
     await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
     await expect(message).toHaveCount(0)
-    await expect.poll(top).toBe(quiet)
-    await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
+    expect(await box(frame(page))).toEqual(quiet)
+    await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
+  })
+
+  test("the host's own visualization hangs below its frame and its message", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(700)
+    const afterQuiet = (await box(after)).y
+
+    await result.hover()
+    await toggleVisualizationButton(result).click()
+    const visualization = anyVisualization(result)
+    await expect(visualization).toBeVisible()
+    const frameBox = await box(frame(page))
+    const below = async (target: Locator, y: number) => (await box(target)).y >= y
+    await expect.poll(() => below(visualization, frameBox.y + frameBox.height)).toBe(true)
+    expect((await overlap(visualization, frame(page))).overlaps).toBe(false)
+    // The node below made room for the visualization.
+    await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
+    expect((await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // With a message too: the frame, then the message, then the visualization.
+    await mockExpressionUpdate(page, 'result', {
+      payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
+    })
+    const message = result.locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    const messageBox = await box(message)
+    expect(messageBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height)
+    await expect.poll(() => below(visualization, messageBox.y + messageBox.height)).toBe(true)
+    expect((await overlap(message, visualization)).overlaps).toBe(false)
+    await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
+    expect((await overlap(message, after)).overlaps).toBe(false)
+
+    // Hidden again, and the message gone: the node below returns.
+    await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
+    await expect(message).toHaveCount(0)
+    await result.hover()
+    await toggleVisualizationButton(result).click()
+    await expect(visualization).toHaveCount(0)
+    await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
   })
 
   test('a frame, with its controls, is drawn above the edges', async ({ editorPage, page }) => {

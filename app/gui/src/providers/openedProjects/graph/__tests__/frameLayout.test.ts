@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import {
   DEFAULT_BODY_NODE_SIZE,
   FRAME_PADDING_X,
+  HOST_MESSAGE_GAP,
   HOST_VISUALIZATION_GAP,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
@@ -20,8 +21,10 @@ test('the frame is attached to its host: the node sits on its top edge, at its l
   expect(layout.rect.left).toBe(HOST.left)
   // The node never hangs off the right of its own frame.
   expect(layout.rect.right).toBeGreaterThanOrEqual(HOST.right + FRAME_PADDING_X)
-  // The content starts below the node.
+  // The content starts below the node; the stepper row clear of the host's component menu, which
+  // hangs below the node's left end (some 32px wide).
   expect(layout.stepperPos.y).toBeGreaterThan(HOST.bottom)
+  expect(layout.stepperPos.x - layout.rect.left).toBeGreaterThanOrEqual(40)
 })
 
 test('a wide host widens its frame', () => {
@@ -122,8 +125,9 @@ test("the host's message hangs below the frame, and its visualization below that
   // The message does not move the frame.
   expect(withMessage.rect).toEqual(without.rect)
   expect(withMessage.outputPort).toEqual(without.outputPort)
-  // It hangs under the frame, after the gap a message keeps under its node.
-  expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + NODE_MESSAGE_GAP)
+  // It hangs under the frame, clear of the output port drawn across the frame's bottom edge.
+  expect(HOST_MESSAGE_GAP).toBeGreaterThan(NODE_MESSAGE_GAP)
+  expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + HOST_MESSAGE_GAP)
   // The visualization is below the frame, and below the message when there is one.
   expect(without.hostVisualizationTop).toBe(without.rect.bottom + HOST_VISUALIZATION_GAP)
   expect(withMessage.hostVisualizationTop).toBe(
