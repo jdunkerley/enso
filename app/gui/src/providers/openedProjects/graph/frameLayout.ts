@@ -57,9 +57,11 @@ export interface FrameLayout {
 
 /**
  * Lay out an open frame below its host: the stepper, then the input chips in a row, then the body
- * nodes. A body node with a saved position is put there, relative to the frame's top-left corner;
- * the others are stacked top to bottom in code order. The output port sits on the bottom edge,
- * under the last body node.
+ * nodes. A body node with a saved position is put there, relative to the frame's top-left corner,
+ * but never left of the padding nor above the body's area (a saved position may come from when the
+ * line was an ordinary node); the others are stacked top to bottom in code order. The output port
+ * sits on the bottom edge, under the last body node. The frame is the union of its parts: it
+ * contains every chip and body node, wherever they are.
  */
 export function layoutFrame({
   hostBox,
@@ -77,10 +79,14 @@ export function layoutFrame({
     chipX += width + CHIP_GAP_X
     return rect
   })
-  let stackY = chipsTop + CHIP_HEIGHT + BODY_TOP_GAP
+  const bodyTop = chipsTop + CHIP_HEIGHT + BODY_TOP_GAP
+  let stackY = bodyTop
   const relative = body.map(({ size, framePosition }) => {
     const nodeSize = size ?? DEFAULT_BODY_NODE_SIZE
-    const pos = framePosition ?? new Vec2(FRAME_PADDING_X + BODY_INDENT, stackY)
+    const pos =
+      framePosition ?
+        new Vec2(Math.max(FRAME_PADDING_X, framePosition.x), Math.max(bodyTop, framePosition.y))
+      : new Vec2(FRAME_PADDING_X + BODY_INDENT, stackY)
     if (!framePosition) stackY += nodeSize.y + BODY_GAP
     return new Rect(pos, nodeSize)
   })

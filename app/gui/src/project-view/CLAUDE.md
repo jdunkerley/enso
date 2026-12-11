@@ -134,24 +134,26 @@ Read-only for now (#977):
 - **Body nodes are real graph-database nodes** (`frameHost` set), created by
   `GraphDb.updateNodes` while the frame is open, so values, hover and
   visualizations work unchanged. Their `position` is not metadata: the graph
-  store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory.
-  They are read-only: anything that iterates `nodeIdToNode` for editing or for
-  layout must skip them (`node.frameHost != null`). Selection (`isValid`),
-  displacement, tidy up, the snap grid, the appearance cache, collapsing (a body
-  node counts as its host), the MCP tools (the lambda is part of the host's
-  code) and the store's `deleteNodes`, `setNodeContent`, `setNodePosition(s)`,
-  `setNodeHeight`, `overrideNodeColor` and `setNodeDisplayMode` do.
-  `getIdentDefiningNode` finds the nodes of the graph only. A frame's body shows
-  no values (`GraphDb.getExpressionInfo` reports them `Pending`, and the body
-  nodes are dimmed with no message or visualization) until the engine has
-  answered the frame's call, and never when the lambda ran zero times
-  (`graph.frameBodyValuesHidden`). The type and method call stay (the last ones
-  known): widgets, ports and colour are laid out from them, so a body node keeps
-  its size while a step is awaited and stepping lays out nothing. A node that
-  has held no lambda for a second (`staleFrameMetadata.ts`, counted from the
-  last change; never while its code has a syntax error) loses its `frame`
-  metadata. Editing the lambda in the code editor passes through states without
-  one, and the frame survives those.
+  store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory. A
+  saved `framePosition` (say, from when the line was an ordinary node) is
+  clamped into the body's area, never written back; the frame is the union of
+  its parts. They are read-only: anything that iterates `nodeIdToNode` for
+  editing or for layout must skip them (`node.frameHost != null`). Selection
+  (`isValid`), displacement, tidy up, the snap grid, the appearance cache,
+  collapsing (a body node counts as its host), the MCP tools (the lambda is part
+  of the host's code) and the store's `deleteNodes`, `setNodeContent`,
+  `setNodePosition(s)`, `setNodeHeight`, `overrideNodeColor` and
+  `setNodeDisplayMode` do. `getIdentDefiningNode` finds the nodes of the graph
+  only. A frame's body shows no values (`GraphDb.getExpressionInfo` reports them
+  `Pending`, and the body nodes are dimmed with no message or visualization)
+  until the engine has answered the frame's call, and never when the lambda ran
+  zero times (`graph.frameBodyValuesHidden`). The type and method call stay (the
+  last ones known): widgets, ports and colour are laid out from them, so a body
+  node keeps its size while a step is awaited and stepping lays out nothing. A
+  node that has held no lambda for a second (`staleFrameMetadata.ts`, counted
+  from the last change; never while its code has a syntax error) loses its
+  `frame` metadata. Editing the lambda in the code editor passes through states
+  without one, and the frame survives those.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.

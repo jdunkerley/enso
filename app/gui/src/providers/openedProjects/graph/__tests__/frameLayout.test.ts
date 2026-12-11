@@ -58,3 +58,30 @@ test('a body node with a saved position is placed relative to the frame', () => 
   expect(layout.body[0]).toEqual(layout.rect.pos.add(new Vec2(300, 120)))
   expect(layout.rect.right).toBeGreaterThanOrEqual(layout.body[0]!.x + 100)
 })
+
+test('a saved position outside the frame is clamped, and the frame contains all its parts', () => {
+  // Metadata from when the line was an ordinary node, say: negative, or far away.
+  for (const saved of [new Vec2(-500, -300), new Vec2(2000, 1500), new Vec2(0, 0)]) {
+    const size = new Vec2(100, 32)
+    const layout = layoutFrame({
+      hostBox: HOST,
+      inputNames: ['accumulator', 'item'],
+      body: [
+        { size, framePosition: saved },
+        { size: new Vec2(120, 40), framePosition: undefined },
+      ],
+    })
+    const contains = (rect: Rect) =>
+      rect.left >= layout.rect.left &&
+      rect.top >= layout.rect.top &&
+      rect.right <= layout.rect.right &&
+      rect.bottom <= layout.rect.bottom
+    const [savedNode, stacked] = layout.body
+    expect(contains(new Rect(savedNode!, size))).toBe(true)
+    expect(contains(new Rect(stacked!, new Vec2(120, 40)))).toBe(true)
+    for (const chip of layout.inputs) expect(contains(chip)).toBe(true)
+    // Inside the padding, below the chips: it covers neither the border, the stepper nor a chip.
+    expect(savedNode!.x).toBeGreaterThan(layout.rect.left)
+    for (const chip of layout.inputs) expect(savedNode!.y).toBeGreaterThan(chip.bottom)
+  }
+})
