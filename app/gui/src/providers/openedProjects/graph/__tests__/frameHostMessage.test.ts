@@ -47,6 +47,7 @@ function setup(afterY: number) {
   store.nodeBareSizes.set(nodeId('roundExpr'), new Vec2(160, 32))
   store.setFrameInputWidth(nodeId('host'), 'item', 48)
   const frameTop = () => store.openFrames.get(nodeId('host'))!.layout.rect.top
+  const frame = () => store.openFrames.get(nodeId('host'))!
   const frameBottom = () => store.openFrames.get(nodeId('host'))!.layout.rect.bottom
   const savedY = (name: keyof typeof spans) => {
     const id = store.db.idFromExternal(nodeId(name))
@@ -61,7 +62,7 @@ function setup(afterY: number) {
     if (y != null && node) node.position = new Vec2(node.position.x, y)
     await nextTick()
   }
-  return { ...ctx, frameTop, frameBottom, savedY, settle }
+  return { ...ctx, frame, frameTop, frameBottom, savedY, settle }
 }
 
 beforeEach(() => void vi.useFakeTimers())
@@ -97,4 +98,26 @@ test('a message appearing lays out the nodes below; it disappearing releases the
   await vi.advanceTimersByTimeAsync(FRAME_SHRINK_SETTLE_MS + 50)
   await settle()
   expect(savedY('after')).toBe(420)
+})
+
+test('the message of a body node is inside the frame, and the nodes below are pushed', async () => {
+  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(420)
+  await settle()
+  const bottom = frameBottom()
+  const right = frame().layout.rect.right
+  expect(savedY('after')).toBeUndefined()
+  store.nodeHasMessage.add(nodeId('grossExpr'))
+  store.nodeMessageWidths.set(nodeId('grossExpr'), 700)
+  await settle()
+  const layout = frame().layout
+  const gross = layout.body[0]!
+  expect(layout.rect.bottom).toBeGreaterThanOrEqual(
+    gross.y + 32 + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT,
+  )
+  expect(layout.rect.bottom).toBeGreaterThan(bottom)
+  expect(layout.rect.right).toBeGreaterThan(gross.x + 700)
+  expect(layout.rect.right).toBeGreaterThan(right)
+  // The second line starts below the message of the first, and the node below is pushed clear.
+  expect(layout.body[1]!.y).toBeGreaterThan(gross.y + 32 + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT)
+  expect(savedY('after')).toBeGreaterThan(frameBottom())
 })

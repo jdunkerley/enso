@@ -212,6 +212,17 @@ watch(
   (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
   { immediate: true },
 )
+// The message is wider than its node, so a frame reaches far enough right to contain it.
+const messageNode = ref<{ $el: HTMLElement }>()
+const messageSizeClientPx = useResizeObserver(() => messageNode.value?.$el, false)
+watch(
+  [messageSizeClientPx, visibleMessage],
+  ([size, message]) => {
+    if (message && !size.isZero()) graph.nodeMessageWidths.set(nodeId.value, size.x / scale.value)
+    else graph.nodeMessageWidths.delete(nodeId.value)
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 const detailedView = computed<boolean>(
   () => nodeSelection != null && nodeSelection.isSoleSelection(nodeId.value),
@@ -715,6 +726,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     </div>
     <GraphNodeMessage
       v-if="visibleMessage"
+      ref="messageNode"
       v-bind="visibleMessage"
       class="afterNode shiftWhenMenuVisible"
     />

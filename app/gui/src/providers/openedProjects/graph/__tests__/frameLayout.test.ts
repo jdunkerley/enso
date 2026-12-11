@@ -113,3 +113,40 @@ test('the frame hangs below the message of the host, never over it', () => {
   expect(withMessage.outputPort.y - without.outputPort.y).toBe(shift)
   expect(withMessage.rect.height).toBe(without.rect.height)
 })
+
+test('the frame contains the message of a body node, and the output port is below it', () => {
+  const size = new Vec2(150, 32)
+  const messageWidth = 640
+  const layout = layoutFrame({
+    hostBox: HOST,
+    inputNames: ['item'],
+    body: [
+      { size, framePosition: undefined, hasMessage: true, messageWidth },
+      { size, framePosition: undefined, hasMessage: true, messageWidth },
+    ],
+  })
+  const [first, second] = layout.body
+  const messageBottom = (node: Vec2) => node.y + size.y + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT
+  // The message of the first line is clear of the second line.
+  expect(second!.y).toBeGreaterThan(messageBottom(first!))
+  // The frame reaches under and to the right of the last message, and the port is below it.
+  expect(layout.rect.bottom).toBeGreaterThan(messageBottom(second!))
+  expect(layout.outputPort.y).toBeGreaterThan(messageBottom(second!))
+  expect(layout.rect.right).toBeGreaterThan(second!.x + messageWidth)
+  expect(layout.rect.bottom).toBe(layout.outputPort.y)
+})
+
+test('a body node without a message reserves no room for one', () => {
+  const size = new Vec2(150, 32)
+  const plain = layoutFrame({
+    hostBox: HOST,
+    inputNames: ['item'],
+    body: [{ size, framePosition: undefined }],
+  })
+  const withFlagOff = layoutFrame({
+    hostBox: HOST,
+    inputNames: ['item'],
+    body: [{ size, framePosition: undefined, hasMessage: false, messageWidth: 600 }],
+  })
+  expect(withFlagOff.rect.size).toEqual(plain.rect.size)
+})

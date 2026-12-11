@@ -51,6 +51,7 @@ export function useFrames(
   db: GraphDb,
   bareSize: (id: NodeId) => Vec2 | undefined,
   hasMessage: (id: NodeId) => boolean,
+  messageWidth: (id: NodeId) => number | undefined,
 ) {
   /**
    * The measured width of each frame's input chips, by host and parameter name: a width stays with
@@ -110,6 +111,8 @@ export function useFrames(
         return {
           size: nodeSize(id, overrides),
           framePosition: db.nodeIdToNode.get(id)?.framePosition,
+          hasMessage: hasMessage(id),
+          messageWidth: messageWidth(id),
         }
       }),
     })

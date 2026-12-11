@@ -178,7 +178,11 @@ Read-only for now (#977):
   in place of the stepper.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`) and the input chips
-  (`FrameInputChip` reports its width; `frames.setInputWidth`), with estimates
+  (`FrameInputChip` reports its width; `frames.setInputWidth`) and the messages
+  of the body nodes (an error or a panic hangs under its node: `GraphNode`
+  reports `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the
+  fixed message height under the node and the measured width beside it, so the
+  frame contains it and the output port is below it), with estimates
   (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
   reads a host's frame from the size it was last laid out with
   (`frameRelayout.laidOutSize`), never the live measurement, so a change has an

@@ -401,6 +401,47 @@ test.describe('Function frames: layout', () => {
     await expect.poll(async () => (await after.boundingBox())!.y).toBe(afterQuiet)
   })
 
+  test('the message of a body node is inside the frame, clear of the output port', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await mockExpressionUpdate(
+      page,
+      { binding: 'result', expr: 'Data.read' },
+      {
+        payload: {
+          type: 'Panic',
+          message: 'Type error: expected `that` to be Number, but got Text.',
+          trace: [],
+        },
+      },
+    )
+    const message = body.nth(0).locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    await page.waitForTimeout(700)
+    const inside = async () => {
+      const box = (await message.boundingBox())!
+      const frameBox = (await frame(page).boundingBox())!
+      return {
+        right: box.x + box.width <= frameBox.x + frameBox.width,
+        bottom: box.y + box.height <= frameBox.y + frameBox.height,
+      }
+    }
+    await expect.poll(inside).toEqual({ right: true, bottom: true })
+    // The second line starts below the message, and the nodes below are clear of the frame.
+    const messageBox = (await message.boundingBox())!
+    expect((await body.nth(1).boundingBox())!.y).toBeGreaterThanOrEqual(
+      messageBox.y + messageBox.height,
+    )
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
   test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
     editorPage,
     page,

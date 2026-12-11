@@ -151,6 +151,8 @@ export function createGraphStore(
     nodeOutputHovered: useAssociatedFlag({ onCleanup }),
     /** Nodes with a message (error, panic, warning) below them, reported by `GraphNode`. */
     nodeHasMessage: useAssociatedFlag({ onCleanup }),
+    /** The measured width of the message of each node that shows one in full, by `GraphNode`. */
+    nodeMessageWidths: useAssociatedValue<NodeId, number>({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
@@ -205,6 +207,7 @@ export function createGraphStore(
     db,
     (id) => nodeState.nodeBareSizes.get(id),
     (id) => nodeState.nodeHasMessage.get(id),
+    (id) => nodeState.nodeMessageWidths.get(id),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()

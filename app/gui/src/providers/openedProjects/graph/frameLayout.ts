@@ -49,7 +49,20 @@ export interface FrameLayoutInput {
   /** The measured width of each input chip; an estimate from its name is used until then. */
   inputWidths?: readonly (number | undefined)[] | undefined
   /** The body nodes in code order, each with its measured size and saved relative position. */
-  body: readonly { size: Vec2 | undefined; framePosition: Vec2 | undefined }[]
+  body: readonly FrameLayoutBodyNode[]
+}
+
+/** One body node of a frame. */
+export interface FrameLayoutBodyNode {
+  size: Vec2 | undefined
+  framePosition: Vec2 | undefined
+  /**
+   * Whether the node has a message below it. The frame reserves its height and, when `messageWidth`
+   * is known, its width, so the message is never drawn across the frame's border or its output port.
+   */
+  hasMessage?: boolean | undefined
+  /** The measured width of the node's message, if it is shown in full. */
+  messageWidth?: number | undefined
 }
 
 /** Where the parts of a frame are, in scene coordinates. */
@@ -94,17 +107,21 @@ export function layoutFrame({
   })
   const bodyTop = chipsTop + CHIP_HEIGHT + BODY_TOP_GAP
   let stackY = bodyTop
-  const relative = body.map(({ size, framePosition }) => {
-    const nodeSize = size ?? DEFAULT_BODY_NODE_SIZE
+  const relative = body.map(({ size, framePosition, hasMessage, messageWidth }) => {
+    const node = size ?? DEFAULT_BODY_NODE_SIZE
+    const nodeSize = new Vec2(
+      hasMessage && messageWidth ? Math.max(node.x, messageWidth) : node.x,
+      hasMessage ? node.y + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT : node.y,
+    )
     const pos =
       framePosition ?
         new Vec2(Math.max(FRAME_PADDING_X, framePosition.x), Math.max(bodyTop, framePosition.y))
       : new Vec2(FRAME_PADDING_X + BODY_INDENT, stackY)
     if (!framePosition) stackY += nodeSize.y + BODY_GAP
-    return new Rect(pos, nodeSize)
+    return { rect: new Rect(pos, nodeSize), node }
   })
-  const bodyBottom = Math.max(stackY - BODY_GAP, ...relative.map((rect) => rect.bottom))
-  const bodyRight = Math.max(0, ...relative.map((rect) => rect.right))
+  const bodyBottom = Math.max(stackY - BODY_GAP, ...relative.map(({ rect }) => rect.bottom))
+  const bodyRight = Math.max(0, ...relative.map(({ rect }) => rect.right))
   const last = relative[relative.length - 1]
   const portY = bodyBottom + OUTPUT_GAP
   const width = Math.max(
@@ -113,12 +130,12 @@ export function layoutFrame({
     chipX - CHIP_GAP_X + FRAME_PADDING_X,
     bodyRight + FRAME_PADDING_X,
   )
-  const portX = last ? last.center().x : width / 2
+  const portX = last ? last.rect.left + last.node.x / 2 : width / 2
   return {
     rect: new Rect(origin, new Vec2(width, portY)),
     stepperPos,
     inputs,
-    body: relative.map((rect) => origin.add(rect.pos)),
+    body: relative.map(({ rect }) => origin.add(rect.pos)),
     outputPort: origin.add(new Vec2(portX, portY)),
   }
 }
