@@ -14,12 +14,16 @@ import scala.collection.mutable
   * @param unansweredCallSamples the selected lambdas no run has sent a sample
   *                              for since they were selected (Note [A
   *                              Selection Is Answered Once] in CallSampler)
+  * @param resolvedCallSamples the selected lambdas a run has found in a module
+  *                            since they were selected (Note [A Selection
+  *                            Ends With Its Lambda] in ProgramExecutionSupport)
   */
 case class ExecutionContextState(
   stack: mutable.Stack[InstrumentFrame],
   visualizations: VisualizationHolder,
   callSamples: mutable.Map[ExpressionId, Int]   = mutable.Map(),
-  unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set()
+  unansweredCallSamples: mutable.Set[ExpressionId] = mutable.Set(),
+  resolvedCallSamples: mutable.Set[ExpressionId]   = mutable.Set()
 ) {
   def close(): Unit = {
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())

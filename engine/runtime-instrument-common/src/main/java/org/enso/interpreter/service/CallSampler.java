@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import org.enso.interpreter.runtime.Module;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 import org.slf4j.Logger;
@@ -261,7 +262,7 @@ public final class CallSampler {
    * be counted under the id of a lambda of another one.
    */
 
-  private final List<Selected> selected;
+  private final Supplier<List<Selected>> resolve;
   private final Map<UUID, Integer> allSelections;
   private final Set<UUID> unanswered;
   private final Outbox outbox;
@@ -290,12 +291,17 @@ public final class CallSampler {
    * @param selections the selected call (1-based) of each sampled lambda
    * @param unanswered the selected lambdas no run has answered yet (Note [A Selection Is Answered
    *     Once])
-   * @param selected the sampled lambdas with their source ranges and modules
+   * @param resolve finds the selected lambdas, with their source ranges and modules, when the
+   *     execution enters the function (Note [Selections Are Resolved When The Run Enters The
+   *     Function] in ProgramExecutionSupport)
    * @param outbox holds the responses sent by the replay at the end of the execution
    */
   public CallSampler(
-      Map<UUID, Integer> selections, Set<UUID> unanswered, List<Selected> selected, Outbox outbox) {
-    this.selected = List.copyOf(selected);
+      Map<UUID, Integer> selections,
+      Set<UUID> unanswered,
+      Supplier<List<Selected>> resolve,
+      Outbox outbox) {
+    this.resolve = resolve;
     this.allSelections = Map.copyOf(selections);
     this.unanswered = Set.copyOf(unanswered);
     this.outbox = outbox;
@@ -319,7 +325,7 @@ public final class CallSampler {
     var byHost = new HashMap<UUID, List<UUID>>();
     var computed = new HashSet<UUID>();
     Module owner = null;
-    for (var s : selected) {
+    for (var s : resolve.get()) {
       var lambda = s.lambda();
       if (s.module().isModuleSource(function.getSource())
           && from <= lambda.start()

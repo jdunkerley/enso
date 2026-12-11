@@ -257,11 +257,20 @@ class RuntimeCallSampleTest
     contextId: UUID
   ): List[Api.Response] = {
     val requestId = UUID.randomUUID()
-    val mainFile  = context.writeMain(program.contents)
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
     context.receive shouldEqual Some(
       Api.Response(requestId, Api.CreateContextResponse(contextId))
     )
+    openAndPushIn(program, contextId)
+  }
+
+  /** Opens the program and pushes `main` in an existing context. */
+  private def openAndPushIn(
+    program: Program,
+    contextId: UUID
+  ): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    val mainFile  = context.writeMain(program.contents)
     context.send(
       Api.Request(requestId, Api.OpenFileRequest(mainFile, program.contents))
     )
@@ -1948,5 +1957,140 @@ class RuntimeCallSampleTest
       )
     )
     updatesFor(receiveExecution(contextId), body) shouldBe empty
+  }
+
+  /** Receives messages until the samples include one for the lambda and the
+    * execution that sent them has completed; fails on a timeout.
+    */
+  private def receiveUntilSampled(
+    contextId: UUID,
+    lambdaId: UUID
+  ): List[Api.Response] = {
+    val received = ListBuffer[Api.Response]()
+    def sampled = received.exists {
+      case Api.Response(None, Api.CallSampleUpdate(_, samples)) =>
+        samples.exists(_.expressionId == lambdaId)
+      case _ => false
+    }
+    def completedAfter = sampled && (received.last match {
+      case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
+      case _                                                   => false
+    })
+    while (!completedAfter) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"No sample; received: ${received.mkString("\n")}")
+      }
+    }
+    received.toList
+  }
+
+  // D5: a frame saved open sends its selection while the project starts
+  it should "answer a selection made before the context's stack is pushed" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(2))
+      )
+    )
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.SetCallSampleResponse(contextId))
+    )
+
+    val responses = openAndPushIn(program, contextId)
+    samplesIn(responses) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+    updatesFor(responses, program.id("gross")).size shouldEqual 1
+  }
+
+  it should "answer a selection made before the context's first run" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    val mainFile  = context.writeMain(program.contents)
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, program.contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    // the selection follows the push at once, as the IDE sends them
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(2))
+      )
+    )
+
+    val responses = receiveUntilSampled(contextId, program.id("lambda"))
+    responses should contain(
+      Api.Response(requestId, Api.SetCallSampleResponse(contextId))
+    )
+    // what the runs still to come send does not contradict the sample
+    val rest = Iterator
+      .continually(context.receiveWithTimeout(5))
+      .takeWhile(_.isDefined)
+      .flatten
+      .toList
+    sampleUpdates(responses ++ rest).collect {
+      case Api.Response(_, Api.CallSampleUpdate(_, samples)) => samples
+    }.flatten.distinct shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
+    )
+  }
+
+  it should "keep a selection whose id no module holds yet" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+
+    // the id the IDE gives the lambda reaches the runtime after the selection
+    val later = UUID.randomUUID()
+    sampleUpdates(setCallSample(contextId, later, Some(2))) shouldBe empty
+
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val start  = program.code.indexOf(lambda)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(model.Span(start, start + lambda.length) -> later)
+            )
+          )
+        )
+      )
+    )
+    samplesIn(receiveUntilSampled(contextId, later)) shouldEqual Seq(
+      Api.CallSample(later, 2, 3, 0, None, Some(2))
+    )
   }
 }

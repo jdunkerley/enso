@@ -121,6 +121,8 @@ class ExecutionContextManager {
               state.callSamples.remove(expressionId)
               state.unansweredCallSamples.remove(expressionId)
           }
+          // a selection is found again before it can be forgotten
+          state.resolvedCallSamples.remove(expressionId)
           true
         case None => false
       }
@@ -143,9 +145,44 @@ class ExecutionContextManager {
           if (state.callSamples.get(expressionId).contains(call)) {
             state.callSamples.remove(expressionId)
             state.unansweredCallSamples.remove(expressionId)
+            state.resolvedCallSamples.remove(expressionId)
           }
         }
       }
+    }
+
+  /** Records that a run found the selected lambdas in a module: from then on
+    * a selection is forgotten when its lambda is gone (Note [A Selection Ends
+    * With Its Lambda] in ProgramExecutionSupport).
+    *
+    * @param contextId the execution context
+    * @param found the ids of the lambdas found
+    */
+  def markCallSamplesResolved(
+    contextId: ContextId,
+    found: collection.Set[ExpressionId]
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        found.foreach { expressionId =>
+          if (state.callSamples.contains(expressionId)) {
+            state.resolvedCallSamples.add(expressionId)
+          }
+        }
+      }
+    }
+
+  /** The selected lambdas of a context that a run has found in a module.
+    *
+    * @param contextId the execution context
+    * @return the ids of the lambdas
+    */
+  def getResolvedCallSamples(contextId: ContextId): Set[ExpressionId] =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map(_.resolvedCallSamples.toSet)
+        .getOrElse(Set())
     }
 
   /** Records that a run sent the samples of selected lambdas (Note [A
