@@ -14,10 +14,10 @@
     - first self -> Standard.Base.Any.Any
     - fold self init:Standard.Base.Any.Any function:((accumulator:Standard.Base.Any.Any) -> (item:Standard.Base.Data.Numbers.Integer) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - get self index:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any
-    - index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - index_of self condition:(Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Numbers.Integer) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - is_empty self -> Standard.Base.Any.Any
     - last self -> Standard.Base.Any.Any
-    - last_index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - last_index_of self condition:(Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Data.Numbers.Integer) -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - length self -> Standard.Base.Any.Any
     - map self function:((item:Standard.Base.Data.Numbers.Integer) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - new start:Standard.Base.Data.Numbers.Integer= end:Standard.Base.Data.Numbers.Integer= step:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any

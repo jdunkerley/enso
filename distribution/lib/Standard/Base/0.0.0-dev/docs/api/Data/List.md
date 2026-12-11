@@ -15,11 +15,11 @@
     - fold self init:Standard.Base.Any.Any f:(Standard.Base.Any.Any -> Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - get self index:Standard.Base.Data.Numbers.Integer= ~if_missing:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - head self -> Standard.Base.Any.Any
-    - index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - index_of self condition:(Standard.Base.Any.Any|Standard.Base.Data.Filter_Condition.Filter_Condition|(Standard.Base.Any.Any -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - init self -> Standard.Base.Any.Any
     - is_empty self -> Standard.Base.Any.Any
     - last self -> Standard.Base.Any.Any
-    - last_index_of self condition:Standard.Base.Any.Any start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
+    - last_index_of self condition:(Standard.Base.Any.Any|Standard.Base.Data.Filter_Condition.Filter_Condition|(Standard.Base.Any.Any -> Standard.Base.Data.Boolean.Boolean)) start:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - length self -> Standard.Base.Any.Any
     - map self f:(Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - not_empty self -> Standard.Base.Any.Any

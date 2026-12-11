@@ -60,7 +60,7 @@
 - Standard.Base.Data.Text.Text.to_decimal self scale:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= -> Standard.Base.Data.Decimal.Decimal
 - Standard.Base.Data.Text.Text.to_regex self case_insensitive:Standard.Base.Any.Any= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.tokenize self pattern:(Standard.Base.Data.Text.Text|Standard.Base.Data.Text.Regex.Regex)= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Any.Any
-- Standard.Base.Data.Text.Text.trim self where:Standard.Base.Data.Text.Location.Location= what:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+- Standard.Base.Data.Text.Text.trim self where:Standard.Base.Data.Text.Location.Location= what:(Standard.Base.Data.Text.Text|(Standard.Base.Data.Text.Text -> Standard.Base.Data.Boolean.Boolean))= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.utf_8 self on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.words self keep_whitespace:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text_Cleanse.Cleansable_Text.from that:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text_Cleanse.Cleansable_Text

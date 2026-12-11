@@ -6,7 +6,7 @@
     - count self -> Standard.Base.Any.Any
     - each self function:((item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - each_with_index self function:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
-    - filter self predicate:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - filter self predicate:(Standard.Base.Data.Text.Text|((item:Standard.Base.Data.Text.Text) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
     - first self -> Standard.Base.Any.Any
     - get self line:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - java_file self -> Standard.Base.Any.Any
