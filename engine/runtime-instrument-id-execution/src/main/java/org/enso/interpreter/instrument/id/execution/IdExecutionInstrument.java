@@ -646,6 +646,10 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             onReturnValue(frame, result);
             throw context.createUnwind(result);
           }
+          // The tail call goes on to the caller's loop and the node reports nothing. The
+          // execution environment set for the node in onEnter must still end with it: without a
+          // selection the reset happens in onTailCallReturn's report.
+          resetExecutionEnvironmentOf(context.getInstrumentedNode());
         } else if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
         } else if (exception instanceof PanicSentinel) {
@@ -704,6 +708,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
                     .executePut(ExecutionEnvironment.class, nodeEnvironment, true);
                 return old;
               });
+        }
+      }
+
+      private void resetExecutionEnvironmentOf(Node node) {
+        if (node instanceof FunctionCallInstrumentationNode call) {
+          resetExecutionEnvironment(call.getId());
+        } else if (node instanceof ExpressionNode expression) {
+          resetExecutionEnvironment(expression.getId());
         }
       }
 
