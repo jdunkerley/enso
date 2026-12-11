@@ -55,14 +55,18 @@ const rootPort = computed(() => {
   return input
 })
 
+/** A node inside a function frame is read-only, and not selectable. */
+const readOnly = computed(() => graph.value.db.nodeIdToNode.get(props.nodeId)?.frameHost != null)
+
 function selectNode() {
+  if (readOnly.value) return
   selection.setSelection(new Set([props.nodeId]))
 }
 
 function handleWidgetUpdates(update: WidgetUpdate) {
-  // A node inside a function frame is read-only: whatever reaches a widget's update (a key, a
-  // focus the browser gave it), the code stays as it is.
-  if (graph.value.db.nodeIdToNode.get(props.nodeId)?.frameHost != null && changesCode(update))
+  // Whatever reaches a widget's update (a key, a focus the browser gave it), the code stays as it
+  // is.
+  if (readOnly.value && changesCode(update))
     return Err('The nodes of a function frame are read-only.')
   if (update.directInteraction) {
     selectNode()
