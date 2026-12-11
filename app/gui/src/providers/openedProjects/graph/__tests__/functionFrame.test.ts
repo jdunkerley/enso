@@ -51,3 +51,49 @@ test.each(['prices.map transform', 'prices.map (_ * 2)', 'prices.map .length', '
     expect(frameOf(code)).toBeUndefined()
   },
 )
+
+test('a lambda in parentheses is a frame, sampled by the lambda and not by its group', () => {
+  const frame = frameOf('prices.map (item-> item * 2)')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item * 2'])
+  expect(frame!.lambda.code()).toBe('item-> item * 2')
+  expect(frame!.lambda).toBeInstanceOf(Ast.OprApp)
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  const group = Ast.parseExpression('prices.map (item-> item * 2)')
+  expect(frame!.lambdaId).not.toBe((group as Ast.App).argument.externalId)
+})
+
+test('curried lambdas in parentheses, after another argument', () => {
+  const frame = frameOf('prices.fold 0 (acc-> item-> acc + item)')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['acc', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['acc + item'])
+  expect(frame!.lambda.code()).toBe('acc-> item-> acc + item')
+})
+
+test('each curried right-hand side may be parenthesised too', () => {
+  const frame = frameOf('prices.fold 0 (acc-> (item-> acc + item))')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['acc', 'item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['acc + item'])
+  expect(frame!.lambda.code()).toBe('acc-> (item-> acc + item)')
+})
+
+test('a parenthesised lambda followed by a named argument', () => {
+  const frame = frameOf('prices.map (item-> item * 2) on_problems=..Ignore')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item * 2'])
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+  expect(frame!.lambda.code()).toBe('item-> item * 2')
+})
+
+test('a lambda in nested parentheses', () => {
+  const frame = frameOf('prices.map ((item-> item))')
+  expect(frame).toBeDefined()
+  expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item'])
+  expect(frame!.lambda.code()).toBe('item-> item')
+  expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
+})

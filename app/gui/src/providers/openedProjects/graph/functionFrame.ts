@@ -6,7 +6,7 @@ const LAMBDA_OPERATOR = '->'
 
 /** A parameter of the frame's lambda: an input chip of the frame. */
 export interface FrameInput {
-  /** The parameter's pattern AST. */
+  /** The parameter's pattern AST, */
   pattern: Ast.Ast
   name: string
 }
@@ -43,8 +43,12 @@ export interface FunctionFrame {
   isBlock: boolean
 }
 
-/** The lambda `ast` is, if it is `param -> body` with a parameter and a body. */
+/**
+ * The lambda `ast` is, if it is `param -> body` with a parameter and a body, however deeply it is
+ * wrapped in parentheses. It is the lambda itself that is returned, never its group.
+ */
 function asLambda(ast: Ast.Ast | undefined): Ast.OprApp | undefined {
+  ast = Ast.unwrapGroups(ast)
   if (!(ast instanceof Ast.OprApp) || ast.lhs == null || ast.rhs == null) return
   const opr = ast.operator
   return opr.ok && opr.value.code() === LAMBDA_OPERATOR ? ast : undefined
