@@ -697,9 +697,26 @@ export function setMockCallSampleTotal(total: number) {
   mockCallSampleTotal = total
 }
 
-/** Restore the default call count (3) and forget the requests received. */
+/** Whether the mock engine is an older one, answering `setCallSample` with "method not found". */
+let mockCallSamplingUnsupported = false
+/** How long the mock engine takes to answer a selection with its `callSampleUpdate`, in ms. */
+let mockCallSampleDelayMs = 0
+
+/** Make the mock engine an older one, which does not know `setCallSample`. */
+export function setMockCallSamplingUnsupported(unsupported: boolean) {
+  mockCallSamplingUnsupported = unsupported
+}
+
+/** Delay the mock engine's answer (`callSampleUpdate`) to each selection by `ms`. */
+export function setMockCallSampleDelay(ms: number) {
+  mockCallSampleDelayMs = ms
+}
+
+/** Restore the default call sampling (3 calls, answered at once) and forget the requests received. */
 export function restoreMockCallSamples() {
   mockCallSampleTotal = 3
+  mockCallSamplingUnsupported = false
+  mockCallSampleDelayMs = 0
   mockCallSampleRequests.length = 0
 }
 
@@ -741,24 +758,28 @@ export const mockLSHandler = async (
         call: number | null
       }
       mockCallSampleRequests.push({ expressionId, call })
+      if (mockCallSamplingUnsupported)
+        return Promise.reject({ code: -32601, message: 'Method not found' })
       if (call != null) {
         const totalCalls = mockCallSampleTotal
-        setTimeout(() =>
-          sendMessage({
-            method: 'executionContext/callSampleUpdate',
-            params: {
-              contextId,
-              samples: [
-                {
-                  expressionId,
-                  totalCalls,
-                  failedCalls: 0,
-                  requestedCall: call,
-                  ...(totalCalls > 0 ? { sampledCall: Math.min(call, totalCalls) } : {}),
-                },
-              ],
-            },
-          }),
+        setTimeout(
+          () =>
+            sendMessage({
+              method: 'executionContext/callSampleUpdate',
+              params: {
+                contextId,
+                samples: [
+                  {
+                    expressionId,
+                    totalCalls,
+                    failedCalls: 0,
+                    requestedCall: call,
+                    ...(totalCalls > 0 ? { sampledCall: Math.min(call, totalCalls) } : {}),
+                  },
+                ],
+              },
+            }),
+          mockCallSampleDelayMs,
         )
       }
       return null

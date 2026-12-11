@@ -648,9 +648,11 @@ export function createGraphStore(
    * Whether the values in the body of a host's open frame are not shown: the engine has not
    * answered the frame's call (a new call was chosen and its answer is awaited, or the selection
    * failed), so the values it has are another call's; or the lambda never ran, so any value it
-   * has is from an earlier run (the input was longer then).
+   * has is from an earlier run (the input was longer then). An engine that does not sample calls
+   * never answers: whatever it reports is shown.
    */
   function frameBodyValuesHidden(hostId: NodeId): boolean {
+    if (proj.executionContext.callSamplingUnsupported) return false
     const frame = db.getNodeFrame(hostId)
     if (frame == null) return false
     const sample = proj.executionContext.callSamples.get(frame.lambdaId)

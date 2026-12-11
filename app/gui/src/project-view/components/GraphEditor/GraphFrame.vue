@@ -23,6 +23,8 @@ const sample = computed(() =>
   project.executionContext.callSamples.get(props.openFrame.frame.lambdaId),
 )
 const notRun = computed(() => sample.value?.totalCalls === 0)
+// An engine without call sampling never answers: there are no calls to step through.
+const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
 // The sample is dropped while the answer to a new selection is awaited: step within the last total.
 const totalCalls = computed(() =>
   project.executionContext.knownTotalCalls(props.openFrame.frame.lambdaId),
@@ -72,7 +74,14 @@ onUnmounted(() =>
     :data-frame-host="openFrame.hostId"
   >
     <div class="controls" :style="relative(layout.stepperPos)">
-      <span v-if="notRun" class="notRunLabel" data-testid="frame-not-run" v-text="'not run'" />
+      <span
+        v-if="samplingUnsupported"
+        class="label"
+        data-testid="frame-calls-not-reported"
+        title="This engine does not report the calls of a function: the body shows the values it sends."
+        v-text="'calls not reported'"
+      />
+      <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
       <FrameStepper v-else :call="call" :totalCalls="totalCalls" @update:call="setCall" />
     </div>
     <FrameInputChip
@@ -105,7 +114,7 @@ onUnmounted(() =>
   height: 24px;
 }
 
-.notRunLabel {
+.label {
   padding: 0 10px;
   height: 24px;
   line-height: 24px;

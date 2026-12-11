@@ -13,7 +13,7 @@ import { AsyncQueue, type AbortScope } from '@/util/net'
 import { Err, Ok, ResultError, type Result } from 'enso-common/src/utilities/data/result'
 import * as array from 'lib0/array'
 import { ObservableV2 } from 'lib0/observable'
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import {
   ErrorCode,
   LsRpcError,
@@ -151,6 +151,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
   private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
   private callSampleFailureReported = false
+  /** Set when the engine answered `setCallSample` with "method not found"; reset with the context. */
+  private readonly _callSamplingUnsupported = ref(false)
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -317,6 +319,15 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     return this.lastTotalCalls.get(lambdaId)
   }
 
+  /**
+   * Whether the engine does not sample calls (it does not know `setCallSample`): no sample will
+   * come, and the values it sends for a lambda's body are whatever it reports by itself. Asked again
+   * when the context is recreated.
+   */
+  get callSamplingUnsupported(): boolean {
+    return this._callSamplingUnsupported.value
+  }
+
   /** Latest counts per lambda, from `executionContext/callSampleUpdate`. */
   get callSamples(): ReadonlyMap<ExternalId, CallSample> {
     return this._callSamples
@@ -432,6 +443,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           }
           // A new context has sampled nothing: what is known about the live selections is gone.
           for (const lambdaId of this.desiredCallSamples.keys()) this._callSamples.delete(lambdaId)
+          // It may be another engine (restarted, updated): ask it again.
+          this._callSamplingUnsupported.value = false
           newState = {
             status: 'created',
             visualizationSlotByVisId: new Map(),
@@ -515,13 +528,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
               result.error.log('Failed to select the sampled call')
             }
             this._callSamples.delete(lambdaId)
-            // An engine without the request would fail every retry: that selection counts as sent.
-            // Any other failure (a timeout, say) may pass: leave it unsent for the next
-            // synchronisation, and skip it for the rest of this one.
+            // An engine without the request would fail every retry: that selection counts as sent,
+            // and nothing more is sent to it. Any other failure (a timeout, say) may pass: leave it
+            // unsent for the next synchronisation, and skip it for the rest of this one.
             if (!isMethodNotFound(result.error)) {
               failed.set(lambdaId, call)
               return Ok()
             }
+            this._callSamplingUnsupported.value = true
           }
           if (call == null) state.callSampleSelections.delete(lambdaId)
           else state.callSampleSelections.set(lambdaId, call)
@@ -529,6 +543,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         }
         // The desired selections can change while a request is in flight: compare afresh each time.
         while (true) {
+          if (this._callSamplingUnsupported.value) {
+            state.callSampleSelections = new Map(this.desiredCallSamples)
+            return Ok()
+          }
           const changed = Array.from(this.desiredCallSamples).find(
             ([id, call]) => state.callSampleSelections.get(id) !== call && failed.get(id) !== call,
           )

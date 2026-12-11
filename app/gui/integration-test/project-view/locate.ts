@@ -96,6 +96,10 @@ export function frameStepper(page: Page | Locator) {
 export function frameNotRunLabel(page: Page | Locator) {
   return page.getByTestId('frame-not-run')
 }
+/** The label a frame shows instead of its stepper when the engine does not sample calls. */
+export function frameCallsNotReportedLabel(page: Page | Locator) {
+  return page.getByTestId('frame-calls-not-reported')
+}
 /** The arrow of a node's lambda argument, which opens and closes its frame. */
 export function frameToggle(node: Locator) {
   return node.getByTestId('frame-toggle')

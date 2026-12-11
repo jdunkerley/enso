@@ -190,21 +190,43 @@ test('a rejected setCallSample does not block the synchronisation that follows',
     // The sync reaches the visualization step although the selection was rejected.
     await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
     expect(sampleRequests()).toHaveLength(1)
-    // The frame has no sample, and later syncs neither fail nor repeat the request.
+    // The frame has no sample, and the engine is known not to sample calls: later syncs neither
+    // fail nor send the request again, for this lambda or another.
     expect(context.callSamples.has(LAMBDA)).toBe(false)
+    expect(context.callSamplingUnsupported).toBe(true)
     context.setCallSample(OTHER_LAMBDA, 1)
     const before = configured
     await vi.waitFor(() => expect(configured).toBeGreaterThan(before))
-    expect(sampleRequests()).toHaveLength(2)
-    context.setCallSample(LAMBDA, 2)
+    expect(sampleRequests()).toHaveLength(1)
+    context.setCallSample(LAMBDA, 3)
     const again = configured
     await vi.waitFor(() => expect(configured).toBeGreaterThan(again))
-    expect(sampleRequests()).toHaveLength(2)
+    expect(sampleRequests()).toHaveLength(1)
     // The failure is reported once.
     const reports = [...warn.mock.calls, ...error.mock.calls].filter((args) =>
       String(args[0]).includes('sampled call'),
     )
     expect(reports).toHaveLength(1)
+  } finally {
+    warn.mockRestore()
+    error.mockRestore()
+  }
+})
+
+test('an engine without call sampling is asked again once the context is recreated', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const { ls, context, sampleRequests, creations } = setup({ rejectSetCallSample: true })
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(context.callSamplingUnsupported).toBe(true))
+    expect(sampleRequests()).toHaveLength(1)
+    // A new context may be on another engine (restarted, updated): it is asked again.
+    ls.emit('transport/closed', [])
+    await vi.waitFor(() => expect(creations()).toBe(2))
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2))
+    expect(sampleRequests()[1]).toEqual({ contextId: context.id, expressionId: LAMBDA, call: 2 })
+    await vi.waitFor(() => expect(context.callSamplingUnsupported).toBe(true))
   } finally {
     warn.mockRestore()
     error.mockRestore()

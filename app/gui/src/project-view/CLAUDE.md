@@ -163,7 +163,11 @@ Read-only for now (#977):
   and reads `no samples`, with both buttons disabled, until the engine has
   answered once. A failed request is logged once and leaves the lambda without a
   sample; it is sent again by the next synchronisation, unless the engine does
-  not know the method.
+  not know the method. An engine that answers "method not found" is remembered
+  (`executionContext.callSamplingUnsupported`, reset when the context is
+  recreated): nothing more is sent to it, the body values are not hidden (it
+  shows whatever the engine reports), and the frame reads `calls not reported`
+  in place of the stepper.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`) and the input chips
   (`FrameInputChip` reports its width; `frames.setInputWidth`), with estimates

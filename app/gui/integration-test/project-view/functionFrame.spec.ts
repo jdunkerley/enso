@@ -3,6 +3,7 @@ import {
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleTotal,
+  setMockCallSamplingUnsupported,
   setMockMainFile,
 } from 'integration-test/mock/lsHandler'
 import {
@@ -10,6 +11,7 @@ import {
   frameBodyNodes as bodyNodes,
   containsFocus,
   functionFrame as frame,
+  frameCallsNotReportedLabel,
   frameInputs,
   frameNotRunLabel,
   frameStepper,
@@ -131,6 +133,21 @@ test.describe('Function frames', () => {
     await expect(frameStepper(frame(page))).toHaveCount(0)
     // Its body nodes show no value from an earlier run.
     await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+  })
+
+  test('an engine without call sampling opens the frame with no stepper and does not dim the body', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSamplingUnsupported(true)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect.poll(() => mockCallSampleRequests.length).toBeGreaterThan(0)
+    await expect(frameCallsNotReportedLabel(frame(page))).toHaveText('calls not reported')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // No sample will come: the body nodes show what the engine sends, not a pending state.
+    for (const node of await bodyNodes(page).all())
+      await expect(node).not.toHaveClass(/frameNoValues/)
   })
 
   test('hover works in a body node, editing does not', async ({ editorPage, page }) => {

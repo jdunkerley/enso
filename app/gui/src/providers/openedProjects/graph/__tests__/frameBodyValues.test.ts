@@ -119,6 +119,15 @@ test('a lambda that never ran shows no values, also those reported later', async
   expect(visible()).toEqual([true, false, false, false])
 })
 
+test('an engine without call sampling shows the body values it sends', async () => {
+  const { executionContext, report, visible } = setup(2)
+  // The engine answered the selection with "method not found": no sample will ever come.
+  executionContext.callSamplingUnsupported = true
+  report(shown)
+  await nextTick()
+  expect(visible()).toEqual([true, true, true, true])
+})
+
 test('the body values show again when the frame closes', async () => {
   const { report, answer, visible, setFrame } = setup(1)
   report(shown)

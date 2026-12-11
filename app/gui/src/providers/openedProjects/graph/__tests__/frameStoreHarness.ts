@@ -54,11 +54,13 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
   }
-  const executionContext = {
+  const executionContext = shallowReactive({
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
     callSamples: shallowReactive(new Map<ExternalId, CallSample>()),
-  }
+    /** Set when the engine answered `setCallSample` with "method not found". */
+    callSamplingUnsupported: false,
+  })
   const registry = ComputedValueRegistry.Mock()
   const proj = { executionContext, computedValueRegistry: registry }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
