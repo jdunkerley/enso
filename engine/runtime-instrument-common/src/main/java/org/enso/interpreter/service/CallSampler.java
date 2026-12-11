@@ -28,6 +28,7 @@ public final class CallSampler {
    * The calls of a sampled lambda during one execution.
    *
    * @param lambdaId the id of the lambda expression
+   * @param requestedCall the selected call, as it was when the sampler was created
    * @param totalCalls how many times the lambda's body ran
    * @param failedCalls how many of those calls failed
    * @param firstFailedCall the number of the first failed call, or {@code null}
@@ -35,6 +36,7 @@ public final class CallSampler {
    */
   public record Sample(
       UUID lambdaId,
+      int requestedCall,
       int totalCalls,
       int failedCalls,
       Integer firstFailedCall,
@@ -132,10 +134,16 @@ public final class CallSampler {
       // the samples first: a candidate's reports run Enso code, which can fail
       counters.forEach(
           (lambdaId, counter) -> {
-            Integer sampled =
-                counter.total == 0 ? null : Math.min(selections.get(lambdaId), counter.total);
+            int requested = selections.get(lambdaId);
+            Integer sampled = counter.total == 0 ? null : Math.min(requested, counter.total);
             sink.samples.add(
-                new Sample(lambdaId, counter.total, counter.failed, counter.firstFailed, sampled));
+                new Sample(
+                    lambdaId,
+                    requested,
+                    counter.total,
+                    counter.failed,
+                    counter.firstFailed,
+                    sampled));
           });
       var candidates = new ArrayList<Call>();
       counters.values().forEach(c -> candidates.add(c.candidate));

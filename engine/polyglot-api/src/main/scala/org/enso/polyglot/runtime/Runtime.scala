@@ -1009,6 +1009,9 @@ object Runtime {
     /** The calls of a selected lambda during one execution.
       *
       * @param expressionId the id of the lambda expression
+      * @param requestedCall the selected call this sample answers: the one
+      * in force when the execution started, which a later selection does not
+      * change
       * @param totalCalls how many times the lambda's body ran
       * @param failedCalls how many of those calls returned a dataflow error
       * or were left by a panic
@@ -1019,6 +1022,7 @@ object Runtime {
       */
     final case class CallSample(
       expressionId: ExpressionId,
+      requestedCall: Int,
       totalCalls: Int,
       failedCalls: Int,
       firstFailedCall: Option[Int],

@@ -429,6 +429,7 @@ object ProgramExecutionSupport {
       val samples = callSampler.samples.asScala.map { sample =>
         Api.CallSample(
           sample.lambdaId,
+          sample.requestedCall,
           sample.totalCalls,
           sample.failedCalls,
           Option(sample.firstFailedCall).map(_.intValue),

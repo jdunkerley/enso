@@ -305,7 +305,7 @@ class ContextEventsListenerSpec
       )
       listener ! Api.CallSampleUpdate(
         contextId,
-        Vector(Api.CallSample(lambdaId, 3, 0, None, Some(2)))
+        Vector(Api.CallSample(lambdaId, 2, 3, 0, None, Some(2)))
       )
 
       // the sampled call's values come before its counts
@@ -335,7 +335,7 @@ class ContextEventsListenerSpec
           CallSampleUpdateNotification(
             contextId,
             Vector(
-              ContextRegistryProtocol.CallSample(lambdaId, 3, 0, None, Some(2))
+              ContextRegistryProtocol.CallSample(lambdaId, 2, 3, 0, None, Some(2))
             )
           )
         )

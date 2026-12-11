@@ -142,6 +142,8 @@ object ContextRegistryProtocol {
   /** The calls of a selected lambda during one execution.
     *
     * @param expressionId the id of the lambda expression
+    * @param requestedCall the selected call this sample answers: the one in
+    * force when the execution started
     * @param totalCalls how many times the lambda's body ran
     * @param failedCalls how many of those calls failed
     * @param firstFailedCall the number of the first failed call
@@ -149,6 +151,7 @@ object ContextRegistryProtocol {
     */
   case class CallSample(
     expressionId: ExpressionId,
+    requestedCall: Int,
     totalCalls: Int,
     failedCalls: Int,
     firstFailedCall: Option[Int],
@@ -165,6 +168,7 @@ object ContextRegistryProtocol {
     def fromApi(sample: Api.CallSample): CallSample =
       CallSample(
         sample.expressionId,
+        sample.requestedCall,
         sample.totalCalls,
         sample.failedCalls,
         sample.firstFailedCall,

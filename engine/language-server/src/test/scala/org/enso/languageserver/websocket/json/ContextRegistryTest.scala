@@ -818,8 +818,8 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
         Api.CallSampleUpdate(
           contextId,
           Vector(
-            Api.CallSample(lambdaId, 3, 1, Some(2), Some(3)),
-            Api.CallSample(emptyId, 0, 0, None, None)
+            Api.CallSample(lambdaId, 5, 3, 1, Some(2), Some(3)),
+            Api.CallSample(emptyId, 1, 0, 0, None, None)
           )
         )
       )
@@ -831,6 +831,7 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
               "samples": [
                 {
                   "expressionId": $lambdaId,
+                  "requestedCall": 5,
                   "totalCalls": 3,
                   "failedCalls": 1,
                   "firstFailedCall": 2,
@@ -838,6 +839,7 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
                 },
                 {
                   "expressionId": $emptyId,
+                  "requestedCall": 1,
                   "totalCalls": 0,
                   "failedCalls": 0
                 }

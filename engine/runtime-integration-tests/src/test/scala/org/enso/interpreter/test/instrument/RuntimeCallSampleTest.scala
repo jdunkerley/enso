@@ -467,7 +467,7 @@ class RuntimeCallSampleTest
     visualizationTexts(responses, visGross) shouldEqual Seq("16")
     visualizationTexts(responses, visLast) shouldEqual Seq("17")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
   }
 
@@ -485,7 +485,7 @@ class RuntimeCallSampleTest
     visualizationTexts(responses, visGross) shouldEqual Seq("40")
     visualizationTexts(responses, visLast) shouldEqual Seq("41")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(3))
+      Api.CallSample(program.id("lambda"), 3, 3, 0, None, Some(3))
     )
     // the expressions before the lambda's host come from the cache
     updatesFor(responses, program.id("prices")) shouldBe empty
@@ -505,7 +505,7 @@ class RuntimeCallSampleTest
     visualizationTexts(responses, visGross) shouldEqual Seq("40")
     visualizationTexts(responses, visLast) shouldEqual Seq("41")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(3))
+      Api.CallSample(program.id("lambda"), 10, 3, 0, None, Some(3))
     )
   }
 
@@ -518,7 +518,7 @@ class RuntimeCallSampleTest
     updatesFor(responses, program.id("gross")) shouldBe empty
     updatesFor(responses, program.id("last")) shouldBe empty
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 0, 0, None, None)
+      Api.CallSample(program.id("lambda"), 1, 0, 0, None, None)
     )
   }
 
@@ -557,7 +557,7 @@ class RuntimeCallSampleTest
     val responses = setCallSample(contextId, program.id("lambda"), Some(3))
     visualizationTexts(responses, visBody) shouldEqual Seq("40")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(3))
+      Api.CallSample(program.id("lambda"), 3, 3, 0, None, Some(3))
     )
   }
 
@@ -578,7 +578,7 @@ class RuntimeCallSampleTest
     val responses = setCallSample(contextId, program.id("lambda"), Some(3))
     visualizationTexts(responses, visBody) shouldEqual Seq("40.5")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(3))
+      Api.CallSample(program.id("lambda"), 3, 3, 0, None, Some(3))
     )
   }
 
@@ -596,7 +596,7 @@ class RuntimeCallSampleTest
 
     val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
+      Api.CallSample(program.id("lambda"), 1, 2, 1, Some(2), Some(1))
     )
   }
 
@@ -613,7 +613,7 @@ class RuntimeCallSampleTest
 
     val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
+      Api.CallSample(program.id("lambda"), 1, 2, 1, Some(2), Some(1))
     )
     // the sampled call's value is sent although the run fails afterwards
     updatesFor(responses, program.id("body")).size shouldEqual 1
@@ -622,7 +622,7 @@ class RuntimeCallSampleTest
     // the failed call reports its panic, and nothing else does
     val failed = setCallSample(contextId, program.id("lambda"), Some(2))
     samplesIn(failed) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(2))
+      Api.CallSample(program.id("lambda"), 2, 2, 1, Some(2), Some(2))
     )
     val bodyUpdates = updatesFor(failed, program.id("body"))
     bodyUpdates.size shouldEqual 1
@@ -715,7 +715,7 @@ class RuntimeCallSampleTest
     val responses = setCallSample(contextId, program.id("lambda"), Some(1))
     responses.last shouldEqual context.executionComplete(contextId)
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 2, 1, Some(2), Some(1))
+      Api.CallSample(program.id("lambda"), 1, 2, 1, Some(2), Some(1))
     )
     updatesFor(responses, program.id("body")).size shouldEqual 1
     visualizationTexts(responses, visBody) shouldEqual Seq("25.0")
@@ -752,7 +752,7 @@ class RuntimeCallSampleTest
 
     val outerOnly = setCallSample(contextId, program.id("outer"), Some(2))
     samplesIn(outerOnly) shouldEqual Seq(
-      Api.CallSample(program.id("outer"), 2, 0, None, Some(2))
+      Api.CallSample(program.id("outer"), 2, 2, 0, None, Some(2))
     )
 
     // outer call 2 is `[10, 20, 30]`; its inner call 3 is `30`
@@ -760,8 +760,8 @@ class RuntimeCallSampleTest
     visualizationTexts(both, visBody) shouldEqual Seq("60")
     updatesFor(both, program.id("body")).size shouldEqual 1
     samplesIn(both) should contain theSameElementsAs Seq(
-      Api.CallSample(program.id("outer"), 2, 0, None, Some(2)),
-      Api.CallSample(program.id("inner"), 3, 0, None, Some(3))
+      Api.CallSample(program.id("outer"), 2, 2, 0, None, Some(2)),
+      Api.CallSample(program.id("inner"), 3, 3, 0, None, Some(3))
     )
 
     // outer call 1 is `[1, 2]`: the inner call 3 is clamped to its call 2
@@ -769,8 +769,8 @@ class RuntimeCallSampleTest
     visualizationTexts(clamped, visBody) shouldEqual Seq("4")
     updatesFor(clamped, program.id("body")).size shouldEqual 1
     samplesIn(clamped) should contain theSameElementsAs Seq(
-      Api.CallSample(program.id("outer"), 2, 0, None, Some(1)),
-      Api.CallSample(program.id("inner"), 2, 0, None, Some(2))
+      Api.CallSample(program.id("outer"), 1, 2, 0, None, Some(1)),
+      Api.CallSample(program.id("inner"), 3, 2, 0, None, Some(2))
     )
   }
 
@@ -822,7 +822,7 @@ class RuntimeCallSampleTest
     samplesIn(
       setCallSample(contextId, program.id("lambda"), Some(2))
     ) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
 
     // entering A.run from main
@@ -900,7 +900,7 @@ class RuntimeCallSampleTest
     updatesFor(outerOnly, program.id("body")) shouldBe empty
     visualizationTexts(outerOnly, visBody) shouldBe empty
     samplesIn(outerOnly) shouldEqual Seq(
-      Api.CallSample(program.id("outer"), 2, 0, None, Some(2))
+      Api.CallSample(program.id("outer"), 2, 2, 0, None, Some(2))
     )
   }
 
@@ -923,21 +923,21 @@ class RuntimeCallSampleTest
     // f 3, f 2, f 1, f 0: four executions of the body
     val first = setCallSample(contextId, program.id("lambda"), Some(1))
     samplesIn(first) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 4, 0, None, Some(1))
+      Api.CallSample(program.id("lambda"), 1, 4, 0, None, Some(1))
     )
     updatesFor(first, program.id("body")).size shouldEqual 1
     visualizationTexts(first, visBody) shouldEqual Seq("3")
 
     val second = setCallSample(contextId, program.id("lambda"), Some(2))
     samplesIn(second) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 4, 0, None, Some(2))
+      Api.CallSample(program.id("lambda"), 2, 4, 0, None, Some(2))
     )
     updatesFor(second, program.id("body")).size shouldEqual 1
     visualizationTexts(second, visBody) shouldEqual Seq("2")
 
     val beyond = setCallSample(contextId, program.id("lambda"), Some(9))
     samplesIn(beyond) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 4, 0, None, Some(4))
+      Api.CallSample(program.id("lambda"), 9, 4, 0, None, Some(4))
     )
     updatesFor(beyond, program.id("body")).size shouldEqual 1
     visualizationTexts(beyond, visBody) shouldEqual Seq("0")
@@ -972,7 +972,7 @@ class RuntimeCallSampleTest
       updatesFor(responses, program.id("body")).size shouldEqual 1
       visualizationTexts(responses, visBody) shouldEqual Seq(expected)
       samplesIn(responses) shouldEqual Seq(
-        Api.CallSample(program.id("lambda"), 3, 0, None, Some(call))
+        Api.CallSample(program.id("lambda"), call, 3, 0, None, Some(call))
       )
     }
   }
@@ -1087,7 +1087,7 @@ class RuntimeCallSampleTest
         None,
         Api.CallSampleUpdate(
           contextId,
-          Vector(Api.CallSample(program.id("lambda"), 20, 0, None, Some(1)))
+          Vector(Api.CallSample(program.id("lambda"), 1, 20, 0, None, Some(1)))
         )
       )
     )
@@ -1116,7 +1116,7 @@ class RuntimeCallSampleTest
     // context again from `rate`, which feeds the lambda's host
     val responses = setCallSample(contextId, program.id("rate"), None)
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
   }
 
@@ -1181,7 +1181,7 @@ class RuntimeCallSampleTest
     responses.last shouldEqual context.executionComplete(contextId)
     visualizationTexts(responses, visBody) shouldEqual Seq("20000")
     samplesIn(responses) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 3, 0, None, Some(2))
+      Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
     )
   }
 
@@ -1210,7 +1210,7 @@ class RuntimeCallSampleTest
     visualizationTexts(first, visMain) shouldEqual Seq("[5000]")
     visualizationTexts(first, visBody) shouldEqual Seq("5000")
     samplesIn(first) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 5001, 0, None, Some(1))
+      Api.CallSample(program.id("lambda"), 1, 5001, 0, None, Some(1))
     )
 
     // every call is a candidate; the last one (n = 0) does not tail-call
@@ -1219,7 +1219,7 @@ class RuntimeCallSampleTest
     visualizationTexts(beyond, visMain) shouldEqual Seq("[5000]")
     visualizationTexts(beyond, visBody) shouldEqual Seq("5000")
     samplesIn(beyond) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 5001, 0, None, Some(5001))
+      Api.CallSample(program.id("lambda"), 9000, 5001, 0, None, Some(5001))
     )
   }
 
@@ -1248,13 +1248,97 @@ class RuntimeCallSampleTest
     val third = setCallSample(contextId, program.id("lambda"), Some(3))
     visualizationTexts(third, visBody) shouldEqual Seq("40")
     samplesIn(third) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 5, 0, None, Some(3))
+      Api.CallSample(program.id("lambda"), 3, 5, 0, None, Some(3))
     )
     val fourth = setCallSample(contextId, program.id("lambda"), Some(4))
     updatesFor(fourth, program.id("body")).size shouldEqual 1
     visualizationTexts(fourth, visBody) shouldEqual Seq("200")
     samplesIn(fourth) shouldEqual Seq(
-      Api.CallSample(program.id("lambda"), 5, 0, None, Some(4))
+      Api.CallSample(program.id("lambda"), 4, 5, 0, None, Some(4))
+    )
+  }
+
+  it should "report the selection a run started with, not a later one" in {
+    // the second selection must be able to arrive while the first run is on
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 50\n        item * rate"
+    val program = new Program(
+      s"""    prices = (1.up_to 21).to_vector
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda)),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    samplesIn(
+      setCallSample(contextId, program.id("lambda"), Some(2))
+    ) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 2, 20, 0, None, Some(2))
+    )
+
+    // a run in the live environment is not aborted by the next command, so
+    // it goes on under call 2 while the selection changes to call 3
+    context.out.reset()
+    val second = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(Api.InvalidatedExpressions.All()),
+          Some(Api.ExecutionEnvironment.Live()),
+          Seq()
+        )
+      )
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while ("call".r.findAllIn(context.out.toString).size < 3) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The run for call 2 did not start")
+      }
+      Thread.sleep(20)
+    }
+    context.send(
+      Api.Request(
+        second,
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(3))
+      )
+    )
+    val received = ListBuffer[Api.Response]()
+    while (sampleUpdates(received.toSeq).size < 2) {
+      context.receiveWithTimeout(120) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"Missing call samples; received: $received")
+      }
+    }
+    // the first run's samples are sent after the selection changed to 3
+    val updates = sampleUpdates(received.toSeq)
+    val changed = received.indexOf(
+      Api.Response(second, Api.SetCallSampleResponse(contextId))
+    )
+    changed should be >= 0
+    changed should be < received.indexOf(updates.head)
+    updates shouldEqual Seq(
+      Api.Response(
+        None,
+        Api.CallSampleUpdate(
+          contextId,
+          Vector(Api.CallSample(program.id("lambda"), 2, 20, 0, None, Some(2)))
+        )
+      ),
+      Api.Response(
+        None,
+        Api.CallSampleUpdate(
+          contextId,
+          Vector(Api.CallSample(program.id("lambda"), 3, 20, 0, None, Some(3)))
+        )
+      )
     )
   }
 }
