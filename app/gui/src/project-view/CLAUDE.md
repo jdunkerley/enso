@@ -214,12 +214,23 @@ now (#977):
   recreated): nothing is sent, the body shows whatever the engine reports, and
   the frame reads `calls not reported`. A failed request is logged once, the
   lambdas stay `pending`, and the whole set is sent again (500 ms, doubling up
-  to 30 s). A body node's visualization (and its default-visualization query)
-  asks for data only once its frame is sampled, and for a call: its
-  configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
-  `lambda:revision`) that is part of the configuration's identity, so a step
-  gets a new slot and the data in a slot is the shown call's. Widget queries of
-  body nodes are not keyed.
+  to 30 s). Every visualization of a body expression (the node's, its
+  default-visualization query, widget queries, the text of a dataflow error) is
+  keyed in one place, `useVisualizationData` in `project.ts`
+  (`keyedConfiguration`): it asks for data only once its frame is sampled, and
+  its configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
+  `lambda:selectedAt`, where `selectedAt` is the revision at which the frame's
+  call was selected). The key is part of the configuration's identity, so a step
+  gets a new slot and the data in a slot is the shown call's. **Reading a
+  value:** never read `computedValueRegistry` for an expression that may be in a
+  frame's body. Use `GraphDb.getExpressionInfo` (values),
+  `GraphDb.getDataflowErrorMessage` (the text of a dataflow error: the graph
+  store asks the project to fetch it for the body expressions that failed in the
+  sampled call) and `GraphDb.sampledBodyInfos` (to list them). The registry is
+  read directly only by `GraphDb` itself, by the project's own `dataflowErrors`
+  (for the expressions it reports), by the one-shot query frame choice (body
+  expressions are excluded: there is no frame to run in) and by
+  `stackItemToMethodName` (entered nodes are top-level).
 - **Frame geometry** (`frameLayout.ts`, decided with the owner on #977): the
   host node is the frame's header, flush in its top-left corner. The frame's top
   and left edges are the node's, its top-left corner has the node's radius
