@@ -148,17 +148,21 @@ now (#977):
   the MCP tools (the lambda is part of the host's code) and the store's
   `deleteNodes`, `setNodeContent`, `setNodePosition(s)`, `setNodeHeight`,
   `overrideNodeColor` and `setNodeDisplayMode` do. `getIdentDefiningNode` finds
-  the nodes of the graph only. A frame's body shows no values
-  (`GraphDb.getExpressionInfo` reports them `Pending`, and the body nodes are
-  dimmed with no message or visualization) until the engine has answered the
-  frame's call, and never when the lambda ran zero times
+  the nodes of the graph only. A frame's body reads its values from the engine's
+  snapshot of the frame's call (`GraphDb.getExpressionInfo` reads
+  `executionContext.frameSamples`, never the value registry, for a body
+  expression; so does the node message). Expressions that did not run in the
+  sampled call are `Pending` with the reason; while the call is awaited, or the
+  lambda did not run (not evaluated, not found, no calls), they are `Pending`
+  and the body nodes are dimmed with no message or visualization
   (`graph.frameBodyValuesHidden`). The type and method call stay (the last ones
   known): widgets, ports and colour are laid out from them, so a body node keeps
-  its size while a step is awaited and stepping lays out nothing. A node that
-  has held no lambda for a second (`staleFrameMetadata.ts`, counted from the
-  last change; never while its code has a syntax error) loses its `frame`
-  metadata. Editing the lambda in the code editor passes through states without
-  one, and the frame survives those.
+  its size while a step is awaited and stepping lays out nothing. Only when the
+  lambda did not run is a body visualization's room given up
+  (`graph.frameBodyNotRun`). A node that has held no lambda for a second
+  (`staleFrameMetadata.ts`, counted from the last change; never while its code
+  has a syntax error) loses its `frame` metadata. Editing the lambda in the code
+  editor passes through states without one, and the frame survives those.
 - **Tidy up** lays out a host with an open frame as one box: its node, its
   frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
   area, which holds all of them once drawn, and the frame's layout down to
@@ -185,31 +189,37 @@ now (#977):
   clickable. Other nodes' edges are not routed around a frame: one that runs
   down the same column (`prices` to a node below the host) passes behind it, as
   behind any node, and is not the host's edge.
-- **Call sampling**: the graph store sends `setCallSample` for every open
-  frame's lambda (and `null` when it closes); the counts come back in
-  `executionContext.callSamples`. The GUI computes no values itself. Each sample
-  names the call it answers (`requestedCall`); one that does not answer the
-  current selection is ignored, and a new selection drops the lambda's sample
-  until its answer comes. When the answer's `sampledCall` differs from the
-  frame's call (the engine clamped it), the frame's call follows, unless the
-  count ends at the first failed call (`firstFailedCall === totalCalls`): a body
-  that fails (code half-typed in the editor) stops its `map`, so the engine
-  counts the calls up to there, and following it would leave the frame on call 1
-  for good. The stepper shows the chosen call within the total meanwhile. The
-  stepper meanwhile steps within the last total
-  (`executionContext.knownTotalCalls`) and keeps the last known failed count,
-  dimmed (`knownFailedCalls`), and reads `no samples`, with both buttons
-  disabled, until the engine has answered once. A failed request is logged once
-  and leaves the lambda without a sample, and the engine's state for that lambda
-  unknown (`UNKNOWN_SELECTION`): the next synchronisation sends what is wanted
-  then (the call, or a clear for a closed frame) even if it looks unchanged. A
-  synchronisation is scheduled for it (500 ms, doubling up to 30 s while it
-  keeps failing), unless the engine does not know the method. An engine that
-  answers "method not found" is remembered
+- **Call sampling** (protocol:
+  `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
+  graph store keeps `executionContext.setCallSample(lambda, call)` for every
+  open frame's lambda (`null` when it closes). The execution context sends the
+  whole set as `executionContext/setCallSamples` under a revision it increments
+  with every change, and one `FrameSample` per lambda
+  (`executionContext.frameSamples`: `pending`, `sampled`, `notReached`,
+  `notEvaluated`, `notFound`, `unsupported`) is filled from the engine's
+  `executionContext/callSamples`. An entry answers the selection only when its
+  revision is at least the one the call was selected at and it is for that call;
+  any other only refreshes `last`, the counts the stepper and the failed chip
+  show (dimmed) while the answer is awaited. A new context bumps the revision
+  and sends the set again. The engine's values for the call (`values`, in the
+  `expressionUpdates` item shape, and `unavailable`) are never in the value
+  registry. A call beyond the last that ran (`notReached` with calls) moves the
+  frame's call to the last, unless the count ends at the first failed call
+  (`firstFailedCall === totalCalls`): a body that fails (code half-typed in the
+  editor) stops its `map`. `notEvaluated` and `notReached` with no calls read
+  `not run`, `notFound` reads `not found`. The engine's `features`
+  (initialization reply, `LanguageServer.features`) must list `callSamples`;
+  without it, or on "method not found", sampling is unsupported
   (`executionContext.callSamplingUnsupported`, reset when the context is
-  recreated): nothing more is sent to it, the body values are not hidden (it
-  shows whatever the engine reports), and the frame reads `calls not reported`
-  in place of the stepper.
+  recreated): nothing is sent, the body shows whatever the engine reports, and
+  the frame reads `calls not reported`. A failed request is logged once, the
+  lambdas stay `pending`, and the whole set is sent again (500 ms, doubling up
+  to 30 s). A body node's visualization (and its default-visualization query)
+  asks for data only once its frame is sampled, and for a call: its
+  configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
+  `lambda:revision`) that is part of the configuration's identity, so a step
+  gets a new slot and the data in a slot is the shown call's. Widget queries of
+  body nodes are not keyed.
 - **Frame geometry** (`frameLayout.ts`, decided with the owner on #977): the
   host node is the frame's header, flush in its top-left corner. The frame's top
   and left edges are the node's, its top-left corner has the node's radius
@@ -301,12 +311,17 @@ now (#977):
   (`item: Float`, then `Integer`), never a value; expression updates carry no
   values for any expression. So an input chip cannot show a value without the
   engine sending a display text for it, or a visualization attached to the id.
-- **The mock engine is strict about selections**: `setCallSample` before the
+- **The mock engine is strict about selections**: `setCallSamples` before the
   context exists or has had its stack pushed is refused
-  (`mockCallSampleRefused`), as a real engine may. The sync task creates the
-  context, pushes the stack, then selects calls, and does so again for a context
-  made anew (`dropMockExecutionContexts`). `setMockOpenFrames` opens frames at
-  load (the mock reads no metadata from the file).
+  (`mockCallSampleRefused`), as is an invalid set (code 2008), as a real engine
+  may. The sync task creates the context, pushes the stack, then selects calls,
+  and does so again for a context made anew (`dropMockExecutionContexts`). It
+  answers each set with one `callSamples` message: the status comes from
+  `setMockCallSampleTotal` or `setMockCallSampleStatus`, the body's values from
+  `mockFrameBodyValues` (`expressionUpdates.ts`). The initialization reply lists
+  `callSamples` unless `setMockCallSamplesFeatureMissing` was set before the
+  page loaded. `setMockOpenFrames` opens frames at load (the mock reads no
+  metadata from the file).
 
 ## Visualizations
 
