@@ -29,6 +29,39 @@ import scala.jdk.javaapi.CollectionConverters;
 
 public class EnsoParserTest {
   @Test
+  public void anIdMapEntryForABlockLambdaNamesTheLambda() {
+    // The IDE sends its ids in an id map keyed by each expression's span. A block-bodied lambda's
+    // location is one character longer than its span, yet the id must still reach the lambda, as
+    // it does when the ids come with the parsed tree: the engine finds a sampled lambda by its id.
+    var code =
+        """
+        main =
+            result = [1, 2].map item->
+                gross = item * 2
+                gross + 1
+            result
+        """;
+    var lambdaText = "item->\n        gross = item * 2\n        gross + 1";
+    var start = code.indexOf(lambdaText);
+    var id = java.util.UUID.randomUUID();
+    var ir =
+        EnsoParser.compile(
+            code,
+            java.util.Map.of(
+                new org.enso.compiler.core.ir.Location(start, start + lambdaText.length()), id));
+    var lambdas = new ArrayList<org.enso.compiler.core.ir.Function.Lambda>();
+    IR.preorder(
+        ir,
+        node -> {
+          if (node instanceof org.enso.compiler.core.ir.Function.Lambda lambda
+              && lambda.getExternalId().contains(id)) {
+            lambdas.add(lambda);
+          }
+        });
+    assertEquals("The lambda carries the id of its span", 1, lambdas.size());
+  }
+
+  @Test
   public void testParseMain7Foo() {
     parseTest(
         """
