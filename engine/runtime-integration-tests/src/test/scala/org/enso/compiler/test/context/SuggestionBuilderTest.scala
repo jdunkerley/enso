@@ -4517,7 +4517,9 @@ class SuggestionBuilderTest extends AnyWordSpecLike with Matchers {
          |""".stripMargin
     val module      = code.preprocessModule()
     val suggestions = build(code, module)
-    val getters = suggestions.toVector.collect { case s: Suggestion.Getter => s }
+    val getters = suggestions.toVector.collect { case s: Suggestion.Getter =>
+      s
+    }
     getters.find(_.name == "callback").map(_.returnType) shouldEqual
     Some("(index : Integer) -> (item : Any) -> Any")
     getters.find(_.name == "count").map(_.returnType) shouldEqual
