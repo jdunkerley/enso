@@ -105,6 +105,7 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
     expressionId: eid('lambda'),
     totalCalls: 2,
     failedCalls: 0,
+    requestedCall: 1,
     sampledCall: 1,
   })
   await nextTick()
@@ -114,6 +115,7 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
     expressionId: eid('lambda'),
     totalCalls: 0,
     failedCalls: 0,
+    requestedCall: 1,
   })
   await nextTick()
   expect(ids.map((name) => read(name) != null)).toEqual([true, false, false])

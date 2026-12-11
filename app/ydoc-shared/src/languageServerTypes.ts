@@ -359,7 +359,15 @@ export interface CallSample {
   totalCalls: number
   failedCalls: number
   firstFailedCall?: number
-  /** The call whose values were reported: the selected one, clamped to `totalCalls`. */
+  /**
+   * The selected call this sample answers (the `call` of the `setCallSample` it follows). A sample
+   * whose `requestedCall` is not the current selection answers an earlier one.
+   */
+  requestedCall: number
+  /**
+   * The call whose values were reported: `min(requestedCall, totalCalls)`; absent when `totalCalls`
+   * is 0.
+   */
   sampledCall?: number
 }
 

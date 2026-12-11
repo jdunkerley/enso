@@ -571,8 +571,9 @@ export function createGraphStore(
     },
     { immediate: true },
   )
-  // When the engine had fewer calls than the one chosen (the input shrank), it sampled the last
-  // one; the frame follows.
+  // When the engine had fewer calls than the one chosen (the input shrank), it sampled another
+  // (the last); the frame follows. Only the answer to the frame's own call counts: one to an earlier
+  // selection says nothing about the call chosen since.
   watch(
     () => {
       const clamped: [NodeId, number][] = []
@@ -582,8 +583,8 @@ export function createGraphStore(
         if (
           sample?.sampledCall != null &&
           call != null &&
-          sample.sampledCall < call &&
-          sample.sampledCall === sample.totalCalls
+          sample.requestedCall === call &&
+          sample.sampledCall !== call
         )
           clamped.push([hostId, sample.sampledCall])
       }

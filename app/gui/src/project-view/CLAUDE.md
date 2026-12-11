@@ -150,14 +150,16 @@ Read-only for now (#977):
   frame are not clickable.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
-  `executionContext.callSamples`. The GUI computes no values itself. A new
-  selection drops the lambda's sample until the engine answers, so the clamp
-  that follows the engine never sees an old sample; the stepper meanwhile steps
-  within the last total (`executionContext.knownTotalCalls`), and reads
-  `no samples`, with both buttons disabled, until the engine has answered once.
-  A failed request is logged once and leaves the lambda without a sample; it is
-  sent again by the next synchronisation, unless the engine does not know the
-  method.
+  `executionContext.callSamples`. The GUI computes no values itself. Each sample
+  names the call it answers (`requestedCall`); one that does not answer the
+  current selection is ignored, and a new selection drops the lambda's sample
+  until its answer comes. When the answer's `sampledCall` differs from the
+  frame's call (the engine clamped it), the frame's call follows. The stepper
+  meanwhile steps within the last total (`executionContext.knownTotalCalls`),
+  and reads `no samples`, with both buttons disabled, until the engine has
+  answered once. A failed request is logged once and leaves the lambda without a
+  sample; it is sent again by the next synchronisation, unless the engine does
+  not know the method.
 - **Frame size and layout**: the frame is as big as its measured body nodes with
   their visualizations (`frames.frameSize`). Displacement is told the host's new
   frame size when the frame opens or closes and when a body node's visualization

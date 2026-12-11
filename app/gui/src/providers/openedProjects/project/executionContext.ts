@@ -151,8 +151,6 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   /** The number of calls the engine last counted for each lambda it has run, kept while pending. */
   private readonly lastTotalCalls = reactive(new Map<ExternalId, number>())
   private callSampleFailureReported = false
-  /** The lambdas whose selection changed and has not been answered by a `callSampleUpdate` yet. */
-  private awaitingCallSamples = new Set<ExternalId>()
 
   /**
    * Handle to the vis subdoc wrapper once it has been created on the server
@@ -213,12 +211,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       if (event.contextId != this.id) return
       for (const sample of event.samples) {
         const id = sample.expressionId
-        const wanted = this.desiredCallSamples.get(id)
-        if (this.awaitingCallSamples.has(id)) {
-          // Not the answer to the selection: the answer to an earlier one, still on its way.
-          if (wanted != null && !answersSelection(sample, wanted)) continue
-          this.awaitingCallSamples.delete(id)
-        }
+        // Only the answer to the current selection counts: any other answers an earlier selection
+        // (or one since cleared), and its counts and values are for another call.
+        if (sample.requestedCall !== this.desiredCallSamples.get(id)) continue
         this._callSamples.set(id, sample)
         if (sample.totalCalls > 0) this.lastTotalCalls.set(id, sample.totalCalls)
         else this.lastTotalCalls.delete(id)
@@ -303,20 +298,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       this.desiredCallSamples.delete(lambdaId)
       this.lastTotalCalls.delete(lambdaId)
     } else this.desiredCallSamples.set(lambdaId, call)
-    if (call == null) this.dropCallSample(lambdaId, false)
-    else if (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
-      this.dropCallSample(lambdaId, true)
+    // The sample is for another call than the new selection, unless the engine sampled exactly
+    // that call (the frame following a clamp). The answer to the new selection fills it again.
+    if (
+      call == null ||
+      (call !== previous && this._callSamples.get(lambdaId)?.sampledCall !== call)
+    )
+      this._callSamples.delete(lambdaId)
     this.sync()
-  }
-
-  /**
-   * Forget the sample of a lambda: its count and values are for another call than the selected
-   * one. With `awaitAnswer`, the next update that answers the selection fills it again.
-   */
-  private dropCallSample(lambdaId: ExternalId, awaitAnswer: boolean) {
-    this._callSamples.delete(lambdaId)
-    if (awaitAnswer) this.awaitingCallSamples.add(lambdaId)
-    else this.awaitingCallSamples.delete(lambdaId)
   }
 
   /**
@@ -442,7 +431,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             return Err('Unexpected Context ID returned by the language server.')
           }
           // A new context has sampled nothing: what is known about the live selections is gone.
-          for (const lambdaId of this.desiredCallSamples.keys()) this.dropCallSample(lambdaId, true)
+          for (const lambdaId of this.desiredCallSamples.keys()) this._callSamples.delete(lambdaId)
           newState = {
             status: 'created',
             visualizationSlotByVisId: new Map(),
@@ -525,7 +514,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
               this.callSampleFailureReported = true
               result.error.log('Failed to select the sampled call')
             }
-            this.dropCallSample(lambdaId, false)
+            this._callSamples.delete(lambdaId)
             // An engine without the request would fail every retry: that selection counts as sent.
             // Any other failure (a timeout, say) may pass: leave it unsent for the next
             // synchronisation, and skip it for the rest of this one.
@@ -626,15 +615,6 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
     }
   }
-}
-
-/**
- * Whether `sample` answers the selection of call `wanted`: it is the sample of that call, or the
- * engine had fewer calls and sampled the last one.
- */
-function answersSelection(sample: CallSample, wanted: number): boolean {
-  if (sample.sampledCall == null) return true
-  return sample.sampledCall === wanted || sample.sampledCall === sample.totalCalls
 }
 
 /** The JSON-RPC code of an answer that the server has no such method. */

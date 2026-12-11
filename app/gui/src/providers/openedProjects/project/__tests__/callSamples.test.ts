@@ -88,12 +88,14 @@ function setup(
   return { ls, context, notify, sampleRequests, creations }
 }
 
-function sample(expressionId: ExternalId, totalCalls: number, sampledCall?: number): CallSample {
+/** The engine's answer to the selection of `requestedCall`, when the lambda ran `totalCalls` times. */
+function sample(expressionId: ExternalId, requestedCall: number, totalCalls: number): CallSample {
   return {
     expressionId,
     totalCalls,
     failedCalls: 0,
-    ...(sampledCall != null ? { sampledCall } : {}),
+    requestedCall,
+    ...(totalCalls > 0 ? { sampledCall: Math.min(requestedCall, totalCalls) } : {}),
   }
 }
 
@@ -128,16 +130,18 @@ test('an unchanged selection is not sent again', async () => {
 
 test('a callSampleUpdate for this context fills callSamples', async () => {
   const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 2)
+  context.setCallSample(OTHER_LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 3, 2), sample(OTHER_LAMBDA, 0)],
+    samples: [sample(LAMBDA, 2, 3), sample(OTHER_LAMBDA, 1, 0)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 2)))
-  expect(context.callSamples.get(OTHER_LAMBDA)).toEqual(sample(OTHER_LAMBDA, 0))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 3)))
+  expect(context.callSamples.get(OTHER_LAMBDA)).toEqual(sample(OTHER_LAMBDA, 1, 0))
   // A later update replaces the counts of the lambdas it names and keeps the others.
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 5, 5)],
+    samples: [sample(LAMBDA, 2, 5)],
   })
   await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)?.totalCalls).toBe(5))
   expect(context.callSamples.get(OTHER_LAMBDA)?.totalCalls).toBe(0)
@@ -145,9 +149,11 @@ test('a callSampleUpdate for this context fills callSamples', async () => {
 
 test('a callSampleUpdate for another context is ignored', async () => {
   const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 1)
+  context.setCallSample(OTHER_LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: crypto.randomUUID() as ContextId,
-    samples: [sample(LAMBDA, 3, 1)],
+    samples: [sample(LAMBDA, 1, 3)],
   })
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
@@ -208,11 +214,12 @@ test('a rejected setCallSample does not block the synchronisation that follows',
 test('a new selection drops the old sample until the engine answers', async () => {
   const { context, notify, sampleRequests } = setup()
   context.setCallSample(LAMBDA, 1)
+  context.setCallSample(OTHER_LAMBDA, 5)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 3, 1), sample(OTHER_LAMBDA, 5, 5)],
+    samples: [sample(LAMBDA, 1, 3), sample(OTHER_LAMBDA, 5, 5)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 1)))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 1, 3)))
   // The same selection again, or the call the sample is for, keeps it.
   context.setCallSample(LAMBDA, 1)
   expect(context.callSamples.has(LAMBDA)).toBe(true)
@@ -221,55 +228,89 @@ test('a new selection drops the old sample until the engine answers', async () =
   expect(context.callSamples.has(LAMBDA)).toBe(false)
   // Other lambdas are left alone.
   expect(context.callSamples.get(OTHER_LAMBDA)).toEqual(sample(OTHER_LAMBDA, 5, 5))
-  await vi.waitFor(() => expect(sampleRequests().at(-1)?.call).toBe(2))
+  await vi.waitFor(() =>
+    expect(
+      sampleRequests()
+        .filter((r) => r.expressionId === LAMBDA)
+        .at(-1)?.call,
+    ).toBe(2),
+  )
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 3, 2)],
+    samples: [sample(LAMBDA, 2, 3)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 2)))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 3)))
 })
 
-test('an update for the previous selection, arriving late, is not taken for the answer', async () => {
+test('a delayed answer to an earlier selection is ignored, though it looks like a clamp', async () => {
   const { context, notify } = setup()
   context.setCallSample(LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 1)],
+    samples: [sample(LAMBDA, 1, 4)],
   })
-  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
+  await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(4))
   context.setCallSample(LAMBDA, 3)
-  // The answer to the first selection, still on its way.
+  // The answer to the selection of call 1, from an execution that ran it once: "1 of 1".
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 1)],
+    samples: [sample(LAMBDA, 1, 1)],
   })
+  context.setCallSample(OTHER_LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
     samples: [sample(OTHER_LAMBDA, 1, 1)],
   })
   await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
   expect(context.callSamples.has(LAMBDA)).toBe(false)
+  expect(context.knownTotalCalls(LAMBDA)).toBe(4)
+  // The answer to call 3 is taken.
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 3)],
+    samples: [sample(LAMBDA, 3, 4)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 3)))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 3, 4)))
+})
+
+test('a sample for a lambda that is not selected is ignored', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(OTHER_LAMBDA, 1)
+  notify('executionContext/callSampleUpdate', {
+    contextId: context.id,
+    samples: [sample(LAMBDA, 1, 3), sample(OTHER_LAMBDA, 1, 3)],
+  })
+  await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
+  expect(context.callSamples.has(LAMBDA)).toBe(false)
+  expect(context.knownTotalCalls(LAMBDA)).toBeUndefined()
 })
 
 test('the engine clamping the call to the last one is an answer', async () => {
   const { context, notify } = setup()
-  context.setCallSample(LAMBDA, 1)
+  context.setCallSample(LAMBDA, 5)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 1)],
+    samples: [sample(LAMBDA, 5, 3)],
   })
-  await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
-  context.setCallSample(LAMBDA, 9)
+  await vi.waitFor(() =>
+    expect(context.callSamples.get(LAMBDA)).toEqual({
+      expressionId: LAMBDA,
+      totalCalls: 3,
+      failedCalls: 0,
+      requestedCall: 5,
+      sampledCall: 3,
+    }),
+  )
+})
+
+test('a lambda that never ran is answered with no sampled call', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 2)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 2, 2)],
+    samples: [sample(LAMBDA, 2, 0)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 2)))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)?.totalCalls).toBe(0))
+  expect(context.callSamples.get(LAMBDA)?.sampledCall).toBeUndefined()
 })
 
 test('clearing the selection drops the sample', async () => {
@@ -277,7 +318,7 @@ test('clearing the selection drops the sample', async () => {
   context.setCallSample(LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 1)],
+    samples: [sample(LAMBDA, 1, 4)],
   })
   await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
   context.setCallSample(LAMBDA, null)
@@ -290,7 +331,7 @@ test('a recreated context has no sample for a live selection until it answers', 
   await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 2)],
+    samples: [sample(LAMBDA, 2, 4)],
   })
   await vi.waitFor(() => expect(context.callSamples.has(LAMBDA)).toBe(true))
   ls.emit('transport/closed', [])
@@ -298,9 +339,9 @@ test('a recreated context has no sample for a live selection until it answers', 
   expect(context.callSamples.has(LAMBDA)).toBe(false)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 2)],
+    samples: [sample(LAMBDA, 2, 4)],
   })
-  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 2)))
+  await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 2, 4)))
 })
 
 test('the last known total stays the cap while the answer to a new selection is awaited', async () => {
@@ -310,7 +351,7 @@ test('the last known total stays the cap while the answer to a new selection is 
   expect(context.knownTotalCalls(LAMBDA)).toBeUndefined()
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 1)],
+    samples: [sample(LAMBDA, 1, 4)],
   })
   await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(4))
   // The sample is dropped for the new call, the total it had is still the best cap.
@@ -319,13 +360,14 @@ test('the last known total stays the cap while the answer to a new selection is 
   expect(context.knownTotalCalls(LAMBDA)).toBe(4)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 5, 3)],
+    samples: [sample(LAMBDA, 3, 5)],
   })
   await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(5))
   // A lambda that never ran has no calls to step through; clearing the selection forgets the total.
+  context.setCallSample(OTHER_LAMBDA, 1)
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(OTHER_LAMBDA, 0)],
+    samples: [sample(OTHER_LAMBDA, 1, 0)],
   })
   await vi.waitFor(() => expect(context.callSamples.has(OTHER_LAMBDA)).toBe(true))
   expect(context.knownTotalCalls(OTHER_LAMBDA)).toBeUndefined()
@@ -339,7 +381,7 @@ test('a recreated context keeps the last known total', async () => {
   await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
   notify('executionContext/callSampleUpdate', {
     contextId: context.id,
-    samples: [sample(LAMBDA, 4, 2)],
+    samples: [sample(LAMBDA, 2, 4)],
   })
   await vi.waitFor(() => expect(context.knownTotalCalls(LAMBDA)).toBe(4))
   ls.emit('transport/closed', [])
