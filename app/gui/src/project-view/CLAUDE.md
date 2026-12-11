@@ -173,6 +173,15 @@ now (#977):
   visualization hangs below the frame, the host's value starts below them: the
   source rectangle is the port's joined with theirs, as an edge from a node with
   a visualization starts below the visualization, so it never runs through them.
+  Nothing is drawn from the host node's own output position while its frame is
+  open, and the node offers no output port of its own then
+  (`GraphEdges.nodeIdsWithOutputPorts`): the frame's port (`GraphFrame`,
+  `frame-output-port`) takes its place for hover (the host counts as
+  output-hovered, a suggested edge follows the pointer) and for dragging a new
+  edge out of the host (`createEdgeFromOutput`; the body stays read-only, only
+  the host's own value starts there). Other nodes' edges are not routed around a
+  frame: one that runs down the same column (`prices` to a node below the host)
+  passes behind it, as behind any node, and is not the host's edge.
 - **Call sampling**: the graph store sends `setCallSample` for every open
   frame's lambda (and `null` when it closes); the counts come back in
   `executionContext.callSamples`. The GUI computes no values itself. Each sample

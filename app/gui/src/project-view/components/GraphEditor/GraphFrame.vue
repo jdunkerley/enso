@@ -4,7 +4,7 @@ import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { computed, onUnmounted, watch } from 'vue'
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
 
 /**
  * An open function frame, attached to its host node (the node sits on its top edge): its border, the stepper that picks the sampled call,
@@ -80,6 +80,25 @@ watch(
     for (const name of before ?? []) if (!names.includes(name)) setInputWidth(name, undefined)
   },
 )
+// === Output port ===
+
+// The host's value leaves from this port, so it takes the interactions of the host's own output
+// port: hover, and dragging an edge out of it. The body is read-only and offers no port of its own.
+const sourceId = computed(() => {
+  const [first] = graph.db.nodeOutputPorts.lookup(props.openFrame.hostId)
+  return first ?? graph.db.idFromExternal(props.openFrame.hostId)
+})
+const pointerOverPort = ref(false)
+// An edge being dragged is dropped on the node or port under it, not on this one.
+const portHovered = computed(() => pointerOverPort.value && !graph.mouseEditedEdge)
+watchEffect(() => graph.nodeOutputHovered.set(props.openFrame.hostId, portHovered.value))
+onUnmounted(() => graph.nodeOutputHovered.delete(props.openFrame.hostId))
+graph.suggestEdgeFromOutput(() => (portHovered.value ? sourceId.value : undefined))
+
+function startEdge(event: PointerEvent) {
+  if (sourceId.value) graph.createEdgeFromOutput(sourceId.value, event)
+}
+
 // Reopened, the chips are measured afresh.
 onUnmounted(() =>
   props.openFrame.frame.inputs.forEach((input) => setInputWidth(input.name, undefined)),
@@ -115,7 +134,15 @@ onUnmounted(() =>
       :style="input.style"
       @measured="setInputWidth(input.name, $event)"
     />
-    <div class="outputPort" :style="relative(layout.outputPort)" />
+    <div
+      class="outputPort"
+      data-testid="frame-output-port"
+      :data-hovered="portHovered"
+      :style="relative(layout.outputPort)"
+      @pointerenter="pointerOverPort = true"
+      @pointerleave="pointerOverPort = false"
+      @pointerdown.stop="startEdge"
+    />
   </div>
 </template>
 
@@ -150,6 +177,7 @@ onUnmounted(() =>
   font-style: italic;
 }
 
+/* The dot is 10px; the area that takes the pointer is the 24px circle around it. */
 .outputPort {
   position: absolute;
   width: 10px;
@@ -157,6 +185,24 @@ onUnmounted(() =>
   margin: -5px 0 0 -5px;
   border-radius: 50%;
   background: var(--node-group-color);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.1s ease;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+  }
+
+  &[data-hovered='true'] {
+    transform: scale(1.6);
+  }
+}
+
+.GraphEditor.draggingEdge .outputPort {
+  pointer-events: none;
 }
 
 .notRun .outputPort {

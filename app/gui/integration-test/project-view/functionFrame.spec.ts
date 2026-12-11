@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from 'integration-test/base'
+import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
   dropMockExecutionContexts,
   mockCallSampleRefused,
@@ -727,5 +727,145 @@ test.describe('Function frames: selections and the execution context', () => {
     expect(mockCallSampleRequests.at(-1)?.call).toBe(3)
     // The only refusal is the one the dropped context deserved; none is for an empty stack.
     expect(mockCallSampleRefused.every(({ reason }) => reason === 'no such context')).toBe(true)
+  })
+})
+
+/**
+ * The host's value leaves from the frame's output port (delivery step 3): no edge from the host
+ * runs through the frame, and the port takes the interactions of the host's output.
+ */
+test.describe('Function frames: the host edge', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    result = prices.map item->',
+            '        gross = item * rate',
+            '        gross.round',
+            '    total = result.sum',
+            '    other = result.length',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  interface Point {
+    x: number
+    y: number
+  }
+
+  /** The points (in page coordinates) of every edge from `from` to `to`, start first. */
+  async function edgePoints(page: Page, from: Locator, to: Locator): Promise<Point[][]> {
+    const sourceId = await from.getAttribute('data-node-id')
+    const targetId = await to.getAttribute('data-node-id')
+    return await page
+      .locator(`.GraphEdge[data-source-node-id="${sourceId}"][data-target-node-id="${targetId}"]`)
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const path = group.querySelector('path')!
+          const matrix = path.getScreenCTM()!
+          const length = path.getTotalLength()
+          const points: Point[] = []
+          for (let i = 0; i <= 100; i++) {
+            const p = path.getPointAtLength((length * i) / 100).matrixTransform(matrix)
+            points.push({ x: p.x, y: p.y })
+          }
+          return points
+        }),
+      )
+  }
+
+  /** How far from the port's centre (10px wide) an edge may start, on the side it leaves from. */
+  const PORT_REACH = 12
+
+  const center = (box: { x: number; y: number; width: number; height: number }) => ({
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+  })
+
+  test('every edge leaves from the frame’s output port, none runs through the frame', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const nodeBox = (await result.boundingBox())!
+    // Closed: the edge starts at the node.
+    for (const name of ['total', 'other']) {
+      const [closed] = await edgePoints(page, result, editorPage.locateNodes(name))
+      expect(closed?.[0]!.y).toBeGreaterThan(nodeBox.y)
+      expect(closed![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
+    }
+
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(1)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = (await frame(page).boundingBox())!
+    const port = center((await frame(page).getByTestId('frame-output-port').boundingBox())!)
+    // The port is at the bottom of the frame.
+    expect(port.y).toBeGreaterThan(frameBox.y + frameBox.height - 12)
+    for (const name of ['total', 'other']) {
+      const edges = await edgePoints(page, result, editorPage.locateNodes(name))
+      expect(edges).toHaveLength(1)
+      const points = edges[0]!
+      // An edge leaving sideways starts on the port's side: within its width of the centre.
+      expect(Math.abs(points[0]!.x - port.x)).toBeLessThanOrEqual(PORT_REACH)
+      expect(Math.abs(points[0]!.y - port.y)).toBeLessThanOrEqual(PORT_REACH)
+      // Nothing of it above the port lies inside the frame.
+      for (const p of points) {
+        const insideFrame =
+          p.x > frameBox.x + 1 &&
+          p.x < frameBox.x + frameBox.width - 1 &&
+          p.y > frameBox.y + 1 &&
+          p.y < port.y - 6
+        expect(insideFrame, `${name}: (${p.x}, ${p.y}) is inside the frame`).toBe(false)
+      }
+    }
+    // Closed again, back at the node.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    const [again] = await edgePoints(page, result, editorPage.locateNodes('total'))
+    expect(again![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
+  })
+
+  test('the port highlights on hover and a new edge is dragged out of it', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const port = frame(page).getByTestId('frame-output-port')
+    await expect(port).not.toHaveAttribute('data-hovered', 'true')
+    await port.hover()
+    await expect(port).toHaveAttribute('data-hovered', 'true')
+
+    const start = center((await port.boundingBox())!)
+    await page.mouse.down()
+    await page.mouse.move(start.x + 150, start.y + 20, { steps: 5 })
+    const dragged = page.getByTestId('mouse-edited-edge')
+    await expect(dragged).toBeAttached()
+    const edgeStart = await dragged
+      .locator('path')
+      .first()
+      .evaluate((path: SVGPathElement) => {
+        const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      })
+    expect(Math.abs(edgeStart.x - start.x)).toBeLessThanOrEqual(PORT_REACH)
+    expect(Math.abs(edgeStart.y - start.y)).toBeLessThanOrEqual(PORT_REACH)
+    // The body is read-only: no node of the frame offers an output port.
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(dragged).toBeAttached({ attached: false })
   })
 })
