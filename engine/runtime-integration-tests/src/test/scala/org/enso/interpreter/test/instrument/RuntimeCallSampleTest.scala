@@ -827,4 +827,31 @@ class RuntimeCallSampleTest
     updatesFor(entered, program.id("gross")) shouldBe empty
     updatesFor(entered, program.id("last")) shouldBe empty
   }
+
+  it should "not report an unselected lambda nested in a selected one" in {
+    val inner = "cell->\n            cell * 2"
+    val outer = s"row->\n        row.map $inner"
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("outer", outer, outer),
+        ("inner", inner, inner),
+        ("body", "cell * 2", "cell * 2")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    val outerOnly = setCallSample(contextId, program.id("outer"), Some(2))
+    updatesFor(outerOnly, program.id("body")) shouldBe empty
+    visualizationTexts(outerOnly, visBody) shouldBe empty
+    samplesIn(outerOnly) shouldEqual Seq(
+      Api.CallSample(program.id("outer"), 2, 0, None, Some(2))
+    )
+  }
+
 }

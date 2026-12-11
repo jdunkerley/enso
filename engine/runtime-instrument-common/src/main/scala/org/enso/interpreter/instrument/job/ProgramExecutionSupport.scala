@@ -40,6 +40,8 @@ import org.enso.interpreter.runtime.warning.{
   WithWarnings
 }
 import org.enso.polyglot.debugger.{ExecutedVisualization, IdExecutionService}
+import org.enso.compiler.core.IR
+import org.enso.compiler.core.ir.{Function => IrFunction}
 import org.enso.compiler.refactoring.IRUtils
 import org.enso.interpreter.service.CallSampler
 import org.enso.polyglot.runtime.Runtime.Api
@@ -341,15 +343,17 @@ object ProgramExecutionSupport {
           .flatMap(module =>
             IRUtils
               .findByExternalId(module.getIr, lambdaId)
-              .flatMap(_.location)
-              .map(location =>
-                new CallSampler.Selected(
-                  new IdExecutionService.SampledLambda(
-                    lambdaId,
-                    location.start,
-                    location.length
-                  ),
-                  module
+              .flatMap(lambda =>
+                lambda.location.map(location =>
+                  new CallSampler.Selected(
+                    new IdExecutionService.SampledLambda(
+                      lambdaId,
+                      location.start,
+                      location.length,
+                      unsampledLambdas(lambda, selections.keySet)
+                    ),
+                    module
+                  )
                 )
               )
           )
@@ -359,6 +363,41 @@ object ProgramExecutionSupport {
         lambdas.asJava
       )
     }
+  }
+
+  /** The ranges of the lambdas written inside a sampled lambda that have no
+    * selection of their own: their expressions must not report once per call
+    * during the sampled call, as they report nothing without a selection.
+    *
+    * @param lambda the sampled lambda
+    * @param selected the ids of the selected lambdas
+    * @return the ranges of the nested lambdas that are not selected
+    */
+  private def unsampledLambdas(
+    lambda: IR,
+    selected: collection.Set[UUID]
+  ): java.util.List[IdExecutionService.SourceRange] = {
+    val ranges = new java.util.ArrayList[IdExecutionService.SourceRange]()
+    IR.preorder(
+      lambda,
+      (ir: IR) =>
+        ir match {
+        case nested: IrFunction.Lambda
+            if (nested ne lambda) && !nested.getExternalId.exists(
+              selected.contains
+            ) =>
+          nested.location.foreach(location =>
+            ranges.add(
+              new IdExecutionService.SourceRange(
+                location.start,
+                location.length
+              )
+            )
+          )
+        case _ =>
+        }
+    )
+    ranges
   }
 
   /** Sends the calls of the sampled lambdas, if the execution evaluated the

@@ -13,13 +13,45 @@ public interface IdExecutionService {
   String INSTRUMENT_ID = "id-value-extractor";
 
   /**
+   * A range of characters in a module's source.
+   *
+   * @param start the index of the first character
+   * @param length the number of characters
+   */
+  record SourceRange(int start, int length) {
+
+    /**
+     * @param index a character index
+     * @return whether the range holds the character
+     */
+    public boolean contains(int index) {
+      return start <= index && index < start + length;
+    }
+  }
+
+  /**
    * A lambda whose calls are sampled during an execution (function frames).
    *
    * @param id the id of the lambda expression
    * @param start the index of the lambda's first character in the module's source
    * @param length the number of characters of the lambda, its body included
+   * @param unsampled the ranges of the lambdas written inside this one that are not sampled
+   *     themselves: their expressions report nothing, as without a selection
    */
-  record SampledLambda(UUID id, int start, int length) {}
+  record SampledLambda(UUID id, int start, int length, List<SourceRange> unsampled) {
+
+    public SampledLambda {
+      unsampled = List.copyOf(unsampled);
+    }
+
+    /**
+     * @param index a character index
+     * @return whether the lambda's range holds the character
+     */
+    public boolean contains(int index) {
+      return start <= index && index < start + length;
+    }
+  }
 
   public abstract class Info {
 

@@ -109,25 +109,41 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         var lambdaId = sampledLambdaOf(context.getInstrumentedNode());
         return lambdaId == null ? null : new LambdaCallEventNode(context, lambdaId);
       }
-      if (sampledLambdas != null
-          && !startsInSampledLambda(context.getInstrumentedSourceSection())) {
-        // an expression enclosing a sampled lambda, within another inline lambda
+      if (sampledLambdas != null && !isInSampledBody(context.getInstrumentedSourceSection())) {
+        // an expression enclosing a sampled lambda, within another inline lambda, or an
+        // expression of a lambda nested in a sampled one without a selection of its own
         return null;
       }
       return new IdExecutionEventNode(context);
     }
 
-    private boolean startsInSampledLambda(SourceSection section) {
+    /**
+     * Whether an expression belongs to the body of a sampled lambda: the innermost lambda in which
+     * it starts, among the sampled lambdas and the lambdas nested in them, is a sampled one.
+     *
+     * @param section the expression's source section
+     * @return whether the expression reports during the sampled calls
+     */
+    private boolean isInSampledBody(SourceSection section) {
       if (section == null || !section.isAvailable()) {
         return false;
       }
       var start = section.getCharIndex();
+      var innermost = Integer.MAX_VALUE;
+      var sampled = false;
       for (var lambda : sampledLambdas) {
-        if (lambda.start() <= start && start < lambda.start() + lambda.length()) {
-          return true;
+        if (lambda.contains(start) && lambda.length() < innermost) {
+          innermost = lambda.length();
+          sampled = true;
+        }
+        for (var nested : lambda.unsampled()) {
+          if (nested.contains(start) && nested.length() < innermost) {
+            innermost = nested.length();
+            sampled = false;
+          }
         }
       }
-      return false;
+      return sampled;
     }
 
     /**
