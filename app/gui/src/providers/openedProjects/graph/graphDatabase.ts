@@ -338,6 +338,23 @@ export class GraphDb {
     return hidden
   }
 
+  /**
+   * Which call's data a visualization of the node asks for, when the node is in the body of a
+   * function frame: `lambdaId:revision`, the revision being the one the frame's call was selected
+   * at, once the engine has sampled it. `null` while there is no sampled call to read (awaited, not
+   * run, not found): the visualization has no data to ask for. `undefined` for any other node, and
+   * where the engine sends the values itself.
+   */
+  frameSampleKey(nodeId: NodeId): string | null | undefined {
+    if (!this.anyFrameOpen.value) return undefined
+    const host = this.nodeIdToNode.get(nodeId)?.frameHost
+    const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
+    if (lambdaId == null) return undefined
+    const sample = this.frameSampleOf(lambdaId)
+    if (sample?.state === 'unsupported') return undefined
+    return sample?.state === 'sampled' ? `${lambdaId}:${sample.selectedAt}` : null
+  }
+
   private unavailableInfo(reason: UnavailableReason, call: number): ExpressionInfo {
     const key = `${reason}:${call}`
     let info = this.unavailableInfos.get(key)

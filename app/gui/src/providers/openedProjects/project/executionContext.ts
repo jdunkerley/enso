@@ -77,7 +77,6 @@ function visualizationConfigEqual(
 ): boolean {
   return (
     visualizationConfigPreprocessorEqual(a, b) &&
-    a.sampleKey === b.sampleKey &&
     (a.positionalArgumentsExpressions === b.positionalArgumentsExpressions ||
       (Array.isArray(a.positionalArgumentsExpressions) &&
         Array.isArray(b.positionalArgumentsExpressions) &&
@@ -85,7 +84,11 @@ function visualizationConfigEqual(
   )
 }
 
-/** Same as {@link visualizationConfigEqual}, but ignores differences in {@link NodeVisualizationConfiguration.positionalArgumentsExpressions}. */
+/**
+ * Same as {@link visualizationConfigEqual}, but ignores differences in
+ * {@link NodeVisualizationConfiguration.positionalArgumentsExpressions}. A visualization of another
+ * call (another {@link NodeVisualizationConfiguration.sampleKey}) is another visualization.
+ */
 export function visualizationConfigPreprocessorEqual(
   a: NodeVisualizationConfiguration,
   b: Opt<NodeVisualizationConfiguration>,
@@ -94,11 +97,27 @@ export function visualizationConfigPreprocessorEqual(
     b != null &&
     (a == b ||
       (a.visualizationModule === b.visualizationModule &&
+        a.sampleKey === b.sampleKey &&
         (a.expression === b.expression ||
           (typeof a.expression === 'object' &&
             typeof b.expression === 'object' &&
             methodPointerEquals(a.expression, b.expression)))))
   )
+}
+
+/**
+ * The configuration of a visualization of an expression in a function frame's body, given the
+ * sample key of its node (`GraphDb.frameSampleKey`): the configuration itself when the node is not
+ * in a frame's body (`undefined`), none while its frame has no sample to read (`null`: asking for
+ * a slot would give the data of no call, or another call's), the configuration for the call the key
+ * names otherwise. A slot is created per key, so the data in it is the data of the call shown.
+ */
+export function withSampleKey(
+  config: NodeVisualizationConfiguration,
+  sampleKey: string | null | undefined,
+): NodeVisualizationConfiguration | undefined {
+  if (sampleKey === undefined) return config
+  return sampleKey === null ? undefined : { ...config, sampleKey }
 }
 
 type ExecutionContextState =

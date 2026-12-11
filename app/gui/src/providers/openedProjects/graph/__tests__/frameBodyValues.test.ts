@@ -304,3 +304,45 @@ test('a method call known only from the function schema stays, also while the ne
   expect(store.db.getExpressionInfo(eid('roundExpr'))?.payload.type).toBe('Pending')
   expect(store.db.getMethodCall(id('roundExpr'))).toEqual(shownCall)
 })
+
+test("a body node's sample key says which call its visualization is for, once it is sampled", async () => {
+  const { eid, lambda, store, nodeId, sampled, setSample, setFrame } = setup(1)
+  const key = (name: 'host' | 'grossExpr') => store.db.frameSampleKey(nodeId(name))
+  // Not a node of the frame's body: no key, the visualization is as on any node.
+  expect(key('host')).toBeUndefined()
+  // The call is awaited: no data to ask for.
+  setSample(pendingFrameSample(1))
+  await nextTick()
+  expect(key('grossExpr')).toBeNull()
+  // Answered: the key is the lambda and the revision the call was selected at.
+  sampled(1)
+  await nextTick()
+  expect(key('grossExpr')).toBe(`${lambda}:1`)
+  // A step to another call is another key once it is answered, nothing before.
+  setFrame({ open: true, call: 2 })
+  setSample(pendingFrameSample(2, callSampleEntry(lambda, 1, 3, { status: 'sampled' })))
+  await nextTick()
+  expect(key('grossExpr')).toBeNull()
+  setSample({
+    ...answeredFrameSample(callSampleEntry(lambda, 2, 3, { status: 'sampled' })),
+    selectedAt: 2,
+  })
+  await nextTick()
+  expect(key('grossExpr')).toBe(`${lambda}:2`)
+  // Other states ask for no data either.
+  setSample(answeredFrameSample(callSampleEntry(lambda, 2, 0, { status: 'notEvaluated' })))
+  await nextTick()
+  expect(key('grossExpr')).toBeNull()
+  // The engine sends the values itself: the visualization is as on any node.
+  setSample({ ...pendingFrameSample(2), state: 'unsupported' })
+  await nextTick()
+  expect(key('grossExpr')).toBeUndefined()
+  expect(eid('lambda')).toBe(lambda)
+})
+
+test('with no frame open, a node has no sample key', async () => {
+  const { store, nodeId, setFrame } = setup(1)
+  setFrame({ open: false, call: 1 })
+  await nextTick()
+  expect(store.db.frameSampleKey(nodeId('grossExpr'))).toBeUndefined()
+})
