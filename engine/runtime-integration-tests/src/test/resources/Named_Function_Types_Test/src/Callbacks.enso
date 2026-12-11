@@ -1,0 +1,9 @@
+from Standard.Base import all
+
+## Labelled function types on a signature line and in an argument ascription:
+   their labels must survive the IR cache.
+apply_all : Vector Integer -> ((item : Integer) -> Integer) -> Vector Integer
+apply_all vec function = vec.map function
+
+fold_all (vec : Vector Integer) (function : (accumulator : Integer) -> (item : Integer) -> Integer) =
+    vec.fold 0 function

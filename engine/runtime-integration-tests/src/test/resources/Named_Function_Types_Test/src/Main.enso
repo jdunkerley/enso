@@ -1,0 +1,6 @@
+from Standard.Base import all
+import project.Callbacks
+
+main =
+    doubled = Callbacks.apply_all [1, 2, 3] (x-> x*2)
+    (Callbacks.fold_all doubled (acc-> x-> acc+x)) + 30

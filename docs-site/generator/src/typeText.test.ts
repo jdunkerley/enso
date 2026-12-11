@@ -13,6 +13,10 @@ test.each([
   ],
   ['Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text', 'Vector Text'],
   ['Any', 'Any'],
+  [
+    '(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any',
+    '(index : Integer) -> (item : Any) -> Any',
+  ],
 ])('%s → %s', (type, expected) => {
   expect(unqualifiedType(type)).toBe(expected)
 })

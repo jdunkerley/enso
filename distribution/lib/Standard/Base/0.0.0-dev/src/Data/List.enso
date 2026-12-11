@@ -410,7 +410,7 @@ type List
     map self f = case self of
         Nil -> Nil
         Cons h t ->
-            go : List -> Any -> (Any -> Any) -> Nothing
+            go : List -> Any -> Nothing
             go list fill = case list of
                 Nil -> fill Nil
                 Cons h t ->

@@ -151,3 +151,31 @@ test.each`
     expect(edit.getVersion(block).code()).toBe(`x = ${expected}`)
   },
 )
+
+test('a function type keeps its shape and its parameter names', () => {
+  const build = makeMethod('Standard.Base.Data.Vector.Vector.build_with', {
+    args: [
+      required('count', 'Standard.Base.Data.Numbers.Integer'),
+      optional(
+        'function',
+        '(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any',
+        '(i-> x-> x)',
+      ),
+      optional(
+        'condition',
+        'Standard.Base.Data.Filter_Condition.Filter_Condition | (Standard.Base.Any.Any -> Standard.Base.Data.Boolean.Boolean)',
+        '(_-> True)',
+      ),
+    ],
+  })
+  const ast = Ast.parseExpression('Vector.build_with 3')
+  assertDefined(ast)
+  const application = ArgumentApplication.FromInterpretedWithInfo(interpretCall(ast), {
+    suggestion: build,
+    subjectAsSelf: true,
+  })
+  expect(hiddenParameters(application).map((p) => p.type)).toEqual([
+    '(index : Integer) -> (item : Any) -> Any',
+    'Filter_Condition | (Any -> Boolean)',
+  ])
+})

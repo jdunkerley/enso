@@ -4,15 +4,15 @@
     - Reader file:Standard.Base.System.File.File encoding:Standard.Base.Data.Text.Encoding.Encoding limit_lines:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing) filter_func:Standard.Base.Any.Any row_map:Standard.Base.Any.Any file_end:Standard.Base.Any.Any=
     - charset self -> Standard.Base.Any.Any
     - count self -> Standard.Base.Any.Any
-    - each self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - each_with_index self function:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - filter self predicate:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - each self function:((item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - each_with_index self function:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - filter self predicate:(Standard.Base.Data.Text.Text|((item:Standard.Base.Data.Text.Text) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
     - first self -> Standard.Base.Any.Any
     - get self line:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - java_file self -> Standard.Base.Any.Any
     - limit self lines:Standard.Base.Data.Numbers.Integer -> Standard.Base.Any.Any
-    - map self action:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - map_with_index self action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - map self action:((item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - map_with_index self action:((index:Standard.Base.Data.Numbers.Integer) -> (item:Standard.Base.Data.Text.Text) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - new file:Standard.Base.System.File.File encoding:Standard.Base.Data.Text.Encoding.Encoding= offset:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - row_positions self -> Standard.Base.Any.Any
     - second self -> Standard.Base.Any.Any

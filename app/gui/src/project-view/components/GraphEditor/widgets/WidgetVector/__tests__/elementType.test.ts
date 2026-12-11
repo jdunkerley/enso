@@ -57,6 +57,12 @@ test('a union element type', () => {
   ).toBe('Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer')
 })
 
+test('a function type, named parameters or not, has no element type', () => {
+  const TEXT = 'Standard.Base.Data.Text.Text'
+  expect(vectorElementType(`(items : ${VECTOR} ${TEXT}) -> (${VECTOR} ${TEXT})`)).toBeUndefined()
+  expect(vectorElementType(`(${VECTOR} ${TEXT}) -> (${VECTOR} ${TEXT})`)).toBeUndefined()
+})
+
 test.each([
   [{ kind: 'Single_Choice', values: [{ value: '..A', label: 'A', parameters: [] }] }, '..A'],
   [

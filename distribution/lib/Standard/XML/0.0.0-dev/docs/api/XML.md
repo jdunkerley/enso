@@ -12,10 +12,10 @@
     - from_stream input_stream:Standard.Base.System.Input_Stream.Input_Stream -> Standard.XML.XML.XML_Document!Standard.XML.XML.XML_Error
     - from_text xml_string:Standard.Base.Data.Text.Text -> Standard.XML.XML.XML_Document!Standard.XML.XML.XML_Error
     - get self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= ~if_missing:Standard.Base.Any.Any= -> (Standard.XML.XML.XML_Element|Standard.Base.Any.Any)
-    - get_child_element self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
+    - get_child_element self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element)))!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
     - get_children_by_tag_name self tag_name:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.XML.XML.XML_Element)!Standard.XML.XML.XML_Error
     - get_descendants_by_tag_name self tag_name:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.XML.XML.XML_Element)!Standard.XML.XML.XML_Error
-    - get_xpath self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)!Standard.XML.XML.XML_Error
+    - get_xpath self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element))!Standard.XML.XML.XML_Error
     - get_xpath_text self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)!Standard.XML.XML.XML_Error
     - inner_xml self -> Standard.Base.Data.Text.Text!Standard.XML.XML.XML_Error
     - name self -> Standard.Base.Data.Text.Text
@@ -28,17 +28,17 @@
     - to_table self -> Standard.Table.Table.Table!Standard.Base.Errors.Common.Type_Error
     - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File= encoding:Standard.Base.Data.Text.Encoding.Encoding= on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior= include_xml_declaration:Standard.Base.Data.Boolean.Boolean= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.System.File.File
 - type XML_Element
-    - at self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any))!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
+    - at self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element)))!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
     - attribute self name:Standard.Base.Data.Text.Text= ~if_missing:Standard.Base.Any.Any= -> (Standard.Base.Data.Text.Text|Standard.Base.Any.Any)!Standard.XML.XML.XML_Error
     - attribute_names self -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)!Standard.XML.XML.XML_Error
     - attributes self -> (Standard.Base.Data.Dictionary.Dictionary Standard.Base.Data.Text.Text Standard.Base.Data.Text.Text)!Standard.XML.XML.XML_Error
     - child_count self -> Standard.Base.Data.Numbers.Integer!Standard.XML.XML.XML_Error
     - child_names self -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)!Standard.XML.XML.XML_Error
-    - children self -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)!Standard.XML.XML.XML_Error
-    - get self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= ~if_missing:Standard.Base.Any.Any= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)|Standard.Base.Any.Any)!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
+    - children self -> (Standard.Base.Data.Vector.Vector (Standard.XML.XML.XML_Element|Standard.Base.Data.Text.Text))!Standard.XML.XML.XML_Error
+    - get self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= ~if_missing:Standard.Base.Any.Any= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element))|Standard.Base.Any.Any)!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
     - get_children_by_tag_name self tag_name:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.XML.XML.XML_Element)!Standard.XML.XML.XML_Error
     - get_descendants_by_tag_name self tag_name:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.XML.XML.XML_Element)!Standard.XML.XML.XML_Error
-    - get_xpath self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector Standard.Base.Any.Any)!Standard.XML.XML.XML_Error
+    - get_xpath self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element))!Standard.XML.XML.XML_Error
     - get_xpath_text self key:Standard.Base.Data.Text.Text= -> (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)!Standard.XML.XML.XML_Error
     - inner_xml self -> Standard.Base.Data.Text.Text!Standard.XML.XML.XML_Error
     - name self -> Standard.Base.Data.Text.Text

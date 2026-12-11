@@ -1,15 +1,8 @@
 import { isRequiredArgument } from '$/providers/openedProjects/suggestionDatabase/argument'
 import type { CallableSuggestionEntry } from '$/providers/openedProjects/suggestionDatabase/entry'
 import { argumentDescriptions, splitSections } from '@/components/ComponentHelp/sections'
+import { unqualifiedType } from '@/util/typeText'
 import type { SuggestionEntryArgument } from 'ydoc-shared/languageServerTypes/suggestions'
-
-/** A qualified name inside a type expression (`Standard.Base.Data.Text.Text`). */
-const QUALIFIED_NAME = /\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b/g
-
-/** A type expression with each qualified name shortened to its last segment. */
-export function unqualifiedType(type: string): string {
-  return type.replace(QUALIFIED_NAME, (name) => name.slice(name.lastIndexOf('.') + 1))
-}
 
 /** The kind of widget an argument gets on a node, as far as the panel can tell statically. */
 export type WidgetKind = 'dropdown' | 'checkbox' | 'number' | 'text' | 'custom' | 'type'

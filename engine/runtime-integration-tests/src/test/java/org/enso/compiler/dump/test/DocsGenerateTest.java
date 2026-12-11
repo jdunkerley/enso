@@ -376,6 +376,203 @@ public class DocsGenerateTest {
   }
 
   @Test
+  public void namedParametersOfFunctionTypes() throws Exception {
+    var code =
+        """
+        type A
+        type B
+
+        one (f : (index : A) -> (item : B) -> B) -> B = f A B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("NamedFn", code, v);
+
+    assertEquals("One methods", 1, v.visitMethod.size());
+    var m = v.visitMethod.get(0).ir();
+    assertEquals("one", m.methodName().name());
+    var sig = DocsVisit.toSignature(m);
+    assertEquals(
+        "The parameters keep their names",
+        "one f:((index:local.NamedFn.Main.A) -> (item:local.NamedFn.Main.B)"
+            + " -> local.NamedFn.Main.B) -> local.NamedFn.Main.B",
+        sig);
+  }
+
+  @Test
+  public void functionTypesInATypeApplication() throws Exception {
+    var code =
+        """
+        from Standard.Base import Vector
+
+        type A
+        type B
+
+        one (fs : Vector ((item : A) -> B)) (gs : Vector (A -> B)) -> B = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("AppliedFn", code, v);
+
+    assertEquals("One methods", 1, v.visitMethod.size());
+    var sig = DocsVisit.toSignature(v.visitMethod.get(0).ir());
+    assertEquals(
+        "An operand of an application is rendered in full, labels kept",
+        "one fs:(Standard.Base.Data.Vector.Vector ((item:local.AppliedFn.Main.A)"
+            + " -> local.AppliedFn.Main.B))"
+            + " gs:(Standard.Base.Data.Vector.Vector (local.AppliedFn.Main.A"
+            + " -> local.AppliedFn.Main.B)) -> local.AppliedFn.Main.B",
+        sig);
+  }
+
+  /**
+   * A function-typed argument without an inline ascription takes its type, labels included, from
+   * the method's signature line, as the suggestion database does.
+   */
+  @Test
+  public void functionTypeFromASignatureLine() throws Exception {
+    var code =
+        """
+        type A
+        type B
+
+        type C
+            Value v
+
+            each : ((item : A) -> B) -> B
+            each self function = function self.v
+
+        one : ((index : A) -> (item : A) -> B) -> B
+        one function = function A A
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureOnly", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    assertEquals(
+        "A module method",
+        "one function:((index:local.SignatureOnly.Main.A) -> (item:local.SignatureOnly.Main.A)"
+            + " -> local.SignatureOnly.Main.B) -> Standard.Base.Any.Any",
+        sigs.get("one"));
+    assertEquals(
+        "An instance method: self takes no type from the signature line",
+        "each self function:((item:local.SignatureOnly.Main.A) -> local.SignatureOnly.Main.B)"
+            + " -> Standard.Base.Any.Any",
+        sigs.get("each"));
+  }
+
+  /**
+   * A callback typed on the signature line as a member of a union, or as the operand of a type
+   * application, shows its type and labels too: {@code Vector.sort}'s {@code on} is {@code
+   * Filter_Condition | ((item : Any) -> Boolean)}. A signature-line type with no function inside
+   * stays as it was.
+   */
+  @Test
+  public void functionTypeInsideAUnionFromASignatureLine() throws Exception {
+    var code =
+        """
+        from Standard.Base import Vector
+
+        type A
+        type B
+
+        union : A | ((item : A) -> B) -> B
+        union on = B
+
+        applied : Vector ((item : A) -> B) -> B
+        applied fs = B
+
+        nested : Vector (A | ((item : A) -> B)) -> B
+        nested fs = B
+
+        plain : A | B -> B
+        plain x = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureUnion", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    var a = "local.SignatureUnion.Main.A";
+    var b = "local.SignatureUnion.Main.B";
+    var fn = "((item:" + a + ") -> " + b + ")";
+    var any = "Standard.Base.Any.Any";
+    var vector = "Standard.Base.Data.Vector.Vector";
+    assertEquals(
+        "A union with a function member",
+        "union on:(" + a + "|" + fn + ") -> " + any,
+        sigs.get("union"));
+    assertEquals(
+        "A type application of a function",
+        "applied fs:(" + vector + " " + fn + ") -> " + any,
+        sigs.get("applied"));
+    assertEquals(
+        "A type application of a union with a function member",
+        "nested fs:(" + vector + " (" + a + "|" + fn + ")) -> " + any,
+        sigs.get("nested"));
+    assertEquals(
+        "A union without a function is left as before",
+        "plain x:" + any + " -> " + any,
+        sigs.get("plain"));
+  }
+
+  /**
+   * A callback wrapped in an error type, {@code ((item : A) -> B) ! Err}, is a function type too,
+   * so the argument shows it from the signature line. A wrapped type with no function inside stays
+   * as it was.
+   */
+  @Test
+  public void functionTypeInsideAnErrorTypeFromASignatureLine() throws Exception {
+    var code =
+        """
+        type A
+        type B
+        type Err
+
+        wrapped : (((item : A) -> B) ! Err) -> B
+        wrapped f = f A
+
+        in_error : (A ! ((item : A) -> B)) -> B
+        in_error x = B
+
+        plain : (A ! Err) -> B
+        plain x = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureError", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    var a = "local.SignatureError.Main.A";
+    var b = "local.SignatureError.Main.B";
+    var err = "local.SignatureError.Main.Err";
+    var fn = "((item:" + a + ") -> " + b + ")";
+    var any = "Standard.Base.Any.Any";
+    assertEquals(
+        "A callback wrapped in an error type",
+        "wrapped f:" + fn + "!" + err + " -> " + any,
+        sigs.get("wrapped"));
+    assertEquals(
+        "A callback as the error of the type",
+        "in_error x:" + a + "!" + fn + " -> " + any,
+        sigs.get("in_error"));
+    assertEquals(
+        "An error type without a function is left as before",
+        "plain x:" + any + " -> " + any,
+        sigs.get("plain"));
+  }
+
+  @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =
         """

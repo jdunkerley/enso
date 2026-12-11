@@ -24,7 +24,7 @@
 - read_name_mapping_from_table column_map:Standard.Table.Table.Table -> Standard.Base.Any.Any
 - rename_columns naming_helper:Standard.Table.Internal.Column_Naming_Helper.Column_Naming_Helper internal_columns:Standard.Base.Data.Vector.Vector mapping:(Standard.Base.Data.Dictionary.Dictionary|Standard.Base.Data.Vector.Vector) case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity error_on_missing_columns:Standard.Base.Data.Boolean.Boolean on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior -> Standard.Base.Any.Any
 - replace_columns_with_columns table:Standard.Base.Any.Any old_columns:Standard.Base.Any.Any new_columns:Standard.Base.Any.Any -> Standard.Base.Any.Any
-- replace_columns_with_transformed_columns table:Standard.Base.Any.Any selectors:Standard.Base.Any.Any transformer:Standard.Base.Any.Any error_on_missing_columns:Standard.Base.Any.Any= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
+- replace_columns_with_transformed_columns table:Standard.Base.Any.Any selectors:Standard.Base.Any.Any transformer:(Standard.Table.Column.Column -> Standard.Table.Column.Column) error_on_missing_columns:Standard.Base.Any.Any= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
 - resolve_order_by internal_columns:Standard.Base.Any.Any column_selectors:Standard.Base.Any.Any problem_builder:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - select_indices_preserving_order vector:Standard.Base.Any.Any indices:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - select_indices_reordering vector:Standard.Base.Any.Any indices:Standard.Base.Any.Any -> Standard.Base.Any.Any

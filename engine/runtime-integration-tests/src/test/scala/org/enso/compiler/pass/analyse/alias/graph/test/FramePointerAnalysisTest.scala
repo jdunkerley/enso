@@ -3,6 +3,7 @@ package org.enso.compiler.pass.analyse.alias.graph.test
 import org.enso.compiler.Passes
 import org.enso.compiler.pass.analyse.FramePointer
 import org.enso.compiler.pass.analyse.FrameAnalysisMeta
+import org.enso.compiler.pass.analyse.FrameVariableNames
 import org.enso.compiler.context.{FreshNameSupply, ModuleContext}
 import org.enso.compiler.core.IR
 import org.enso.compiler.core.ir.{
@@ -10,7 +11,8 @@ import org.enso.compiler.core.ir.{
   DefinitionArgument,
   Expression,
   Module,
-  Name
+  Name,
+  Type
 }
 import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.pass.analyse.alias.graph.{
@@ -28,6 +30,7 @@ import org.enso.compiler.pass.analyse.{
 import org.enso.compiler.pass.resolve.GlobalNames
 import org.enso.compiler.test.CompilerTest
 
+import scala.jdk.CollectionConverters._
 import scala.reflect.ClassTag
 
 class FramePointerAnalysisTest extends CompilerTest {
@@ -235,6 +238,52 @@ class FramePointerAnalysisTest extends CompilerTest {
         findIRElement[DefinitionArgument.Specified](ir, _.name.name == "y")
       expectFramePointer(xArg, new FramePointer(0, 1))
       expectFramePointer(yArg, new FramePointer(0, 2))
+    }
+
+    "give the labels of a function type's parameters no frame slot" in {
+      // A label is data on the function type, never an IR name: Note [Named
+      // Parameters In Function Types]. No frame (so no debugger local, no
+      // slot) may pick it up.
+      implicit val ctx: ModuleContext = mkModuleContext
+      val ir =
+        """
+          |type My_Any
+          |type My_Type
+          |    Cons (function : (item : My_Any) -> My_Any)
+          |
+          |    apply self (callback : (index : My_Any) -> (value : My_Any) -> My_Any) = callback self self
+          |
+          |fold_all : My_Any -> ((accumulator : My_Any) -> (element : My_Any) -> My_Any) -> My_Any
+          |fold_all init function = function init init
+          |""".stripMargin.preprocessModule.analyse
+      val parameterNames =
+        Set("item", "index", "value", "accumulator", "element")
+
+      withClue("No IR name spells a label") {
+        findIRElements[Name.Literal](
+          ir,
+          n => parameterNames.contains(n.name)
+        ) shouldBe empty
+      }
+      withClue("The labels are on the function types") {
+        val labels = findIRElements[Type.Function](ir, _ => true)
+          .flatMap(_.labels.flatten)
+          .toSet
+        labels shouldEqual Set("item", "index", "value")
+      }
+      withClue("No frame lists a parameter name as a variable") {
+        val frameNames = ir
+          .preorder()
+          .flatMap { child =>
+            child.passData.get(FramePointerAnalysis) match {
+              case Some(v: FrameVariableNames) =>
+                v.variableNames().asScala.toList
+              case _ => Nil
+            }
+          }
+        frameNames should not be empty
+        frameNames.filter(parameterNames.contains) shouldBe empty
+      }
     }
 
     "attach frame pointers to synthetic self argument" in {

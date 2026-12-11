@@ -35,7 +35,7 @@
     - rename self new_name:Standard.Base.Data.Text.Text -> Standard.Base.Meta.Unresolved
     - to_text self -> Standard.Base.Data.Text.Text
     - value self -> Standard.Base.Any.Any
-- atom_with_hole factory:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- atom_with_hole factory:(Standard.Base.Any.Any -> Standard.Base.Meta.Atom) -> Standard.Base.Any.Any
 - call_module_method module_name:Standard.Base.Data.Text.Text method_name:Standard.Base.Data.Text.Text arguments:Standard.Base.Data.Vector.Vector value:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - find_type_or_module qualified_name:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
 - get_annotation target:Standard.Base.Any.Any method:Standard.Base.Any.Any parameter_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
