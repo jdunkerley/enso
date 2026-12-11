@@ -3,11 +3,11 @@
  * default that the node does not show (its front matter's `arguments:` decides: `always`, or
  * `selected` while the menu is up).
  */
-import { unqualifiedType } from '@/components/ComponentHelp/arguments'
 import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentPlaceholder } from '@/util/callTree'
 import { isIdentifier } from '@/util/qualifiedName'
+import { unqualifiedType } from '@/util/typeText'
 
 export interface HiddenParameter {
   /** The placeholder's port, the `origin` of the update that inserts it. */

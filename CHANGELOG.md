@@ -436,14 +436,11 @@
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
-  them in an argument's type. The standard library's `map`, `filter`, `fold`,
-  `each` and similar methods on vectors, arrays, ranges, dictionaries and
-  columns now name theirs (`item`, `index`, `accumulator`, `key`, `value`). them
-  in an argument's type. A method that returns a function, or a field whose type
-  is a function type, now has that function type as its result type in the IDE's
-  suggestions. `(name : Type)` in a function type's parameter position is now
-  always such a name, even when a variable or method of that name exists. A name
-  starting with an upper-case letter in that position, as in
+  them in an argument's type. A method that returns a function, or a field whose
+  type is a function type, now has that function type as its result type in the
+  IDE's suggestions. `(name : Type)` in a function type's parameter position is
+  now always such a name, even when a variable or method of that name exists. A
+  name starting with an upper-case letter in that position, as in
   `(Integer : Text) -> Integer`, and a named result, as in
   `Integer -> (x : Integer)`, are compile errors, even where the name exists
   (they compiled before but meant nothing). The standard library's `map`,
@@ -659,8 +656,8 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[976]: https://github.com/jdunkerley/enso/pull/976
 [977]: https://github.com/jdunkerley/enso/pull/977
+[976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
