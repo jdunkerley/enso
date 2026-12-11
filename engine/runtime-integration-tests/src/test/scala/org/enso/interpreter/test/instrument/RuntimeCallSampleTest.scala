@@ -1866,13 +1866,15 @@ class RuntimeCallSampleTest
     val program   = sampledHost(contextId)
     val earlier   = Api.CallSample(program.id("lambda"), 2, 3, 0, None, Some(2))
 
-    val (visGross, gross) = attachToText(contextId, program.id("gross"))
+    // Note [The Sampled Call's Values Are Kept]: served without a run
+    val (visGross, gross) = attachServed(contextId, program.id("gross"))
     samplesIn(gross).foreach(_ shouldEqual earlier)
     visualizationTexts(gross, visGross) shouldEqual Seq("16")
 
-    val (visLast, last) = attachToText(contextId, program.id("last"))
+    val (visLast, last) = attachServed(contextId, program.id("last"))
     samplesIn(last).foreach(_ shouldEqual earlier)
     visualizationTexts(last, visLast) shouldEqual Seq("17")
+    furtherRuns(contextId) shouldEqual 0
 
     // the run that answered the visualizations does not start another one
     context.send(
@@ -2096,5 +2098,367 @@ class RuntimeCallSampleTest
     samplesIn(receiveUntilSampled(contextId, later)) shouldEqual Seq(
       Api.CallSample(later, 2, 3, 0, None, Some(2))
     )
+  }
+
+  /** The map program with a body that prints `call` each time it runs. */
+  private def countedMapProgram: Program = {
+    val lambda =
+      "item->\n        IO.println \"call\"\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1")
+      )
+    )
+  }
+
+  /** Attaches a text visualization whose value the runtime has without a
+    * run, and receives its first value.
+    */
+  private def attachServed(
+    contextId: UUID,
+    expressionId: UUID
+  ): (UUID, List[Api.Response]) = {
+    val visualizationId = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.AttachVisualization(
+          visualizationId,
+          expressionId,
+          Api.VisualizationConfiguration(
+            contextId,
+            Api.VisualizationExpression
+              .Text(moduleName, "x -> x.to_text", Vector()),
+            moduleName
+          )
+        )
+      )
+    )
+    val received = ListBuffer[Api.Response]()
+    while (visualizationTexts(received.toList, visualizationId).isEmpty) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"No value; received: ${received.mkString("\n")}")
+      }
+    }
+    (visualizationId, received.toList)
+  }
+
+  /** How many times the lambda's body ran since the output was reset. */
+  private def bodyRuns: Int =
+    context.out
+      .toString(StandardCharsets.UTF_8)
+      .linesIterator
+      .count(_ == "call")
+
+  /** Receives what follows an action until nothing comes for two seconds;
+    * returns how many executions ended in that time.
+    */
+  private def furtherRuns(contextId: UUID): Int = {
+    var ended = 0
+    var next  = context.receiveWithTimeout(2)
+    while (next.isDefined) {
+      next.foreach {
+        case Api.Response(_, Api.ExecutionComplete(`contextId`)) => ended += 1
+        case _                                                   =>
+      }
+      next = context.receiveWithTimeout(2)
+    }
+    ended
+  }
+
+  // N5: one step of the stepper evaluates the host once, whatever else the
+  // IDE does around it
+  it should "evaluate the host once per selection" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambda = program.id("lambda")
+
+    // select: one evaluation, and no run after it
+    context.out.reset()
+    samplesIn(setCallSample(contextId, lambda, Some(1))) shouldEqual Seq(
+      Api.CallSample(lambda, 1, 3, 0, None, Some(1))
+    )
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 3
+
+    // a recompute after it takes the host from the cache
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    sampleUpdates(receiveExecution(contextId)) shouldBe empty
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 0
+
+    // a visualization attached to a body node after the selection's run
+    // shows the sampled call's value without running the host again
+    context.out.reset()
+    val (visGross, attached) = attachServed(contextId, program.id("gross"))
+    visualizationTexts(attached, visGross) shouldEqual Seq("25.0")
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 0
+
+    // a step with the visualization attached: one evaluation, and its value
+    context.out.reset()
+    val stepped = setCallSample(contextId, lambda, Some(2))
+    samplesIn(stepped) shouldEqual Seq(
+      Api.CallSample(lambda, 2, 3, 0, None, Some(2))
+    )
+    visualizationTexts(stepped, visGross) shouldEqual Seq("16")
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 3
+
+    // and back, with a second visualization attached before the step
+    val (visLast, _) = attachServed(contextId, program.id("last"))
+    furtherRuns(contextId) shouldEqual 0
+    context.out.reset()
+    val back = setCallSample(contextId, lambda, Some(1))
+    visualizationTexts(back, visGross) shouldEqual Seq("25.0")
+    visualizationTexts(back, visLast) shouldEqual Seq("26.0")
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 3
+  }
+
+  it should "evaluate the host once for a selection with a body visualization attached first" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambda = program.id("lambda")
+
+    // without a selection the body reports nothing
+    val (visGross, _) = attachToText(contextId, program.id("gross"))
+    furtherRuns(contextId)
+    context.out.reset()
+    val selected = setCallSample(contextId, lambda, Some(3))
+    samplesIn(selected) shouldEqual Seq(
+      Api.CallSample(lambda, 3, 3, 0, None, Some(3))
+    )
+    visualizationTexts(selected, visGross) shouldEqual Seq("40")
+    furtherRuns(contextId) shouldEqual 0
+    bodyRuns shouldEqual 3
+  }
+
+  // N5: stepping faster than a run showed nothing, because each step left
+  // the run of the step before it going (Note [Cancelling A Guest Task
+  // Interrupts It] in ThreadManager)
+  it should "stop the run of the previous selection when the selection changes" in {
+    // a command can abort a running execution only when commands do not wait
+    // for each other
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 100\n        item * rate"
+    val program = new Program(
+      s"""    prices = (1.up_to 21).to_vector
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("body", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+
+    // the run for call 20 is under way ...
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.SetCallSampleRequest(contextId, program.id("lambda"), Some(20))
+      )
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while (bodyRuns < 3) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The run for call 20 did not start")
+      }
+      Thread.sleep(20)
+    }
+    // ... when the next step comes: that run stops, and this one answers
+    val stepped = setCallSample(contextId, program.id("lambda"), Some(1))
+    Thread.sleep(2500)
+    val rest = ListBuffer[Api.Response]()
+    var next = context.receiveWithTimeout(2)
+    while (next.isDefined) {
+      rest ++= next
+      next = context.receiveWithTimeout(2)
+    }
+    sampleUpdates(stepped ++ rest) shouldEqual Seq(
+      Api.Response(
+        None,
+        Api.CallSampleUpdate(
+          contextId,
+          Vector(Api.CallSample(program.id("lambda"), 1, 20, 0, None, Some(1)))
+        )
+      )
+    )
+    // 20 calls for call 1, and only those the stopped run had made by then
+    bodyRuns should be < 30
+  }
+
+  // Benchmark (function frames on a large input). Not a test: it runs only
+  // with ENSO_CALL_SAMPLE_BENCH set, and prints its numbers, e.g.
+  //   ENSO_CALL_SAMPLE_BENCH=1 sbt "runtime-integration-tests/testOnly
+  //     *RuntimeCallSampleTest -- -z benchmark"
+  private val benchmarkEnabled = sys.env.contains("ENSO_CALL_SAMPLE_BENCH")
+
+  /** The map of 100,000 elements with a two-line body; `host_of` prints
+    * `host` each time the host expression is evaluated.
+    */
+  private def benchmarkProgram(size: Int): Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = 0.up_to $size . to_vector
+         |    rate = 2
+         |    result = (host_of prices).map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        (
+          "result",
+          s"(host_of prices).map $lambda",
+          s"(host_of prices).map $lambda"
+        ),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("last", "gross + 1", "gross + 1")
+      ),
+      trailer = "\nhost_of xs =\n    IO.println \"host\"\n    xs\n"
+    )
+  }
+
+  /** How many times the output says `text`. */
+  private def outputCount(text: String): Int =
+    context.out.toString(StandardCharsets.UTF_8).linesIterator.count(_ == text)
+
+  /** Runs an action a few times after a warm-up and prints its wall time.
+    *
+    * @param action sends a request and receives every message up to the end
+    *               of the last execution it causes
+    */
+  private def measure(name: String, warmUp: Int = 3, runs: Int = 5)(
+    action: => List[Api.Response]
+  ): Unit = {
+    /* receives the messages of any further run the action started; returns
+     * how many runs ended */
+    def drain(): Int = {
+      var ended = 0
+      var next  = context.receiveWithTimeout(2)
+      while (next.isDefined) {
+        next.foreach {
+          case Api.Response(_, Api.ExecutionComplete(_)) => ended += 1
+          case _                                         =>
+        }
+        next = context.receiveWithTimeout(2)
+      }
+      ended
+    }
+    (1 to warmUp).foreach { _ =>
+      val _ = action
+      drain()
+    }
+    val times     = ListBuffer[Double]()
+    val hosts     = ListBuffer[Int]()
+    var extraRuns = 0
+    (1 to runs).foreach { _ =>
+      context.out.reset()
+      val start = System.nanoTime()
+      val _     = action
+      times += (System.nanoTime() - start) / 1e6
+      extraRuns += drain()
+      hosts += outputCount("host")
+    }
+    val sorted = times.sorted
+    println(
+      f"BENCH $name%-44s median ${sorted(sorted.size / 2)}%8.1f ms  min ${sorted.head}%8.1f ms  host evaluations per action ${hosts
+        .mkString(",")}  extra runs $extraRuns"
+    )
+  }
+
+  private def benchmark(name: String)(body: => Unit): Unit =
+    if (benchmarkEnabled) it should name in body
+    else ignore should name in body
+
+  benchmark("benchmark sampling a 100,000-element map") {
+    val size      = 100000
+    val program   = benchmarkProgram(size)
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+
+    def recomputeHost(): List[Api.Response] = {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(
+              Api.InvalidatedExpressions.Expressions(
+                Vector(program.id("result")),
+                "benchmark"
+              )
+            ),
+            None,
+            Seq()
+          )
+        )
+      )
+      receiveExecution(contextId)
+    }
+    def select(call: Int): List[Api.Response] = {
+      val responses = setCallSample(contextId, program.id("lambda"), Some(call))
+      val samples   = samplesIn(responses)
+      samples.map(_.totalCalls) shouldEqual Seq(size)
+      samples.flatMap(_.sampledCall) shouldEqual Seq(Math.min(call, size))
+      responses
+    }
+
+    measure("no selection: recompute the host")(recomputeHost())
+    // for a profiler: one case, many times
+    sys.env.get("ENSO_CALL_SAMPLE_BENCH_ONLY").foreach { only =>
+      measure(
+        s"setCallSample $only",
+        runs =
+          sys.env.get("ENSO_CALL_SAMPLE_BENCH_RUNS").map(_.toInt).getOrElse(60)
+      )(
+        select(only.toInt)
+      )
+      cancel("only one case measured")
+    }
+    for (call <- Seq(1, size / 2, size, 2 * size)) {
+      measure(s"setCallSample $call")(select(call))
+    }
+    select(size / 2)
+    measure(s"recompute the host, call ${size / 2} selected")(recomputeHost())
+    // the selection's run keeps the value: no run
+    val (visGross, _) = attachServed(contextId, program.id("gross"))
+    for (call <- Seq(1, size / 2, size, 2 * size)) {
+      measure(s"setCallSample $call, body visualization") {
+        val responses = select(call)
+        visualizationTexts(responses, visGross) should have size 1
+        responses
+      }
+    }
+    setCallSample(contextId, program.id("lambda"), None)
+    measure("no selection again: recompute the host")(recomputeHost())
   }
 }
