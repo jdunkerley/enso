@@ -82,6 +82,32 @@ test('kindLabel', () => {
   expect(kindLabel('(Standard.Base.Data.Text.Text)')).toBe('Text')
 })
 
+test('kindLabel keeps the grouping of a union applied to a type', () => {
+  const vectorOfTextOrInteger =
+    'Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer)'
+  expect(kindLabel(vectorOfTextOrInteger)).toBe('Vector (Text | Integer)')
+  expect(kindLabel(`(${vectorOfTextOrInteger})`)).toBe('Vector (Text | Integer)')
+  expect(kindLabel('Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text)')).toBe(
+    'Vector (Text)',
+  )
+})
+
+test('a vector of a union beside Text is labelled with its brackets balanced', () => {
+  const vectorOfTextOrInteger =
+    'Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer)'
+  const [text, list] = unionMembers(`${TEXT} | ${vectorOfTextOrInteger}`)
+  expect(list).toBe(vectorOfTextOrInteger)
+  expect(
+    composeUnion([m(text!, textInput), { ...m(list!, numeric), list: true }], converts),
+  ).toEqual({
+    kind: 'Union',
+    kinds: [
+      { label: 'Text', config: textInput },
+      { label: 'Vector (Text | Integer)', config: numeric },
+    ],
+  })
+})
+
 test('Text | Integer | Nothing is a Union with Nothing last', () => {
   expect(composeUnion([m(TEXT, textInput), m(INTEGER, numeric), nothing], converts)).toEqual({
     kind: 'Union',
