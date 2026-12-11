@@ -1,3 +1,4 @@
+import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { expect, test } from 'vitest'
 import { frameSummary, functionFrameOf } from '../functionFrame'
@@ -61,7 +62,8 @@ test('a lambda in parentheses is a frame, sampled by the lambda and not by its g
   expect(frame!.lambda).toBeInstanceOf(Ast.OprApp)
   expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
   const group = Ast.parseExpression('prices.map (item-> item * 2)')
-  expect(frame!.lambdaId).not.toBe((group as Ast.App).argument.externalId)
+  assert(group instanceof Ast.MutableApp)
+  expect(frame!.lambdaId).not.toBe(group.argument.externalId)
 })
 
 test('curried lambdas in parentheses, after another argument', () => {

@@ -1,7 +1,7 @@
 /* eslint-disable camelcase -- argument names are snake_case on the wire */
 /** @file The MCP tools and the body nodes of an open function frame, which are read-only. */
 import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parseWithSpans'
-import { GraphDb, asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { GraphDb, asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   ComputedValueRegistry,
   TypeInfo,
@@ -28,7 +28,7 @@ import {
   setNodeComment,
   type EditToolDeps,
 } from '../editTools'
-import { getGraph, getNode, type GraphToolDeps } from '../graphTools'
+import { getGraph, getNode, type GetGraphDeps } from '../graphTools'
 import { getProblems, type ProblemToolDeps } from '../problemTools'
 
 const CODE = `main =
@@ -80,7 +80,7 @@ function setup() {
       return result.ok ? Ok({ value: result.value, settled: true }) : result
     },
   }
-  const deps: EditToolDeps = {
+  const deps: EditToolDeps & GetGraphDeps = {
     db,
     currentMethod: { ast: Ok(func), pointer: Ok(pointer) },
     moduleRoot: () => ast,
@@ -92,7 +92,7 @@ function setup() {
     session,
     caller: { kind: 'external', name: 'claude-code' },
     deadline: 1,
-    createNodes: vi.fn(async () => Ok([])),
+    createNodes: vi.fn(async () => Ok<NodeId[]>([])),
     setNodeContent: vi.fn(() => Ok()),
     deleteNodes: vi.fn(async () => Ok()),
     setNodeComment: vi.fn(() => Ok()),
@@ -103,7 +103,7 @@ function setup() {
       default_width: true,
       default_height: true,
     })),
-  } as unknown as EditToolDeps
+  }
   return { deps, db, registry, func, body: asNodeId(eid('grossExpr')), host: asNodeId(eid('host')) }
 }
 
@@ -119,7 +119,7 @@ test('the database has the body nodes', () => {
 
 test("get_graph lists the top-level nodes only: the host's code has the lambda", async () => {
   const { deps, body, host } = setup()
-  const result = await getGraph(deps as GraphToolDeps, { previews: false })
+  const result = await getGraph(deps, { previews: false })
   assert(result.ok)
   const ids = JSON.parse(result.value).nodes.map((n: { id: string }) => n.id)
   expect(ids).not.toContain(body)
