@@ -2,7 +2,7 @@ import {
   makeArgument,
   makeModuleMethod,
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
-import { docArguments, unqualifiedType, widgetKind } from '@/components/ComponentHelp/arguments'
+import { docArguments, widgetKind } from '@/components/ComponentHelp/arguments'
 import { expect, test } from 'vitest'
 
 const DOC = [
@@ -67,12 +67,4 @@ test('widgetKind: tag values make a dropdown, an annotation a custom widget', ()
       false,
     ),
   ).toBe('text')
-})
-
-test('a named parameter of a function type keeps its name, its type shortened', () => {
-  expect(
-    unqualifiedType(
-      '(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any',
-    ),
-  ).toBe('(index : Integer) -> (item : Any) -> Any')
 })

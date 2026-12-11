@@ -26,9 +26,10 @@ component, or of the entry highlighted in the component browser. F1
   the tooltip), focus, tap and Escape, ported from the docs site's `Pill`. Not
   `TooltipTrigger`, which has no keyboard-focus support.
 - `expanded.ts` — `useHelpArgumentsExpanded`, the node's expanded state.
-- `arguments.ts` — the arguments merged from the signature and the doc comment,
-  and `unqualifiedType`. The widget kind is inferred statically: the engine
-  builds `@` widgets at run time, so the panel cannot ask it.
+- `arguments.ts` — the arguments merged from the signature and the doc comment
+  (types shortened by `unqualifiedType`, in `@/util/typeText`, which the
+  function widget's `…` menu shares). The widget kind is inferred statically:
+  the engine builds `@` widgets at run time, so the panel cannot ask it.
 - `sections.ts` — a doc comment's `##` sections, found on the Lezer tree. It is
   shared with the docs site's generator, which imports it through
   `docs-site/generator/src/gui.ts`. `panelText` drops a `## Arguments` the
