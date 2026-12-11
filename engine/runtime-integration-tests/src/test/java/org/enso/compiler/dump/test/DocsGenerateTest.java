@@ -465,6 +465,64 @@ public class DocsGenerateTest {
         sigs.get("each"));
   }
 
+  /**
+   * A callback typed on the signature line as a member of a union, or as the operand of a type
+   * application, shows its type and labels too: {@code Vector.sort}'s {@code on} is {@code
+   * Filter_Condition | ((item : Any) -> Boolean)}. A signature-line type with no function inside
+   * stays as it was.
+   */
+  @Test
+  public void functionTypeInsideAUnionFromASignatureLine() throws Exception {
+    var code =
+        """
+        from Standard.Base import Vector
+
+        type A
+        type B
+
+        union : A | ((item : A) -> B) -> B
+        union on = B
+
+        applied : Vector ((item : A) -> B) -> B
+        applied fs = B
+
+        nested : Vector (A | ((item : A) -> B)) -> B
+        nested fs = B
+
+        plain : A | B -> B
+        plain x = B
+        """;
+
+    var v = new MockVisitor();
+    generateDocumentation("SignatureUnion", code, v);
+
+    var sigs = new java.util.TreeMap<String, String>();
+    for (var m : v.visitMethod) {
+      sigs.put(m.ir().methodName().name(), DocsVisit.toSignature(m.ir()));
+    }
+    var a = "local.SignatureUnion.Main.A";
+    var b = "local.SignatureUnion.Main.B";
+    var fn = "((item:" + a + ") -> " + b + ")";
+    var any = "Standard.Base.Any.Any";
+    var vector = "Standard.Base.Data.Vector.Vector";
+    assertEquals(
+        "A union with a function member",
+        "union on:(" + a + "|" + fn + ") -> " + any,
+        sigs.get("union"));
+    assertEquals(
+        "A type application of a function",
+        "applied fs:(" + vector + " " + fn + ") -> " + any,
+        sigs.get("applied"));
+    assertEquals(
+        "A type application of a union with a function member",
+        "nested fs:(" + vector + " (" + a + "|" + fn + ")) -> " + any,
+        sigs.get("nested"));
+    assertEquals(
+        "A union without a function is left as before",
+        "plain x:" + any + " -> " + any,
+        sigs.get("plain"));
+  }
+
   @Test
   public void vectorWithUnionTypes() throws Exception {
     var code =

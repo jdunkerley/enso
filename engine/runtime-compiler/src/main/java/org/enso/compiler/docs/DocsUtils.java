@@ -106,9 +106,10 @@ final class DocsUtils {
 
   /**
    * @param fromSignature the argument's parameter type on the method's signature line, or {@code
-   *     null}. An argument without an inline ascription takes it when it is a function type, so its
-   *     labels show: {@code map : ((item : Any) -> Any) -> Vector Any} / {@code map self function}
-   *     renders {@code function:((item:Any) -> Any)}. Note [Named Parameters In Function Types].
+   *     null}. An argument without an inline ascription takes it when it is, or contains, a
+   *     function type (a union member, an operand of a type application), so its labels show:
+   *     {@code map : ((item : Any) -> Any) -> Vector Any} / {@code map self function} renders
+   *     {@code function:((item:Any) -> Any)}. Note [Named Parameters In Function Types].
    */
   private static String toSignature(DefinitionArgument a, Expression fromSignature) {
     var sb = new StringBuilder();
@@ -119,9 +120,10 @@ final class DocsUtils {
     sb.append(name);
     if (!ConstantsNames.SELF_ARGUMENT.equals(name)) {
       var type =
-          fromSignature instanceof Type.Function fn
+          fromSignature != null
+                  && containsFunctionType(fromSignature)
                   && a.passData().get(TypeSignatures$.MODULE$).isEmpty()
-              ? extractFromSignature(fn)
+              ? extractFromSignature(fromSignature)
               : extractTypeOrAny(a);
       sb.append(":").append(type);
     }
@@ -129,6 +131,23 @@ final class DocsUtils {
       sb.append("=");
     }
     return sb.toString();
+  }
+
+  /**
+   * Is the type a function type, or a union, intersection or type application with one inside (such
+   * as {@code Filter_Condition | ((item : Any) -> Boolean)} or {@code Vector (A -> B)})?
+   */
+  private static boolean containsFunctionType(Expression type) {
+    return switch (type) {
+      case Type.Function ignored -> true;
+      case Set.Union union ->
+          asJava(union.operands()).stream().anyMatch(DocsUtils::containsFunctionType);
+      case Set.Intersection inter ->
+          collectInter(inter, new ArrayList<>()).stream().anyMatch(DocsUtils::containsFunctionType);
+      case Application.Prefix app ->
+          asJava(app.arguments()).stream().anyMatch(a -> containsFunctionType(a.value()));
+      default -> false;
+    };
   }
 
   private static String argName(DefinitionArgument arg) {
