@@ -1,15 +1,19 @@
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
   dropMockExecutionContexts,
+  mockCallSampleCall,
   mockCallSampleRefused,
   mockCallSampleRequests,
   restoreMockMainFile,
   setMockCallSampleDelay,
   setMockCallSampleFailed,
+  setMockCallSamplesFeatureMissing,
+  setMockCallSampleStatus,
   setMockCallSampleTotal,
   setMockCallSamplingUnsupported,
   setMockMainFile,
   setMockOpenFrames,
+  visualizationSlotsOf,
 } from 'integration-test/mock/lsHandler'
 import {
   anyVisualization,
@@ -19,6 +23,7 @@ import {
   frameCallsNotReportedLabel,
   frameFailedChip,
   frameInputs,
+  frameNotFoundLabel,
   frameNotRunLabel,
   frameReturn,
   frameStepper,
@@ -27,7 +32,7 @@ import {
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
-import { mockExpressionUpdate, mockMethodCallInfo } from './expressionUpdates'
+import { mockExpressionUpdate, mockFrameBodyValues } from './expressionUpdates'
 
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
@@ -84,13 +89,13 @@ test.describe('Function frames', () => {
     await expect(bodyNodes(page).nth(1)).toContainText('round')
     await expect(frameInputs(frame(page))).toHaveText(['item'])
     // Opening selects the first call.
-    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
     const stepper = frameStepper(frame(page))
     await expect(stepper).toContainText('call 1 of 3')
     await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeDisabled()
 
     await stepper.getByRole('button', { name: 'Next call' }).click()
-    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(2)
+    await expect.poll(() => mockCallSampleCall()).toBe(2)
     await expect(stepper).toContainText('call 2 of 3')
 
     // A typed number picks the call too.
@@ -98,7 +103,7 @@ test.describe('Function frames', () => {
     const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
     await typed.fill('3')
     await typed.press('Enter')
-    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(3)
+    await expect.poll(() => mockCallSampleCall()).toBe(3)
     await expect(stepper.getByRole('button', { name: 'Next call' })).toBeDisabled()
 
     // The body nodes are read-only: a click selects nothing and opens no editor.
@@ -108,7 +113,7 @@ test.describe('Function frames', () => {
     await frameToggle(result).click()
     await expect(bodyNodes(page)).toHaveCount(0)
     await expect(frame(page)).toHaveCount(0)
-    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(null)
+    await expect.poll(() => mockCallSampleCall()).toBe(null)
     await expect(frameSummary(result)).toHaveText('item -> 2 steps')
   })
 
@@ -122,7 +127,7 @@ test.describe('Function frames', () => {
     await expect(bodyNodes(page)).toHaveCount(1)
     await expect(frameInputs(frame(page))).toHaveText(['price'])
     // The engine is asked about the lambda itself.
-    await expect.poll(() => mockCallSampleRequests.at(-1)?.call).toBe(1)
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
   })
 
@@ -150,6 +155,130 @@ test.describe('Function frames', () => {
     await expect(frameReturn(frame(page))).toHaveCSS('opacity', '0.55')
     // Its body nodes show no value from an earlier run.
     await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+  })
+
+  /** The lambda the open frame asks the engine about. */
+  const sampledLambda = async () => {
+    await expect
+      .poll(() => mockCallSampleRequests.at(-1)?.selections[0]?.expressionId)
+      .toBeDefined()
+    return mockCallSampleRequests.at(-1)!.selections[0]!.expressionId
+  }
+
+  test('a lambda the run did not evaluate shows `not run`, and a new one is asked for later', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    setMockCallSampleStatus(await sampledLambda(), 'notEvaluated')
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    // The next run evaluates it: the stepper is back.
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(frameNotRunLabel(frame(page))).toHaveCount(0)
+  })
+
+  test('a lambda the engine cannot find shows `not found`, quietly, in the picker place', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    setMockCallSampleStatus(await sampledLambda(), 'notFound')
+    const label = frameNotFoundLabel(frame(page))
+    await expect(label).toHaveText('not found')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // The frame stays open, with its body shown without values.
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    // Like `not run`: no background of its own, inside the frame at the right.
+    expect(await label.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgba(0, 0, 0, 0)',
+    )
+    const labelBox = (await label.boundingBox())!
+    const frameBox = (await frame(page).boundingBox())!
+    expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width - 8)
+  })
+
+  test("a body node shows the sampled call's value and its error from the snapshot", async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The engine's snapshot has a value for the second line and an error for the first.
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * rate' },
+        update: {
+          payload: { type: 'Panic', message: 'Type error in the sampled call', trace: [] },
+        },
+      },
+      {
+        expression: { binding: 'result', expr: 'gross.round' },
+        update: { type: ['Standard.Base.Data.Numbers.Integer'] },
+      },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toContainText(
+      'Type error in the sampled call',
+    )
+    await expect(body.nth(1)).not.toHaveClass(/pending/)
+    await expect(body.nth(0)).not.toHaveClass(/frameNoValues/)
+    // A step is answered with a new snapshot: the same values, for the next call.
+    await frameStepper(frame(page)).getByRole('button', { name: 'Next call' }).click()
+    await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toContainText(
+      'Type error in the sampled call',
+    )
+    // The next run fixes the first line: its error goes.
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(0)
+  })
+
+  test('a step gives a body node a new visualization slot, once the call is sampled', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleDelay(800)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const nodeId = (await body.nth(0).getAttribute('data-node-id'))!
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
+    const first = visualizationSlotsOf(nodeId)
+    // A step: no slot while the call is awaited (its data would be call 1's), then a new one.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBe(0)
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
+    expect(visualizationSlotsOf(nodeId).filter((key) => first.includes(key))).toEqual([])
+  })
+
+  test('a body expression that did not run in the sampled call keeps the pending look', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
+    )
+    await expect(body.nth(0)).not.toHaveClass(/pending/)
+    await expect(body.nth(1)).toHaveClass(/pending/)
+    // Not hidden like the body of a lambda that did not run: its siblings' values show.
+    await expect(body.nth(1)).not.toHaveClass(/frameNoValues/)
   })
 
   test('an engine without call sampling opens the frame with no stepper and does not dim the body', async ({
@@ -245,7 +374,7 @@ test.describe('Function frames', () => {
     await expect(stepper).toContainText('call 1 of 1')
     await page.waitForTimeout(500)
     // Still the call chosen (2), not clamped to the one the count stopped at.
-    expect(mockCallSampleRequests.map((request) => request.call).at(-1)).toBe(2)
+    expect(mockCallSampleCall()).toBe(2)
     setMockCallSampleTotal(3)
     setMockCallSampleFailed(0)
   })
@@ -277,6 +406,43 @@ test.describe('Function frames', () => {
     await expect(selectedNodes(page)).toHaveCount(0)
     expect(await node.boundingBox()).toEqual(before)
     await expect(bodyNodes(page)).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: an engine that lists no features', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        )
+        // Known when the project is opened: the initialization reply is read once.
+        setMockCallSamplesFeatureMissing(true)
+      },
+    },
+  })
+
+  test('the frame opens as for an engine without call sampling, and the engine is never asked', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameCallsNotReportedLabel(frame(page))).toHaveText('calls not reported')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // It was never asked.
+    await page.waitForTimeout(300)
+    expect(mockCallSampleRequests).toEqual([])
   })
 })
 
@@ -605,17 +771,19 @@ test.describe('Function frames: layout', () => {
     const body = bodyNodes(page)
     await expect(body).toHaveCount(2)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
-    await mockExpressionUpdate(
-      page,
-      { binding: 'result', expr: 'Data.read' },
+    // The engine's snapshot of the call: the body's own values, not expression updates.
+    await mockFrameBodyValues(page, [
       {
-        payload: {
-          type: 'Panic',
-          message: 'Type error: expected `that` to be Number, but got Text.',
-          trace: [],
+        expression: { binding: 'result', expr: 'Data.read' },
+        update: {
+          payload: {
+            type: 'Panic',
+            message: 'Type error: expected `that` to be Number, but got Text.',
+            trace: [],
+          },
         },
       },
-    )
+    ])
     const message = body.nth(0).locator('.GraphNodeMessage')
     await expect(message).toBeVisible()
     await page.waitForTimeout(700)
@@ -652,18 +820,21 @@ test.describe('Function frames: layout', () => {
     // The engine says what `Data.read` calls: its widgets show the argument not applied, so the
     // node is laid out from that information.
     const narrow = (await body.nth(0).boundingBox())!.width
-    await mockMethodCallInfo(
-      page,
-      { binding: 'result', expr: 'Data.read' },
+    await mockFrameBodyValues(page, [
       {
-        methodPointer: {
-          module: 'Standard.Base.Data',
-          definedOnType: 'Standard.Base.Data',
-          name: 'read',
+        expression: { binding: 'result', expr: 'Data.read' },
+        update: {
+          methodCall: {
+            methodPointer: {
+              module: 'Standard.Base.Data',
+              definedOnType: 'Standard.Base.Data',
+              name: 'read',
+            },
+            notAppliedArguments: [0, 1, 2],
+          },
         },
-        notAppliedArguments: [0, 1, 2],
       },
-    )
+    ])
     await expect.poll(async () => (await body.nth(0).boundingBox())!.width).toBeGreaterThan(narrow)
     // Settled: the frame has grown and pushed what is below.
     await page.waitForTimeout(1000)
@@ -748,7 +919,7 @@ test.describe('Function frames: selections and the execution context', () => {
     await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeEnabled()
     // Nothing was sent too early.
     expect(mockCallSampleRefused).toEqual([])
-    expect(mockCallSampleRequests.at(-1)?.call).toBe(2)
+    expect(mockCallSampleCall()).toBe(2)
     await expect(frameSummary(editorPage.locateNodes('result'))).toHaveCount(0)
   })
 
@@ -762,7 +933,7 @@ test.describe('Function frames: selections and the execution context', () => {
     await stepper.getByRole('button', { name: 'Next call' }).click()
     await expect(stepper).toContainText('call 3 of 3')
     expect(mockCallSampleRequests.length).toBeGreaterThan(before)
-    expect(mockCallSampleRequests.at(-1)?.call).toBe(3)
+    expect(mockCallSampleCall()).toBe(3)
     // The only refusal is the one the dropped context deserved; none is for an empty stack.
     expect(mockCallSampleRefused.every(({ reason }) => reason === 'no such context')).toBe(true)
   })

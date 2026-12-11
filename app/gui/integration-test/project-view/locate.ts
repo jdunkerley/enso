@@ -96,6 +96,10 @@ export function frameStepper(page: Page | Locator) {
 export function frameNotRunLabel(page: Page | Locator) {
   return page.getByTestId('frame-not-run')
 }
+/** The `not found` label a frame shows instead of its stepper when the engine has no such lambda. */
+export function frameNotFoundLabel(page: Page | Locator) {
+  return page.getByTestId('frame-not-found')
+}
 /** The label a frame shows instead of its stepper when the engine does not sample calls. */
 export function frameCallsNotReportedLabel(page: Page | Locator) {
   return page.getByTestId('frame-calls-not-reported')

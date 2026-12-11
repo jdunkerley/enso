@@ -820,31 +820,38 @@ export function createGraphStore(
     })
   }
 
-  // expose testing hook
+  // expose testing hooks
   ;(window as any)._mockExpressionUpdate = mockExpressionUpdate
+  ;(window as any)._mockExpressionIds = mockExpressionIds
+
+  /** The ids of every expression whose code is the located one (a call and its function part may read the same). */
+  function mockExpressionIds(locator: string | { binding: string; expr: string }): ExternalId[] {
+    const { binding, expr } =
+      typeof locator === 'string' ? { binding: locator, expr: undefined } : locator
+    const nodeId = db.getIdentDefiningNode(binding)
+    assert(nodeId != null)
+    if (!expr) return [nodeId]
+    const node = db.nodeIdToNode.get(nodeId)
+    assert(node != null)
+    const ids: ExternalId[] = []
+    Ast.visitRecursive(node.innerExpr, (ast) => {
+      if (ast.code() === expr) ids.push(ast.externalId)
+    })
+    assert(ids.length > 0)
+    return ids
+  }
+
+  function mockExpressionId(locator: string | { binding: string; expr: string }): ExternalId {
+    const ids = mockExpressionIds(locator)
+    assert(ids.length === 1)
+    return ids[0]!
+  }
 
   function mockExpressionUpdate(
     locator: string | { binding: string; expr: string },
     update: Partial<Omit<ExpressionUpdate, 'expressionId'>>,
   ) {
-    const { binding, expr } =
-      typeof locator === 'string' ? { binding: locator, expr: undefined } : locator
-    const nodeId = db.getIdentDefiningNode(binding)
-    assert(nodeId != null)
-    let expressionId: ExternalId | undefined
-    if (expr) {
-      const node = db.nodeIdToNode.get(nodeId)
-      assert(node != null)
-      Ast.visitRecursive(node.innerExpr, (ast) => {
-        if (ast.code() === expr) {
-          assert(expressionId == null)
-          expressionId = ast.externalId
-        }
-      })
-    } else {
-      expressionId = nodeId
-    }
-    assert(expressionId != null)
+    const expressionId = mockExpressionId(locator)
     const update_: ExpressionUpdate = {
       expressionId,
       profilingInfo: [],

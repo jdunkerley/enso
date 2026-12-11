@@ -34,7 +34,7 @@ export function useNodeMessage({ projectStore, graphDb, expand, nodeId }: NodeMe
   })
 
   function getPanic(id: ExternalId) {
-    const info = projectStore.computedValueRegistry.db.get(id)
+    const info = graphDb.getExpressionInfo(id)
     return info?.payload.type === 'Panic' ? info.payload.message : undefined
   }
 
@@ -50,7 +50,7 @@ export function useNodeMessage({ projectStore, graphDb, expand, nodeId }: NodeMe
   const availableMessage = computed<Message | undefined>(() => {
     const externalId = toValue(nodeId)
     if (!externalId) return undefined
-    const info = projectStore.computedValueRegistry.db.get(externalId)
+    const info = graphDb.getExpressionInfo(externalId)
     switch (info?.payload.type) {
       case 'Panic': {
         const text = info.payload.message
