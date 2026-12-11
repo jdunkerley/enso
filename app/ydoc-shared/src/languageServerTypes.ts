@@ -349,26 +349,44 @@ export interface VisualizationConfiguration {
   positionalArgumentsExpressions?: string[]
 }
 
-/**
- * The counts of one sampled lambda after an execution (`executionContext/callSampleUpdate`). A
- * call is one execution of the lambda's body; call numbers are 1-based.
- */
-export interface CallSample {
+/** The call of a lambda that a client wants sampled (`executionContext/setCallSamples`). */
+export interface CallSampleSelection {
   /** The lambda expression; the outermost lambda of a curried chain. */
   expressionId: ExpressionId
+  /** 1-based. */
+  call: number
+}
+
+export type CallSampleStatus = 'sampled' | 'notReached' | 'notEvaluated' | 'notFound'
+
+/** Why an expression of a sampled body has no value in the sample. */
+export type UnavailableReason = 'notExecuted' | 'tailCall'
+
+/**
+ * What one selection got from an execution (`executionContext/callSamples`). A call is one
+ * execution of the lambda's body; call numbers are 1-based.
+ */
+export interface CallSampleEntry {
+  /** The lambda expression; the outermost lambda of a curried chain. */
+  expressionId: ExpressionId
+  /** The selected call this entry answers. */
+  requestedCall: number
+  status: CallSampleStatus
+  /**
+   * Changes only when the entry's contents are new: an entry sent again for a run that took the
+   * host from the cache has the same snapshot as before.
+   */
+  snapshot: number
   totalCalls: number
   failedCalls: number
   firstFailedCall?: number
   /**
-   * The selected call this sample answers (the `call` of the `setCallSample` it follows). A sample
-   * whose `requestedCall` is not the current selection answers an earlier one.
+   * The values of the body's own expressions in the sampled call, in the item shape of
+   * `executionContext/expressionUpdates`. Only for `sampled`. Never sent as expression updates.
    */
-  requestedCall: number
-  /**
-   * The call whose values were reported: `min(requestedCall, totalCalls)`; absent when `totalCalls`
-   * is 0.
-   */
-  sampledCall?: number
+  values?: ExpressionUpdate[]
+  /** Every other identified expression of the body, with the reason. Only for `sampled`. */
+  unavailable?: { expressionId: ExpressionId; reason: UnavailableReason }[]
 }
 
 export type SuggestionDatabaseUpdates = {
@@ -386,9 +404,11 @@ export type Notifications = {
   }) => void
   'executionContext/executionFailed': (param: { contextId: ContextId; message: string }) => void
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
-  'executionContext/callSampleUpdate': (param: {
+  'executionContext/callSamples': (param: {
     contextId: ContextId
-    samples: CallSample[]
+    /** The revision of the selections in force when the execution started. */
+    revision: number
+    samples: CallSampleEntry[]
   }) => void
   'executionContext/executionStatus': (param: {
     contextId: ContextId
@@ -453,6 +473,8 @@ export namespace response {
 
   export interface InitProtocolConnection {
     contentRoots: ContentRoot[]
+    /** Optional protocol features of the server (`callSamples`); absent from older servers. */
+    features?: string[]
   }
 
   export type FileContents = TextFileContents

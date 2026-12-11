@@ -7,6 +7,7 @@ import { ObservableV2 } from 'lib0/observable'
 import { z } from 'zod'
 import { walkFs } from './languageServer/files'
 import type {
+  CallSampleSelection,
   Checksum,
   ContentRoot,
   ContextId,
@@ -52,6 +53,7 @@ export enum ErrorCode {
   MODULE_NOT_FOUND = 2005,
   VISUALIZATION_NOT_FOUND = 2006,
   VISUALIZATION_EXPRESSION_ERROR = 2007,
+  INVALID_CALL_SAMPLE = 2008,
   FILE_NOT_OPENED = 3001,
   TEXT_EDIT_VALIDATION_ERROR = 3002,
   INVALID_VERSION = 3003,
@@ -233,6 +235,15 @@ export class LanguageServer extends ObservableV2<Notifications & TransportEvents
       else this.transport.on('open', initialize, { once: true })
     })
     return this.initialized
+  }
+
+  /**
+   * The optional protocol features of the latest initialization reply (such as `callSamples`);
+   * empty for a server that lists none, and when initialization failed. Resolves once the protocol
+   * is initialized.
+   */
+  get features(): Promise<readonly string[]> {
+    return this.initialized.then((result) => (result.ok ? (result.value.features ?? []) : []))
   }
 
   /** Whether this {@link LanguageServer} has been disposed and therefore is no longer usable. */
@@ -425,15 +436,17 @@ export class LanguageServer extends ObservableV2<Notifications & TransportEvents
   }
 
   /**
-   * Select which call of a lambda the engine samples: expressions in the lambda's body report
-   * values for that call only. `call` is 1-based; `null` clears the selection.
+   * Select the sampled call of each lambda: expressions in a lambda's body report their values for
+   * that call only, in the next `executionContext/callSamples`. The selections replace the previous
+   * set in full (`[]` clears it); `call` is 1-based. The engine echoes `revision` in the
+   * notification that answers the set, and does not otherwise interpret it.
    */
-  setCallSample(
+  setCallSamples(
     contextId: ContextId,
-    expressionId: ExpressionId,
-    call: number | null,
+    revision: number,
+    selections: CallSampleSelection[],
   ): Promise<LsRpcResult<null>> {
-    return this.request('executionContext/setCallSample', { contextId, expressionId, call })
+    return this.request('executionContext/setCallSamples', { contextId, revision, selections })
   }
 
   /** [Documentation](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextinterrupt) */
