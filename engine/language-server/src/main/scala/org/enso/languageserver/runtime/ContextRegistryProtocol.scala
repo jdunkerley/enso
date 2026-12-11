@@ -1,12 +1,13 @@
 package org.enso.languageserver.runtime
 
 import io.circe.generic.auto._
+import io.circe.generic.semiauto.deriveEncoder
 import io.circe.syntax._
 import io.circe.{Decoder, Encoder, Json}
 import org.enso.languageserver.data.ClientId
 import org.enso.languageserver.filemanager.{FileSystemFailure, Path}
 import org.enso.languageserver.libraries.LibraryComponentGroup
-import org.enso.languageserver.runtime.ExecutionApi.ContextId
+import org.enso.languageserver.runtime.ExecutionApi.{ContextId, ExpressionId}
 import org.enso.languageserver.session.JsonSession
 import org.enso.logger.masking.ToLogString
 import org.enso.text.editing.model
@@ -116,6 +117,85 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class RecomputeContextResponse(contextId: ContextId)
+
+  /** One selected call of a lambda.
+    *
+    * @param expressionId the id of the lambda expression; for a curried
+    * chain (`index-> item-> body`) the outermost lambda's
+    * @param call the 1-based call number
+    */
+  case class CallSampleSelection(expressionId: ExpressionId, call: Int)
+
+  /** A request replacing the whole set of selected calls of a context.
+    *
+    * @param rpcSession reference to the client
+    * @param contextId execution context identifier
+    * @param revision the client's number for this set
+    * @param selections the selected calls
+    */
+  case class SetCallSamplesRequest(
+    rpcSession: JsonSession,
+    contextId: ContextId,
+    revision: Long,
+    selections: Vector[CallSampleSelection]
+  )
+
+  /** A response about setting the selected calls.
+    *
+    * @param contextId execution context identifier
+    */
+  case class SetCallSamplesResponse(contextId: ContextId)
+
+  /** A body expression with no value in a call sample.
+    *
+    * @param expressionId the expression's id
+    * @param reason `notExecuted` or `tailCall`
+    */
+  case class UnavailableValue(expressionId: ExpressionId, reason: String)
+
+  /** What a run found for one selected call.
+    *
+    * @param expressionId the id of the lambda expression
+    * @param requestedCall the selected call
+    * @param status `sampled`, `notReached`, `notEvaluated` or `notFound`
+    * @param snapshot changes only when the entry's contents are new
+    * @param totalCalls how many times the lambda's body ran
+    * @param failedCalls how many of those calls failed
+    * @param firstFailedCall the number of the first failed call
+    * @param values the sampled call's body values, in the item shape of
+    * `executionContext/expressionUpdates`; only when sampled
+    * @param unavailable every other body expression; only when sampled
+    */
+  case class CallSample(
+    expressionId: ExpressionId,
+    requestedCall: Int,
+    status: String,
+    snapshot: Long,
+    totalCalls: Int,
+    failedCalls: Int,
+    firstFailedCall: Option[Int],
+    values: Option[Vector[ExpressionUpdate]],
+    unavailable: Option[Vector[UnavailableValue]]
+  )
+
+  object CallSample {
+
+    /** Absent fields are left out, not sent as `null`. */
+    implicit val encoder: Encoder[CallSample] =
+      deriveEncoder[CallSample].mapJson(_.dropNullValues)
+  }
+
+  /** The call samples of one run of a context.
+    *
+    * @param contextId execution context identifier
+    * @param revision the revision of the selections the run started with
+    * @param samples one entry per selection
+    */
+  case class CallSamplesNotification(
+    contextId: ContextId,
+    revision: Long,
+    samples: Vector[CallSample]
+  )
 
   /** A request to the context registry to interrupt an execution context.
     *
@@ -360,6 +440,19 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class EmptyStackError(contextId: ContextId) extends Failure
+
+  /** Signals that a set of call samples is invalid: a call below 1, or a
+    * lambda selected twice.
+    *
+    * @param contextId execution context identifier
+    * @param expressionId the lambda whose selection is invalid
+    * @param reason what is wrong with it
+    */
+  case class InvalidCallSampleError(
+    contextId: ContextId,
+    expressionId: ExpressionId,
+    reason: String
+  ) extends Failure
 
   /** Signals that stack item is invalid in this context.
     *

@@ -37,6 +37,23 @@ class SessionManagementTest extends BaseServerTest with ReportLogsOnFailure {
         )
       }
 
+      "reply with the protocol features it supports" in {
+        val client = new WsTestClient(address)
+
+        client.send(json"""
+          { "jsonrpc": "2.0",
+            "method": "session/initProtocolConnection",
+            "id": 1,
+            "params": {
+              "clientId": "e3d99192-2edc-4613-bdf4-db35e4b9b957"
+            }
+          }
+          """)
+        val response = parse(client.expectMessage()).rightValue.asObject.value
+        val result   = response("result").value.asObject.value
+        result("features") shouldEqual Some(json"""[ "callSamples" ]""")
+      }
+
       "reply with SessionNotInitialisedError if client sends a request" in {
         val client = new WsTestClient(address)
 
