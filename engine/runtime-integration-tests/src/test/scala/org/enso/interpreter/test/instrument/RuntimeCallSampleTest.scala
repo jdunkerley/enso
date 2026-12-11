@@ -1454,9 +1454,8 @@ class RuntimeCallSampleTest
   }
 
   it should "stop a map at a panic of a sampled lambda's tail call, as without a selection" in {
-    val tail = "if item > 0 then @Tail_Call fail item else 0"
-    val lambda =
-      s"item->\n        IO.println \"call\"\n        $tail"
+    val tail   = "if item > 0 then @Tail_Call fail item else 0"
+    val lambda = "item->\n        IO.println \"call\"\n        " + tail
     val program = new Program(
       s"""    prices = [1, 2]
          |    result = prices.map $lambda

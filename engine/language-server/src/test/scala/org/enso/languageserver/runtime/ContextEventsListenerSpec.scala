@@ -335,7 +335,14 @@ class ContextEventsListenerSpec
           CallSampleUpdateNotification(
             contextId,
             Vector(
-              ContextRegistryProtocol.CallSample(lambdaId, 2, 3, 0, None, Some(2))
+              ContextRegistryProtocol.CallSample(
+                lambdaId,
+                2,
+                3,
+                0,
+                None,
+                Some(2)
+              )
             )
           )
         )
