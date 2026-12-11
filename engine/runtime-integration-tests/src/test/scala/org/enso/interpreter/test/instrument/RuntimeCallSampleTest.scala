@@ -797,7 +797,8 @@ class RuntimeCallSampleTest
     // the lambda of module A starts at the same character index as Main's
     val start   = program.code.indexOf(lambda)
     val aLambda = "x->\n        y = x * 1000\n        y + 1"
-    val aBefore = "from Standard.Base import all\n\nrun =\n    # \n    [1, 2].map "
+    val aBefore =
+      "from Standard.Base import all\n\nrun =\n    # \n    [1, 2].map "
     val aCode =
       "from Standard.Base import all\n\nrun =\n    # " +
       ("p" * (start - aBefore.length)) + "\n    [1, 2].map " + aLambda + "\n"

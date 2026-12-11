@@ -397,19 +397,19 @@ object ProgramExecutionSupport {
       lambda,
       (ir: IR) =>
         ir match {
-        case nested: IrFunction.Lambda
-            if (nested ne lambda) && !nested.getExternalId.exists(
-              selected.contains
-            ) =>
-          nested.location.foreach(location =>
-            ranges.add(
-              new IdExecutionService.SourceRange(
-                location.start,
-                location.length
+          case nested: IrFunction.Lambda
+              if (nested ne lambda) && !nested.getExternalId.exists(
+                selected.contains
+              ) =>
+            nested.location.foreach(location =>
+              ranges.add(
+                new IdExecutionService.SourceRange(
+                  location.start,
+                  location.length
+                )
               )
             )
-          )
-        case _ =>
+          case _ =>
         }
     )
     ranges
