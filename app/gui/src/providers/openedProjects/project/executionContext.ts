@@ -496,19 +496,28 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         const state = newState
         if (state.status !== 'created')
           return Err('Cannot sync call samples when execution context is not created')
+        // The selections that failed in this synchronisation, by the call they were sent with.
+        const failed = new Map<ExternalId, number | null>()
         const send = async (lambdaId: ExternalId, call: number | null) => {
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
           const result = await this.lsRpc.setCallSample(this.id, lambdaId, call)
           if (!result.ok) {
             // A lost context is for the caller to recreate. Any other failure is this lambda's alone:
-            // it has no sample (the frame shows its no-values state) and the selection is not retried.
+            // it has no sample (the frame shows its no-values state), and never blocks the rest.
             if (isContextNotFound(result.error)) return result
             if (!this.callSampleFailureReported) {
               this.callSampleFailureReported = true
               result.error.log('Failed to select the sampled call')
             }
             this.dropCallSample(lambdaId, false)
+            // An engine without the request would fail every retry: that selection counts as sent.
+            // Any other failure (a timeout, say) may pass: leave it unsent for the next
+            // synchronisation, and skip it for the rest of this one.
+            if (!isMethodNotFound(result.error)) {
+              failed.set(lambdaId, call)
+              return Ok()
+            }
           }
           if (call == null) state.callSampleSelections.delete(lambdaId)
           else state.callSampleSelections.set(lambdaId, call)
@@ -517,12 +526,12 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         // The desired selections can change while a request is in flight: compare afresh each time.
         while (true) {
           const changed = Array.from(this.desiredCallSamples).find(
-            ([id, call]) => state.callSampleSelections.get(id) !== call,
+            ([id, call]) => state.callSampleSelections.get(id) !== call && failed.get(id) !== call,
           )
           const cleared =
             changed ? undefined : (
               Array.from(state.callSampleSelections.keys()).find(
-                (id) => !this.desiredCallSamples.has(id),
+                (id) => !this.desiredCallSamples.has(id) && failed.get(id) !== null,
               )
             )
           if (changed == null && cleared == null) return Ok()
@@ -611,6 +620,17 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
 function answersSelection(sample: CallSample, wanted: number): boolean {
   if (sample.sampledCall == null) return true
   return sample.sampledCall === wanted || sample.sampledCall === sample.totalCalls
+}
+
+/** The JSON-RPC code of an answer that the server has no such method. */
+const METHOD_NOT_FOUND = -32601
+
+function isMethodNotFound(error: ResultError): boolean {
+  return (
+    error.payload instanceof LsRpcError &&
+    error.payload.cause instanceof Error &&
+    (error.payload.cause as { code?: unknown }).code === METHOD_NOT_FOUND
+  )
 }
 
 function isContextNotFound(error: ResultError): boolean {

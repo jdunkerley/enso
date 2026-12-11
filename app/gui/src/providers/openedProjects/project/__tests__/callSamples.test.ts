@@ -29,7 +29,14 @@ afterEach(() => {
 })
 
 /** An execution context connected to a stand-in Language Server that records the requests. */
-function setup(options: { rejectSetCallSample?: boolean } = {}) {
+function setup(
+  options: {
+    rejectSetCallSample?: boolean
+    /** The next `times` `setCallSample` requests fail with an internal error, then they succeed. */
+    failSetCallSample?: { times: number }
+  } = {},
+) {
+  let failures = options.failSetCallSample?.times ?? 0
   const doc = new Y.Doc()
   const server = new YjsChannel<string>(doc, 'ls')
   const requests: Request[] = []
@@ -48,6 +55,12 @@ function setup(options: { rejectSetCallSample?: boolean } = {}) {
       : null
     if (options.rejectSetCallSample && message.method === 'executionContext/setCallSample') {
       const error = { code: -32601, message: 'Method not found' }
+      queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
+      return
+    }
+    if (failures > 0 && message.method === 'executionContext/setCallSample') {
+      failures--
+      const error = { code: -32603, message: 'Internal error' }
       queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
       return
     }
@@ -288,4 +301,40 @@ test('a recreated context has no sample for a live selection until it answers', 
     samples: [sample(LAMBDA, 4, 2)],
   })
   await vi.waitFor(() => expect(context.callSamples.get(LAMBDA)).toEqual(sample(LAMBDA, 4, 2)))
+})
+
+test('a selection that failed for a transient reason is sent again by the next synchronisation', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const { context, sampleRequests } = setup({ failSetCallSample: { times: 2 } })
+    let configured = 0
+    context.on('visualizationsConfigured', () => configured++)
+    context.setCallSample(LAMBDA, 2)
+    // Tried once in the sync, which goes on to the visualizations.
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
+    expect(sampleRequests()).toHaveLength(1)
+    // The next synchronisation tries it again (and fails again), the other selection goes through.
+    context.setCallSample(OTHER_LAMBDA, 1)
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(3))
+    expect(sampleRequests().map((r) => r.expressionId)).toEqual([LAMBDA, LAMBDA, OTHER_LAMBDA])
+    const before = configured
+    // The third attempt succeeds, and then it is not sent again.
+    context.setCallSample(OTHER_LAMBDA, 1)
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(4))
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(before))
+    context.setCallSample(OTHER_LAMBDA, 1)
+    const again = configured
+    await vi.waitFor(() => expect(configured).toBeGreaterThan(again))
+    expect(sampleRequests()).toHaveLength(4)
+    // The failures are reported once.
+    const reports = [...warn.mock.calls, ...error.mock.calls].filter((args) =>
+      String(args[0]).includes('sampled call'),
+    )
+    expect(reports).toHaveLength(1)
+  } finally {
+    warn.mockRestore()
+    error.mockRestore()
+  }
 })
