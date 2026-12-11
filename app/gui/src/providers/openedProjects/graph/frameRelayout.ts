@@ -9,7 +9,7 @@ import { computed, onScopeDispose, watch } from 'vue'
 
 /**
  * How long a frame must stay smaller before the nodes it pushed come back. A frame shrinks for a
- * moment while its values are hidden between two calls; the nodes around it stay put meanwhile.
+ * moment while a widget settles; the nodes around it stay put meanwhile.
  * Growing is laid out at once: a frame never overlaps a neighbour.
  */
 export const FRAME_SHRINK_SETTLE_MS = 500

@@ -99,7 +99,9 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
   })
   const ids = ['host', 'grossExpr', 'roundExpr'] as const
   for (const name of ids) registry.db.set(nodeId(name), info())
-  const read = (name: (typeof ids)[number]) => store.db.getExpressionInfo(nodeId(name))
+  // A hidden value reads as pending; the type and method stay (see `frameBodyValues.test.ts`).
+  const read = (name: (typeof ids)[number]) =>
+    store.db.getExpressionInfo(nodeId(name))?.payload.type === 'Value'
   // The lambda ran: its lines keep their values.
   executionContext.callSamples.set(eid('lambda'), {
     expressionId: eid('lambda'),
@@ -109,7 +111,7 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
     sampledCall: 1,
   })
   await nextTick()
-  expect(ids.map((name) => read(name) != null)).toEqual([true, true, true])
+  expect(ids.map(read)).toEqual([true, true, true])
   // It did not run (the input is empty): the lines show nothing, the host still has its value.
   executionContext.callSamples.set(eid('lambda'), {
     expressionId: eid('lambda'),
@@ -118,7 +120,7 @@ test('the body nodes of a frame whose body never ran show no value', async () =>
     requestedCall: 1,
   })
   await nextTick()
-  expect(ids.map((name) => read(name) != null)).toEqual([true, false, false])
+  expect(ids.map(read)).toEqual([true, false, false])
 })
 
 beforeEach(() => void vi.useFakeTimers())

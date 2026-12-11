@@ -6,7 +6,9 @@
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { assert } from '@/util/assert'
+import type { MethodCall } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
+import type { Identifier } from '@/util/qualifiedName'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
@@ -68,8 +70,9 @@ function setup(call: number) {
       ...(totalCalls > 0 ? { sampledCall: Math.min(requestedCall, totalCalls) } : {}),
     })
   }
-  /** Which of the expressions have a value to show. */
-  const visible = () => shown.map((name) => store.db.getExpressionInfo(eid(name)) != null)
+  /** Which of the expressions have a value to show (a hidden one is reported as pending). */
+  const visible = () =>
+    shown.map((name) => store.db.getExpressionInfo(eid(name))?.payload.type === 'Value')
   /** Set the frame as the user does, and let the node database see the new metadata. */
   const setFrame = (frame: { open: boolean; call: number }) => {
     store.setNodeFrame(ctx.nodeId('host'), frame)
@@ -98,6 +101,40 @@ test("the previous call's values are not shown while the new call is awaited", a
   answer(2, 3)
   await nextTick()
   expect(visible()).toEqual([true, true, true, true])
+})
+
+test('while the new call is awaited, the body keeps its type and method information', async () => {
+  const { executionContext, eid, registry, store, answer, setFrame } = setup(1)
+  const methodCall: MethodCall = {
+    methodPointer: {
+      module: stdPath('Standard.Base.Data.Numbers'),
+      definedOnType: stdPath('Standard.Base.Data.Numbers.Float'),
+      name: 'round' as Identifier,
+    },
+    notAppliedArguments: [1, 2],
+  }
+  const typeInfo = TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], [])
+  registry.db.set(eid('roundExpr'), {
+    typeInfo,
+    methodCall,
+    payload: { type: 'DataflowError', trace: [] },
+    profilingInfo: [{ ExecutionTime: { nanoTime: 5 } }],
+    evaluationId: 1,
+  })
+  answer(1, 3)
+  await nextTick()
+  setFrame({ open: true, call: 2 })
+  executionContext.callSamples.delete(eid('lambda'))
+  await nextTick()
+  // The widgets and ports are laid out from the type and the method: they stay, so the node keeps
+  // its size. The value (here an error) and the timing are another call's: they are not shown.
+  const info = store.db.getExpressionInfo(eid('roundExpr'))
+  expect(info?.typeInfo).toEqual(typeInfo)
+  expect(info?.methodCall).toEqual(methodCall)
+  expect(info?.payload).toEqual({ type: 'Pending' })
+  expect(info?.profilingInfo).toEqual([])
+  // The same object each time, so that what is computed from it is not recomputed.
+  expect(store.db.getExpressionInfo(eid('roundExpr'))).toBe(info)
 })
 
 test('a selection the engine never answered shows no values', async () => {

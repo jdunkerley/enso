@@ -2,6 +2,7 @@ import { expect, test, type Locator } from 'integration-test/base'
 import {
   mockCallSampleRequests,
   restoreMockMainFile,
+  setMockCallSampleDelay,
   setMockCallSampleTotal,
   setMockCallSamplingUnsupported,
   setMockMainFile,
@@ -20,6 +21,7 @@ import {
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
+import { mockMethodCallInfo } from './expressionUpdates'
 
 /**
  * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
@@ -269,7 +271,7 @@ test.describe('Function frames: layout', () => {
             'main =',
             '    prices = [12.5, 8, 20]',
             '    result = prices.map item->',
-            '        gross = item * 2',
+            '        gross = Data.read',
             '        gross.round',
             '    after = 42',
             '',
@@ -315,5 +317,54 @@ test.describe('Function frames: layout', () => {
     // And it stays clear once everything has settled.
     await page.waitForTimeout(1000)
     expect((await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
+  test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    // Longer than a frame waits before it shrinks: a frame that shrank meanwhile would be laid out.
+    setMockCallSampleDelay(1200)
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    // The engine says what `Data.read` calls: its widgets show the argument not applied, so the
+    // node is laid out from that information.
+    const narrow = (await body.nth(0).boundingBox())!.width
+    await mockMethodCallInfo(
+      page,
+      { binding: 'result', expr: 'Data.read' },
+      {
+        methodPointer: {
+          module: 'Standard.Base.Data',
+          definedOnType: 'Standard.Base.Data',
+          name: 'read',
+        },
+        notAppliedArguments: [0, 1, 2],
+      },
+    )
+    await expect.poll(async () => (await body.nth(0).boundingBox())!.width).toBeGreaterThan(narrow)
+    // Settled: the frame has grown and pushed what is below.
+    await page.waitForTimeout(1000)
+    const boxes = async () => ({
+      body: await body.nth(0).boundingBox(),
+      frame: await frame(page).boundingBox(),
+      after: await after.boundingBox(),
+    })
+    const before = await boxes()
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    // While call 2 is awaited (the body pending), and once it has come, nothing moves or resizes.
+    for (let i = 0; i < 15; i++) {
+      expect(await boxes()).toEqual(before)
+      await page.waitForTimeout(100)
+    }
+    await expect(stepper).toContainText('call 2 of 3')
+    await page.waitForTimeout(700)
+    expect(await boxes()).toEqual(before)
   })
 })

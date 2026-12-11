@@ -51,6 +51,7 @@ import {
   type WatchStopHandle,
 } from 'vue'
 import type { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
+import type { ExpressionUpdatePayload, ProfilingInfo } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
 import { functionFrameOf, type FunctionFrame } from './functionFrame'
@@ -266,20 +267,35 @@ export class GraphDb {
   /**
    * Hide the values of every expression in the body of a host's open frame while `hidden(host)`:
    * those the engine has are for another call than the one the frame shows, or the lambda never
-   * ran. Values reported meanwhile stay hidden too.
+   * ran. Values reported meanwhile stay hidden too. See {@link getExpressionInfo}.
    */
   hideFrameBodyValues(hidden: (hostId: NodeId) => boolean) {
     this.frameBodyValuesHidden = hidden
   }
 
-  /** The value the engine last reported for the expression, unless it is hidden (a frame's body). */
+  /** The views of expression infos whose value is hidden, one per info. */
+  private withoutValues = new WeakMap<ExpressionInfo, ExpressionInfo>()
+
+  /**
+   * What the engine last reported for the expression. In the body of a frame whose values are
+   * hidden, the value is not given: the payload is `Pending` and there is no profiling, but the
+   * type and the method call stay (the last ones known), since the widgets, the ports and the
+   * colour are laid out from them and the node keeps its size from one call to the next.
+   */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
+    const info = this.valuesRegistry.getExpressionInfo(externalId)
+    if (info == null) return undefined
     const astId = isUuid(id) ? this.idFromExternal(id) : id
     const nodeId = this.getExpressionNodeId(astId)
     const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
-    if (host != null && this.frameBodyValuesHidden(host)) return undefined
-    return this.valuesRegistry.getExpressionInfo(externalId)
+    if (host == null || !this.frameBodyValuesHidden(host)) return info
+    let hidden = this.withoutValues.get(info)
+    if (hidden == null) {
+      hidden = withoutValue(info)
+      this.withoutValues.set(info, hidden)
+    }
+    return hidden
   }
 
   /** @returns type info of the expression bound to the given identifier, if available. */
@@ -744,6 +760,29 @@ export class GraphDb {
 }
 
 /** Source code data of the specific node. */
+const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
+const NO_PROFILING: ProfilingInfo[] = []
+
+/**
+ * A view of `info` without its value: the type and method call read through to it (the registry
+ * updates an info in place), the payload is `Pending`.
+ */
+function withoutValue(info: ExpressionInfo): ExpressionInfo {
+  return {
+    get typeInfo() {
+      return info.typeInfo
+    },
+    get methodCall() {
+      return info.methodCall
+    },
+    payload: PENDING,
+    profilingInfo: NO_PROFILING,
+    get evaluationId() {
+      return info.evaluationId
+    },
+  }
+}
+
 interface NodeSource {
   /** The outer AST of the node (see {@link NodeDataFromAst.outerAst}). */
   outerAst: Ast.Ast

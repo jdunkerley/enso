@@ -142,13 +142,16 @@ Read-only for now (#977):
   code) and the store's `deleteNodes`, `setNodeContent`, `setNodePosition(s)`,
   `setNodeHeight`, `overrideNodeColor` and `setNodeDisplayMode` do.
   `getIdentDefiningNode` finds the nodes of the graph only. A frame's body shows
-  no values (`GraphDb.getExpressionInfo` hides them, and the body nodes are
-  dimmed with no message or visualization) until the engine has answered the
-  frame's call, and never when the lambda ran zero times
-  (`graph.frameBodyValuesHidden`). A node that has held no lambda for a second
-  (`staleFrameMetadata.ts`, counted from the last change; never while its code
-  has a syntax error) loses its `frame` metadata. Editing the lambda in the code
-  editor passes through states without one, and the frame survives those.
+  no values (`GraphDb.getExpressionInfo` reports them `Pending`, and the body
+  nodes are dimmed with no message or visualization) until the engine has
+  answered the frame's call, and never when the lambda ran zero times
+  (`graph.frameBodyValuesHidden`). The type and method call stay (the last ones
+  known): widgets, ports and colour are laid out from them, so a body node keeps
+  its size while a step is awaited and stepping lays out nothing. A node that
+  has held no lambda for a second (`staleFrameMetadata.ts`, counted from the
+  last change; never while its code has a syntax error) loses its `frame`
+  metadata. Editing the lambda in the code editor passes through states without
+  one, and the frame survives those.
 - **Edges**: a parameter's edges start at its input chip, the host's value
   leaves from the frame's output port (`graph.frameSourceRects`), and edges in a
   frame are not clickable.
@@ -179,12 +182,12 @@ Read-only for now (#977):
   of the measured size (the first measurement after opening, a widget growing, a
   line added or removed, a close by undo or another client) is laid out by
   `frameRelayout.ts`: at once when the frame grows, after
-  `FRAME_SHRINK_SETTLE_MS` when it shrinks (a body hides its values for a moment
-  between calls), only once every part is measured, and in a
-  `local:derivedMetadata` batch (view state, not an undo step). A size equal to
-  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
-  fixed, so a frame growing mid-drag does not pull a node from under the
-  pointer. Each client lays out for itself; the writes agree.
+  `FRAME_SHRINK_SETTLE_MS` when it shrinks (a widget settling, say), only once
+  every part is measured, and in a `local:derivedMetadata` batch (view state,
+  not an undo step). A size equal to the one laid out writes nothing. Nodes
+  being dragged (`setNodesDragged`) are fixed, so a frame growing mid-drag does
+  not pull a node from under the pointer. Each client lays out for itself; the
+  writes agree.
 
 ## Visualizations
 
