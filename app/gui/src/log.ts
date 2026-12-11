@@ -31,6 +31,29 @@ function serializeError(err: unknown) {
 }
 
 /**
+ * Sends a console call's arguments to the log file. Electron clones what it sends and throws on
+ * what it cannot clone (an object holding functions, such as an AST node): logging must never
+ * throw, or a `console.error` in a render function takes the whole view down with it. Such
+ * arguments are sent as text instead.
+ */
+function forward(send: (args: unknown[]) => void, args: unknown[]) {
+  try {
+    send(args)
+  } catch {
+    send(args.map((arg) => (arg instanceof Error ? serializeError(arg) : cloneableOrText(arg))))
+  }
+}
+
+function cloneableOrText(arg: unknown): unknown {
+  try {
+    structuredClone(arg)
+    return arg
+  } catch {
+    return String(arg)
+  }
+}
+
+/**
  * Override standard console methods with our own, that also log to the file using Electron.
  * Also setup event listeners for unhandled errors and resource load errors.
  *
@@ -50,19 +73,19 @@ export function setupLogger() {
 
     window.console.log = (...args) => {
       originalConsoleLog.apply(window.console, args)
-      logApi.log(args)
+      forward(logApi.log, args)
     }
     window.console.info = (...args) => {
       originalConsoleInfo.apply(window.console, args)
-      logApi.info(args)
+      forward(logApi.info, args)
     }
     window.console.error = (...args) => {
       originalConsoleError.apply(window.console, args)
-      logApi.error(args)
+      forward(logApi.error, args)
     }
     window.console.warn = (...args) => {
       originalConsoleWarn.apply(window.console, args)
-      logApi.warn(args)
+      forward(logApi.warn, args)
     }
   }
 
