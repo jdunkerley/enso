@@ -130,5 +130,12 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
       else laidOut.delete(hostId)
       toLayOut.delete(hostId)
     },
+    /**
+     * The user opened the host's frame but it could not be sized (the host is not placed yet): its
+     * first measured size is laid out, not adopted.
+     */
+    expectLayout(hostId: NodeId) {
+      toLayOut.set(hostId, Date.now())
+    },
   }
 }

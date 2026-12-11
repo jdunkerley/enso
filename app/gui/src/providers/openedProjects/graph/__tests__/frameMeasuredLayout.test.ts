@@ -240,3 +240,30 @@ test('a frame closed while its host was away is not laid out when the host retur
   await settle()
   expect(savedY('after')).toBe(AFTER_Y)
 })
+
+test('a frame opened on a host that is not placed yet pushes once the host is', async () => {
+  const ctx = setupFrameStore(CODE, spans, 'host', undefined)
+  const { store, nodeId, mod } = ctx
+  const node = (name: 'host' | 'after') => {
+    const n = store.db.nodeIdToNode.get(nodeId(name))
+    assert(n != null)
+    return n
+  }
+  for (const name of ['host', 'after'] as const) store.nodeBareSizes.set(nodeId(name), BODY_NODE)
+  store.nodeBareSizes.set(nodeId('grossExpr'), BODY_NODE)
+  store.nodeBareSizes.set(nodeId('roundExpr'), BODY_NODE)
+  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  // The node below sits where the frame will reach; the host is not placed yet.
+  node('after').position = new Vec2(0, 150)
+  expect(node('host').position.isFinite()).toBe(false)
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  // Let the node database see the new metadata, as the module observer does.
+  store.db.updateMetadata(ctx.id('host'), mod.get(ctx.id('host')).nodeMetadata)
+  await nextTick()
+  node('host').position = new Vec2(0, 100)
+  await nextTick()
+  const id = store.db.idFromExternal(nodeId('after'))
+  assert(id != null)
+  const y = mod.get(id).nodeMetadata.get('position')?.y
+  expect(y).toBeGreaterThan(150)
+})
