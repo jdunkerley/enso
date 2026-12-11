@@ -148,12 +148,22 @@ public final class CallSampler {
     }
   }
 
-  /** A running call of a sampled lambda. */
+  /**
+   * A running call of a sampled lambda.
+   *
+   * @param lambdaId the lambda's id
+   * @param number the call's number within its scope, from 1
+   * @param mode whether the call reports
+   * @param scope the scope the call is counted in, or {@code null} if it is not counted
+   * @param counter the counter of the lambda in that scope, or {@code null}
+   * @param sink where the call's reports go, or {@code null} if they are dropped
+   * @param inner the scope of the sampled lambdas called inside it, or {@code null}
+   */
   private record Call(
-      UUID lambdaId, int number, Mode mode, Counter counter, Sink sink, Scope inner) {
+      UUID lambdaId, int number, Mode mode, Scope scope, Counter counter, Sink sink, Scope inner) {
 
     static Call ignored(UUID lambdaId) {
-      return new Call(lambdaId, 0, Mode.SKIPPED, null, null, null);
+      return new Call(lambdaId, 0, Mode.SKIPPED, null, null, null, null);
     }
   }
 
@@ -281,13 +291,16 @@ public final class CallSampler {
    * @param lambdaId the lambda's id
    */
   void onLambdaEnter(UUID lambdaId) {
-    var scope = currentScope();
     var selected = selections.get(lambdaId);
+    // a lambda entered again before its call ends (recursion) makes a further call of the same
+    // lambda, counted with the running one: Note [A Sampled Lambda Called Within Itself]
+    var running = runningCallOf(lambdaId);
+    var scope = running != null ? running.scope() : currentScope();
     if (scope == null || selected == null) {
       calls.push(Call.ignored(lambdaId));
       return;
     }
-    var counter = scope.counter(lambdaId);
+    var counter = running != null ? running.counter() : scope.counter(lambdaId);
     var number = ++counter.total;
     // a new call means the previous candidate was not the last call
     counter.candidate = null;
@@ -304,7 +317,29 @@ public final class CallSampler {
       sink = null;
     }
     var inner = sink == null ? null : new Scope(sink);
-    calls.push(new Call(lambdaId, number, mode, counter, sink, inner));
+    calls.push(new Call(lambdaId, number, mode, scope, counter, sink, inner));
+  }
+
+  /* Note [A Sampled Lambda Called Within Itself]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A lambda can run again before its call ends: a lambda bound to a name
+   * that calls itself, or one passed to itself. Each run of the body is a
+   * further call of the same lambda, numbered in the order the calls start
+   * and counted in the counter of the running call, not in a scope of its
+   * own (which would restart from 1 and give several samples for one id).
+   * The calls still nest: while the inner call runs, the body's expressions
+   * report according to the inner call's mode, and the outer call's mode
+   * applies again once it returns. A CANDIDATE that has been overtaken by a
+   * later call while it ran is not the last call, so it is not kept.
+   */
+
+  private Call runningCallOf(UUID lambdaId) {
+    for (var call : calls) {
+      if (call.counter() != null && call.lambdaId().equals(lambdaId)) {
+        return call;
+      }
+    }
+    return null;
   }
 
   /**
@@ -326,14 +361,16 @@ public final class CallSampler {
     }
     if (failed) {
       counter.failed++;
-      if (counter.firstFailed == null) {
+      // with recursion the calls end in the reverse order they started
+      if (counter.firstFailed == null || call.number() < counter.firstFailed) {
         counter.firstFailed = call.number();
       }
     }
     if (call.inner() != null) {
       call.inner().close();
     }
-    if (call.mode() == Mode.CANDIDATE) {
+    if (call.mode() == Mode.CANDIDATE && call.number() == counter.total) {
+      // Note [A Sampled Lambda Called Within Itself]
       counter.candidate = call;
     }
   }

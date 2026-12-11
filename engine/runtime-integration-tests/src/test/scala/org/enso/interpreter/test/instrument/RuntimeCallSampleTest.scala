@@ -854,4 +854,43 @@ class RuntimeCallSampleTest
     )
   }
 
+  it should "count the recursive calls of a lambda in one sample" in {
+    val lambda = "n-> if n == 0 then 0 else 1 + (f n-1)"
+    val program = new Program(
+      s"""    f = $lambda
+         |    result = [3].map f
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", lambda, "if n == 0 then 0 else 1 + (f n-1)")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBody, _) = attachToText(contextId, program.id("body"))
+
+    // f 3, f 2, f 1, f 0: four executions of the body
+    val first = setCallSample(contextId, program.id("lambda"), Some(1))
+    samplesIn(first) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 4, 0, None, Some(1))
+    )
+    updatesFor(first, program.id("body")).size shouldEqual 1
+    visualizationTexts(first, visBody) shouldEqual Seq("3")
+
+    val second = setCallSample(contextId, program.id("lambda"), Some(2))
+    samplesIn(second) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 4, 0, None, Some(2))
+    )
+    updatesFor(second, program.id("body")).size shouldEqual 1
+    visualizationTexts(second, visBody) shouldEqual Seq("2")
+
+    val beyond = setCallSample(contextId, program.id("lambda"), Some(9))
+    samplesIn(beyond) shouldEqual Seq(
+      Api.CallSample(program.id("lambda"), 4, 0, None, Some(4))
+    )
+    updatesFor(beyond, program.id("body")).size shouldEqual 1
+    visualizationTexts(beyond, visBody) shouldEqual Seq("0")
+  }
+
 }
