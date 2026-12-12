@@ -2,7 +2,8 @@ import { Err, type Result } from 'enso-common/src/utilities/data/result'
 
 /** What the engine answers a one-shot evaluation on an expression in a function frame's body. */
 export const NOT_IN_FRAME_MESSAGE =
-  'Not available for an expression in a function frame: the call it ran in is over'
+  // Short: it is one line of a tree row (after "couldn't load: ") or of a banner.
+  'Not available in a function frame'
 
 /**
  * A one-shot evaluation (expanding a branch of a value, fetching the rows of a table from the
