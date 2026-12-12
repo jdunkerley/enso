@@ -221,7 +221,10 @@ export function useProjectStates() {
           // caller's frame only the nodes of the graph shown are candidates.
           const computed = store.computedValueRegistry.db
           return chooseComputedFrame(preferred, avoid, graph.db.nodeIds(), (id) =>
-            isComputedValueFrame(computed.get(id)?.payload.type, graph.db.frameSampleKey(id)),
+            isComputedValueFrame(
+              computed.get(id)?.payload.type,
+              graph.db.isFrameBodyExpression(id),
+            ),
           )
         },
         project.info.id,

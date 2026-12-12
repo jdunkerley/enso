@@ -56,14 +56,16 @@ export const MAX_RETRY_DELAY_MS = 30000
 
 /**
  * Whether an expression is a frame a query can run in: the engine computed its value (`payloadType`
- * in the value registry), and it is not in the body of a function frame (`sampleKey`, see
- * `GraphDb.frameSampleKey`): the values there are a snapshot of a finished call.
+ * in the value registry), and it is not in the body of a function frame (`inFrameBody`, see
+ * `GraphDb.isFrameBodyExpression`: by membership, not by the sample key, which is `undefined` for
+ * a body on an engine that sends the body's values itself): the values there are a snapshot of a
+ * finished call.
  */
 export function isComputedValueFrame(
   payloadType: string | undefined,
-  sampleKey: string | null | undefined,
+  inFrameBody: boolean,
 ): boolean {
-  return payloadType === 'Value' && sampleKey === undefined
+  return payloadType === 'Value' && !inFrameBody
 }
 
 /**

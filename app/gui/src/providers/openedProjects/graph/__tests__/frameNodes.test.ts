@@ -182,3 +182,13 @@ test('a name bound both inside the lambda and by a node of the method finds the 
   expect(db.nodeIdToNode.get(found!)?.frameHost).toBeUndefined()
   expect(db.nodeIdToNode.get(found!)?.innerExpr.code()).toBe('result.length')
 })
+
+test('a body expression is a frame body expression by membership, whatever its sample key', () => {
+  const { db, eid } = setup({ open: true, call: 1 })
+  // Nothing sampled this frame, and no sample known: the key is no basis for the decision.
+  expect(db.isFrameBodyExpression(eid('grossExpr'))).toBe(true)
+  expect(db.isFrameBodyExpression(eid('roundExpr'))).toBe(true)
+  expect(db.isFrameBodyExpression(eid('host'))).toBe(false)
+  expect(db.isFrameBodyExpression(eid('rate'))).toBe(false)
+  expect(setup({ open: false, call: 1 }).db.isFrameBodyExpression(eid('grossExpr'))).toBe(false)
+})

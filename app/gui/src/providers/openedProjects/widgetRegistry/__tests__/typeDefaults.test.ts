@@ -667,9 +667,8 @@ test("prefetch asks a `Vector X` member's element types, not the applied type", 
 test('an expression in a function frame body is not a frame to run a query in', () => {
   // The engine runs one-shot queries in the frame of an expression it computed itself; a body
   // expression's value is a snapshot of a finished call, with no frame to run in.
-  expect(isComputedValueFrame('Value', undefined)).toBe(true)
-  expect(isComputedValueFrame('Value', 'lambda:3')).toBe(false)
-  expect(isComputedValueFrame('Value', null)).toBe(false)
-  expect(isComputedValueFrame('Pending', undefined)).toBe(false)
-  expect(isComputedValueFrame(undefined, undefined)).toBe(false)
+  expect(isComputedValueFrame('Value', false)).toBe(true)
+  expect(isComputedValueFrame('Value', true)).toBe(false)
+  expect(isComputedValueFrame('Pending', false)).toBe(false)
+  expect(isComputedValueFrame(undefined, false)).toBe(false)
 })

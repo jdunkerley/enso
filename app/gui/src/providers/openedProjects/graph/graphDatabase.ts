@@ -398,6 +398,16 @@ export class GraphDb {
       : undefined
   }
 
+  /**
+   * Whether the expression is in a line of an open function frame's body (the line, or any
+   * expression inside it), by membership: whatever the frame's sample says of it, or that the
+   * engine samples no calls at all.
+   */
+  isFrameBodyExpression(id: ExternalId): boolean {
+    const nodeId = this.nodeOfExpression(this.idFromExternal(id)) ?? (id as NodeId)
+    return this.nodeIdToNode.get(nodeId)?.frameHost != null
+  }
+
   private frameBodyOf(
     astId: AstId | undefined,
   ): { lambdaId: ExternalId; sample: FrameSample } | undefined {
