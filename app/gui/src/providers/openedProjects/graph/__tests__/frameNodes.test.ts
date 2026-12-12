@@ -3,6 +3,7 @@ import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parse
 import { asNodeId, GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { Vec2 } from '@/util/data/vec2'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test } from 'vitest'
 import { nextTick, watchEffect } from 'vue'
@@ -191,4 +192,18 @@ test('a body expression is a frame body expression by membership, whatever its s
   expect(db.isFrameBodyExpression(eid('host'))).toBe(false)
   expect(db.isFrameBodyExpression(eid('rate'))).toBe(false)
   expect(setup({ open: false, call: 1 }).db.isFrameBodyExpression(eid('grossExpr'))).toBe(false)
+})
+
+test('a body line that leaves its frame is placed as a new node, from its saved position or none', () => {
+  const { db, eid } = setup({ open: true, call: 1 })
+  const bodyId = asNodeId(eid('grossExpr'))
+  const body = db.nodeIdToNode.get(bodyId)!
+  // In the frame it is placed by the layout, never as a node to place by itself.
+  expect(body.position.equals(Vec2.Infinity)).toBe(false)
+  // The code edit outdents the line: the same node is now a line of the method.
+  const rescan = (statement: Ast.Ast) =>
+    (db as any).updateNodeStructure(bodyId, statement, false, false, undefined, undefined)
+  rescan(body.outerAst)
+  expect(db.nodeIdToNode.get(bodyId)?.frameHost).toBeUndefined()
+  expect(db.nodeIdToNode.get(bodyId)?.position.equals(Vec2.Infinity)).toBe(true)
 })

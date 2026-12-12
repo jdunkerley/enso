@@ -757,7 +757,15 @@ export class GraphDb {
       } = newNode
       const node = resumeReactivity(oldNode)
       if (oldNode.type !== type) node.type = type
-      if (oldNode.frameHost !== newFrameHost) node.frameHost = newFrameHost
+      if (oldNode.frameHost !== newFrameHost) {
+        node.frameHost = newFrameHost
+        // A line that left its frame is a new node of the method: placed from its saved position,
+        // or by the normal placement, not left where it was stacked under its host.
+        if (newFrameHost == null) {
+          const saved = newNode.rootExpr.nodeMetadata.get('position')
+          node.position = saved ? new Vec2(saved.x, saved.y) : Vec2.Infinity
+        }
+      }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
       const updateAst = (field: NodeAstField) => {
         if (oldNode[field]?.id !== newNode[field]?.id) node[field] = newNode[field] as any
