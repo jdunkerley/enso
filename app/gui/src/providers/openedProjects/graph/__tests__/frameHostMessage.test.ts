@@ -128,3 +128,16 @@ test('the message of a body node is inside the frame, and the nodes below are pu
   expect(layout.body[1]!.y).toBeGreaterThan(gross.y + 32 + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT)
   expect(savedY('after')).toBeGreaterThan(frameBottom())
 })
+
+test('a host message wider than its frame is part of the extent the layout keeps clear', () => {
+  const { store, nodeId } = setup()
+  const width = () => store.frameSize(nodeId('host'))!.x
+  const frameWidth = width()
+  store.nodeHasMessage.add(nodeId('host'))
+  store.nodeMessageWidths.set(nodeId('host'), frameWidth + 400)
+  // It hangs below the frame and sticks out of it: the neighbours must clear it too.
+  expect(width()).toBe(frameWidth + 400)
+  // A narrow one changes nothing.
+  store.nodeMessageWidths.set(nodeId('host'), 50)
+  expect(width()).toBe(frameWidth)
+})

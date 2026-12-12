@@ -1061,6 +1061,7 @@ export function createGraphStore(
     setFrameInputWidth: frames.setInputWidth,
     setNodesDragged,
     frameBodyValuesHidden,
+    frameSize: (hostId: NodeId) => frames.frameSize(hostId),
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
     frameHostPortSources: frames.hostPortSources,

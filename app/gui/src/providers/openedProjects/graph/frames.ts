@@ -242,7 +242,9 @@ export function useFrames(
     const host = db.nodeIdToNode.get(hostId)
     const layout = frame && layoutOf(hostId, frame, overrides)
     if (!layout || !host) return undefined
-    return new Vec2(layout.rect.width, layout.bottom - host.position.y)
+    // The host's message hangs below the frame and may be wider than it: it is part of the extent.
+    const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0
+    return new Vec2(Math.max(layout.rect.width, message), layout.bottom - host.position.y)
   }
 
   return {
