@@ -1786,7 +1786,7 @@ test.describe('Function frames: the host edge', () => {
       await frameToggle(editorPage.locateNodes('result')).click()
       await expect(bodyNodes(page)).toHaveCount(2)
       if (host) {
-        await locate.graphNodeIcon(editorPage.locateNodes('result')).click()
+        await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'result')).click()
         await expect(selectedNodes(page)).toHaveCount(1)
       }
       const before = await moduleCode(page)
@@ -1806,7 +1806,7 @@ test.describe('Function frames: the host edge', () => {
   }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(bodyNodes(page)).toHaveCount(2)
-    await locate.graphNodeIcon(editorPage.locateNodes('result')).click()
+    await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'result')).click()
     await expect(selectedNodes(page)).toHaveCount(1)
     await page.keyboard.press(DELETE_KEY)
     await expect(editorPage.locateNodes('result')).toHaveCount(0)
