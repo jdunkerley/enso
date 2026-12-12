@@ -137,7 +137,8 @@ object ContextRegistryProtocol {
     rpcSession: JsonSession,
     contextId: ContextId,
     revision: Long,
-    selections: Vector[CallSampleSelection]
+    selections: Vector[CallSampleSelection],
+    order: Long
   )
 
   /** A response about setting the selected calls.

@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.service.CallSampleGuard
 import org.enso.polyglot.debugger.IdExecutionService.SamplingSession
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.{ExpressionId, StackItem}
@@ -31,10 +32,25 @@ case class ExecutionContextState(
   /** The instrument bindings kept between the runs that sample lambdas. */
   var callSampleSession: Option[SamplingSession] = None
 
-  /** Changes each time a selection change supersedes the running job (Note
-    * [A Superseded Run Writes No Cache] in ExecutionService).
+  /** Keeps earlier runs from writing back the hosts a later run invalidated
+    * (Note [A Superseded Run Writes No Cache] in CallSampleGuard).
     */
-  val callSampleGeneration = new java.util.concurrent.atomic.AtomicLong()
+  val callSampleGuard = new CallSampleGuard()
+
+  /** The number of the last run that took a snapshot. */
+  var lastCallSampleRun: Long = 0
+
+  /** Changes each time the stack changes: a run's samples are of the
+    * function shown when it started.
+    */
+  var stackEpoch: Long = 0
+
+  /** The body ids of each selected lambda, with the module IR they were read
+    * from; pruned when a selection goes.
+    */
+  val callSampleBodyIds
+    : mutable.Map[ExpressionId, (AnyRef, Set[ExpressionId])] =
+    mutable.Map()
 
   /** The receive order of the last applied SetCallSamplesRequest. */
   var lastCallSampleOrder: Long = 0
@@ -51,6 +67,7 @@ case class ExecutionContextState(
   def close(): Unit = {
     closeCallSampleSession()
     callSampleStore.clear()
+    callSampleBodyIds.clear()
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())
   }
 }
@@ -63,6 +80,24 @@ case class ExecutionContextState(
 final case class CallSampleParams(
   revision: Long,
   selections: Map[ExpressionId, Int]
+)
+
+/** What one run takes of its context's call samples when it starts, in one
+  * step (Note [A Run Owns One Snapshot] in CallSamplesOfRun).
+  *
+  * @param params the selections and their revision
+  * @param run the run's number (Note [A Superseded Run Writes No Cache] in
+  *            CallSampleGuard)
+  * @param stackEpoch the stack the run shows
+  * @param stored the stored samples, by lambda
+  * @param guard the context's guard of its cache writes
+  */
+final case class CallSampleSnapshot(
+  params: CallSampleParams,
+  run: Long,
+  stackEpoch: Long,
+  stored: Map[ExpressionId, StoredSample],
+  guard: CallSampleGuard
 )
 
 object CallSampleParams {

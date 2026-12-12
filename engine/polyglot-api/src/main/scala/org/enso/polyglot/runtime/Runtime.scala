@@ -999,12 +999,18 @@ object Runtime {
       * only echoes it in the [[CallSamplesUpdate]] of the runs that start
       * with this set
       * @param selections the selected calls, at most one per lambda
+      * @param order the order the language server received the request in,
+      * stamped on arrival; the runtime drops a request older than the set in
+      * force. `0` when the sender stamps nothing: the runtime then numbers
+      * the requests as it receives them. A context's requests come from one
+      * of the two, never both.
       */
     @named("setCallSamplesRequest")
     final case class SetCallSamplesRequest(
       contextId: ContextId,
       revision: Long,
-      selections: Vector[CallSampleSelection]
+      selections: Vector[CallSampleSelection],
+      order: Long = 0
     ) extends ApiRequest
 
     /** A response sent from the server upon handling the

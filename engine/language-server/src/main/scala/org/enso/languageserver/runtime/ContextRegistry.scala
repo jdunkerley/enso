@@ -214,7 +214,13 @@ final class ContextRegistry(
           sender() ! AccessDenied
         }
 
-      case SetCallSamplesRequest(client, contextId, revision, selections) =>
+      case SetCallSamplesRequest(
+            client,
+            contextId,
+            revision,
+            selections,
+            order
+          ) =>
         if (store.hasContext(client.clientId, contextId)) {
           val handler =
             context.actorOf(
@@ -230,7 +236,8 @@ final class ContextRegistry(
               revision,
               selections.map(s =>
                 Api.CallSampleSelection(s.expressionId, s.call)
-              )
+              ),
+              order
             )
           )
         } else {

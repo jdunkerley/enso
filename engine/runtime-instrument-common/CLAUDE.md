@@ -41,11 +41,16 @@ with a client revision). The selections are a parameter of the context
 (`ExecutionContextState.callSampleParams`); the context also keeps one
 `StoredSample` per selection, the only owner of sampled values (never the
 `RuntimeCache`), and a `CallSampleSession` (the instrument bindings kept between
-runs). Each top-frame run (`ProgramExecutionSupport`) reads the selections once,
-invalidates the hosts of the ones the stored samples do not answer, observes the
-run through a `service/CallSampleRun`, and sends one `CallSamplesUpdate` before
-its `ExecutionComplete`/`ExecutionFailed`. Body visualizations are served from
-the stored sample (`UpsertVisualizationJob`). With no selection none of this
-runs. The Notes in `ProgramExecutionSupport`, `CallSampleRun` and the
-id-execution instrument say why each rule exists; the tests are
-`RuntimeCallSampleTest` and `ExecutionContextManagerTest`.
+runs). Each run takes one snapshot of all that when it starts
+(`CallSampleSnapshot`) and works from it alone: `job/CallSamplesOfRun` decides
+which stored samples it replays (keeping those entries), invalidates the hosts
+of the others under `service/CallSampleGuard` (which keeps earlier runs from
+writing them back), observes the run through a `service/CallSampleRun`, sends
+one `CallSamplesUpdate` before its `ExecutionComplete`/`ExecutionFailed`, and
+stores and publishes only what the context still selects. Body visualizations
+are served from the stored sample (`UpsertVisualizationJob`,
+`CallSamplesOfRun.sampledBody`). With no selection none of this runs, except the
+guard's lock on cache writes. The Notes in `CallSamplesOfRun`,
+`CallSampleGuard`, `CallSampleRun` and the id-execution instrument say why each
+rule exists; the tests are `RuntimeCallSampleTest`,
+`ExecutionContextManagerTest`, `CallSampleRunTest` and `CallSampleGuardTest`.

@@ -21,9 +21,13 @@ class SetCallSamplesCmd(
   request: Api.SetCallSamplesRequest
 ) extends AsynchronousCommand(maybeRequestId) {
 
-  // commands are made in the order the requests arrive; they may run in
-  // another order, so the manager applies them by this one
-  private val order = SetCallSamplesCmd.nextOrder.incrementAndGet()
+  // the language server stamps the order the requests arrived in (Note
+  // [Call Sample Requests Keep Their Arrival Order] in SetCallSamplesHandler);
+  // otherwise commands are made in the order the requests reach the runtime.
+  // They may run in another order, so the manager applies them by this one
+  private val order =
+    if (request.order > 0) request.order
+    else SetCallSamplesCmd.nextOrder.incrementAndGet()
 
   /** @inheritdoc */
   override def executeAsynchronously(implicit

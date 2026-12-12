@@ -224,19 +224,19 @@ public class ExecutionContextManagerTest {
   }
 
   @Test
-  public void aChangedSelectionSupersedesTheRunningJob() {
+  public void aSnapshotTakesTheSelectionsAndNumbersTheRun() {
     var manager = new ExecutionContextManager();
     var contextId = UUID.randomUUID();
     var a = UUID.randomUUID();
     manager.create(contextId);
-    var generation = manager.getCallSampleGeneration(contextId);
-    var before = generation.get();
-
     set(manager, contextId, params(1, a, 2));
-    assertEquals(before + 1, generation.get());
-    // removing a selection supersedes nothing
-    set(manager, contextId, params(2));
-    assertEquals(before + 1, generation.get());
+
+    var first = manager.snapshotCallSamples(contextId);
+    var second = manager.snapshotCallSamples(contextId);
+
+    assertEquals(params(1, a, 2), first.params());
+    assertTrue(second.run() > first.run());
+    assertTrue(first.guard() == second.guard());
   }
 
   @Test
@@ -264,6 +264,103 @@ public class ExecutionContextManagerTest {
 
     assertEquals(1, session.closed);
     assertTrue(manager.getCallSampleSession(contextId).isEmpty());
+  }
+
+  // round 2, item 3: a run keeps its session for the context only if the set it started with is
+  // still the context's
+  @Test
+  public void aSessionIsKeptOnlyForTheSetTheRunStartedWith() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    manager.create(contextId);
+    set(manager, contextId, params(1, a, 2));
+    var snapshot = manager.snapshotCallSamples(contextId);
+
+    // unchanged: kept
+    var kept = new StubSession();
+    assertTrue(manager.keepCallSampleSession(contextId, snapshot, Option.apply(kept)));
+    assertEquals(Option.apply(kept), manager.getCallSampleSession(contextId));
+
+    // changed since the snapshot: not kept, not closed (the run owns it), the context's untouched
+    set(manager, contextId, params(2, a, 3));
+    var own = new StubSession();
+    assertFalse(manager.keepCallSampleSession(contextId, snapshot, Option.apply(own)));
+    assertEquals(0, own.closed);
+    assertFalse(manager.getCallSampleSession(contextId).contains(own));
+
+    // a stack change since the snapshot: not kept either
+    var later = manager.snapshotCallSamples(contextId);
+    manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
+    var stale = new StubSession();
+    assertFalse(manager.keepCallSampleSession(contextId, later, Option.apply(stale)));
+    assertEquals(0, stale.closed);
+  }
+
+  // round 2, item 4: only what the context still selects is stored, and only that may be published
+  @Test
+  public void onlyTheSamplesOfTheSetInForceAreStored() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    var b = UUID.randomUUID();
+    manager.create(contextId);
+    set(manager, contextId, params(1, a, 2, b, 1));
+    var snapshot = manager.snapshotCallSamples(contextId);
+    set(manager, contextId, params(2, a, 3, b, 1));
+
+    var stored =
+        manager.storeSamplesFor(
+            contextId, snapshot, samples(stored(a, 2), stored(b, 1)), samples());
+
+    assertEquals(Set$.MODULE$.<UUID>empty().$plus(b), stored);
+    assertEquals(samples(stored(b, 1)).keySet(), manager.getStoredSamples(contextId).keySet());
+  }
+
+  // round 2, item 4: a replayed entry may be published only while the context still stores it
+  @Test
+  public void aReplayedEntryIsEligibleOnlyWhileStillStored() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    manager.create(contextId);
+    set(manager, contextId, params(1, a, 2));
+    var entry = stored(a, 2);
+    manager.storeSamples(contextId, samples(entry));
+    var snapshot = manager.snapshotCallSamples(contextId);
+
+    assertEquals(
+        Set$.MODULE$.<UUID>empty().$plus(a),
+        manager.storeSamplesFor(contextId, snapshot, samples(), samples(entry)));
+
+    set(manager, contextId, params(2));
+    assertTrue(manager.storeSamplesFor(contextId, snapshot, samples(), samples(entry)).isEmpty());
+  }
+
+  // round 2, item 8: the body ids are kept per context, for the selected lambdas only
+  @Test
+  public void theBodyIdsAreKeptForTheSelectedLambdasOnly() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    var b = UUID.randomUUID();
+    var ir = new Object();
+    manager.create(contextId);
+    set(manager, contextId, params(1, a, 2, b, 1));
+    manager.bodyIdsOf(contextId, a, ir, () -> Set$.MODULE$.<UUID>empty());
+    manager.bodyIdsOf(contextId, b, ir, () -> Set$.MODULE$.<UUID>empty());
+    assertEquals(2, manager.bodyIdCacheSize(contextId));
+
+    set(manager, contextId, params(2, a, 2));
+    assertEquals(1, manager.bodyIdCacheSize(contextId));
+
+    // the module IR is not held once its lambda's selection goes
+    set(manager, contextId, params(3));
+    assertEquals(0, manager.bodyIdCacheSize(contextId));
+
+    manager.bodyIdsOf(contextId, a, ir, () -> Set$.MODULE$.<UUID>empty());
+    manager.destroy(contextId);
+    assertEquals(0, manager.bodyIdCacheSize(contextId));
   }
 
   @Test

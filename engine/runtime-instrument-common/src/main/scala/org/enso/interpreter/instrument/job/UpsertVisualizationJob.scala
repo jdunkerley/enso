@@ -75,7 +75,7 @@ class UpsertVisualizationJob(
     // it via VisualizationHolder.getOneshotExpression.remove().
     config.expression match {
       case Api.VisualizationExpression.InFrame(_)
-          if ProgramExecutionSupport
+          if CallSamplesOfRun
             .sampledBody(config.executionContextId, expressionId)
             .isDefined =>
         // Note [A Body Visualization Is Served From The Stored Sample]
@@ -140,11 +140,13 @@ class UpsertVisualizationJob(
         // a body expression's stored value needs no run: evaluate it now if
         // the visualization needs no compilation (Note [A Body Visualization
         // Is Served From The Stored Sample])
-        val servedNow = ProgramExecutionSupport.sampledBody(
+        val servedNow = CallSamplesOfRun.sampledBody(
           config.executionContextId,
           expressionId
         ) match {
-          case Some(ProgramExecutionSupport.StoredValue(_)) =>
+          case Some(
+                CallSamplesOfRun.StoredValue(_) | CallSamplesOfRun.NoValue(_)
+              ) =>
             val (needsCompilation, maybeResult) =
               evaluateAndExecuteVisualization(hasWriteLock = false)
             if (!needsCompilation) result = maybeResult
@@ -182,7 +184,7 @@ class UpsertVisualizationJob(
   ): Option[Executable] = {
     // Note [A Body Visualization Is Served From The Stored Sample]
     val sampledBody =
-      ProgramExecutionSupport.sampledBody(
+      CallSamplesOfRun.sampledBody(
         config.executionContextId,
         expressionId
       )
@@ -239,11 +241,19 @@ class UpsertVisualizationJob(
     // in between did not see it (Note [A Body Visualization Is Served From
     // The Stored Sample])
     sampledBody.flatMap(_ =>
-      ProgramExecutionSupport
+      CallSamplesOfRun
         .sampledBody(config.executionContextId, expressionId)
     ) match {
-      case Some(ProgramExecutionSupport.WaitsForSample) =>
+      case Some(CallSamplesOfRun.WaitsForSample) =>
         // the run that answers the selection evaluates it
+        None
+      case Some(CallSamplesOfRun.NoValue(message)) =>
+        CallSamplesOfRun.failNoValue(
+          config.executionContextId,
+          visualizationId,
+          expressionId,
+          message
+        )
         None
       case _ =>
         // Reschedule the program execution
@@ -319,7 +329,7 @@ class UpsertVisualizationJob(
 
     // Note [A Body Visualization Is Served From The Stored Sample]
     val sampledBody =
-      ProgramExecutionSupport.sampledBody(
+      CallSamplesOfRun.sampledBody(
         config.executionContextId,
         expressionId
       )
@@ -380,12 +390,20 @@ class UpsertVisualizationJob(
     // in between did not see it (Note [A Body Visualization Is Served From
     // The Stored Sample])
     val cachedValue = sampledBody.flatMap(_ =>
-      ProgramExecutionSupport
+      CallSamplesOfRun
         .sampledBody(config.executionContextId, expressionId)
     ) match {
-      case Some(ProgramExecutionSupport.StoredValue(value)) => Some(value)
-      case Some(ProgramExecutionSupport.WaitsForSample)     =>
+      case Some(CallSamplesOfRun.StoredValue(value)) => Some(value)
+      case Some(CallSamplesOfRun.WaitsForSample)     =>
         // the run that answers the selection evaluates it
+        return None
+      case Some(CallSamplesOfRun.NoValue(message)) =>
+        CallSamplesOfRun.failNoValue(
+          config.executionContextId,
+          visualizationId,
+          expressionId,
+          message
+        )
         return None
       case None =>
         runtimeCache

@@ -738,10 +738,19 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
    * Limit: the window is not tied to the caller's loop itself (the
    * instrument API offers no event when that loop returns, and the frame of
    * the loop has no stable identity). A closure that escapes the tail call
-   * and is called before the program's next regular event (by library code
-   * inside an expression that has no id) is counted in the sampled call. In
-   * the IDE every expression has an id, so the window ends as soon as the
-   * expression that returned the closure completes.
+   * and is called before the program's next regular event is counted in the
+   * sampled call: by library code inside an expression that has no id, or
+   * by a library function (`closures.map c-> c 1`) applied to the result of
+   * a binding that has no id, so that nothing is reported between the host
+   * and that call (pinned by the test "count escaped closures invoked by a
+   * library function before the next id"). In the IDE every expression has
+   * an id, so the window ends as soon as the expression that returned the
+   * closure completes. Tying the window to the loop would need a hook in
+   * LoopingCallOptimiserNode, which is the interpreter's code, not the
+   * instrument's: a callback there, even one guarded by an Assumption that
+   * costs nothing while no lambda is sampled, adds a path to every tail call
+   * of every program and an interpreter-to-instrument contract for one
+   * limit that the IDE's ids already close; it was left out.
    */
 
   /* Note [A Skipped Call Costs A Field Read]
@@ -967,6 +976,15 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final Timer timer;
     private final int lambda;
     private final UUID id;
+
+    /*
+     * When the expression was entered in the sampled call, for its execution time only. One field
+     * per node, not per run, and that is enough: the node belongs to one binding (one run, or one
+     * context's session), whose counters sample one call of the lambda at a time and only on the
+     * owner thread (`isSampling`), and an expression is evaluated once per call. A recursive call
+     * of the lambda inside the sampled call is not sampled, so it does not write the field; a run
+     * that adopts the session writes it only after the run before it has stopped.
+     */
     private long started;
 
     SampledValueNode(EventContext context, Counters counters, Timer timer, int lambda, UUID id) {

@@ -1959,7 +1959,7 @@ class RuntimeCallSampleTest
     (program, samplesIn(responses).head)
   }
 
-  // Note [A Run That Keeps The Host Sends The Stored Sample Again]
+  // Note [A Stored Sample Is Replayed Whole Or Not At All]
   it should "send the stored sample again for a recompute that answers the host from the cache" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
@@ -3092,6 +3092,276 @@ class RuntimeCallSampleTest
         Seq(sampled(lambda, call, 3))
       )
     }
+  }
+
+  // === Council round 2 =====================================================
+
+  /** A program calling the named lambda `f` from a cached binding and from a
+    * statement that is not a binding. The second call site has no id: with
+    * one, a call in tail position of `main` runs twice, with or without a
+    * selection (seen while writing this test; not of call samples).
+    *
+    * @param secondLine the statement holding the second call site, where
+    *                   `SECOND` stands for `(log "second" [100, 200]).map f`
+    */
+  private def nonBindingHostProgram(secondLine: String): Program = {
+    val lambda = "item-> item * rate"
+    val second = "(log \"second\" [100, 200]).map f"
+    new Program(
+      s"""    rate = 2
+         |    f = $lambda
+         |    first = (log "first" [1, 2]).map f
+         |    ${secondLine.replace("SECOND", second)}
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        (
+          "first",
+          "(log \"first\" [1, 2]).map f",
+          "(log \"first\" [1, 2]).map f"
+        )
+      ),
+      trailer = "\nlog name xs =\n    IO.println name\n    xs\n"
+    )
+  }
+
+  // Item 1a: a call site that is not a binding is never cached, so a stored
+  // sample of the lambda can never be replayed whole
+  it should "count every call again when a call site of the lambda is not a binding" in {
+    for (
+      secondLine <- Seq(
+        "SECOND",
+        "IO.println (SECOND)\n    first"
+      )
+    ) {
+      val program   = nonBindingHostProgram(secondLine)
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      val lambdaId = program.id("lambda")
+      withClue(s"`$secondLine`: ") {
+        briefs(setCallSamples(contextId, lambdaId -> 3)) shouldEqual Seq(
+          sampled(lambdaId, 3, 4)
+        )
+        context.out.reset()
+        briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 3, 4))
+        // the cached host ran again with the other one
+        outputCount("first") shouldEqual 1
+      }
+    }
+  }
+
+  /** The map program with a slow binding after the host, `pause`, that
+    * prints `pause` and waits.
+    */
+  private def pausedMapProgram: Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = wait "pause"
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("pause", "pause = wait \"pause\"", "wait \"pause\"")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n",
+      trailer =
+        "\nwait name =\n    IO.println name\n    Thread.sleep 1500\n    name\n"
+    )
+  }
+
+  /** Starts a live recompute of `pause` alone, which no selection change
+    * aborts, and waits until it is paused.
+    */
+  private def startPausedRecompute(contextId: UUID, program: Program): Unit = {
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(
+            Api.InvalidatedExpressions.Expressions(
+              Vector(program.id("pause")),
+              "test"
+            )
+          ),
+          Some(Api.ExecutionEnvironment.Live()),
+          Seq()
+        )
+      )
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while (outputCount("pause") < 1) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("The recompute did not reach `pause`")
+      }
+      Thread.sleep(20)
+    }
+  }
+
+  // Item 1b and item 4: a run that replays a stored sample sends the entry
+  // it captured when it started, and publishes only what it may store
+  it should "send the replayed entry it started with when the selections change during the run" in {
+    for (change <- Seq("clear", "step")) {
+      context.close()
+      startContext(sequential = false)
+      val program   = pausedMapProgram
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      val lambdaId      = program.id("lambda")
+      val (_, revision) = sendCallSamples(contextId, lambdaId -> 2)
+      receiveExecution(contextId)
+      val (visGross, served) = attachServed(contextId, program.id("gross"))
+      visualizationTexts(served, visGross) shouldEqual Seq("16")
+      furtherRuns(contextId)
+
+      // the recompute replays the stored sample of call 2; the client
+      // changes the selections while it waits in `pause`
+      startPausedRecompute(contextId, program)
+      if (change == "clear") sendCallSamples(contextId)
+      else sendCallSamples(contextId, lambdaId -> 3)
+      val first     = receiveExecution(contextId)
+      val (_, rest) = drainFor(contextId)
+      withClue(s"$change: ") {
+        val old = sampleUpdates(first ++ rest).filter(_.revision == revision)
+        old.size shouldEqual 1
+        old.head.samples.map(brief) shouldEqual Seq(sampled(lambdaId, 2, 3))
+        valueIn(old.head.samples.head, program.id("gross")) should not be empty
+        // the run that answers the old revision publishes nothing
+        visualizationTexts(first ++ rest, visGross) should not contain "16"
+        if (change == "step") {
+          visualizationTexts(first ++ rest, visGross) shouldEqual Seq("40")
+        }
+      }
+    }
+  }
+
+  // Item 9: a run that fails before the shown function answers its
+  // selections as not evaluated
+  it should "answer the selections of a run that fails in a lower frame" in {
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    other = helper prices
+         |    other
+         |""".stripMargin,
+      Seq(
+        ("other", "other = helper prices", "helper prices"),
+        ("lambda", "item-> item * 2", "item-> item * 2")
+      ),
+      trailer = "\nhelper xs = xs.map item-> item * 2\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    push(contextId, Api.StackItem.LocalCall(program.id("other")))
+    val lambdaId = program.id("lambda")
+    briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
+      sampled(lambdaId, 2, 3)
+    )
+
+    // `main` is renamed: the bottom frame fails
+    val at = program.position("main =")
+    editFile(at, model.Position(at.line, at.character + 4), "renamed")
+    val responses = receiveExecution(contextId)
+    responses.last should matchPattern {
+      case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) =>
+    }
+    briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+  }
+
+  /** Whether a visualization was told it failed. */
+  private def visualizationFailures(
+    responses: Seq[Api.Response],
+    visualizationId: UUID
+  ): Seq[String] =
+    responses.collect {
+      case Api.Response(
+            None,
+            Api.VisualizationEvaluationFailed(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              message,
+              _
+            )
+          ) =>
+        message
+    }
+
+  // m1: a body visualization with no value in the sampled call is told so
+  it should "fail a body visualization whose expression has no value in the sampled call" in {
+    val lambda =
+      "item->\n        r = if item > 10 then item * 2 else item - 1\n        r"
+    val program = lambdaProgram(
+      "[12.5, 8, 20]",
+      s"prices.map $lambda",
+      Seq(("lambda", lambda, lambda), ("big", lambda, "item * 2"))
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+
+    // call 2 (8) takes the other branch: attached, it is failed at once
+    setCallSamples(contextId, lambdaId -> 2)
+    val (visBig, attached) = attachServed(contextId, program.id("big"))
+    visualizationFailures(attached, visBig) should not be empty
+    furtherRuns(contextId) shouldEqual 0
+
+    // a value, then a step to a call without one
+    visualizationTexts(
+      setCallSamples(contextId, lambdaId -> 3),
+      visBig
+    ) shouldEqual
+    Seq("40")
+    val back = setCallSamples(contextId, lambdaId -> 2)
+    visualizationTexts(back, visBig) shouldBe empty
+    visualizationFailures(back, visBig) should not be empty
+
+    // and beyond the total: not reached
+    val beyond = setCallSamples(contextId, lambdaId -> 9)
+    briefs(beyond) shouldEqual Seq(notReached(lambdaId, 9, 3))
+    visualizationFailures(beyond, visBig) should not be empty
+  }
+
+  // Item 6: the continuation window ends at the next expression the regular
+  // binding reports (Note [The Continuation Of A Sampled Call]). Closures
+  // that escape the outer lambda's calls and are invoked by a library
+  // function before any expression with an id is reported are counted as
+  // the inner lambda's calls within the outer's sampled call: both of them
+  // here, where the answer is `notReached` with 0. A documented limit,
+  // pinned here
+  it should "count escaped closures invoked by a library function before the next id (documented limit)" in {
+    val outer =
+      "row->\n        inner = v-> v * 10\n        @Tail_Call identity inner"
+    // `closures` has no id: nothing the regular binding reports comes
+    // between the sampled call and the closures' calls inside `map`
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    closures = rows.map $outer
+         |    applied = closures.map c-> c 1
+         |    applied
+         |""".stripMargin,
+      Seq(
+        ("outer", outer, outer),
+        ("inner", "inner = v-> v * 10", "v-> v * 10"),
+        ("applied", "closures.map c-> c 1", "closures.map c-> c 1")
+      ),
+      trailer = "\nidentity x = x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val responses = setCallSamples(
+      contextId,
+      program.id("outer") -> 2,
+      program.id("inner") -> 1
+    )
+    briefs(responses) should contain theSameElementsAs Seq(
+      sampled(program.id("outer"), 2, 2),
+      sampled(program.id("inner"), 1, 2)
+    )
   }
 
   // === Benchmark ===========================================================

@@ -99,6 +99,7 @@ class ExecutionContextManager {
     * bindings are of the old one. The selections stay.
     */
   private def forgetCallSamples(state: ExecutionContextState): Unit = {
+    state.stackEpoch += 1
     state.callSampleStore.clear()
     state.closeCallSampleSession()
   }
@@ -241,32 +242,166 @@ class ExecutionContextManager {
     state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
       params.selections.get(lambdaId).contains(stored.sample.requestedCall)
     }
+    // the body ids hold the module IR: only those of selected lambdas stay
+    state.callSampleBodyIds.filterInPlace { case (lambdaId, _) =>
+      params.selections.contains(lambdaId)
+    }
     if (params.selections.isEmpty) {
       // without selections the runs bind as without sampling
       state.closeCallSampleSession()
     }
-    val changed = params.selections.exists { case (lambdaId, call) =>
+    params.selections.exists { case (lambdaId, call) =>
       !before.get(lambdaId).contains(call)
     }
-    if (changed) {
-      // Note [A Superseded Run Writes No Cache] in ExecutionService
-      state.callSampleGeneration.incrementAndGet()
+  }
+
+  /** Takes what a run needs of the context's call samples, in one step (Note
+    * [A Run Owns One Snapshot] in CallSamplesOfRun), and numbers the run.
+    *
+    * @param contextId the identifier of the execution context
+    * @return the run's snapshot
+    */
+  def snapshotCallSamples(contextId: ContextId): CallSampleSnapshot =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state) =>
+          state.lastCallSampleRun += 1
+          CallSampleSnapshot(
+            state.callSampleParams,
+            state.lastCallSampleRun,
+            state.stackEpoch,
+            state.callSampleStore.toMap,
+            state.callSampleGuard
+          )
+        case None =>
+          CallSampleSnapshot(
+            CallSampleParams.empty,
+            0,
+            0,
+            Map(),
+            new org.enso.interpreter.service.CallSampleGuard()
+          )
+      }
     }
-    changed
+
+  /** Whether the context still shows the function and selects the call a
+    * snapshot had for a lambda.
+    */
+  private def stillSelects(
+    state: ExecutionContextState,
+    snapshot: CallSampleSnapshot,
+    lambdaId: ExpressionId
+  ): Boolean =
+    state.stackEpoch == snapshot.stackEpoch &&
+    state.callSampleParams.selections.get(lambdaId) ==
+    snapshot.params.selections.get(lambdaId)
+
+  /** Stores what a run found, for the selections the context still has as
+    * the run started with them, and says which of the run's entries may be
+    * published (Note [A Run Owns One Snapshot] in CallSamplesOfRun).
+    *
+    * @param contextId the identifier of the execution context
+    * @param snapshot the run's snapshot
+    * @param fresh the run's new samples, by lambda
+    * @param replayed the stored samples the run sends again, by lambda
+    * @return the lambdas whose entry the context now stores: the fresh ones
+    *         stored, and the replayed ones still stored
+    */
+  def storeSamplesFor(
+    contextId: ContextId,
+    snapshot: CallSampleSnapshot,
+    fresh: Map[ExpressionId, StoredSample],
+    replayed: Map[ExpressionId, StoredSample]
+  ): Set[ExpressionId] =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state) =>
+          val stored = fresh.collect {
+            case (lambdaId, sample)
+                if stillSelects(state, snapshot, lambdaId) =>
+              state.callSampleStore.update(lambdaId, sample)
+              lambdaId
+          }
+          val kept = replayed.collect {
+            case (lambdaId, sample)
+                if stillSelects(state, snapshot, lambdaId) &&
+                state.callSampleStore.get(lambdaId).exists(_ eq sample) =>
+              lambdaId
+          }
+          (stored ++ kept).toSet
+        case None => Set()
+      }
+    }
+
+  /** Keeps a run's session for the context's next runs, closing the one it
+    * had, if the context still shows the function and has the selections the
+    * run started with.
+    *
+    * @param contextId the identifier of the execution context
+    * @param snapshot the run's snapshot
+    * @param session the session, or `None` to close the current one only
+    * @return whether the context took it; if not, nothing changed and the run
+    *         owns the session
+    */
+  def keepCallSampleSession(
+    contextId: ContextId,
+    snapshot: CallSampleSnapshot,
+    session: Option[
+      org.enso.polyglot.debugger.IdExecutionService.SamplingSession
+    ]
+  ): Boolean =
+    synchronized {
+      contexts.get(contextId) match {
+        case Some(state)
+            if state.stackEpoch == snapshot.stackEpoch &&
+            state.callSampleParams.selections == snapshot.params.selections =>
+          if (state.callSampleSession != session) {
+            state.closeCallSampleSession()
+            state.callSampleSession = session
+          }
+          true
+        case _ => false
+      }
+    }
+
+  /** The body ids of a selected lambda, read once per module IR.
+    *
+    * @param contextId the identifier of the execution context
+    * @param lambdaId the lambda
+    * @param ir the module IR they are read from
+    * @param read reads them
+    * @return the ids
+    */
+  def bodyIdsOf(
+    contextId: ContextId,
+    lambdaId: ExpressionId,
+    ir: AnyRef,
+    read: java.util.function.Supplier[Set[ExpressionId]]
+  ): Set[ExpressionId] = {
+    val known = synchronized {
+      contexts.get(contextId).flatMap(_.callSampleBodyIds.get(lambdaId))
+    }
+    known match {
+      case Some((seen, ids)) if seen eq ir => ids
+      case _ =>
+        val ids = read.get()
+        synchronized {
+          contexts.get(contextId).foreach { state =>
+            if (state.callSampleParams.selections.contains(lambdaId)) {
+              state.callSampleBodyIds.update(lambdaId, (ir, ids))
+            }
+          }
+        }
+        ids
+    }
   }
 
   /** @param contextId the identifier of the execution context
-    * @return the generation counter of the context's runs (Note [A Superseded
-    *         Run Writes No Cache] in ExecutionService)
+    * @return how many lambdas' body ids the context keeps
     */
-  def getCallSampleGeneration(
-    contextId: ContextId
-  ): java.util.concurrent.atomic.AtomicLong =
+  def bodyIdCacheSize(contextId: ContextId): Int =
     synchronized {
-      contexts
-        .get(contextId)
-        .map(_.callSampleGeneration)
-        .getOrElse(new java.util.concurrent.atomic.AtomicLong())
+      contexts.get(contextId).map(_.callSampleBodyIds.size).getOrElse(0)
     }
 
   /** @param contextId the identifier of the execution context

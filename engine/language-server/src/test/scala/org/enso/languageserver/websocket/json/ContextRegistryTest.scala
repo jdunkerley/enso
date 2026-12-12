@@ -674,7 +674,7 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
         runtimeConnectorProbe.receiveN(1).head match {
           case Api.Request(
                 requestId,
-                Api.SetCallSamplesRequest(`contextId`, 12, selections)
+                Api.SetCallSamplesRequest(`contextId`, 12, selections, _)
               ) =>
             selections shouldEqual Vector(
               Api.CallSampleSelection(lambdaId, 2),
@@ -708,7 +708,7 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
         runtimeConnectorProbe.receiveN(1).head match {
           case Api.Request(
                 requestId,
-                Api.SetCallSamplesRequest(`contextId`, 13, Vector())
+                Api.SetCallSamplesRequest(`contextId`, 13, Vector(), _)
               ) =>
             requestId
           case msg =>
@@ -719,6 +719,38 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
         Api.SetCallSamplesResponse(contextId)
       )
       client.expectJson(json.ok(3))
+    }
+
+    // round 2, item 7: the receive order is stamped when the request arrives
+    "set call samples: stamp the order the requests arrive in" in {
+      val client    = getInitialisedWsClient()
+      val contextId = createContext(client)
+
+      for ((revision, id) <- Seq((21, 2), (22, 3), (23, 4))) {
+        client.send(
+          json"""
+            { "jsonrpc": "2.0",
+              "method": "executionContext/setCallSamples",
+              "id": $id,
+              "params": {
+                "contextId": $contextId,
+                "revision": $revision,
+                "selections": []
+              }
+            }
+            """
+        )
+      }
+      val received = runtimeConnectorProbe.receiveN(3).map {
+        case Api.Request(_, Api.SetCallSamplesRequest(`contextId`, r, _, o)) =>
+          (r, o)
+        case msg =>
+          fail(s"Unexpected message: $msg")
+      }
+      val orders = received.sortBy(_._1).map(_._2)
+      all(orders) should be > 0L
+      orders shouldEqual orders.sorted
+      orders.distinct.size shouldEqual 3
     }
 
     "set call samples: answer an invalid call with 2008" in {
@@ -743,7 +775,7 @@ class ContextRegistryTest extends BaseServerTest with ReportLogsOnFailure {
         runtimeConnectorProbe.receiveN(1).head match {
           case Api.Request(
                 requestId,
-                Api.SetCallSamplesRequest(`contextId`, 1, _)
+                Api.SetCallSamplesRequest(`contextId`, 1, _, _)
               ) =>
             requestId
           case msg =>

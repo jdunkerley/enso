@@ -83,11 +83,13 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
     SamplingSession get();
 
     /**
-     * Keeps a session for the context's next runs, closing the one it had.
+     * Keeps a session for the context's next runs, closing the one it had, if the context's
+     * selections are still those the run started with.
      *
      * @param session the new session, or {@code null} to only close the old one
+     * @return whether the context took it; if not, the run owns the session
      */
-    void set(SamplingSession session);
+    boolean set(SamplingSession session);
   }
 
   /** A value recorded in the sampled call, with what its later description needs. */
@@ -106,6 +108,12 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
   private List<SampledLambda> lambdas = List.of();
   private Module module;
   private Counters counters;
+  // copied from the counters before the session is released (round 2, item 3)
+  private int[] totals;
+  private int[] failures;
+  private int[] firstFailures;
+  // a session the context did not take: closed by the run once it is stopped
+  private SamplingSession owned;
   private boolean[] created;
   private List<Map<UUID, Recorded>> recorded;
   private List<Map<UUID, Object>> functionCalls;
@@ -116,7 +124,7 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
    * @param selections the selected call of each lambda
    * @param resolve finds the selected lambdas in the modules; called when the run enters the
    *     function (Note [Selections Are Resolved When The Run Enters The Function] in
-   *     ProgramExecutionSupport)
+   *     CallSamplesOfRun)
    * @param describe turns a recorded value and its captured panic trace (or {@code null}) into the
    *     update a client receives; called after the program has finished (Note [A Sampled Value Is
    *     Described After The Program])
@@ -153,10 +161,34 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
    * @param session the session, or {@code null} to close the old one only
    */
   public void keepSession(SamplingSession session) {
-    if (slot != null) {
-      slot.set(session);
-    } else if (session != null) {
+    var kept = slot != null && slot.set(session);
+    if (!kept && session != null) {
+      owned = session;
+    }
+  }
+
+  /**
+   * Closes the session the context did not take, once the run has stopped it (Note [A Run Owns One
+   * Snapshot] in CallSamplesOfRun).
+   */
+  public void closeOwnedSession() {
+    var session = owned;
+    owned = null;
+    if (session != null) {
       session.close();
+    }
+  }
+
+  /**
+   * Copies the counts of the run's calls. Called before the run releases its session: a kept
+   * session's counters are reset by the next run that starts it.
+   */
+  public void captureCounts() {
+    var c = counters;
+    if (c != null && totals == null) {
+      totals = c.total.clone();
+      failures = c.failed.clone();
+      firstFailures = c.firstFailed.clone();
     }
   }
 
@@ -354,12 +386,14 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
   }
 
   /**
-   * The description of one recorded value: the update the describer makes or, if it fails or makes
-   * none, the minimal one (Note [A Sampled Value Is Described After The Program]).
+   * The description of one recorded value: the update the describer makes or, if any part of it
+   * fails (the type lookup included) or it makes none, the minimal one (Note [A Sampled Value Is
+   * Described After The Program]). An interrupt goes on.
    *
    * @param describe the describer
    * @param describeMinimally the minimal describer
-   * @param value the value
+   * @param value makes the value to describe, with its type
+   * @param untyped makes the value without a type, for when the type lookup fails
    * @param trace the captured panic trace, or {@code null}
    * @param failed told of a failed description
    * @return the update
@@ -367,20 +401,66 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
   static Object describeOne(
       BiFunction<ExpressionValue, Object, Object> describe,
       Function<ExpressionValue, Object> describeMinimally,
-      ExpressionValue value,
+      Supplier<ExpressionValue> value,
+      Supplier<ExpressionValue> untyped,
       Object trace,
-      java.util.function.Consumer<RuntimeException> failed) {
+      java.util.function.Consumer<Throwable> failed) {
+    ExpressionValue typed = null;
     try {
-      var update = describe.apply(value, trace);
+      typed = value.get();
+      var update = describe.apply(typed, trace);
       if (update != null) {
         return update;
       }
-    } catch (ThreadInterruptedException e) {
-      throw e;
-    } catch (RuntimeException e) {
+    } catch (Throwable e) {
+      rethrowIfInterrupt(e);
       failed.accept(e);
     }
-    return describeMinimally.apply(value);
+    if (typed != null) {
+      try {
+        return describeMinimally.apply(typed);
+      } catch (Throwable e) {
+        rethrowIfInterrupt(e);
+        failed.accept(e);
+      }
+    }
+    return describeMinimally.apply(untyped.get());
+  }
+
+  /**
+   * Throws the interrupt a failure is or carries, keeping the thread's flag; returns otherwise.
+   *
+   * @param e the failure
+   */
+  static void rethrowIfInterrupt(Throwable e) {
+    for (var cause = e; cause != null; cause = cause.getCause()) {
+      if (cause instanceof ThreadInterruptedException interrupt) {
+        throw interrupt;
+      }
+      if (cause instanceof InterruptedException) {
+        Thread.currentThread().interrupt();
+        throw new ThreadInterruptedException(cause);
+      }
+      if (cause.getCause() == cause) {
+        break;
+      }
+    }
+  }
+
+  /**
+   * Describes what was observed, never failing the run: a failure is logged, and an interrupt goes
+   * on (round 2, item 5).
+   */
+  void finishQuietly() {
+    try {
+      finish();
+    } catch (Throwable e) {
+      rethrowIfInterrupt(e);
+      LOGGER.warn("Cannot describe the call samples of the run", e);
+      if (observed == null) {
+        observed = List.of();
+      }
+    }
   }
 
   /**
@@ -388,60 +468,60 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
    * finished.
    */
   void finish() {
-    if (counters == null) {
+    captureCounts();
+    // the bindings are gone: nothing counts any more, and a kept session's counters may already be
+    // another run's
+    counters = null;
+    if (totals == null) {
       observed = List.of();
       return;
     }
     var result = new ArrayList<Observed>();
-    runUncounted(
-        () -> {
-          for (var i = 0; i < lambdas.size(); i++) {
-            var updates = new ArrayList<Object>();
-            var raw = new LinkedHashMap<UUID, Object>();
-            for (var entry : recorded.get(i).entrySet()) {
-              var r = entry.getValue();
-              var value =
-                  new ExpressionValue(
-                      entry.getKey(),
-                      r.value(),
-                      ExecutionCallbacks.typeOf(r.value()),
-                      null,
-                      r.call(),
-                      null,
-                      new ProfilingInfo[] {
-                        r.nanos() >= 0 ? new ExecutionTime(r.nanos()) : ExecutionTime.empty()
-                      },
-                      false,
-                      -1.0,
-                      null);
-              updates.add(
-                  describeOne(
-                      describe,
-                      describeMinimally,
-                      value,
-                      r.trace(),
-                      e ->
-                          LOGGER.warn(
-                              "Cannot describe the sampled value of {}",
-                              value.getExpressionId(),
-                              e)));
-              raw.put(entry.getKey(), r.value());
-            }
-            result.add(
-                new Observed(
-                    lambdas.get(i).id(),
-                    counters.total[i],
-                    counters.failed[i],
-                    counters.firstFailed[i],
-                    created[i],
-                    java.util.Collections.unmodifiableList(updates),
-                    java.util.Collections.unmodifiableMap(raw),
-                    Set.copyOf(tailCalls.get(i))));
-          }
-        });
+    for (var i = 0; i < lambdas.size(); i++) {
+      var updates = new ArrayList<Object>();
+      var raw = new LinkedHashMap<UUID, Object>();
+      for (var entry : recorded.get(i).entrySet()) {
+        var id = entry.getKey();
+        var r = entry.getValue();
+        updates.add(
+            describeOne(
+                describe,
+                describeMinimally,
+                () -> valueOf(id, r, ExecutionCallbacks.typeOf(r.value())),
+                () -> valueOf(id, r, null),
+                r.trace(),
+                e -> LOGGER.warn("Cannot describe the sampled value of {}", id, e)));
+        raw.put(id, r.value());
+      }
+      result.add(
+          new Observed(
+              lambdas.get(i).id(),
+              totals[i],
+              failures[i],
+              firstFailures[i],
+              created[i],
+              java.util.Collections.unmodifiableList(updates),
+              java.util.Collections.unmodifiableMap(raw),
+              Set.copyOf(tailCalls.get(i))));
+    }
     observed = List.copyOf(result);
     recorded = null;
     functionCalls = null;
+  }
+
+  private static ExpressionValue valueOf(
+      UUID id, Recorded r, org.enso.interpreter.instrument.TypeInfo type) {
+    return new ExpressionValue(
+        id,
+        r.value(),
+        type,
+        null,
+        r.call(),
+        null,
+        new ProfilingInfo[] {r.nanos() >= 0 ? new ExecutionTime(r.nanos()) : ExecutionTime.empty()},
+        false,
+        -1.0,
+        null);
   }
 
   /**
