@@ -281,3 +281,22 @@ test('the write entry point of every widget edit refuses a body node, whether or
   if (!result.ok) expect(result.error.message()).toContain('read-only')
   expect(ast.code()).toBe(before)
 })
+
+test('a body node gets no cached appearance and is never the edited node', () => {
+  const ctx = setup()
+  const appearance = { icon: 'x' } as never
+  ctx.store.setNodeCachedAppearances(
+    new Map([
+      [ctx.nodeId('grossExpr'), appearance],
+      [ctx.nodeId('rate'), appearance],
+    ]),
+  )
+  const metadataOf = (name: 'grossExpr' | 'rate') =>
+    ctx.mod.get(ctx.store.db.idFromExternal(ctx.nodeId(name))!).nodeMetadata.get('cachedAppearance')
+  expect(metadataOf('grossExpr')).toBeUndefined()
+  expect(metadataOf('rate')).toBeDefined()
+  ctx.store.setEditedNode(ctx.nodeId('grossExpr'), 0)
+  expect(ctx.store.editedNodeInfo).toBeUndefined()
+  ctx.store.setEditedNode(ctx.nodeId('rate'), 0)
+  expect(ctx.store.editedNodeInfo?.id).toBe(ctx.nodeId('rate'))
+})

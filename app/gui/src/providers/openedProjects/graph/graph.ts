@@ -504,6 +504,7 @@ export function createGraphStore(
   function setNodeCachedAppearances(appearances: ReadonlyMap<NodeId, CachedAppearance>) {
     module.batchEdits(() => {
       for (const [nodeId, appearance] of appearances) {
+        if (isFrameBodyNode(nodeId)) continue
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('cachedAppearance', appearance)
       }
     }, 'local:derivedMetadata')
@@ -829,6 +830,8 @@ export function createGraphStore(
       console.warn('setEditedNode: cursorPosition is null')
       return
     }
+    // A body node is read-only: nothing is edited there.
+    if (isFrameBodyNode(id)) return
     editedNodeInfo.value = { id, initialCursorPos: cursorPosition }
   }
 
