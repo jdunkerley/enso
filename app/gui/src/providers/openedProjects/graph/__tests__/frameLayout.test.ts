@@ -2,8 +2,14 @@ import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import {
+  CHIP_HEIGHT,
+  CONTROLS_GAP,
   DEFAULT_BODY_NODE_SIZE,
+  FRAME_ARROW_ROOM,
+  FRAME_GRIP_OUTSET,
+  FRAME_GRIP_SIZE,
   FRAME_PADDING_X,
+  FRAME_RETURN_INSET,
   HOST_MESSAGE_GAP,
   HOST_VISUALIZATION_GAP,
   NODE_MESSAGE_GAP,
@@ -15,86 +21,123 @@ import {
 } from '../frameLayout'
 
 const HOST = new Rect(new Vec2(100, 50), new Vec2(180, 32))
+const frameOf = (extra: Partial<Parameters<typeof layoutFrame>[0]> = {}) =>
+  layoutFrame({ hostNode: HOST, inputCount: 1, body: [], ...extra })
 
-test("the frame is attached to its host: the node sits in the frame's top-left corner", () => {
-  const layout = layoutFrame({ hostNode: HOST, inputNames: ['item'], body: [] })
-  // The frame's top and left edges are the node's: the node is the frame's header.
+test("the frame spans the node's natural width with the arrow, from the node's top and left", () => {
+  const layout = frameOf()
+  // The node spans the frame: the frame's top and left edges are the node's, and the frame is
+  // at least as wide as the node's natural content, with room for the collapse arrow.
   expect(layout.rect.top).toBe(HOST.top)
   expect(layout.rect.left).toBe(HOST.left)
-  // The node, a gap and the call picker fit on one row.
-  expect(layout.rect.right).toBeGreaterThanOrEqual(HOST.right + FRAME_PADDING_X + 150)
-  // The picker's row is centred on the node.
-  expect(layout.controlsTop + STEPPER_HEIGHT / 2).toBe(HOST.center().y)
-  // The chips are below the node, clear of the host's component menu, which hangs below the
-  // node's left end (some 32px wide).
-  const [chip] = layout.inputs
-  expect(chip!.top).toBeGreaterThan(HOST.bottom)
-  expect(chip!.left - layout.rect.left).toBeGreaterThanOrEqual(40)
-})
-
-test("the output port is on the frame's bottom edge, at the x of the node's own port", () => {
-  const layout = layoutFrame({
-    hostNode: HOST,
-    inputNames: ['item'],
-    body: [{ size: new Vec2(150, 32) }],
-  })
-  // Nothing in the frame reaches the port: the return chip is clear of the bottom edge.
-  expect(layout.returnChip.bottom).toBeLessThan(layout.rect.bottom)
-})
-
-test('a wide host widens its frame', () => {
+  expect(layout.rect.width).toBeGreaterThanOrEqual(HOST.width + FRAME_ARROW_ROOM)
+  // A wide node makes it wider, whatever the bottom row needs.
   const wide = new Rect(new Vec2(100, 50), new Vec2(600, 32))
-  const layout = layoutFrame({ hostNode: wide, inputNames: ['item'], body: [] })
-  expect(layout.rect.right).toBeGreaterThanOrEqual(wide.right + FRAME_PADDING_X)
+  expect(frameOf({ hostNode: wide }).rect.width).toBe(600 + FRAME_ARROW_ROOM)
 })
 
-test("a tall host's frame starts at its top, the picker centred on it, its content below it", () => {
-  const tall = new Rect(new Vec2(100, 50), new Vec2(180, 120))
-  const layout = layoutFrame({ hostNode: tall, inputNames: ['item'], body: [] })
-  expect(layout.rect.top).toBe(tall.top)
-  expect(layout.controlsTop + STEPPER_HEIGHT / 2).toBe(tall.center().y)
-  expect(layout.inputs[0]!.top).toBeGreaterThan(tall.bottom)
-})
-
-test('inputs sit in a row, body nodes are stacked below them, the return chip is under the last', () => {
-  const sizes = [new Vec2(150, 32), new Vec2(120, 40)]
-  const layout = layoutFrame({
-    hostNode: HOST,
-    inputNames: ['accumulator', 'item'],
-    body: sizes.map((size) => ({ size })),
+test('the parameter chips are in the row: their edges start at the bottom of the node row', () => {
+  const layout = frameOf({
+    inputCount: 2,
+    inputPlaces: [
+      { x: 60, width: 48 },
+      { x: 120, width: 70 },
+    ],
   })
   const [first, second] = layout.inputs
-  expect(first!.width).toBe(chipWidth('accumulator'))
-  expect(second!.top).toBe(first!.top)
-  expect(second!.left).toBeGreaterThan(first!.right)
-  expect(first!.top).toBeGreaterThan(HOST.bottom)
+  // Each rectangle is the chip's column from the node's top to the bottom of the node's row.
+  expect(first!.left).toBe(HOST.left + 60)
+  expect(first!.width).toBe(48)
+  expect(second!.left).toBe(HOST.left + 120)
+  expect(second!.width).toBe(70)
+  expect(first!.top).toBe(HOST.top)
+  expect(first!.bottom).toBe(HOST.bottom)
+  expect(second!.bottom).toBe(HOST.bottom)
+})
 
+test('the return chip is docked on the frame bottom edge at the right end, inset as the icon is', () => {
+  const layout = frameOf({ body: [{ size: new Vec2(150, 32) }] })
+  const chip = layout.returnChip
+  expect(chip.width).toBe(chipWidth('return'))
+  expect(chip.height).toBe(CHIP_HEIGHT)
+  // Its bottom edge is the frame's, and its right edge is the icon's inset from the frame's right.
+  expect(chip.bottom).toBe(layout.rect.bottom)
+  expect(layout.rect.right - chip.right).toBe(FRAME_RETURN_INSET)
+  expect(FRAME_RETURN_INSET).toBe(4)
+  // The edge from the last body node ends in its top.
+  const last = layout.body[0]!
+  expect(chip.top).toBeGreaterThan(last.y + 32)
+})
+
+test('the call picker is docked on the bottom edge, left of return, centred on it', () => {
+  const layout = frameOf()
+  const chip = layout.returnChip
+  expect(layout.controlsTop + STEPPER_HEIGHT / 2).toBe(chip.center().y)
+  // Its place ends a gap left of the return chip, and leaves the frame's left padding.
+  expect(layout.rect.right - layout.controlsRight).toBe(chip.left - CONTROLS_GAP)
+  expect(layout.rect.right - layout.controlsRight - 210).toBeGreaterThanOrEqual(
+    layout.rect.left + FRAME_PADDING_X,
+  )
+})
+
+test('the body starts below the node row, a gap down for the chip edges, stacked in code order', () => {
+  const sizes = [new Vec2(150, 32), new Vec2(120, 40)]
+  const layout = frameOf({ body: sizes.map((size) => ({ size })) })
   const [top, bottom] = layout.body
-  expect(top!.y).toBeGreaterThan(first!.bottom)
+  expect(top!.y).toBeGreaterThan(HOST.bottom)
+  expect(top!.y - HOST.bottom).toBe(36)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
-  // The return chip is under the last body node, centred on it, inside the frame's bottom padding.
+  // The frame is tall enough for the body and the return chip, which is below the last node.
   expect(layout.returnChip.top).toBeGreaterThan(bottom!.y + sizes[1]!.y)
-  expect(layout.returnChip.center().x).toBe(bottom!.x + sizes[1]!.x / 2)
-  expect(layout.returnChip.width).toBe(chipWidth('return'))
-  expect(layout.returnChip.bottom).toBeLessThan(layout.rect.bottom)
+  expect(layout.rect.bottom).toBe(layout.returnChip.bottom)
+})
+
+test('a long body makes the frame wider than the node, and never narrower than its content', () => {
+  const layout = frameOf({ body: [{ size: new Vec2(900, 32) }] })
+  const [only] = layout.body
+  expect(layout.rect.right).toBeGreaterThanOrEqual(only!.x + 900 + FRAME_PADDING_X)
+})
+
+test("the frame is the larger of what fits its content and the user's size", () => {
+  const fit = frameOf()
+  expect(fit.contentSize.x).toBe(fit.rect.width)
+  expect(fit.contentSize.y).toBe(fit.rect.height)
+  // Larger in one direction: that one grows, the other stays; return and the picker stay docked.
+  const wider = frameOf({ userSize: { width: fit.rect.width + 200, height: 10 } })
+  expect(wider.rect.width).toBe(fit.rect.width + 200)
+  expect(wider.rect.height).toBe(fit.rect.height)
+  expect(wider.rect.right - wider.returnChip.right).toBe(FRAME_RETURN_INSET)
+  const taller = frameOf({ userSize: { width: 10, height: fit.rect.height + 120 } })
+  expect(taller.rect.width).toBe(fit.rect.width)
+  expect(taller.rect.height).toBe(fit.rect.height + 120)
+  expect(taller.returnChip.bottom).toBe(taller.rect.bottom)
+  expect(taller.controlsTop + STEPPER_HEIGHT / 2).toBe(taller.returnChip.center().y)
+  // Never below the content-fit size, whatever the user's size says.
+  const smaller = frameOf({ userSize: { width: 20, height: 20 } })
+  expect(smaller.rect.size).toEqual(fit.rect.size)
+})
+
+test("the resize grip hangs out of the corner by the return chip's inset: return cannot cover it", () => {
+  // The part of the grip inside the frame is as wide as the return chip's inset.
+  expect(FRAME_GRIP_SIZE - FRAME_GRIP_OUTSET).toBe(FRAME_RETURN_INSET)
 })
 
 test('an unmeasured body node takes the default size', () => {
   const layout = layoutFrame({
     hostNode: HOST,
-    inputNames: ['item'],
+    inputCount: 1,
     body: [{ size: undefined }, { size: undefined }],
   })
   expect(layout.body[1]!.y - layout.body[0]!.y).toBeGreaterThan(DEFAULT_BODY_NODE_SIZE.y)
 })
 
 test("the host's message hangs below the frame, and its visualization below that", () => {
-  const without = layoutFrame({ hostNode: HOST, inputNames: ['item'], body: [] })
+  const without = layoutFrame({ hostNode: HOST, inputCount: 1, body: [] })
   const withMessage = layoutFrame({
     hostNode: HOST,
     hostMessage: true,
-    inputNames: ['item'],
+    inputCount: 1,
     body: [],
   })
   // The message does not move the frame.
@@ -118,7 +161,7 @@ test('the frame contains the message of a body node, and the return chip is belo
   const messageWidth = 640
   const layout = layoutFrame({
     hostNode: HOST,
-    inputNames: ['item'],
+    inputCount: 1,
     body: [
       { size, hasMessage: true, messageWidth },
       { size, hasMessage: true, messageWidth },
@@ -132,19 +175,19 @@ test('the frame contains the message of a body node, and the return chip is belo
   expect(layout.rect.bottom).toBeGreaterThan(messageBottom(second!))
   expect(layout.returnChip.top).toBeGreaterThan(messageBottom(second!))
   expect(layout.rect.right).toBeGreaterThan(second!.x + messageWidth)
-  expect(layout.rect.bottom).toBeGreaterThan(layout.returnChip.bottom)
+  expect(layout.rect.bottom).toBe(layout.returnChip.bottom)
 })
 
 test('a body node without a message reserves no room for one', () => {
   const size = new Vec2(150, 32)
   const plain = layoutFrame({
     hostNode: HOST,
-    inputNames: ['item'],
+    inputCount: 1,
     body: [{ size }],
   })
   const withFlagOff = layoutFrame({
     hostNode: HOST,
-    inputNames: ['item'],
+    inputCount: 1,
     body: [{ size, hasMessage: false, messageWidth: 600 }],
   })
   expect(withFlagOff.rect.size).toEqual(plain.rect.size)

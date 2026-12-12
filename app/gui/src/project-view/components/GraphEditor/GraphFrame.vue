@@ -4,22 +4,30 @@ import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { FRAME_PADDING_X, RETURN_LABEL } from '$/providers/openedProjects/graph/frameLayout'
+import {
+  FRAME_GRIP_OUTSET,
+  FRAME_GRIP_SIZE,
+  RETURN_LABEL,
+} from '$/providers/openedProjects/graph/frameLayout'
+import { usePointer } from '@/composables/events'
+import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
-import { computed, onUnmounted, watch } from 'vue'
+import { computed } from 'vue'
 
 /**
- * An open function frame, attached to its host node (the node sits in its top-left corner): its
- * border, the quiet call picker on the node's row at the right, the lambda's parameters as input
- * chips and the `return` chip under the body. The body nodes are ordinary graph nodes, drawn by the
- * node layer on the places this frame's layout gives them. The host's value leaves from the host
- * node's own output port, as when the frame is closed.
+ * An open function frame, attached to its host node (the node spans the frame and is its header,
+ * with the lambda's parameters as chips in its row): the frame's border, and docked on its bottom
+ * edge the quiet call picker and, at the right end, the `return` chip; a grip in the bottom-right
+ * corner resizes it. The body nodes are ordinary graph nodes, drawn by the node layer on the places
+ * this frame's layout gives them. The host's value leaves from the host node's own output port, at
+ * the bottom left, as when the frame is closed.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 
 const graph = useGraphStore()
 const project = useProjectStore()
 const selection = useGraphSelection(true)
+const navigator = injectGraphNavigator(true)
 // Testing hook: an integration test makes the next frame fail to render once, to check that the
 // error boundary's "Try again" brings the graph back.
 if ((window as any)._mockFrameRenderError === true) {
@@ -73,52 +81,63 @@ const frameStyle = computed(() => ({
   '--node-group-color': hostColor.value,
 }))
 
-function relative(pos: { x: number; y: number }) {
-  return { left: `${pos.x - origin.value.x}px`, top: `${pos.y - origin.value.y}px` }
-}
-
-// The picker row is centred on the host node and right-aligned to the frame's inner padding.
+// The picker is docked on the bottom edge, left of the `return` chip, centred on it.
 const controlsStyle = computed(() => ({
   top: `${layout.value.controlsTop - origin.value.y}px`,
-  right: `${FRAME_PADDING_X}px`,
+  right: `${layout.value.controlsRight}px`,
 }))
-// The `return` chip is centred on the place the edge from the body ends.
+// The `return` chip is docked on the bottom edge at the right end: its bottom edge is the frame's.
 const returnStyle = computed(() => {
   const chip = layout.value.returnChip
   return {
-    ...relative({ x: chip.center().x, y: chip.top }),
+    left: `${chip.left - origin.value.x}px`,
+    top: `${chip.top - origin.value.y}px`,
     height: `${chip.height}px`,
-    transform: 'translateX(-50%)',
   }
 })
 
-const inputs = computed(() =>
-  props.openFrame.frame.inputs.map((input, index) => {
-    const rect = layout.value.inputs[index]
-    // The chip is as wide as its name: it is measured, and the layout places the next one after it.
-    return {
-      index,
-      name: input.name,
-      style: rect && { ...relative(rect.pos), height: `${rect.height}px` },
-    }
-  }),
-)
+// === Resizing ===
 
-function setInputWidth(index: number, width: number | undefined) {
-  graph.setFrameInputWidth(props.openFrame.hostId, index, width)
+const MIN_DRAG_EPSILON = 0.5
+let dragBase: { width: number; height: number } | undefined
+const grip = usePointer((pos, _event, type) => {
+  const host = props.openFrame.hostId
+  const scale = navigator?.scale ?? 1
+  switch (type) {
+    case 'start':
+      dragBase = { width: layout.value.rect.width, height: layout.value.rect.height }
+      return
+    case 'move': {
+      if (!dragBase) return
+      const content = layout.value.contentSize
+      graph.setFrameDraftSize(host, {
+        width: Math.max(content.x, dragBase.width + pos.relative.x / scale),
+        height: Math.max(content.y, dragBase.height + pos.relative.y / scale),
+      })
+      return
+    }
+    case 'stop': {
+      const content = layout.value.contentSize
+      const size = layout.value.rect
+      // Back at the content-fit size: automatic again, rather than a user size equal to it.
+      const automatic =
+        Math.abs(size.width - content.x) < MIN_DRAG_EPSILON &&
+        Math.abs(size.height - content.y) < MIN_DRAG_EPSILON
+      graph.setNodeFrameSize(
+        host,
+        automatic ? undefined : { width: size.width, height: size.height },
+      )
+      dragBase = undefined
+      return
+    }
+    case 'cancel':
+      graph.setFrameDraftSize(host, undefined)
+      dragBase = undefined
+  }
+})
+function resetSize() {
+  graph.setNodeFrameSize(props.openFrame.hostId, undefined)
 }
-// A parameter that is gone leaves its place's width behind: forgotten. (A renamed one is measured
-// afresh by its chip.)
-watch(
-  () => props.openFrame.frame.inputs.length,
-  (count, before) => {
-    for (let index = count; index < (before ?? 0); index++) setInputWidth(index, undefined)
-  },
-)
-// Reopened, the chips are measured afresh.
-onUnmounted(() =>
-  props.openFrame.frame.inputs.forEach((_, index) => setInputWidth(index, undefined)),
-)
 </script>
 
 <template>
@@ -155,18 +174,25 @@ onUnmounted(() =>
       </template>
     </div>
     <FrameInputChip
-      v-for="input in inputs"
-      :key="input.index"
-      :name="input.name"
-      :style="input.style"
-      @measured="setInputWidth(input.index, $event)"
-    />
-    <FrameInputChip
       class="returnChip"
       :name="RETURN_LABEL"
       :style="returnStyle"
       testId="frame-return"
-      @measured="() => {}"
+    />
+    <!-- The grip is in the corner, outside the `return` chip's inset. It is not the host's: the
+         pointer does not reach the canvas, and the host is not selected or dragged. -->
+    <div
+      class="grip"
+      data-testid="frame-resize-grip"
+      :style="{
+        width: `${FRAME_GRIP_SIZE}px`,
+        height: `${FRAME_GRIP_SIZE}px`,
+        right: `-${FRAME_GRIP_OUTSET}px`,
+        bottom: `-${FRAME_GRIP_OUTSET}px`,
+      }"
+      @pointerdown.stop.capture="selection?.deselectAll()"
+      @dblclick.stop="resetSize"
+      v-on="grip.events"
     />
   </div>
 </template>
@@ -191,6 +217,7 @@ onUnmounted(() =>
   position: absolute;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   height: 24px;
 }
@@ -206,9 +233,29 @@ onUnmounted(() =>
   white-space: nowrap;
 }
 
-/* The chip is display only. */
+/* The chip is display only, docked on the frame's bottom edge: flat bottom, rounded top. */
 .returnChip {
+  position: absolute;
   pointer-events: none;
+  border-radius: 12px 12px 0 0;
+  border-bottom: none;
+}
+
+.grip {
+  position: absolute;
+  pointer-events: all;
+  cursor: nwse-resize;
+  z-index: 1;
+  /* Two diagonal strokes, in the frame's own colour. */
+  background: linear-gradient(
+    135deg,
+    transparent 55%,
+    var(--frame-text-color) 55% 62%,
+    transparent 62% 76%,
+    var(--frame-text-color) 76% 83%,
+    transparent 83%
+  );
+  border-bottom-right-radius: var(--node-border-radius);
 }
 
 .notRun .returnChip {

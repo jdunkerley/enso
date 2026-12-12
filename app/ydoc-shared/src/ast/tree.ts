@@ -171,6 +171,11 @@ export interface NodeMetadataFields {
   frame?: { open: boolean; call?: number | undefined } | undefined
   /** The call the frame shows (1-based): view state, kept off the undo stack. */
   frameCall?: number | undefined
+  /**
+   * The size the user gave the open frame (the grip in its bottom-right corner), in scene px: the
+   * frame is the larger of this and the size that fits its content. Undoable, like the open flag.
+   */
+  frameSize?: { width: number; height: number } | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -182,6 +187,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   displaced: null,
   frame: null,
   frameCall: null,
+  frameSize: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

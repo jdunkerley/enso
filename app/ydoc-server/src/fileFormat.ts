@@ -65,6 +65,10 @@ const nodeMetadata = z
       .min(1)
       .optional()
       .catch(() => undefined),
+    frameSize: z
+      .object({ width: z.number().positive(), height: z.number().positive() })
+      .optional()
+      .catch(() => undefined),
   })
   .passthrough()
 

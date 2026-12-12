@@ -8,10 +8,12 @@ import {
   defineWidget,
   widgetProps,
 } from '$/providers/openedProjects/widgetRegistry'
+import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
+import { ArgumentInfoKey } from '@/util/callTree'
 import { computed, inject, provide } from 'vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -28,6 +30,9 @@ const host = computed(() => (hostId.value ? graph.db.nodeIdToNode.get(hostId.val
 const frame = computed(() => (hostId.value ? graph.db.getNodeFrame(hostId.value) : undefined))
 const open = computed(() => host.value?.frame?.open ?? false)
 const summary = computed(() => (frame.value ? frameSummary(frame.value) : undefined))
+// Open, the function argument reads in the node's row: its name, then the lambda's parameters.
+const argumentName = computed(() => props.input[ArgumentInfoKey]?.info?.name)
+const inputs = computed(() => frame.value?.inputs ?? [])
 
 function toggle() {
   if (!hostId.value) return
@@ -42,8 +47,9 @@ const FRAMED_LAMBDA = Symbol('framedLambda')
 /**
  * The lambda of a node's function frame (see `functionFrame.ts`): an arrow that opens the frame
  * below the node, and closes it. Closed, a block lambda shows its parameters and its number of
- * steps, and a one-line lambda its code; open, the frame shows the body, so the node shows only
- * the arrow.
+ * steps, and a one-line lambda its code. Open, the node spans its frame and the argument reads in
+ * its row: the argument's name as a quiet label, then the lambda's parameters as chips (the body's
+ * inputs); the arrow moves to the row's far right end (`GraphNode.vue`).
  */
 export const widgetDefinition = defineWidget(
   WidgetInput.astMatcher(Ast.OprApp),
@@ -65,7 +71,20 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div class="WidgetFunctionFrame widgetParent" :class="{ open }">
+  <div v-if="open" class="WidgetFunctionFrame widgetParent open">
+    <span v-if="argumentName" class="name widgetSingleLine" data-testid="frame-argument-name">
+      <span class="widgetApplyPadding">{{ argumentName }}</span>
+    </span>
+    <span class="chips widgetSingleLine">
+      <FrameInputChip
+        v-for="(input, index) in inputs"
+        :key="index"
+        :name="input.name"
+        :index="index"
+      />
+    </span>
+  </div>
+  <div v-else class="WidgetFunctionFrame widgetParent">
     <button
       class="toggle widgetApplyPadding"
       data-testid="frame-toggle"
@@ -76,15 +95,13 @@ export const widgetDefinition = defineWidget(
     >
       <SvgIcon name="chevron_right" class="arrow" />
     </button>
-    <template v-if="!open">
-      <span
-        v-if="summary"
-        class="summary widgetSingleLine widgetApplyPadding"
-        data-testid="frame-summary"
-        v-text="summary"
-      />
-      <NodeWidget v-else :input="props.input" />
-    </template>
+    <span
+      v-if="summary"
+      class="summary widgetSingleLine widgetApplyPadding"
+      data-testid="frame-summary"
+      v-text="summary"
+    />
+    <NodeWidget v-else :input="props.input" />
   </div>
 </template>
 
@@ -111,8 +128,18 @@ export const widgetDefinition = defineWidget(
   transition: transform 0.15s ease;
 }
 
-.open .arrow {
-  transform: rotate(90deg);
+/* The name of the argument, as an argument's own name is drawn (`WidgetArgumentName.vue`). */
+.name {
+  align-self: center;
+  padding-bottom: 2px;
+  opacity: 0.6;
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.chips {
+  gap: 6px;
+  padding: 0 4px;
 }
 
 .summary {

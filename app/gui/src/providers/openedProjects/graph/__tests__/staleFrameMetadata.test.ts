@@ -11,7 +11,11 @@ const HOST = 'host' as NodeId
 /** A graph database of one node, `HOST`, whose lambda (and so its frame) the test adds and removes. */
 function setup(
   code: string,
-  meta: { frame?: { open: boolean; call: number }; frameCall?: number } = {
+  meta: {
+    frame?: { open: boolean; call: number }
+    frameCall?: number
+    frameSize?: { width: number; height: number }
+  } = {
     frame: { open: true, call: 3 },
   },
 ) {
@@ -19,6 +23,7 @@ function setup(
   const node = shallowReactive({
     frame: meta.frame as { open: boolean; call: number } | undefined,
     frameCall: meta.frameCall as number | undefined,
+    frameSize: meta.frameSize,
     frameHost: undefined,
     outerAst,
   })
@@ -76,6 +81,15 @@ describe('useStaleFrameMetadata', () => {
   test('clears a saved call that undo left without its open flag', async () => {
     // Undo removed `frame` and left `frameCall`, which is off the undo stack.
     const { clear, edit } = setup('prices.map item-> item * 2', { frameCall: 3 })
+    await edit('prices.map item', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
+  test('clears the size the user gave a frame with the lambda it was given for', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2', {
+      frameSize: { width: 400, height: 300 },
+    })
     await edit('prices.map item', false)
     await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
     expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])

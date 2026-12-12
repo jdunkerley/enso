@@ -55,20 +55,32 @@ export function useFrames(
   bodyNotRun: (hostId: NodeId) => boolean = () => false,
 ) {
   /**
-   * The measured width of each frame's input chips, by host and position: two parameters may have
-   * the same name (`_-> _-> …`). A chip that changes its parameter is measured again.
+   * The measured place of each frame's parameter chips in the host's row (left edge from the node's
+   * left, width, in scene px), by host and position: two parameters may have the same name
+   * (`_-> _-> …`). A chip that changes its parameter is measured again.
    */
-  const inputWidths = shallowReactive(new Map<NodeId, ReadonlyMap<number, number>>())
+  const inputPlaces = shallowReactive(new Map<NodeId, ReadonlyMap<number, InputPlace>>())
 
-  /** Record the measured width of the chip of a frame's parameter; `undefined` when it is gone. */
-  function setInputWidth(hostId: NodeId, index: number, width: number | undefined) {
-    const old = inputWidths.get(hostId)
-    if (old?.get(index) === width) return
-    const widths = new Map(old)
-    if (width == null) widths.delete(index)
-    else widths.set(index, width)
-    if (widths.size === 0) inputWidths.delete(hostId)
-    else inputWidths.set(hostId, widths)
+  /** Record the measured place of the chip of a frame's parameter; `undefined` when it is gone. */
+  function setInputPlace(hostId: NodeId, index: number, place: InputPlace | undefined) {
+    const old = inputPlaces.get(hostId)
+    const was = old?.get(index)
+    if (was?.x === place?.x && was?.width === place?.width) return
+    const places = new Map(old)
+    if (place == null) places.delete(index)
+    else places.set(index, place)
+    if (places.size === 0) inputPlaces.delete(hostId)
+    else inputPlaces.set(hostId, places)
+  }
+
+  /**
+   * The size the user is giving a frame by dragging its grip, before it is saved: it stands for the
+   * saved size meanwhile, so the frame (and what it pushes) follows the pointer.
+   */
+  const draftSizes = shallowReactive(new Map<NodeId, { width: number; height: number }>())
+  function setDraftSize(hostId: NodeId, size: { width: number; height: number } | undefined) {
+    if (size) draftSizes.set(hostId, size)
+    else draftSizes.delete(hostId)
   }
 
   /**
@@ -78,10 +90,10 @@ export function useFrames(
   function isMeasured(hostId: NodeId): boolean {
     const frame = db.getNodeFrame(hostId)
     if (!frame || !bareSize(hostId)) return false
-    const widths = inputWidths.get(hostId)
+    const places = inputPlaces.get(hostId)
     return (
       frame.body.every((line) => bareSize(asNodeId(line.externalId)) != null) &&
-      frame.inputs.every((_, index) => widths?.has(index))
+      frame.inputs.every((_, index) => places?.has(index))
     )
   }
 
@@ -107,8 +119,9 @@ export function useFrames(
     return layoutFrame({
       hostNode: new Rect(host.position, bare),
       hostMessage: hasMessage(hostId),
-      inputNames: frame.inputs.map((input) => input.name),
-      inputWidths: frame.inputs.map((_, index) => inputWidths.get(hostId)?.get(index)),
+      inputCount: frame.inputs.length,
+      inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
+      userSize: draftSizes.get(hostId) ?? host.frameSize,
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
         return {
@@ -255,6 +268,13 @@ export function useFrames(
     outputEdges,
     frameSize,
     isMeasured,
-    setInputWidth,
+    setInputPlace,
+    setDraftSize,
   }
+}
+
+/** Where a parameter chip is in its host's row: its left edge from the node's left, and its width. */
+export interface InputPlace {
+  x: number
+  width: number
 }

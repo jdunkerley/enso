@@ -276,3 +276,25 @@ test("a step through a frame's calls is a metadata-only edit: nothing for the en
   expect(applied.newCode).toBeUndefined()
   expect(applied.newIdMap).toBeUndefined()
 })
+
+test('the size the user gave a frame is saved, read back, and a malformed one is dropped', () => {
+  const saved = expression()
+  saved.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  saved.mutableNodeMetadata().set('frameSize', { width: 420, height: 300 })
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(file?.frameSize).toEqual({ width: 420, height: 300 })
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(JSON.stringify(file)) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('frameSize')).toEqual({ width: 420, height: 300 })
+  // Loading a file without it clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { position: { vector: [1, -2] } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('frameSize')).toBeUndefined()
+  const bad = parseIde({
+    node: { [NODE_A]: { position: { vector: [1, 2] }, frameSize: { width: -4, height: 'x' } } },
+  })
+  expect(bad.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
+})

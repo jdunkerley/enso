@@ -72,8 +72,8 @@ test("a chip's measured width belongs to its place: two parameters may have the 
   assert(host != null)
   host.position = new Vec2(0, 0)
   store.updateNodeRect(hostId, new Rect(new Vec2(0, 0), new Vec2(160, 32)))
-  store.setFrameInputWidth(hostId, 1, 300)
-  store.setFrameInputWidth(hostId, 0, 90)
+  store.setFrameInputPlace(hostId, 1, { x: 150, width: 300 })
+  store.setFrameInputPlace(hostId, 0, { x: 40, width: 90 })
   await nextTick()
   const inputs = store.openFrames.get(hostId)?.layout.inputs
   expect(inputs?.map((chip) => chip.width)).toEqual([90, 300])

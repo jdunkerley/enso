@@ -164,6 +164,7 @@ export function nodeMetadataToFile(
     displaced: displacedToFile(metadata.get('displaced')),
     frame: copyFrame(metadata.get('frame')),
     frameCall: metadata.get('frameCall'),
+    frameSize: copyFrameSize(metadata.get('frameSize')),
   }
 }
 
@@ -197,6 +198,16 @@ export function applyNodeMetadataFromFile(
   if (oldFrame?.open !== newFrame?.open || oldFrame?.call !== newFrame?.call)
     metadata.set('frame', newFrame)
   if (metadata.get('frameCall') !== meta.frameCall) metadata.set('frameCall', meta.frameCall)
+  const oldSize = metadata.get('frameSize')
+  const newSize = copyFrameSize(meta.frameSize)
+  if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
+    metadata.set('frameSize', newSize)
+}
+
+function copyFrameSize(
+  size: Ast.DeepReadonly<{ width: number; height: number }> | undefined,
+): { width: number; height: number } | undefined {
+  return size && { width: size.width, height: size.height }
 }
 
 function copyFrame(
