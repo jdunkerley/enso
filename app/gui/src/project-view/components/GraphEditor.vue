@@ -784,6 +784,9 @@ function clearFocus() {
 }
 
 function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[]) {
+  // A line of a function frame's body is read-only, and its names mean nothing in the method: a
+  // node made from it (a visualization's action, say) would be code out of scope.
+  if (graphStore.isFrameBodyNode(sourceNode)) return
   const sourcePort = graphStore.db.getNodeFirstOutputPort(sourceNode)
   if (sourcePort == null) return
   const sourcePortAst = module.value.ast?.get(sourcePort)

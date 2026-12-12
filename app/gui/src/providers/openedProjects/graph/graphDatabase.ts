@@ -354,10 +354,23 @@ export class GraphDb {
    * undefined when it is not in the body of an open frame. A frame whose lambda the execution
    * context has no sample for yet is `pending` with no values.
    */
+  /**
+   * The node an expression belongs to. The expression index starts at the node's inner expression,
+   * so the outer root of a prefixed line (a Write prefix) is found by being the node itself.
+   */
+  private nodeOfExpression(astId: AstId | undefined): NodeId | undefined {
+    const indexed = this.getExpressionNodeId(astId)
+    if (indexed != null || astId == null) return indexed
+    const external = this.idToExternal(astId)
+    return external != null && this.nodeIdToNode.has(external as NodeId) ?
+        (external as NodeId)
+      : undefined
+  }
+
   private frameBodyOf(
     astId: AstId | undefined,
   ): { lambdaId: ExternalId; sample: FrameSample } | undefined {
-    const nodeId = this.getExpressionNodeId(astId)
+    const nodeId = this.nodeOfExpression(astId)
     const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
     if (host == null) return undefined
     const lambdaId = this.getNodeFrame(host)?.lambdaId
@@ -408,7 +421,7 @@ export class GraphDb {
   frameSampleKey(id: ExternalId, requireValue = false): string | null | undefined {
     if (!this.anyFrameOpen.value) return undefined
     // The expression may be any inside a body line, not the line itself.
-    const nodeId = this.getExpressionNodeId(this.idFromExternal(id)) ?? (id as NodeId)
+    const nodeId = this.nodeOfExpression(this.idFromExternal(id)) ?? (id as NodeId)
     const host = this.nodeIdToNode.get(nodeId)?.frameHost
     const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
     if (lambdaId == null) return undefined

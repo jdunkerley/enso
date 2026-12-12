@@ -705,7 +705,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
   >
     <div class="binding" v-text="nodeName" />
     <button
-      v-if="!menuVisible && isRecordingOverridden"
+      v-if="!menuVisible && isRecordingOverridden && !readonly"
       class="overrideRecordButton clickable"
       data-testid="recordingOverriddenButton"
       @click="((isRecordingOverridden = false), setSoleSelected())"
@@ -726,12 +726,13 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <GraphVisualization
       v-bind="visualization"
       :panelTop="visualizationPanelTop"
-      @createNodes="emit('createNodes', $event)"
+      @createNodes="!readonly && emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
     <GraphNodeComment
       v-model:editing="editingComment"
       :node="node"
+      :readonly="readonly"
       class="beforeNode"
       @click.capture="setSoleSelected"
     />

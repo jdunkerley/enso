@@ -725,6 +725,46 @@ test.describe('Function frames: editing widgets', () => {
   })
 })
 
+test.describe('Function frames: comments and overrides of a body line', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        ## a comment on the line',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('the comment of a body line is shown and cannot be edited', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const comment = body.nth(0).getByTestId('graph-node-comment-content')
+    await expect(comment).toContainText('a comment on the line')
+    await comment.click()
+    await page.keyboard.type('XYZ')
+    await page.keyboard.press('Backspace')
+    await expect(comment).toContainText('a comment on the line')
+    await expect(comment).not.toContainText('XYZ')
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeVisible()
+    const text: string = await page.evaluate(() => (window as any).__codeEditorApi.textContent())
+    expect(text).toContain('## a comment on the line')
+    expect(text).not.toContain('XYZ')
+  })
+})
+
 test.describe('Function frames: keyboard', () => {
   test.afterEach(restoreMockMainFile)
   test.use({
