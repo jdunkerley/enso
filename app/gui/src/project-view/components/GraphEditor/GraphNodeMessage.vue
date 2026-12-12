@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import type { QualifiedImport } from '$/providers/openedProjects/module/imports'
+import { injectNodeReadonly } from '@/providers/nodeReadonly'
 import SvgButton from '@/components/SvgButton.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import type { Icon } from '@/util/iconMetadata/iconName'
@@ -8,6 +9,8 @@ import { ProjectPath } from '@/util/projectPath'
 import { Ok } from 'enso-common/src/utilities/data/result'
 
 const { projectNames: names, module } = useCurrentProject()
+// In a function frame's body nothing edits the module.
+const readonly = injectNodeReadonly()
 
 const props = defineProps<{
   message: string
@@ -69,14 +72,14 @@ export const colorForMessageType: Record<MessageType, string> = {
     <div class="message" v-text="props.message"></div>
     <div class="toolbar">
       <SvgButton
-        v-if="containsLibraryName()"
+        v-if="containsLibraryName() && !readonly"
         name="edit"
         class="fixImportButton"
         title="Fix Import"
         @activate="fixImport"
       />
       <SvgButton
-        v-if="!containsLibraryName()"
+        v-if="!containsLibraryName() || readonly"
         name="copy"
         class="copyButton"
         title="Copy message text"

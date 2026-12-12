@@ -59,6 +59,7 @@ export function viewHandlers(ctx: ProjectToolContext): Record<string, McpToolHan
         {
           db: graph.db,
           area: (id) => graph.visibleArea(id),
+          frameArea: (id) => graph.openFrames.get(id)?.layout.rect,
           viewRect: editor.viewRect,
           clearRect: editor.clearViewRect,
           viewport: editor.viewport,

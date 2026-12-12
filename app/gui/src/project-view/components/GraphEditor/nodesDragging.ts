@@ -27,6 +27,20 @@ interface PartialVec2 {
 }
 
 /**
+ * The ids of the nodes dragged nodes snap to: the others, except the lines of a function frame,
+ * which only their frame places.
+ */
+export function snapTargets(
+  nodes: {
+    keys(): Iterable<NodeId>
+    get(id: NodeId): { frameHost: NodeId | undefined } | undefined
+  },
+  dragged: { has(id: NodeId): boolean },
+): Iterable<NodeId> {
+  return iter.filter(nodes.keys(), (id) => !dragged.has(id) && nodes.get(id)?.frameHost == null)
+}
+
+/**
  * Snap Grid for dragged nodes.
  *
  * Created from existing nodes' rects, it allows "snapping" dragged nodes to another nodes on
@@ -160,6 +174,8 @@ export function useNodesDragging() {
         }
       }
       this.draggedNodes = new Map(draggedNodes())
+      // A frame growing meanwhile must not push them from under the pointer.
+      graph.value.setNodesDragged(this.draggedNodes.keys())
       this.grid = this.createSnapGrid()
       offset.value = Vec2.Zero
       snapXTarget.value = 0
@@ -199,6 +215,7 @@ export function useNodesDragging() {
       this.stopPositionUpdate()
       try {
         this.updateNodesPosition()
+        graph.value.setNodesDragged([])
         // The drag is over: the nodes the dragged ones were pushing return, and a dragged node
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
@@ -224,6 +241,7 @@ export function useNodesDragging() {
       try {
         this.updateNodesPosition()
       } finally {
+        graph.value.setNodesDragged([])
         this.releaseUndoStep()
       }
     }
@@ -231,16 +249,14 @@ export function useNodesDragging() {
     /** Drop the drag without writing anything: the editor is going away. */
     abandon(): void {
       this.stopPositionUpdate()
+      graph.value.setNodesDragged([])
       this.releaseUndoStep()
     }
 
     private createSnapGrid() {
       const nonDraggedRects = computed(() => {
-        const nonDraggedNodes = iter.filter(
-          graph.value.db.nodeIds(),
-          (id) => !this.draggedNodes.has(id),
-        )
-        return Array.from(nonDraggedNodes, (id) => graph.value.nodeRects.get(id)!)
+        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes)
+        return Array.from(targets, (id) => graph.value.nodeRects.get(id)!)
       })
       return new SnapGrid(nonDraggedRects)
     }

@@ -12,7 +12,13 @@ import type * as Y from 'yjs'
  */
 export type CarriedNodeMetadata = Pick<
   NodeMetadataFields,
-  'position' | 'visualization' | 'colorOverride' | 'displayMode' | 'displaced'
+  | 'position'
+  | 'visualization'
+  | 'colorOverride'
+  | 'displayMode'
+  | 'displaced'
+  | 'frame'
+  | 'frameCall'
 >
 const CARRIED_METADATA_KEYS = [
   'position',
@@ -20,6 +26,8 @@ const CARRIED_METADATA_KEYS = [
   'colorOverride',
   'displayMode',
   'displaced',
+  'frame',
+  'frameCall',
 ] as const satisfies readonly (keyof CarriedNodeMetadata)[]
 
 /**

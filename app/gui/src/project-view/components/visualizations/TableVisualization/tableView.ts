@@ -492,6 +492,16 @@ export function tableViewFlags(data: unknown): TableViewFlags {
   }
 }
 
+/**
+ * What to tell the user when a page of rows could not be fetched: the reason the evaluation failed
+ * with (a node in a function frame's body gets the engine's refusal at once, see `frameExecute`),
+ * so that a table with rows is not shown as an empty one.
+ */
+export function pageFailureMessage(error: { payload: unknown }): string {
+  const { payload } = error
+  return `The rows could not be loaded: ${typeof payload === 'string' ? payload : String(payload)}`
+}
+
 /** The rows of a server-side page, for the view's `columnDefs`. Throws when it is malformed. */
 export function rowsFromPage(
   columnDefs: ColDef[],
