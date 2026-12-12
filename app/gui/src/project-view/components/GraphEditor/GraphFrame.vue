@@ -48,11 +48,9 @@ const totalCalls = computed(() => {
   return total != null && total > 0 ? total : undefined
 })
 
-// The call the stepper shows: the one chosen, within the calls the engine counted. A count cut
-// short (a body that fails stops its `map`) leaves the chosen call where it is.
-const call = computed(() =>
-  totalCalls.value != null ? Math.min(selectedCall.value, totalCalls.value) : selectedCall.value,
-)
+// The call the stepper shows is the one chosen, whatever the count: a count cut short (a body that
+// fails stops its `map`) leaves the call where it is, and the label says so (`call 2 of 1`).
+const call = selectedCall
 
 function setCall(newCall: number) {
   graph.setNodeFrame(props.openFrame.hostId, { open: true, call: newCall })

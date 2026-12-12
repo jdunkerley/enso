@@ -507,10 +507,17 @@ test.describe('Function frames', () => {
     setMockCallSampleTotal(1)
     setMockCallSampleFailed(1)
     await stepper.getByRole('button', { name: 'Previous call' }).click()
-    await expect(stepper).toContainText('call 1 of 1')
+    // The label is the call chosen (2) beside the count, not the nearest call there is.
+    await expect(stepper).toContainText('call 2 of 1')
     await page.waitForTimeout(500)
-    // Still the call chosen (2), not clamped to the one the count stopped at.
     expect(mockCallSampleCall()).toBe(2)
+    // Typing the one call there is picks it, though it is the call the count stopped at.
+    await stepper.getByTestId('frame-call').click()
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('1')
+    await typed.press('Enter')
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
+    await expect(stepper).toContainText('call 1 of 1')
     setMockCallSampleTotal(3)
     setMockCallSampleFailed(0)
   })

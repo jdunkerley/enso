@@ -59,3 +59,20 @@ test('Escape leaves the call as it was', async () => {
   await input.trigger('keydown', { key: 'Escape' })
   expect(wrapper.emitted('update:call')).toBeUndefined()
 })
+
+test('a call beyond the count (a count cut short by a failure) is shown as selected, and can be left', async () => {
+  const wrapper = stepper(5, 2)
+  // The selection is what the label says, not the nearest call there is.
+  expect(wrapper.text()).toContain('call 5 of 2')
+  // There is no next call; the previous one is a change of the selection (to the last counted).
+  expect(next(wrapper).attributes('disabled')).toBeDefined()
+  expect(previous(wrapper).attributes('disabled')).toBeUndefined()
+  await previous(wrapper).trigger('click')
+  expect(wrapper.emitted('update:call')).toEqual([[2]])
+  // Typing the last counted call picks it, though it is the call the label's clamp would show.
+  await wrapper.get('[data-testid="frame-call"]').trigger('click')
+  const input = wrapper.get('input[aria-label="Call number"]')
+  await input.setValue('2')
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('update:call')).toEqual([[2], [2]])
+})
