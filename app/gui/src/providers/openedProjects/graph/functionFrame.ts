@@ -86,21 +86,7 @@ function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
   return undefined
 }
 
-/**
- * The frame of a lambda expression; undefined if `ast` is not a lambda, or if the parts of it that
- * the frame is made of are no longer in the module. The graph database reads an AST in the middle
- * of an edit (a reactive index recomputes when the module changes), when the parts that the edit
- * removes are still listed by their parents: that is no frame yet, and the next read, once the
- * edit is done, has the right one. Nothing here may assert on an id an edit can remove.
- */
-export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
-  try {
-    return buildFrameOfLambda(ast)
-  } catch {
-    return undefined
-  }
-}
-
+/** The frame of a lambda expression; undefined if `ast` is not a lambda. May throw on a half-edited module: see {@link checkedFunctionFrameOf}. */
 function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   const lambda = asLambda(ast)
   if (!lambda) return

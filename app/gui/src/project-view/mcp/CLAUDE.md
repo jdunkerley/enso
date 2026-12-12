@@ -734,12 +734,13 @@ Pure functions over deps, wired in `historyHandlers.ts` (`get_problems` in
 - **`save_version`**: `localVersioning` through the session's deps; never turns
   versioning on, no node changes, works in Live.
 - **`get_problems`**: reads `db.getExpressionInfo` per node, the dataflow error
-  texts (`dataflowErrors.lookup`, waited for at most `PROBLEM_TEXT_WAIT_MS`) and
-  `projectStore.diagnostics`. Checked against the packaged app's real
-  diagnostics: a compile error's `location` lines are **0-based** (a diagnostic
-  at `location.start.line` 10 is line 11 of `Main.enso`; the tool adds 1), its
-  `path` is `{ rootId, segments: ['src', 'Main.enso'] }` (`isThisModule` takes
-  exactly that path, not any last segment `Main.enso`), and it carries the
+  texts (`graphDb.getDataflowErrorMessage`, waited for at most
+  `PROBLEM_TEXT_WAIT_MS`) and `projectStore.diagnostics`. Checked against the
+  packaged app's real diagnostics: a compile error's `location` lines are
+  **0-based** (a diagnostic at `location.start.line` 10 is line 11 of
+  `Main.enso`; the tool adds 1), its `path` is
+  `{ rootId, segments: ['src', 'Main.enso'] }` (`isThisModule` takes exactly
+  that path, not any last segment `Main.enso`), and it carries the
   `expressionId` of the node, so the line comes from that expression's span when
   the module still has it and from `location` otherwise. The same compile error
   also makes its node a `panic` (`Compile error: …`), so it is listed twice, as

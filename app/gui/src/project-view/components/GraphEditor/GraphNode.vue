@@ -235,7 +235,10 @@ const hiddenMessage = computed(() =>
 // room is kept whether it is shown in full or as an icon (the icon expands when the node is
 // hovered), so the graph store lays out around it and hovering moves nothing.
 watch(
-  () => visibleMessage.value != null || hiddenMessage.value != null,
+  // Only where the layout reads it (a host with a frame, a line of a body).
+  () =>
+    (readonly.value || openFrameLayout.value != null) &&
+    (visibleMessage.value != null || hiddenMessage.value != null),
   (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
   { immediate: true },
 )

@@ -1,7 +1,7 @@
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { expect, test } from 'vitest'
-import { frameSummary, functionFrameOf, functionFrameOfLambda } from '../functionFrame'
+import { frameSummary, functionFrameOf } from '../functionFrame'
 
 function frameOf(code: string) {
   const expression = Ast.parseExpression(code)
@@ -119,12 +119,15 @@ test('a lambda whose parts an edit has removed is no frame, rather than an asser
   // The module an edit is half through: the line's statement is still listed by the block, its
   // expression is gone. A reactive index may read the node's AST just then.
   const module = Ast.MutableModule.Transient()
-  const lambda = Ast.parseExpression('item->\n    gross = item * rate\n    gross.round', module)!
-  const first = functionFrameOfLambda(lambda)
+  const lambda = Ast.parseExpression(
+    'prices.map item->\n    gross = item * rate\n    gross.round',
+    module,
+  )!
+  const first = functionFrameOf(lambda)
   assert(first != null)
   const assignment = first.body[0]!.outerAst
   assert(assignment instanceof Ast.Assignment)
   module.delete(assignment.expression.id)
-  expect(() => functionFrameOfLambda(lambda)).not.toThrow()
-  expect(functionFrameOfLambda(lambda)).toBeUndefined()
+  expect(() => functionFrameOf(lambda)).not.toThrow()
+  expect(functionFrameOf(lambda)).toBeUndefined()
 })
