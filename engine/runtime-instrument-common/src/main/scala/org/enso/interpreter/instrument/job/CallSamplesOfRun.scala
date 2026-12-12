@@ -283,24 +283,25 @@ final private[job] class CallSamplesOfRun(
         .findModuleByExpressionId(lambdaId)
         .toScala
         .flatMap { module =>
-          Option(module.getIr).flatMap(findLambda(_, lambdaId)).flatMap {
-            lambda =>
-              rangeOf(module, lambda).map { range =>
-                found.put(
-                  lambdaId,
-                  ResolvedLambda(
-                    bodyIdsOf(lambda),
-                    lambda.preorder().flatMap(_.getExternalId.toList).toSet
-                  )
+          val ir = module.getIr
+          Option(ir).flatMap(findLambda(_, lambdaId)).flatMap { lambda =>
+            rangeOf(module, lambda).map { range =>
+              found.put(
+                lambdaId,
+                ResolvedLambda(
+                  ir,
+                  bodyIdsOf(lambda),
+                  lambda.preorder().flatMap(_.getExternalId.toList).toSet
                 )
-                new CallSampleRun.Resolved(
-                  lambdaId,
-                  module,
-                  range.start,
-                  range.length,
-                  unsampledLambdas(module, lambda, selected)
-                )
-              }
+              )
+              new CallSampleRun.Resolved(
+                lambdaId,
+                module,
+                range.start,
+                range.length,
+                unsampledLambdas(module, lambda, selected)
+              )
+            }
           }
         }
     }
@@ -443,7 +444,7 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 o.rawValues().asScala.toMap,
                 bodyIds,
-                moduleIr = lambdaNow(lambda).map(_._1).orNull
+                moduleIr = found.get(lambda).map(_.moduleIr).orNull
               )
             )
           } else if (o.totalCalls() == 0 && replayed) {
@@ -460,7 +461,7 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 Map(),
                 bodyIds,
-                moduleIr = lambdaNow(lambda).map(_._1).orNull
+                moduleIr = found.get(lambda).map(_.moduleIr).orNull
               )
             )
           }
@@ -558,11 +559,13 @@ private[job] object CallSamplesOfRun {
 
   /** What the resolution of a selected lambda found.
     *
+    * @param moduleIr the IR of the lambda's module it was found in
     * @param bodyIds the ids of the lambda's own body expressions
     * @param subtreeIds the ids of every expression inside the lambda, those
     *                   of the lambdas written in it included
     */
   final case class ResolvedLambda(
+    moduleIr: AnyRef,
     bodyIds: Set[UUID],
     subtreeIds: Set[UUID]
   )
