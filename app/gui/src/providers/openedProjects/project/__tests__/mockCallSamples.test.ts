@@ -8,6 +8,7 @@ import {
   mockLSHandler,
   mockStoredCallFor,
   restoreMockCallSamples,
+  setMockCallSampleDelay,
   setMockCallSampleValues,
 } from '../../../../../integration-test/mock/lsHandler'
 
@@ -96,10 +97,9 @@ test('a pop clears the stored entries, and the run that follows answers afresh',
   expect(a.messages.at(-1)?.method).toBe('executionContext/executionComplete')
 })
 
-test('a run that ends after the selection changed does not answer or store the old one', async () => {
+test('a run that ends after the selection changed still sends what it started with, but stores only what is held', async () => {
+  setMockCallSampleValues(() => [value()])
   const a = await context(CTX_A)
-  // The run for call 1 takes a while; the selection changes meanwhile.
-  const { setMockCallSampleDelay } = await import('../../../../../integration-test/mock/lsHandler')
   setMockCallSampleDelay(100)
   await a.call('executionContext/setCallSamples', {
     contextId: CTX_A,
@@ -112,9 +112,36 @@ test('a run that ends after the selection changed does not answer or store the o
     selections: [{ expressionId: LAMBDA, call: 2 }],
   })
   await vi.advanceTimersByTimeAsync(300)
-  const answered = samplesOf(a.messages).flatMap((m) =>
-    m.params.samples.map((s: any) => s.requestedCall),
-  )
-  // The first run ends with call 1 no longer selected: it is not answered.
-  expect(answered).toEqual([2])
+  const answered = samplesOf(a.messages).map((m) => [
+    m.params.revision,
+    m.params.samples[0].requestedCall,
+  ])
+  // Each run answers its own selection under its own revision (the client knows which it asked).
+  expect(answered).toEqual([
+    [1, 1],
+    [2, 2],
+  ])
+  // The store holds the call that is selected, not the one that is over.
+  expect(mockStoredCallFor(VALUE_ID, CTX_A)).toBe(2)
+})
+
+test('a run that started before a pop stores nothing in the cleared store', async () => {
+  setMockCallSampleValues(() => [value()])
+  const a = await context(CTX_A)
+  setMockCallSampleDelay(100)
+  await a.call('executionContext/setCallSamples', {
+    contextId: CTX_A,
+    revision: 1,
+    selections: [{ expressionId: LAMBDA, call: 1 }],
+  })
+  // The stack changes while the run takes its time; the run it starts takes longer still.
+  setMockCallSampleDelay(300)
+  await a.call('executionContext/pop', { contextId: CTX_A })
+  expect(mockStoredCallFor(VALUE_ID, CTX_A)).toBeUndefined()
+  // The first run ends now (after 100 ms): it must not repopulate what the pop cleared.
+  await vi.advanceTimersByTimeAsync(150)
+  expect(mockStoredCallFor(VALUE_ID, CTX_A)).toBeUndefined()
+  // The run the pop started ends and stores its own.
+  await vi.advanceTimersByTimeAsync(200)
+  expect(mockStoredCallFor(VALUE_ID, CTX_A)).toBe(1)
 })

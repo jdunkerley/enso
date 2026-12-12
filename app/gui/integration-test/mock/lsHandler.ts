@@ -835,6 +835,8 @@ interface MockCallSampleState {
   revision: number
   selections: { expressionId: string; call: number }[]
   stored: Map<string, { content: string; entry: CallSampleEntry }>
+  /** Bumped by a push and a pop: a run that started in an earlier stack stores nothing. */
+  epoch: number
 }
 const mockCallSampleStates = new Map<ContextId, MockCallSampleState>()
 let mockCallSampleSnapshot = 0
@@ -853,18 +855,18 @@ function runMockExecution(contextId: ContextId) {
   const state = mockCallSampleStates.get(contextId)
   if (!sendMessage || !state || state.selections.length === 0) return
   if (!pushedExecutionContexts.has(contextId)) return
-  const { revision } = state
+  const { revision, epoch } = state
   const selections = [...state.selections]
   setTimeout(() => {
     try {
-      // A set that changed while the run took its time: what it no longer holds is not answered
-      // (nor stored); the run that follows the change answers the rest.
+      // A run answers the selections it started with, under the revision it started with. What
+      // the set no longer holds, or what a pop has cleared since, is not stored nor published: the
+      // run that follows the change does that.
       const current = mockCallSampleStates.get(contextId)
-      const held = current === state ? state.selections : []
-      const answered = selections.filter((selection) =>
-        held.some((h) => h.expressionId === selection.expressionId && h.call === selection.call),
-      )
-      const samples = answered.map(({ expressionId, call }): CallSampleEntry => {
+      const held = current === state && state.epoch === epoch ? state.selections : []
+      const stillHeld = (selection: { expressionId: string; call: number }) =>
+        held.some((h) => h.expressionId === selection.expressionId && h.call === selection.call)
+      const samples = selections.map(({ expressionId, call }): CallSampleEntry => {
         const totalCalls = mockCallSampleTotal
         const forced = mockCallSampleStatuses.get(expressionId)
         const status: CallSampleEntry['status'] =
@@ -887,6 +889,7 @@ function runMockExecution(contextId: ContextId) {
         const stored = state.stored.get(expressionId)
         // Nothing changed: the stored entry again, with its snapshot.
         if (stored?.content === key) return stored.entry
+        const keep = stillHeld({ expressionId, call })
         const entry = {
           expressionId: expressionId as ExpressionId,
           requestedCall: call,
@@ -902,7 +905,7 @@ function runMockExecution(contextId: ContextId) {
             }
           : {}),
         } as CallSampleEntry
-        state.stored.set(expressionId, { content: key, entry })
+        if (keep) state.stored.set(expressionId, { content: key, entry })
         return entry
       })
       if (samples.length > 0)
@@ -1066,6 +1069,7 @@ export const mockLSHandler = async (
         revision,
         selections: [],
         stored: new Map(),
+        epoch: 0,
       }
       mockCallSampleStates.set(contextId, state)
       const before = new Map(
@@ -1092,13 +1096,17 @@ export const mockLSHandler = async (
         })
       if (method === 'executionContext/push' && contextId != null) {
         pushedExecutionContexts.add(contextId)
-        mockCallSampleStates.get(contextId)?.stored.clear()
+        const held = mockCallSampleStates.get(contextId)
+        held?.stored.clear()
+        if (held) held.epoch++
         runMockExecution(contextId)
       }
       if (method === 'executionContext/pop' && contextId != null) {
         // The function changes: what the engine stored for the old one is gone, and the set is
         // answered by the run that follows.
-        mockCallSampleStates.get(contextId)?.stored.clear()
+        const held = mockCallSampleStates.get(contextId)
+        held?.stored.clear()
+        if (held) held.epoch++
         runMockExecution(contextId)
       }
       if (method === 'executionContext/recompute' && contextId != null) runMockExecution(contextId)
