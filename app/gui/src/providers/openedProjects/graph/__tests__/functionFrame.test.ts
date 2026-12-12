@@ -131,3 +131,9 @@ test('a lambda whose parts an edit has removed is no frame, rather than an asser
   expect(() => functionFrameOf(lambda)).not.toThrow()
   expect(functionFrameOf(lambda)).toBeUndefined()
 })
+
+test('a call written in parentheses has the frame of its lambda argument', () => {
+  expect(frameOf('(prices.map item-> item * 2)')?.inputs.map((input) => input.name)).toEqual([
+    'item',
+  ])
+})

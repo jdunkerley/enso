@@ -382,3 +382,21 @@ test('a body expression the call did not observe has its reason to show, nothing
   await nextTick()
   expect(store.db.getUnobservedReason(eid('two'))).toBeUndefined()
 })
+
+test('a method renamed from within updates the method pointers of the values a pending frame keeps too', () => {
+  const { eid, store, setSample } = setup(1)
+  const oldPointer = {
+    module: stdPath('Standard.Base.Data.Vector'),
+    definedOnType: stdPath('Standard.Base.Data.Vector'),
+    name: 'map' as Identifier,
+  }
+  const newPointer = { ...oldPointer, name: 'map_all' as Identifier }
+  const kept: ExpressionInfo = {
+    ...value(),
+    methodCall: { methodPointer: oldPointer, notAppliedArguments: [] } as MethodCall,
+  }
+  // The call to the next sample is awaited: the values of the last one stay for the layout.
+  setSample(pendingFrameSample(2, undefined, new Map([[eid('grossExpr'), kept]])))
+  store.db.insertSyntheticMethodPointerUpdate(oldPointer, newPointer)
+  expect(kept.methodCall?.methodPointer.name).toBe('map_all')
+})

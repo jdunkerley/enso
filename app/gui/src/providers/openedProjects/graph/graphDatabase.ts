@@ -950,7 +950,8 @@ export class GraphDb {
     // The values of a frame's body are not in the registry.
     for (const value of iter.chain(
       this.valuesRegistry.db.values(),
-      iter.map(this.sampledBodyInfos(), ([, info]) => info),
+      // Also what a pending frame keeps of its last sample: it lays out by it meanwhile.
+      iter.chain(...[...this.frameSamples.values()].map((sample) => sample.infos.values())),
     )) {
       if (
         value.methodCall != null &&
