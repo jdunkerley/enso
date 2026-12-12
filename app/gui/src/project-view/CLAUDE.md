@@ -348,3 +348,18 @@ Follow Vue 3 conventions: prefer `ref` over `reactive` for primitives, and use
 `shallowRef` when storing large external objects (Yjs docs, CodeMirror
 `EditorState`) that have their own reactivity or where deep proxying would be
 wasteful.
+
+**Never watch the AST, or anything derived from it, with `flush: 'sync'`.** The
+module's AST is reactive through its Yjs maps (`util/ast/reactive.ts`), so a
+synchronous watcher (or a sync `cachedGetter`) runs _inside_ Yjs's integration
+of an update, field by field, and sees the tree half-updated. A throw from it —
+a computed it reads is not caught by Vue there — escapes into Yjs and stops the
+integration: the rest of the update is lost and the module keeps nodes pointing
+at children that are not there (real-engine run 4, R1: a synchronous watcher of
+a node's message, which reads the graph database, hence the AST; the hazard is
+pinned in `reactive.test.ts`). Sample DOM sizes synchronously if you must (the
+scale at resize time), but read the graph in an ordinary watcher
+(`GraphNode/messageWidth.ts`). The same goes for `immediate` watchers in a
+component's `setup`: whatever their sources read must be declared above them, or
+a node that mounts in an unusual state (a message shown on hover) reads a
+`const` before initialisation.

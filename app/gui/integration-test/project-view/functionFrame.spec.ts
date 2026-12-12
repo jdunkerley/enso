@@ -1663,45 +1663,137 @@ test.describe('Function frames: the host edge', () => {
     )
   }
 
+  /** Collect the errors the page logs or throws. */
+  function collectErrors(page: Page) {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text())
+    })
+    return errors
+  }
+  /** The errors of a module left inconsistent, or of a component read before it was set up. */
+  const CRASH = /whitespace|id in module|before initialization|Unable to apply source code edit/
+
   for (const open of [true, false]) {
-    // The frame open fails (real-engine run 4, R1): the module the code editor's edit leaves has a
-    // child missing (`id in module`, `reading 'whitespace'`) when a node's root expression or
-    // statement inside an open frame is replaced. The lookups that asserted on the removed ids are
-    // guarded (`functionFrame.test.ts`); what leaves the module inconsistent is not found yet.
-    const run = open ? test.fixme : test
-    run(
-      `replacing a whole line of the lambda in one edit works, the frame ${open ? 'open' : 'closed'}`,
-      async ({ editorPage, page }) => {
-        const errors: string[] = []
-        page.on('pageerror', (error) => errors.push(error.message))
-        page.on('console', (message) => {
-          if (message.type() === 'error') errors.push(message.text())
-        })
-        if (open) {
-          await frameToggle(editorPage.locateNodes('result')).click()
-          await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
-        }
-        await replaceInCode(page, 'gross = item * rate', 'gross = item * 3')
-        await expect.poll(async () => moduleCode(page)).toContain('gross = item * 3')
-        await page.waitForTimeout(800)
-        // No error was thrown for a name the edit took away, and the graph is still there.
-        expect(
-          errors.filter((e) => /whitespace|id in module|before initialization/.test(e)),
-        ).toEqual([])
-        await expect(editorPage.locateNodes('result')).toBeVisible()
-        // The edit replaced the lambda's tree: the frame may have closed with it (its metadata went),
-        // but the node is a node, and its frame opens again.
-        await expect(frameToggle(editorPage.locateNodes('result'))).toBeVisible()
+    // Real-engine run 4, R1: with the frame open this crashed the view. A synchronous watcher of a
+    // node's message read the AST while Yjs was still applying the edit, and its throw stopped Yjs
+    // half-way: the module was left with a child missing (`frameCodeEdits.test.ts`).
+    test(`replacing a whole line of the lambda in one edit works, the frame ${open ? 'open' : 'closed'}`, async ({
+      editorPage,
+      page,
+    }) => {
+      const errors = collectErrors(page)
+      if (open) {
+        await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      }
+      await replaceInCode(page, 'gross = item * rate', 'gross = item * 3')
+      await expect.poll(async () => moduleCode(page)).toContain('gross = item * 3')
+      await page.waitForTimeout(800)
+      // No error was thrown for a name the edit took away, and the graph is still there.
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+      await expect(editorPage.locateNodes('result')).toBeVisible()
+      // The edit replaced the lambda's tree: the frame may have closed with it (its metadata went),
+      // but the node is a node, and its frame opens again.
+      await expect(frameToggle(editorPage.locateNodes('result'))).toBeVisible()
+      if ((await frame(page).count()) === 0)
+        await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      // A second whole-line edit, and back: the view still works.
+      await replaceInCode(page, 'gross = item * 3', 'gross = item * rate')
+      await expect.poll(async () => moduleCode(page)).toContain('gross = item * rate')
+      await expect(editorPage.locateNodes('result')).toBeVisible()
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+    })
+  }
+
+  const lambda = 'result = prices.map item->\n        gross = item * rate\n        gross.round'
+  const lambdaEdits: { name: string; to: string; body: number }[] = [
+    {
+      name: 'the last body line replaced',
+      to: lambda.replace('gross.round', 'gross.floor'),
+      body: 2,
+    },
+    {
+      name: 'a body line deleted',
+      to: 'result = prices.map item->\n        item * rate',
+      body: 1,
+    },
+    {
+      name: 'a body line added',
+      to: lambda.replace('gross.round', 'net = gross - 1\n        net.round'),
+      body: 3,
+    },
+    { name: 'the lambda made a one-liner', to: 'result = prices.map item-> item * rate', body: 1 },
+    {
+      name: "the lambda's parameter renamed",
+      to: lambda.replace('item->', 'price->').replace('item * rate', 'price * rate'),
+      body: 2,
+    },
+    { name: 'the host deleted', to: '', body: 0 },
+  ]
+  for (const { name, to, body } of lambdaEdits) {
+    test(`an open frame's code edited in one edit, ${name}: the code is what was typed and the frame follows`, async ({
+      editorPage,
+      page,
+    }) => {
+      const errors = collectErrors(page)
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      const before = await moduleCode(page)
+      const expected =
+        to === '' ? before.replace(`    ${lambda}\n`, '') : before.replace(lambda, to)
+      expect(expected).not.toBe(before)
+      await replaceInCode(page, to === '' ? `    ${lambda}\n` : lambda, to)
+      await expect.poll(async () => moduleCode(page)).toBe(expected)
+      await page.waitForTimeout(800)
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+      await expect(editorPage.locateNodes('prices')).toBeVisible()
+      if (body === 0) {
+        await expect(editorPage.locateNodes('result')).toHaveCount(0)
+        await expect(frame(page)).toHaveCount(0)
+        await expect(bodyNodes(page)).toHaveCount(0)
+      } else {
+        // The frame follows the new lambda (or closed with the old one, and opens on the new).
         if ((await frame(page).count()) === 0)
           await frameToggle(editorPage.locateNodes('result')).click()
-        await expect(bodyNodes(page)).toHaveCount(2)
-        // A second whole-line edit, and back: the view still works.
-        await replaceInCode(page, 'gross = item * 3', 'gross = item * rate')
-        await expect.poll(async () => moduleCode(page)).toContain('gross = item * rate')
-        await expect(editorPage.locateNodes('result')).toBeVisible()
-      },
-    )
+        await expect(bodyNodes(page)).toHaveCount(body)
+      }
+      expect(await moduleCode(page)).toBe(expected)
+    })
   }
+
+  test('"Try again" after a render error in a frame brings back the graph and the open frame', async ({
+    editorPage,
+    page,
+  }) => {
+    const errors = collectErrors(page)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // A message shown in full only on hover or selection: reading it reads whether the node is
+    // hovered, which a node mounted again must have set up first (real-engine run 4, R1: `Cannot
+    // access … before initialization` on "Try again").
+    await mockExpressionUpdate(page, 'rate', {
+      payload: { type: 'Value', warnings: { count: 1, value: 'Rate is an estimate' } },
+    })
+    await expect(locate.graphNodeByBinding(page, 'rate').locator('.GraphNodeMessage')).toHaveCount(
+      0,
+    )
+    // The frame fails to render once: the tab's error boundary shows instead of the graph.
+    await page.evaluate(() => ((window as any)._mockFrameRenderError = true))
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frame(page)).toHaveCount(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const tryAgain = page.getByRole('button', { name: 'Try again' })
+    await expect(tryAgain).toBeVisible()
+    await tryAgain.click()
+    await expect(tryAgain).toBeHidden()
+    await expect(editorPage.locateNodes('rate')).toBeVisible()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(bodyNodes(page)).toHaveCount(2)
+    expect(errors.filter((e) => /before initialization/.test(e))).toEqual([])
+  })
 
   test('the + button is not shown on a host with an edge connected, as on an ordinary connected node', async ({
     editorPage,

@@ -18,6 +18,12 @@ const props = defineProps<{ openFrame: OpenFrame }>()
 
 const graph = useGraphStore()
 const project = useProjectStore()
+// Testing hook: an integration test makes the next frame fail to render once, to check that the
+// error boundary's "Try again" brings the graph back.
+if ((window as any)._mockFrameRenderError === true) {
+  ;(window as any)._mockFrameRenderError = false
+  throw new Error('A function frame failed to render (test).')
+}
 
 const layout = computed(() => props.openFrame.layout)
 const origin = computed(() => layout.value.rect.pos)

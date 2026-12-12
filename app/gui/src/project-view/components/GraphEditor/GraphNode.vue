@@ -22,6 +22,7 @@ import ComponentWidgetTree, {
   GRAB_HANDLE_X_MARGIN_R,
   ICON_WIDTH,
 } from '@/components/GraphEditor/ComponentWidgetTree.vue'
+import { useNodeMessageWidth } from '@/components/GraphEditor/GraphNode/messageWidth'
 import { useNodeMessage } from '@/components/GraphEditor/GraphNode/nodeMessage'
 import { useNodeVisualization } from '@/components/GraphEditor/GraphNode/nodeVisualization'
 import GraphNodeComment from '@/components/GraphEditor/GraphNodeComment.vue'
@@ -198,6 +199,14 @@ watch(
 
 providePopoverRoot(rootNode)
 
+// Declared before the node's message: whether a message is shown depends on them (`expand`), and
+// the watchers below read the message while the component is set up. Declared after, they were
+// read before initialisation for a node that mounts with a message shown on hover (a warning, or
+// an error from an input): "Try again" after a render error crashed again (real-engine run 4, R1).
+const nodeHovered = ref(false)
+watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
+const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
+
 const nodeMessage = useNodeMessage({
   graphDb: graph.db,
   expand: () => nodeHovered.value || selected.value,
@@ -225,14 +234,16 @@ const messageSizeClientPx = useResizeObserver(
   () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
   false,
 )
-watch(
-  [messageSizeClientPx, visibleMessage],
-  ([size, message]) => {
-    if (message && !size.isZero()) graph.nodeMessageWidths.set(nodeId.value, size.x / scale.value)
+// Not a synchronous watcher of the message: see `useNodeMessageWidth`.
+useNodeMessageWidth({
+  sizeClientPx: messageSizeClientPx,
+  scale: () => scale.value,
+  shown: () => visibleMessage.value != null,
+  report: (width) => {
+    if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
     else graph.nodeMessageWidths.delete(nodeId.value)
   },
-  { immediate: true, flush: 'sync' },
-)
+})
 
 const detailedView = computed<boolean>(
   () => nodeSelection != null && nodeSelection.isSoleSelection(nodeId.value),
@@ -242,9 +253,6 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 })
 
 const expanded = toRef(() => props.node.isExpanded)
-
-const nodeHovered = ref(false)
-watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
 
 const menuVisible = computed(() => menuEnabledByHover.value || detailedView.value)
 const menuFull = ref(false)
@@ -501,8 +509,6 @@ const nodeStyle = computed(() => {
     '--viz-below-node': `${vizHeight.value}px`,
   }
 })
-
-const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
 
 // Why a node in a function frame's body has no value, when the sampled call did not observe it.
 const unobservedReason = computed(() =>

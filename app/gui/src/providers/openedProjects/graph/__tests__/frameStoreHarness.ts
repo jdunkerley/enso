@@ -10,17 +10,20 @@ import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { reactiveModule } from '@/util/ast/reactive'
 import { ReactiveDb } from '@/util/database/reactiveDb'
 import type { MethodPointer } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
-import { Ok } from 'enso-common/src/utilities/data/result'
+import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { vi } from 'vitest'
-import { effectScope, shallowReactive } from 'vue'
+import { type EffectScope, effectScope, onScopeDispose, reactive, shallowReactive } from 'vue'
+import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
 import type { CallSampleEntry, UnavailableReason } from 'ydoc-shared/languageServerTypes'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
-import type { ExternalId } from 'ydoc-shared/yjsModel'
+import type { ExternalId, Origin } from 'ydoc-shared/yjsModel'
+import * as Y from 'yjs'
 
 const pointer: MethodPointer = {
   module: stdPath('Standard.Base.Main'),
@@ -39,29 +42,23 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   frame: { open: boolean; call: number } | undefined,
   /** Runs on the parsed module before the store reads it: put metadata on the nodes. */
   prepare?: (mod: Ast.MutableModule, id: (name: keyof T & string) => Ast.AstId) => void,
+  /**
+   * Run the module as the app does: a reactive module over its own Y.Doc (`reactiveModule`), a
+   * {@link SourceDocument} kept up to date by the module's updates, and edits made on a fork of the
+   * module and applied to it as one Yjs update (`ModuleStore.edit`). Without it the edits run
+   * directly on the parsed module and the store is not told of module updates.
+   */
+  live = false,
 ) {
-  const { ast, id, eid, getSpan } = parseWithSpans(code, spans)
-  const host = ast.module.get(id(hostSpan))
+  const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
+  const host = parsedAst.module.get(id(hostSpan))
   assert(host instanceof Ast.MutableApp)
   if (frame) host.mutableNodeMetadata().set('frame', frame)
-  prepare?.(ast.module, id)
-  const func = iter.first(ast.statements())
-  assert(func instanceof Ast.FunctionDef)
-  const mod = ast.module
-  const module = {
-    root: ast,
-    ast: mod,
-    source: { text: code, getSpan },
-    observe: () => () => {},
-    edit: vi.fn((f: (edit: Ast.MutableModule) => unknown) => f(mod)),
-    batchEdits: vi.fn((f: () => void) => f()),
-    mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
-      node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
-    ),
-    getMethodAst: () => Ok(func),
-    addMissingImports: vi.fn(),
-    addDetectedImports: vi.fn(),
-  }
+  prepare?.(parsedAst.module, id)
+  const scope = effectScope()
+  const module = live ? liveModule(parsedAst.module, scope) : staticModule(parsedAst, code, getSpan)
+  const mod = module.ast
+  const ast = live ? (mod.root() as Ast.MutableBodyBlock) : parsedAst
   const executionContext = shallowReactive({
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
@@ -88,7 +85,6 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     setFrameSampleKey,
   }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
-  const scope = effectScope()
   const store = scope.run(() =>
     createGraphStore(proj as never, suggestionDb as never, mockProjectNameStore(), module as never),
   )!
@@ -110,6 +106,87 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     bodyErrors,
     trackedBodyErrors,
     setFrameSampleKey,
+  }
+}
+
+function methodOf(root: Ast.Ast | undefined) {
+  const func = root instanceof Ast.BodyBlock ? iter.first(root.statements()) : undefined
+  assert(func instanceof Ast.FunctionDef)
+  return func
+}
+
+/** The module store of {@link setupFrameStore} without `live`: edits run on the parsed module. */
+function staticModule(
+  ast: Ast.MutableBodyBlock,
+  code: string,
+  getSpan: (id: Ast.AstId) => SourceRange | undefined,
+) {
+  const mod = ast.module
+  const func = methodOf(ast)
+  return {
+    root: ast,
+    ast: mod,
+    source: { text: code, getSpan },
+    observe: () => () => {},
+    edit: vi.fn((f: (edit: Ast.MutableModule) => unknown) => f(mod)),
+    batchEdits: vi.fn((f: () => void) => f()),
+    mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
+      node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
+    ),
+    getMethodAst: () => Ok(func),
+    addMissingImports: vi.fn(),
+    addDetectedImports: vi.fn(),
+  }
+}
+
+/** The module store of {@link setupFrameStore} with `live`: see there. */
+function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
+  const doc = new Y.Doc()
+  new Ast.MutableModule(doc).applyEdit(parsed)
+  const cleanups: (() => void)[] = []
+  const mod = reactiveModule(doc, (f) => cleanups.push(f))
+  const source = SourceDocument.Empty(reactive)
+  const observers = new Set<(update: Ast.ModuleUpdate) => void>()
+  const handle = mod.observe((update) => {
+    source.applyUpdate(mod, update)
+    for (const observer of observers) observer(update)
+  })
+  scope.run(() =>
+    onScopeDispose(() => {
+      mod.unobserve(handle)
+      for (const f of cleanups) f()
+    }),
+  )
+  return {
+    get root() {
+      return mod.root() as Ast.MutableBodyBlock
+    },
+    ast: mod,
+    source,
+    observe: (f: (update: Ast.ModuleUpdate) => void) => {
+      observers.add(f)
+      return () => observers.delete(f)
+    },
+    /** As `ModuleStore.edit`: on a fork, applied in one update when `f` succeeds. */
+    edit: vi.fn((f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
+      const edit = mod.edit()
+      const result = edit.transact(() => f(edit))
+      const failed =
+        result != null && typeof result === 'object' && 'ok' in result && result.ok === false
+      if (!failed) mod.applyEdit(edit, options?.origin)
+      return result
+    }),
+    batchEdits: vi.fn((f: () => void, origin?: Origin) => mod.transact(f, origin)),
+    mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
+      node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
+    ),
+    getMethodAst: () => {
+      const root = mod.root()
+      const func = root instanceof Ast.BodyBlock ? iter.first(root.statements()) : undefined
+      return func instanceof Ast.FunctionDef ? Ok(func) : Err('no method')
+    },
+    addMissingImports: vi.fn(),
+    addDetectedImports: vi.fn(),
   }
 }
 
