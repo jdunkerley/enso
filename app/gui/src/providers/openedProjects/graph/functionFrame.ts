@@ -127,7 +127,9 @@ export function checkedFunctionFrameOf(nodeExpression: Ast.Expression): {
 } {
   try {
     const args: Ast.Expression[] = []
-    for (let call: Ast.Ast = nodeExpression; call instanceof Ast.App; call = call.function)
+    // A call written in parentheses is the call: `(prices.map item-> item * 2)`.
+    const outer = Ast.unwrapGroups(nodeExpression)
+    for (let call: Ast.Ast = outer; call instanceof Ast.App; call = call.function)
       args.unshift(call.argument)
     for (const arg of args) {
       const frame = buildFrameOfLambda(arg)
