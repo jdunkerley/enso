@@ -193,6 +193,46 @@ public class ExecutionContextManagerTest {
         manager.storeSamplesFor(contextId, later, samples(stored(a, 2)), samples()).isEmpty());
   }
 
+  @SuppressWarnings("unchecked")
+  private static StoredSample storedWithin(UUID lambda, int call, UUID outer, int outerCall) {
+    var plain = stored(lambda, call);
+    return new StoredSample(
+        plain.sample(),
+        true,
+        Map$.MODULE$.<UUID, Object>empty(),
+        Set$.MODULE$.<UUID>empty(),
+        Option.empty(),
+        null,
+        selections(outer, outerCall));
+  }
+
+  // CodeRabbit (second review): an inner entry counted within an outer call goes when that outer
+  // selection is removed or changed, and is not stored once it has been
+  @Test
+  public void anInnerEntryGoesWithItsOuterSelection() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var inner = UUID.randomUUID();
+    var outer = UUID.randomUUID();
+    manager.create(contextId);
+    set(manager, contextId, params(1, outer, 2, inner, 1));
+    var snapshot = manager.snapshotCallSamples(contextId);
+    store(manager, contextId, samples(storedWithin(inner, 1, outer, 2)));
+    assertTrue(manager.getStoredSamples(contextId).contains(inner));
+
+    // the outer selection is removed: the inner entry goes
+    set(manager, contextId, params(2, inner, 1));
+    assertFalse(manager.getStoredSamples(contextId).contains(inner));
+
+    // a run from before the removal stores nothing for it
+    assertTrue(
+        manager
+            .storeSamplesFor(
+                contextId, snapshot, samples(storedWithin(inner, 1, outer, 2)), samples())
+            .isEmpty());
+    assertFalse(manager.getStoredSamples(contextId).contains(inner));
+  }
+
   @Test
   public void pushAndPopClearTheStoreNotTheSelections() {
     var manager = new ExecutionContextManager();

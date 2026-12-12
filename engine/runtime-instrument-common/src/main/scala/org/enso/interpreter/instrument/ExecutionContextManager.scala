@@ -241,7 +241,8 @@ class ExecutionContextManager {
     val before = state.callSampleParams.selections
     state.callSampleParams = params
     state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
-      params.selections.get(lambdaId).contains(stored.sample.requestedCall)
+      params.selections.get(lambdaId).contains(stored.sample.requestedCall) &&
+      withinSelections(stored, params.selections)
     }
     pruneDeliveries(state)
     // the body ids hold the module IR: only those of selected lambdas stay
@@ -288,6 +289,18 @@ class ExecutionContextManager {
           sample.moduleIr = moduleIr
         }
       }
+    }
+
+  /** Whether the selected lambdas an entry was counted within are still
+    * selected with the same calls: an inner entry goes with its outer
+    * selection (Note [A Run Owns One Snapshot] in CallSamplesOfRun).
+    */
+  private def withinSelections(
+    sample: StoredSample,
+    selections: Map[ExpressionId, Int]
+  ): Boolean =
+    sample.ancestorCalls.forall { case (outer, call) =>
+      selections.get(outer).contains(call)
     }
 
   /** Keeps a visualization's delivery record only while its entry is stored
@@ -365,7 +378,8 @@ class ExecutionContextManager {
         case Some(state) =>
           val stored = fresh.collect {
             case (lambdaId, sample)
-                if stillSelects(state, snapshot, lambdaId) =>
+                if stillSelects(state, snapshot, lambdaId) &&
+                withinSelections(sample, state.callSampleParams.selections) =>
               state.callSampleStore.update(lambdaId, sample)
               lambdaId
           }

@@ -4383,6 +4383,10 @@ class RuntimeCallSampleTest
           case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
           case _                                                    => false
         })
+        // the run was interrupted, so it stored nothing: only the fallback's
+        // drop removes the entry from before the edit (a run that completed
+        // would answer `notEvaluated` and replace it itself)
+        sampleUpdates(received.toList) shouldBe empty
         furtherRuns(contextId)
       }
     }
@@ -4424,11 +4428,17 @@ class RuntimeCallSampleTest
     // inner call 1 within outer call 2 is 10 * 2
     val (served, first) = attachServed(contextId, program.id("body"))
     visualizationTexts(first, served) shouldEqual Seq("20")
-    // without the outer selection, inner call 1 is 1 * 2
+    // the outer selection is removed: the inner entry goes with it, and a
+    // new visualization is not served the old scope's value (removing a
+    // selection starts no run; the next run answers, #989)
     setCallSamplesNoRun(contextId, innerId -> 1)
-    val (later, attached) = attachServed(contextId, program.id("body"))
-    val (_, rest)         = drainFor(contextId)
-    visualizationTexts(attached ++ rest, later) shouldEqual Seq("2")
+    val later         = sendAttach(contextId, program.id("body"), "x -> x.to_text")
+    val (_, attached) = drainFor(contextId)
+    visualizationTexts(attached, later) shouldBe empty
+    // without the outer selection, inner call 1 is 1 * 2
+    val responses = recompute(contextId)
+    val (_, rest) = drainFor(contextId)
+    visualizationTexts(responses ++ rest, later) shouldEqual Seq("2")
   }
 
   // === Benchmark ===========================================================
