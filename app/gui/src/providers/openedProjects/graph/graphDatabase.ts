@@ -61,7 +61,7 @@ import type {
 } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
-import { checkedFunctionFrameOf, type FunctionFrame } from './functionFrame'
+import { functionFrameOf, type FunctionFrame } from './functionFrame'
 import type { ConnectedEdge } from './graph'
 
 export interface MethodCallInfo {
@@ -141,25 +141,8 @@ export class GraphDb {
    * frame hosts none.
    */
   private nodeFrames = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
-    entry.frameHost == null ? this.frameOf(entry.innerExpr) : undefined,
+    entry.frameHost == null ? functionFrameOf(entry.innerExpr) : undefined,
   )
-
-  /** Bumped to read the frames again, after a read that found an AST in the middle of an edit. */
-  private readonly frameRereads = ref(0)
-  private frameRereadsLeft = FRAME_REREADS
-  /**
-   * The frame of a node's expression. An AST read in the middle of an edit (a reactive index is
-   * recomputed when the module changes, before the edit has finished) has parts that are gone: that
-   * is no frame for now, and the frames are read again once the edit is done. (Nothing tells a
-   * computed when ids that an edit removed come back as others.)
-   */
-  private frameOf(expression: Ast.Expression): FunctionFrame | undefined {
-    void this.frameRereads.value
-    const { frame, stale } = checkedFunctionFrameOf(expression)
-    if (!stale) this.frameRereadsLeft = FRAME_REREADS
-    else if (this.frameRereadsLeft-- > 0) setTimeout(() => this.frameRereads.value++, 0)
-    return frame
-  }
 
   /** The function frame of the node, open or closed. */
   getNodeFrame(id: NodeId): FunctionFrame | undefined {
@@ -169,7 +152,7 @@ export class GraphDb {
   /** The node's frame if it is open: its body lines are then nodes. */
   private openFrameOf(node: Node): FunctionFrame | undefined {
     if (node.frameHost != null || !node.frame?.open) return undefined
-    return this.frameOf(node.innerExpr)
+    return functionFrameOf(node.innerExpr)
   }
 
   connections = new ReactiveIndex(this.bindings, (alias, info) => {
@@ -400,7 +383,10 @@ export class GraphDb {
     if (sample.state === 'sampled') {
       if (known != null) return known
       const reason = externalId != null ? sample.unavailable.get(externalId) : undefined
-      return reason != null ? this.unavailableInfo(reason, sample.call) : undefined
+      if (reason != null) return this.unavailableInfo(reason, sample.call)
+      // The sample wins for the ids it lists; any other (inside a nested lambda of the line, say)
+      // is what the engine reports by itself.
+      return this.valuesRegistry.getExpressionInfo(externalId)
     }
     if (known == null) return PENDING_INFO
     let hidden = this.withoutValues.get(known)
@@ -471,7 +457,15 @@ export class GraphDb {
     const body = this.anyFrameOpen.value ? this.frameBodyOf(id) : undefined
     if (body == null || body.sample.state === 'unsupported')
       return this.valuesRegistry.getExpressionInfo(externalId)
-    return externalId != null ? body.sample.infos.get(externalId) : undefined
+    if (externalId == null) return undefined
+    const listed = body.sample.infos.get(externalId)
+    if (
+      listed != null ||
+      body.sample.state !== 'sampled' ||
+      body.sample.unavailable.has(externalId)
+    )
+      return listed
+    return this.valuesRegistry.getExpressionInfo(externalId)
   }
 
   /** @returns type info of the expression bound to the given identifier, if available. */
@@ -956,9 +950,6 @@ function frameOfMetadata(
   const frame = meta.get('frame')
   return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
 }
-
-/** How many times in a row the frames are read again after finding an AST half edited. */
-const FRAME_REREADS = 20
 
 /** Source code data of the specific node. */
 const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })

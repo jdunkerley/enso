@@ -126,32 +126,22 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   }
 }
 
-/** The frame of a node's expression: the first lambda-literal argument of its outermost call. */
-export function functionFrameOf(nodeExpression: Ast.Expression): FunctionFrame | undefined {
-  return checkedFunctionFrameOf(nodeExpression).frame
-}
-
 /**
- * Like {@link functionFrameOf}, and says when there is none because the AST is in the middle of an
- * edit (`stale`): a reactive reader cannot count on being told when the edit is done, so it reads
- * again later.
+ * The frame of a node's expression: the first lambda-literal argument of its outermost call.
+ * Undefined if a part of the call is not in the module (see {@link functionFrameOfLambda}).
  */
-export function checkedFunctionFrameOf(nodeExpression: Ast.Expression): {
-  frame: FunctionFrame | undefined
-  stale: boolean
-} {
+export function functionFrameOf(nodeExpression: Ast.Expression): FunctionFrame | undefined {
   try {
     const args: Ast.Expression[] = []
     for (let call: Ast.Ast = nodeExpression; call instanceof Ast.App; call = call.function)
       args.unshift(call.argument)
     for (const arg of args) {
       const frame = buildFrameOfLambda(arg)
-      if (frame) return { frame, stale: false }
+      if (frame) return frame
     }
-    return { frame: undefined, stale: false }
+    return undefined
   } catch {
-    // Part of the call is gone from the module (see {@link functionFrameOfLambda}).
-    return { frame: undefined, stale: true }
+    return undefined
   }
 }
 

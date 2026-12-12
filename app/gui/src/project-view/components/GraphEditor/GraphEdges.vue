@@ -94,16 +94,6 @@ function edgeInteractionClick() {
     graph.value.mouseEditedEdge = undefined
     return true
   }
-  // The body of a function frame is read-only: an edge is neither made to nor from its nodes (a drop
-  // on one is not a drop on the empty graph either: it opens no node).
-  if (
-    graph.value.isFrameBodyNode(sourceNode) ||
-    graph.value.isFrameBodyNode(targetNode) ||
-    graph.value.isFrameBodyNode(selection?.hoveredNode)
-  ) {
-    graph.value.mouseEditedEdge = undefined
-    return true
-  }
   if (source != null && sourceNode != targetNode) {
     if (target == null) {
       if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
@@ -122,7 +112,6 @@ function edgeInteractionClick() {
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
 
 async function disconnectEdge(target: PortId) {
-  if (graph.value.isFrameBodyNode(graph.value.getPortNodeId(target))) return
   if (graph.value.isFrameBodyNode(graph.value.getPortNodeId(target))) return
   const result = await module.value.edit(async (edit) => {
     const updateResult = await graph.value.updatePortValue(target, undefined, edit, false)
@@ -148,8 +137,6 @@ async function createEdge(source: AstId, target: PortId) {
   if (sourceNode == null || targetNode == null) {
     return console.error(`Failed to connect edge, source or target node not found.`)
   }
-  // Also the direct edit below: the body of a frame is never edited by connecting.
-  if (graph_.isFrameBodyNode(sourceNode) || graph_.isFrameBodyNode(targetNode)) return
   // Also the direct edit below: the body of a frame is never edited by connecting.
   if (graph_.isFrameBodyNode(sourceNode) || graph_.isFrameBodyNode(targetNode)) return
 

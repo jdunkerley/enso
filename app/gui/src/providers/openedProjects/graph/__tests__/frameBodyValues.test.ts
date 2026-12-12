@@ -114,8 +114,9 @@ test("a sampled frame's body shows the sample's values, and the host the engine'
   sampled(1, ['two', 'roundExpr'])
   await nextTick()
   expect(visible()).toEqual([true, false, true, true])
-  // Nothing is known of it: not the engine's earlier error.
-  expect(store.db.getExpressionInfo(eid('grossExpr'))).toBeUndefined()
+  // The sample does not list it: what the engine reports by itself is what there is (an
+  // expression the sample lists, like `two`, is the sample's).
+  expect(store.db.getExpressionInfo(eid('grossExpr'))?.payload.type).toBe('DataflowError')
 })
 
 test('a body expression with no value in the sample is pending, with the reason', async () => {
