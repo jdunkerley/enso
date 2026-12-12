@@ -78,7 +78,7 @@ export function useVisualizationData({
   const sampleKey = computed(() => {
     const dataSourceValue = toValue(dataSource)
     return dataSourceValue?.type === 'node' ?
-        graph.db.frameSampleKey(dataSourceValue.nodeId as NodeId)
+        graph.db.frameSampleKey(dataSourceValue.nodeId as NodeId, true)
       : undefined
   })
 

@@ -388,7 +388,7 @@ export class GraphDb {
    * run, not found): the visualization has no data to ask for. `undefined` for any other node, and
    * where the engine sends the values itself.
    */
-  frameSampleKey(id: ExternalId): string | null | undefined {
+  frameSampleKey(id: ExternalId, requireValue = false): string | null | undefined {
     if (!this.anyFrameOpen.value) return undefined
     // The expression may be any inside a body line, not the line itself.
     const nodeId = this.getExpressionNodeId(this.idFromExternal(id)) ?? (id as NodeId)
@@ -397,7 +397,11 @@ export class GraphDb {
     if (lambdaId == null) return undefined
     const sample = this.frameSampleOf(lambdaId)
     if (sample?.state === 'unsupported') return undefined
-    return sample?.state === 'sampled' ? `${lambdaId}:${sample.selectedAt}` : null
+    if (sample?.state !== 'sampled') return null
+    // With `requireValue`, only an expression the sample has a value for: the engine evaluates a
+    // visualization from the value, and one listed as unavailable would be pending for ever.
+    if (requireValue && !sample.infos.has(id)) return null
+    return `${lambdaId}:${sample.selectedAt}`
   }
 
   private unavailableInfo(reason: UnavailableReason, call: number): ExpressionInfo {

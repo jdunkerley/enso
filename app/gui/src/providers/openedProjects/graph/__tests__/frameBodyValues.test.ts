@@ -324,7 +324,10 @@ test("a body node's sample key says which call its visualization is for, once it
   await nextTick()
   expect(key('grossExpr')).toBeNull()
   setSample({
-    ...answeredFrameSample(callSampleEntry(lambda, 2, 3, { status: 'sampled' })),
+    ...answeredFrameSample(
+      callSampleEntry(lambda, 2, 3, { status: 'sampled' }),
+      new Map([[eid('grossExpr'), value()]]),
+    ),
     selectedAt: 2,
   })
   await nextTick()
@@ -345,4 +348,15 @@ test('with no frame open, a node has no sample key', async () => {
   setFrame({ open: false, call: 1 })
   await nextTick()
   expect(store.db.frameSampleKey(nodeId('grossExpr'))).toBeUndefined()
+})
+
+test('an expression the snapshot lists as unavailable asks for no data: the engine has none for it', async () => {
+  const { eid, lambda, store, sampled } = setup(2)
+  sampled(2, ['grossExpr', 'two'], [['roundExpr', 'notExecuted']])
+  await nextTick()
+  expect(store.db.frameSampleKey(eid('grossExpr'))).toBe(`${lambda}:1`)
+  // It would load for ever: the sample has no value to evaluate a visualization of.
+  expect(store.db.frameSampleKey(eid('roundExpr'), true)).toBeNull()
+  // A widget's query is still keyed to the call: it answers with no value of its own.
+  expect(store.db.frameSampleKey(eid('roundExpr'))).toBe(`${lambda}:1`)
 })

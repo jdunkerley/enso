@@ -67,7 +67,10 @@ function setup() {
 
 test('a body expression is keyed by its node, whichever expression of it is asked about', async () => {
   const { store, eid, lambda, sample } = setup()
-  sample([])
+  sample([
+    ['grossExpr', info({ type: 'Value' })],
+    ['two', info({ type: 'Value' })],
+  ])
   await nextTick()
   // An expression inside a body line: the frame's key, as for the line itself.
   expect(store.db.frameSampleKey(eid('two'))).toBe(`${lambda}:1`)

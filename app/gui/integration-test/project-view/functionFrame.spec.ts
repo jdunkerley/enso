@@ -311,8 +311,17 @@ test.describe('Function frames', () => {
     await expect(body).toHaveCount(2)
     const stepper = frameStepper(frame(page))
     await expect(stepper).toContainText('call 1 of 3')
+    // The snapshot has a value for the first line, and none for the second (not run in the call).
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
+    )
     const nodeId = (await body.nth(0).getAttribute('data-node-id'))!
+    const unavailableId = (await body.nth(1).getAttribute('data-node-id'))!
     await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
+    // An expression with no value asks for no data: its slot would stay pending for ever.
+    expect(visualizationSlotsOf(unavailableId)).toEqual([])
     const first = visualizationSlotsOf(nodeId)
     // A step: no slot while the call is awaited (its data would be call 1's), then a new one.
     await stepper.getByRole('button', { name: 'Next call' }).click()
@@ -963,14 +972,20 @@ test.describe('Function frames: layout', () => {
       },
     ])
     await expect.poll(async () => (await body.nth(0).boundingBox())!.width).toBeGreaterThan(narrow)
-    // Settled: the frame has grown and pushed what is below.
-    await page.waitForTimeout(1000)
+    // Settled: the frame has grown and pushed what is below, and the widgets' own queries (asked
+    // once the snapshot has the call) are answered: the boxes stop changing.
     const boxes = async () => ({
       body: await body.nth(0).boundingBox(),
       frame: await frame(page).boundingBox(),
       after: await after.boundingBox(),
     })
-    const before = await boxes()
+    let before = await boxes()
+    for (let quiet = 0; quiet < 4;) {
+      await page.waitForTimeout(400)
+      const now = await boxes()
+      quiet = JSON.stringify(now) === JSON.stringify(before) ? quiet + 1 : 0
+      before = now
+    }
 
     await stepper.getByRole('button', { name: 'Next call' }).click()
     // While call 2 is awaited (the body pending), and once it has come, nothing moves or resizes.
