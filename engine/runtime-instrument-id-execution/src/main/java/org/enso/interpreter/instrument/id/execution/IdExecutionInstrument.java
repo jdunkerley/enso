@@ -466,7 +466,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     EventBinding<ExecutionEventNodeFactory> regular =
         env.getInstrumenter()
             .attachExecutionEventFactory(regularFilter(module, entryCallTarget), factory);
-    var sampling = bindCallSamples(mod, entryCallTarget, timer, lambdas, counters);
+    EventBinding<ExecutionEventNodeFactory> sampling;
+    try {
+      sampling = bindCallSamples(mod, entryCallTarget, timer, lambdas, counters);
+    } catch (RuntimeException e) {
+      // no half-attached session
+      regular.dispose();
+      throw e;
+    }
     OPEN_SAMPLING_SESSIONS.incrementAndGet();
     return new KeptSession(
         module,

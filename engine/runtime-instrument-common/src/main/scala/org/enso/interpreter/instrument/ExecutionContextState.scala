@@ -52,11 +52,11 @@ case class ExecutionContextState(
     : mutable.Map[ExpressionId, (AnyRef, Set[ExpressionId])] =
     mutable.Map()
 
-  /** The stored entry each visualization last received an outcome for (Note
-    * [A Body Visualization Shows The Stored Entry] in CallSamplesOfRun);
-    * pruned when entries are stored.
+  /** The registration and the stored entry each visualization last received
+    * an outcome for (Note [A Body Visualization Shows The Stored Entry] in
+    * CallSamplesOfRun); pruned on detach and whenever an entry goes.
     */
-  val callSampleDelivered: mutable.Map[java.util.UUID, StoredSample] =
+  val callSampleDelivered: mutable.Map[java.util.UUID, (AnyRef, StoredSample)] =
     mutable.Map()
 
   /** The generation of each selection: changed when the lambda's call
@@ -84,6 +84,7 @@ case class ExecutionContextState(
     closeCallSampleSession()
     callSampleStore.clear()
     callSampleBodyIds.clear()
+    callSampleDelivered.clear()
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())
   }
 }

@@ -3583,8 +3583,12 @@ class RuntimeCallSampleTest
   }
 
   // s3: a stored value of a module compiled again since is not served; a
-  // run answers the selection again (an edit sent without running it)
-  it should "not serve a body value stored before the module was compiled again" in {
+  // run answers the selection again. The edit is sent with `execute =
+  // false`: as on develop for ordinary nodes, such an edit invalidates no
+  // cache, so that run replays (and re-stamps) the entry computed from the
+  // old code (16, not 24). This pins develop's deferred-edit caching; the
+  // guarantee holds after an edit that is executed
+  it should "answer a body visualization with a run after the module was compiled again (pins deferred-edit caching)" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
@@ -3941,6 +3945,278 @@ class RuntimeCallSampleTest
     )
     setCallSamplesNoRun(contextId, innerId -> 1)
     briefs(recompute(contextId)) shouldEqual Seq(sampled(innerId, 1, 4))
+  }
+
+  // === Council round 5 =====================================================
+
+  /** A map whose body has a value (`gross`) and an expression the second
+    * call does not evaluate (`big`); `await_named` holds a visualization on
+    * the latch the test put under that name, if any.
+    */
+  private def latchedProgram: Program = {
+    val lambda =
+      "item->\n        gross = item * rate\n        r = if item > 10 then item * 2 else item - 1\n        r"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("big", "then item * 2", "item * 2")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nawait_named name x =\n    latch = Java_System.getProperties.get name\n    if latch.is_nothing then x.to_text else\n        IO.println name\n        Polyglot.invoke latch \"await\" []\n        x.to_text\n"
+    )
+  }
+
+  /** Runs a test with latches under the given names, always released. */
+  private def withLatches(names: String*)(
+    body: Map[String, java.util.concurrent.CountDownLatch] => Unit
+  ): Unit = {
+    val latches =
+      names.map(n => n -> new java.util.concurrent.CountDownLatch(1)).toMap
+    latches.foreach { case (n, l) => System.getProperties.put(n, l) }
+    try body(latches)
+    finally {
+      latches.foreach { case (n, l) =>
+        l.countDown()
+        System.getProperties.remove(n)
+      }
+    }
+  }
+
+  /** Receives until a message matches, keeping everything received. */
+  private def receiveUntil(
+    received: ListBuffer[Api.Response]
+  )(done: => Boolean): Unit =
+    while (!done) {
+      context.receiveWithTimeout(60) match {
+        case Some(msg) => received += msg
+        case None      => fail(s"Not received; got: $received")
+      }
+    }
+
+  // item 1 (a) and (b): a modify while a run publishes the entry to the old
+  // registration: the new configuration's outcome arrives, last, whether the
+  // modify is evaluated at once or deferred to the run
+  it should "end with the modified configuration's outcome when a modify comes during publication" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = latchedProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 3)
+    receiveExecution(contextId)
+    val (vis, served) = attachServed(
+      contextId,
+      program.id("gross"),
+      "x -> await_named \"cs-l1\" x"
+    )
+    visualizationTexts(served, vis) shouldEqual Seq("40")
+    furtherRuns(contextId)
+
+    withLatches("cs-l1", "cs-l2") { latches =>
+      // the run for call 1 stores its entry and blocks publishing it to the
+      // old registration
+      context.out.reset()
+      sendCallSamples(contextId, lambdaId -> 1)
+      awaitOutput("cs-l1")
+      val received = ListBuffer[Api.Response]()
+      val modify   = UUID.randomUUID()
+      context.send(
+        Api.Request(
+          modify,
+          Api.ModifyVisualization(
+            vis,
+            Api.VisualizationConfiguration(
+              contextId,
+              Api.VisualizationExpression.Text(
+                moduleName,
+                "x -> \"new \" + (await_named \"cs-l2\" x)",
+                Vector()
+              ),
+              moduleName
+            )
+          )
+        )
+      )
+      receiveUntil(received)(
+        received.contains(Api.Response(modify, Api.VisualizationModified()))
+      )
+      // the old registration's evaluation ends first, then the new one's
+      latches("cs-l1").countDown()
+      awaitOutput("cs-l2")
+      latches("cs-l2").countDown()
+      val (_, rest) = drainFor(contextId)
+      // the old registration's outcome may come first, if it was ready while
+      // that registration was still the current one; the last one is the
+      // new configuration's, once
+      val texts = visualizationTexts(received.toList ++ rest, vis)
+      texts.lastOption shouldEqual Some("new 25.0")
+      texts.count(_ == "new 25.0") shouldEqual 1
+    }
+  }
+
+  // item 1: an attach answered from the stored entry, then a run that sends
+  // the same entry again: the registration gets exactly one outcome
+  it should "send one failure to a body visualization when an attach and a replay meet the same entry" in {
+    val program   = latchedProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    // call 2 (8) does not evaluate `big`
+    setCallSamples(contextId, lambdaId -> 2)
+    furtherRuns(contextId)
+    val (big, attached) = attachServed(contextId, program.id("big"))
+    visualizationFailures(attached, big) should have size 1
+    // the replay publishes the entry to every registration without an
+    // outcome for it: this one has one
+    val replayed  = recompute(contextId)
+    val (_, rest) = drainFor(contextId)
+    visualizationFailures(replayed ++ rest, big) shouldBe empty
+  }
+
+  // item 2: a run interrupted while it publishes leaves its visualizations
+  // without the entry's outcome; the next run that sends the entry gives it
+  it should "send a body visualization the entry's value after a publication was interrupted" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = latchedProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 3)
+    receiveExecution(contextId)
+    val (vis, served) =
+      attachServed(
+        contextId,
+        program.id("gross"),
+        "x -> await_named \"cs-l3\" x"
+      )
+    visualizationTexts(served, vis) shouldEqual Seq("40")
+    furtherRuns(contextId)
+
+    withLatches("cs-l3") { latches =>
+      context.out.reset()
+      sendCallSamples(contextId, lambdaId -> 2)
+      awaitOutput("cs-l3")
+      // the interrupt is acknowledged while the publication waits; it lands
+      // when the visualization goes on
+      val interrupt = UUID.randomUUID()
+      context.send(
+        Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+      )
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(
+        received.contains(
+          Api.Response(interrupt, Api.InterruptContextResponse(contextId))
+        )
+      )
+      System.getProperties.remove("cs-l3")
+      latches("cs-l3").countDown()
+      receiveUntil(received)(received.exists {
+        case Api.Response(_, Api.ExecutionComplete(`contextId`))  => true
+        case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
+        case _                                                    => false
+      })
+      val interrupted = received.toList
+      // the entry was sent before the interrupt; its value was not
+      sampleUpdates(interrupted).flatMap(_.samples).map(brief) shouldEqual Seq(
+        sampled(lambdaId, 2, 3)
+      )
+      visualizationTexts(interrupted, vis) shouldBe empty
+      furtherRuns(contextId)
+    }
+    // a cache-only recompute replays the entry and gives its value
+    context.out.reset()
+    val responses = recompute(contextId)
+    val (_, rest) = drainFor(contextId)
+    outputCount("cs-l3") shouldEqual 0
+    visualizationTexts(responses ++ rest, vis) shouldEqual Seq("16")
+  }
+
+  // item 3: a visualization whose configuration fails is answered the same
+  // on a body expression as on an ordinary one
+  it should "answer a body visualization whose configuration fails as an ordinary one" in {
+    val program   = latchedProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 1)
+    furtherRuns(contextId)
+    def kinds(expressionId: UUID, module: String, code: String): Seq[String] = {
+      val visualizationId = UUID.randomUUID()
+      val requestId       = UUID.randomUUID()
+      context.send(
+        Api.Request(
+          requestId,
+          Api.AttachVisualization(
+            visualizationId,
+            expressionId,
+            Api.VisualizationConfiguration(
+              contextId,
+              Api.VisualizationExpression.Text(module, code, Vector()),
+              module
+            )
+          )
+        )
+      )
+      val (_, received) = drainFor(contextId)
+      received.collect {
+        case Api.Response(Some(`requestId`), payload) =>
+          "reply " + payload.getClass.getSimpleName
+        case Api.Response(None, update: Api.VisualizationUpdate)
+            if update.visualizationContext.visualizationId == visualizationId =>
+          "update"
+        case Api.Response(_, failed: Api.VisualizationEvaluationFailed)
+            if failed.ctx.visualizationId == visualizationId =>
+          "evaluationFailed"
+        case Api.Response(_, failed: Api.VisualizationExpressionFailed)
+            if failed.ctx.visualizationId == visualizationId =>
+          "expressionFailed"
+        case Api.Response(_, _: Api.ModuleNotFound) => "moduleNotFound"
+      }
+    }
+    for (
+      (module, code) <- Seq(
+        ("Enso_Test.Test.Nowhere", "x -> x.to_text"),
+        (moduleName, "x -> no_such_name_zzz x")
+      )
+    ) {
+      withClue(s"$module `$code`: ") {
+        kinds(program.id("gross"), module, code) shouldEqual
+        kinds(program.id("result"), module, code)
+      }
+    }
+  }
+
+  // s3: a failure while setting up the first session (opened for the run)
+  // releases it: no session stays open after the context goes
+  it should "release a newly opened session when the sampling set-up fails" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    val before    = openSessions
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    System.setProperty("enso.callSamples.fault.setup", "1")
+    briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
+      notEvaluated(lambdaId, 2)
+    )
+    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.DestroyContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.DestroyContextResponse(contextId))
+    )
+    openSessions shouldEqual before
   }
 
   // === Benchmark ===========================================================

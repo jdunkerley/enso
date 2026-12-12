@@ -90,7 +90,10 @@ import scala.util.Try
  * inner selection is counted again within the new outer call). A statement that is not a binding (the
  * return line, `IO.println (xs.map f)`) is never cached, so it always runs,
  * and a lambda it calls is never replayed. Otherwise every host is
- * invalidated, so the run counts every call again. A `notFound` the run
+ * invalidated, so the run counts every call again. The cache keeps its
+ * values behind soft references, so a run that decides to replay holds the
+ * cached values of that selection's binding hosts until it ends
+ * (PinnedHosts): the decision stays true through the run's own cache reads. A `notFound` the run
  * looked for answers its selection while the id still names the same lambda
  * (or none), so a function entered from the lambda's function does not run
  * the caller's hosts again on every run; an edit that rebuilds the module IR
@@ -118,9 +121,12 @@ import scala.util.Try
  * next run counts again. If setting up the sampling bindings fails, the
  * session started for the run is stopped (and closed if the context did not
  * take it), the counters lose their owner, and the run goes on with the
- * regular binding only, answering `notEvaluated`. The protection a run took
- * is released when it ends, however it ends. CallSampleFaults injects both
- * failures for the tests.
+ * regular binding only, answering `notEvaluated`; the resolution of the
+ * selections at the function's entry is covered the same way, and a session
+ * whose second binding cannot be attached disposes its first. The
+ * protection a run took is released when it ends, however it ends.
+ * CallSampleFaults injects failures for the tests, and only when the JVM was
+ * started with enso.callSamples.enableFaults.
  */
 
 /* Note [Sampled Ranges Are In The Runtime's Coordinates]
@@ -168,7 +174,42 @@ final private[job] class CallSamplesOfRun(
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
 
   /** Ends the run's protection of the hosts it invalidated. */
-  def release(): Unit = snapshot.guard.release(snapshot.run)
+  def release(): Unit = {
+    snapshot.guard.release(snapshot.run)
+    pinned.values.foreach(_.release())
+    pinned.clear()
+  }
+
+  /** The values of the hosts of the selections this run replays, held until
+    * it ends (PinnedHosts).
+    */
+  private val pinned =
+    TrieMap[UUID, org.enso.interpreter.service.PinnedHosts]()
+
+  /** Holds the cached values of a selection's binding hosts.
+    *
+    * @return whether all of them are still cached
+    */
+  private def pin(
+    lambda: UUID,
+    stack: List[InstrumentFrame],
+    hosts: Set[UUID]
+  ): Boolean = {
+    val held = org.enso.interpreter.service.PinnedHosts.of(
+      hosts.asJava,
+      (id: UUID) =>
+        stack.headOption
+          .map(_.cache.runQuery(null, cache => cache.get(id)))
+          .orNull
+    )
+    if (held.allPresent()) {
+      pinned.put(lambda, held)
+      true
+    } else {
+      held.release()
+      false
+    }
+  }
 
   /** Decides, before the run, which stored samples it sends again, and
     * invalidates every host of the other selections.
@@ -199,7 +240,8 @@ final private[job] class CallSamplesOfRun(
               // the same calls
               sample.ancestorCalls == ancestorCallsOf(ancestors) &&
               now.exists { case (ir, lambdaIr) =>
-                callersCached(stack, ir, lambdaIr, hosts)
+                callersCached(stack, ir, lambdaIr, hosts) &&
+                pin(lambda, stack, bindingHostsOf(ir, hosts))
               }
           })
         }
@@ -246,6 +288,10 @@ final private[job] class CallSamplesOfRun(
         case (lambda, Some(sample), _, _) if !invalidated.contains(lambda) =>
           lambda -> sample
       }.toMap
+      // only the hosts of what is replayed stay held
+      pinned.keySet.toSet
+        .diff(replay.keySet)
+        .foreach(lambda => pinned.remove(lambda).foreach(_.release()))
       // the decision proves each replayed entry current for the present IR
       replay.foreach { case (lambda, sample) =>
         lambdaNow(lambda).foreach { case (ir, _) =>
@@ -564,21 +610,22 @@ final private[job] class CallSamplesOfRun(
     syncState: UpdatesSynchronizationState
   ): Unit =
     stored.foreach { lambda =>
-      val isFresh = fresh.contains(lambda)
       fresh.get(lambda).orElse(replay.get(lambda)).foreach { sample =>
         // Note [A Body Visualization Shows The Stored Entry]
+        // fresh or replayed: every registration without an outcome for this
+        // entry gets one
         sample.values.foreach { case (expressionId, value) =>
           publishValue(
             contextId,
+            lambda,
+            sample,
             expressionId,
             value,
             cache,
-            syncState,
-            all = isFresh,
-            guardedDelivery(contextId, lambda, sample)
+            syncState
           )
         }
-        if (isFresh) failNoValues(lambda, sample)
+        failNoValues(lambda, sample)
       }
     }
 
@@ -589,18 +636,24 @@ final private[job] class CallSamplesOfRun(
     val unevaluated =
       ctx.contextManager.getVisualizationHolder(contextId).getAllUnevaluated
     (sample.bodyIds -- sample.values.keySet).foreach { expressionId =>
-      val ids =
+      val registrations: Seq[(UUID, AnyRef)] =
         ctx.contextManager
           .findVisualizationsForExpression(contextId, expressionId)
-          .map(_.id) ++
-        unevaluated.filter(_.expressionId == expressionId).map(_.id)
-      ids.distinct.foreach { visualizationId =>
+          .map(v => (v.id, v: AnyRef)) ++
+        unevaluated
+          .filter(_.expressionId == expressionId)
+          .map(u => (u.id, u: AnyRef))
+      registrations.foreach { case (visualizationId, registration) =>
         failNoValue(
           contextId,
           visualizationId,
           expressionId,
           noValueMessage(sample, expressionId),
-          guardedDelivery(contextId, lambda, sample)(visualizationId)
+          guardedDelivery(contextId, lambda, sample)(
+            visualizationId,
+            expressionId,
+            registration
+          )
         )
       }
     }
@@ -789,17 +842,27 @@ private[job] object CallSamplesOfRun {
     */
   def publishValue(
     contextId: Api.ContextId,
+    lambdaId: UUID,
+    sample: StoredSample,
     expressionId: UUID,
     value: AnyRef,
     cache: RuntimeCache,
-    syncState: UpdatesSynchronizationState,
-    all: Boolean,
-    deliverFor: UUID => ((=> Unit) => Unit)
+    syncState: UpdatesSynchronizationState
   )(implicit ctx: RuntimeContext): Unit = {
+    def deliverFor(visualizationId: UUID, registration: AnyRef) =
+      guardedDelivery(contextId, lambdaId, sample)(
+        visualizationId,
+        expressionId,
+        registration
+      )
     ctx.contextManager
       .findVisualizationsForExpression(contextId, expressionId)
       .foreach { visualization =>
-        if (all || !syncState.isVisualizationSync(visualization.id)) {
+        // not evaluated again once it had its outcome for this entry
+        if (
+          !ctx.contextManager
+            .isDelivered(contextId, visualization.id, visualization, sample)
+        ) {
           ProgramExecutionSupport.executeAndSendVisualizationUpdate(
             contextId,
             cache,
@@ -807,7 +870,7 @@ private[job] object CallSamplesOfRun {
             visualization,
             expressionId,
             value,
-            deliverFor(visualization.id)
+            deliverFor(visualization.id, visualization)
           )
         }
       }
@@ -822,7 +885,7 @@ private[job] object CallSamplesOfRun {
           syncState,
           unevaluated,
           value,
-          deliverFor(unevaluated.id)
+          registration => deliverFor(unevaluated.id, registration)
         )
       }
   }
@@ -836,37 +899,19 @@ private[job] object CallSamplesOfRun {
     contextId: Api.ContextId,
     lambdaId: UUID,
     sample: StoredSample
-  )(visualizationId: UUID)(implicit
+  )(visualizationId: UUID, expressionId: UUID, registration: AnyRef)(implicit
     ctx: RuntimeContext
   ): (=> Unit) => Unit =
     send => {
-      val _ = ctx.contextManager
-        .deliverIfStored(contextId, lambdaId, sample, visualizationId)(send)
+      val _ = ctx.contextManager.deliverIfStored(
+        contextId,
+        lambdaId,
+        sample,
+        visualizationId,
+        expressionId,
+        registration
+      )(send)
     }
-
-  /** [[prepareThenDeliver]] with the manager's guarded delivery, in Java
-    * types (for the tests).
-    */
-  def prepareThenDeliverIfStored(
-    manager: org.enso.interpreter.instrument.ExecutionContextManager,
-    contextId: Api.ContextId,
-    lambdaId: UUID,
-    sample: StoredSample,
-    visualizationId: UUID,
-    prepare: java.util.function.Supplier[AnyRef],
-    send: java.util.function.Consumer[AnyRef]
-  ): Unit =
-    prepareThenDeliver(
-      Option(prepare.get()),
-      deliver => {
-        val _ = manager.deliverIfStored(
-          contextId,
-          lambdaId,
-          sample,
-          visualizationId
-        )(deliver)
-      }
-    )(send.accept)
 
   /** Prepares an outcome, then delivers it: the preparation (which can run
     * guest code) never runs inside the delivery's lock.
@@ -1019,23 +1064,60 @@ private[job] object CallSamplesOfRun {
   /* Note [A Body Visualization Shows The Stored Entry]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * A visualization result for a body expression always belongs to the
-   * stored entry for the current selection. Evaluating a visualization runs
-   * guest code and can take long; meanwhile the client can step, and attach a
-   * visualization for the new call. So every outcome for a body expression,
-   * from a run's publication or from an attach or modify served from the
-   * store, carries the entry it was computed from and goes through one
-   * delivery (guardedDelivery): the outcome is prepared first, with no lock
-   * (serialising it, or describing a failure, which looks up the value's type
-   * and so can wait for the guest thread), and then, under the manager's lock,
-   * it is handed to the endpoint only if its entry is still the one the
-   * context stores for the lambda; otherwise it is dropped, and the run that
-   * answers the new selection publishes. Under the same lock each
-   * visualization records the entry it last received an outcome for, so a
-   * visualization receives at most one outcome per entry (an attach that is
-   * deferred and the run's publication cannot both send it); an attach or a
-   * modify makes it due again. Every visualization of a body expression,
-   * evaluated or still waiting, gets one outcome per stored entry: the
-   * expression's value, or VisualizationEvaluationFailed.
+   * stored entry for the current selection, and to the registration the
+   * client's latest request made. One mechanism decides it. Every outcome
+   * for a body expression (a run's publication, fresh or replayed; an attach
+   * or modify served from the store; a "no value" failure) is prepared first,
+   * with no lock (serialising it, or describing a failure, which looks up the
+   * value's type and so can wait for the guest thread), and is then handed
+   * to the endpoint, under the manager's lock, only if all three hold:
+   *
+   *   - the entry is still the one the context stores for the lambda;
+   *   - the registration that produced it (the Visualization, or the
+   *     UnevaluatedVisualization of a deferred request) is the one the
+   *     holder currently has for that visualization id: an unevaluated one
+   *     if a later request is pending, otherwise the evaluated one; both
+   *     compared by identity, so a modify is a new registration;
+   *   - that (registration, entry) pair has not had its outcome yet.
+   *
+   * The pair is recorded after the hand-over returned. The record holds the
+   * last pair per visualization id; it goes on detach, whenever its entry
+   * goes (a step, a removal, push, pop, destroy) and with the context.
+   * Each run that sends an entry, fresh or replayed, publishes it to every
+   * registration of its body expressions that has no record for that entry
+   * (and does not evaluate the others again).
+   *
+   *   ordering                         | who races            | outcome
+   *   ---------------------------------|----------------------|-------------
+   *   attach served now / publication  | attach job, run      | one, whoever
+   *                                    |                      | is first
+   *   attach deferred / publication    | attach job, run      | one: the run
+   *                                    |                      | evaluates the
+   *                                    |                      | pending one
+   *   modify served now / publication  | modify job, run      | the old one's
+   *     of the old registration        |                      | only if ready
+   *                                    |                      | first; the new
+   *                                    |                      | one's last
+   *   modify deferred / publication    | modify job, run      | the old one is
+   *                                    |                      | not current:
+   *                                    |                      | the new one's
+   *   detach / publication             | detach job, run      | none after the
+   *                                    |                      | detach
+   *   step / publication or attach     | set-samples, run/job | the old entry
+   *                                    |                      | is not stored:
+   *                                    |                      | dropped; the
+   *                                    |                      | new run's
+   *   replay of an entry               | run, earlier outcome | only to those
+   *                                    |                      | without one
+   *   interrupt after the entry was    | interrupt, run       | the rest with
+   *     sent, before all outcomes      |                      | the next run
+   *                                    |                      | sending it
+   *   two runs sending one entry       | run, run             | one each
+   *
+   * The visualization's own set-up failing (a missing module, an expression
+   * that does not compile) is answered as for an ordinary node
+   * (VisualizationExpressionFailed or ModuleNotFound); the guarantee above
+   * is for a visualization that can be set up.
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of

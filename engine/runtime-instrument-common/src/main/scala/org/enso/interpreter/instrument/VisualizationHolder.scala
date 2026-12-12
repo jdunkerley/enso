@@ -201,6 +201,24 @@ class VisualizationHolder {
       visualizationMap.values.flatten.find(_.id == visualizationId)
     }
 
+  /** The registration a request left for a visualization of an expression:
+    * an unevaluated one (a later request whose evaluation is deferred) if
+    * there is one, otherwise the evaluated one. Compared by identity (Note
+    * [A Body Visualization Shows The Stored Entry] in CallSamplesOfRun).
+    *
+    * @param visualizationId the visualization
+    * @param expressionId the expression it is attached to
+    * @return the registration, if any
+    */
+  def currentRegistration(
+    visualizationId: VisualizationId,
+    expressionId: ExpressionId
+  ): Option[AnyRef] = synchronized {
+    unevaluatedMap(expressionId)
+      .find(_.id == visualizationId)
+      .orElse(visualizationMap(expressionId).find(_.id == visualizationId))
+  }
+
   /** @return all available visualizations. */
   def getAll: Iterable[Visualization] = synchronized {
     visualizationMap.values.flatten.toList

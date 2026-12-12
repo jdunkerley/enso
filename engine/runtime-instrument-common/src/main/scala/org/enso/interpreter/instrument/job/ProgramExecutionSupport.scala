@@ -946,7 +946,7 @@ object ProgramExecutionSupport {
     syncState: UpdatesSynchronizationState,
     unevaluated: UnevaluatedVisualization,
     expressionValue: AnyRef,
-    deliver: (=> Unit) => Unit = send => send
+    deliverFor: AnyRef => ((=> Unit) => Unit) = _ => send => send
   )(implicit ctx: RuntimeContext): Unit = {
     logger.trace(
       "Processing unevaluated visualization {} on expression {}",
@@ -1054,7 +1054,7 @@ object ProgramExecutionSupport {
             visualization,
             unevaluated.expressionId,
             expressionValue,
-            deliver
+            deliverFor(visualization)
           )
       }
     } catch {

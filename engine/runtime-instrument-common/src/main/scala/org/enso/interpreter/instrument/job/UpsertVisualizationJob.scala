@@ -68,12 +68,6 @@ class UpsertVisualizationJob(
 
   /** @inheritdoc */
   override def runImpl(implicit ctx: RuntimeContext): Option[Executable] = {
-    // attached or modified: due an outcome again (Note [A Body Visualization
-    // Shows The Stored Entry] in CallSamplesOfRun)
-    ctx.contextManager.forgetDelivery(
-      config.executionContextId,
-      visualizationId
-    )
     // InFrame expressions bypass the module-scope compile/evaluate path and
     // register a one-shot evaluation tied to the node's breakpoint frame.
     // The returned Executable causes the enclosing AttachVisualizationCmd to
@@ -264,7 +258,7 @@ class UpsertVisualizationJob(
             config.executionContextId,
             lambdaId,
             sample
-          )(visualizationId)
+          )(visualizationId, expressionId, unevaluated)
         )
         None
       case _ =>
@@ -414,7 +408,7 @@ class UpsertVisualizationJob(
           config.executionContextId,
           lambdaId,
           sample
-        )(visualizationId)
+        )(visualizationId, expressionId, visualization)
         Some(value)
       case Some(CallSamplesOfRun.WaitsForSample) =>
         // the run that answers the selection evaluates it
@@ -432,7 +426,7 @@ class UpsertVisualizationJob(
             config.executionContextId,
             lambdaId,
             sample
-          )(visualizationId)
+          )(visualizationId, expressionId, visualization)
         )
         return None
       case None =>

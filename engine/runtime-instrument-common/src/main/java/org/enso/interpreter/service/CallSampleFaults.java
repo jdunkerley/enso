@@ -2,12 +2,16 @@ package org.enso.interpreter.service;
 
 /**
  * Failures a test can inject into the preparation of call sampling, to show that such a failure
- * never fails the user's run (Note [Sampling Never Fails The Run] in CallSamplesOfRun). A test sets
- * the system property {@code enso.callSamples.fault.<name>}; the fault fires once and removes it.
- * The property is read only while a run samples lambdas.
+ * never fails the user's run (Note [Sampling Never Fails The Run] in CallSamplesOfRun). Off unless
+ * the JVM starts with {@code -Denso.callSamples.enableFaults=true}, which only the
+ * runtime-integration-tests set: the flag is read once, when the class is initialised, so neither a
+ * running program nor guest code can turn faults on. With faults on, a test sets the system
+ * property {@code enso.callSamples.fault.<name>}; the fault fires once and removes it.
  */
 public final class CallSampleFaults {
   private CallSampleFaults() {}
+
+  private static final boolean ENABLED = Boolean.getBoolean("enso.callSamples.enableFaults");
 
   /** The next preparation of a run's selections fails. */
   public static final String PREPARATION = "preparation";
@@ -21,7 +25,7 @@ public final class CallSampleFaults {
    * @param name the fault
    */
   public static void fireIfSet(String name) {
-    if (System.getProperties().remove("enso.callSamples.fault." + name) != null) {
+    if (ENABLED && System.getProperties().remove("enso.callSamples.fault." + name) != null) {
       throw new IllegalStateException("injected call-sampling fault: " + name);
     }
   }

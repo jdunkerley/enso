@@ -10,8 +10,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.enso.interpreter.instrument.CallSampleParams;
 import org.enso.interpreter.instrument.ExecutionContextManager;
 import org.enso.interpreter.instrument.StoredSample;
+import org.enso.interpreter.instrument.UnevaluatedVisualization;
 import org.enso.polyglot.runtime.Runtime$Api$CallSample;
 import org.enso.polyglot.runtime.Runtime$Api$CallSampleStatus$Sampled;
+import org.enso.polyglot.runtime.Runtime$Api$VisualizationConfiguration;
+import org.enso.polyglot.runtime.Runtime$Api$VisualizationExpression$Text;
 import org.junit.Test;
 import scala.Option;
 import scala.Tuple2;
@@ -19,14 +22,23 @@ import scala.collection.immutable.Map;
 import scala.collection.immutable.Map$;
 import scala.collection.immutable.Set$;
 import scala.collection.immutable.Vector$;
+import scala.runtime.BoxedUnit;
 
-/** The delivery of a body visualization's outcome (round 4, item 1). */
+/**
+ * The delivery of a body visualization's outcome: keyed by the registration and the stored entry,
+ * by identity (Note [A Body Visualization Shows The Stored Entry] in CallSamplesOfRun).
+ */
 public class GuardedDeliveryTest {
+  private final ExecutionContextManager manager = new ExecutionContextManager();
+  private final UUID contextId = UUID.randomUUID();
+  private final UUID lambda = UUID.randomUUID();
+  private final UUID expression = UUID.randomUUID();
+  private final UUID visualization = UUID.randomUUID();
 
-  private static scala.Function0<scala.runtime.BoxedUnit> bump(int[] count) {
+  private static scala.Function0<BoxedUnit> bump(int[] count) {
     return () -> {
       count[0]++;
-      return scala.runtime.BoxedUnit.UNIT;
+      return BoxedUnit.UNIT;
     };
   }
 
@@ -54,38 +66,53 @@ public class GuardedDeliveryTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static StoredSample storedIn(ExecutionContextManager manager, UUID contextId, UUID a) {
+  private StoredSample storeCall(long revision, int call) {
     Map<UUID, Object> selections = Map$.MODULE$.<UUID, Object>empty();
-    selections = selections.$plus(new Tuple2<>(a, (Object) 2));
-    manager.setCallSamples(contextId, new CallSampleParams(1, selections), 1);
-    var entry = stored(a, 2);
+    selections = selections.$plus(new Tuple2<>(lambda, (Object) call));
+    manager.setCallSamples(contextId, new CallSampleParams(revision, selections), revision);
+    var entry = stored(lambda, call);
     Map<UUID, StoredSample> samples = Map$.MODULE$.<UUID, StoredSample>empty();
-    samples = samples.$plus(new Tuple2<>(a, entry));
+    samples = samples.$plus(new Tuple2<>(lambda, entry));
     manager.storeSamplesFor(
         contextId, manager.snapshotCallSamples(contextId), samples, Map$.MODULE$.empty());
     return entry;
   }
 
-  // the preparation (guest code: serialising, a failure's type lookup) runs outside the manager's
-  // lock: another thread that needs the manager meanwhile is not blocked
+  /** Registers (attaches or modifies) the visualization: a new registration instance. */
+  private UnevaluatedVisualization register() {
+    var registration =
+        new UnevaluatedVisualization(
+            visualization,
+            expression,
+            Option.empty(),
+            contextId,
+            new Runtime$Api$VisualizationConfiguration(
+                contextId,
+                new Runtime$Api$VisualizationExpression$Text(
+                    "Main", "x -> x", Vector$.MODULE$.empty()),
+                "Main"));
+    manager.getVisualizationHolder(contextId).upsertUnevaluated(registration);
+    return registration;
+  }
+
+  private boolean deliver(StoredSample entry, Object registration, int[] count) {
+    return manager.deliverIfStored(
+        contextId, lambda, entry, visualization, expression, registration, bump(count));
+  }
+
+  // round 4, item 1: the outcome is prepared (guest code: serialising, a failure's type lookup)
+  // outside the manager's lock, on the production path: prepareThenDeliver around the guarded
+  // delivery. Another thread that needs the manager meanwhile is not blocked
   @Test
-  public void theOutcomeIsPreparedOutsideTheManagersLock() throws Exception {
-    var manager = new ExecutionContextManager();
-    var contextId = UUID.randomUUID();
-    var a = UUID.randomUUID();
+  public void theOutcomeIsPreparedOutsideTheManagersLock() {
     manager.create(contextId);
-    var entry = storedIn(manager, contextId, a);
+    var entry = storeCall(1, 2);
+    var registration = register();
     var other = new AtomicBoolean();
     var sent = new ArrayList<Object>();
 
-    CallSamplesOfRun.prepareThenDeliverIfStored(
-        manager,
-        contextId,
-        a,
-        entry,
-        UUID.randomUUID(),
+    CallSamplesOfRun.<String>prepareThenDeliver(
         () -> {
-          // a guest task the preparation waits for, which needs the manager
           var guest = new Thread(() -> other.set(manager.getStoredSamples(contextId).nonEmpty()));
           guest.start();
           try {
@@ -93,35 +120,85 @@ public class GuardedDeliveryTest {
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
-          return guest.isAlive() ? null : "prepared";
+          return guest.isAlive() ? Option.empty() : Option.apply("prepared");
         },
-        sent::add);
+        send -> {
+          manager.deliverIfStored(
+              contextId, lambda, entry, visualization, expression, registration, send);
+          return BoxedUnit.UNIT;
+        },
+        message -> {
+          sent.add(message);
+          return BoxedUnit.UNIT;
+        });
 
-    assertTrue("the guest task got the manager while the outcome was prepared", other.get());
+    assertTrue("the other thread got the manager while the outcome was prepared", other.get());
     assertEquals(java.util.List.of("prepared"), sent);
   }
 
-  // round 4, item 2: at most one outcome per visualization and stored entry
+  // round 5, item 1: one outcome per (registration, entry); a modify is a new registration, and
+  // the old one's late outcome is dropped
   @Test
-  public void aVisualizationGetsOneOutcomePerEntry() {
-    var manager = new ExecutionContextManager();
-    var contextId = UUID.randomUUID();
-    var a = UUID.randomUUID();
-    var visualization = UUID.randomUUID();
+  public void aRegistrationGetsOneOutcomePerEntryAndAModifyReplacesIt() {
     manager.create(contextId);
-    var entry = storedIn(manager, contextId, a);
+    var entry = storeCall(1, 2);
+    var first = register();
     var count = new int[1];
 
-    assertTrue(manager.deliverIfStored(contextId, a, entry, visualization, bump(count)));
-    assertFalse(manager.deliverIfStored(contextId, a, entry, visualization, bump(count)));
-    assertTrue(manager.deliverIfStored(contextId, a, entry, UUID.randomUUID(), bump(count)));
-    // attached or modified again: due an outcome again
-    manager.forgetDelivery(contextId, visualization);
-    assertTrue(manager.deliverIfStored(contextId, a, entry, visualization, bump(count)));
-    assertEquals(3, count[0]);
+    assertTrue(deliver(entry, first, count));
+    assertFalse(deliver(entry, first, count));
+
+    // modified: the new registration is due, the old one is not any more
+    var second = register();
+    assertFalse(deliver(entry, first, count));
+    assertTrue(deliver(entry, second, count));
+    assertFalse(deliver(entry, second, count));
 
     // an entry that is not the stored one is never delivered
-    assertFalse(
-        manager.deliverIfStored(contextId, a, stored(a, 2), UUID.randomUUID(), bump(count)));
+    assertFalse(deliver(stored(lambda, 2), second, count));
+    assertEquals(2, count[0]);
+  }
+
+  // round 5, s6: recorded only once handed over
+  @Test
+  public void aFailedHandOverIsNotRecorded() {
+    manager.create(contextId);
+    var entry = storeCall(1, 2);
+    var registration = register();
+    try {
+      manager.deliverIfStored(
+          contextId,
+          lambda,
+          entry,
+          visualization,
+          expression,
+          registration,
+          () -> {
+            throw new IllegalStateException("endpoint down");
+          });
+    } catch (IllegalStateException expected) {
+      // the failure reaches the caller
+    }
+    assertFalse(manager.isDelivered(contextId, visualization, registration, entry));
+    var count = new int[1];
+    assertTrue(deliver(entry, registration, count));
+  }
+
+  // round 5, s2: the records go with a detach and with their entry
+  @Test
+  public void theRecordsGoWithADetachAndWithTheirEntry() {
+    manager.create(contextId);
+    var entry = storeCall(1, 2);
+    var registration = register();
+    var count = new int[1];
+    assertTrue(deliver(entry, registration, count));
+    assertTrue(manager.isDelivered(contextId, visualization, registration, entry));
+
+    manager.forgetDelivery(contextId, visualization);
+    assertFalse(manager.isDelivered(contextId, visualization, registration, entry));
+
+    assertTrue(deliver(entry, registration, count));
+    storeCall(2, 3);
+    assertFalse(manager.isDelivered(contextId, visualization, registration, entry));
   }
 }

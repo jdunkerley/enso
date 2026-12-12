@@ -101,6 +101,7 @@ class ExecutionContextManager {
   private def forgetCallSamples(state: ExecutionContextState): Unit = {
     state.stackEpoch += 1
     state.callSampleStore.clear()
+    state.callSampleDelivered.clear()
     state.closeCallSampleSession()
   }
 
@@ -242,6 +243,7 @@ class ExecutionContextManager {
     state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
       params.selections.get(lambdaId).contains(stored.sample.requestedCall)
     }
+    pruneDeliveries(state)
     // the body ids hold the module IR: only those of selected lambdas stay
     state.callSampleBodyIds.filterInPlace { case (lambdaId, _) =>
       params.selections.contains(lambdaId)
@@ -286,6 +288,14 @@ class ExecutionContextManager {
           sample.moduleIr = moduleIr
         }
       }
+    }
+
+  /** Keeps a visualization's delivery record only while its entry is stored
+    * (compared by identity: the entries hold guest values).
+    */
+  private def pruneDeliveries(state: ExecutionContextState): Unit =
+    state.callSampleDelivered.filterInPlace { case (_, (_, sample)) =>
+      state.callSampleStore.valuesIterator.exists(_ eq sample)
     }
 
   /** Takes what a run needs of the context's call samples, in one step (Note
@@ -365,11 +375,7 @@ class ExecutionContextManager {
                 state.callSampleStore.get(lambdaId).exists(_ eq sample) =>
               lambdaId
           }
-          // a visualization's last outcome is kept while its entry is stored
-          val entries = state.callSampleStore.values.toSet
-          state.callSampleDelivered.filterInPlace { case (_, sample) =>
-            entries.exists(_ eq sample)
-          }
+          pruneDeliveries(state)
           (stored ++ kept).toSet
         case None => Set()
       }
@@ -385,25 +391,60 @@ class ExecutionContextManager {
     contextId: ContextId,
     lambdaId: ExpressionId,
     sample: StoredSample,
-    visualizationId: java.util.UUID
+    visualizationId: java.util.UUID,
+    expressionId: ExpressionId,
+    registration: AnyRef
   )(deliver: => Unit): Boolean =
     synchronized {
       contexts.get(contextId) match {
         case Some(state) =>
           val due =
             state.callSampleStore.get(lambdaId).exists(_ eq sample) &&
-            !state.callSampleDelivered.get(visualizationId).exists(_ eq sample)
+            state.visualizations
+              .currentRegistration(visualizationId, expressionId)
+              .exists(_ eq registration) &&
+            !isDeliveredIn(state, visualizationId, registration, sample)
           if (due) {
-            // at most one outcome per visualization and stored entry
-            state.callSampleDelivered.update(visualizationId, sample)
             deliver
+            // recorded once handed over: at most one outcome per
+            // registration and stored entry
+            state.callSampleDelivered.update(
+              visualizationId,
+              (registration, sample)
+            )
           }
           due
         case None => false
       }
     }
 
-  /** A visualization was attached or modified: it is due an outcome again.
+  private def isDeliveredIn(
+    state: ExecutionContextState,
+    visualizationId: java.util.UUID,
+    registration: AnyRef,
+    sample: StoredSample
+  ): Boolean =
+    state.callSampleDelivered.get(visualizationId).exists {
+      case (delivered, entry) =>
+        (delivered eq registration) && (entry eq sample)
+    }
+
+  /** Whether a registration has had its outcome for a stored entry, so that
+    * a run need not evaluate it again.
+    */
+  def isDelivered(
+    contextId: ContextId,
+    visualizationId: java.util.UUID,
+    registration: AnyRef,
+    sample: StoredSample
+  ): Boolean =
+    synchronized {
+      contexts
+        .get(contextId)
+        .exists(isDeliveredIn(_, visualizationId, registration, sample))
+    }
+
+  /** A visualization was detached: its delivery record goes.
     *
     * @param contextId the identifier of the execution context
     * @param visualizationId the visualization

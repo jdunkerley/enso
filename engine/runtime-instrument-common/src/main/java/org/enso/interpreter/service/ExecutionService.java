@@ -221,20 +221,25 @@ public final class ExecutionService {
           // Note [Counting The Calls Of A Sampled Lambda] in IdExecutionInstrument; without a
           // selection nothing changes
           var callTarget = call.getFunction().getCallTarget();
-          var sampling =
-              callSampleRunOrNull != null
-                  && callSampleRunOrNull.enter(callTarget.getRootNode().getSourceSection());
+          var sampling = false;
           IdExecutionService.SamplingSession session = null;
           Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory = Optional.empty();
           Optional<EventBinding<ExecutionEventNodeFactory>> samplingBinding = Optional.empty();
-          if (sampling && idExecutionInstrument.isPresent()) {
-            // Note [Sampling Never Fails The Run] in CallSamplesOfRun
+          if (callSampleRunOrNull != null) {
+            // Note [Sampling Never Fails The Run] in CallSamplesOfRun: the resolution and the
+            // bindings
             try {
-              session =
-                  startSession(
-                      idExecutionInstrument.get(), callTarget, callbacks, callSampleRunOrNull);
-              CallSampleFaults.fireIfSet(CallSampleFaults.SAMPLING_SETUP);
-              if (session == null) {
+              sampling = callSampleRunOrNull.enter(callTarget.getRootNode().getSourceSection());
+              if (!sampling) {
+                // the shown function holds no selected lambda
+                callSampleRunOrNull.keepSession(null);
+              } else if (idExecutionInstrument.isPresent()) {
+                session =
+                    startSession(
+                        idExecutionInstrument.get(), callTarget, callbacks, callSampleRunOrNull);
+                CallSampleFaults.fireIfSet(CallSampleFaults.SAMPLING_SETUP);
+              }
+              if (sampling && session == null && idExecutionInstrument.isPresent()) {
                 // the context's session is in use by a superseded run: bind for this run only
                 callSampleRunOrNull.counters().owner = Thread.currentThread();
                 samplingBinding =
@@ -249,18 +254,19 @@ public final class ExecutionService {
                                 callSampleRunOrNull.counters()));
               }
             } catch (RuntimeException e) {
-              CallSampleRun.rethrowIfInterrupt(e);
-              LOGGER.warn("Cannot set up the call samples of the run; it runs unsampled", e);
+              // released first, whatever the failure, an interrupt included
               if (session != null) {
                 session.stop();
               }
               session = null;
+              samplingBinding.ifPresent(EventBinding::dispose);
+              samplingBinding = Optional.empty();
+              sampling = false;
               callSampleRunOrNull.abandon();
               callSampleRunOrNull.closeOwnedSession();
+              CallSampleRun.rethrowIfInterrupt(e);
+              LOGGER.warn("Cannot set up the call samples of the run; it runs unsampled", e);
             }
-          } else if (callSampleRunOrNull != null && !sampling) {
-            // the shown function holds no selected lambda
-            callSampleRunOrNull.keepSession(null);
           }
           if (session == null) {
             eventNodeFactory =

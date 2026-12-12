@@ -2807,6 +2807,8 @@ lazy val `runtime-integration-tests` =
         "-Dtck.language=enso",
         "-Dtck.inlineVerifierInstrument=false",
         "-Dpolyglot.engine.AllowExperimentalOptions=true",
+        // the call-sample tests inject failures (CallSampleFaults)
+        "-Denso.callSamples.enableFaults=true",
         "-Dpolyglot.enso.languageHomeOverride=" + new File(
           engineDistributionRoot.value,
           "component"

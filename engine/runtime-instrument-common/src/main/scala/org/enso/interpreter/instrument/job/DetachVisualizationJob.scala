@@ -54,6 +54,9 @@ class DetachVisualizationJob(
             "Not detaching visualization {}: a later request changed it.",
             visualizationId
           )
+        } else {
+          // its record of call-sample outcomes goes with it
+          ctx.contextManager.forgetDelivery(contextId, visualizationId)
         }
       }
     )
