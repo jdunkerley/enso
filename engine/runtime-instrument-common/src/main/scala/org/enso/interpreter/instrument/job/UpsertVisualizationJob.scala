@@ -137,7 +137,23 @@ class UpsertVisualizationJob(
           "Could not acquire write compilation lock for visualization {}, deferring evaluation",
           visualizationId
         )
-        result = deferVisualizationEvaluation()
+        // a body expression's stored value needs no run: evaluate it now if
+        // the visualization needs no compilation (Note [A Body Visualization
+        // Is Served From The Stored Sample])
+        val servedNow = ProgramExecutionSupport.sampledBody(
+          config.executionContextId,
+          expressionId
+        ) match {
+          case Some(ProgramExecutionSupport.StoredValue(_)) =>
+            val (needsCompilation, maybeResult) =
+              evaluateAndExecuteVisualization(hasWriteLock = false)
+            if (!needsCompilation) result = maybeResult
+            !needsCompilation
+          case _ => false
+        }
+        if (!servedNow) {
+          result = deferVisualizationEvaluation()
+        }
       }
     }
 

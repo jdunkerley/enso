@@ -712,9 +712,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
    * call leaving the body ends the call as not failed and goes on to the
    * caller's loop; the expression that made it is reported as `tailCall`
    * (its value is not observed). A panic is recorded by each expression it
-   * leaves and goes on unchanged. The program therefore computes the same,
-   * with the same stack, warnings and side effects, with a selection and
-   * without one.
+   * leaves and goes on unchanged. So a selection never changes what one
+   * evaluation of the program computes, its stack or its warnings. (A
+   * selection or a step does make the context run the lambda's hosts again,
+   * with whatever effects they have, as any recompute does; and the values
+   * are described, which can run `to_display_text`, after the program.)
    */
 
   /* Note [The Continuation Of A Sampled Call]
@@ -729,9 +731,17 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
    * sampled call. So when the sampled call of a lambda ends by a tail call,
    * the lambdas written in it go on being counted (`continuing`) until the
    * lambda is called again or the program moves on: the regular binding
-   * reports an expression of the entered function that is not in a selected
-   * lambda's body (CallSampleRun.onRegularEvent). The expression that made
-   * the tail call has no observed value (`tailCall`).
+   * reports an expression of the entered function outside every selected
+   * lambda, nested lambdas included (CallSampleRun.onRegularEvent). The
+   * expression that made the tail call has no observed value (`tailCall`).
+   *
+   * Limit: the window is not tied to the caller's loop itself (the
+   * instrument API offers no event when that loop returns, and the frame of
+   * the loop has no stable identity). A closure that escapes the tail call
+   * and is called before the program's next regular event (by library code
+   * inside an expression that has no id) is counted in the sampled call. In
+   * the IDE every expression has an id, so the window ends as soon as the
+   * expression that returned the closure completes.
    */
 
   /* Note [A Skipped Call Costs A Field Read]

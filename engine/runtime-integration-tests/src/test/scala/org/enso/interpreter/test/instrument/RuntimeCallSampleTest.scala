@@ -2061,7 +2061,9 @@ class RuntimeCallSampleTest
         ("lambda", lambda, lambda),
         ("big", lambda, "item * 2"),
         ("small", lambda, "item - 1"),
-        ("r", lambda, "r")
+        // the reference on the last line (the name the binding defines has
+        // no value and is in neither list)
+        ("r", "1\n        r", "r")
       )
     )
     val contextId = UUID.randomUUID()
@@ -3000,6 +3002,96 @@ class RuntimeCallSampleTest
       Thread.sleep(100)
     }
     reference.get() shouldBe null
+  }
+
+  // E-notExecuted (real engine run 4): with an id on every node, as the IDE
+  // gives, no body id stays without a value in the call that ran it
+  it should "list no expression that can never have a value as unavailable" in {
+    val body   = "gross = item * rate\n        gross + 1"
+    val lambda = s"item->\n        $body"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("arg", lambda, "item"),
+        ("line1", body, "gross = item * rate"),
+        ("name1", "gross = item * rate", "gross"),
+        ("rhs1", "gross = item * rate", "item * rate"),
+        ("item", "item * rate", "item"),
+        ("rate", "item * rate", "rate"),
+        ("line2", "gross + 1", "gross + 1"),
+        ("gross2", "gross + 1", "gross"),
+        ("one", "gross + 1", "1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val sample = sampleOf(
+      setCallSamples(contextId, program.id("lambda") -> 2),
+      program.id("lambda")
+    )
+    sample.unavailable shouldBe empty
+    // the name `gross` that the binding defines is in neither list
+    sample.values.map(_.expressionId) should not contain program.id("name1")
+    sample.values.map(_.expressionId) should contain allOf (
+      program.id("rhs1"),
+      program.id("line2"),
+      program.id("gross2")
+    )
+  }
+
+  // E-R5 (real engine run 4): the IDE re-creates a body node's
+  // visualizations after each step and keeps one on the host
+  it should "run the program once per step when the body visualizations are re-created" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambda = program.id("lambda")
+    // the host's default visualization
+    attachServed(contextId, program.id("result"))
+    setCallSamples(contextId, lambda -> 1)
+    def attachBody(): Seq[UUID] =
+      Seq(
+        attachServed(contextId, program.id("gross"))._1,
+        attachServed(
+          contextId,
+          program.id("gross"),
+          "x -> x.to_display_text"
+        )._1
+      )
+    def detach(visualizations: Seq[UUID]): Unit =
+      visualizations.foreach { visualizationId =>
+        val requestId = UUID.randomUUID()
+        context.send(
+          Api.Request(
+            requestId,
+            Api.DetachVisualization(
+              contextId,
+              visualizationId,
+              program.id("gross")
+            )
+          )
+        )
+      }
+    var slots = attachBody()
+    furtherRuns(contextId)
+
+    for (call <- Seq(2, 3, 1)) {
+      context.out.reset()
+      val stepped = setCallSamples(contextId, lambda -> call)
+      detach(slots)
+      slots = attachBody()
+      val (runs, rest) = drainFor(contextId)
+      runs shouldEqual 0
+      bodyRuns shouldEqual 3
+      sampleUpdates(stepped ++ rest).map(_.samples.map(brief)) shouldEqual Seq(
+        Seq(sampled(lambda, call, 3))
+      )
+    }
   }
 
   // === Benchmark ===========================================================

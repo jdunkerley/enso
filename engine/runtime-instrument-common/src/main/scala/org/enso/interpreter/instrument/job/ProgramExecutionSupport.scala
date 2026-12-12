@@ -1050,8 +1050,9 @@ object ProgramExecutionSupport {
       .toSet - lambdaId
 
   /** The ids of a lambda's own body expressions: those whose innermost
-    * lambda is this one. The bodies of the lambdas written in it belong to
-    * those lambdas.
+    * lambda is this one, which can have a value (not the names that bindings
+    * define). The bodies of the lambdas written in it belong to those
+    * lambdas.
     *
     * @param lambda the lambda
     * @return the ids
@@ -1059,7 +1060,11 @@ object ProgramExecutionSupport {
   private def bodyIdsOf(lambda: IrFunction.Lambda): Set[UUID] = {
     val ids = Set.newBuilder[UUID]
     def collect(ir: IR): Unit = ir match {
-      case _: IrFunction.Lambda =>
+      case _: IrFunction.Lambda        =>
+      case binding: Expression.Binding =>
+        // the name a binding defines is never evaluated: it has no value
+        ids ++= binding.getExternalId.toList
+        collect(binding.expression)
       case _ =>
         ids ++= ir.getExternalId.toList
         ir.children.foreach(collect)
