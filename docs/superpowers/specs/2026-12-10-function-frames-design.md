@@ -212,8 +212,10 @@ selection and costs nothing.
   changes the execution environment or the control flow.
 - The sampled values are described after the program has finished, not during
   the call.
-- Nothing is stored for calls that are not selected. With no selection none of
-  this runs.
+- Nothing is stored for calls that are not selected. With no selection no
+  sampling binding is attached; the one thing every run shares is a check on
+  each cache write, which keeps a run that has been overtaken from writing back
+  a value a newer run invalidated.
 
 ### Reported back
 
