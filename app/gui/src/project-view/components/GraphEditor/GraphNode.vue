@@ -246,13 +246,9 @@ watch(
 const messageNode = ref<{ $el: HTMLElement }>()
 // Measured only where it matters: under an open frame, and in a frame's body (the layout reserves
 // its width). An ordinary node has no frame to lay out around it.
-const messageSizeClientPx = useResizeObserver(
-  () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
-  false,
-)
 // Not a synchronous watcher of the message: see `useNodeMessageWidth`.
 useNodeMessageWidth({
-  sizeClientPx: messageSizeClientPx,
+  target: () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
   scale: () => scale.value,
   // Only where the width is laid out around (see the measurement above): an ordinary node reads
   // nothing here.

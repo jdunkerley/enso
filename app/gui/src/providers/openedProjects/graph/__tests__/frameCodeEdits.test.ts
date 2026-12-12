@@ -19,12 +19,21 @@ import { useNodeMessage } from '@/components/GraphEditor/GraphNode/nodeMessage'
 import { waitForTexts } from '@/mcp/problemTools'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
-import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test, vi } from 'vitest'
-import { effectScope, nextTick, onScopeDispose, ref, watchEffect, type EffectScope } from 'vue'
+import { effectScope, nextTick, onScopeDispose, watchEffect, type EffectScope } from 'vue'
 import { SourceRange, textChangeToEdits } from 'ydoc-shared/util/data/text'
 import * as Y from 'yjs'
+
+// The resize observer exists in the app, and the shared one is made when `events.ts` is loaded:
+// the path the node's message measurement takes there is the one under test.
+vi.hoisted(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
 
 const CODE = `main =
     prices = [12.5, 8, 20]
@@ -79,8 +88,13 @@ function setup() {
         nodeScopes.set(id, nodeScope)
         nodeScope.run(() => {
           const message = useNodeMessage({ graphDb: store.db, expand: true, nodeId: id })
+          // As `GraphNode.vue` measures its message: only under an open frame or in a body.
+          const element = document.createElement('div')
           useNodeMessageWidth({
-            sizeClientPx: ref(new Vec2(120, 24)),
+            target: () =>
+              store.db.nodeIdToNode.get(id)?.frameHost != null || store.openFrames.get(id) ?
+                element
+              : undefined,
             scale: () => 1,
             shown: () => {
               const host = store.db.nodeIdToNode.get(id)?.frameHost
