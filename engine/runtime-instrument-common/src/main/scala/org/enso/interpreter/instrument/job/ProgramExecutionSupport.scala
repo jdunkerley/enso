@@ -40,6 +40,7 @@ import org.enso.interpreter.runtime.warning.{
   WithWarnings
 }
 import org.enso.polyglot.debugger.ExecutedVisualization
+import org.enso.interpreter.service.CallSampleRun
 import org.enso.polyglot.runtime.Runtime.Api
 
 import java.io.File
@@ -70,10 +71,19 @@ object ProgramExecutionSupport {
     contextId: Api.ContextId,
     executionFrame: ExecutionFrame,
     callStack: List[LocalCallFrame],
-    env: Option[ExecutionEnvironment]
+    env: Option[ExecutionEnvironment],
+    callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
+
+    // the selected lambdas are those of the shown function: the last frame
+    val callSampleRun =
+      if (callStack.isEmpty) callSamples.start() else null
+    // Note [A Body Visualization Is Served From The Stored Sample] in
+    // CallSamplesOfRun: not by the regular callbacks, for the body nodes they observe too
+    def isSampledBody(expressionId: UUID): Boolean =
+      callStack.isEmpty && callSamples.isBodyId(expressionId)
 
     val onCachedMethodCallCallback: Consumer[ExpressionValue] = { value =>
       logger.trace("ON_CACHED_CALL {}", value.getExpressionId)
@@ -83,17 +93,33 @@ object ProgramExecutionSupport {
     val onCachedValueCallback: Consumer[ExpressionValue] = { value =>
       if (callStack.isEmpty) {
         logger.trace("ON_CACHED_VALUE {}", value.getExpressionId)
+        if (callSampleRun != null) {
+          callSamples.onRegularEvent(callSampleRun, value.getExpressionId)
+        }
         sendExpressionUpdate(contextId, executionFrame.syncState, value)
-        sendVisualizationUpdates(
-          contextId,
-          executionFrame.cache,
-          executionFrame.syncState,
-          value
-        )
+        if (!isSampledBody(value.getExpressionId)) {
+          uncounted(callSampleRun) {
+            sendVisualizationUpdates(
+              contextId,
+              executionFrame.cache,
+              executionFrame.syncState,
+              value
+            )
+          }
+        }
       }
     }
 
-    val onComputedValueCallback: Consumer[ExpressionValue] = { value =>
+    lazy val onComputedValueCallback: Consumer[ExpressionValue] = { value =>
+      if (callSampleRun != null && !value.isProgressUpdate) {
+        callSamples.onRegularEvent(callSampleRun, value.getExpressionId)
+      }
+      uncounted(callSampleRun) {
+        onComputedValue(value)
+      }
+    }
+
+    def onComputedValue(value: ExpressionValue): Unit = {
       if (callStack.isEmpty && value.isProgressUpdate) {
         // Note [A Progress Report Is Not A Computed Value]
         sendExpressionUpdate(contextId, executionFrame.syncState, value)
@@ -115,19 +141,21 @@ object ProgramExecutionSupport {
           case _ =>
         }
         sendExpressionUpdate(contextId, executionFrame.syncState, value)
-        sendVisualizationUpdates(
-          contextId,
-          executionFrame.cache,
-          executionFrame.syncState,
-          value
-        )
-
-        processAllUnevaluatedVisualizations(
-          contextId,
-          executionFrame.cache,
-          executionFrame.syncState,
-          Some(value)
-        )
+        if (!isSampledBody(value.getExpressionId)) {
+          sendVisualizationUpdates(
+            contextId,
+            executionFrame.cache,
+            executionFrame.syncState,
+            value
+          )
+          processAllUnevaluatedVisualizations(
+            contextId,
+            executionFrame.cache,
+            executionFrame.syncState,
+            Some(value),
+            isSampledBody
+          )
+        }
       }
     }
 
@@ -151,7 +179,10 @@ object ProgramExecutionSupport {
             executionFrame.cache,
             fun,
             (cache, call: ExpressionCall) => {
-              cache.updateEnterable(call.getExpressionId, call.getCall)
+              // through the guard, as every write of the run
+              callSamples.guardCache
+                .apply(cache)
+                .updateEnterable(call.getExpressionId, call.getCall)
               null;
             }
           )
@@ -165,23 +196,8 @@ object ProgramExecutionSupport {
             cache,
             syncState
           ) =>
-        val onExecutedVisualizationCallback: Consumer[ExecutedVisualization] = {
-          executedVisualization =>
-            val visualizationResult =
-              Either.cond(
-                executedVisualization.error() eq null,
-                executedVisualization.result(),
-                executedVisualization.error()
-              )
-            sendVisualizationUpdate(
-              visualizationResult,
-              contextId,
-              syncState,
-              executedVisualization.visualizationId(),
-              executedVisualization.expressionId(),
-              executedVisualization.expressionValue()
-            )
-        }
+        val onExecutedVisualizationCallback =
+          executedVisualizationCallback(contextId, syncState, callSampleRun)
 
         ctx.executionService.execute(
           module.toString,
@@ -198,30 +214,17 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampleRun,
+          callSamples.guardCache
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
             cache,
             syncState
           ) =>
-        val onExecutedVisualizationCallback: Consumer[ExecutedVisualization] = {
-          executedVisualization =>
-            val visualizationResult =
-              Either.cond(
-                executedVisualization.error() eq null,
-                executedVisualization.result(),
-                executedVisualization.error()
-              )
-            sendVisualizationUpdate(
-              visualizationResult,
-              contextId,
-              syncState,
-              executedVisualization.visualizationId(),
-              executedVisualization.expressionId(),
-              executedVisualization.expressionValue()
-            )
-        }
+        val onExecutedVisualizationCallback =
+          executedVisualizationCallback(contextId, syncState, callSampleRun)
         val module =
           ctx.executionService.getContext
             .findModuleByExpressionId(expressionId)
@@ -242,12 +245,26 @@ object ProgramExecutionSupport {
           callablesCallback,
           onComputedValueCallback,
           onCachedValueCallback,
-          onExecutedVisualizationCallback
+          onExecutedVisualizationCallback,
+          callSampleRun,
+          callSamples.guardCache
         )
     }
 
     // ensure it is finished
-    pendingResult.toCompletableFuture.get()
+    try {
+      pendingResult.toCompletableFuture.get()
+    } catch {
+      case error: Throwable
+          if callSampleRun != null && !isInterruption(error) =>
+        // a panic left the entered function: the calls up to it are reported
+        callSamples.finish(
+          callSampleRun,
+          executionFrame.cache,
+          executionFrame.syncState
+        )
+        throw error
+    }
     callStack match {
       case Nil =>
         executionFrame.cache.runQuery(
@@ -281,8 +298,17 @@ object ProgramExecutionSupport {
         processAllUnevaluatedVisualizations(
           contextId,
           executionFrame.cache,
-          executionFrame.syncState
+          executionFrame.syncState,
+          None,
+          isSampledBody
         )
+        if (callSampleRun != null) {
+          callSamples.finish(
+            callSampleRun,
+            executionFrame.cache,
+            executionFrame.syncState
+          )
+        }
       case item :: tail =>
         val callInfo = executionFrame.cache
           .asInstanceOf[RuntimeCache.Immutable]
@@ -298,10 +324,58 @@ object ProgramExecutionSupport {
               item.cache,
               item.syncState
             )
-          executeProgram(contextId, executionFrame, tail, env)
+          executeProgram(contextId, executionFrame, tail, env, callSamples)
         }
     }
   }
+
+  /** The callback of a run's one-shot visualizations. */
+  private def executedVisualizationCallback(
+    contextId: Api.ContextId,
+    syncState: UpdatesSynchronizationState,
+    callSampleRun: CallSampleRun
+  )(implicit ctx: RuntimeContext): Consumer[ExecutedVisualization] = {
+    executedVisualization =>
+      uncounted(callSampleRun) {
+        sendVisualizationUpdate(
+          Either.cond(
+            executedVisualization.error() eq null,
+            executedVisualization.result(),
+            executedVisualization.error()
+          ),
+          contextId,
+          syncState,
+          executedVisualization.visualizationId(),
+          executedVisualization.expressionId(),
+          executedVisualization.expressionValue()
+        )
+      }
+  }
+
+  /** Runs code that is not the program's own without counting the calls of
+    * the sampled lambdas it makes (Note [Visualization Code Is Not Counted]
+    * in CallSampleRun).
+    *
+    * @param run the run's call samples, or `null`
+    * @param action the code
+    */
+  private def uncounted(run: CallSampleRun)(action: => Unit): Unit =
+    if (run == null) action
+    else run.runUncounted(() => action)
+
+  /** Whether a failure of a run is an interrupt or an abort: such a run
+    * sends no call samples.
+    */
+  private def isInterruption(
+    error: Throwable
+  )(implicit ctx: RuntimeContext): Boolean =
+    error match {
+      case _: InterruptedException                       => true
+      case _: java.util.concurrent.CancellationException => true
+      case e if interruptOf(e).isDefined                 => true
+      case _ =>
+        isTaskInterrupted || Thread.currentThread().isInterrupted
+    }
 
   /** Runs the program.
     *
@@ -343,17 +417,49 @@ object ProgramExecutionSupport {
       }
 
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
-    val executionResult: Either[Option[Api.ExecutionResult], Unit] = for {
+    // Note [A Run Owns One Snapshot] in CallSamplesOfRun
+    val callSamples = new CallSamplesOfRun(
+      contextId,
+      ctx.contextManager.snapshotCallSamples(contextId)
+    )
+    // whether the run failed by an interrupt or an abort
+    var interrupted = false
+    def runOnce(): Either[Option[Api.ExecutionResult], Unit] = for {
       stackItem <-
         explicitCallOpt.toRight(
           Some(Api.ExecutionResult.Failure("Execution stack is empty.", None))
         )
       _ <-
         Try(
-          executeProgram(contextId, stackItem, localCalls, env)
+          executeProgram(contextId, stackItem, localCalls, env, callSamples)
         ).toEither.left
-          .map(onExecutionError(stackItem.item, _))
+          .map { error =>
+            interrupted = isInterruption(error)
+            onExecutionError(stackItem.item, error)
+          }
     } yield ()
+    val executionResult =
+      try {
+        if (explicitCallOpt.isDefined) {
+          // Note [Sampling Never Fails The Run] in CallSamplesOfRun
+          try callSamples.prepare(stack)
+          catch {
+            case e: Exception if !isInterruption(e) =>
+              logger.warn(
+                "Cannot prepare the call samples of the run; it runs unsampled",
+                e
+              )
+              callSamples.fallBack(stack)
+          }
+        }
+        runOnce()
+      } finally callSamples.release()
+    if (!interrupted) {
+      // the shown function was not reached: an entered call that did not
+      // run, or a failure in a lower frame (Note [A Run Answers The
+      // Selections It Started With] in CallSamplesOfRun)
+      callSamples.finishUnreached()
+    }
     logger.trace("Execution finished: {}", executionResult)
     executionResult.fold(identity, _ => None)
   }
@@ -541,143 +647,9 @@ object ProgramExecutionSupport {
       ) ||
       Types.isPanic(value.getType.visibleType())
     ) {
-      val payload = value.getValue match {
-        case sentinel: PanicSentinel =>
-          val exceptionMsg =
-            ctx.executionService
-              .getExceptionMessage(sentinel.getPanic)
-              .toCompletableFuture
-              .get()
-          Some(
-            Api.ExpressionUpdate.Payload
-              .Panic(
-                exceptionMsg,
-                ErrorResolver
-                  .getStackTrace(sentinel)(ctx.executionService)
-                  .flatMap(_.expressionId)
-              )
-          )
-        case error: DataflowError =>
-          Some(
-            Api.ExpressionUpdate.Payload.DataflowError(
-              ErrorResolver
-                .getStackTrace(error)(ctx.executionService)
-                .flatMap(_.expressionId)
-            )
-          )
-        case panic: AbstractTruffleException =>
-          if (!VisualizationResult.isInterruptedException(panic)) {
-            Some(
-              Api.ExpressionUpdate.Payload.Panic(
-                VisualizationResult.findExceptionMessage(panic),
-                ErrorResolver
-                  .getStackTrace(panic)(ctx.executionService)
-                  .flatMap(_.expressionId)
-              )
-            )
-          } else {
-            logger.trace("Computation of expression has been interrupted")
-            None
-          }
-        case warnings: WithWarnings
-            if warnings.getValue.isInstanceOf[DataflowError] =>
-          Some(
-            Api.ExpressionUpdate.Payload.DataflowError(
-              ErrorResolver
-                .getStackTrace(warnings.getValue.asInstanceOf[DataflowError])(
-                  ctx.executionService
-                )
-                .flatMap(_.expressionId)
-            )
-          )
-        case _ =>
-          val warnings =
-            Option.when(
-              value.getValue != null && WarningsLibrary.getUncached.hasWarnings(
-                value.getValue
-              )
-            ) {
-              val warnsMap =
-                WarningsLibrary.getUncached.getWarnings(value.getValue, false)
-              val warnings      = Warning.fromMapToArray(warnsMap)
-              val warningsCount = warnings.length
-              val warning =
-                if (warningsCount > 0) {
-                  Try(
-                    WarningPreview
-                      .execute(warnings(0).getValue)
-                      .toCompletableFuture
-                      .get()
-                  ).toEither
-                    .fold(
-                      error => {
-                        logger.trace(
-                          "Failed to execute warning preview of expression [{}].",
-                          expressionId,
-                          error
-                        )
-                        None
-                      },
-                      Some(_)
-                    )
-                } else {
-                  None
-                }
-
-              Api.ExpressionUpdate.Payload.Value
-                .Warnings(
-                  warningsCount,
-                  warning,
-                  WarningsLibrary.getUncached.isLimitReached(value.getValue)
-                )
-            }
-
-          val schema = value.getValue match {
-            case function: Function =>
-              val functionInfo = FunctionPointer.fromFunction(function)
-              val notAppliedArguments = FunctionPointer
-                .collectNotAppliedArguments(function)
-                .toVector
-              toMethodPointer(functionInfo).map(methodPointer =>
-                Api.FunctionSchema(methodPointer, notAppliedArguments)
-              )
-            case atomConstructor: AtomConstructor =>
-              val functionInfo =
-                FunctionPointer.fromAtomConstructor(atomConstructor)
-              val notAppliedArguments = FunctionPointer
-                .collectNotAppliedArguments(
-                  atomConstructor.getConstructorFunction
-                )
-                .toVector
-              toMethodPointer(functionInfo).map(methodPointer =>
-                Api.FunctionSchema(methodPointer, notAppliedArguments)
-              )
-            case _ =>
-              None
-          }
-
-          Some(Api.ExpressionUpdate.Payload.Value(warnings, schema))
-      }
-      payload.foreach { p =>
+      toExpressionUpdate(value).foreach { update =>
         ctx.endpoint.sendToClient(
-          Api.Response(
-            Api.ExpressionUpdates(
-              contextId,
-              Set(
-                Api.ExpressionUpdate(
-                  value.getExpressionId,
-                  Option(value.getType).map(toExpressionType),
-                  methodCall,
-                  value.getProfilingInfo.map { case e: ExecutionTime =>
-                    Api.ProfilingInfo.ExecutionTime(e.getNanoTimeElapsed)
-                  }.toVector,
-                  value.wasCached(),
-                  value.isTypeChanged || value.isFunctionCallChanged,
-                  p
-                )
-              )
-            )
-          )
+          Api.Response(Api.ExpressionUpdates(contextId, Set(update)))
         )
       }
 
@@ -686,6 +658,144 @@ object ProgramExecutionSupport {
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
+    }
+  }
+
+  /** The update describing a computed value, as `ExpressionUpdates` carry
+    * it; also the shape of a sampled body value (`CallSamplesUpdate`).
+    *
+    * @param value the computed value
+    * @return the update, or `None` for a computation that was interrupted
+    */
+  def toExpressionUpdate(
+    value: ExpressionValue,
+    panicTrace: Option[Seq[UUID]] = None
+  )(implicit ctx: RuntimeContext): Option[Api.ExpressionUpdate] = {
+    val expressionId = value.getExpressionId
+    val methodCall   = toMethodCall(value)
+    val payload = value.getValue match {
+      case sentinel: PanicSentinel =>
+        val exceptionMsg =
+          ctx.executionService
+            .getExceptionMessage(sentinel.getPanic)
+            .toCompletableFuture
+            .get()
+        Some(
+          Api.ExpressionUpdate.Payload
+            .Panic(
+              exceptionMsg,
+              panicTrace.getOrElse(
+                ErrorResolver
+                  .getStackTrace(sentinel)(ctx.executionService)
+                  .flatMap(_.expressionId)
+              )
+            )
+        )
+      case error: DataflowError =>
+        Some(
+          Api.ExpressionUpdate.Payload.DataflowError(
+            ErrorResolver
+              .getStackTrace(error)(ctx.executionService)
+              .flatMap(_.expressionId)
+          )
+        )
+      case panic: AbstractTruffleException =>
+        if (!VisualizationResult.isInterruptedException(panic)) {
+          Some(
+            Api.ExpressionUpdate.Payload.Panic(
+              VisualizationResult.findExceptionMessage(panic),
+              panicTrace.getOrElse(
+                ErrorResolver
+                  .getStackTrace(panic)(ctx.executionService)
+                  .flatMap(_.expressionId)
+              )
+            )
+          )
+        } else {
+          logger.trace("Computation of expression has been interrupted")
+          None
+        }
+      case warnings: WithWarnings
+          if warnings.getValue.isInstanceOf[DataflowError] =>
+        Some(
+          Api.ExpressionUpdate.Payload.DataflowError(
+            ErrorResolver
+              .getStackTrace(warnings.getValue.asInstanceOf[DataflowError])(
+                ctx.executionService
+              )
+              .flatMap(_.expressionId)
+          )
+        )
+      case _ =>
+        val warnings =
+          Option.when(
+            value.getValue != null && WarningsLibrary.getUncached.hasWarnings(
+              value.getValue
+            )
+          ) {
+            val warnsMap =
+              WarningsLibrary.getUncached.getWarnings(value.getValue, false)
+            val warnings      = Warning.fromMapToArray(warnsMap)
+            val warningsCount = warnings.length
+            val warning =
+              if (warningsCount > 0) {
+                previewOrNone(
+                  WarningPreview
+                    .execute(warnings(0).getValue)
+                    .toCompletableFuture
+                    .get(),
+                  expressionId
+                )
+              } else {
+                None
+              }
+
+            Api.ExpressionUpdate.Payload.Value
+              .Warnings(
+                warningsCount,
+                warning,
+                WarningsLibrary.getUncached.isLimitReached(value.getValue)
+              )
+          }
+
+        val schema = value.getValue match {
+          case function: Function =>
+            val functionInfo = FunctionPointer.fromFunction(function)
+            val notAppliedArguments = FunctionPointer
+              .collectNotAppliedArguments(function)
+              .toVector
+            toMethodPointer(functionInfo).map(methodPointer =>
+              Api.FunctionSchema(methodPointer, notAppliedArguments)
+            )
+          case atomConstructor: AtomConstructor =>
+            val functionInfo =
+              FunctionPointer.fromAtomConstructor(atomConstructor)
+            val notAppliedArguments = FunctionPointer
+              .collectNotAppliedArguments(
+                atomConstructor.getConstructorFunction
+              )
+              .toVector
+            toMethodPointer(functionInfo).map(methodPointer =>
+              Api.FunctionSchema(methodPointer, notAppliedArguments)
+            )
+          case _ =>
+            None
+        }
+
+        Some(Api.ExpressionUpdate.Payload.Value(warnings, schema))
+    }
+    payload.map { p =>
+      Api.ExpressionUpdate(
+        value.getExpressionId,
+        Option(value.getType).map(toExpressionType),
+        methodCall,
+        value.getProfilingInfo.map { case e: ExecutionTime =>
+          Api.ProfilingInfo.ExecutionTime(e.getNanoTimeElapsed)
+        }.toVector,
+        value.wasCached(),
+        value.isTypeChanged || value.isFunctionCallChanged,
+        p
+      )
     }
   }
 
@@ -698,6 +808,35 @@ object ProgramExecutionSupport {
     * @param value the computed value
     * @param ctx the runtime context
     */
+  /** The preview of a warning, or none if it fails; an interrupt goes on
+    * (as in CallSampleRun.describeOne).
+    *
+    * @param preview computes the preview
+    * @param expressionId the expression, for the log
+    */
+  private[job] def previewOrNone(
+    preview: => String,
+    expressionId: UUID
+  ): Option[String] =
+    Try(preview).toEither.fold(
+      error => {
+        CallSampleRun.rethrowIfInterrupt(error)
+        logger.trace(
+          "Failed to execute warning preview of expression [{}].",
+          expressionId,
+          error
+        )
+        None
+      },
+      Some(_)
+    )
+
+  /** For tests: [[previewOrNone]] with a Java supplier. */
+  def previewOrNoneFor(
+    preview: java.util.function.Supplier[String]
+  ): Option[String] =
+    previewOrNone(preview.get(), null)
+
   private def sendVisualizationUpdates(
     contextId: Api.ContextId,
     runtimeCache: RuntimeCache,
@@ -745,10 +884,13 @@ object ProgramExecutionSupport {
     contextId: Api.ContextId,
     runtimeCache: RuntimeCache,
     syncState: UpdatesSynchronizationState,
-    computed: Option[ExpressionValue] = None
+    computed: Option[ExpressionValue],
+    skip: UUID => Boolean
   )(implicit ctx: RuntimeContext): Unit = {
-    val holder     = ctx.contextManager.getVisualizationHolder(contextId)
-    val allPending = holder.getAllUnevaluated
+    val holder = ctx.contextManager.getVisualizationHolder(contextId)
+    // the body expressions of sampled lambdas are served from their samples
+    val allPending =
+      holder.getAllUnevaluated.filterNot(v => skip(v.expressionId))
 
     // Note [A Deferred Visualization Of An Uncached Value]
     val collected = runtimeCache.runQuery(
@@ -798,12 +940,13 @@ object ProgramExecutionSupport {
     * @param expressionValue the cached value of the expression
     * @param ctx the runtime context
     */
-  private def processUnevaluatedVisualization(
+  private[job] def processUnevaluatedVisualization(
     contextId: Api.ContextId,
     runtimeCache: RuntimeCache,
     syncState: UpdatesSynchronizationState,
     unevaluated: UnevaluatedVisualization,
-    expressionValue: AnyRef
+    expressionValue: AnyRef,
+    deliverFor: AnyRef => ((=> Unit) => Unit) = _ => send => send
   )(implicit ctx: RuntimeContext): Unit = {
     logger.trace(
       "Processing unevaluated visualization {} on expression {}",
@@ -880,29 +1023,24 @@ object ProgramExecutionSupport {
           )
 
         case Right(evaluatedExpression) =>
-          val visualization =
-            try {
-              UpsertVisualizationJob.updateAttachedVisualization(
-                unevaluated.id,
-                unevaluated.expressionId,
-                unevaluated.parentExpressionId,
-                evaluatedExpression.module,
-                unevaluated.config,
-                evaluatedExpression.callback,
-                evaluatedExpression.arguments
-              )
-            } finally {
-              val removed =
-                holder.removeUnevaluated(
-                  unevaluated.id,
-                  unevaluated.expressionId
-                )
-              if (removed.isEmpty) {
-                // The visualization was detached, cleanup
-                holder.remove(unevaluated.id, unevaluated.expressionId)
-                return
-              }
-            }
+          val visualization = UpsertVisualizationJob.createVisualizationOf(
+            unevaluated.id,
+            unevaluated.expressionId,
+            unevaluated.parentExpressionId,
+            evaluatedExpression.module,
+            unevaluated.config,
+            evaluatedExpression.callback,
+            evaluatedExpression.arguments
+          )
+          // promoted only if it is still the latest request: a later request
+          // or a detach discards this evaluation, and touches nothing
+          if (!holder.promote(unevaluated, visualization)) {
+            logger.trace(
+              "Visualization {} was changed or detached while it was set up.",
+              unevaluated.id
+            )
+            return
+          }
 
           executeAndSendVisualizationUpdate(
             contextId,
@@ -910,7 +1048,8 @@ object ProgramExecutionSupport {
             syncState,
             visualization,
             unevaluated.expressionId,
-            expressionValue
+            expressionValue,
+            deliverFor(visualization)
           )
       }
     } catch {
@@ -1063,12 +1202,50 @@ object ProgramExecutionSupport {
     visualizationId: UUID,
     expressionId: UUID,
     expressionValue: AnyRef
-  )(implicit ctx: RuntimeContext): Unit = {
+  )(implicit ctx: RuntimeContext): Unit =
+    prepareVisualizationUpdate(
+      visualizationResult,
+      contextId,
+      visualizationId,
+      expressionId,
+      expressionValue
+    ).foreach(sendPrepared(syncState, visualizationId, _))
+
+  /** Sends a prepared visualization outcome and marks the visualization
+    * synchronised; it runs no guest code.
+    */
+  private[job] def sendPrepared(
+    syncState: UpdatesSynchronizationState,
+    visualizationId: UUID,
+    response: Api.Response
+  )(implicit ctx: RuntimeContext): Unit =
+    syncState.runAndSetVisualizationSync(
+      visualizationId,
+      true,
+      () => ctx.endpoint.sendToClient(response)
+    )
+
+  /** The outcome of a visualization, ready to send: its bytes, or the
+    * failure with its message. Serialising, and describing a failure (which
+    * looks up the value's type), can run guest code, so this is done before
+    * any lock is taken (Note [A Body Visualization Shows The Stored Entry] in
+    * CallSamplesOfRun).
+    *
+    * @return the response, or `None` for an interrupted visualization
+    */
+  private[job] def prepareVisualizationUpdate(
+    visualizationResult: Either[Throwable, AnyRef],
+    contextId: Api.ContextId,
+    visualizationId: UUID,
+    expressionId: UUID,
+    expressionValue: AnyRef
+  )(implicit ctx: RuntimeContext): Option[Api.Response] = {
     val visualizationBytes = visualizationResultToBytes(visualizationResult)
     // Note [An Interrupted Visualization Is Not A Failure]
     visualizationBytes.left.foreach(e => rethrowIfInterrupted(Some(e)))
     visualizationBytes match {
       case Left(error) if interruptOf(error).isDefined =>
+        None
 
       case Left(throwable) =>
         val error = throwable match {
@@ -1109,25 +1286,19 @@ object ProgramExecutionSupport {
             case _ =>
           }
         }
-        syncState.runAndSetVisualizationSync(
-          visualizationId,
-          true,
-          () => {
-            ctx.endpoint.sendToClient(
-              Api.Response(
-                Api.VisualizationEvaluationFailed(
-                  Api
-                    .VisualizationContext(
-                      visualizationId,
-                      contextId,
-                      expressionId
-                    ),
-                  message,
-                  getDiagnosticOutcome(error)
-                )
-              )
+        Some(
+          Api.Response(
+            Api.VisualizationEvaluationFailed(
+              Api
+                .VisualizationContext(
+                  visualizationId,
+                  contextId,
+                  expressionId
+                ),
+              message,
+              getDiagnosticOutcome(error)
             )
-          }
+          )
         )
 
       case Right(data) =>
@@ -1136,23 +1307,17 @@ object ProgramExecutionSupport {
           visualizationId,
           expressionId
         )
-        syncState.runAndSetVisualizationSync(
-          visualizationId,
-          true,
-          () => {
-            ctx.endpoint.sendToClient(
-              Api.Response(
-                Api.VisualizationUpdate(
-                  Api.VisualizationContext(
-                    visualizationId,
-                    contextId,
-                    expressionId
-                  ),
-                  data
-                )
-              )
+        Some(
+          Api.Response(
+            Api.VisualizationUpdate(
+              Api.VisualizationContext(
+                visualizationId,
+                contextId,
+                expressionId
+              ),
+              data
             )
-          }
+          )
         )
     }
   }
@@ -1173,7 +1338,8 @@ object ProgramExecutionSupport {
     syncState: UpdatesSynchronizationState,
     visualization: Visualization,
     expressionId: UUID,
-    expressionValue: AnyRef
+    expressionValue: AnyRef,
+    deliver: (=> Unit) => Unit = send => send
   )(implicit ctx: RuntimeContext): Unit = {
     val visualizationResult =
       executeVisualization(
@@ -1183,14 +1349,19 @@ object ProgramExecutionSupport {
         expressionId,
         expressionValue
       )
-    sendVisualizationUpdate(
-      visualizationResult,
-      contextId,
-      syncState,
-      visualization.id,
-      expressionId,
-      expressionValue
-    )
+    // a sampled body value is sent only while its entry is stored; the
+    // outcome is prepared first, outside the delivery's lock (Note [A Body
+    // Visualization Shows The Stored Entry] in CallSamplesOfRun)
+    CallSamplesOfRun.prepareThenDeliver(
+      prepareVisualizationUpdate(
+        visualizationResult,
+        contextId,
+        visualization.id,
+        expressionId,
+        expressionValue
+      ),
+      deliver
+    )(sendPrepared(syncState, visualization.id, _))
   }
 
   /** Convert the result of Enso visualization function to a byte array.
@@ -1261,7 +1432,7 @@ object ProgramExecutionSupport {
     * @param typeInfo the runtime type info
     * @return the appropriate expression type
     */
-  private def toExpressionType(typeInfo: TypeInfo): Api.ExpressionType =
+  private[job] def toExpressionType(typeInfo: TypeInfo): Api.ExpressionType =
     Api.ExpressionType(
       typeInfo.visibleType().toVector,
       typeInfo.hiddenType().toVector

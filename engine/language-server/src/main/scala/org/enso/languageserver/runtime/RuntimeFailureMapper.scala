@@ -39,6 +39,11 @@ final class RuntimeFailureMapper(contentRootManager: ContentRootManager) {
         )
       case Api.ModuleNotFound(moduleName) =>
         Future.successful(ContextRegistryProtocol.ModuleNotFound(moduleName))
+      case Api.InvalidCallSampleError(contextId, expressionId, reason) =>
+        Future.successful(
+          ContextRegistryProtocol
+            .InvalidCallSampleError(contextId, expressionId, reason)
+        )
       case e =>
         Future.failed(new InternalError(s"unexpected error $e"))
     }
@@ -180,5 +185,7 @@ object RuntimeFailureMapper {
         InvalidStackItemError
       case ContextRegistryProtocol.ModuleNotFound(name) =>
         ModuleNotFoundError(name)
+      case ContextRegistryProtocol.InvalidCallSampleError(_, _, reason) =>
+        InvalidCallSampleError(reason)
     }
 }

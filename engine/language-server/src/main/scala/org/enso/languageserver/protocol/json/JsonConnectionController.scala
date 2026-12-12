@@ -399,6 +399,16 @@ class JsonConnectionController(
         )
       )
 
+    case ContextRegistryProtocol.CallSamplesNotification(
+          contextId,
+          revision,
+          samples
+        ) =>
+      webActor ! Notification(
+        ExecutionContextCallSamples,
+        ExecutionContextCallSamples.Params(contextId, revision, samples)
+      )
+
     case ContextRegistryProtocol.ExecutionCompleteNotification(contextId) =>
       webActor ! Notification(
         ExecutionContextExecutionComplete,
@@ -477,8 +487,19 @@ class JsonConnectionController(
 
     case req @ Request(method, _, _) if requestHandlers.contains(method) =>
       refreshIdleTime(method)
+      val props = method match {
+        case ExecutionContextSetCallSamples =>
+          // Note [Call Sample Requests Keep Their Arrival Order]
+          executioncontext.SetCallSamplesHandler.props(
+            requestTimeout,
+            contextRegistry,
+            rpcSession,
+            executioncontext.SetCallSamplesHandler.nextOrder()
+          )
+        case _ => requestHandlers(method)
+      }
       val handler = context.actorOf(
-        requestHandlers(method),
+        props,
         s"request-handler-$method-${UUID.randomUUID()}"
       )
       handler.forward(req)
@@ -547,6 +568,8 @@ class JsonConnectionController(
         .props(requestTimeout, contextRegistry, rpcSession),
       ExecutionContextRecompute -> executioncontext.RecomputeHandler
         .props(requestTimeout, contextRegistry, rpcSession),
+      ExecutionContextSetCallSamples -> executioncontext.SetCallSamplesHandler
+        .props(requestTimeout, contextRegistry, rpcSession, 0),
       ExecutionContextSetExecutionEnvironment -> executioncontext.SetExecutionEnvironmentHandler
         .props(requestTimeout, contextRegistry, rpcSession),
       ExecutionContextInterrupt -> executioncontext.InterruptHandler

@@ -82,6 +82,8 @@ final class ContextRegistry(
     context.system.eventStream
       .subscribe(self, classOf[Api.ExecutionUpdate])
     context.system.eventStream
+      .subscribe(self, classOf[Api.CallSamplesUpdate])
+    context.system.eventStream
       .subscribe(self, classOf[JsonSessionTerminated])
     // Visualization update/evaluation-failed notifications are now consumed
     // by `VisualizationBridgeActor`; this registry no longer routes them.
@@ -106,6 +108,9 @@ final class ContextRegistry(
         store.getListener(update.contextId).foreach(_ ! update)
 
       case update: Api.ExecutionUpdate =>
+        store.getListener(update.contextId).foreach(_ ! update)
+
+      case update: Api.CallSamplesUpdate =>
         store.getListener(update.contextId).foreach(_ ! update)
 
       case CreateContextRequest(client, contextIdOpt) =>
@@ -203,6 +208,36 @@ final class ContextRegistry(
               invalidatedExpressions,
               environment.map(ExecutionEnvironments.toApi),
               expressionConfigs.map(_.toApi)
+            )
+          )
+        } else {
+          sender() ! AccessDenied
+        }
+
+      case SetCallSamplesRequest(
+            client,
+            contextId,
+            revision,
+            selections,
+            order
+          ) =>
+        if (store.hasContext(client.clientId, contextId)) {
+          val handler =
+            context.actorOf(
+              SetCallSamplesContextHandler.props(
+                runtimeFailureMapper,
+                timeout,
+                runtime
+              )
+            )
+          handler.forward(
+            Api.SetCallSamplesRequest(
+              contextId,
+              revision,
+              selections.map(s =>
+                Api.CallSampleSelection(s.expressionId, s.call)
+              ),
+              order
             )
           )
         } else {

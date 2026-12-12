@@ -16,14 +16,23 @@ object SessionApi {
 
     case class Params(clientId: UUID)
 
+    /** @param features the optional protocol features this server
+      * supports; a client that does not find a feature does not use it
+      */
     case class Result(
       ensoVersion: String,
       currentEdition: String,
-      contentRoots: Set[ContentRoot]
+      contentRoots: Set[ContentRoot],
+      features: Seq[String] = Features
     )
 
-    implicit
-    val hasParams: HasParams.Aux[this.type, InitProtocolConnection.Params] =
+    /** The optional protocol features: `callSamples` is
+      * `executionContext/setCallSamples` and `executionContext/callSamples`.
+      */
+    val Features: Seq[String] = Seq("callSamples")
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, InitProtocolConnection.Params] =
       new HasParams[this.type] {
         type Params = InitProtocolConnection.Params
       }

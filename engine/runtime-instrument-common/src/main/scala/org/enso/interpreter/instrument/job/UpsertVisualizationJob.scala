@@ -74,6 +74,25 @@ class UpsertVisualizationJob(
     // run ExecuteJob, which fires the oneshot exactly once and auto-detaches
     // it via VisualizationHolder.getOneshotExpression.remove().
     config.expression match {
+      case Api.VisualizationExpression.InFrame(_)
+          if CallSamplesOfRun
+            .sampledBody(config.executionContextId, expressionId)
+            .isDefined =>
+        // Note [A Body Visualization Is Served From The Stored Sample]
+        ctx.endpoint.sendToClient(
+          Api.Response(
+            Api.VisualizationEvaluationFailed(
+              Api.VisualizationContext(
+                visualizationId,
+                config.executionContextId,
+                expressionId
+              ),
+              "An InFrame visualization is not available for an expression in a function frame.",
+              None
+            )
+          )
+        )
+        return None
       case Api.VisualizationExpression.InFrame(expression) =>
         val oneshot = OneshotExpression(
           visualizationId,
@@ -118,7 +137,26 @@ class UpsertVisualizationJob(
           "Could not acquire write compilation lock for visualization {}, deferring evaluation",
           visualizationId
         )
-        result = deferVisualizationEvaluation()
+        // a body expression's stored value needs no run: evaluate it now if
+        // the visualization needs no compilation (Note [A Body Visualization
+        // Is Served From The Stored Sample])
+        val servedNow = CallSamplesOfRun.sampledBody(
+          config.executionContextId,
+          expressionId
+        ) match {
+          case Some(
+                CallSamplesOfRun.StoredValue(_, _, _) |
+                CallSamplesOfRun.NoValue(_, _, _)
+              ) =>
+            val (needsCompilation, maybeResult) =
+              evaluateAndExecuteVisualization(hasWriteLock = false)
+            if (!needsCompilation) result = maybeResult
+            !needsCompilation
+          case _ => false
+        }
+        if (!servedNow) {
+          result = deferVisualizationEvaluation()
+        }
       }
     }
 
@@ -145,9 +183,16 @@ class UpsertVisualizationJob(
   private def deferVisualizationEvaluation()(implicit
     ctx: RuntimeContext
   ): Option[Executable] = {
+    // Note [A Body Visualization Is Served From The Stored Sample]
+    val sampledBody =
+      CallSamplesOfRun.sampledBody(
+        config.executionContextId,
+        expressionId
+      )
     // Find parent expression if this is a subexpression
     val optParentExpressionId =
-      UpsertVisualizationJob.findParentExpressionId(expressionId)
+      if (sampledBody.isDefined) None
+      else UpsertVisualizationJob.findParentExpressionId(expressionId)
 
     optParentExpressionId.foreach { parentID =>
       UpsertVisualizationJob.logger.trace(
@@ -193,8 +238,58 @@ class UpsertVisualizationJob(
       expressionId
     )
 
-    // Reschedule the program execution
-    Some(Executable(config.executionContextId, stack))
+    // looked up again now that it is registered: a run that stored the value
+    // in between did not see it (Note [A Body Visualization Is Served From
+    // The Stored Sample])
+    sampledBody.flatMap(_ =>
+      CallSamplesOfRun
+        .sampledBody(config.executionContextId, expressionId)
+    ) match {
+      case Some(CallSamplesOfRun.WaitsForSample) =>
+        // the run that answers the selection evaluates it
+        None
+      case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
+        // the visualization's own set-up failing is answered first, as on an
+        // ordinary node
+        UpsertVisualizationJob.evaluateVisualizationExpression(
+          config.visualizationModule,
+          config.expression,
+          false
+        ) match {
+          case Left(ModuleNotFound(moduleName)) =>
+            ctx.endpoint.sendToClient(
+              Api.Response(Api.ModuleNotFound(moduleName))
+            )
+          case Left(EvaluationFailed(failure, result)) =>
+            replyWithExpressionFailedError(
+              config.executionContextId,
+              visualizationId,
+              expressionId,
+              failure,
+              result
+            )
+          case Left(RequiresCompilation) | Right(_) =>
+            // set up, or its set-up cannot be evaluated without the write
+            // compilation lock: the expression has no value either way, so it
+            // is told so; a set-up error that needs compilation to show is
+            // not reported on this attempt (a known limit, #989)
+            CallSamplesOfRun.failNoValue(
+              config.executionContextId,
+              visualizationId,
+              expressionId,
+              message,
+              CallSamplesOfRun.guardedDelivery(
+                config.executionContextId,
+                lambdaId,
+                sample
+              )(visualizationId, expressionId, unevaluated)
+            )
+        }
+        None
+      case _ =>
+        // Reschedule the program execution
+        Some(Executable(config.executionContextId, stack))
+    }
   }
 
   /** Attempts to evaluate the visualization expression associated with this job.
@@ -263,9 +358,16 @@ class UpsertVisualizationJob(
       expressionId
     )
 
+    // Note [A Body Visualization Is Served From The Stored Sample]
+    val sampledBody =
+      CallSamplesOfRun.sampledBody(
+        config.executionContextId,
+        expressionId
+      )
     // Find parent expression if this is a subexpression
     val optParentExpressionId =
-      UpsertVisualizationJob.findParentExpressionId(expressionId)
+      if (sampledBody.isDefined) None
+      else UpsertVisualizationJob.findParentExpressionId(expressionId)
 
     optParentExpressionId.foreach { parentID =>
       UpsertVisualizationJob.logger.trace(
@@ -311,12 +413,51 @@ class UpsertVisualizationJob(
       ctx.contextManager.getStack(config.executionContextId)
     val runtimeCache = stack.headOption
       .flatMap(frame => Option(frame.cache))
-    val cachedValue = runtimeCache
-      .flatMap(c => Option(c.runQuery(null, _.get(expressionId))))
     UpsertVisualizationJob.requireVisualizationSynchronization(
       stack,
       visualizationId
     )
+    // looked up again now that it is registered: a run that stored the value
+    // in between did not see it (Note [A Body Visualization Is Served From
+    // The Stored Sample])
+    // the delivery of a value from a stored entry is guarded like a
+    // published one (Note [A Body Visualization Shows The Stored Entry] in
+    // CallSamplesOfRun)
+    var deliver: (=> Unit) => Unit = send => send
+    val cachedValue = sampledBody.flatMap(_ =>
+      CallSamplesOfRun
+        .sampledBody(config.executionContextId, expressionId)
+    ) match {
+      case Some(CallSamplesOfRun.StoredValue(value, lambdaId, sample)) =>
+        deliver = CallSamplesOfRun.guardedDelivery(
+          config.executionContextId,
+          lambdaId,
+          sample
+        )(visualizationId, expressionId, visualization)
+        Some(value)
+      case Some(CallSamplesOfRun.WaitsForSample) =>
+        // the run that answers the selection evaluates it
+        return None
+      case Some(CallSamplesOfRun.Stale) =>
+        // a run answers the selection again and evaluates it
+        None
+      case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
+        CallSamplesOfRun.failNoValue(
+          config.executionContextId,
+          visualizationId,
+          expressionId,
+          message,
+          CallSamplesOfRun.guardedDelivery(
+            config.executionContextId,
+            lambdaId,
+            sample
+          )(visualizationId, expressionId, visualization)
+        )
+        return None
+      case None =>
+        runtimeCache
+          .flatMap(c => Option(c.runQuery(null, _.get(expressionId))))
+    }
     cachedValue match {
       case Some(value) =>
         ProgramExecutionSupport.executeAndSendVisualizationUpdate(
@@ -325,7 +466,8 @@ class UpsertVisualizationJob(
           stack.headOption.get.syncState,
           visualization,
           expressionId,
-          value
+          value,
+          deliver
         )
         None
       case None =>
@@ -772,6 +914,28 @@ object UpsertVisualizationJob {
     )
     visualization
   }
+
+  /** [[createVisualization]], for the evaluation of a deferred request,
+    * which stores it itself (VisualizationHolder.promote).
+    */
+  def createVisualizationOf(
+    visualizationId: Api.VisualizationId,
+    expressionId: Api.ExpressionId,
+    parentExpressionId: Option[Api.ExpressionId],
+    module: Module,
+    visualizationConfig: Api.VisualizationConfiguration,
+    callback: AnyRef,
+    arguments: Vector[AnyRef]
+  ): Visualization =
+    createVisualization(
+      visualizationId,
+      expressionId,
+      parentExpressionId,
+      module,
+      visualizationConfig,
+      callback,
+      arguments
+    )
 
   /** Creates the visualization state, without storing it.
     *

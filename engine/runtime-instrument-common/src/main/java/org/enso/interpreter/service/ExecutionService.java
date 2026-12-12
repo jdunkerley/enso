@@ -175,6 +175,10 @@ public final class ExecutionService {
    * @param onComputedCallback the consumer of the computed value events
    * @param onCachedCallback the consumer of the cached value events
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
+   * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null} when
+   *     no lambda is selected
+   * @param guardCacheOrNull wraps the run's cache so that the hosts a later run invalidated are not
+   *     written back, or {@code null} (Note [A Superseded Run Writes No Cache] in CallSampleGuard)
    * @return computation of call to a function
    */
   public CompletionStage<Object> execute(
@@ -191,7 +195,9 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
-      Consumer<ExecutedVisualization> onExecutedVisualizationCallback) {
+      Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
+      CallSampleRun callSampleRunOrNull,
+      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull) {
     return submitExecutionWithCacheAccess(
         cache,
         (cacheMut) -> {
@@ -199,7 +205,7 @@ public final class ExecutionService {
               new ExecutionCallbacks(
                   visualizationHolder,
                   nextExecutionItem,
-                  cacheMut,
+                  guardCacheOrNull == null ? cacheMut : guardCacheOrNull.apply(cacheMut),
                   methodCallsCache,
                   syncState,
                   expressionExecutionState,
@@ -209,11 +215,66 @@ public final class ExecutionService {
                   funCallCallback,
                   onExecutedVisualizationCallback,
                   this.context.isProgressReportEnabled() ? onComputedCallback : null);
-          Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory =
-              idExecutionInstrument.map(
-                  service ->
-                      service.bind(
-                          module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          if (callSampleRunOrNull != null) {
+            callbacks.runUncountedWith(callSampleRunOrNull::runUncounted);
+          }
+          // Note [Counting The Calls Of A Sampled Lambda] in IdExecutionInstrument; without a
+          // selection nothing changes
+          var callTarget = call.getFunction().getCallTarget();
+          var sampling = false;
+          IdExecutionService.SamplingSession session = null;
+          Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory = Optional.empty();
+          Optional<EventBinding<ExecutionEventNodeFactory>> samplingBinding = Optional.empty();
+          if (callSampleRunOrNull != null) {
+            // Note [Sampling Never Fails The Run] in CallSamplesOfRun: the resolution and the
+            // bindings
+            try {
+              sampling = callSampleRunOrNull.enter(callTarget.getRootNode().getSourceSection());
+              if (!sampling) {
+                // the shown function holds no selected lambda
+                callSampleRunOrNull.keepSession(null);
+              } else if (idExecutionInstrument.isPresent()) {
+                session =
+                    startSession(
+                        idExecutionInstrument.get(), callTarget, callbacks, callSampleRunOrNull);
+                CallSampleFaults.fireIfSet(CallSampleFaults.SAMPLING_SETUP);
+              }
+              if (sampling && session == null && idExecutionInstrument.isPresent()) {
+                // the context's session is in use by a superseded run: bind for this run only
+                callSampleRunOrNull.counters().owner = Thread.currentThread();
+                samplingBinding =
+                    Optional.of(
+                        idExecutionInstrument
+                            .get()
+                            .bindCallSamples(
+                                callSampleRunOrNull.module(),
+                                callTarget,
+                                this.timer,
+                                callSampleRunOrNull.lambdas(),
+                                callSampleRunOrNull.counters()));
+              }
+            } catch (RuntimeException e) {
+              // released first, whatever the failure, an interrupt included
+              if (session != null) {
+                session.stop();
+              }
+              session = null;
+              samplingBinding.ifPresent(EventBinding::dispose);
+              samplingBinding = Optional.empty();
+              sampling = false;
+              callSampleRunOrNull.abandon();
+              callSampleRunOrNull.closeOwnedSession();
+              CallSampleRun.rethrowIfInterrupt(e);
+              LOGGER.warn("Cannot set up the call samples of the run; it runs unsampled", e);
+            }
+          }
+          if (session == null) {
+            eventNodeFactory =
+                idExecutionInstrument.map(
+                    service ->
+                        service.bind(
+                            module, call.getFunction().getCallTarget(), callbacks, this.timer));
+          }
           Object prevEnv = null;
           try {
             if (envOrNull != null) {
@@ -229,12 +290,57 @@ public final class ExecutionService {
                     execute.getCallTarget(), substituteMissingArguments(call, rootNode));
             return RunStateNode.getUncached().execute(null, cacheKey(), cache, callFn);
           } finally {
-            eventNodeFactory.ifPresent(EventBinding::dispose);
-            if (prevEnv != null) {
-              PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+            try {
+              eventNodeFactory.ifPresent(EventBinding::dispose);
+              samplingBinding.ifPresent(EventBinding::dispose);
+              if (callSampleRunOrNull != null) {
+                // before the session is released: the next run resets a kept session's counters
+                callSampleRunOrNull.captureCounts();
+              }
+              if (session != null) {
+                // disposes it if the context closed it meanwhile
+                session.stop();
+              }
+              if (callSampleRunOrNull != null) {
+                callSampleRunOrNull.closeOwnedSession();
+                // Note [A Sampled Value Is Described After The Program] in CallSampleRun; it never
+                // fails the run
+                callSampleRunOrNull.finishQuietly();
+              }
+            } finally {
+              if (prevEnv != null) {
+                PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+              }
             }
           }
         });
+  }
+
+  /**
+   * Starts the context's sampling session for a run, opening one if the context has none for this
+   * function and these lambdas (Note [A Sampling Session Keeps Both Bindings] in
+   * IdExecutionInstrument).
+   *
+   * @return the started session, or {@code null} if a superseded run still uses it
+   */
+  private IdExecutionService.SamplingSession startSession(
+      IdExecutionService service,
+      CallTarget callTarget,
+      IdExecutionService.Callbacks callbacks,
+      CallSampleRun run) {
+    var kept = run.keptSession();
+    if (kept != null && kept.isFor(run.module(), callTarget, run.lambdas())) {
+      if (!kept.start(callbacks)) {
+        return null;
+      }
+      run.adopt(kept.counters());
+      return kept;
+    }
+    var opened =
+        service.openSamplingSession(
+            run.module(), callTarget, this.timer, run.lambdas(), run.counters());
+    run.keepSession(opened);
+    return opened.start(callbacks) ? opened : null;
   }
 
   /**
@@ -253,6 +359,8 @@ public final class ExecutionService {
    * @param onComputedCallback the consumer of the computed value events
    * @param onCachedCallback the consumer of the cached value events
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
+   * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null}
+   * @param guardCacheOrNull wraps the run's cache, or {@code null}
    * @return computation of execution
    */
   public CompletionStage<Object> execute(
@@ -270,7 +378,9 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
-      Consumer<ExecutedVisualization> onExecutedVisualizationCallback)
+      Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
+      CallSampleRun callSampleRunOrNull,
+      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull)
       throws ArityException,
           TypeNotFoundException,
           MethodNotFoundException,
@@ -297,7 +407,9 @@ public final class ExecutionService {
                 funCallCallback,
                 onComputedCallback,
                 onCachedCallback,
-                onExecutedVisualizationCallback));
+                onExecutedVisualizationCallback,
+                callSampleRunOrNull,
+                guardCacheOrNull));
   }
 
   /**
