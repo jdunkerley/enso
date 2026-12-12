@@ -247,7 +247,15 @@ object ProgramExecutionSupport {
     }
 
     // ensure it is finished
-    pendingResult.toCompletableFuture.get()
+    try {
+      pendingResult.toCompletableFuture.get()
+    } catch {
+      case aborted: InterruptedException =>
+        // the job was aborted: Note [Cancelling A Guest Task Interrupts It] in
+        // ThreadManager
+        pendingResult.toCompletableFuture.cancel(true)
+        throw aborted
+    }
     callStack match {
       case Nil =>
         executionFrame.cache.runQuery(
