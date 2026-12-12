@@ -326,6 +326,9 @@ final private[job] class CallSamplesOfRun(
   def fallBack(stack: List[InstrumentFrame]): Unit = {
     unsampled = true
     replay    = Map()
+    // nothing is counted: no stored entry may be replayed by a later run
+    // (Note [A Stored Sample Is Replayed Whole Or Not At All])
+    ctx.contextManager.dropStoredSamples(contextId, params.selections.keySet)
     params.selections.keys.foreach { lambda =>
       Try {
         val hosts = lambdaNow(lambda)
@@ -1052,7 +1055,7 @@ private[job] object CallSamplesOfRun {
           case sample
               if sample.bodyIds.contains(expressionId) ||
               sample.values.contains(expressionId) =>
-            if (!isCurrent(stack, sample)) Stale
+            if (!isCurrent(stack, sample, params.selections)) Stale
             else if (sample.values.contains(expressionId))
               StoredValue(
                 sample.values(expressionId),
@@ -1164,7 +1167,8 @@ private[job] object CallSamplesOfRun {
     */
   private def isCurrent(
     stack: List[InstrumentFrame],
-    sample: StoredSample
+    sample: StoredSample,
+    selections: Map[UUID, Int]
   )(implicit ctx: RuntimeContext): Boolean = {
     val lambdaId = sample.sample.expressionId
     !sample.resolved || ctx.executionService.getContext
@@ -1174,7 +1178,13 @@ private[job] object CallSamplesOfRun {
       .exists { ir =>
         findLambda(ir, lambdaId).exists { lambda =>
           val hosts = hostsOf(ir, lambda) ++ dependentsOf(lambdaId)
+          // counted in the scope the selections give now: the same selected
+          // lambdas around it, with the same calls (as for a replay)
+          val ancestors = selectedAncestorsOf(ir, lambda, selections.keySet)
+            .flatMap(a => selections.get(a).map(a -> _))
+            .toMap
           (sample.moduleIr == null || (sample.moduleIr eq ir)) &&
+          sample.ancestorCalls == ancestors &&
           bindingHostsOf(ir, hosts).forall(isCached(stack, _))
         }
       }

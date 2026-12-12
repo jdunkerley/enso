@@ -3698,6 +3698,16 @@ class RuntimeCallSampleTest
 
   // === Council round 4 =====================================================
 
+  /** Arms an injected fault (CallSampleFaults) for a test, and clears it when
+    * the test ends, whether or not the fault fired.
+    */
+  private def withFault(name: String)(body: => Unit): Unit = {
+    val property = s"enso.callSamples.fault.$name"
+    System.setProperty(property, "1")
+    try body
+    finally System.clearProperty(property)
+  }
+
   /** Attaches a text visualization without waiting for anything. */
   private def sendAttach(
     contextId: UUID,
@@ -3731,34 +3741,12 @@ class RuntimeCallSampleTest
     }
   }
 
-  private val slowTrailer =
-    "\nslow_text x =\n    IO.println \"slow\"\n    Thread.sleep 2000\n    x.to_text\n"
-
-  private def slowMapProgram: Program = {
-    val lambda = "item->\n        gross = item * rate\n        gross + 1"
-    new Program(
-      s"""    prices = [12.5, 8, 20]
-         |    rate = 2
-         |    result = prices.map $lambda
-         |    result
-         |""".stripMargin,
-      Seq(
-        ("result", s"prices.map $lambda", s"prices.map $lambda"),
-        ("lambda", lambda, lambda),
-        ("gross", "item * rate", "item * rate")
-      ),
-      header =
-        "from Standard.Base import all\npolyglot java import java.lang.Thread\n",
-      trailer = slowTrailer
-    )
-  }
-
   // item 2: an attach evaluating a stored value that the client steps away
   // from does not send it
   it should "not send a slow attach's value of an entry the client stepped away from" in {
     context.close()
     startContext(sequential = false)
-    val program   = slowMapProgram
+    val program   = latchedProgram
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
     furtherRuns(contextId)
@@ -3767,15 +3755,30 @@ class RuntimeCallSampleTest
     receiveExecution(contextId)
     furtherRuns(contextId)
 
-    context.out.reset()
-    val slow = sendAttach(contextId, program.id("gross"), "x -> slow_text x")
-    awaitOutput("slow")
-    // the attach evaluates call 2's value; the client steps to call 3
-    sendCallSamples(contextId, lambdaId -> 3)
-    val (_, received) = drainFor(contextId)
-    val (_, rest)     = drainFor(contextId)
-    // only the new entry's value (call 3 is 20: 40, the slow code's text)
-    visualizationTexts(received ++ rest, slow) shouldEqual Seq("40")
+    withLatches("cs-l6") { latches =>
+      context.out.reset()
+      val slow =
+        sendAttach(
+          contextId,
+          program.id("gross"),
+          "x -> await_named \"cs-l6\" x"
+        )
+      awaitOutput("cs-l6")
+      // the attach evaluates call 2's value; the client steps to call 3, and
+      // the step is applied before the attach's evaluation ends
+      val received         = ListBuffer[Api.Response]()
+      val (stepRequest, _) = sendCallSamples(contextId, lambdaId -> 3)
+      receiveUntil(received)(
+        received.contains(
+          Api.Response(stepRequest, Api.SetCallSamplesResponse(contextId))
+        )
+      )
+      latches("cs-l6").countDown()
+      // the new entry's value (call 3 is 20: 40) arrives; call 2's never
+      receiveUntil(received)(visualizationTexts(received.toList, slow).nonEmpty)
+      val (_, rest) = drainFor(contextId)
+      visualizationTexts(received.toList ++ rest, slow) shouldEqual Seq("40")
+    }
   }
 
   // item 3: a run from before a step away and back stores nothing
@@ -3876,12 +3879,13 @@ class RuntimeCallSampleTest
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
     val lambdaId = program.id("lambda")
-    System.setProperty("enso.callSamples.fault.preparation", "1")
-    val responses = setCallSamples(contextId, lambdaId -> 2)
-    responses.last shouldEqual context.executionComplete(contextId)
-    briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
-    // the next run counts again
-    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+    withFault("preparation") {
+      val responses = setCallSamples(contextId, lambdaId -> 2)
+      responses.last shouldEqual context.executionComplete(contextId)
+      briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+      // the next run counts again
+      briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+    }
   }
 
   it should "run unsampled and release the session when the sampling set-up fails" in {
@@ -3890,12 +3894,13 @@ class RuntimeCallSampleTest
     openAndPush(program, contextId)
     val lambdaId = program.id("lambda")
     setCallSamples(contextId, lambdaId -> 1)
-    System.setProperty("enso.callSamples.fault.setup", "1")
-    val responses = setCallSamples(contextId, lambdaId -> 2)
-    responses.last shouldEqual context.executionComplete(contextId)
-    briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
-    // the kept session was stopped: the next run starts it and samples
-    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+    withFault("setup") {
+      val responses = setCallSamples(contextId, lambdaId -> 2)
+      responses.last shouldEqual context.executionComplete(contextId)
+      briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+      // the kept session was stopped: the next run starts it and samples
+      briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+    }
   }
 
   // s1: a replayed entry is current for the present IR: attaching after an
@@ -4087,6 +4092,7 @@ class RuntimeCallSampleTest
   // item 2: a run interrupted while it publishes leaves its visualizations
   // without the entry's outcome; the next run that sends the entry gives it
   it should "send a body visualization the entry's value after a publication was interrupted" in {
+    var sentSnapshot = -1L
     context.close()
     startContext(sequential = false)
     val program   = latchedProgram
@@ -4134,13 +4140,16 @@ class RuntimeCallSampleTest
         sampled(lambdaId, 2, 3)
       )
       visualizationTexts(interrupted, vis) shouldBe empty
+      sentSnapshot = sampleUpdates(interrupted).flatMap(_.samples).head.snapshot
       furtherRuns(contextId)
     }
-    // a cache-only recompute replays the entry and gives its value
+    // a cache-only recompute replays that entry (its snapshot) and gives its
+    // value
     context.out.reset()
     val responses = recompute(contextId)
     val (_, rest) = drainFor(contextId)
     outputCount("cs-l3") shouldEqual 0
+    samplesIn(responses).map(_.snapshot) shouldEqual Vector(sentSnapshot)
     visualizationTexts(responses ++ rest, vis) shouldEqual Seq("16")
   }
 
@@ -4185,20 +4194,28 @@ class RuntimeCallSampleTest
         case Api.Response(_, _: Api.ModuleNotFound) => "moduleNotFound"
       }
     }
-    for (
-      (module, code) <- Seq(
-        ("Enso_Test.Test.Nowhere", "x -> x.to_text"),
-        (moduleName, "x -> no_such_name_zzz x")
-      )
-    ) {
-      withClue(s"$module `$code`: ") {
-        kinds(program.id("gross"), module, code) shouldEqual
-        kinds(program.id("result"), module, code)
-        // `big` has a value in call 1; call 2 has none for it
-        kinds(program.id("big"), module, code) shouldEqual
-        kinds(program.id("result"), module, code)
+    // a missing module is a configuration error: it must be reported; an
+    // expression that does not parse must at least be answered alike
+    val broken = Seq(
+      ("Enso_Test.Test.Nowhere", "x -> x.to_text", Some("moduleNotFound")),
+      (moduleName, "x -> ) (", None)
+    )
+    def check(expressions: Seq[String]): Unit =
+      for ((module, code, error) <- broken) {
+        withClue(s"$module `$code`: ") {
+          val ordinary = kinds(program.id("result"), module, code)
+          error.foreach(ordinary should contain(_))
+          expressions.foreach { name =>
+            kinds(program.id(name), module, code) shouldEqual ordinary
+          }
+        }
       }
-    }
+    // `gross` and `big` have values in call 1
+    check(Seq("gross", "big"))
+    // call 2 has none for `big`: the configuration error still comes first
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+    check(Seq("big"))
   }
 
   // s3: a failure while setting up the first session (opened for the run)
@@ -4209,17 +4226,18 @@ class RuntimeCallSampleTest
     val before    = openSessions
     openAndPush(program, contextId)
     val lambdaId = program.id("lambda")
-    System.setProperty("enso.callSamples.fault.setup", "1")
-    briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
-      notEvaluated(lambdaId, 2)
-    )
-    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
-    val requestId = UUID.randomUUID()
-    context.send(Api.Request(requestId, Api.DestroyContextRequest(contextId)))
-    context.receive shouldEqual Some(
-      Api.Response(requestId, Api.DestroyContextResponse(contextId))
-    )
-    openSessions shouldEqual before
+    withFault("setup") {
+      briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
+        notEvaluated(lambdaId, 2)
+      )
+      briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+      val requestId = UUID.randomUUID()
+      context.send(Api.Request(requestId, Api.DestroyContextRequest(contextId)))
+      context.receive shouldEqual Some(
+        Api.Response(requestId, Api.DestroyContextResponse(contextId))
+      )
+      openSessions shouldEqual before
+    }
   }
 
   // === Council round 6 =====================================================
@@ -4302,6 +4320,115 @@ class RuntimeCallSampleTest
       visualizationId
     ) shouldEqual
     Seq("24")
+  }
+
+  // CodeRabbit (round 6 review): a run whose preparation failed counts
+  // nothing, so it leaves no entry to replay, even when it is interrupted
+  // after it ran the host again
+  it should "not replay an entry from before the edit after a failed preparation and an interrupt" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_named "cs-l7" result
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nawait_named name x =\n    latch = Java_System.getProperties.get name\n    if latch.is_nothing then x.to_text else\n        IO.println name\n        Polyglot.invoke latch \"await\" []\n        x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    withFault("preparation") {
+      withLatches("cs-l7") { latches =>
+        // the edit's run fails to prepare, runs unsampled (the host again,
+        // with rate 3) and is interrupted in `pause`
+        context.out.reset()
+        val at = program.position("rate = 2")
+        editFile(
+          model.Position(at.line, at.character + 7),
+          model.Position(at.line, at.character + 8),
+          "3"
+        )
+        awaitOutput("cs-l7")
+        val interrupt = UUID.randomUUID()
+        context.send(
+          Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+        )
+        val received = ListBuffer[Api.Response]()
+        receiveUntil(received)(
+          received.contains(
+            Api.Response(interrupt, Api.InterruptContextResponse(contextId))
+          )
+        )
+        System.getProperties.remove("cs-l7")
+        latches("cs-l7").countDown()
+        receiveUntil(received)(received.exists {
+          case Api.Response(_, Api.ExecutionComplete(`contextId`))  => true
+          case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
+          case _                                                    => false
+        })
+        furtherRuns(contextId)
+      }
+    }
+    // the recompute counts the edited code: call 2 is 8 * 3
+    val visualizationId =
+      sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+    val (_, attached) = drainFor(contextId)
+    val responses     = recompute(contextId)
+    val (_, rest)     = drainFor(contextId)
+    visualizationTexts(
+      attached ++ responses ++ rest,
+      visualizationId
+    ) shouldEqual
+    Seq("24")
+  }
+
+  // CodeRabbit (round 6 review, architecture): an inner entry counted within
+  // an outer call is not served once the outer selection is removed
+  it should "not serve an inner entry counted within an outer selection that was removed" in {
+    val outer = "row->\n        row.map item-> item * 2"
+    val program = new Program(
+      s"""    rows = [[1], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"rows.map $outer", s"rows.map $outer"),
+        ("outer", outer, outer),
+        ("inner", "item-> item * 2", "item-> item * 2"),
+        ("body", "item-> item * 2", "item * 2")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val outerId = program.id("outer")
+    val innerId = program.id("inner")
+    setCallSamples(contextId, outerId -> 2, innerId -> 1)
+    furtherRuns(contextId)
+    // inner call 1 within outer call 2 is 10 * 2
+    val (served, first) = attachServed(contextId, program.id("body"))
+    visualizationTexts(first, served) shouldEqual Seq("20")
+    // without the outer selection, inner call 1 is 1 * 2
+    setCallSamplesNoRun(contextId, innerId -> 1)
+    val (later, attached) = attachServed(contextId, program.id("body"))
+    val (_, rest)         = drainFor(contextId)
+    visualizationTexts(attached ++ rest, later) shouldEqual Seq("2")
   }
 
   // === Benchmark ===========================================================

@@ -268,7 +268,11 @@ class UpsertVisualizationJob(
               failure,
               result
             )
-          case _ =>
+          case Left(RequiresCompilation) | Right(_) =>
+            // set up, or its set-up cannot be evaluated without the write
+            // compilation lock: the expression has no value either way, so it
+            // is told so; a set-up error that needs compilation to show is
+            // not reported on this attempt (a known limit, #989)
             CallSamplesOfRun.failNoValue(
               config.executionContextId,
               visualizationId,
