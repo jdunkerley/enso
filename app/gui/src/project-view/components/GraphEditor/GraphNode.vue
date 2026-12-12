@@ -5,6 +5,7 @@ const MENU_CLOSE_TIMEOUT_MS = 300
 </script>
 
 <script setup lang="ts">
+import { hostBoxSize } from '$/providers/openedProjects/graph/frameLayout'
 import {
   useCurrentProject,
   useGraphStore,
@@ -238,7 +239,9 @@ const messageSizeClientPx = useResizeObserver(
 useNodeMessageWidth({
   sizeClientPx: messageSizeClientPx,
   scale: () => scale.value,
-  shown: () => visibleMessage.value != null,
+  // Only where the width is laid out around (see the measurement above): an ordinary node reads
+  // nothing here.
+  shown: () => (readonly.value || openFrameLayout.value != null) && visibleMessage.value != null,
   report: (width) => {
     if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
     else graph.nodeMessageWidths.delete(nodeId.value)
@@ -459,12 +462,17 @@ watchEffect(() => {
   // With its function frame open, the node, the frame attached to it, the message under the frame
   // and the visualization under that are one box: what selection, dragging, snapping, fitting to
   // the view and tidy up see of the node.
-  const width = Math.max(nodeDomSize.value.x, vizWidth, frame?.rect.width ?? 0)
-  const height =
-    frame ?
-      (vizShown > 0 ? frame.hostVisualizationTop + vizShown : frame.bottom) - props.node.position.y
-    : nodeDomSize.value.y + vizShown
-  const newRect = new Rect(props.node.position, new Vec2(width, height))
+  const newRect = new Rect(
+    props.node.position,
+    hostBoxSize({
+      nodeSize: nodeDomSize.value,
+      nodeTop: props.node.position.y,
+      visualizationWidth: vizWidth,
+      visualizationHeight: vizShown,
+      frame,
+      messageWidth: graph.nodeMessageWidths.get(nodeId.value),
+    }),
+  )
   if (!prevNodeRect?.equals(newRect)) {
     emit('update:rect', newRect)
     prevNodeRect = newRect

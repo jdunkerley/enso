@@ -10,6 +10,7 @@ import {
   NODE_MESSAGE_HEIGHT,
   STEPPER_HEIGHT,
   chipWidth,
+  hostBoxSize,
   layoutFrame,
 } from '../frameLayout'
 
@@ -147,4 +148,24 @@ test('a body node without a message reserves no room for one', () => {
     body: [{ size, hasMessage: false, messageWidth: 600 }],
   })
   expect(withFlagOff.rect.size).toEqual(plain.rect.size)
+})
+
+test("a host's box includes a message wider than its frame, with the frame open only", () => {
+  const frame = {
+    rect: new Rect(new Vec2(0, 100), new Vec2(300, 200)),
+    bottom: 340,
+    hostVisualizationTop: 350,
+  }
+  const base = {
+    nodeSize: new Vec2(160, 32),
+    nodeTop: 100,
+    visualizationWidth: 0,
+    visualizationHeight: 0,
+    frame,
+  }
+  expect(hostBoxSize({ ...base, messageWidth: undefined })).toEqual(new Vec2(300, 240))
+  expect(hostBoxSize({ ...base, messageWidth: 200 }).x).toBe(300)
+  expect(hostBoxSize({ ...base, messageWidth: 520 })).toEqual(new Vec2(520, 240))
+  // Closed, the message is the node's own business (it hangs under the node).
+  expect(hostBoxSize({ ...base, frame: undefined, messageWidth: 520 })).toEqual(new Vec2(160, 32))
 })

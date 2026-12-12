@@ -167,8 +167,11 @@ export class GraphDb {
       const portNode = this.getExpressionNodeId(port)
       // A use inside an open frame's body is a dependency of the host: the body nodes are not lines
       // of the method, and the order and cycle checks are about the method's lines.
-      const target =
-        portNode != null ? (this.nodeIdToNode.get(portNode)?.frameHost ?? portNode) : undefined
+      // Not between the lines of one body: those depend on each other (the message of a line that
+      // only passes on the error of the line before it is not shown again).
+      const targetHost = portNode != null ? this.nodeIdToNode.get(portNode)?.frameHost : undefined
+      const sourceHost = this.nodeIdToNode.get(id)?.frameHost
+      const target = targetHost != null && targetHost !== sourceHost ? targetHost : portNode
       if (target != null && target !== id) result.add(target)
     }
     return Array.from(result, (target) => [id, target])
@@ -671,6 +674,7 @@ export class GraphDb {
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
         frame: frameHost != null ? undefined : frameOfMetadata(nodeMeta),
         frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
+        frameLegacyCall: frameHost != null ? undefined : nodeMeta.get('frame')?.call,
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -778,8 +782,13 @@ export class GraphDb {
     if ((changes.has('frame') || changes.has('frameCall')) && node.frameHost == null) {
       // `changes` has the keys that changed: the other half of the frame is what the node has.
       if (changes.has('frameCall')) node.frameCall = changes.get('frameCall')
+      if (changes.has('frame')) node.frameLegacyCall = changes.get('frame')?.call
       const open = changes.has('frame') ? changes.get('frame') : node.frame
-      const newFrame = open && { open: open.open, call: node.frameCall ?? open.call ?? 1 }
+      // A removed `frameCall` is the legacy call or 1, as a reload reads it.
+      const newFrame = open && {
+        open: open.open,
+        call: node.frameCall ?? node.frameLegacyCall ?? 1,
+      }
       if (newFrame?.open !== node.frame?.open || newFrame?.call !== node.frame?.call)
         node.frame = newFrame
     }
@@ -931,6 +940,7 @@ export class GraphDb {
       frameHost: undefined,
       frame: undefined,
       frameCall: undefined,
+      frameLegacyCall: undefined,
     }
     const bindingId = pattern.id
     this.nodeIdToNode.set(id, node)
@@ -1115,6 +1125,8 @@ export interface NodeDataFromMetadata {
    * its own metadata key.
    */
   frameCall: number | undefined
+  /** The call saved with the open flag in the shape it was first saved in: read without a `frameCall`. */
+  frameLegacyCall: number | undefined
   height: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>

@@ -52,6 +52,35 @@ export const RETURN_LABEL = 'return'
 /** A body node's size until it is measured. */
 export const DEFAULT_BODY_NODE_SIZE = new Vec2(160, 32)
 
+/**
+ * The size of a host node's box as the graph sees it (selection, fitting to the view, tidy up): the
+ * node, and with its frame open the frame, the message hanging under it (which may be wider than
+ * the frame) and the visualization under that.
+ */
+export function hostBoxSize(options: {
+  nodeSize: Vec2
+  nodeTop: number
+  visualizationWidth: number
+  visualizationHeight: number
+  frame: Pick<FrameLayout, 'rect' | 'bottom' | 'hostVisualizationTop'> | undefined
+  messageWidth: number | undefined
+}): Vec2 {
+  const { nodeSize, nodeTop, visualizationWidth, visualizationHeight, frame, messageWidth } =
+    options
+  const width = Math.max(
+    nodeSize.x,
+    visualizationWidth,
+    frame?.rect.width ?? 0,
+    frame ? (messageWidth ?? 0) : 0,
+  )
+  const height =
+    frame ?
+      (visualizationHeight > 0 ? frame.hostVisualizationTop + visualizationHeight : frame.bottom) -
+      nodeTop
+    : nodeSize.y + visualizationHeight
+  return new Vec2(width, height)
+}
+
 /** Width of an input chip showing `name`, until it is measured. */
 export function chipWidth(name: string): number {
   return Math.max(48, 20 + name.length * 8)

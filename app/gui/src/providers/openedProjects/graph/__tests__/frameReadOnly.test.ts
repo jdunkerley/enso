@@ -240,3 +240,30 @@ test('the open flag is a step of the undo stack, the call is not, and they are s
   expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: false })
   expect(mod.get(id).nodeMetadata.get('frameCall')).toBe(3)
 })
+
+test('a live update that removes the saved call goes to the legacy call or 1, as a reload does', () => {
+  const read = (frame: { open: boolean; call?: number }, saved: number | undefined) => {
+    const ctx = setupFrameStore(CODE, spans, 'host', frame as never)
+    const id = ctx.store.db.idFromExternal(ctx.nodeId('host'))
+    assert(id != null)
+    ctx.mod.get(id).mutableNodeMetadata().set('frameCall', saved)
+    ctx.store.db.updateMetadata(id, ctx.mod.get(id).nodeMetadata)
+    const before = ctx.store.db.nodeIdToNode.get(ctx.nodeId('host'))!.frame?.call
+    // The call is removed, the open flag is not touched.
+    ctx.mod.get(id).mutableNodeMetadata().set('frameCall', undefined)
+    ctx.store.db.updateMetadata(id, new Map([['frameCall', undefined]]) as never)
+    return [before, ctx.store.db.nodeIdToNode.get(ctx.nodeId('host'))!.frame?.call]
+  }
+  expect(read({ open: true }, 5)).toEqual([5, 1])
+  expect(read({ open: true, call: 2 }, 5)).toEqual([5, 2])
+})
+
+test('a body line that uses the line before it depends on it: the message de-duplication reads that', () => {
+  const { store, nodeId } = setup()
+  // `gross.round` takes `gross`: body to body. (The host is the dependent only of what the body
+  // takes from outside the frame, `rate`.)
+  expect([...store.db.nodeDependents.lookup(nodeId('grossExpr'))]).toEqual([nodeId('roundExpr')])
+  expect([...store.db.nodeDependents.reverseLookup(nodeId('roundExpr'))]).toEqual([
+    nodeId('grossExpr'),
+  ])
+})
