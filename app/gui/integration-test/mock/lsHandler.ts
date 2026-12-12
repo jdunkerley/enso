@@ -966,9 +966,19 @@ export function restoreMockCallSamples() {
   mockCallSampleValues = () => []
   mockCallSampleUnavailable = () => []
   mockCallSampleStates.clear()
+  mockRequestLog.length = 0
+  mockSlotLog.length = 0
   mockBodyVisualization = undefined
   mockExecutionCounts.runs = 0
 }
+
+/**
+ * Every request the mock language server got since the last reset, in order, by method (the
+ * connection's housekeeping included), and every visualization slot the clients attached or
+ * detached. A spec that pins what an action sends reads them from its mark.
+ */
+export const mockRequestLog: string[] = []
+export const mockSlotLog: { op: 'attach' | 'detach'; slot: string; node: string | undefined }[] = []
 
 export const mockLSHandler = async (
   method: string,
@@ -976,6 +986,7 @@ export const mockLSHandler = async (
   sendMessage: (message: { method: string; params: object }) => void,
   _sendBinary: (data?: ArrayBuffer) => void,
 ) => {
+  mockRequestLog.push(method)
   switch (method) {
     case 'session/initProtocolConnection':
       return {
@@ -1652,6 +1663,25 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
     // harmless - its slots resolve to `.doc === null` and the write is a
     // no-op.
     visSlotsMaps.add(vis.slots)
+    vis.slots.observe((event) => {
+      for (const [key, change] of event.changes.keys) {
+        if (change.action === 'add') {
+          const slot = vis.slots.get(key)
+          mockSlotLog.push({
+            op: 'attach',
+            slot: key,
+            node: slot?.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+          })
+        } else if (change.action === 'delete') {
+          const old = change.oldValue as YMap<unknown> | undefined
+          mockSlotLog.push({
+            op: 'detach',
+            slot: key,
+            node: old?.get?.(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+          })
+        }
+      }
+    })
     vis.slots.observeDeep(() => {
       for (const [, slot] of vis.slots.entries()) {
         const status = slot.get(VIS_SLOT_FIELDS.status)

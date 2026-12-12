@@ -96,7 +96,7 @@ function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
 export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   try {
     return buildFrameOfLambda(ast)
-  } catch (error) {
+  } catch {
     return undefined
   }
 }
@@ -149,7 +149,7 @@ export function checkedFunctionFrameOf(nodeExpression: Ast.Expression): {
       if (frame) return { frame, stale: false }
     }
     return { frame: undefined, stale: false }
-  } catch (error) {
+  } catch {
     // Part of the call is gone from the module (see {@link functionFrameOfLambda}).
     return { frame: undefined, stale: true }
   }

@@ -4,6 +4,9 @@ import {
   mockCallSampleCall,
   mockCallSampleRefused,
   mockCallSampleRequests,
+  mockExecutionCounts,
+  mockRequestLog,
+  mockSlotLog,
   restoreMockMainFile,
   setMockBodyVisualization,
   setMockCallSampleDelay,
@@ -362,6 +365,48 @@ test.describe('Function frames', () => {
     await stepper.getByRole('button', { name: 'Previous call' }).click()
     await stepper.getByRole('button', { name: 'Previous call' }).click()
     await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+  })
+
+  test('a step sends one setCallSamples and moves the slots, and nothing that runs the program again', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockBodyVisualization((call) => ({ shown: `data-of-call-${call}` }))
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+    // Quiet: whatever the opening sent has been answered.
+    await page.waitForTimeout(1500)
+    const requestsBefore = mockRequestLog.length
+    const slotsBefore = mockSlotLog.length
+    const runsBefore = mockExecutionCounts.runs
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-2', { timeout: 15000 })
+    await page.waitForTimeout(1500)
+
+    // To the language server, a step is one request: the new selection. The calls of the frame are
+    // metadata (a metadata-only edit never executes: `ydoc-server`'s `nodeMetadata.test.ts`), and no
+    // id map, recompute or edit goes with it.
+    expect(mockRequestLog.slice(requestsBefore)).toEqual(['executionContext/setCallSamples'])
+    // One run answers it.
+    expect(mockExecutionCounts.runs - runsBefore).toBe(1)
+    // The slots of the body's expressions are detached while the call is awaited and attached once
+    // when it is answered: each slot detached is replaced by one, none churns twice.
+    const ops = mockSlotLog.slice(slotsBefore)
+    const attached = ops.filter((op) => op.op === 'attach')
+    const detached = ops.filter((op) => op.op === 'detach')
+    expect(attached.length).toBe(detached.length)
+    expect(new Set(attached.map((op) => op.slot)).size).toBe(attached.length)
+    // (A detached slot is gone, with the expression it was for: only the count is known.)
+    expect(detached.length).toBeGreaterThan(0)
   })
 
   test('a failing body node shows what an ordinary node with the same panic shows', async ({
