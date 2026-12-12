@@ -435,10 +435,16 @@ export class GraphDb {
     const sample = this.frameSampleOf(lambdaId)
     if (sample?.state === 'unsupported') return undefined
     if (sample?.state !== 'sampled') return null
-    // With `requireValue`, only an expression the sample has a value for: the engine evaluates a
-    // visualization from the value, and one listed as unavailable would be pending for ever.
-    if (requireValue && !sample.infos.has(id)) return null
-    return `${lambdaId}:${sample.selectedAt}`
+    // One decision per id, for the payload, the error text and the visualization alike: the sample
+    // decides for the ids it lists, and the engine's own updates for the others (an expression
+    // inside a nested lambda of the line, say). `undefined` is "not the sample's".
+    if (sample.infos.has(id)) return `${lambdaId}:${sample.selectedAt}`
+    if (sample.unavailable.has(id)) {
+      // Listed as unavailable: no value to evaluate a visualization of, which would be pending for
+      // ever, so a node's own visualization (`requireValue`) asks for none.
+      return requireValue ? null : `${lambdaId}:${sample.selectedAt}`
+    }
+    return undefined
   }
 
   /**

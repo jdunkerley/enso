@@ -126,3 +126,18 @@ test('the project is told which body expressions are dataflow errors, and forget
   await nextTick()
   expect([...trackedBodyErrors()]).toEqual([])
 })
+
+test("an id the sample does not list is the engine's own: payload, error text and key agree", async () => {
+  const { store, eid, sample, ordinaryErrors, bodyErrors } = setup()
+  // The sample lists `two` only. The registry has a dataflow error for `grossExpr` (an expression of
+  // the line the sample does not list, as one inside a nested lambda would be).
+  sample([['two', info({ type: 'Value' })]])
+  ordinaryErrors.set(eid('grossExpr'), 'the registry text')
+  bodyErrors.set(eid('grossExpr'), 'text from a snapshot slot')
+  await nextTick()
+  expect(store.db.frameSampleKey(eid('grossExpr'))).toBeUndefined()
+  expect(store.db.getDataflowErrorMessage(eid('grossExpr'))).toBe('the registry text')
+  // A listed id is the sample's, text included.
+  bodyErrors.set(eid('two'), 'the snapshot text')
+  expect(store.db.getDataflowErrorMessage(eid('two'))).toBe('the snapshot text')
+})
