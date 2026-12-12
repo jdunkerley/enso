@@ -119,7 +119,7 @@ const moreText = computed(() =>
     />
     <span v-else-if="row.kind === 'loading'" class="loading">Loading…</span>
     <span v-else class="error">
-      <span v-text="`couldn't load: ${row.message}`" />
+      <span class="errorText" :title="row.message" v-text="`couldn't load: ${row.message}`" />
       <button class="retry" tabindex="-1" @click.stop="emit('retry')">Retry</button>
     </span>
   </div>
@@ -200,7 +200,16 @@ button.arrow {
 
 .error {
   display: flex;
+  /* A flex item does not shrink below its content by default, so the text inside could not give way. */
+  min-width: 0;
   gap: 8px;
   color: #b00020;
+}
+
+/* Whatever the width, the Retry button stays: the text gives way, and the whole of it is the title. */
+.errorText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

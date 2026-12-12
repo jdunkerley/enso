@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
 import * as Ast from 'ydoc-shared/ast'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
-import { applyNodeMetadataFromFile, nodeMetadataToFile } from '../edits'
+import * as Y from 'yjs'
+import { applyDocumentUpdates, applyNodeMetadataFromFile, nodeMetadataToFile } from '../edits'
 import { tryParseMetadataOrFallback } from '../fileFormat'
 
 const NODE_A = '0a68d440-a0b5-4d6e-ad08-4fb7532a69ce'
@@ -199,4 +200,79 @@ test('loading a file without displaced clears a field the document had', () => {
     parseIde({ node: { [NODE_A]: { position: { vector: [0, -10] } } } }).node[NODE_A]!,
   )
   expect(ast.nodeMetadata.get('displaced')).toBeUndefined()
+})
+
+test('a function frame survives a save and a load', () => {
+  const saved = expression()
+  saved.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  saved.mutableNodeMetadata().set('frame', { open: true, call: 3 })
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(file?.frame).toEqual({ open: true, call: 3 })
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(JSON.stringify(file)) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true, call: 3 })
+  // Loading a file without it clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { position: { vector: [1, -2] } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('frame')).toBeUndefined()
+})
+
+test('a malformed frame drops only that field', () => {
+  const ide = parseIde({
+    node: { [NODE_A]: { position: { vector: [1, 2] }, frame: { open: 'yes', call: 0 } } },
+  })
+  expect(ide.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
+})
+
+test('the open flag and the call of a frame are saved apart, and the old shape is still read', () => {
+  const saved = expression()
+  saved.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  saved.mutableNodeMetadata().set('frame', { open: true })
+  saved.mutableNodeMetadata().set('frameCall', 4)
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(file?.frame).toEqual({ open: true })
+  expect(file?.frameCall).toBe(4)
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(JSON.stringify(file)) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true })
+  expect(loaded.nodeMetadata.get('frameCall')).toBe(4)
+  // Loading a file without the call clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { frame: { open: true, call: 2 } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('frameCall')).toBeUndefined()
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true, call: 2 })
+})
+
+test("a step through a frame's calls is a metadata-only edit: nothing for the engine to execute", () => {
+  const ydoc = new Y.Doc()
+  const mod = new Ast.MutableModule(ydoc)
+  mod.syncToCode('main =\n    result = prices.map item-> item * 2\n')
+  const updates: Ast.ModuleUpdate[] = []
+  mod.observe((update) => updates.push(update))
+  let host: Ast.MutableAst | undefined
+  Ast.visitRecursive(mod.root()!, (ast) => {
+    if (ast.code() === 'prices.map item-> item * 2') host = ast as Ast.MutableAst
+  })
+  host!.mutableNodeMetadata().set('frame', { open: true })
+  host!.mutableNodeMetadata().set('frameCall', 2)
+  updates.length = 0
+  mod.transact(() => host!.mutableNodeMetadata().set('frameCall', 3))
+  expect(updates).toHaveLength(1)
+  const { code } = Ast.printWithSpans(mod.root()!)
+  const applied = applyDocumentUpdates(
+    { ydoc } as never,
+    { code, idMapJson: '[]', metadataJson: '{}' },
+    updates[0]!,
+  )
+  // The file's metadata changes; the code and the id map do not, so the edit executes nothing
+  // (\`execute = newCode != null || newIdMap != null\` in the ydoc server).
+  expect(applied.newMetadata).toBeDefined()
+  expect(applied.newCode).toBeUndefined()
+  expect(applied.newIdMap).toBeUndefined()
 })

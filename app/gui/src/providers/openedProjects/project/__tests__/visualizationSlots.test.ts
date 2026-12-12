@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { ref } from 'vue'
 import type { Uuid } from 'ydoc-shared/languageServerTypes'
 import {
   Visualizations,
@@ -9,7 +10,9 @@ import {
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 import {
+  keyedConfiguration,
   reconcileVisualizationSlots,
+  withSampleKey,
   type NodeVisualizationConfiguration,
   type VisualizationSlotState,
 } from '../executionContext'
@@ -101,4 +104,65 @@ test('An unchanged configuration writes nothing', () => {
   reconcileVisualizationSlots(vis, state, new Map([[VIS_ID, config(['a'])]]), spec)
 
   expect(updates).toHaveLength(0)
+})
+
+// A body expression's visualization asks for one call's data: its slot is created for that call, so
+// that the data in it is the data of the call shown (#977, call samples).
+test('A new sample key replaces the slot, the same one writes nothing', () => {
+  const { vis, state, updates, slotIds } = setup()
+  const keyed = (sampleKey: string) => ({ ...config(['a']), sampleKey })
+  reconcileVisualizationSlots(vis, state, new Map([[VIS_ID, keyed('lambda:3')]]), spec)
+  const [first] = slotIds()
+  updates.length = 0
+
+  reconcileVisualizationSlots(vis, state, new Map([[VIS_ID, keyed('lambda:3')]]), spec)
+  expect(updates).toHaveLength(0)
+
+  reconcileVisualizationSlots(vis, state, new Map([[VIS_ID, keyed('lambda:5')]]), spec)
+  expect(updates).toHaveLength(1)
+  expect(slotIds()).toHaveLength(1)
+  expect(slotIds()[0]).not.toBe(first)
+  // The key is the client's own: nothing of it is in the slot.
+  expect(JSON.stringify(vis.getSlot(slotIds()[0]!))).not.toContain('lambda:5')
+})
+
+test('A configuration given up (the frame is not sampled) loses its slot', () => {
+  const { vis, state, slotIds } = setup()
+  reconcileVisualizationSlots(
+    vis,
+    state,
+    new Map([[VIS_ID, { ...config(['a']), sampleKey: 'lambda:3' }]]),
+    spec,
+  )
+  expect(slotIds()).toHaveLength(1)
+  reconcileVisualizationSlots(vis, state, new Map(), spec)
+  expect(slotIds()).toHaveLength(0)
+})
+
+test('withSampleKey: not a body node, not sampled, sampled', () => {
+  const plain = config(['a'])
+  // `undefined`: not in a frame's body, the configuration is as it was.
+  expect(withSampleKey(plain, undefined)).toBe(plain)
+  // `null`: in the body of a frame that is not sampled: no data to ask for, so no slot.
+  expect(withSampleKey(plain, null)).toBeUndefined()
+  expect(withSampleKey(plain, 'lambda:3')).toEqual({ ...plain, sampleKey: 'lambda:3' })
+})
+
+test('keyedConfiguration keys every visualization of a body expression, whoever asks, as the key changes', () => {
+  const key = ref<string | null | undefined>(undefined)
+  const asked = ref<NodeVisualizationConfiguration | null>(config(['a']))
+  const keyed = keyedConfiguration(asked, () => (id) => (id === NODE_ID ? key.value : undefined))
+  // Not a body expression: the configuration as asked, the same object.
+  expect(keyed.value).toBe(asked.value)
+  // A body expression of a frame without a sampled call: no slot.
+  key.value = null
+  expect(keyed.value).toBeUndefined()
+  // Sampled: the call's key; the next call, the next key.
+  key.value = 'lambda:3'
+  expect(keyed.value?.sampleKey).toBe('lambda:3')
+  key.value = 'lambda:5'
+  expect(keyed.value?.sampleKey).toBe('lambda:5')
+  // A configuration given up stays given up.
+  asked.value = null
+  expect(keyed.value).toBeNull()
 })

@@ -252,6 +252,11 @@ function originMatches(
   )
 }
 
+/** Whether applying `update` would change the code (rather than only a widget's metadata). */
+export function changesCode(update: WidgetUpdate): boolean {
+  return update.edit != null || (update.portUpdate != null && 'value' in update.portUpdate)
+}
+
 /**
  * Apply graph edits described by a `WidgetUpdate` struct.
  */

@@ -41,6 +41,7 @@ import {
   chooseComputedFrame,
   convertsBetween,
   hasWidgetConversion,
+  isComputedValueFrame,
 } from './widgetRegistry/typeDefaults'
 
 /** Project which is not opened by this app instance. */
@@ -219,11 +220,11 @@ export function useProjectStates() {
           // The registry keeps the entries of deleted nodes and left functions, so besides the
           // caller's frame only the nodes of the graph shown are candidates.
           const computed = store.computedValueRegistry.db
-          return chooseComputedFrame(
-            preferred,
-            avoid,
-            graph.db.nodeIds(),
-            (id) => computed.get(id)?.payload.type === 'Value',
+          return chooseComputedFrame(preferred, avoid, graph.db.nodeIds(), (id) =>
+            isComputedValueFrame(
+              computed.get(id)?.payload.type,
+              graph.db.isFrameBodyExpression(id),
+            ),
           )
         },
         project.info.id,

@@ -2,6 +2,7 @@ import { useOpenedProjects } from '$/providers/openedProjects'
 import { ComputedValueRegistry } from '$/providers/openedProjects/project/computedValueRegistry'
 import {
   ExecutionContext,
+  keyedConfiguration,
   visualizationConfigPreprocessorEqual,
   type NodeVisualizationConfiguration,
 } from '$/providers/openedProjects/project/executionContext'
@@ -16,7 +17,7 @@ import { Awareness } from '@/stores/awareness'
 import { attachProvider, useObserveYjs } from '@/util/crdt'
 import { nextEvent } from '@/util/data/observable'
 import type { Opt } from '@/util/data/opt'
-import { ReactiveMapping } from '@/util/database/reactiveDb'
+import { ReactiveDb, ReactiveMapping } from '@/util/database/reactiveDb'
 import type { MethodPointer } from '@/util/methodPointer'
 import { createDataSocket, createRpcTransport, useAbortScope } from '@/util/net'
 import { DataServer } from '@/util/net/dataServer'
@@ -192,10 +193,40 @@ export function createProjectStore(
     diagnostics.value = newDiagnostics
   })
 
-  function useVisualizationData(
+  /**
+   * Which call's data the visualization of an expression asks for, when the expression is in a
+   * function frame's body (`GraphDb.frameSampleKey`); set by the graph store.
+   */
+  const frameSampleKey = shallowRef<
+    (id: ExternalId, requireValue?: boolean) => string | null | undefined
+  >(() => undefined)
+
+  /**
+   * A configuration keyed to the sampled call (see {@link keyedConfiguration}); `requireValue` asks
+   * for a visualization of the value itself, which an expression with none has no data for. The
+   * one place a body expression's visualization is keyed: `useVisualizationData` does it for every
+   * caller, and a component that wants the keyed configuration (to know when it changes) asks here.
+   */
+  function keyConfiguration(
     configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    requireValue = false,
+  ) {
+    return keyedConfiguration(configuration, () => (id) => frameSampleKey.value(id, requireValue))
+  }
+
+  /**
+   * The data of a visualization. The configuration is keyed here (see {@link keyConfiguration});
+   * a caller that keyed it itself, to know when it changes, says so with `keyed`, and it is not
+   * keyed again.
+   */
+  function useVisualizationData(
+    unkeyed: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    keyed = false,
   ): Ref<Result<unknown> | null> {
     const visId = ref<Uuid>()
+    // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
+    // text) is for the sampled call: none while there is none, a new slot for each call.
+    const configuration = keyed ? unkeyed : keyConfiguration(unkeyed)
 
     watch(
       configuration,
@@ -225,20 +256,20 @@ export function createProjectStore(
     )
   }
 
-  const dataflowErrors = new ReactiveMapping(computedValueRegistry.db, (id, info) => {
-    const config = computed(() =>
-      info.payload.type === 'DataflowError' ?
-        {
-          expressionId: id,
-          visualizationModule: 'Standard.Visualization.Preprocessor',
-          expression: {
-            module: VISUALIZATION_PREPROCESSOR_PATH,
-            definedOnType: VISUALIZATION_PREPROCESSOR_PATH,
-            name: 'error_preprocessor' as Identifier,
-          },
-        }
-      : null,
-    )
+  /** The visualization that brings the text of the dataflow error an expression has. */
+  function dataflowErrorConfiguration(id: ExternalId): NodeVisualizationConfiguration {
+    return {
+      expressionId: id,
+      visualizationModule: 'Standard.Visualization.Preprocessor',
+      expression: {
+        module: VISUALIZATION_PREPROCESSOR_PATH,
+        definedOnType: VISUALIZATION_PREPROCESSOR_PATH,
+        name: 'error_preprocessor' as Identifier,
+      },
+    }
+  }
+
+  function dataflowErrorText(config: WatchSource<Opt<NodeVisualizationConfiguration>>) {
     const data = useVisualizationData(config)
     return computed<{ kind: 'Dataflow'; message: string } | undefined>(() => {
       const visResult = data.value
@@ -261,7 +292,30 @@ export function createProjectStore(
         return undefined
       }
     })
-  })
+  }
+
+  const dataflowErrors = new ReactiveMapping(computedValueRegistry.db, (id, info) =>
+    dataflowErrorText(
+      computed(() =>
+        info.payload.type === 'DataflowError' ? dataflowErrorConfiguration(id) : null,
+      ),
+    ),
+  )
+
+  /**
+   * The text of the dataflow errors of the expressions in the bodies of function frames, in the
+   * sampled call. They are not in the value registry (the engine sends them in its sample of the
+   * call), so the graph store lists them in `db`; the visualization that fetches the text is keyed
+   * to the sample, as any visualization of a body expression is.
+   */
+  const bodyDataflowErrorIds = new ReactiveDb<ExternalId, object>()
+  const bodyDataflowErrorTexts = new ReactiveMapping(bodyDataflowErrorIds, (id) =>
+    dataflowErrorText(computed(() => dataflowErrorConfiguration(id))),
+  )
+  const bodyDataflowErrors = {
+    db: bodyDataflowErrorIds,
+    lookup: (id: ExternalId) => bodyDataflowErrorTexts.lookup(id),
+  }
 
   const isRecordingEnabled = computed(() => executionMode.value === 'live')
 
@@ -514,6 +568,11 @@ export function createProjectStore(
     executionMode,
     recordMode,
     dataflowErrors,
+    bodyDataflowErrors,
+    keyConfiguration,
+    setFrameSampleKey: (
+      key: (id: ExternalId, requireValue?: boolean) => string | null | undefined,
+    ) => (frameSampleKey.value = key),
     executeExpression,
     queuedExecuteExpression,
     queuedExecuteExpressionRaw,

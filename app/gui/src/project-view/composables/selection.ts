@@ -21,7 +21,17 @@ interface BaseSelectionOptions<T> {
   onSoleSelected?: (element: T) => void
   onDeselected?: (element: T) => void
   toSorted?: (elements: Iterable<T>) => Iterable<T>
+  /**
+   * Whether a click (a brush that has not been dragged further than `CLICK_SLOP_PX`: a point) in
+   * the element's rectangle hits it. A brush that is dragged selects by its overlap with the
+   * rectangle, as always. For an element whose rectangle is more than what a click on it means (a
+   * node with its frame open).
+   */
+  pointHit?: (element: T) => boolean
 }
+/** How far, in screen pixels, a press may move and still be a click for `pointHit`. */
+const CLICK_SLOP_PX = 4
+
 interface SelectionPackingOptions<T, PackedT> {
   /**
    * The `pack` and `unpack` functions are used to maintain state in a transformed form.
@@ -61,6 +71,7 @@ export function useSelection<T, PackedT>(
     onSoleSelected: () => {},
     onDeselected: () => {},
     toSorted: identity,
+    pointHit: () => true,
   }
   const PACKING_DEFAULTS: SelectionPackingOptions<T, T> = {
     pack: (element: T) => element,
@@ -87,6 +98,7 @@ function useSelectionImpl<T, PackedT>(
     onSoleSelected,
     onDeselected,
     toSorted,
+    pointHit,
   }: Required<BaseSelectionOptions<T>>,
   { pack, unpack }: SelectionPackingOptions<T, PackedT>,
 ) {
@@ -191,7 +203,11 @@ function useSelectionImpl<T, PackedT>(
     const top = Math.min(a.y, b.y) - navigatorSpaceMargin
     const bottom = Math.max(a.y, b.y) + navigatorSpaceMargin
     const intersectingElements = new Set<T>()
+    // A click is a brush that has hardly moved: a press that slips by a pixel or two (a trackpad)
+    // is still a click, not a drag over whatever is under it.
+    const isPoint = Math.hypot(a.x - b.x, a.y - b.y) * navigator.scale < CLICK_SLOP_PX
     for (const [id, rect] of elementRects) {
+      if (isPoint && !pointHit(id)) continue
       const rectLeft = rect.pos.x
       const rectRight = rectLeft + rect.size.x
       const rectTop = rect.pos.y

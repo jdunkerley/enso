@@ -18,6 +18,7 @@ import type { MethodPointer } from '@/util/methodPointer'
 import type { ProjectPath } from '@/util/projectPath'
 import { isIdentifier } from '@/util/qualifiedName'
 import type { McpToolResult } from 'enso-common/src/mcp'
+import * as iter from 'enso-common/src/utilities/data/iter'
 import type { Result } from 'enso-common/src/utilities/data/result'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
@@ -175,11 +176,12 @@ export async function getGraph(
   const { ast, pointer } = deps.currentMethod
   if (!ast.ok) return { ok: false, error: ast.error.message('') }
   if (!pointer.ok) return { ok: false, error: pointer.error.message('') }
-  const nodes = Array.from(deps.db.nodeIdToNode.entries(), ([id, node]) => ({
-    id,
-    node,
-    summary: capNodeTexts(summarizeNode(deps, id, node)),
-  }))
+  // The lines of an open function frame's lambda are not nodes here: the code of the node that
+  // owns the frame has them.
+  const nodes = Array.from(
+    iter.filter(deps.db.nodeIdToNode.entries(), ([, node]) => node.frameHost == null),
+    ([id, node]) => ({ id, node, summary: capNodeTexts(summarizeNode(deps, id, node)) }),
+  )
   // Read with the nodes, before the previews' wait, so that both describe the same moment.
   const selection = [...deps.selection()]
   const view = args.layout === true ? addLayout(deps, nodes) : undefined
@@ -315,13 +317,25 @@ export function unknownNodeError(nodeId: string): string {
   return `No node with id ${truncate(nodeId, NODE_ID_QUOTE_CHARS)} in the method on screen. Call get_graph for the current ids.`
 }
 
-/** The node of the method on screen with the given id, or the tool's error for an unknown id. */
+/**
+ * The error a tool returns for the id of a line of an open function frame's lambda: the lines are
+ * read-only in the editor, and their code is part of the code of the node that owns the frame.
+ */
+export function frameBodyNodeError(nodeId: string): string {
+  return `Node ${truncate(nodeId, NODE_ID_QUOTE_CHARS)} is a line of a function frame's lambda, which is read-only. Change the lambda by editing the node that holds it.`
+}
+
+/**
+ * The node of the method on screen with the given id, or the tool's error for an unknown id or the
+ * id of a line of a function frame.
+ */
 export function findNode(
   db: GraphDb,
   nodeId: string,
 ): { ok: true; value: { id: NodeId; node: Node } } | { ok: false; error: string } {
   const id = asNodeId(nodeId as ExternalId)
   const node = db.nodeIdToNode.get(id)
+  if (node?.frameHost != null) return { ok: false, error: frameBodyNodeError(nodeId) }
   return node != null ?
       { ok: true, value: { id, node } }
     : { ok: false, error: unknownNodeError(nodeId) }

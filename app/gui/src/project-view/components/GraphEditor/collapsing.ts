@@ -65,14 +65,20 @@ export function prepareCollapsedInfo(
   const leaves = new Set(selected)
   const inputSet: Set<Identifier> = new Set()
   let output: Output | null = null
-  for (const {
-    sourceExprId,
-    sourceNode,
-    targetNode,
-    nodeWithSource,
-    identifier,
-  } of graphDb.iterateConnections()) {
+  // The body nodes of an open function frame are part of their host: collapsing a node whose frame
+  // is open must give the same result as with the frame closed.
+  const hostOf = (id: NodeId | undefined) =>
+    id != null ? (graphDb.nodeIdToNode.get(id)?.frameHost ?? id) : undefined
+  for (const connection of graphDb.iterateConnections()) {
+    const { sourceExprId, identifier } = connection
+    const sourceNode = hostOf(connection.sourceNode)
+    const targetNode = hostOf(connection.targetNode)
+    const nodeWithSource = hostOf(connection.nodeWithSource)
     if (targetNode == null) continue
+    // A connection inside a frame, between its body nodes or from its parameter, is internal to
+    // the host.
+    if (nodeWithSource === targetNode && connection.targetNode !== connection.nodeWithSource)
+      continue
     const startsInside = nodeWithSource != null && selected.has(nodeWithSource)
     const endsInside = selected.has(targetNode)
     if (sourceNode != null) {

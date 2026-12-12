@@ -4,6 +4,7 @@
  */
 import { newImportsLocation, recognizeImport } from '$/providers/openedProjects/module/imports'
 import { Ast } from '@/util/ast'
+import { hasSyntaxError } from '@/util/ast/syntax'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { truncate } from './graphTools'
 import { writeRefusal } from './writeGuard'
@@ -14,16 +15,6 @@ export const QUOTE_CHARS = 200
 /** The text quoted back to the agent in an error, cut to {@link QUOTE_CHARS}. */
 export function quote(text: string): string {
   return truncate(text, QUOTE_CHARS)
-}
-
-/** Whether the parser marked any part of `ast` as invalid. */
-export function hasSyntaxError(ast: Ast.Ast): boolean {
-  let found = false
-  Ast.visitRecursive(ast, (node) => {
-    if (node instanceof Ast.Invalid) found = true
-    return !found
-  })
-  return found
 }
 
 /**

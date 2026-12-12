@@ -214,7 +214,12 @@ export function translateMethodCall(
   })
 }
 
-function combineInfo(
+/**
+ * The info of an expression after an update: from the update alone for a new one, or combined with
+ * the last known (a `Pending` update keeps its type and method call). Also used for the values of
+ * a sampled call, which are in the same shape.
+ */
+export function combineInfo(
   info: ExpressionInfo | undefined,
   update: ExpressionUpdate,
   projectNames: ProjectNameStore,

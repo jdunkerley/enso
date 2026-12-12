@@ -3,7 +3,8 @@ import { Ast } from '@/util/ast'
 import { reactiveModule } from '@/util/ast/reactive'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test } from 'vitest'
-import { nextTick, watchEffect } from 'vue'
+import { computed, effectScope, nextTick, watch, watchEffect } from 'vue'
+import { textChangeToEdits } from 'ydoc-shared/util/data/text'
 import * as Y from 'yjs'
 
 function getAppAtModuleRoot(module: Ast.MutableModule) {
@@ -102,4 +103,68 @@ test('Module reactivity: Tracking access to ancestors', async () => {
   expect(parentAccesses).toBe(1)
   await nextTick()
   expect(parentAccesses).toBe(2)
+})
+
+/**
+ * Why the AST must not be watched synchronously (see `reactiveModule`): Vue runs a `flush: 'sync'`
+ * watcher inside Yjs's integration of an update, as the fields of the module's nodes change. A
+ * throw from a computed it reads is not caught by Vue there: it leaves Yjs's integration, which
+ * stops, and the rest of the update never reaches the module. The module is left with nodes that
+ * point at children that are not there. This is how a synchronous watcher of a node's message (it
+ * read a body node's frame and expression ids, in the middle of the update) corrupted the module
+ * when a line of an open function frame was replaced in the code editor (real-engine run 4, R1).
+ */
+test('Module reactivity: a reader that throws inside an update stops the update half-way', () => {
+  const code = [
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    rate = 1.2',
+    '    result = prices.map item->',
+    '        gross = item * rate',
+    '        gross.round',
+    '    result',
+    '',
+  ].join('\n')
+  const before = Ast.parseModule(code)
+  const doc = new Y.Doc()
+  const module = reactiveModule(doc, () => {})
+  module.applyEdit(before.module)
+  const edit = module.edit()
+  const after = code.replace('gross = item * rate', 'gross = item * 3')
+  edit.applyTextEdits(textChangeToEdits(before.code(), after), module)
+  expect(edit.root()?.code()).toBe(after)
+
+  // A reader of the AST that fails when it reads in the middle of an update, as the readers of a
+  // half-updated tree do (`id in module`, `reading 'whitespace'`).
+  let integrating = false
+  doc.on('beforeTransaction', (transaction: Y.Transaction) => {
+    if (!transaction.local) integrating = true
+  })
+  doc.on('beforeObserverCalls', () => (integrating = false))
+  const block = module.root()!
+  const read = computed(() => {
+    const printed = block.code()
+    if (integrating) throw new Error('read in the middle of an update')
+    return printed
+  })
+  const scope = effectScope()
+  scope.run(() => watch([read], () => {}, { flush: 'sync' }))
+  expect(() => module.applyEdit(edit)).toThrow('read in the middle of an update')
+  scope.stop()
+  // Only part of the edit reached the module: Yjs integrated the edit's changes up to the throw,
+  // and the rest is lost (not even pending, so no later update brings it).
+  const editDoc = (edit as unknown as { nodes: Y.Map<unknown> }).nodes.doc!
+  const clock = (of: Y.Doc) =>
+    Y.decodeStateVector(Y.encodeStateVector(of)).get(editDoc.clientID) ?? 0
+  expect(clock(doc)).toBeLessThan(clock(editDoc))
+  // With nothing reading in the middle of it, the same update leaves the module as edited.
+  const healthy = reactiveModule(new Y.Doc(), () => {})
+  healthy.applyEdit(before.module)
+  const healthyRoot = healthy.root()!
+  const scope2 = effectScope()
+  const read2 = computed(() => healthyRoot.code())
+  scope2.run(() => watch([read2], () => {}))
+  healthy.applyEdit(edit)
+  scope2.stop()
+  expect(healthy.root()?.code()).toBe(after)
 })

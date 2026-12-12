@@ -55,6 +55,20 @@ export const RETRY_DELAY_MS = 1000
 export const MAX_RETRY_DELAY_MS = 30000
 
 /**
+ * Whether an expression is a frame a query can run in: the engine computed its value (`payloadType`
+ * in the value registry), and it is not in the body of a function frame (`inFrameBody`, see
+ * `GraphDb.isFrameBodyExpression`: by membership, not by the sample key, which is `undefined` for
+ * a body on an engine that sends the body's values itself): the values there are a snapshot of a
+ * finished call.
+ */
+export function isComputedValueFrame(
+  payloadType: string | undefined,
+  inFrameBody: boolean,
+): boolean {
+  return payloadType === 'Value' && !inFrameBody
+}
+
+/**
  * The frame to ask a type's query in: `preferred` if `isComputed`, else the first of `candidates`
  * (the expressions of the graph shown) that is; never one of `avoid`.
  */

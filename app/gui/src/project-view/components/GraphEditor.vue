@@ -32,6 +32,7 @@ import type { Usage } from '@/components/ComponentBrowser/input'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
 import ContextMenuTrigger from '@/components/ContextMenuTrigger.vue'
 import GraphEdges from '@/components/GraphEditor/GraphEdges.vue'
+import GraphFrames from '@/components/GraphEditor/GraphFrames.vue'
 import GraphNodes from '@/components/GraphEditor/GraphNodes.vue'
 import {
   collapseNodes as collapseNodesIntoFunction,
@@ -225,7 +226,12 @@ const nodeSelection = provideGraphSelection(
   graphStore.nodeRects,
   graphStore.isPortEnabled,
   {
-    isValid: (id) => graphStore.db.isNodeId(id),
+    // A node inside a function frame is read-only: it cannot be selected, so not moved or deleted.
+    isValid: (id) =>
+      graphStore.db.isNodeId(id) && graphStore.db.nodeIdToNode.get(id)?.frameHost == null,
+    // The rectangle of a node with its frame open holds the frame: a click in the frame is no click
+    // on the node (that selects through the node's own events), or Delete would remove the host.
+    pointHit: (id) => !graphStore.openFrames.has(id),
     onSelected: (id) => graphStore.db.moveNodeToTop(id),
     onSoleSelected: (id) => graphStore.db.moveNodeToTop(id),
     toSorted: (ids) => {
@@ -781,6 +787,9 @@ function clearFocus() {
 }
 
 function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[]) {
+  // A line of a function frame's body is read-only, and its names mean nothing in the method: a
+  // node made from it (a visualization's action, say) would be code out of scope.
+  if (graphStore.isFrameBodyNode(sourceNode)) return
   const sourcePort = graphStore.db.getNodeFirstOutputPort(sourceNode)
   if (sourcePort == null) return
   const sourcePortAst = module.value.ast?.get(sourcePort)
@@ -980,6 +989,7 @@ const contextMenuActions: DisplayableActionName[] = [
       >
         <GraphMissingView v-if="graphMissing" />
         <template v-else>
+          <GraphFrames />
           <GraphNodes
             @enterNode="(id) => stackNavigator.enterNode(id)"
             @createNodes="createNodesFromSource"

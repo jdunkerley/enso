@@ -23,13 +23,7 @@ import { Err, Ok, unwrapOr, unwrapOrWithLog } from 'enso-common/src/utilities/da
 import { computed } from 'vue'
 import ContextMenuTrigger from '../ContextMenuTrigger.vue'
 
-const {
-  projectNames: projectNames,
-  store: project,
-  module,
-  graph,
-  suggestionDb,
-} = useCurrentProject()
+const { projectNames: projectNames, module, graph, suggestionDb } = useCurrentProject()
 const selection = useGraphSelection(true)
 const interaction = injectInteractionHandler()
 const connectionToast = useToast.error()
@@ -90,6 +84,16 @@ function edgeInteractionClick() {
   }
   const target = graph.value.mouseEditedEdge.target ?? selection?.hoveredPort
   const targetNode = target && graph.value.getPortNodeId(target)
+  // The body of a function frame is read-only: an edge is neither made to nor from its nodes (a drop
+  // on one is not a drop on the empty graph either: it opens no node).
+  if (
+    graph.value.isFrameBodyNode(sourceNode) ||
+    graph.value.isFrameBodyNode(targetNode) ||
+    graph.value.isFrameBodyNode(selection?.hoveredNode)
+  ) {
+    graph.value.mouseEditedEdge = undefined
+    return true
+  }
   if (source != null && sourceNode != targetNode) {
     if (target == null) {
       if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
@@ -108,6 +112,7 @@ function edgeInteractionClick() {
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
 
 async function disconnectEdge(target: PortId) {
+  if (graph.value.isFrameBodyNode(graph.value.getPortNodeId(target))) return
   const result = await module.value.edit(async (edit) => {
     const updateResult = await graph.value.updatePortValue(target, undefined, edit, false)
     if (!updateResult.ok) {
@@ -132,6 +137,8 @@ async function createEdge(source: AstId, target: PortId) {
   if (sourceNode == null || targetNode == null) {
     return console.error(`Failed to connect edge, source or target node not found.`)
   }
+  // Also the direct edit below: the body of a frame is never edited by connecting.
+  if (graph_.isFrameBodyNode(sourceNode) || graph_.isFrameBodyNode(targetNode)) return
 
   const result = await module.value.edit(async (edit) => {
     const reorderResult = graph_.ensureCorrectNodeOrder(edit, sourceNode, targetNode)
@@ -146,8 +153,7 @@ async function createEdge(source: AstId, target: PortId) {
         projectNames.value.parseProjectPathRaw(graph_.getPortExpectedType(target) ?? ''),
         undefined,
       )
-      const connectionType =
-        project.value.computedValueRegistry.getExpressionInfo(sourceNode)?.typeInfo
+      const connectionType = graph_.db.getExpressionInfo(sourceNode)?.typeInfo
       // Check if type cast to the target type is both possible and necessary.
       const findCompatibleType = (
         list: ProjectPath[] | undefined,
@@ -196,8 +202,16 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
+// A node inside a function frame is read-only and offers no output port to drag a connection from.
+// A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
+// it there).
 const nodeIdsWithOutputPorts = computed(() =>
-  [...graph.value.db.nodeOutputPorts.allForward()].map(([id]) => id),
+  [...graph.value.db.nodeOutputPorts.allForward()]
+    .map(([id]) => id)
+    .filter((id) => {
+      const node = graph.value.db.nodeIdToNode.get(id)
+      return node?.frameHost == null
+    }),
 )
 
 function createNewNodeFromPort(id: AstId) {
@@ -227,6 +241,17 @@ function createNewNodeFromPort(id: AstId) {
         </marker>
 
         <GraphEdge v-for="edge in graph.connectedEdges" :key="edge.target" :edge="edge" />
+        <GraphEdge
+          v-for="edge in graph.frameOutputEdges"
+          :key="`frame-output:${edge.sourceNodeId}`"
+          :edge="{
+            source: edge.source,
+            target: undefined,
+            anchor: { type: 'fixed', scenePos: edge.target },
+          }"
+          :sourceNodeId="edge.sourceNodeId"
+          :arrow="false"
+        />
         <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"

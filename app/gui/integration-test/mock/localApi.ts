@@ -53,6 +53,7 @@ import {
   pendingVisualizationRequests,
   replaceMockServerSession,
   resetMockYdocServer,
+  restoreMockCallSamples,
   updateVisualizationData,
 } from './lsHandler'
 import { HISTORY_ROUTES } from './versioning/historyRoutes'
@@ -144,6 +145,7 @@ export async function mockLocalApi(page: Page) {
   // the initial set here would undo that.
   clearPreprocessorOverrides()
   clearMockExecutionContexts()
+  restoreMockCallSamples()
   resetMockYdocServer()
 
   const fileSystem = new Map<string, FileSystemEntryWithData>()

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { YjsChannel } from 'ydoc-channel'
 import * as Y from 'yjs'
-import { LanguageServer } from '../languageServer'
+import { ErrorCode, LanguageServer, LsRpcError } from '../languageServer'
+import type { ContextId, ExpressionId } from '../languageServerTypes'
 import { YjsTransport } from '../util/net/YjsTransport'
 import type { Uuid } from '../yjsModel'
 
@@ -263,5 +264,79 @@ describe('LanguageServer initialization', () => {
     const result = await waiting
     expect(result.ok).toBe(false)
     expect(await roots).toEqual([])
+  })
+})
+
+describe('LanguageServer call samples', () => {
+  let doc: Y.Doc
+  let ls: LanguageServer | undefined
+  const CONTEXT = '00000000-0000-0000-0000-0000000000c1' as ContextId
+
+  /** A server that records the params of `setCallSamples` and answers it with `answer`. */
+  function serverAnswering(
+    answer: { result: unknown } | { error: { code: number; message: string } },
+    features?: string[],
+  ) {
+    const channel = new YjsChannel<string>(doc, CHANNEL)
+    const params: unknown[] = []
+    channel.subscribe((raw) => {
+      const message = JSON.parse(raw)
+      if (typeof message.method !== 'string' || message.id == null) return
+      let reply: object
+      if (message.method === INIT)
+        reply = { result: { contentRoots: [], ...(features ? { features } : {}) } }
+      else if (message.method === 'executionContext/setCallSamples') {
+        params.push(message.params)
+        reply = answer
+      } else reply = { result: null }
+      queueMicrotask(() =>
+        channel.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...reply })),
+      )
+    })
+    return params
+  }
+
+  beforeEach(() => {
+    doc = new Y.Doc()
+  })
+  afterEach(() => {
+    ls?.stopReconnecting()
+    ls?.release()
+    ls = undefined
+  })
+
+  test('features are those of the initialization reply; none when it lists none', async () => {
+    serverAnswering({ result: null }, ['callSamples'])
+    ls = new LanguageServer(CLIENT_ID, new YjsTransport(doc, CHANNEL))
+    expect(await ls.features).toEqual(['callSamples'])
+    ls.stopReconnecting()
+    ls.release()
+    doc = new Y.Doc()
+    serverAnswering({ result: null })
+    ls = new LanguageServer(CLIENT_ID, new YjsTransport(doc, CHANNEL))
+    expect(await ls.features).toEqual([])
+  })
+
+  test('setCallSamples sends the revision and the whole set', async () => {
+    const params = serverAnswering({ result: null }, ['callSamples'])
+    ls = new LanguageServer(CLIENT_ID, new YjsTransport(doc, CHANNEL))
+    const selections = [
+      { expressionId: '11111111-1111-1111-1111-111111111111' as ExpressionId, call: 2 },
+    ]
+    const result = await ls.setCallSamples(CONTEXT, 12, selections)
+    expect(result.ok).toBe(true)
+    expect(params).toEqual([{ contextId: CONTEXT, revision: 12, selections }])
+  })
+
+  test('the engine refusing a selection with code 2008 is a known error', async () => {
+    serverAnswering({ error: { code: 2008, message: 'Invalid call sample' } }, ['callSamples'])
+    ls = new LanguageServer(CLIENT_ID, new YjsTransport(doc, CHANNEL))
+    const result = await ls.setCallSamples(CONTEXT, 1, [])
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.payload).toBeInstanceOf(LsRpcError)
+    expect((result.error.payload as LsRpcError).cause).toMatchObject({
+      code: ErrorCode.INVALID_CALL_SAMPLE,
+    })
   })
 })

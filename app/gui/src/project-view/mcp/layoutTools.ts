@@ -10,6 +10,7 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import type { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
 import { Vec2 } from '@/util/data/vec2'
 import type { McpCaller, McpToolResult } from 'enso-common/src/mcp'
+import * as iter from 'enso-common/src/utilities/data/iter'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import type { EditSession } from './editSession'
 import { checkAtTurn, errorResult, methodOnScreen, settledResult, toolError } from './editTools'
@@ -234,5 +235,10 @@ function changedCount(before: Map<NodeId, Vec2>, after: Map<NodeId, Vec2>): numb
 
 /** The position of every node of the method on screen. */
 function positions(deps: Pick<LayoutToolDeps, 'db'>): Map<NodeId, Vec2> {
-  return new Map(Array.from(deps.db.nodeIdToNode.entries(), ([id, node]) => [id, node.position]))
+  return new Map(
+    Array.from(
+      iter.filter(deps.db.nodeIdToNode.entries(), ([, node]) => node.frameHost == null),
+      ([id, node]) => [id, node.position],
+    ),
+  )
 }

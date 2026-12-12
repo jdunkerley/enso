@@ -7,6 +7,7 @@
 import type { Node, NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { Ast } from '@/util/ast'
 import { nodeMutableDocumentation } from '@/util/ast/node'
+import { hasSyntaxError } from '@/util/ast/syntax'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier, type Identifier } from '@/util/qualifiedName'
 import type { McpCaller, McpToolResult } from 'enso-common/src/mcp'
@@ -16,6 +17,7 @@ import type { EditOutcome, EditSession } from './editSession'
 import {
   capNodeTexts,
   findNode,
+  frameBodyNodeError,
   jsonResult,
   summarizeNode,
   truncate,
@@ -23,7 +25,7 @@ import {
   type GraphToolDeps,
   type NodeSummary,
 } from './graphTools'
-import { hasSyntaxError, parseImportLines, quote } from './importLines'
+import { parseImportLines, quote } from './importLines'
 import type { VisualizationSize } from './visualizationTools'
 import { writeRefusal } from './writeGuard'
 
@@ -194,7 +196,9 @@ export function checkAtTurn(
   const same = now == null || method == null ? now === method : methodPointerEquals(now, method)
   if (!same) return Err(METHOD_CHANGED_ERROR)
   const gone = ids.find((id) => !deps.db.nodeIdToNode.has(id))
-  return gone != null ? Err(unknownNodeError(gone)) : Ok()
+  if (gone != null) return Err(unknownNodeError(gone))
+  const inFrame = ids.find((id) => deps.db.nodeIdToNode.get(id)?.frameHost != null)
+  return inFrame != null ? Err(frameBodyNodeError(inFrame)) : Ok()
 }
 
 /**

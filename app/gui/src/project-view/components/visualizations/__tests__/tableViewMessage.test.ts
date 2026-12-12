@@ -1,12 +1,14 @@
 // The messages below are the engine's table view format, whose field names are snake_case
 // (`row_count`, `number_format`, …); renaming them would stop them being that format.
 /* eslint-disable camelcase */
+import * as frameExecute from '@/components/GraphEditor/GraphVisualization/frameExecute'
 import { Ast } from '@/util/ast'
 import type { CellDoubleClickedEvent } from 'ag-grid-community'
 import { describe, expect, test } from 'vitest'
 import {
   buildTableView,
   distinctValuesFromResponse,
+  pageFailureMessage,
   rowsFromPage,
   tableViewFlags,
   viewLink,
@@ -190,5 +192,16 @@ describe('The view link', () => {
     expect(viewLink({ kind: 'error', error: 'boom' })).toBeUndefined()
     expect(viewLink(42)).toBeUndefined()
     expect(viewLink({ other: 'visualisation' })).toBeUndefined()
+  })
+})
+
+describe('A page of rows that could not be fetched', () => {
+  test('says why, so that a table with rows is not taken for an empty one', () => {
+    const { unavailableInFrame, NOT_IN_FRAME_MESSAGE } = frameExecute
+    const refused = unavailableInFrame(true)
+    expect(refused?.ok).toBe(false)
+    if (refused?.ok !== false) return
+    expect(pageFailureMessage(refused.error)).toContain(NOT_IN_FRAME_MESSAGE)
+    expect(pageFailureMessage({ payload: new Error('boom') })).toContain('boom')
   })
 })

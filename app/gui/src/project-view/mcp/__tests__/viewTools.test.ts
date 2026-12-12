@@ -229,6 +229,8 @@ const CLEAR = { left: 10, top: 70, right: 1010, bottom: 800 }
 function imageDeps(
   overrides: Partial<GraphImageDeps> = {},
   drawn?: (db: GraphDb) => Map<NodeId, Rect>,
+  /** The rectangles of the open frames, by host. */
+  openFrames?: (db: GraphDb) => Map<NodeId, Rect>,
 ) {
   const { db } = makeDeps()
   let scale = 0.7
@@ -241,9 +243,11 @@ function imageDeps(
       [nodeNamed(db, 'a'), Rect.XYWH(200, 0, 100, 40)],
       [nodeNamed(db, 'b'), Rect.XYWH(500, 0, 100, 40)],
     ])
+  const frames = openFrames?.(db)
   const deps: GraphImageDeps = {
     db,
     area: (id) => areas.get(id),
+    frameArea: (id) => frames?.get(id),
     viewRect: () => VIEW,
     clearRect: () => CLEAR,
     viewport: () => viewport,
@@ -274,6 +278,23 @@ test('prepare_graph_image frames the nodes in the clear area, waits, and answers
   expect(deps.frame).toHaveBeenCalledExactlyOnceWith(nodes.offsetBy(new Vec2(0, -15)), 1)
   expect(log).toEqual(['frame', 'moving', 'moving', 'moving', 'frame-still', 'frame-still'])
   expect(result).toEqual({ rect: { x: 270, y: 375, width: 480, height: 120 }, scale: 1, nodes: 2 })
+})
+
+test('prepare_graph_image frames an open frame that reaches below the lowest node', async () => {
+  // The frame of `a` reaches down to y = 340; both nodes end at y = 40.
+  const aFrame = (db: GraphDb) => new Map([[nodeNamed(db, 'a'), Rect.XYWH(200, 40, 400, 300)]])
+  const framed = (deps: GraphImageDeps) => vi.mocked(deps.frame).mock.calls[0]![0]
+  // 160..640 x -40..380 with the margin: the nodes' own width, the height down to the frame.
+  const all = imageDeps({}, undefined, aFrame)
+  expect(valueOf(await prepareGraphImage(all.deps, {})).nodes).toBe(2)
+  expect([framed(all.deps).width, framed(all.deps).height]).toEqual([480, 420])
+  const named = imageDeps({}, undefined, aFrame)
+  valueOf(await prepareGraphImage(named.deps, { node_ids: [nodeNamed(named.db, 'a')] }))
+  expect([framed(named.deps).width, framed(named.deps).height]).toEqual([480, 420])
+  // A node that is not the host of an open frame adds nothing.
+  const other = imageDeps({}, undefined, aFrame)
+  valueOf(await prepareGraphImage(other.deps, { node_ids: [nodeNamed(other.db, 'b')] }))
+  expect(framed(other.deps).height).toBe(120)
 })
 
 test('prepare_graph_image cuts nodes too wide for 10% to the clear area', async () => {

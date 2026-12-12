@@ -1,0 +1,2072 @@
+import { expect, test, type Locator, type Page } from 'integration-test/base'
+import {
+  clearMockExecutionContexts,
+  mockCallSampleCall,
+  mockCallSampleRefused,
+  mockCallSampleRequests,
+  mockExecutionCounts,
+  mockRequestLog,
+  mockSlotLog,
+  restoreMockMainFile,
+  setMockBodyVisualization,
+  setMockCallSampleDelay,
+  setMockCallSampleFailed,
+  setMockCallSamplesFeatureMissing,
+  setMockCallSampleStatus,
+  setMockCallSampleTotal,
+  setMockCallSamplingUnsupported,
+  setMockMainFile,
+  setMockOpenFrames,
+  visualizationSlotsOf,
+} from 'integration-test/mock/lsHandler'
+import * as locate from 'integration-test/project-view/locate'
+import {
+  anyVisualization,
+  frameBodyNodes as bodyNodes,
+  componentBrowser,
+  containsFocus,
+  functionFrame as frame,
+  frameCallsNotReportedLabel,
+  frameFailedChip,
+  frameInputs,
+  frameNotFoundLabel,
+  frameNotRunLabel,
+  frameReturn,
+  frameStepper,
+  frameSummary,
+  frameToggle,
+  selectedNodes,
+  toggleVisualizationButton,
+} from 'integration-test/project-view/locate'
+import { mockExpressionUpdate, mockFrameBodyValues } from './expressionUpdates'
+import { DELETE_KEY } from './keyboard'
+
+/** The gap between two input chips of a frame (`CHIP_GAP_X` in `frameLayout.ts`), in px at scale 1. */
+const CHIP_GAP_X = 12
+/** The gap above the `return` chip and the padding under it (`frameLayout.ts`). */
+const RETURN_GAP = 36
+const FRAME_PADDING_BOTTOM = 16
+/** The height of an input chip (`FrameInputChip.vue`, 24px with its border) in scene px. */
+const CHIP_HEIGHT = 24
+
+/**
+ * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
+ * `docs/superpowers/specs/2026-12-10-function-frames-design.md`, delivery step 3).
+ */
+test.describe('Function frames', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    result = prices.map item->',
+            '        gross = item * rate',
+            '        gross.round',
+            '    indexed = prices.map_with_index index-> item-> index * item',
+            '    scaled = prices.map ((price) -> price * 2)',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  const ITEM_RATE = /item\s*\*\s*rate/
+
+  test('a block lambda shows its parameters and steps; a one-line lambda stays as code', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+    await expect(result).not.toContainText('gross.round')
+    await expect(frameToggle(result)).toBeVisible()
+
+    const indexed = editorPage.locateNodes('indexed')
+    await expect(frameSummary(indexed)).toHaveCount(0)
+    await expect(indexed).toContainText(/index\s*->\s*item\s*->\s*index\s*\*\s*item/)
+    await expect(frameToggle(indexed)).toBeVisible()
+    await expect(frame(page)).toHaveCount(0)
+  })
+
+  test('open, step through the calls and close', async ({ editorPage, page }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(bodyNodes(page).nth(0)).toContainText('item')
+    await expect(bodyNodes(page).nth(1)).toContainText('round')
+    await expect(frameInputs(frame(page))).toHaveText(['item'])
+    // Opening selects the first call.
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeDisabled()
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect.poll(() => mockCallSampleCall()).toBe(2)
+    await expect(stepper).toContainText('call 2 of 3')
+
+    // A typed number picks the call too.
+    await stepper.getByTestId('frame-call').click()
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('3')
+    await typed.press('Enter')
+    await expect.poll(() => mockCallSampleCall()).toBe(3)
+    await expect(stepper.getByRole('button', { name: 'Next call' })).toBeDisabled()
+
+    // The body nodes are read-only: a click selects nothing and opens no editor.
+    await bodyNodes(page).nth(0).click()
+    await expect(selectedNodes(page)).toHaveCount(0)
+
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(0)
+    await expect(frame(page)).toHaveCount(0)
+    await expect.poll(() => mockCallSampleCall()).toBe(null)
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+  })
+
+  test('undoing the opening of a frame closes it, whatever calls were stepped through since', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 2 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    // The calls are view state, not steps of the undo stack: one undo undoes the opening.
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(frame(page)).toHaveCount(0)
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+    // And redo opens it again, on the call the frame was left at.
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    await expect(frame(page)).toHaveCount(1)
+    await expect(frameStepper(frame(page))).toContainText('call 3 of 3')
+  })
+
+  test('a lambda in parentheses opens too, its parenthesised parameter is a chip', async ({
+    editorPage,
+    page,
+  }) => {
+    const scaled = editorPage.locateNodes('scaled')
+    await frameToggle(scaled).click()
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(frameInputs(frame(page))).toHaveText(['price'])
+    // The engine is asked about the lambda itself.
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+  })
+
+  test('a curried lambda has an input per parameter', async ({ editorPage, page }) => {
+    const indexed = editorPage.locateNodes('indexed')
+    await frameToggle(indexed).click()
+    await expect(frameInputs(frame(page))).toHaveText(['index', 'item'])
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toContainText('index')
+  })
+
+  test('the chips of a curried lambda have the normal gap between them, once measured', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('indexed')).click()
+    const chips = frameInputs(frame(page))
+    await expect(chips).toHaveText(['index', 'item'])
+    // In scene units: the page is scaled by the zoom, so the chip's height (24) gives the scale.
+    const gap = async () => {
+      const first = (await chips.nth(0).boundingBox())!
+      const second = (await chips.nth(1).boundingBox())!
+      return (second.x - (first.x + first.width)) / (first.height / CHIP_HEIGHT)
+    }
+    // The widths are measured after the first layout: the gap settles at the layout's own.
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
+    // Zoomed out, the same.
+    await page.keyboard.down('Control')
+    await page.mouse.move(600, 300)
+    await page.mouse.wheel(0, 400)
+    await page.keyboard.up('Control')
+    await page.waitForTimeout(500)
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
+  })
+
+  test('a body that never ran shows `not run`', async ({ editorPage, page }) => {
+    setMockCallSampleTotal(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // Quiet like the picker: in the picker's place, with no background of its own.
+    const label = await frameNotRunLabel(frame(page)).boundingBox()
+    const frameBox = (await frame(page).boundingBox())!
+    expect(label!.x + label!.width).toBeLessThanOrEqual(frameBox.x + frameBox.width - 8)
+    expect(
+      await frameNotRunLabel(frame(page)).evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe('rgba(0, 0, 0, 0)')
+    // The return chip is dimmed with the rest.
+    await expect(frameReturn(frame(page))).toHaveCSS('opacity', '0.55')
+    // Its body nodes show no value from an earlier run.
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+  })
+
+  /** The lambda the open frame asks the engine about. */
+  const sampledLambda = async () => {
+    await expect
+      .poll(() => mockCallSampleRequests.at(-1)?.selections[0]?.expressionId)
+      .toBeDefined()
+    return mockCallSampleRequests.at(-1)!.selections[0]!.expressionId
+  }
+
+  test('a lambda the run did not evaluate shows `not run`, and a new one is asked for later', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    setMockCallSampleStatus(await sampledLambda(), 'notEvaluated')
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    // The next run evaluates it: the stepper is back.
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(frameNotRunLabel(frame(page))).toHaveCount(0)
+  })
+
+  test('a lambda the engine cannot find shows `not found`, quietly, in the picker place', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    setMockCallSampleStatus(await sampledLambda(), 'notFound')
+    const label = frameNotFoundLabel(frame(page))
+    await expect(label).toHaveText('not found')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // The frame stays open, with its body shown without values.
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    // Like `not run`: no background of its own, inside the frame at the right.
+    expect(await label.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgba(0, 0, 0, 0)',
+    )
+    const labelBox = (await label.boundingBox())!
+    const frameBox = (await frame(page).boundingBox())!
+    expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width - 8)
+  })
+
+  test("a body node shows the sampled call's value and its error from the snapshot", async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The engine's snapshot has a value for the second line and an error for the first.
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * rate' },
+        update: {
+          payload: { type: 'Panic', message: 'Type error in the sampled call', trace: [] },
+        },
+      },
+      {
+        expression: { binding: 'result', expr: 'gross.round' },
+        update: { type: ['Standard.Base.Data.Numbers.Integer'] },
+      },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toContainText(
+      'Type error in the sampled call',
+    )
+    await expect(body.nth(1)).not.toHaveClass(/pending/)
+    await expect(body.nth(0)).not.toHaveClass(/frameNoValues/)
+    // A step is answered with a new snapshot: the same values, for the next call.
+    await frameStepper(frame(page)).getByRole('button', { name: 'Next call' }).click()
+    await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toContainText(
+      'Type error in the sampled call',
+    )
+    // The next run fixes the first line: its error goes.
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(0)
+  })
+
+  test('a step gives a body node a new visualization slot, once the call is sampled', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleDelay(800)
+    // The snapshot has a value for the first line, and none for the second (not run in the call).
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
+    )
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const nodeId = (await body.nth(0).getAttribute('data-node-id'))!
+    const unavailableId = (await body.nth(1).getAttribute('data-node-id'))!
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
+    // An expression with no value asks for no data: its slot would stay pending for ever.
+    expect(visualizationSlotsOf(unavailableId)).toEqual([])
+    const first = visualizationSlotsOf(nodeId)
+    // A step: no slot while the call is awaited (its data would be call 1's), then a new one.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBe(0)
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
+    expect(visualizationSlotsOf(nodeId).filter((key) => first.includes(key))).toEqual([])
+  })
+
+  test('two calls deliver different data to a body visualization, and a late answer to the earlier call is not taken', async ({
+    editorPage,
+    page,
+  }) => {
+    // The engine evaluates a body visualization from the stored sample of the call.
+    setMockBodyVisualization((call) => ({ shown: `data-of-call-${call}` }))
+    setMockCallSampleDelay(600)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await expect(stepper).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+    // A step, and at once another: the answers come in order of the runs, the first under an older
+    // revision than the selection by then. Only the call chosen last is shown, and never call 1's.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-3', { timeout: 15000 })
+    await expect(anyVisualization(body.nth(0))).not.toContainText('data-of-call-1')
+    await expect(anyVisualization(body.nth(0))).not.toContainText('data-of-call-2')
+    // Back to the first call: its data again.
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+  })
+
+  test('a step sends one setCallSamples and moves the slots, and nothing that runs the program again', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockBodyVisualization((call) => ({ shown: `data-of-call-${call}` }))
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+    // Quiet: whatever the opening sent has been answered.
+    await page.waitForTimeout(1500)
+    const requestsBefore = mockRequestLog.length
+    const slotsBefore = mockSlotLog.length
+    const runsBefore = mockExecutionCounts.runs
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-2', { timeout: 15000 })
+    await page.waitForTimeout(1500)
+
+    // To the language server, a step is one request: the new selection. The calls of the frame are
+    // metadata (a metadata-only edit never executes: `ydoc-server`'s `nodeMetadata.test.ts`), and no
+    // id map, recompute or edit goes with it.
+    expect(mockRequestLog.slice(requestsBefore)).toEqual(['executionContext/setCallSamples'])
+    // One run answers it.
+    expect(mockExecutionCounts.runs - runsBefore).toBe(1)
+    // The slots of the body's expressions are detached while the call is awaited and attached once
+    // when it is answered: each slot detached is replaced by one, none churns twice.
+    const ops = mockSlotLog.slice(slotsBefore)
+    const attached = ops.filter((op) => op.op === 'attach')
+    const detached = ops.filter((op) => op.op === 'detach')
+    expect(attached.length).toBe(detached.length)
+    expect(new Set(attached.map((op) => op.slot)).size).toBe(attached.length)
+    // (A detached slot is gone, with the expression it was for: only the count is known.)
+    expect(detached.length).toBeGreaterThan(0)
+  })
+
+  test('a failing body node shows what an ordinary node with the same panic shows', async ({
+    editorPage,
+    page,
+  }) => {
+    const panic = { type: 'Panic' as const, message: 'Type error in the call', trace: [] }
+    // An ordinary node: the error bar, and its visualization when it is shown.
+    const rate = editorPage.locateNodes('rate')
+    await mockExpressionUpdate(page, 'rate', { payload: panic })
+    await rate.hover()
+    await toggleVisualizationButton(rate).click()
+    await expect(rate.locator('.GraphNodeMessage')).toBeVisible()
+    await expect(anyVisualization(rate)).toBeVisible()
+
+    // A body node with the same panic in the sampled call: the same two things, no more.
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * rate' },
+        // Another text: a node whose input fails with the same message shows only an icon.
+        update: { payload: { ...panic, message: 'Type error in the sampled call' } },
+      },
+    ])
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(1)
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toHaveCount(1)
+    await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(1)
+  })
+
+  test('a body node the call did not observe says why, on the node and in its visualization, with no spinner', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'tailCall' }],
+    )
+    const node = body.nth(1)
+    await expect(node).toHaveAttribute('title', 'Value not observed (tail call)')
+    await node.hover()
+    await toggleVisualizationButton(node).click()
+    await expect(anyVisualization(node)).toContainText('Value not observed (tail call)')
+    await expect(anyVisualization(node).locator('.LoadingVisualization')).toHaveCount(0)
+    // A value it did observe has no such text.
+    await expect(body.nth(0)).not.toHaveAttribute('title', /.+/)
+  })
+
+  test('a body expression that did not run in the sampled call keeps the pending look', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
+    )
+    await expect(body.nth(0)).not.toHaveClass(/pending/)
+    await expect(body.nth(1)).toHaveClass(/pending/)
+    // Not hidden like the body of a lambda that did not run: its siblings' values show.
+    await expect(body.nth(1)).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('a frame whose body never ran is as tall as its content, though a body visualization is shown', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleTotal(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await page.waitForTimeout(700)
+    const box = async (target: Locator) => (await target.boundingBox())!
+    const frameBox = await box(frame(page))
+    const returnBox = await box(frameReturn(frame(page)))
+    const lastBody = await box(body.nth(1))
+    // Nothing is drawn, nothing is reserved: the `return` chip follows the last body node with the
+    // usual gap, and the frame ends a padding below it.
+    expect(returnBox.y - (lastBody.y + lastBody.height)).toBeLessThanOrEqual(RETURN_GAP + 4)
+    expect(frameBox.y + frameBox.height - (returnBox.y + returnBox.height)).toBeLessThanOrEqual(
+      FRAME_PADDING_BOTTOM + 4,
+    )
+    await expect(anyVisualization(body.nth(0))).toHaveCount(0)
+    // The visualization is on, only not drawn: once the lambda runs it has its room, and it gives
+    // the room up again when it does not.
+    setMockCallSampleTotal(3)
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect
+      .poll(async () => (await box(frame(page))).height)
+      .toBeGreaterThan(frameBox.height + 100)
+    setMockCallSampleTotal(0)
+    setMockCallSampleStatus(await sampledLambda(), undefined)
+    await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
+    await expect.poll(async () => (await box(frame(page))).height).toBe(frameBox.height)
+  })
+
+  test('an engine without call sampling opens the frame with no stepper and does not dim the body', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSamplingUnsupported(true)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect.poll(() => mockCallSampleRequests.length).toBeGreaterThan(0)
+    await expect(frameCallsNotReportedLabel(frame(page))).toHaveText('calls not reported')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // No sample will come: the body nodes show what the engine sends, not a pending state.
+    for (const node of await bodyNodes(page).all())
+      await expect(node).not.toHaveClass(/frameNoValues/)
+  })
+
+  test('the failed calls are counted in a chip beside the stepper, clear of it', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleFailed(1)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    // Display only: it takes no pointer, and stepping goes on beside it.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(chip).toHaveText('1 failed')
+    const boxes = async () => ({
+      stepper: (await stepper.boundingBox())!,
+      chip: (await chip.boundingBox())!,
+      frame: (await frame(page).boundingBox())!,
+      node: (await editorPage.locateNodes('result').boundingBox())!,
+    })
+    const { stepper: s, chip: c, frame: f } = await boxes()
+    // Left of the picker, which stays at the frame's right.
+    expect(c.x + c.width).toBeLessThanOrEqual(s.x)
+    expect(s.x + s.width).toBeLessThanOrEqual(f.x + f.width)
+    expect(c.x).toBeGreaterThanOrEqual(f.x)
+    // The longest labels at the narrowest frame: a three-digit call and count.
+    await stepper.getByTestId('frame-call').click()
+    setMockCallSampleTotal(120)
+    setMockCallSampleFailed(112)
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('1')
+    await typed.press('Enter')
+    await expect(chip).toHaveText('112 failed')
+    const wide = await boxes()
+    expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.stepper.x)
+    expect(wide.stepper.x + wide.stepper.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
+    // Still right of the host node: the frame is wide enough for the node, the chip and the picker.
+    expect(wide.chip.x).toBeGreaterThan(wide.node.x + wide.node.width)
+  })
+
+  test('the failed chip stays, dimmed, while the answer to a step is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleFailed(1)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    await expect(chip).toHaveCSS('opacity', '1')
+    setMockCallSampleDelay(1500)
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    // The answer is out: the stepper has no sample yet, and the count is still there.
+    await expect(chip).toHaveText('1 failed')
+    await expect(chip).not.toHaveCSS('opacity', '1')
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(chip).toHaveCSS('opacity', '1')
+    await expect(chip).toHaveText('1 failed')
+  })
+
+  test('a count cut short by a failing call does not move the chosen call', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    // The lambda is being edited: its body fails on the first call, and the engine counts one.
+    setMockCallSampleTotal(1)
+    setMockCallSampleFailed(1)
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    // The label is the call chosen (2) beside the count, not the nearest call there is.
+    await expect(stepper).toContainText('call 2 of 1')
+    // The reason is beside it: the call that was counted failed (the chip is the entry's count).
+    await expect(frameFailedChip(frame(page))).toHaveText('1 failed')
+    await page.waitForTimeout(500)
+    expect(mockCallSampleCall()).toBe(2)
+    // Typing the one call there is picks it, though it is the call the count stopped at.
+    await stepper.getByTestId('frame-call').click()
+    const typed = stepper.getByRole('spinbutton', { name: 'Call number' })
+    await typed.fill('1')
+    await typed.press('Enter')
+    await expect.poll(() => mockCallSampleCall()).toBe(1)
+    await expect(stepper).toContainText('call 1 of 1')
+    setMockCallSampleTotal(3)
+    setMockCallSampleFailed(0)
+  })
+
+  test('no chip while no call failed', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(frameFailedChip(frame(page))).toHaveCount(0)
+  })
+
+  test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const node = bodyNodes(page).nth(0)
+    await expect(node).toContainText(ITEM_RATE)
+    const port = node.getByText('rate', { exact: true })
+    // Hover reaches the widgets: ports highlight, tooltips show.
+    await port.hover({ timeout: 3000 })
+    await expect.poll(() => port.evaluate((el) => el.matches(':hover'))).toBe(true)
+
+    // But nothing edits the lambda, drags the node or selects it.
+    const before = await node.boundingBox()
+    await port.click()
+    await port.dblclick()
+    await page.keyboard.type('x')
+    await page.mouse.down()
+    await page.mouse.move((before?.x ?? 0) + 150, (before?.y ?? 0) + 80, { steps: 5 })
+    await page.mouse.up()
+    await expect(node).toContainText(ITEM_RATE)
+    await expect(selectedNodes(page)).toHaveCount(0)
+    expect(await node.boundingBox()).toEqual(before)
+    await expect(bodyNodes(page)).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: an engine that lists no features', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        )
+        // Known when the project is opened: the initialization reply is read once.
+        setMockCallSamplesFeatureMissing(true)
+      },
+    },
+  })
+
+  test('the frame opens as for an engine without call sampling, and the engine is never asked', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameCallsNotReportedLabel(frame(page))).toHaveText('calls not reported')
+    await expect(frameStepper(frame(page))).toHaveCount(0)
+    // It was never asked.
+    await page.waitForTimeout(300)
+    expect(mockCallSampleRequests).toEqual([])
+  })
+})
+
+test.describe('Function frames: editing widgets', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        label = "abc"',
+            '        label + item.to_text',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('the widgets of a body node take no editing input', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const node = bodyNodes(page).nth(0)
+    await expect(node).toContainText('abc')
+    const text = node.getByText('abc')
+    await text.click()
+    await text.dblclick()
+    await page.keyboard.type('xyz')
+    await page.keyboard.press('Enter')
+    await expect(node).toContainText('abc')
+    await expect(node).not.toContainText('xyz')
+    expect(await containsFocus(bodyNodes(page))).toBe(false)
+    await expect(selectedNodes(page)).toHaveCount(0)
+  })
+})
+
+test.describe('Function frames: comments and overrides of a body line', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        ## a comment on the line',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('the comment of a body line is shown and cannot be edited', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const comment = body.nth(0).getByTestId('graph-node-comment-content')
+    await expect(comment).toContainText('a comment on the line')
+    await comment.click()
+    await page.keyboard.type('XYZ')
+    await page.keyboard.press('Backspace')
+    await expect(comment).toContainText('a comment on the line')
+    await expect(comment).not.toContainText('XYZ')
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeVisible()
+    const text: string = await page.evaluate(() => (window as any).__codeEditorApi.textContent())
+    expect(text).toContain('## a comment on the line')
+    expect(text).not.toContain('XYZ')
+  })
+
+  test('the comment editor of a body line takes no input, even when focused by a script', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const comment = body.nth(0).getByTestId('graph-node-comment-content')
+    await expect(comment).toContainText('a comment on the line')
+    await comment.evaluate((el) => (el as HTMLElement).focus())
+    await page.keyboard.type('XYZ')
+    await page.evaluate(async () => {
+      const target = document.activeElement
+      const data = new DataTransfer()
+      data.setData('text/plain', 'PASTED')
+      target?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+    })
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(300)
+    await expect(comment).toHaveText('a comment on the line')
+    expect(await comment.getAttribute('contenteditable')).not.toBe('true')
+  })
+
+  test('the Fix Import action is not offered on the message of a body line', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * 2' },
+        update: {
+          payload: {
+            type: 'Panic',
+            message: 'Compile error: Fully qualified name references a library Foo.Bar',
+            trace: [],
+          },
+        },
+      },
+    ])
+    const message = body.nth(0).locator('.GraphNodeMessage')
+    await expect(message).toContainText('references a library')
+    await expect(message.locator('.fixImportButton')).toHaveCount(0)
+    await expect(message.locator('.copyButton')).toHaveCount(1)
+  })
+
+  test('a context menu over a table inside a body node never reaches the table', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // A stand-in for a table editor's grid (its menu is the grid's own, on its root).
+    const reached = await body.nth(0).evaluate((node) => {
+      const grid = document.createElement('div')
+      grid.className = 'ag-root-wrapper'
+      grid.textContent = 'grid'
+      node.querySelector('.content')!.appendChild(grid)
+      let seen = false
+      grid.addEventListener('contextmenu', () => (seen = true))
+      grid.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      grid.remove()
+      return seen
+    })
+    expect(reached).toBe(false)
+  })
+})
+
+test.describe('Function frames: keyboard', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        double = item * 2',
+            '        double + 1',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  test('Tab does not reach an editing widget of a body node, and typing changes nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // The number is an input: its value is not text.
+    const number = body.nth(0).getByRole('textbox')
+    await expect(number).toHaveValue('2')
+    const insideBody = () => containsFocus(body)
+    // Walk the whole tab order twice, typing at every stop.
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab')
+      expect(await insideBody()).toBe(false)
+      await page.keyboard.type('7')
+      await page.keyboard.press('ArrowUp')
+      await page.keyboard.press('Backspace')
+    }
+    await page.keyboard.press('Enter')
+    await expect(number).toHaveValue('2')
+    await expect(body.nth(1).getByRole('textbox')).toHaveValue('1')
+    await expect(body.nth(0)).toContainText('item')
+    await expect(body).toHaveCount(2)
+  })
+})
+
+test.describe('Function frames: layout', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = Data.read',
+            '        gross.round',
+            '    after = 42',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  /** The rectangles of `a` and `b` on the page, and whether they overlap. */
+  async function overlap(a: Locator, b: Locator) {
+    const boxA = await a.boundingBox()
+    const boxB = await b.boundingBox()
+    if (!boxA || !boxB) return { overlapsX: false, overlaps: false }
+    const overlapsX = boxA.x < boxB.x + boxB.width && boxB.x < boxA.x + boxA.width
+    const overlapsY = boxA.y < boxB.y + boxB.height && boxB.y < boxA.y + boxA.height
+    return { overlapsX, overlaps: overlapsX && overlapsY }
+  }
+
+  test('a frame opened with a body visualization shown leaves the node below uncovered', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // Show the first body node's visualization from its menu.
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // Closed, then opened again: the frame opens at an estimate (its body nodes are not measured
+    // yet, nor their visualizations counted), then grows to its measured size.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    await frameToggle(result).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    // The node below is in the frame's column, so a frame that grew over it would cover it.
+    expect((await overlap(frame(page), after)).overlapsX).toBe(true)
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+    // And it stays clear once everything has settled.
+    await page.waitForTimeout(1000)
+    expect((await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
+  /** The rectangle of `target` on the page; it must be drawn. */
+  async function box(target: Locator) {
+    const rect = await target.boundingBox()
+    expect(rect, 'drawn').not.toBeNull()
+    return rect!
+  }
+
+  test("the frame's top-left corner is the node's: the node sits flush in it", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const node = await box(result)
+    const frameBox = await box(frame(page))
+    // The frame's top and left edges are the node's.
+    expect(Math.abs(frameBox.y - node.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(frameBox.x - node.x)).toBeLessThanOrEqual(1)
+    // The two outlines coincide in the corner: the frame has the node's corner radius.
+    const radius = (target: Locator, selector?: string) =>
+      (selector ? target.locator(selector).first() : target).evaluate(
+        (el) => getComputedStyle(el).borderTopLeftRadius,
+      )
+    expect(await radius(frame(page))).toBe(await radius(result, '.content'))
+    // The node, a gap and the call picker fit on one row, the node not hanging off the right.
+    expect(frameBox.x + frameBox.width).toBeGreaterThan(node.x + node.width)
+    const picker = await box(frameStepper(frame(page)))
+    expect(picker.x).toBeGreaterThan(node.x + node.width)
+    // The picker's right edge is in the frame's inner right padding, and it is centred on the node.
+    const gap = frameBox.x + frameBox.width - (picker.x + picker.width)
+    expect(gap).toBeGreaterThanOrEqual(8)
+    expect(gap).toBeLessThanOrEqual(24)
+    expect(Math.abs(picker.y + picker.height / 2 - (node.y + node.height / 2))).toBeLessThanOrEqual(
+      2,
+    )
+    // Quiet: plain text, no background of its own.
+    const opaque = (target: Locator) =>
+      target.evaluate((el) => {
+        const colour = getComputedStyle(el).backgroundColor
+        return colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent'
+      })
+    expect(await opaque(frameStepper(frame(page)))).toBe(false)
+    // The chips are below the node, clear of the host's component menu at its left end.
+    const chip = await box(frameInputs(frame(page)).first())
+    expect(chip.y).toBeGreaterThanOrEqual(node.y + node.height)
+    expect(chip.x - frameBox.x).toBeGreaterThanOrEqual(40)
+    expect((await overlap(result, frameInputs(frame(page)).first())).overlaps).toBe(false)
+    // The node is drawn above the frame's border and tint: where both are, the node is on top. The
+    // frame takes no pointer events, so it is made to for the probe.
+    const nodeOnTop = await frame(page).evaluate(
+      (frameElement, { x, y }) => {
+        const el = frameElement as HTMLElement
+        const before = el.style.pointerEvents
+        el.style.pointerEvents = 'auto'
+        try {
+          const top = document.elementFromPoint(x, y)
+          return top != null && !el.contains(top) && top.closest('.GraphNode') != null
+        } finally {
+          el.style.pointerEvents = before
+        }
+      },
+      { x: node.x + node.width / 2, y: node.y + node.height - 4 },
+    )
+    expect(nodeOnTop).toBe(true)
+  })
+
+  test('an error message of the host hangs below its frame, whenever it appears or goes', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(700)
+    const quiet = await box(frame(page))
+    const afterQuiet = (await box(after)).y
+
+    // The host's call fails: its message hangs below the frame, which stays attached to the node.
+    await mockExpressionUpdate(page, 'result', {
+      payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
+    })
+    const message = result.locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    await expect
+      .poll(async () => (await box(message)).y)
+      .toBeGreaterThanOrEqual(quiet.y + quiet.height)
+    expect(await box(frame(page))).toEqual(quiet)
+    expect((await overlap(message, frame(page))).overlaps).toBe(false)
+    // The nodes below made room for the message.
+    await expect.poll(async () => (await overlap(message, after)).overlaps).toBe(false)
+    const messageBox = await box(message)
+    expect((await box(after)).y).toBeGreaterThanOrEqual(messageBox.y + messageBox.height)
+
+    // The message goes: what it pushed comes back.
+    await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
+    await expect(message).toHaveCount(0)
+    expect(await box(frame(page))).toEqual(quiet)
+    await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
+  })
+
+  test("the host's own visualization hangs below its frame and its message", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(700)
+    const afterQuiet = (await box(after)).y
+
+    await result.hover()
+    await toggleVisualizationButton(result).click()
+    const visualization = anyVisualization(result)
+    await expect(visualization).toBeVisible()
+    const frameBox = await box(frame(page))
+    const below = async (target: Locator, y: number) => (await box(target)).y >= y
+    await expect.poll(() => below(visualization, frameBox.y + frameBox.height)).toBe(true)
+    expect((await overlap(visualization, frame(page))).overlaps).toBe(false)
+    // The node below made room for the visualization.
+    await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
+    expect((await overlap(frame(page), after)).overlaps).toBe(false)
+
+    // With a message too: the frame, then the message, then the visualization.
+    await mockExpressionUpdate(page, 'result', {
+      payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
+    })
+    const message = result.locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    const messageBox = await box(message)
+    expect(messageBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height)
+    await expect.poll(() => below(visualization, messageBox.y + messageBox.height)).toBe(true)
+    expect((await overlap(message, visualization)).overlaps).toBe(false)
+    await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
+    expect((await overlap(message, after)).overlaps).toBe(false)
+
+    // Hidden again, and the message gone: the node below returns.
+    await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
+    await expect(message).toHaveCount(0)
+    await result.hover()
+    await toggleVisualizationButton(result).click()
+    await expect(visualization).toHaveCount(0)
+    await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
+  })
+
+  test('a frame, with its controls, is drawn above the edges', async ({ editorPage, page }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The paint order of a node of the page: the z-index of the stacking context it is in.
+    const layerOf = (target: Locator) =>
+      target.evaluate((element) => {
+        for (let el: Element | null = element; el; el = el.parentElement) {
+          const style = getComputedStyle(el)
+          if (style.position !== 'static' && style.zIndex !== 'auto') return Number(style.zIndex)
+        }
+        return 0
+      })
+    const edges = await page
+      .locator('.overlay.behindNodes')
+      .first()
+      .evaluate((el) => Number(getComputedStyle(el).zIndex))
+    expect(await layerOf(frameStepper(frame(page)))).toBeGreaterThan(edges)
+    expect(await layerOf(frameInputs(frame(page)).first())).toBeGreaterThan(edges)
+    expect(await layerOf(frame(page))).toBeGreaterThan(edges)
+  })
+
+  test('the message of a body node is inside the frame, clear of its border', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The engine's snapshot of the call: the body's own values, not expression updates.
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'Data.read' },
+        update: {
+          payload: {
+            type: 'Panic',
+            message: 'Type error: expected `that` to be Number, but got Text.',
+            trace: [],
+          },
+        },
+      },
+    ])
+    const message = body.nth(0).locator('.GraphNodeMessage')
+    await expect(message).toBeVisible()
+    await page.waitForTimeout(700)
+    const inside = async () => {
+      const box = (await message.boundingBox())!
+      const frameBox = (await frame(page).boundingBox())!
+      return {
+        right: box.x + box.width <= frameBox.x + frameBox.width,
+        bottom: box.y + box.height <= frameBox.y + frameBox.height,
+      }
+    }
+    await expect.poll(inside).toEqual({ right: true, bottom: true })
+    // The second line starts below the message, and the nodes below are clear of the frame.
+    const messageBox = (await message.boundingBox())!
+    expect((await body.nth(1).boundingBox())!.y).toBeGreaterThanOrEqual(
+      messageBox.y + messageBox.height,
+    )
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
+  })
+
+  test('stepping keeps the frame and its neighbours where they are while the answer is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    // Longer than a frame waits before it shrinks: a frame that shrank meanwhile would be laid out.
+    setMockCallSampleDelay(1200)
+    const result = editorPage.locateNodes('result')
+    const after = editorPage.locateNodes('after')
+    await frameToggle(result).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    // The engine says what `Data.read` calls: its widgets show the argument not applied, so the
+    // node is laid out from that information.
+    const narrow = (await body.nth(0).boundingBox())!.width
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'Data.read' },
+        update: {
+          methodCall: {
+            methodPointer: {
+              module: 'Standard.Base.Data',
+              definedOnType: 'Standard.Base.Data',
+              name: 'read',
+            },
+            notAppliedArguments: [0, 1, 2],
+          },
+        },
+      },
+    ])
+    await expect.poll(async () => (await body.nth(0).boundingBox())!.width).toBeGreaterThan(narrow)
+    // Settled: the frame has grown and pushed what is below, and the widgets' own queries (asked
+    // once the snapshot has the call) are answered: the boxes stop changing.
+    const boxes = async () => ({
+      body: await body.nth(0).boundingBox(),
+      frame: await frame(page).boundingBox(),
+      after: await after.boundingBox(),
+    })
+    let before = await boxes()
+    for (let quiet = 0; quiet < 4;) {
+      await page.waitForTimeout(400)
+      const now = await boxes()
+      quiet = JSON.stringify(now) === JSON.stringify(before) ? quiet + 1 : 0
+      before = now
+    }
+
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    // While call 2 is awaited (the body pending), and once it has come, nothing moves or resizes.
+    for (let i = 0; i < 15; i++) {
+      expect(await boxes()).toEqual(before)
+      await page.waitForTimeout(100)
+    }
+    await expect(stepper).toContainText('call 2 of 3')
+    await page.waitForTimeout(700)
+    expect(await boxes()).toEqual(before)
+  })
+
+  test('a body visualization is not shown while the answer to a step is awaited', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockCallSampleDelay(1200)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    const frameBox = await frame(page).boundingBox()
+    // It would show call 1's data under call 2: hidden until call 2 is answered.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(anyVisualization(body.nth(0))).toHaveCount(0)
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(anyVisualization(body.nth(0))).toBeVisible()
+    expect(await frame(page).boundingBox()).toEqual(frameBox)
+  })
+})
+
+/**
+ * The engine selects calls only on a context that exists and has had its stack pushed (the mock is
+ * strict about that: it refuses a request earlier), so the IDE must send the selection of a frame
+ * that was open when the project was loaded only then, and again for a context made anew.
+ */
+test.describe('Function frames: selections and the execution context', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      // `result` has its frame saved open, as a reopened project has it.
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        )
+        setMockOpenFrames([{ binding: 'result', call: 2 }])
+      },
+    },
+  })
+
+  test('a frame open at load gets its samples once the context is ready', async ({
+    editorPage,
+    page,
+  }) => {
+    await expect(bodyNodes(page)).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(stepper.getByRole('button', { name: 'Next call' })).toBeEnabled()
+    await expect(stepper.getByRole('button', { name: 'Previous call' })).toBeEnabled()
+    // Nothing was sent too early.
+    expect(mockCallSampleRefused).toEqual([])
+    expect(mockCallSampleCall()).toBe(2)
+    await expect(frameSummary(editorPage.locateNodes('result'))).toHaveCount(0)
+  })
+
+  test('a context made anew is told the selection again', async ({ editorPage, page }) => {
+    await expect(editorPage.locateNodes('result')).toBeVisible()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 2 of 3')
+    const before = mockCallSampleRequests.length
+    // The engine forgets its contexts; the next request finds none and the IDE creates it again.
+    clearMockExecutionContexts()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    expect(mockCallSampleRequests.length).toBeGreaterThan(before)
+    expect(mockCallSampleCall()).toBe(3)
+    // The only refusal is the one the dropped context deserved; none is for an empty stack.
+    expect(mockCallSampleRefused.every(({ reason }) => reason === 'no such context')).toBe(true)
+  })
+})
+
+/**
+ * The host's value leaves from the frame's output port (delivery step 3): no edge from the host
+ * runs through the frame, and the port takes the interactions of the host's output.
+ */
+test.describe('Function frames: the host edge', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    result = prices.map item->',
+            '        gross = item * rate',
+            '        gross.round',
+            '    total = result.sum',
+            '    other = result.length',
+            '    lone = prices.map y-> y + 1',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  interface Point {
+    x: number
+    y: number
+  }
+
+  /** The points (in page coordinates) of every edge from `from` to `to`, start first. */
+  async function edgePoints(page: Page, from: Locator, to: Locator): Promise<Point[][]> {
+    const sourceId = await from.getAttribute('data-node-id')
+    const targetId = await to.getAttribute('data-node-id')
+    return await page
+      .locator(`.GraphEdge[data-source-node-id="${sourceId}"][data-target-node-id="${targetId}"]`)
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const path = group.querySelector('path')!
+          const matrix = path.getScreenCTM()!
+          const length = path.getTotalLength()
+          const points: Point[] = []
+          for (let i = 0; i <= 100; i++) {
+            const p = path.getPointAtLength((length * i) / 100).matrixTransform(matrix)
+            points.push({ x: p.x, y: p.y })
+          }
+          return points
+        }),
+      )
+  }
+
+  /** How far (px) the start of an edge may be from where the closed frame's edge starts. */
+  const START_REACH = 1
+
+  const boxOf = async (target: Locator) => (await target.boundingBox())!
+
+  test('the return chip is below the body, an edge ends in its top, and the frame has no port', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const chip = frameReturn(frame(page))
+    await expect(chip).toHaveText('return')
+    await expect(frame(page).getByTestId('frame-output-port')).toHaveCount(0)
+    const chipBox = await boxOf(chip)
+    const lastBody = bodyNodes(page).nth(1)
+    const lastBox = await boxOf(lastBody)
+    const frameBox = await boxOf(frame(page))
+    // Under the last body node, inside the frame with room to spare.
+    expect(chipBox.y).toBeGreaterThanOrEqual(lastBox.y + lastBox.height)
+    expect(chipBox.y + chipBox.height).toBeLessThan(frameBox.y + frameBox.height - 8)
+    expect(chipBox.x).toBeGreaterThanOrEqual(frameBox.x)
+    // Styled like the input chips.
+    const style = (target: Locator) =>
+      target.evaluate((el) => {
+        const s = getComputedStyle(el)
+        return [s.backgroundColor, s.color, s.fontSize, s.height, s.borderRadius].join('|')
+      })
+    expect(await style(chip)).toBe(await style(frameInputs(frame(page)).first()))
+    // The edge from the last body line ends in the top of the chip.
+    const lastId = await lastBody.getAttribute('data-node-id')
+    const edge = page.locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
+    await expect(edge).toHaveCount(1)
+    const [end] = await edge.evaluateAll((groups) =>
+      groups.map((group) => {
+        const path = group.querySelector('path')!
+        const p = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      }),
+    )
+    expect(Math.abs(end!.x - (chipBox.x + chipBox.width / 2))).toBeLessThanOrEqual(3)
+    expect(Math.abs(end!.y - chipBox.y)).toBeLessThanOrEqual(3)
+  })
+
+  /** The port band of the host's frame: the stroke the node's output port draws, under a frame. */
+  const band = (page: Page, node: Locator) =>
+    node
+      .getAttribute('data-node-id')
+      .then((id) => page.locator(`.GraphNodeOutputPorts[data-output-ports-node-id="${id}"]`))
+  const bandWidth = async (page: Page, node: Locator) =>
+    (await band(page, node)).locator('.outputPort').evaluate((el) => {
+      return parseFloat(getComputedStyle(el).strokeWidth)
+    })
+
+  test("every edge leaves from the frame's bottom edge, under the node, and none runs through the frame", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    // Closed: where the edges start.
+    const closed: Point[] = []
+    for (const name of ['total', 'other']) {
+      const [edge] = await edgePoints(page, result, editorPage.locateNodes(name))
+      closed.push(edge![0]!)
+    }
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(1)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    await expect(frame(page).getByTestId('frame-output-port')).toHaveCount(0)
+    const frameBox = await boxOf(frame(page))
+    const nodeBox = await boxOf(result)
+    const covered = [
+      ...(await bodyNodes(page).all()),
+      ...(await frameInputs(frame(page)).all()),
+      frameReturn(frame(page)),
+    ]
+    const boxes = await Promise.all(covered.map(boxOf))
+    for (const [index, name] of ['total', 'other'].entries()) {
+      const edges = await edgePoints(page, result, editorPage.locateNodes(name))
+      expect(edges).toHaveLength(1)
+      const points = edges[0]!
+      // It starts on the frame's bottom border, under the node's own port, and does not go up.
+      expect(Math.abs(points[0]!.y - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
+      expect(points[0]!.x).toBeGreaterThanOrEqual(nodeBox.x)
+      expect(points[0]!.x).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
+      expect(Math.abs(points[0]!.x - closed[index]!.x)).toBeLessThanOrEqual(START_REACH)
+      // No point of it is inside the frame, nor in a chip or body node.
+      for (const p of points) {
+        expect(
+          p.x > frameBox.x + 2 &&
+            p.x < frameBox.x + frameBox.width - 2 &&
+            p.y > frameBox.y + 2 &&
+            p.y < frameBox.y + frameBox.height - 8,
+          `${name}: (${p.x}, ${p.y}) is inside the frame`,
+        ).toBe(false)
+        for (const b of boxes)
+          expect(p.x > b.x && p.x < b.x + b.width && p.y > b.y && p.y < b.y + b.height).toBe(false)
+      }
+    }
+    // Closed again, back at the node.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    const [again] = await edgePoints(page, result, editorPage.locateNodes('total'))
+    expect(again![0]!.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height + 1)
+  })
+
+  test('an edge that only crosses an open frame is hidden inside it; the frame’s own edges are not', async ({
+    editorPage,
+    page,
+  }) => {
+    const prices = editorPage.locateNodes('prices')
+    const lone = editorPage.locateNodes('lone')
+    const result = editorPage.locateNodes('result')
+    const rate = editorPage.locateNodes('rate')
+    /** The edge is among the elements at `p` (a point of its line, in page coordinates). */
+    const hits = (edge: { from: Locator; to: Locator }, p: Point) =>
+      Promise.all([
+        edge.from.getAttribute('data-node-id'),
+        edge.to.getAttribute('data-node-id'),
+      ]).then(([source, target]) =>
+        page.evaluate(
+          ({ p, source, target }) => {
+            return document
+              .elementsFromPoint(p.x, p.y)
+              .map((el) => el.closest('.GraphEdge'))
+              .some(
+                (el) =>
+                  el != null &&
+                  el.getAttribute('data-source-node-id') === source &&
+                  el.getAttribute('data-target-node-id') === target,
+              )
+          },
+          { p, source, target },
+        ),
+      )
+    const clipOf = async (from: Locator, to: Locator) => {
+      const [source, target] = await Promise.all([
+        from.getAttribute('data-node-id'),
+        to.getAttribute('data-node-id'),
+      ])
+      return page
+        .locator(`.GraphEdge[data-source-node-id="${source}"][data-target-node-id="${target}"]`)
+        .evaluateAll((groups) => groups.map((group) => getComputedStyle(group).clipPath))
+    }
+    const insideFrame = (
+      points: Point[],
+      box: { x: number; y: number; width: number; height: number },
+    ) =>
+      points.filter(
+        (p) =>
+          p.x > box.x + 8 &&
+          p.x < box.x + box.width - 8 &&
+          p.y > box.y + 8 &&
+          p.y < box.y + box.height - 8,
+      )
+
+    // Closed: nothing is cut, and the edge is hit.
+    const [closedCrossing] = await edgePoints(page, prices, lone)
+    for (const clip of await clipOf(prices, lone)) expect(clip).toBe('none')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = await boxOf(frame(page))
+    expect(closedCrossing).toBeDefined()
+
+    // Open: the crossing edge is cut out of the frame's rectangle, and nothing there hits it.
+    const [crossing] = await edgePoints(page, prices, lone)
+    const inside = insideFrame(crossing!, frameBox)
+    expect(inside.length).toBeGreaterThan(5)
+    const clips = await clipOf(prices, lone)
+    expect(clips).toHaveLength(1)
+    const hole = (clips[0]!.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+    expect(Math.max(...hole) - hole[1]!).toBeGreaterThanOrEqual(frameBox.height)
+    for (const p of [
+      inside[0]!,
+      inside[Math.floor(inside.length / 2)]!,
+      inside[inside.length - 1]!,
+    ])
+      expect(await hits({ from: prices, to: lone }, p), `(${p.x}, ${p.y})`).toBe(false)
+    // Outside the frame it is still there: somewhere above it, the edge is the topmost thing.
+    const outside = crossing!.filter((p) => p.y < frameBox.y - 4)
+    let seen = false
+    for (const p of outside) seen ||= await hits({ from: prices, to: lone }, p)
+    expect(seen).toBe(true)
+
+    // The frame's own edges are fully visible inside it: a capture, and the body's.
+    const body = bodyNodes(page)
+    const [capture] = await edgePoints(page, rate, body.first())
+    expect(capture).toBeDefined()
+    const captureInside = insideFrame(capture!, frameBox)
+    expect(captureInside.length).toBeGreaterThan(0)
+    // (Those edges are read-only, with no hit area: their clip path shows they are not cut.)
+    const covers = (clip: string) => {
+      const hole = (clip.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+      return hole.length > 0 && Math.max(...hole) - hole[1]! >= frameBox.height
+    }
+    for (const clip of await clipOf(rate, body.first())) expect(covers(clip)).toBe(false)
+    const [between] = await edgePoints(page, body.first(), body.nth(1))
+    expect(insideFrame(between!, frameBox).length).toBeGreaterThan(0)
+    for (const clip of await clipOf(body.first(), body.nth(1))) expect(clip).toBe('none')
+    // The edge from the last line ends in the return chip: not cut either.
+    const lastId = await body.nth(1).getAttribute('data-node-id')
+    const returnEdge = page.locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
+    for (const clip of await returnEdge.evaluateAll((gs) =>
+      gs.map((g) => getComputedStyle(g).clipPath),
+    ))
+      expect(covers(clip)).toBe(false)
+
+    // Closed again, nothing is cut.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    for (const clip of await clipOf(prices, lone)) expect(clip).toBe('none')
+  })
+
+  test('the port band is drawn only near the frame’s bottom edge, wraps it all, and the host node has none', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    // At rest: nothing is drawn for the port, and no dot.
+    await expect.poll(() => bandWidth(page, result)).toBe(0)
+    await expect(frame(page).getByTestId('frame-output-port')).toHaveCount(0)
+    const frameBox = await boxOf(frame(page))
+    const nodeBox = await boxOf(result)
+    // Hovering the node does not show the band: the frame's bottom stands in for the port.
+    await result.hover()
+    await expect.poll(() => bandWidth(page, result)).toBe(0)
+    // Near the frame's bottom edge it does, along the whole edge and round both bottom corners.
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await expect.poll(() => bandWidth(page, result)).toBeGreaterThan(0)
+    const ports = await band(page, result)
+    await expect(ports).toHaveCount(1)
+    const stroke = await ports.locator('.outputPort').boundingBox()
+    expect(stroke!.x).toBeLessThanOrEqual(frameBox.x + 1)
+    expect(stroke!.x + stroke!.width).toBeGreaterThanOrEqual(frameBox.x + frameBox.width - 1)
+    expect(stroke!.width).toBeGreaterThan(nodeBox.width)
+    expect(stroke!.y + stroke!.height).toBeGreaterThanOrEqual(frameBox.y + frameBox.height)
+    // The suggested edge from the port starts on the frame's bottom border, under the node's port, as
+    // the host's real edges do: never inside the frame.
+    const portX = nodeBox.x + nodeBox.width / 2
+    await page.mouse.move(portX + 60, frameBox.y + frameBox.height + 12)
+    const hostId = await result.getAttribute('data-node-id')
+    const suggested = page.locator(
+      `.GraphEdge[data-source-node-id="${hostId}"]:not([data-target-node-id])`,
+    )
+    await expect.poll(() => suggested.count()).toBeGreaterThan(0)
+    await page.waitForTimeout(600)
+    const starts = await suggested.evaluateAll((groups) =>
+      groups.map((group) => {
+        const path = group.querySelector('path')!
+        const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      }),
+    )
+    // Whatever runs along the border is cut out of the frame, as a node's edge is cut out of the node.
+    // (The clip path's hole is the frame, a little grown: its second subpath is as tall as the frame.)
+    const clips = await suggested.evaluateAll((groups) =>
+      groups.map((group) => getComputedStyle(group).clipPath),
+    )
+    for (const clip of clips) {
+      const hole = (clip.split('M')[2] ?? '').match(/-?\d+(\.\d+)?/g)?.map(Number) ?? []
+      expect(Math.max(...hole) - hole[1]!).toBeGreaterThanOrEqual(frameBox.height)
+    }
+    for (const start of starts) {
+      expect(Math.abs(start.y - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
+      expect(start.x).toBeGreaterThanOrEqual(nodeBox.x)
+      expect(start.x).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
+    }
+    // Away again, it goes.
+    await page.mouse.move(5, 5)
+    await expect.poll(() => bandWidth(page, result)).toBe(0)
+  })
+
+  test('the + button of a host with nothing connected hangs under the frame’s left end while the pointer is near its bottom edge', async ({
+    editorPage,
+    page,
+  }) => {
+    const lone = editorPage.locateNodes('lone')
+    await frameToggle(lone).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = await boxOf(frame(page))
+    // As for a node, the button shows while the pointer is near the port.
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    const button = page.locator(
+      `.GraphNodeOutputPorts[data-output-ports-node-id="${await lone.getAttribute('data-node-id')}"] .CreateNodeFromPortButton:not([data-transitioning])`,
+    )
+    await expect(button).toBeVisible()
+    const buttonBox = await boxOf(button)
+    expect(buttonBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height - 2)
+    expect(buttonBox.x).toBeLessThan(frameBox.x + 60)
+    await expect.poll(() => bandWidth(page, lone)).toBeGreaterThan(0)
+    // A real button: a circle with a size (not a collapsed element), well inside the viewport.
+    await expect.poll(async () => (await boxOf(button)).width).toBeGreaterThanOrEqual(16)
+    expect((await boxOf(button)).height).toBeGreaterThanOrEqual(16)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    expect(await button.evaluate((el) => getComputedStyle(el).opacity)).not.toBe('0')
+    // Clicking it opens the component browser for the host's output.
+    await button.click()
+    await expect(componentBrowser(page)).toBeVisible()
+    await expect(componentBrowser(page)).toHaveAttribute('data-self-argument', 'lone')
+    await page.keyboard.press('Escape')
+    await expect(componentBrowser(page)).toBeHidden()
+    await page.mouse.move(5, 5)
+    await expect(button).toBeHidden()
+  })
+
+  /** The module's code, read through the code editor (opened first). */
+  async function moduleCode(page: Page): Promise<string> {
+    if (!(await page.locator('.CodeEditor').isVisible())) {
+      await page.keyboard.press('ControlOrMeta+`')
+      await expect(page.locator('.CodeEditor')).toBeVisible()
+    }
+    return page.evaluate(() => (window as any).__codeEditorApi.textContent())
+  }
+
+  test('an edge dropped on a port of a body node changes nothing: the body is read-only', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const before = await moduleCode(page)
+    const port = body.nth(0).getByText('rate', { exact: true })
+    const target = async () => {
+      const box = (await port.boundingBox())!
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    // From an outside node's output port.
+    const total = editorPage.locateNodes('total')
+    await total.hover()
+    const from = await locate.outputPortCoordinates(page, total)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    const to = await target()
+    await page.mouse.move(to.x, to.y, { steps: 8 })
+    // The port does not take the edge: it is not a drop target.
+    await expect(body.nth(0).locator('.WidgetPort.newToConnect')).toHaveCount(0)
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
+
+    // From the host's own frame band.
+    const frameBox = (await frame(page).boundingBox())!
+    await page.mouse.move(5, 5)
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.mouse.down()
+    const to2 = await target()
+    await page.mouse.move(to2.x, to2.y, { steps: 8 })
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
+  })
+
+  test('an edge from a host back to a node its open frame uses is a cycle and is refused', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const before = await moduleCode(page)
+    const frameBox = (await frame(page).boundingBox())!
+    // `rate` is used by a line of the frame's body, so `result` depends on it.
+    const rate = editorPage.locateNodes('rate').getByRole('textbox')
+    await page.mouse.move(5, 5)
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.mouse.down()
+    const box = (await rate.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await page.waitForTimeout(500)
+    expect(await moduleCode(page)).toBe(before)
+  })
+
+  for (const open of [false, true]) {
+    test(`deleting a node the lambda uses works with the frame ${open ? 'open' : 'closed'}`, async ({
+      editorPage,
+      page,
+    }) => {
+      if (open) {
+        await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      }
+      await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'rate')).click()
+      await page.keyboard.press(DELETE_KEY)
+      await expect(editorPage.locateNodes('rate')).toHaveCount(0)
+      const after = await moduleCode(page)
+      // The node is gone, and the use of its name is a blank, as for any use of a deleted node.
+      expect(after).not.toContain('rate = 1.2')
+      expect(after).not.toContain('item * rate')
+      expect(after).toContain('gross = item *')
+    })
+  }
+
+  // Real-engine run 5: a click inside an open frame left the host selected (the click on its arrow
+  // selected it, and a body node stops the pointer from reaching the canvas), so Delete removed the
+  // whole host line. A click inside the frame clears the selection, as a click on the canvas does.
+  const insideTargets: { name: string; target: (page: Page) => Locator }[] = [
+    { name: 'a body node', target: (page) => bodyNodes(page).first() },
+    {
+      name: 'a widget of a body node',
+      target: (page) => bodyNodes(page).first().locator('.WidgetPort').first(),
+    },
+    { name: 'the frame background', target: (page) => frame(page) },
+    { name: 'an input chip', target: (page) => frameInputs(page).first() },
+    { name: 'the return chip', target: (page) => frameReturn(page) },
+    { name: 'the call picker', target: (page) => frameStepper(page) },
+  ]
+  for (const { name, target, host } of insideTargets.flatMap((t) => [
+    { ...t, host: false },
+    { ...t, name: `${t.name} (the host selected before)`, host: true },
+  ])) {
+    test(`a click on ${name} of an open frame, then Delete and Backspace, deletes nothing`, async ({
+      editorPage,
+      page,
+    }) => {
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      if (host) {
+        await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'result')).click()
+        await expect(selectedNodes(page)).toHaveCount(1)
+      }
+      const before = await moduleCode(page)
+      const box = (await target(page).boundingBox())!
+      await page.mouse.click(box.x + 3, box.y + box.height / 2)
+      await expect(selectedNodes(page)).toHaveCount(0)
+      await page.keyboard.press(DELETE_KEY)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(300)
+      expect(await moduleCode(page)).toBe(before)
+    })
+  }
+
+  // A press that slips by a pixel (a trackpad) is still a click: it must not select the host by the
+  // overlap of a one-pixel brush with the host's rectangle, which holds the frame.
+  for (const { name, target } of insideTargets.filter((t) =>
+    ['the frame background', 'an input chip', 'the return chip'].includes(t.name),
+  )) {
+    test(`a click that slips by a pixel on ${name} of an open frame, then Delete and Backspace, deletes nothing`, async ({
+      editorPage,
+      page,
+    }) => {
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      const before = await moduleCode(page)
+      const box = (await target(page).boundingBox())!
+      const x = box.x + 3
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 1, y + 1)
+      await page.mouse.up()
+      await expect(selectedNodes(page)).toHaveCount(0)
+      await page.keyboard.press(DELETE_KEY)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(300)
+      expect(await moduleCode(page)).toBe(before)
+    })
+  }
+
+  test('Enter on a button of the call picker steps, and does not open the component browser', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const box = (await frame(page).boundingBox())!
+    // The pointer is over the graph, as the global shortcut needs.
+    await page.mouse.move(box.x + 40, box.y + box.height - 40)
+    const next = stepper.getByRole('button', { name: 'Next call' })
+    await next.focus()
+    await page.keyboard.press('Enter')
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(componentBrowser(page)).toBeHidden()
+  })
+
+  test('a click on the host node selects it, and Delete deletes it', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'result')).click()
+    await expect(selectedNodes(page)).toHaveCount(1)
+    await page.keyboard.press(DELETE_KEY)
+    await expect(editorPage.locateNodes('result')).toHaveCount(0)
+  })
+
+  /** Replace `from` with `to` in the module through the code editor, as one edit. */
+  async function replaceInCode(page: Page, from: string, to: string) {
+    await moduleCode(page)
+    await page.evaluate(
+      ({ from, to }) => {
+        const api = (window as any).__codeEditorApi
+        const text: string = api.textContent()
+        const start = text.indexOf(from)
+        api.selectAndReplace(start, start + from.length, to)
+      },
+      { from, to },
+    )
+  }
+
+  /** Collect the errors the page logs or throws. */
+  function collectErrors(page: Page) {
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text())
+    })
+    return errors
+  }
+  /** The errors of a module left inconsistent, or of a component read before it was set up. */
+  const CRASH = /whitespace|id in module|before initialization|Unable to apply source code edit/
+
+  for (const open of [true, false]) {
+    // Real-engine run 4, R1: with the frame open this crashed the view. A synchronous watcher of a
+    // node's message read the AST while Yjs was still applying the edit, and its throw stopped Yjs
+    // half-way: the module was left with a child missing (`frameCodeEdits.test.ts`).
+    test(`replacing a whole line of the lambda in one edit works, the frame ${open ? 'open' : 'closed'}`, async ({
+      editorPage,
+      page,
+    }) => {
+      const errors = collectErrors(page)
+      if (open) {
+        await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+        // A call other than the first: losing the selection would show.
+        await frameStepper(frame(page)).getByRole('button', { name: 'Next call' }).click()
+        await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
+      }
+      await replaceInCode(page, 'gross = item * rate', 'gross = item * 3')
+      await expect.poll(async () => moduleCode(page)).toContain('gross = item * 3')
+      await page.waitForTimeout(800)
+      // No error was thrown for a name the edit took away, and the graph is still there.
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+      await expect(editorPage.locateNodes('result')).toBeVisible()
+      // The edit replaced the lambda's tree, and the frame's metadata went with nothing: an open
+      // frame stays open on the call that was selected (never closed and opened again), and a
+      // closed one stays closed.
+      await expect(frameToggle(editorPage.locateNodes('result'))).toBeVisible()
+      if (open) {
+        await expect(frame(page)).toHaveCount(1)
+        await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
+      } else {
+        await expect(frame(page)).toHaveCount(0)
+        await frameToggle(editorPage.locateNodes('result')).click()
+      }
+      await expect(bodyNodes(page)).toHaveCount(2)
+      // A second whole-line edit, and back: the view still works.
+      await replaceInCode(page, 'gross = item * 3', 'gross = item * rate')
+      await expect.poll(async () => moduleCode(page)).toContain('gross = item * rate')
+      await expect(editorPage.locateNodes('result')).toBeVisible()
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+    })
+  }
+
+  const lambda = 'result = prices.map item->\n        gross = item * rate\n        gross.round'
+  const lambdaEdits: { name: string; to: string; body: number }[] = [
+    {
+      name: 'the last body line replaced',
+      to: lambda.replace('gross.round', 'gross.floor'),
+      body: 2,
+    },
+    {
+      name: 'a body line deleted',
+      to: 'result = prices.map item->\n        item * rate',
+      body: 1,
+    },
+    {
+      name: 'a body line added',
+      to: lambda.replace('gross.round', 'net = gross - 1\n        net.round'),
+      body: 3,
+    },
+    { name: 'the lambda made a one-liner', to: 'result = prices.map item-> item * rate', body: 1 },
+    {
+      name: "the lambda's parameter renamed",
+      to: lambda.replace('item->', 'price->').replace('item * rate', 'price * rate'),
+      body: 2,
+    },
+    { name: 'the host deleted', to: '', body: 0 },
+  ]
+  for (const { name, to, body } of lambdaEdits) {
+    test(`an open frame's code edited in one edit, ${name}: the code is what was typed and the frame follows`, async ({
+      editorPage,
+      page,
+    }) => {
+      const errors = collectErrors(page)
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      const before = await moduleCode(page)
+      const expected =
+        to === '' ? before.replace(`    ${lambda}\n`, '') : before.replace(lambda, to)
+      expect(expected).not.toBe(before)
+      await replaceInCode(page, to === '' ? `    ${lambda}\n` : lambda, to)
+      await expect.poll(async () => moduleCode(page)).toBe(expected)
+      await page.waitForTimeout(800)
+      expect(errors.filter((e) => CRASH.test(e))).toEqual([])
+      await expect(editorPage.locateNodes('prices')).toBeVisible()
+      if (body === 0) {
+        await expect(editorPage.locateNodes('result')).toHaveCount(0)
+        await expect(frame(page)).toHaveCount(0)
+        await expect(bodyNodes(page)).toHaveCount(0)
+      } else {
+        // The frame follows the new lambda (or closed with the old one, and opens on the new).
+        if ((await frame(page).count()) === 0)
+          await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(bodyNodes(page)).toHaveCount(body)
+      }
+      expect(await moduleCode(page)).toBe(expected)
+    })
+  }
+
+  test('"Try again" after a render error in a frame brings back the graph and the open frame', async ({
+    editorPage,
+    page,
+  }) => {
+    const errors = collectErrors(page)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // A message shown in full only on hover or selection: reading it reads whether the node is
+    // hovered, which a node mounted again must have set up first (real-engine run 4, R1: `Cannot
+    // access … before initialization` on "Try again").
+    await mockExpressionUpdate(page, 'rate', {
+      payload: { type: 'Value', warnings: { count: 1, value: 'Rate is an estimate' } },
+    })
+    await expect(locate.graphNodeByBinding(page, 'rate').locator('.GraphNodeMessage')).toHaveCount(
+      0,
+    )
+    // The frame fails to render once: the tab's error boundary shows instead of the graph.
+    await page.evaluate(() => ((window as any)._mockFrameRenderError = true))
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frame(page)).toHaveCount(0)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const tryAgain = page.getByRole('button', { name: 'Try again' })
+    await expect(tryAgain).toBeVisible()
+    await tryAgain.click()
+    await expect(tryAgain).toBeHidden()
+    await expect(editorPage.locateNodes('rate')).toBeVisible()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await expect(bodyNodes(page)).toHaveCount(2)
+    expect(errors.filter((e) => /before initialization/.test(e))).toEqual([])
+  })
+
+  test('the + button is not shown on a host with an edge connected, as on an ordinary connected node', async ({
+    editorPage,
+    page,
+  }) => {
+    const buttons = async (node: Locator) => {
+      const id = await node.getAttribute('data-node-id')
+      return page.locator(
+        `.GraphNodeOutputPorts[data-output-ports-node-id="${id}"] .CreateNodeFromPortButton`,
+      )
+    }
+    // An ordinary node with an edge out of it: hovered, it has no button (an output with an edge
+    // is not offered a new node).
+    const prices = editorPage.locateNodes('prices')
+    await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'prices')).hover()
+    await page.waitForTimeout(500)
+    await expect(await buttons(prices)).toHaveCount(0)
+    await page.mouse.move(5, 5)
+
+    // The host `result` has edges to `total` and `other`: the same at its band.
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const frameBox = (await frame(page).boundingBox())!
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.waitForTimeout(500)
+    await expect(await buttons(result)).toHaveCount(0)
+  })
+
+  test("dragging from the frame's bottom edge starts an edge from the host", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = await boxOf(frame(page))
+    const start = { x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height + 10 }
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(start.x + 150, start.y + 40, { steps: 5 })
+    const dragged = page.getByTestId('mouse-edited-edge')
+    await expect(dragged).toBeAttached()
+    const edgeStart = await dragged
+      .locator('path')
+      .first()
+      .evaluate((path: SVGPathElement) => {
+        const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      })
+    // It leaves the frame's bottom, not the node.
+    expect(edgeStart.y).toBeGreaterThan(frameBox.y + frameBox.height - 20)
+    // The body is read-only: no node of the frame offers an output port.
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(dragged).toBeAttached({ attached: false })
+  })
+})
