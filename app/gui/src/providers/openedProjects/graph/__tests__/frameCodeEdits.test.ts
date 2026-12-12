@@ -16,6 +16,7 @@ import {
 } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { useNodeMessageWidth } from '@/components/GraphEditor/GraphNode/messageWidth'
 import { useNodeMessage } from '@/components/GraphEditor/GraphNode/nodeMessage'
+import { waitForTexts } from '@/mcp/problemTools'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
@@ -103,7 +104,13 @@ function setup() {
   })
   doc.on('beforeObserverCalls', () => (integrating = false))
   const readsWhileIntegrating: string[] = []
-  for (const method of ['getExpressionInfo', 'getNodeFrame', 'getExpressionNodeId'] as const) {
+  for (const method of [
+    'getExpressionInfo',
+    'getNodeFrame',
+    'getExpressionNodeId',
+    'getDataflowErrorMessage',
+    'frameSampleKey',
+  ] as const) {
     const original = store.db[method].bind(store.db) as (...args: unknown[]) => unknown
     vi.spyOn(store.db, method).mockImplementation(((...args: unknown[]) => {
       if (integrating) readsWhileIntegrating.push(method)
@@ -175,6 +182,18 @@ function editElsewhere(ctx: Ctx, newCode: string) {
   Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(remoteDoc, stateBefore), 'remote')
 }
 
+/**
+ * The MCP tool `get_problems` waits for the texts of the dataflow errors it lists, which are read
+ * through the graph database (and so the AST). The wait must not read them while an update is
+ * integrated.
+ */
+function startWaitingForTexts(ctx: Ctx) {
+  const ids = [ctx.eid('grossExpr'), ctx.eid('roundExpr')]
+  return ctx.scope.run(() =>
+    waitForTexts(ids, (id) => ctx.store.db.getDataflowErrorMessage(id), 200),
+  )!
+}
+
 const editors = { 'the code editor': editInCodeEditor, 'an external update': editElsewhere }
 
 const lambdaLines = `result = prices.map item->
@@ -238,6 +257,8 @@ for (const [via, edit] of Object.entries(editors)) {
       expect(store.db.nodeIdToNode.get(nodeId('grossExpr'))?.frameHost).toBe(nodeId('host'))
       const newCode =
         to === '' ? CODE.replace(`    ${lambdaLines}\n`, '') : CODE.replace(lambdaLines, to)
+      // A tool call is waiting for texts when the edit arrives.
+      const waiting = startWaitingForTexts(ctx)
       let thrown: unknown
       try {
         edit(ctx, newCode)
@@ -245,6 +266,7 @@ for (const [via, edit] of Object.entries(editors)) {
         thrown = error
       }
       await nextTick()
+      await waiting
       expect(thrown).toBeUndefined()
       // Nothing read the graph from inside the update (a synchronous watcher of the AST would).
       expect(ctx.readsWhileIntegrating).toEqual([])

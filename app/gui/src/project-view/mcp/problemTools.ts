@@ -78,7 +78,7 @@ function visibleErrorText(raw: string): string {
  * read of each), and a Vue watcher over them is told when one arrives. The watcher is stopped, and
  * the timer cleared, on every path.
  */
-function waitForTexts(
+export function waitForTexts(
   ids: readonly ExternalId[],
   read: (id: ExternalId) => string | undefined,
   waitMs: number,
@@ -102,7 +102,10 @@ function waitForTexts(
       (all) => {
         if (all) finish()
       },
-      { flush: 'sync', immediate: true },
+      // Not synchronous: the texts are read through the graph database, and so the AST, and a
+      // synchronous watcher runs inside Yjs's integration of an update, seeing it half done (see
+      // "Reactivity rules" in `project-view/CLAUDE.md`). The first read, here, is the tool's own.
+      { flush: 'post', immediate: true },
     )
     // `immediate` may have finished before the watcher's stop function existed.
     if (done) watcher.stop()
