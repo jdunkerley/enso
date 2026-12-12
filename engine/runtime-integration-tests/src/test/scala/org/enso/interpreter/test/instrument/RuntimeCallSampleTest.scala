@@ -821,6 +821,10 @@ class RuntimeCallSampleTest
     val responses = recompute(contextId)
     sampleUpdates(responses) shouldBe empty
     noBodyUpdates(responses, program.id("gross"), program.id("last"))
+    // a selection made again is answered
+    briefs(setCallSamples(contextId, lambda -> 1)) shouldEqual Seq(
+      sampled(lambda, 1, 3)
+    )
   }
 
   // === Sampling never changes the program ==================================
@@ -2691,6 +2695,13 @@ class RuntimeCallSampleTest
       samplesIn(responses).map(_.totalCalls) shouldEqual Seq(size)
       responses
     }
+    // a selection sent again unchanged runs nothing, so a step alternates
+    // between two neighbouring calls
+    var flip = false
+    def step(call: Int): List[Api.Response] = {
+      flip = !flip
+      select(if (flip) call else call + 1)
+    }
 
     // the first selection after the push: nothing is compiled for it yet
     val (cold, coldExtra) = timed(contextId)(select(size / 2))
@@ -2699,17 +2710,19 @@ class RuntimeCallSampleTest
     )
     setCallSamplesNoRun(contextId)
     measure(contextId, "no selection: recompute the host")(recomputeHost())
-    for (call <- Seq(1, size / 2, size, 2 * size)) {
-      measure(contextId, s"setCallSamples $call")(select(call))
+    for (call <- Seq(1, size / 2, size - 1, 2 * size)) {
+      measure(contextId, s"step between calls $call and ${call + 1}")(
+        step(call)
+      )
     }
     select(size / 2)
     measure(contextId, s"recompute the host, call ${size / 2} selected")(
       recomputeHost()
     )
     val (visGross, _) = attachServed(contextId, program.id("gross"))
-    for (call <- Seq(1, size / 2, size)) {
-      measure(contextId, s"setCallSamples $call, body visualization") {
-        val responses = select(call)
+    for (call <- Seq(1, size / 2, size - 1)) {
+      measure(contextId, s"step $call/${call + 1}, body visualization") {
+        val responses = step(call)
         visualizationTexts(responses, visGross) should have size 1
         responses
       }
