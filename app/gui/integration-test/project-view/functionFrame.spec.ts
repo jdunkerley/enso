@@ -1658,6 +1658,34 @@ test.describe('Function frames: the host edge', () => {
     )
   }
 
+  test('the + button is not shown on a host with an edge connected, as on an ordinary connected node', async ({
+    editorPage,
+    page,
+  }) => {
+    const buttons = async (node: Locator) => {
+      const id = await node.getAttribute('data-node-id')
+      return page.locator(
+        `.GraphNodeOutputPorts[data-output-ports-node-id="${id}"] .CreateNodeFromPortButton`,
+      )
+    }
+    // An ordinary node with an edge out of it: hovered, it has no button (an output with an edge
+    // is not offered a new node).
+    const prices = editorPage.locateNodes('prices')
+    await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'prices')).hover()
+    await page.waitForTimeout(500)
+    await expect(await buttons(prices)).toHaveCount(0)
+    await page.mouse.move(5, 5)
+
+    // The host `result` has edges to `total` and `other`: the same at its band.
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const frameBox = (await frame(page).boundingBox())!
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.waitForTimeout(500)
+    await expect(await buttons(result)).toHaveCount(0)
+  })
+
   test("dragging from the frame's bottom edge starts an edge from the host", async ({
     editorPage,
     page,
