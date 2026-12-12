@@ -98,9 +98,13 @@ class VisualizationHolder {
     visualization: Visualization,
     requestOrder: Long
   ): Boolean =
-    inRequestOrder(visualization.id, visualization.expressionId, requestOrder)(
+    inRequestOrder(visualization.id, visualization.expressionId, requestOrder) {
+      // a pending registration of the same visualization is of an older
+      // request: it goes (Note [A Body Visualization Shows The Stored Entry]
+      // in CallSamplesOfRun)
+      removeUnevaluated(visualization.id, visualization.expressionId)
       upsert(visualization)
-    )
+    }
 
   /** Upserts an unevaluated visualization for the request numbered
     * `requestOrder`, unless a later request has already changed it (Note
@@ -200,6 +204,49 @@ class VisualizationHolder {
     synchronized {
       visualizationMap.values.flatten.find(_.id == visualizationId)
     }
+
+  /** Makes a pending registration the evaluated one, in one step, only if it
+    * is still the latest request for its visualization; otherwise nothing
+    * changes and the evaluation is discarded (a later request replaced it,
+    * or a detach removed it).
+    *
+    * @param unevaluated the pending registration that was evaluated
+    * @param visualization what its evaluation set up
+    * @return whether it was promoted
+    */
+  def promote(
+    unevaluated: UnevaluatedVisualization,
+    visualization: Visualization
+  ): Boolean = synchronized {
+    val pending = unevaluatedMap(unevaluated.expressionId)
+    if (pending.exists(_ eq unevaluated)) {
+      unevaluatedMap.update(
+        unevaluated.expressionId,
+        pending.filterNot(_ eq unevaluated)
+      )
+      upsert(visualization)
+      true
+    } else false
+  }
+
+  /** Hands an outcome over only if a registration is the current one for its
+    * visualization, checked and handed over in one critical section of this
+    * holder (it calls nothing that takes the manager's lock).
+    *
+    * @return whether it was handed over
+    */
+  def handOverIfCurrent(
+    visualizationId: VisualizationId,
+    expressionId: ExpressionId,
+    registration: AnyRef
+  )(handOver: => Unit): Boolean = synchronized {
+    val current =
+      currentRegistration(visualizationId, expressionId).exists(
+        _ eq registration
+      )
+    if (current) handOver
+    current
+  }
 
   /** The registration a request left for a visualization of an expression:
     * an unevaluated one (a later request whose evaluation is deferred) if

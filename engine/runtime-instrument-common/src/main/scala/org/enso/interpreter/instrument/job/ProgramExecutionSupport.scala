@@ -83,7 +83,7 @@ object ProgramExecutionSupport {
     // Note [A Body Visualization Is Served From The Stored Sample] in
     // CallSamplesOfRun: not by the regular callbacks, for the body nodes they observe too
     def isSampledBody(expressionId: UUID): Boolean =
-      callSampleRun != null && callSamples.isBodyId(expressionId)
+      callStack.isEmpty && callSamples.isBodyId(expressionId)
 
     val onCachedMethodCallCallback: Consumer[ExpressionValue] = { value =>
       logger.trace("ON_CACHED_CALL {}", value.getExpressionId)
@@ -1023,29 +1023,24 @@ object ProgramExecutionSupport {
           )
 
         case Right(evaluatedExpression) =>
-          val visualization =
-            try {
-              UpsertVisualizationJob.updateAttachedVisualization(
-                unevaluated.id,
-                unevaluated.expressionId,
-                unevaluated.parentExpressionId,
-                evaluatedExpression.module,
-                unevaluated.config,
-                evaluatedExpression.callback,
-                evaluatedExpression.arguments
-              )
-            } finally {
-              val removed =
-                holder.removeUnevaluated(
-                  unevaluated.id,
-                  unevaluated.expressionId
-                )
-              if (removed.isEmpty) {
-                // The visualization was detached, cleanup
-                holder.remove(unevaluated.id, unevaluated.expressionId)
-                return
-              }
-            }
+          val visualization = UpsertVisualizationJob.createVisualizationOf(
+            unevaluated.id,
+            unevaluated.expressionId,
+            unevaluated.parentExpressionId,
+            evaluatedExpression.module,
+            unevaluated.config,
+            evaluatedExpression.callback,
+            evaluatedExpression.arguments
+          )
+          // promoted only if it is still the latest request: a later request
+          // or a detach discards this evaluation, and touches nothing
+          if (!holder.promote(unevaluated, visualization)) {
+            logger.trace(
+              "Visualization {} was changed or detached while it was set up.",
+              unevaluated.id
+            )
+            return
+          }
 
           executeAndSendVisualizationUpdate(
             contextId,

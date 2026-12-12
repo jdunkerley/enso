@@ -4194,6 +4194,9 @@ class RuntimeCallSampleTest
       withClue(s"$module `$code`: ") {
         kinds(program.id("gross"), module, code) shouldEqual
         kinds(program.id("result"), module, code)
+        // `big` has a value in call 1; call 2 has none for it
+        kinds(program.id("big"), module, code) shouldEqual
+        kinds(program.id("result"), module, code)
       }
     }
   }
@@ -4217,6 +4220,88 @@ class RuntimeCallSampleTest
       Api.Response(requestId, Api.DestroyContextResponse(contextId))
     )
     openSessions shouldEqual before
+  }
+
+  // === Council round 6 =====================================================
+
+  // item 2: a run that counts a selection afresh drops its old entry when it
+  // decides so; interrupted before it stores a new one, it leaves no entry,
+  // and the next run samples the edited code
+  it should "sample the edited code after an interrupted run, not replay the entry from before the edit" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_named "cs-l5" result
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nawait_named name x =\n    latch = Java_System.getProperties.get name\n    if latch.is_nothing then x.to_text else\n        IO.println name\n        Polyglot.invoke latch \"await\" []\n        x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    val before = sampleOf(receiveExecution(contextId), lambdaId)
+    furtherRuns(contextId)
+
+    withLatches("cs-l5") { latches =>
+      // an executed edit: its run evaluates the host again (and caches it),
+      // then waits in `pause`, where it is interrupted
+      context.out.reset()
+      val at = program.position("rate = 2")
+      editFile(
+        model.Position(at.line, at.character + 7),
+        model.Position(at.line, at.character + 8),
+        "3"
+      )
+      awaitOutput("cs-l5")
+      val interrupt = UUID.randomUUID()
+      context.send(
+        Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+      )
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(
+        received.contains(
+          Api.Response(interrupt, Api.InterruptContextResponse(contextId))
+        )
+      )
+      System.getProperties.remove("cs-l5")
+      latches("cs-l5").countDown()
+      receiveUntil(received)(received.exists {
+        case Api.Response(_, Api.ExecutionComplete(`contextId`))  => true
+        case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
+        case _                                                    => false
+      })
+      sampleUpdates(received.toList) shouldBe empty
+      furtherRuns(contextId)
+    }
+    // a visualization attached now gets no value from before the edit
+    val visualizationId =
+      sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+    val (_, attached) = drainFor(contextId)
+    visualizationTexts(attached, visualizationId) should not contain "16"
+    // the recompute samples the edited code: call 2 is 8 * 3
+    val responses = recompute(contextId)
+    val (_, rest) = drainFor(contextId)
+    val answer    = sampleOf(responses, lambdaId)
+    answer.snapshot should not equal before.snapshot
+    visualizationTexts(
+      attached ++ responses ++ rest,
+      visualizationId
+    ) shouldEqual
+    Seq("24")
   }
 
   // === Benchmark ===========================================================

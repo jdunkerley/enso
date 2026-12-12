@@ -249,17 +249,38 @@ class UpsertVisualizationJob(
         // the run that answers the selection evaluates it
         None
       case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
-        CallSamplesOfRun.failNoValue(
-          config.executionContextId,
-          visualizationId,
-          expressionId,
-          message,
-          CallSamplesOfRun.guardedDelivery(
-            config.executionContextId,
-            lambdaId,
-            sample
-          )(visualizationId, expressionId, unevaluated)
-        )
+        // the visualization's own set-up failing is answered first, as on an
+        // ordinary node
+        UpsertVisualizationJob.evaluateVisualizationExpression(
+          config.visualizationModule,
+          config.expression,
+          false
+        ) match {
+          case Left(ModuleNotFound(moduleName)) =>
+            ctx.endpoint.sendToClient(
+              Api.Response(Api.ModuleNotFound(moduleName))
+            )
+          case Left(EvaluationFailed(failure, result)) =>
+            replyWithExpressionFailedError(
+              config.executionContextId,
+              visualizationId,
+              expressionId,
+              failure,
+              result
+            )
+          case _ =>
+            CallSamplesOfRun.failNoValue(
+              config.executionContextId,
+              visualizationId,
+              expressionId,
+              message,
+              CallSamplesOfRun.guardedDelivery(
+                config.executionContextId,
+                lambdaId,
+                sample
+              )(visualizationId, expressionId, unevaluated)
+            )
+        }
         None
       case _ =>
         // Reschedule the program execution
@@ -889,6 +910,28 @@ object UpsertVisualizationJob {
     )
     visualization
   }
+
+  /** [[createVisualization]], for the evaluation of a deferred request,
+    * which stores it itself (VisualizationHolder.promote).
+    */
+  def createVisualizationOf(
+    visualizationId: Api.VisualizationId,
+    expressionId: Api.ExpressionId,
+    parentExpressionId: Option[Api.ExpressionId],
+    module: Module,
+    visualizationConfig: Api.VisualizationConfiguration,
+    callback: AnyRef,
+    arguments: Vector[AnyRef]
+  ): Visualization =
+    createVisualization(
+      visualizationId,
+      expressionId,
+      parentExpressionId,
+      module,
+      visualizationConfig,
+      callback,
+      arguments
+    )
 
   /** Creates the visualization state, without storing it.
     *

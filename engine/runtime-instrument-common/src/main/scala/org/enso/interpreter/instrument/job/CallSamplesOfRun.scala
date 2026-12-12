@@ -90,7 +90,10 @@ import scala.util.Try
  * inner selection is counted again within the new outer call). A statement that is not a binding (the
  * return line, `IO.println (xs.map f)`) is never cached, so it always runs,
  * and a lambda it calls is never replayed. Otherwise every host is
- * invalidated, so the run counts every call again. The cache keeps its
+ * invalidated, so the run counts every call again; its stored entry is
+ * dropped in the same step, so a run that ends without storing a new one
+ * (interrupted, aborted, failed) leaves nothing to replay, and the next run
+ * counts afresh. The cache keeps its
  * values behind soft references, so a run that decides to replay holds the
  * cached values of that selection's binding hosts until it ends
  * (PinnedHosts): the decision stays true through the run's own cache reads. A `notFound` the run
@@ -300,11 +303,16 @@ final private[job] class CallSamplesOfRun(
       }
       if (invalidated.nonEmpty) {
         val commands = invalidated.values.flatten.toSeq
-        // Note [A Superseded Run Writes No Cache] in CallSampleGuard
+        // Note [A Superseded Run Writes No Cache] in CallSampleGuard; the
+        // entries of what is counted afresh go in the same step, so a run
+        // that ends without storing new ones leaves none to replay
         snapshot.guard.protect(
           snapshot.run,
           keys.asJava,
-          () => CacheInvalidation.runAll(stack, commands)
+          () => {
+            ctx.contextManager.dropStoredSamples(contextId, invalidated.keySet)
+            CacheInvalidation.runAll(stack, commands)
+          }
         )
         RecomputeContextCmd.sendPendingUpdates(stack, contextId, commands)
       }
@@ -338,9 +346,15 @@ final private[job] class CallSamplesOfRun(
 
   @volatile private var unsampled = false
 
-  /** Whether an expression is in the body of a lambda the run samples. */
+  /** Whether an expression is in the body of a lambda the run samples, or of
+    * a selected lambda when the run goes on unsampled (its visualizations
+    * then wait for the next sample, Note [Sampling Never Fails The Run]).
+    */
   def isBodyId(expressionId: UUID): Boolean =
-    found.values.exists(_.bodyIds.contains(expressionId))
+    found.values.exists(_.bodyIds.contains(expressionId)) ||
+    unsampled && params.selections.keys.exists(lambda =>
+      cachedBodyIds(contextId, lambda).contains(expressionId)
+    )
 
   /** The regular binding reported an expression: unless it is inside a
     * selected lambda (nested lambdas included), the continuations of the
@@ -1073,16 +1087,30 @@ private[job] object CallSamplesOfRun {
    * to the endpoint, under the manager's lock, only if all three hold:
    *
    *   - the entry is still the one the context stores for the lambda;
+   *   - that (registration, entry) pair has not had its outcome yet;
    *   - the registration that produced it (the Visualization, or the
    *     UnevaluatedVisualization of a deferred request) is the one the
-   *     holder currently has for that visualization id: an unevaluated one
-   *     if a later request is pending, otherwise the evaluated one; both
-   *     compared by identity, so a modify is a new registration;
-   *   - that (registration, entry) pair has not had its outcome yet.
+   *     holder currently has for that visualization id, compared by
+   *     identity, so a modify is a new registration. This is checked and
+   *     the outcome handed over in one critical section of the holder.
+   *
+   * The holder alone decides which request is current. Every attach, modify
+   * and detach carries the number of its request and takes effect only if no
+   * later request changed that visualization (Note [Visualization Requests
+   * Take Effect In The Order They Arrived]). A request served at once drops
+   * the older pending registration of the same visualization. A pending
+   * registration, once evaluated, is promoted in one step and only if it is
+   * still the latest request (VisualizationHolder.promote); otherwise its
+   * evaluation is discarded and nothing is overwritten or removed. A detach
+   * removes the registration and its record together, under the manager's
+   * lock, so it cannot fall between a check and a hand-over. Locks are taken
+   * in the order manager, holder, synchronization state; the holder calls
+   * nothing that takes the manager's lock.
    *
    * The pair is recorded after the hand-over returned. The record holds the
    * last pair per visualization id; it goes on detach, whenever its entry
-   * goes (a step, a removal, push, pop, destroy) and with the context.
+   * goes (a step, a removal, push, pop, destroy, a run that counts the
+   * selection afresh) and with the context.
    * Each run that sends an entry, fresh or replayed, publishes it to every
    * registration of its body expressions that has no record for that entry
    * (and does not evaluate the others again).
@@ -1101,8 +1129,17 @@ private[job] object CallSamplesOfRun {
    *   modify deferred / publication    | modify job, run      | the old one is
    *                                    |                      | not current:
    *                                    |                      | the new one's
-   *   detach / publication             | detach job, run      | none after the
-   *                                    |                      | detach
+   *   modify served now / an older     | modify job, run      | the pending
+   *     deferred attach still pending  |                      | one is dropped;
+   *                                    |                      | the modify's
+   *   pending A being set up / a       | run, modify job      | A is discarded
+   *     modify installs pending B      |                      | (not promoted);
+   *                                    |                      | B's outcome
+   *   detach / publication             | detach job, run      | the detach
+   *                                    |                      | waits for a
+   *                                    |                      | hand-over under
+   *                                    |                      | way; none after
+   *                                    |                      | it
    *   step / publication or attach     | set-samples, run/job | the old entry
    *                                    |                      | is not stored:
    *                                    |                      | dropped; the

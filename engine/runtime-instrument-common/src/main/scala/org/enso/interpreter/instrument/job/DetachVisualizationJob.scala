@@ -40,11 +40,12 @@ class DetachVisualizationJob(
       ctx.locking.getOrCreateContextLock(contextId),
       this.getClass,
       () => {
-        val holder = ctx.contextManager.getVisualizationHolder(contextId)
         // Note [Visualization Requests Take Effect In The Order They Arrived]
-        // in `VisualizationHolder`.
+        // in `VisualizationHolder`; the registration and its record of
+        // call-sample outcomes go together
         if (
-          !holder.removeInRequestOrder(
+          !ctx.contextManager.detachInRequestOrder(
+            contextId,
             visualizationId,
             expressionId,
             requestOrder
@@ -54,9 +55,6 @@ class DetachVisualizationJob(
             "Not detaching visualization {}: a later request changed it.",
             visualizationId
           )
-        } else {
-          // its record of call-sample outcomes goes with it
-          ctx.contextManager.forgetDelivery(contextId, visualizationId)
         }
       }
     )

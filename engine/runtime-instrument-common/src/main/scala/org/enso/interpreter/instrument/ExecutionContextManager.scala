@@ -400,12 +400,15 @@ class ExecutionContextManager {
         case Some(state) =>
           val due =
             state.callSampleStore.get(lambdaId).exists(_ eq sample) &&
-            state.visualizations
-              .currentRegistration(visualizationId, expressionId)
-              .exists(_ eq registration) &&
-            !isDeliveredIn(state, visualizationId, registration, sample)
+            !isDeliveredIn(state, visualizationId, registration, sample) &&
+            // the registration is checked and the outcome handed over in
+            // one critical section of the holder
+            state.visualizations.handOverIfCurrent(
+              visualizationId,
+              expressionId,
+              registration
+            )(deliver)
           if (due) {
-            deliver
             // recorded once handed over: at most one outcome per
             // registration and stored entry
             state.callSampleDelivered.update(
@@ -442,6 +445,44 @@ class ExecutionContextManager {
       contexts
         .get(contextId)
         .exists(isDeliveredIn(_, visualizationId, registration, sample))
+    }
+
+  /** Detaches a visualization for a request, unless a later request changed
+    * it, and drops its delivery record in the same step (Note [A Body
+    * Visualization Shows The Stored Entry] in CallSamplesOfRun).
+    *
+    * @return whether it was detached
+    */
+  def detachInRequestOrder(
+    contextId: ContextId,
+    visualizationId: java.util.UUID,
+    expressionId: ExpressionId,
+    requestOrder: Long
+  ): Boolean =
+    synchronized {
+      contexts.get(contextId).exists { state =>
+        val detached = state.visualizations
+          .removeInRequestOrder(visualizationId, expressionId, requestOrder)
+        if (detached) state.callSampleDelivered -= visualizationId
+        detached
+      }
+    }
+
+  /** Drops the stored entries of selections a run counts afresh (Note [A
+    * Stored Sample Is Replayed Whole Or Not At All] in CallSamplesOfRun).
+    *
+    * @param contextId the identifier of the execution context
+    * @param lambdaIds the lambdas
+    */
+  def dropStoredSamples(
+    contextId: ContextId,
+    lambdaIds: collection.Set[ExpressionId]
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        state.callSampleStore --= lambdaIds
+        pruneDeliveries(state)
+      }
     }
 
   /** A visualization was detached: its delivery record goes.
