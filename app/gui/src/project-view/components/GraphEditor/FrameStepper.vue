@@ -47,7 +47,16 @@ function commitTyped() {
 </script>
 
 <template>
-  <div class="FrameStepper" data-testid="frame-stepper" @pointerdown.stop @click.stop>
+  <!-- Enter and Space on a button activate it, and go no further: the graph's shortcuts (Enter opens
+       the component browser) are not for a key pressed here. -->
+  <div
+    class="FrameStepper"
+    data-testid="frame-stepper"
+    @pointerdown.stop
+    @click.stop
+    @keydown.enter.stop
+    @keydown.space.stop
+  >
     <button
       class="step"
       aria-label="Previous call"

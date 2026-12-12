@@ -223,10 +223,13 @@ test('the open flag is a step of the undo stack, the call is not, and they are s
   const { store, nodeId, mod, module } = ctx
   const id = store.db.idFromExternal(nodeId('host'))
   assert(id != null)
+  const origins = () => module.batchEdits.mock.calls.map((call) => (call as unknown[])[1])
+  const batches = origins().length
   store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
   expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true })
   expect(mod.get(id).nodeMetadata.get('frameCall')).toBeUndefined()
-  const origins = () => module.batchEdits.mock.calls.map((call) => (call as unknown[])[1])
+  // Opening is a batch of its own, on the undo stack (the default origin), not no batch at all.
+  expect(origins()).toHaveLength(batches + 1)
   expect(origins().at(-1)).toBeUndefined()
   store.db.updateMetadata(id, mod.get(id).nodeMetadata)
   store.setNodeFrame(nodeId('host'), { open: true, call: 3 })

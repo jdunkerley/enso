@@ -236,10 +236,16 @@ const hiddenMessage = computed(() =>
 // hovered), so the graph store lays out around it and hovering moves nothing.
 watch(
   // Only where the layout reads it (a host with a frame, a line of a body).
+  // While the values are hidden (a step is awaited) the message is hidden, not gone: its room
+  // stays, so a step lays out nothing.
   () =>
-    (readonly.value || openFrameLayout.value != null) &&
-    (visibleMessage.value != null || hiddenMessage.value != null),
-  (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
+    frameValuesHidden.value ? undefined : (
+      (readonly.value || openFrameLayout.value != null) &&
+      (visibleMessage.value != null || hiddenMessage.value != null)
+    ),
+  (hasMessage) => {
+    if (hasMessage != null) graph.nodeHasMessage.set(nodeId.value, hasMessage)
+  },
   { immediate: true },
 )
 // The message may be wider than its node: under an open frame, the host's edges start below it.

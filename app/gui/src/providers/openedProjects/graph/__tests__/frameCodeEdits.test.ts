@@ -291,9 +291,12 @@ for (const [via, edit] of Object.entries(editors)) {
       const nodes = [...store.db.nodeIdToNode.entries()]
       const bodyNodes = nodes.filter(([, n]) => n.frameHost != null)
       const host = nodes.find(([, n]) => n.rootExpr.code().startsWith('prices.map'))
-      if (host == null) {
+      if (to === '') {
+        // The host is what the edit deleted.
+        expect(host).toBeUndefined()
         expect(bodyNodes).toEqual([])
       } else {
+        assert(host != null)
         expect(store.db.getNodeFrame(host[0])?.lambda).toBeDefined()
         expect(bodyNodes.map(([, n]) => n.rootExpr.code())).toEqual(bodyLines)
         expect(bodyNodes.every(([, n]) => n.frameHost === host[0])).toBe(true)

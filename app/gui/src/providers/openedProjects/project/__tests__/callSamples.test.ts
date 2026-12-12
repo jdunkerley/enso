@@ -255,9 +255,8 @@ test('clearing a selection nothing was sent for sends nothing', async () => {
   context.setCallSample(LAMBDA, null)
   await vi.waitFor(() => expect(creations()).toBe(1))
   await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(sampleRequests().every((request) => (request.selections as unknown[]).length === 0)).toBe(
-    true,
-  )
+  // Not even the empty set: the engine holds nothing, and is told nothing.
+  expect(sampleRequests()).toHaveLength(0)
 })
 
 test('a selected lambda is pending at once, and a callSamples message answers it', async () => {
@@ -391,12 +390,14 @@ test('an entry sent again with the same snapshot keeps the values it built', asy
   notify('executionContext/callSamples', { contextId: context.id, revision: 1, samples: [answer] })
   await vi.waitFor(() => expect(context.frameSamples.get(LAMBDA)?.state).toBe('sampled'))
   const infos = context.frameSamples.get(LAMBDA)!.infos
+  // The entry as the context stored it (the message carries a copy).
+  const stored = context.frameSamples.get(LAMBDA)!.entry
   notify('executionContext/callSamples', {
     contextId: context.id,
     revision: 1,
     samples: [{ ...answer }],
   })
-  await vi.waitFor(() => expect(context.frameSamples.get(LAMBDA)?.entry).not.toBe(answer))
+  await vi.waitFor(() => expect(context.frameSamples.get(LAMBDA)?.entry).not.toBe(stored))
   expect(context.frameSamples.get(LAMBDA)?.infos).toBe(infos)
   // A new snapshot builds them afresh.
   notify('executionContext/callSamples', {

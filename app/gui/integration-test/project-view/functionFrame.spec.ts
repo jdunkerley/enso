@@ -1827,6 +1827,23 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  test('Enter on a button of the call picker steps, and does not open the component browser', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    const box = (await frame(page).boundingBox())!
+    // The pointer is over the graph, as the global shortcut needs.
+    await page.mouse.move(box.x + 40, box.y + box.height - 40)
+    const next = stepper.getByRole('button', { name: 'Next call' })
+    await next.focus()
+    await page.keyboard.press('Enter')
+    await expect(stepper).toContainText('call 2 of 3')
+    await expect(componentBrowser(page)).toBeHidden()
+  })
+
   test('a click on the host node selects it, and Delete deletes it', async ({
     editorPage,
     page,
