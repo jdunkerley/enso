@@ -130,7 +130,7 @@ test('the message of a body node is inside the frame, and the nodes below are pu
 })
 
 test('a host message wider than its frame is part of the extent the layout keeps clear', () => {
-  const { store, nodeId } = setup()
+  const { store, nodeId } = setup(1000)
   const width = () => store.frameSize(nodeId('host'))!.x
   const frameWidth = width()
   store.nodeHasMessage.add(nodeId('host'))

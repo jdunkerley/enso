@@ -226,7 +226,7 @@ test('the open flag is a step of the undo stack, the call is not, and they are s
   store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
   expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true })
   expect(mod.get(id).nodeMetadata.get('frameCall')).toBeUndefined()
-  const origins = () => module.batchEdits.mock.calls.map((call) => call[1])
+  const origins = () => module.batchEdits.mock.calls.map((call) => (call as unknown[])[1])
   expect(origins().at(-1)).toBeUndefined()
   store.db.updateMetadata(id, mod.get(id).nodeMetadata)
   store.setNodeFrame(nodeId('host'), { open: true, call: 3 })

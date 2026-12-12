@@ -119,10 +119,7 @@ test('a lambda whose parts an edit has removed is no frame, rather than an asser
   // The module an edit is half through: the line's statement is still listed by the block, its
   // expression is gone. A reactive index may read the node's AST just then.
   const module = Ast.MutableModule.Transient()
-  const lambda = Ast.parseExpression(
-    'item->\n    gross = item * rate\n    gross.round',
-    module,
-  ) as Ast.MutableOprApp
+  const lambda = Ast.parseExpression('item->\n    gross = item * rate\n    gross.round', module)!
   const first = functionFrameOfLambda(lambda)
   assert(first != null)
   const assignment = first.body[0]!.outerAst
