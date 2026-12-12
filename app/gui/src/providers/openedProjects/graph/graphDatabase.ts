@@ -61,7 +61,7 @@ import type {
 } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
-import { functionFrameOf, type FunctionFrame } from './functionFrame'
+import { checkedFunctionFrameOf, type FunctionFrame } from './functionFrame'
 import type { ConnectedEdge } from './graph'
 
 export interface MethodCallInfo {
@@ -141,8 +141,26 @@ export class GraphDb {
    * frame hosts none.
    */
   private nodeFrames = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
-    entry.frameHost == null ? functionFrameOf(entry.innerExpr) : undefined,
+    entry.frameHost == null ? this.frameOf(entry.innerExpr) : undefined,
   )
+
+  /** Bumped to read the frames again, after a read that found an AST that is not whole. */
+  private readonly frameRereads = ref(0)
+  private frameRereadsLeft = FRAME_REREADS
+  /**
+   * The frame of a node's expression. When a part of it is not in the module (an edit replaced it
+   * and the node's entry has not been replaced yet) it has none for now, and the frames are read
+   * again at once: nothing tells a computed that the ids the edit removed came back as others (a
+   * whole body line replaced in the code editor leaves the node with no frame for good without
+   * it: `functionFrame.spec.ts`, "replacing a whole line of the lambda in one edit works").
+   */
+  private frameOf(expression: Ast.Expression): FunctionFrame | undefined {
+    void this.frameRereads.value
+    const { frame, stale } = checkedFunctionFrameOf(expression)
+    if (!stale) this.frameRereadsLeft = FRAME_REREADS
+    else if (this.frameRereadsLeft-- > 0) setTimeout(() => this.frameRereads.value++, 0)
+    return frame
+  }
 
   /** The function frame of the node, open or closed. */
   getNodeFrame(id: NodeId): FunctionFrame | undefined {
@@ -152,7 +170,7 @@ export class GraphDb {
   /** The node's frame if it is open: its body lines are then nodes. */
   private openFrameOf(node: Node): FunctionFrame | undefined {
     if (node.frameHost != null || !node.frame?.open) return undefined
-    return functionFrameOf(node.innerExpr)
+    return this.frameOf(node.innerExpr)
   }
 
   connections = new ReactiveIndex(this.bindings, (alias, info) => {
@@ -960,6 +978,9 @@ function frameOfMetadata(
   const frame = meta.get('frame')
   return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
 }
+
+/** How many times in a row the frames are read again after finding an AST that is not whole. */
+const FRAME_REREADS = 20
 
 /** Source code data of the specific node. */
 const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
