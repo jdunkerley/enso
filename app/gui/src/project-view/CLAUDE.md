@@ -234,32 +234,52 @@ now (#977):
   (for the expressions it reports), by the one-shot query frame choice (body
   expressions are excluded: there is no frame to run in) and by
   `stackItemToMethodName` (entered nodes are top-level).
-- **Frame geometry** (`frameLayout.ts`, decided with the owner on #977): the
-  host node is the frame's header, flush in its top-left corner. The frame's top
-  and left edges are the node's, its top-left corner has the node's radius
-  (`--node-border-radius`), and it is at least wide enough for the node, a gap
-  and the call picker (`CONTROLS_WIDTH`). The call picker (`FrameStepper`, or
-  the `not run` / `calls not reported` labels, with the failed chip left of it)
-  is on the node's row: vertically centred on the node, right-aligned to the
-  frame's inner padding (`FRAME_PADDING_X`), plain text in a muted colour of the
-  host's group colour (`--frame-text-color`) with no background. The chips row
-  is 10px under the node's bottom and starts clear of both the host's component
-  menu (shown while it is hovered or selected; it hangs over the first ~32px
-  below the node's left end). The body nodes are indented from the chips, then
-  the `return` chip (`FrameInputChip` styled, `frame-return`) 36px under the
-  last body node and centred on it, then `FRAME_PADDING_BOTTOM` of padding to
-  the frame's bottom edge. There is no output port inside the frame: the port is
-  the band on the bottom edge. Below the frame, in this order: the host's
-  message (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the
-  frame; 24px tall, its room kept whether it is shown in full or as an icon, so
-  hovering moves nothing), then the host's own visualization
-  (`hostVisualizationTop`, `HOST_VISUALIZATION_GAP` = 8 under the frame or the
-  message). `layout.bottom` is the bottom of the frame, or of the message when
-  there is one. `GraphNode` draws the message and the visualization there while
-  the frame is open (`GraphVisualization`'s `panelTop`; the message's inline
-  `top`), and as before directly under the node when it is closed. The frame
-  layer is under the nodes, so the node covers the frame's border and tint where
-  they meet.
+- **Frame geometry** (`frameLayout.ts`, decided with the owner): the open node
+  **spans the frame**. `GraphNode` gives the node the frame's width (its left,
+  top and right edges are the frame's; the frame's top corners have the node's
+  radius, `--node-border-radius`). The node's natural width is measured from its
+  widget tree (`nodeDomSize`), never from the node, so the stretched width
+  cannot feed the minimum frame width back: the frame is at least the natural
+  width plus `FRAME_ARROW_ROOM`, its body nodes and the bottom row. The node's
+  row holds the function argument as `WidgetFunctionFrame` draws it open: the
+  argument's name (drawn by `WidgetArgumentName` around it), then the lambda's
+  parameters as `FrameInputChip`s in the flow (`data-input-index`); the
+  arguments before and after are the ordinary widgets; the collapse arrow is
+  `GraphNode`'s own button (`frame-toggle`) at the row's far right, and the step
+  summary is not drawn. `GraphNode` reads where each chip is (left from the
+  node's, width) off the DOM when the row changes and reports it
+  (`graph.setFrameInputPlace`, ordinary watcher, post flush; a node without an
+  open frame reads nothing). The edges into the body start in a chip's column
+  (`frames.sourceRects`: from the node's top to the bottom of its row). The body
+  nodes start `BODY_TOP_GAP` under the row, stacked in code order. The `return`
+  chip and the call picker (`FrameStepper`, or the `not run` / `not found` /
+  `calls not reported` labels, with the failed chip left of it) are one flex row
+  (`.dock` in `GraphFrame.vue`) docked on the frame's bottom edge: `return`'s
+  bottom edge is the frame's, its right edge `FRAME_RETURN_INSET` (the gap
+  between the node's left edge and its icon) from the frame's right edge, the
+  picker immediately left of it, centred on it, plain text in a muted colour of
+  the host's group colour (`--frame-text-color`) with no background. Offsets of
+  parts docked on an edge are from the padding edge, inside the border
+  (`FRAME_BORDER_WIDTH`). The `frame-resize-grip` hangs out of the bottom-right
+  corner (`FRAME_GRIP_OUTSET`; only `FRAME_RETURN_INSET` of it is inside, so
+  `return` never covers it): dragging it sets a draft size
+  (`graph.setFrameDraftSize`, so the frame and what it pushes follow the
+  pointer) and saves the `frameSize` metadata on release
+  (`graph.setNodeFrameSize`, one undo step); the frame is the larger of that and
+  the content-fit size (`layout.contentSize`); a double-click clears it. Do not
+  put `.stop` on a `pointerdown.capture` handler of an element that also has
+  `usePointer`: it stops the target's own bubble-phase listener. There is no
+  output port inside the frame: the port is the band on the bottom edge. Below
+  the frame, in this order: the host's message (`hostMessageTop`,
+  `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the frame; 24px tall, its room
+  kept whether it is shown in full or as an icon, so hovering moves nothing),
+  then the host's own visualization (`hostVisualizationTop`,
+  `HOST_VISUALIZATION_GAP` = 8 under the frame or the message). `layout.bottom`
+  is the bottom of the frame, or of the message when there is one. `GraphNode`
+  draws the message and the visualization there while the frame is open
+  (`GraphVisualization`'s `panelTop`; the message's inline `top`), and as before
+  directly under the node when it is closed. The frame layer is under the nodes,
+  so the node covers the frame's border and tint where they meet.
 - **One box**: a host with an open frame is one object made of its node, its
   frame, its message and its visualization. `frames.frameSize` is the extent
   from the node's top down to `layout.bottom` (frame width by that height), and
@@ -269,12 +289,12 @@ now (#977):
   (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
   view, placement, the MCP areas and tidy up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
-  nodes with their visualizations (`nodeBareSizes`) and the input chips
-  (`FrameInputChip` reports its width; `frames.setInputWidth`) and the messages
-  of the body nodes (an error or a panic hangs under its node: `GraphNode`
-  reports `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the
-  fixed message height under the node and the measured width beside it, so the
-  frame contains it and the `return` chip is below it), with estimates
+  nodes with their visualizations (`nodeBareSizes`), the node's natural row
+  (`nodeBareSizes` of the host, chips included) and the messages of the body
+  nodes (an error or a panic hangs under its node: `GraphNode` reports
+  `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the fixed
+  message height under the node and the measured width beside it, so the frame
+  contains it and the `return` chip is below it), with estimates
   (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
   reads a host's frame from the size it was last laid out with
   (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
