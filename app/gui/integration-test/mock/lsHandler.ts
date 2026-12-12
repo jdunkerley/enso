@@ -715,7 +715,10 @@ export function mockExpressionValues(expressionIds: readonly string[]) {
   }
 }
 
-/** Forgets the execution contexts of an earlier test's page. */
+/**
+ * Forgets the execution contexts, as an engine that restarted does (or of an earlier test's page):
+ * the next request on one is answered with `ContextNotFound`, and the IDE creates it again.
+ */
 export function clearMockExecutionContexts() {
   executionContexts.clear()
   pushedExecutionContexts.clear()
@@ -723,14 +726,6 @@ export function clearMockExecutionContexts() {
 
 /** The contexts whose stack has had an item pushed: a real engine selects calls only then. */
 const pushedExecutionContexts = new Set<ContextId>()
-
-/**
- * Forget every execution context, as an engine that restarted does: the next request on one is
- * answered with `ContextNotFound`, and the IDE creates it again.
- */
-export function dropMockExecutionContexts() {
-  clearMockExecutionContexts()
-}
 
 /**
  * The `setCallSamples` requests a strict engine refused, with the reason: no such context, or no

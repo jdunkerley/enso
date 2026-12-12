@@ -35,10 +35,8 @@ test("the output port is on the frame's bottom edge, at the x of the node's own 
   const layout = layoutFrame({
     hostNode: HOST,
     inputNames: ['item'],
-    body: [{ size: new Vec2(150, 32), framePosition: undefined }],
+    body: [{ size: new Vec2(150, 32) }],
   })
-  expect(layout.outputPort.y).toBe(layout.rect.bottom)
-  expect(layout.outputPort.x).toBe(HOST.left + HOST.width / 2)
   // Nothing in the frame reaches the port: the return chip is clear of the bottom edge.
   expect(layout.returnChip.bottom).toBeLessThan(layout.rect.bottom)
 })
@@ -62,7 +60,7 @@ test('inputs sit in a row, body nodes are stacked below them, the return chip is
   const layout = layoutFrame({
     hostNode: HOST,
     inputNames: ['accumulator', 'item'],
-    body: sizes.map((size) => ({ size, framePosition: undefined })),
+    body: sizes.map((size) => ({ size })),
   })
   const [first, second] = layout.inputs
   expect(first!.width).toBe(chipWidth('accumulator'))
@@ -85,52 +83,9 @@ test('an unmeasured body node takes the default size', () => {
   const layout = layoutFrame({
     hostNode: HOST,
     inputNames: ['item'],
-    body: [
-      { size: undefined, framePosition: undefined },
-      { size: undefined, framePosition: undefined },
-    ],
+    body: [{ size: undefined }, { size: undefined }],
   })
   expect(layout.body[1]!.y - layout.body[0]!.y).toBeGreaterThan(DEFAULT_BODY_NODE_SIZE.y)
-})
-
-test('a body node with a saved position is placed relative to the frame', () => {
-  const layout = layoutFrame({
-    hostNode: HOST,
-    inputNames: ['item'],
-    body: [
-      { size: new Vec2(100, 32), framePosition: new Vec2(300, 120) },
-      { size: new Vec2(100, 32), framePosition: undefined },
-    ],
-  })
-  expect(layout.body[0]).toEqual(layout.rect.pos.add(new Vec2(300, 120)))
-  expect(layout.rect.right).toBeGreaterThanOrEqual(layout.body[0]!.x + 100)
-})
-
-test('a saved position outside the frame is clamped, and the frame contains all its parts', () => {
-  // Metadata from when the line was an ordinary node, say: negative, or far away.
-  for (const saved of [new Vec2(-500, -300), new Vec2(2000, 1500), new Vec2(0, 0)]) {
-    const size = new Vec2(100, 32)
-    const layout = layoutFrame({
-      hostNode: HOST,
-      inputNames: ['accumulator', 'item'],
-      body: [
-        { size, framePosition: saved },
-        { size: new Vec2(120, 40), framePosition: undefined },
-      ],
-    })
-    const contains = (rect: Rect) =>
-      rect.left >= layout.rect.left &&
-      rect.top >= layout.rect.top &&
-      rect.right <= layout.rect.right &&
-      rect.bottom <= layout.rect.bottom
-    const [savedNode, stacked] = layout.body
-    expect(contains(new Rect(savedNode!, size))).toBe(true)
-    expect(contains(new Rect(stacked!, new Vec2(120, 40)))).toBe(true)
-    for (const chip of layout.inputs) expect(contains(chip)).toBe(true)
-    // Inside the padding, below the chips: it covers neither the border, the stepper nor a chip.
-    expect(savedNode!.x).toBeGreaterThan(layout.rect.left)
-    for (const chip of layout.inputs) expect(savedNode!.y).toBeGreaterThan(chip.bottom)
-  }
 })
 
 test("the host's message hangs below the frame, and its visualization below that", () => {
@@ -164,8 +119,8 @@ test('the frame contains the message of a body node, and the return chip is belo
     hostNode: HOST,
     inputNames: ['item'],
     body: [
-      { size, framePosition: undefined, hasMessage: true, messageWidth },
-      { size, framePosition: undefined, hasMessage: true, messageWidth },
+      { size, hasMessage: true, messageWidth },
+      { size, hasMessage: true, messageWidth },
     ],
   })
   const [first, second] = layout.body
@@ -184,12 +139,12 @@ test('a body node without a message reserves no room for one', () => {
   const plain = layoutFrame({
     hostNode: HOST,
     inputNames: ['item'],
-    body: [{ size, framePosition: undefined }],
+    body: [{ size }],
   })
   const withFlagOff = layoutFrame({
     hostNode: HOST,
     inputNames: ['item'],
-    body: [{ size, framePosition: undefined, hasMessage: false, messageWidth: 600 }],
+    body: [{ size, hasMessage: false, messageWidth: 600 }],
   })
   expect(withFlagOff.rect.size).toEqual(plain.rect.size)
 })

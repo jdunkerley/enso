@@ -117,7 +117,11 @@ test("the host's edges leave from below its message and visualization, not throu
     assert(root != null)
     return store.frameSourceRects.get(root)!
   }
-  const port = store.openFrames.get(nodeId('host'))!.layout.outputPort
+  // The edge leaves from the frame's bottom edge, under the node's own port.
+  const port = {
+    x: store.openFrames.get(nodeId('host'))!.layout.rect.left + 80,
+    y: store.openFrames.get(nodeId('host'))!.layout.rect.bottom,
+  }
   // Nothing under the frame: the edge starts at the output port.
   expect(hostSource().bottom).toBe(port.y)
   expect(hostSource().center().x).toBe(port.x)

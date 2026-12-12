@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
-  dropMockExecutionContexts,
+  clearMockExecutionContexts,
   mockCallSampleCall,
   mockCallSampleRefused,
   mockCallSampleRequests,
@@ -1111,7 +1111,7 @@ test.describe('Function frames: selections and the execution context', () => {
     await expect(stepper).toContainText('call 2 of 3')
     const before = mockCallSampleRequests.length
     // The engine forgets its contexts; the next request finds none and the IDE creates it again.
-    dropMockExecutionContexts()
+    clearMockExecutionContexts()
     await stepper.getByRole('button', { name: 'Next call' }).click()
     await expect(stepper).toContainText('call 3 of 3')
     expect(mockCallSampleRequests.length).toBeGreaterThan(before)

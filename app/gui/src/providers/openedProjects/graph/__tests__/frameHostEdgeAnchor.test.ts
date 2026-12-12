@@ -59,9 +59,7 @@ test("with the frame open every edge from the host starts at the frame's output 
     assert(rect != null)
     // On the frame's bottom edge, at the x of the node's own port (the node is 160 wide).
     expect(rect.bottom).toBe(layout.rect.bottom)
-    expect(rect.center().x).toBe(layout.outputPort.x)
-    expect(layout.outputPort.x).toBe(layout.rect.left + 80)
-    expect(layout.outputPort.y).toBe(layout.rect.bottom)
+    expect(rect.center().x).toBe(layout.rect.left + 80)
   }
 })
 
