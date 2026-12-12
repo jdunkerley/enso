@@ -857,7 +857,14 @@ function runMockExecution(contextId: ContextId) {
   const selections = [...state.selections]
   setTimeout(() => {
     try {
-      const samples = selections.map(({ expressionId, call }): CallSampleEntry => {
+      // A set that changed while the run took its time: what it no longer holds is not answered
+      // (nor stored); the run that follows the change answers the rest.
+      const current = mockCallSampleStates.get(contextId)
+      const held = current === state ? state.selections : []
+      const answered = selections.filter((selection) =>
+        held.some((h) => h.expressionId === selection.expressionId && h.call === selection.call),
+      )
+      const samples = answered.map(({ expressionId, call }): CallSampleEntry => {
         const totalCalls = mockCallSampleTotal
         const forced = mockCallSampleStatuses.get(expressionId)
         const status: CallSampleEntry['status'] =
@@ -898,10 +905,11 @@ function runMockExecution(contextId: ContextId) {
         state.stored.set(expressionId, { content: key, entry })
         return entry
       })
-      sendMessage({
-        method: 'executionContext/callSamples',
-        params: { contextId, revision, samples },
-      })
+      if (samples.length > 0)
+        sendMessage({
+          method: 'executionContext/callSamples',
+          params: { contextId, revision, samples },
+        })
       publishBodyVisualizations()
       mockExecutionCounts.runs++
       sendMessage({ method: 'executionContext/executionComplete', params: { contextId } })
@@ -926,12 +934,17 @@ export function setMockBodyVisualization(
 }
 
 /** The call whose stored entry has a value for the expression, if any. */
-function storedCallWithValueOf(expressionId: string | undefined): number | undefined {
-  if (expressionId == null) return undefined
-  for (const state of mockCallSampleStates.values())
-    for (const { entry } of state.stored.values())
-      if (entry.status === 'sampled' && entry.values?.some((v) => v.expressionId === expressionId))
-        return entry.requestedCall
+function storedCallWithValueOf(
+  expressionId: string | undefined,
+  contextId: string | undefined,
+): number | undefined {
+  if (expressionId == null || contextId == null) return undefined
+  // The context's own store: another context may sample the same lambda at another call.
+  const state = mockCallSampleStates.get(contextId as ContextId)
+  if (state == null) return undefined
+  for (const { entry } of state.stored.values())
+    if (entry.status === 'sampled' && entry.values?.some((v) => v.expressionId === expressionId))
+      return entry.requestedCall
   return undefined
 }
 
@@ -941,7 +954,10 @@ function publishBodyVisualizations() {
   for (const slots of visSlotsMaps) {
     for (const [, slot] of slots.entries()) {
       const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
-      const call = storedCallWithValueOf(id)
+      const call = storedCallWithValueOf(
+        id,
+        slot.get(VIS_SLOT_FIELDS.contextId) as string | undefined,
+      )
       if (call != null && id != null)
         writeSlotResponse(slot, encodeJSON(mockBodyVisualization(call, id)))
     }
@@ -1076,6 +1092,12 @@ export const mockLSHandler = async (
         })
       if (method === 'executionContext/push' && contextId != null) {
         pushedExecutionContexts.add(contextId)
+        mockCallSampleStates.get(contextId)?.stored.clear()
+        runMockExecution(contextId)
+      }
+      if (method === 'executionContext/pop' && contextId != null) {
+        // The function changes: what the engine stored for the old one is gone, and the set is
+        // answered by the run that follows.
         mockCallSampleStates.get(contextId)?.stored.clear()
         runMockExecution(contextId)
       }
@@ -1500,7 +1522,10 @@ function maybeRespondToSlot(slot: YMap<unknown>): void {
   // A visualization of an expression in a sampled call's body: evaluated from the stored sample.
   if (mockBodyVisualization) {
     const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
-    const call = storedCallWithValueOf(id)
+    const call = storedCallWithValueOf(
+      id,
+      slot.get(VIS_SLOT_FIELDS.contextId) as string | undefined,
+    )
     if (call != null && id != null) {
       writeSlotResponse(slot, encodeJSON(mockBodyVisualization(call, id)))
       return
@@ -1844,4 +1869,9 @@ export function mockFsDirectoryHandle(
     entries,
     [Symbol.asyncIterator]: entries,
   }
+}
+
+/** For the mock's own tests: the call a context's stored entry holds a value of the expression for. */
+export function mockStoredCallFor(expressionId: string, contextId: string): number | undefined {
+  return storedCallWithValueOf(expressionId, contextId)
 }
