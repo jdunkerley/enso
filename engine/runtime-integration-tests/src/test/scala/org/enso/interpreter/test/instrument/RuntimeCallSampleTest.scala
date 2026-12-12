@@ -2447,10 +2447,18 @@ class RuntimeCallSampleTest
     val received     = receiveUntilVisualized(visualizationId)
     val (runs, rest) = drainFor(contextId)
     visualizationTexts(received ++ rest, visualizationId) shouldEqual Seq("40")
+    // the step's run; a visualization deferred (it could not take the locks
+    // while that run held them) and registered after the run stored its value
+    // takes one more run, which keeps the host
     (received.count {
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
-    } + runs) shouldEqual 1
+    } + runs) should (be >= 1 and be <= 2)
+    sampleUpdates(received ++ rest)
+      .flatMap(_.samples)
+      .map(brief)
+      .distinct shouldEqual
+    Seq(sampled(program.id("lambda"), 3, 3))
   }
 
   it should "evaluate a body visualization again from a fresh sample after an edit" in {
