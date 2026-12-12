@@ -165,7 +165,11 @@ export class GraphDb {
     const result = new Set<NodeId>()
     for (const port of this.getNodeUsages(id)) {
       const portNode = this.getExpressionNodeId(port)
-      if (portNode != null) result.add(portNode)
+      // A use inside an open frame's body is a dependency of the host: the body nodes are not lines
+      // of the method, and the order and cycle checks are about the method's lines.
+      const target =
+        portNode != null ? (this.nodeIdToNode.get(portNode)?.frameHost ?? portNode) : undefined
+      if (target != null && target !== id) result.add(target)
     }
     return Array.from(result, (target) => [id, target])
   })

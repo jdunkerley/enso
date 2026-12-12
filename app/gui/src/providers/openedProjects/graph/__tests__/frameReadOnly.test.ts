@@ -199,3 +199,10 @@ test('reordering for an edge to or from a body node does nothing: it is no line 
   expect(store.isFrameBodyNode(nodeId('rate'))).toBe(false)
   expect(store.isFrameBodyNode(undefined)).toBe(false)
 })
+
+test('a node the body uses is a dependency of the host: connecting the host back to it is a cycle', () => {
+  const { store, nodeId, mod } = setup()
+  // `rate` is captured by a line of the open frame's body, but it is the host that depends on it.
+  expect([...store.db.nodeDependents.lookup(nodeId('rate'))]).toEqual([nodeId('host')])
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('host'), nodeId('rate'))).toBe('circular')
+})

@@ -1464,6 +1464,26 @@ test.describe('Function frames: the host edge', () => {
     await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
   })
 
+  test('an edge from a host back to a node its open frame uses is a cycle and is refused', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const before = await moduleCode(page)
+    const frameBox = (await frame(page).boundingBox())!
+    // `rate` is used by a line of the frame's body, so `result` depends on it.
+    const rate = editorPage.locateNodes('rate').getByRole('textbox')
+    await page.mouse.move(5, 5)
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.mouse.down()
+    const box = (await rate.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await page.waitForTimeout(500)
+    expect(await moduleCode(page)).toBe(before)
+  })
+
   test("dragging from the frame's bottom edge starts an edge from the host", async ({
     editorPage,
     page,
