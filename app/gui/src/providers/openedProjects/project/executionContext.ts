@@ -162,10 +162,11 @@ type ExecutionContextState =
        */
       heldSelections: ReadonlyMap<ExternalId, number> | null
       /**
-       * The engine runs nothing for a set equal, by content, to the one it holds, and so does not
-       * answer the new revision: an acknowledged request of that kind is followed by one
-       * `recompute`, which replays its stored entries under the new revision. Set until it is
-       * made; a failed one is retried with the backoff of the requests.
+       * The engine runs only when a selection is added or its call changes (not for a removal, nor
+       * for selections it already held), and then does not answer the new revision: the
+       * acknowledgment of such a request is followed by one `recompute`, which replays its stored
+       * entries under the new revision. Decided at each acknowledgment; made once; a failed one is
+       * retried with the backoff of the requests.
        */
       recomputePending: boolean
       /** The set the engine refused for good, normalised: it is not sent again unchanged. */
@@ -673,7 +674,12 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         // empty on a context that has none.
         const nothingToSend = () =>
           state.callSampleRevision === this.callSampleRevision ||
-          (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
+          // `[]` is skipped only where the engine is known to hold nothing: after a request whose
+          // outcome is unknown (`heldSelections` null) the current set is always sent, even empty.
+          (state.callSampleRevision == null &&
+            state.heldSelections != null &&
+            state.heldSelections.size === 0 &&
+            this.desiredCallSamples.size === 0)
         const sentSelections = () => {
           const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
             expressionId,
@@ -703,13 +709,15 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (result.ok) {
             // What was sent is what the engine holds, whatever was desired meanwhile.
             const held = new Map(selections.map(({ expressionId, call }) => [expressionId, call]))
-            const unchanged = before != null && sameSelections(before, held)
             state.callSampleRevision = revision
             state.heldSelections = held
             state.refusedSelections = null
-            // Unchanged content, or unknown what it held: it runs nothing (or may not), so the
-            // selections that wait for the new revision ask for the run that replays its answers.
-            if (before == null || unchanged) state.recomputePending = true
+            // The engine runs when a selection is added or its call changes; a removal runs
+            // nothing, nor does a set whose selections it already held. Where it runs nothing (or
+            // it is not known what it held), the selections that wait for the new revision ask for
+            // the run that replays its answers. Decided afresh at each acknowledgment, so that a
+            // newer set that runs makes an earlier recompute unnecessary.
+            state.recomputePending = before == null || !engineRuns(before, held)
             continue
           }
           // A lost context is for the caller to recreate. Any other failure leaves the selections
@@ -881,13 +889,13 @@ function isMethodNotFound(error: ResultError): boolean {
   )
 }
 
-function sameSelections(
-  a: ReadonlyMap<ExternalId, number>,
-  b: ReadonlyMap<ExternalId, number>,
+/** Whether the engine runs for a set, given the one it held: it does when a selection is new or its call changed. */
+function engineRuns(
+  before: ReadonlyMap<ExternalId, number>,
+  after: ReadonlyMap<ExternalId, number>,
 ): boolean {
-  if (a.size !== b.size) return false
-  for (const [id, call] of a) if (b.get(id) !== call) return false
-  return true
+  for (const [id, call] of after) if (before.get(id) !== call) return true
+  return false
 }
 
 /** The engine refused the request for a reason that a repeat does not change. */

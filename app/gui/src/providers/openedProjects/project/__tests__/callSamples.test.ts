@@ -50,9 +50,16 @@ function setup(
     holdAck?: boolean
     /** The first `times` `recompute` requests fail. */
     failRecompute?: number
+    /**
+     * The first `times` `setCallSamples` requests are taken by the engine, and their
+     * acknowledgment is lost: the client gets an error that is no answer of the engine's (as a
+     * timeout is).
+     */
+    loseAck?: number
   } = {},
 ) {
   let recomputeFailures = options.failRecompute ?? 0
+  let lostAcks = options.loseAck ?? 0
   let holdAck = options.holdAck ?? false
   const heldAcks: (() => void)[] = []
   let failures = options.failSetCallSamples?.times ?? 0
@@ -82,6 +89,12 @@ function setup(
     if (failures > 0 && message.method === 'executionContext/setCallSamples' && skips-- <= 0) {
       failures--
       const error = { code: options.failSetCallSamples?.code ?? -32603, message: 'Failed' }
+      queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
+      return
+    }
+    if (lostAcks > 0 && message.method === 'executionContext/setCallSamples') {
+      lostAcks--
+      const error = { message: 'Request timed out' }
       queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
       return
     }
@@ -774,4 +787,55 @@ test('a set refused for good is not sent again unchanged by an unrelated synchro
     // A changed set is sent.
     ctx.context.setCallSample(LAMBDA, 3)
     await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+  }))
+
+const OTHER = OTHER_LAMBDA
+test('two answered frames: one stepped away from and back while the other closes, the engine runs nothing and one recompute follows', async () => {
+  const ctx = setup()
+  ctx.context.setCallSample(LAMBDA, 1)
+  ctx.context.setCallSample(OTHER, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests().length).toBeGreaterThan(0))
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toHaveLength(2))
+  ctx.notify('executionContext/callSamples', {
+    contextId: ctx.context.id,
+    revision: lastRequest(ctx).revision,
+    samples: [entry(LAMBDA, 1, 3), entry(OTHER, 1, 3)],
+  })
+  await vi.waitFor(() => expect(state(ctx)?.state).toBe('sampled'))
+  const before = ctx.sampleRequests().length
+  // One synchronisation: the set goes from {A1, X1} to {A1}, which removes a selection and adds or
+  // changes none: the engine runs nothing, and A waits for an answer to the new revision.
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  ctx.context.setCallSample(OTHER, null)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(before + 1))
+  expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 1)])
+  await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
+})
+
+test('a recompute made unnecessary by a newer set that changes the call is not sent', async () => {
+  const ctx = setup()
+  await answered(ctx, 1)
+  const before = ctx.sampleRequests().length
+  ctx.holdAcks()
+  // The same content under a new revision, its acknowledgment held; then a different call.
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(before + 1))
+  ctx.context.setCallSample(LAMBDA, 3)
+  ctx.releaseAck()
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  // The engine runs for 3 by itself, and answers it: nothing to recompute.
+  expect(recomputes(ctx)).toBe(0)
+})
+
+test('an acknowledgment that is lost leaves the held set unknown, and closing the frame still sends the empty set', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ loseAck: 1 })
+    ctx.context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
+    // The engine has the set; the client does not know. The frame closes before the retry.
+    ctx.context.setCallSample(LAMBDA, null)
+    await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([]), { timeout: 3000 })
   }))
