@@ -185,6 +185,15 @@ export class GraphDb {
     return this.nodeFrameReads.lookup(id)?.frame
   }
 
+  /**
+   * Whether the node's frame could not be read because a part of its call is not in the module (an
+   * edit is half done, or the re-reads ran out): there is no frame to tell it from a node that
+   * holds none, and nothing may be concluded from the absence.
+   */
+  isNodeFrameStale(id: NodeId): boolean {
+    return this.nodeFrameReads.lookup(id)?.stale ?? false
+  }
+
   /** The node's frame if it is open: its body lines are then nodes. */
   private openFrameOf(id: NodeId, node: Node): FunctionFrame | undefined {
     if (node.frameHost != null || !node.frame?.open) return undefined

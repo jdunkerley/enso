@@ -18,10 +18,12 @@ function setup(code: string) {
   })
   const nodeIdToNode = reactive(new Map([[HOST, node]]))
   const frames = reactive(new Set<NodeId>([HOST]))
+  const unreadable = reactive(new Set<NodeId>())
   const db = {
     nodeIdToNode,
     getNodeFrame: (id: NodeId) => (frames.has(id) ? ({} as never) : undefined),
-  } as unknown as Pick<GraphDb, 'nodeIdToNode' | 'getNodeFrame'>
+    isNodeFrameStale: (id: NodeId) => unreadable.has(id),
+  } as unknown as Pick<GraphDb, 'nodeIdToNode' | 'getNodeFrame' | 'isNodeFrameStale'>
   const clear = vi.fn()
   const scope = effectScope()
   scope.run(() => useStaleFrameMetadata(db, clear))
@@ -32,7 +34,13 @@ function setup(code: string) {
     else frames.delete(HOST)
     await nextTick()
   }
-  return { clear, edit, scope }
+  /** The node's frame cannot be read (or can again). */
+  const setUnreadable = async (value: boolean) => {
+    if (value) unreadable.add(HOST)
+    else unreadable.delete(HOST)
+    await nextTick()
+  }
+  return { clear, edit, scope, setUnreadable }
 }
 
 describe('useStaleFrameMetadata', () => {
@@ -46,6 +54,17 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
+  test('never clears while the frame cannot be read, and clears once it reads fine and holds no lambda', async () => {
+    const { clear, edit, setUnreadable } = setup('prices.map item-> item * 2')
+    await edit('prices.map item', false)
+    await setUnreadable(true)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).not.toHaveBeenCalled()
+    await setUnreadable(false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledOnce()
   })
 
   test('keeps it when the lambda is removed and typed back within the delay', async () => {

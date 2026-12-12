@@ -1797,6 +1797,9 @@ test.describe('Function frames: the host edge', () => {
       if (open) {
         await frameToggle(editorPage.locateNodes('result')).click()
         await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+        // A call other than the first: losing the selection would show.
+        await frameStepper(frame(page)).getByRole('button', { name: 'Next call' }).click()
+        await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
       }
       await replaceInCode(page, 'gross = item * rate', 'gross = item * 3')
       await expect.poll(async () => moduleCode(page)).toContain('gross = item * 3')
@@ -1804,11 +1807,17 @@ test.describe('Function frames: the host edge', () => {
       // No error was thrown for a name the edit took away, and the graph is still there.
       expect(errors.filter((e) => CRASH.test(e))).toEqual([])
       await expect(editorPage.locateNodes('result')).toBeVisible()
-      // The edit replaced the lambda's tree: the frame may have closed with it (its metadata went),
-      // but the node is a node, and its frame opens again.
+      // The edit replaced the lambda's tree, and the frame's metadata went with nothing: an open
+      // frame stays open on the call that was selected (never closed and opened again), and a
+      // closed one stays closed.
       await expect(frameToggle(editorPage.locateNodes('result'))).toBeVisible()
-      if ((await frame(page).count()) === 0)
+      if (open) {
+        await expect(frame(page)).toHaveCount(1)
+        await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
+      } else {
+        await expect(frame(page)).toHaveCount(0)
         await frameToggle(editorPage.locateNodes('result')).click()
+      }
       await expect(bodyNodes(page)).toHaveCount(2)
       // A second whole-line edit, and back: the view still works.
       await replaceInCode(page, 'gross = item * 3', 'gross = item * rate')

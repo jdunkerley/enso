@@ -18,7 +18,7 @@ export const FRAME_METADATA_SETTLE_MS = 1000
  * be half-typed. Must be called in an effect scope.
  */
 export function useStaleFrameMetadata(
-  db: Pick<GraphDb, 'nodeIdToNode' | 'getNodeFrame'>,
+  db: Pick<GraphDb, 'nodeIdToNode' | 'getNodeFrame' | 'isNodeFrameStale'>,
   clear: (ids: NodeId[]) => void,
   settleMs: number = FRAME_METADATA_SETTLE_MS,
 ) {
@@ -28,6 +28,8 @@ export function useStaleFrameMetadata(
       if (
         node.frameHost == null &&
         node.frame != null &&
+        // A frame that could not be read is not a node without a lambda: never cleared on that.
+        !db.isNodeFrameStale(id) &&
         db.getNodeFrame(id) == null &&
         !hasSyntaxError(node.outerAst)
       )
