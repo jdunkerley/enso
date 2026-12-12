@@ -49,6 +49,7 @@ import {
   reactive,
   ref,
   shallowReactive,
+  watch,
   type DeepReadonly,
   type Ref,
   type WatchStopHandle,
@@ -127,7 +128,9 @@ export class GraphDb {
   private nodeIdToExprIds = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
     const exprs: AstId[] = []
     // The lines of an open frame's body are nodes of their own; the lambda's parameters stay here.
-    const bodyLines = new Set(this.openFrameOf(entry)?.body.map((line) => line.outerAst.id) ?? [])
+    const bodyLines = new Set(
+      this.openFrameOf(id, entry)?.body.map((line) => line.outerAst.id) ?? [],
+    )
     Ast.visitRecursive(entry.innerExpr, (ast) => {
       if (bodyLines.has(ast.id)) return false
       exprs.push(ast.id)
@@ -137,40 +140,55 @@ export class GraphDb {
   })
 
   /**
-   * Each node's function frame, open or closed (see {@link functionFrameOf}). A node inside a
-   * frame hosts none.
+   * Each node's function frame, open or closed (see {@link functionFrameOf}), and whether it is
+   * none because a part of the call is not in the module (`stale`). A node inside a frame hosts
+   * none.
    */
-  private nodeFrames = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
-    entry.frameHost == null ? this.frameOf(entry.innerExpr) : undefined,
-  )
+  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (id, entry) => {
+    void this.frameRereadCount.get(id)
+    return entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME
+  })
 
-  /** Bumped to read the frames again, after a read that found an AST that is not whole. */
-  private readonly frameRereads = ref(0)
-  private frameRereadsLeft = FRAME_REREADS
   /**
-   * The frame of a node's expression. When a part of it is not in the module (an edit replaced it
-   * and the node's entry has not been replaced yet) it has none for now, and the frames are read
-   * again at once: nothing tells a computed that the ids the edit removed came back as others (a
-   * whole body line replaced in the code editor leaves the node with no frame for good without
-   * it: `functionFrame.spec.ts`, "replacing a whole line of the lambda in one edit works").
+   * How many times the frame of each node has been asked to be read again. Nothing tells a computed
+   * that the ids an edit removed came back as others: a whole body line replaced in the code editor
+   * leaves the node's frame empty for good without a re-read (`functionFrame.spec.ts`, "replacing a
+   * whole line of the lambda in one edit works"). A reader that finds the frame stale asks for it
+   * from the watcher below, never from the computed itself.
    */
-  private frameOf(expression: Ast.Expression): FunctionFrame | undefined {
-    void this.frameRereads.value
-    const { frame, stale } = checkedFunctionFrameOf(expression)
-    if (!stale) this.frameRereadsLeft = FRAME_REREADS
-    else if (this.frameRereadsLeft-- > 0) setTimeout(() => this.frameRereads.value++, 0)
-    return frame
-  }
+  private readonly frameRereadCount = shallowReactive(new Map<NodeId, number>())
+  private readonly frameRereadsLeft = new Map<NodeId, number>()
+  private readonly staleFrameWatcher = watch(
+    () => {
+      const stale: NodeId[] = []
+      for (const id of this.nodeIdToNode.keys())
+        if (this.nodeFrameReads.lookup(id)?.stale) stale.push(id)
+      return stale
+    },
+    (stale) => {
+      const staleSet = new Set(stale)
+      for (const id of [...this.frameRereadsLeft.keys()])
+        if (!staleSet.has(id)) this.frameRereadsLeft.delete(id)
+      for (const id of stale) {
+        // Each node has its own few tries: one that stays stale is given up on, the others go on.
+        const left = this.frameRereadsLeft.get(id) ?? FRAME_REREADS
+        if (left <= 0) continue
+        this.frameRereadsLeft.set(id, left - 1)
+        setTimeout(() => this.frameRereadCount.set(id, (this.frameRereadCount.get(id) ?? 0) + 1), 0)
+      }
+    },
+    { immediate: true },
+  )
 
   /** The function frame of the node, open or closed. */
   getNodeFrame(id: NodeId): FunctionFrame | undefined {
-    return this.nodeFrames.lookup(id)
+    return this.nodeFrameReads.lookup(id)?.frame
   }
 
   /** The node's frame if it is open: its body lines are then nodes. */
-  private openFrameOf(node: Node): FunctionFrame | undefined {
+  private openFrameOf(id: NodeId, node: Node): FunctionFrame | undefined {
     if (node.frameHost != null || !node.frame?.open) return undefined
-    return this.frameOf(node.innerExpr)
+    return this.getNodeFrame(id)
   }
 
   connections = new ReactiveIndex(this.bindings, (alias, info) => {
@@ -645,7 +663,7 @@ export class GraphDb {
       // The lines of an open frame are nodes too, marked with their host. Reading the host's
       // `frame` here makes opening and closing it scan the nodes again.
       const host = this.nodeIdToNode.get(nodeId)
-      const frame = host && this.openFrameOf(host)
+      const frame = host && this.openFrameOf(nodeId, host)
       for (const line of frame?.body ?? []) {
         update(asNodeId(line.externalId), line.outerAst, false, false, undefined, nodeId)
       }
@@ -985,8 +1003,9 @@ function frameOfMetadata(
   return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
 }
 
-/** How many times in a row the frames are read again after finding an AST that is not whole. */
+/** How many times in a row the frame of a node is read again after finding its AST not whole. */
 const FRAME_REREADS = 20
+const NO_FRAME = { frame: undefined, stale: false } as const
 
 /** Source code data of the specific node. */
 const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
