@@ -399,6 +399,11 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    */
   private resetCallSamples() {
     this._callSamplingUnsupported.value = false
+    // What went wrong with the context before is not known of this one.
+    clearTimeout(this.callSampleRetryTimer)
+    this.callSampleRetryTimer = undefined
+    this.callSampleFailedSyncs = 0
+    this.callSampleFailureReported = false
     if (this.desiredCallSamples.size === 0) return
     this.callSampleRevision++
     for (const [id, sample] of this._frameSamples) {
@@ -684,8 +689,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             result.error.log('Failed to select the sampled calls')
           }
           // The request is the whole set and idempotent: it is sent again later (see
-          // `scheduleCallSampleRetry`), or by the next synchronisation.
-          this.scheduleCallSampleRetry()
+          // `scheduleCallSampleRetry`), or by the next synchronisation. Not when it cannot succeed
+          // (an invalid selection, no right to modify the context): the next change of the set sends
+          // it again.
+          if (!isRefusedForGood(result.error)) this.scheduleCallSampleRetry()
           return Ok()
         }
         this.callSampleFailedSyncs = 0
@@ -814,6 +821,16 @@ function isMethodNotFound(error: ResultError): boolean {
     error.payload instanceof LsRpcError &&
     error.payload.cause instanceof Error &&
     (error.payload.cause as { code?: unknown }).code === METHOD_NOT_FOUND
+  )
+}
+
+/** The engine refused the request for a reason that a repeat does not change. */
+function isRefusedForGood(error: ResultError): boolean {
+  return (
+    error.payload instanceof LsRpcError &&
+    error.payload.cause instanceof RemoteRpcError &&
+    (error.payload.cause.code === ErrorCode.INVALID_CALL_SAMPLE ||
+      error.payload.cause.code === ErrorCode.ACCESS_DENIED)
   )
 }
 

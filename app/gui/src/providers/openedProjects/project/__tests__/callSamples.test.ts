@@ -45,7 +45,7 @@ function setup(
      * After `skip` successful `setCallSamples` requests (default 0), the next `times` fail with an
      * internal error (as a timeout or any other transient failure does), then they succeed.
      */
-    failSetCallSamples?: { times: number; skip?: number }
+    failSetCallSamples?: { times: number; skip?: number; code?: number }
   } = {},
 ) {
   let failures = options.failSetCallSamples?.times ?? 0
@@ -74,7 +74,7 @@ function setup(
     }
     if (failures > 0 && message.method === 'executionContext/setCallSamples' && skips-- <= 0) {
       failures--
-      const error = { code: -32603, message: 'Internal error' }
+      const error = { code: options.failSetCallSamples?.code ?? -32603, message: 'Failed' }
       queueMicrotask(() => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error })))
       return
     }
@@ -537,3 +537,33 @@ test('a selection made while the features are awaited is sent under the revision
   await vi.waitFor(() => expect(context.frameSamples.get(OTHER_LAMBDA)?.state).toBe('sampled'))
   expect(context.frameSamples.get(LAMBDA)?.state).toBe('sampled')
 })
+
+test('a request the engine refuses for good (an invalid selection, no access) is not retried', () =>
+  withConsoleSilenced(async () => {
+    for (const code of [2008, 100]) {
+      const { context, sampleRequests } = setup({ failSetCallSamples: { times: 100, code } })
+      let configured = 0
+      context.on('visualizationsConfigured', () => configured++)
+      context.setCallSample(LAMBDA, 2)
+      await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
+      // The retry would come after half a second: it never does, for a request that cannot succeed.
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      expect(sampleRequests()).toHaveLength(1)
+    }
+  }))
+
+test('a new context forgets the failures of the one before: no retry waits, the failure is reported again', () =>
+  withConsoleSilenced(async () => {
+    const { ls, context, sampleRequests, creations } = setup({
+      failSetCallSamples: { times: 1, skip: 0 },
+    })
+    context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(1))
+    // The connection is lost before the retry (500 ms) comes: the new context sends the set at once.
+    ls.emit('transport/closed', [])
+    await vi.waitFor(() => expect(creations()).toBe(2))
+    await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2))
+    // The timer of the old context's failure is gone: nothing more is sent after it would have fired.
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    expect(sampleRequests()).toHaveLength(2)
+  }))
