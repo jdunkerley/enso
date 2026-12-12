@@ -883,6 +883,20 @@ final class TreeToIr {
     return one != null ? one : other;
   }
 
+  /* Note [The Id Of A Block Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The location of a lambda with a block body (`item->` and an indented block) ends one
+   * character after the lambda's own span. An id map keyed by spans, as the IDE sends one with
+   * `text/applyEdit`, has no entry for that longer location, so the lambda took the id of the
+   * tree only, which is set only when the ids come in the file's metadata. The lambda therefore
+   * also takes the id map's entry for its own span (an entry for the longer location still wins).
+   * The engine finds a sampled lambda by this id (function frames): without it, a block lambda
+   * the IDE selected was never sampled. With ids from an id map, a block lambda bound to a name
+   * (`f = item->` and a block) therefore reports its value, as it did with ids from the metadata;
+   * a lambda written as an argument still reports nothing (AvoidIdInstrumentationTag). Tests: the
+   * block-lambda cases of RuntimeInstrumentTest and EnsoParserTest.
+   */
+
   private Expression translateExpressionImpl(Tree tree, boolean isMethod) throws SyntaxException {
     if (tree == null) {
       return null;
@@ -966,7 +980,10 @@ final class TreeToIr {
             var at =
                 expandToContain(
                     switch (body) {
-                      case Expression.Block __ -> getIdentifiedLocation(tree, 0, 1, null);
+                      // Note [The Id Of A Block Lambda]
+                      case Expression.Block __ ->
+                          getIdentifiedLocation(
+                              tree, 0, 1, Option.apply(getIdentifiedLocation(tree).uuid()));
                       default -> getIdentifiedLocation(tree);
                     },
                     body.identifiedLocation());

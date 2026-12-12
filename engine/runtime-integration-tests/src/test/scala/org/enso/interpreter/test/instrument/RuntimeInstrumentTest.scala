@@ -7,6 +7,7 @@ import org.enso.common.RuntimeOptions
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.text.{ContentVersion, Sha3_224VersionCalculator}
+import org.enso.text.editing.model.{IdMap, Span}
 import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -1176,6 +1177,153 @@ class RuntimeInstrumentTest
       TestMessages.update(contextId, arg2, ConstantsGen.INTEGER_BUILTIN),
       TestMessages.update(contextId, arg3, ConstantsGen.INTEGER_BUILTIN),
       context.executionComplete(contextId)
+    )
+  }
+
+  /** Runs a program with a block lambda bound to a name and one written as
+    * an argument, with ids on the lambdas and the expressions around them, and
+    * returns the updates the run sent as (id name, type).
+    *
+    * @param idsInFile whether the ids come in the file's metadata (they reach
+    *                  the expressions through the parsed tree) or, as the IDE
+    *                  sends them, in an id map keyed by span
+    */
+  private def blockLambdaUpdates(idsInFile: Boolean): Seq[(String, String)] = {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+
+    val code =
+      """from Standard.Base import all
+        |
+        |apply g = g 3
+        |
+        |main =
+        |    rate = 2
+        |    f = item->
+        |        gross = item * rate
+        |        gross + 1
+        |    a = f 3
+        |    b = apply item->
+        |        gross = item * rate
+        |        gross + 2
+        |    a + b
+        |""".stripMargin.linesIterator.mkString("\n")
+
+    var from = 0
+    def span(text: String): Span = {
+      val start = code.indexOf(text, from)
+      start should be >= 0
+      from = start
+      Span(start, start + text.length)
+    }
+    val lambda1 = "item->\n        gross = item * rate\n        gross + 1"
+    val lambda2 = "item->\n        gross = item * rate\n        gross + 2"
+    val spans = Seq(
+      "rate"    -> span("2"),
+      "f"       -> span(lambda1),
+      "gross1"  -> span("item * rate"),
+      "last1"   -> span("gross + 1"),
+      "a"       -> span("f 3"),
+      "b"       -> span(s"apply $lambda2"),
+      "lambda2" -> span(lambda2),
+      "gross2"  -> span("item * rate"),
+      "last2"   -> span("gross + 2"),
+      "result"  -> span("a + b")
+    )
+    val metadata = new Metadata
+    val ids = spans.map { case (name, s) =>
+      val id =
+        if (idsInFile) metadata.addItem(s.start, s.end - s.start)
+        else UUID.randomUUID()
+      (name, s, id)
+    }
+    val names    = ids.map { case (name, _, id) => id -> name }.toMap
+    val contents = if (idsInFile) metadata.appendToCode(code) else code
+    val mainFile = context.writeMain(contents)
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    if (!idsInFile) {
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            mainFile,
+            Seq(),
+            execute = false,
+            idMap   = Some(IdMap(ids.map { case (_, s, id) => s -> id }.toVector))
+          )
+        )
+      )
+    }
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    val received = Iterator
+      .continually(context.receiveWithTimeout(60))
+      .takeWhile {
+        case Some(Api.Response(_, Api.ExecutionComplete(`contextId`))) => false
+        case Some(Api.Response(_, Api.ExecutionFailed(`contextId`, e))) =>
+          fail(s"Execution failed: $e")
+        case Some(_) => true
+        case None    => fail("No end of execution")
+      }
+      .flatten
+      .toList
+    received.collect {
+      case Api.Response(None, Api.ExpressionUpdates(`contextId`, updates)) =>
+        updates.toSeq.collect {
+          case u
+              if !u.payload
+                .isInstanceOf[Api.ExpressionUpdate.Payload.Pending] =>
+            names.getOrElse(u.expressionId, "?") -> u.expressionType
+              .map(_.visibleType.mkString("|"))
+              .getOrElse("")
+        }
+    }.flatten
+  }
+
+  // Note [The Id Of A Block Lambda] in TreeToIr. The ids of a file's metadata
+  // reach a block lambda through the parsed tree, so the lambda bound to `f`
+  // reports its value; before the note, an id map keyed by spans did not name
+  // the lambda, and the IDE's node `f` got no update at all.
+  it should "send the same updates for block lambdas with ids in the file" in {
+    blockLambdaUpdates(idsInFile = true) should contain theSameElementsAs Seq(
+      "rate"   -> ConstantsGen.INTEGER,
+      "f"      -> ConstantsGen.FUNCTION,
+      "a"      -> ConstantsGen.INTEGER,
+      "b"      -> ConstantsGen.INTEGER,
+      "result" -> ConstantsGen.INTEGER
+    )
+  }
+
+  it should "send the same updates for block lambdas with ids in an id map" in {
+    // a lambda written as an argument still reports nothing (its body and its
+    // own expression are not instrumented: AvoidIdInstrumentationTag)
+    blockLambdaUpdates(idsInFile = false) should contain theSameElementsAs Seq(
+      "rate"   -> ConstantsGen.INTEGER,
+      "f"      -> ConstantsGen.FUNCTION,
+      "a"      -> ConstantsGen.INTEGER,
+      "b"      -> ConstantsGen.INTEGER,
+      "result" -> ConstantsGen.INTEGER
     )
   }
 
