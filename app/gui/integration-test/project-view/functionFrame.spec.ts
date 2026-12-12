@@ -5,6 +5,7 @@ import {
   mockCallSampleRefused,
   mockCallSampleRequests,
   restoreMockMainFile,
+  setMockBodyVisualization,
   setMockCallSampleDelay,
   setMockCallSampleFailed,
   setMockCallSamplesFeatureMissing,
@@ -329,6 +330,38 @@ test.describe('Function frames', () => {
     await expect(stepper).toContainText('call 2 of 3')
     await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
     expect(visualizationSlotsOf(nodeId).filter((key) => first.includes(key))).toEqual([])
+  })
+
+  test('two calls deliver different data to a body visualization, and a late answer to the earlier call is not taken', async ({
+    editorPage,
+    page,
+  }) => {
+    // The engine evaluates a body visualization from the stored sample of the call.
+    setMockBodyVisualization((call) => ({ shown: `data-of-call-${call}` }))
+    setMockCallSampleDelay(600)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await expect(stepper).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+    // A step, and at once another: the answers come in order of the runs, the first under an older
+    // revision than the selection by then. Only the call chosen last is shown, and never call 1's.
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-3', { timeout: 15000 })
+    await expect(anyVisualization(body.nth(0))).not.toContainText('data-of-call-1')
+    await expect(anyVisualization(body.nth(0))).not.toContainText('data-of-call-2')
+    // Back to the first call: its data again.
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    await stepper.getByRole('button', { name: 'Previous call' }).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
   })
 
   test('a failing body node shows what an ordinary node with the same panic shows', async ({
@@ -1538,7 +1571,7 @@ test.describe('Function frames: the host edge', () => {
         await frameToggle(editorPage.locateNodes('result')).click()
         await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
       }
-      await locate.graphNodeIcon(editorPage.locateNodes('rate')).click()
+      await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'rate')).click()
       await page.keyboard.press(DELETE_KEY)
       await expect(editorPage.locateNodes('rate')).toHaveCount(0)
       const after = await moduleCode(page)
