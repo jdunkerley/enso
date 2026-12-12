@@ -640,9 +640,12 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (state.status !== 'created')
           return Err('Cannot sync execution environment when context is not created')
         if (state.environment === this._executionEnvironment) return Ok()
-        const result = await this.lsRpc.setExecutionEnvironment(this.id, this._executionEnvironment)
+        // What was sent is what the engine has, whatever is desired by the time it answers: a mode
+        // changed back meanwhile is sent by the next synchronisation.
+        const sent = this._executionEnvironment
+        const result = await this.lsRpc.setExecutionEnvironment(this.id, sent)
         if (!result.ok) return result
-        state.environment = this._executionEnvironment
+        state.environment = sent
         return Ok()
       }
 

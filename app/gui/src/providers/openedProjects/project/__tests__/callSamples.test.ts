@@ -105,7 +105,12 @@ function setup(
       return
     }
     const reply = () => server.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
-    if (holdAck && message.method === 'executionContext/setCallSamples') heldAcks.push(reply)
+    if (
+      holdAck &&
+      (message.method === 'executionContext/setCallSamples' ||
+        message.method === 'executionContext/setExecutionEnvironment')
+    )
+      heldAcks.push(reply)
     else queueMicrotask(reply)
   })
   /** Acknowledge what was held, and acknowledge the rest at once from now on. */
@@ -139,8 +144,23 @@ function setup(
   const sampleRequests = () =>
     requests.filter((r) => r.method === 'executionContext/setCallSamples').map((r) => r.params)
   const methods = () => requests.map((r) => r.method)
+  const environmentRequests = () =>
+    requests
+      .filter((r) => r.method === 'executionContext/setExecutionEnvironment')
+      .map((r) => r.params.executionEnvironment)
   const creations = () => requests.filter((r) => r.method === 'executionContext/create').length
-  return { ls, context, notify, sampleRequests, creations, methods, releaseAck, holdAcks, slots }
+  return {
+    ls,
+    context,
+    notify,
+    sampleRequests,
+    creations,
+    methods,
+    releaseAck,
+    holdAcks,
+    slots,
+    environmentRequests,
+  }
 }
 
 /** A body value in the item shape of `expressionUpdates`. */
@@ -901,4 +921,14 @@ test('an ordinary visualization is attached while the acknowledgment of a set is
   // The body one follows the acknowledgment.
   ctx.releaseAck()
   await vi.waitFor(() => expect(ctx.slots()).toHaveLength(2))
+})
+
+test('the environment recorded is the one that was sent: a mode changed back meanwhile is sent again', async () => {
+  const ctx = setup({ holdAck: true })
+  ctx.context.executionEnvironment = 'Live'
+  await vi.waitFor(() => expect(ctx.environmentRequests()).toEqual(['Live']))
+  // Back to design while the request for live is in flight, then the acknowledgment arrives.
+  ctx.context.executionEnvironment = 'Design'
+  ctx.releaseAck()
+  await vi.waitFor(() => expect(ctx.environmentRequests()).toEqual(['Live', 'Design']))
 })
