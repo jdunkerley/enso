@@ -14,7 +14,9 @@ import java.util.UUID
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.FiniteDuration
 
-/** A request handler for replacing the selected calls of a context.
+/** A request handler for replacing the selected calls of a context. It
+  * never retries: a retried older set could replace a newer one, so the
+  * client retries the whole set itself.
   *
   * @param runtimeFailureMapper mapper for runtime failures
   * @param timeout request timeout
@@ -27,7 +29,7 @@ final class SetCallSamplesContextHandler(
 ) extends ApiHandlerWithRetries[
       Api.SetCallSamplesRequest,
       Api.SetCallSamplesResponse
-    ](runtime, timeout)
+    ](runtime, timeout, 0)
     with Actor
     with LazyLogging
     with UnhandledLogging {

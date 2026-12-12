@@ -1,6 +1,6 @@
 package org.enso.interpreter.instrument
 
-import org.enso.interpreter.service.CallSampleSession
+import org.enso.polyglot.debugger.IdExecutionService.SamplingSession
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.{ExpressionId, StackItem}
 
@@ -29,7 +29,15 @@ case class ExecutionContextState(
     mutable.Map()
 
   /** The instrument bindings kept between the runs that sample lambdas. */
-  var callSampleSession: Option[CallSampleSession] = None
+  var callSampleSession: Option[SamplingSession] = None
+
+  /** Changes each time a selection change supersedes the running job (Note
+    * [A Superseded Run Writes No Cache] in ExecutionService).
+    */
+  val callSampleGeneration = new java.util.concurrent.atomic.AtomicLong()
+
+  /** The receive order of the last applied SetCallSamplesRequest. */
+  var lastCallSampleOrder: Long = 0
 
   /** The last snapshot number given to a stored sample. */
   var lastCallSampleSnapshot: Long = 0
@@ -64,15 +72,19 @@ object CallSampleParams {
 /** What the last run that reported a selected lambda found.
   *
   * @param sample the entry the run sent
-  * @param resolved whether the run found the lambda in the function it ran
+  * @param resolved whether the sample answers its selection while the code
+  *                 is unchanged: false only for a run that did not look
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
+  * @param seenLambda for `notFound`: the IR id of the lambda the id named when
+  *                   the run looked, if any
   */
 final case class StoredSample(
   sample: Api.CallSample,
   resolved: Boolean,
   values: Map[ExpressionId, AnyRef],
-  bodyIds: Set[ExpressionId]
+  bodyIds: Set[ExpressionId],
+  seenLambda: Option[java.util.UUID] = None
 ) {
 
   /** Whether this sample answers a selection of the given call. */

@@ -5,7 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.UUID;
-import org.enso.interpreter.service.CallSampleSession;
+import org.enso.polyglot.debugger.IdExecutionService;
 import org.enso.polyglot.runtime.Runtime$Api$CallSample;
 import org.enso.polyglot.runtime.Runtime$Api$CallSampleStatus$Sampled;
 import org.enso.polyglot.runtime.Runtime$Api$StackItem$LocalCall;
@@ -47,7 +47,17 @@ public class ExecutionContextManagerTest {
             Vector$.MODULE$.empty(),
             Vector$.MODULE$.empty());
     return new StoredSample(
-        sample, true, Map$.MODULE$.<UUID, Object>empty(), Set$.MODULE$.<UUID>empty());
+        sample,
+        true,
+        Map$.MODULE$.<UUID, Object>empty(),
+        Set$.MODULE$.<UUID>empty(),
+        Option.empty());
+  }
+
+  /** Applies a set in the order of its revision. */
+  private static Option<Object> set(
+      ExecutionContextManager manager, UUID contextId, CallSampleParams params) {
+    return manager.setCallSamples(contextId, params, params.revision());
   }
 
   @SuppressWarnings("unchecked")
@@ -67,13 +77,13 @@ public class ExecutionContextManagerTest {
     var b = UUID.randomUUID();
     manager.create(contextId);
 
-    assertEquals(Option.apply(true), manager.setCallSamples(contextId, params(1, a, 2, b, 5)));
-    assertEquals(Option.apply(true), manager.setCallSamples(contextId, params(2, b, 3)));
+    assertEquals(Option.apply(true), set(manager, contextId, params(1, a, 2, b, 5)));
+    assertEquals(Option.apply(true), set(manager, contextId, params(2, b, 3)));
 
     var now = manager.getCallSampleParams(contextId);
     assertEquals(2L, now.revision());
     assertEquals(selections(b, 3), now.selections());
-    assertEquals(Option.empty(), manager.setCallSamples(UUID.randomUUID(), params(3, a, 1)));
+    assertEquals(Option.empty(), set(manager, UUID.randomUUID(), params(3, a, 1)));
   }
 
   @Test
@@ -83,10 +93,10 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     var b = UUID.randomUUID();
     manager.create(contextId);
-    manager.setCallSamples(contextId, params(1, a, 2, b, 5));
+    set(manager, contextId, params(1, a, 2, b, 5));
 
-    assertEquals(Option.apply(false), manager.setCallSamples(contextId, params(2, a, 2)));
-    assertEquals(Option.apply(false), manager.setCallSamples(contextId, params(3)));
+    assertEquals(Option.apply(false), set(manager, contextId, params(2, a, 2)));
+    assertEquals(Option.apply(false), set(manager, contextId, params(3)));
   }
 
   @Test
@@ -95,11 +105,11 @@ public class ExecutionContextManagerTest {
     var contextId = UUID.randomUUID();
     var a = UUID.randomUUID();
     manager.create(contextId);
-    manager.setCallSamples(contextId, params(1, a, 2));
+    set(manager, contextId, params(1, a, 2));
     manager.storeSamples(contextId, samples(stored(a, 2)));
     assertTrue(manager.getStoredSamples(contextId).contains(a));
 
-    manager.setCallSamples(contextId, params(2, a, 3));
+    set(manager, contextId, params(2, a, 3));
 
     assertFalse(manager.getStoredSamples(contextId).contains(a));
   }
@@ -111,10 +121,10 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     var b = UUID.randomUUID();
     manager.create(contextId);
-    manager.setCallSamples(contextId, params(1, a, 2));
+    set(manager, contextId, params(1, a, 2));
     manager.storeSamples(contextId, samples(stored(a, 2)));
 
-    manager.setCallSamples(contextId, params(2, a, 2, b, 1));
+    set(manager, contextId, params(2, a, 2, b, 1));
 
     assertTrue(manager.getStoredSamples(contextId).contains(a));
   }
@@ -126,10 +136,10 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     var b = UUID.randomUUID();
     manager.create(contextId);
-    manager.setCallSamples(contextId, params(1, a, 2, b, 1));
+    set(manager, contextId, params(1, a, 2, b, 1));
     manager.storeSamples(contextId, samples(stored(a, 2), stored(b, 1)));
 
-    manager.setCallSamples(contextId, params(2, b, 1));
+    set(manager, contextId, params(2, b, 1));
 
     assertFalse(manager.getStoredSamples(contextId).contains(a));
     assertTrue(manager.getStoredSamples(contextId).contains(b));
@@ -142,7 +152,7 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     manager.create(contextId);
     // a run started with call 2; the selection moved to 3 while it ran
-    manager.setCallSamples(contextId, params(1, a, 3));
+    set(manager, contextId, params(1, a, 3));
 
     manager.storeSamples(contextId, samples(stored(a, 2)));
 
@@ -155,7 +165,7 @@ public class ExecutionContextManagerTest {
     var contextId = UUID.randomUUID();
     var a = UUID.randomUUID();
     manager.create(contextId);
-    manager.setCallSamples(contextId, params(1, a, 2));
+    set(manager, contextId, params(1, a, 2));
     manager.storeSamples(contextId, samples(stored(a, 2)));
 
     manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
@@ -168,13 +178,65 @@ public class ExecutionContextManagerTest {
     assertEquals(selections(a, 2), manager.getCallSampleParams(contextId).selections());
   }
 
-  private static final class StubSession implements CallSampleSession {
+  private static final class StubSession implements IdExecutionService.SamplingSession {
     int closed;
+
+    @Override
+    public boolean isFor(
+        com.oracle.truffle.api.interop.TruffleObject module,
+        com.oracle.truffle.api.CallTarget entryCallTarget,
+        java.util.List<IdExecutionService.SampledLambda> lambdas) {
+      return false;
+    }
+
+    @Override
+    public IdExecutionService.Counters counters() {
+      return null;
+    }
+
+    @Override
+    public boolean start(IdExecutionService.Callbacks callbacks) {
+      return false;
+    }
+
+    @Override
+    public void stop() {}
 
     @Override
     public void close() {
       closed++;
     }
+  }
+
+  // I6: requests are applied in the order they were received
+  @Test
+  public void anOlderSetReceivedLaterIsDropped() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    manager.create(contextId);
+
+    assertEquals(Option.apply(true), manager.setCallSamples(contextId, params(13, a, 3), 2));
+    assertEquals(Option.apply(false), manager.setCallSamples(contextId, params(12, a, 2), 1));
+
+    assertEquals(13L, manager.getCallSampleParams(contextId).revision());
+    assertEquals(selections(a, 3), manager.getCallSampleParams(contextId).selections());
+  }
+
+  @Test
+  public void aChangedSelectionSupersedesTheRunningJob() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    manager.create(contextId);
+    var generation = manager.getCallSampleGeneration(contextId);
+    var before = generation.get();
+
+    set(manager, contextId, params(1, a, 2));
+    assertEquals(before + 1, generation.get());
+    // removing a selection supersedes nothing
+    set(manager, contextId, params(2));
+    assertEquals(before + 1, generation.get());
   }
 
   @Test

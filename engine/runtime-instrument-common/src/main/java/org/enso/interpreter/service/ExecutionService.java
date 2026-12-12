@@ -177,6 +177,8 @@ public final class ExecutionService {
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
    * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null} when
    *     no lambda is selected
+   * @param stillCurrentOrNull whether the run may still write the cache, or {@code null} (Note [A
+   *     Superseded Run Writes No Cache])
    * @return computation of call to a function
    */
   public CompletionStage<Object> execute(
@@ -194,7 +196,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
-      CallSampleRun callSampleRunOrNull) {
+      CallSampleRun callSampleRunOrNull,
+      java.util.function.BooleanSupplier stillCurrentOrNull) {
     return submitExecutionWithCacheAccess(
         cache,
         (cacheMut) -> {
@@ -202,7 +205,9 @@ public final class ExecutionService {
               new ExecutionCallbacks(
                   visualizationHolder,
                   nextExecutionItem,
-                  cacheMut,
+                  stillCurrentOrNull == null
+                      ? cacheMut
+                      : new SupersededRunCache(cacheMut, stillCurrentOrNull),
                   methodCallsCache,
                   syncState,
                   expressionExecutionState,
@@ -266,9 +271,11 @@ public final class ExecutionService {
             eventNodeFactory.ifPresent(EventBinding::dispose);
             samplingBinding.ifPresent(EventBinding::dispose);
             if (session != null) {
+              // disposes it if the context closed it meanwhile
               session.stop();
             }
             if (callSampleRunOrNull != null) {
+              // Note [A Sampled Value Is Described After The Program] in CallSampleRun
               callSampleRunOrNull.finish();
             }
             if (prevEnv != null) {
@@ -322,6 +329,7 @@ public final class ExecutionService {
    * @param onCachedCallback the consumer of the cached value events
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
    * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null}
+   * @param stillCurrentOrNull whether the run may still write the cache, or {@code null}
    * @return computation of execution
    */
   public CompletionStage<Object> execute(
@@ -340,7 +348,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
-      CallSampleRun callSampleRunOrNull)
+      CallSampleRun callSampleRunOrNull,
+      java.util.function.BooleanSupplier stillCurrentOrNull)
       throws ArityException,
           TypeNotFoundException,
           MethodNotFoundException,
@@ -368,7 +377,87 @@ public final class ExecutionService {
                 onComputedCallback,
                 onCachedCallback,
                 onExecutedVisualizationCallback,
-                callSampleRunOrNull));
+                callSampleRunOrNull,
+                stillCurrentOrNull));
+  }
+
+  /* Note [A Superseded Run Writes No Cache]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * When a selection is added or changed, SetCallSamplesCmd aborts the
+   * context's running job, but its guest code goes on (until #980). The next
+   * run invalidates the hosts of the changed selection; if the superseded
+   * run then put a host back into the cache, the next run would take it from
+   * there, never call the lambda, and answer `notEvaluated` without having
+   * looked. So each run checks, before every cache write, that no later
+   * selection change superseded it (a generation number per context); a
+   * superseded run's writes are dropped. Its reads and its results are
+   * unchanged, and a context whose selections never change always writes.
+   */
+
+  /** The cache of a run, which drops the writes once the run is superseded. */
+  private static final class SupersededRunCache implements RuntimeCache.Mutable {
+    private final RuntimeCache.Mutable cache;
+    private final java.util.function.BooleanSupplier current;
+
+    SupersededRunCache(RuntimeCache.Mutable cache, java.util.function.BooleanSupplier current) {
+      this.cache = cache;
+      this.current = current;
+    }
+
+    @Override
+    public RuntimeCache cache() {
+      return cache.cache();
+    }
+
+    @Override
+    public void clear() {
+      cache.clear();
+    }
+
+    @Override
+    public boolean isBindingExpression(UUID uuid) {
+      return cache.isBindingExpression(uuid);
+    }
+
+    @Override
+    public Object get(UUID key) {
+      return cache.get(key);
+    }
+
+    @Override
+    public RuntimeCache.CacheOfferResult offer(UUID key, Object value) {
+      return current.getAsBoolean()
+          ? cache.offer(key, value)
+          : new RuntimeCache.CacheOfferResult(true, false);
+    }
+
+    @Override
+    public org.enso.interpreter.instrument.TypeInfo putType(
+        UUID key, org.enso.interpreter.instrument.TypeInfo typeInfo) {
+      return current.getAsBoolean() ? cache.putType(key, typeInfo) : cache.getType(key);
+    }
+
+    @Override
+    public org.enso.interpreter.instrument.TypeInfo getType(UUID key) {
+      return cache.getType(key);
+    }
+
+    @Override
+    public FunctionCallInfo getCall(UUID key) {
+      return cache.getCall(key);
+    }
+
+    @Override
+    public FunctionCallInfo putCall(UUID key, FunctionCallInfo call) {
+      return current.getAsBoolean() ? cache.putCall(key, call) : cache.getCall(key);
+    }
+
+    @Override
+    public void updateEnterable(UUID key, FunctionCallInstrumentationNode.FunctionCall call) {
+      if (current.getAsBoolean()) {
+        cache.updateEnterable(key, call);
+      }
+    }
   }
 
   /**

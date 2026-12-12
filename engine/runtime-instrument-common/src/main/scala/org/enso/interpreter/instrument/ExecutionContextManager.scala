@@ -209,30 +209,64 @@ class ExecutionContextManager {
     * the stored samples of the lambdas that are no longer selected or whose
     * call changed.
     *
+    * Requests are applied in the order they were received: one received
+    * before the set in force is dropped (a later set replaced it).
+    *
     * @param contextId the identifier of the execution context
     * @param params the new selections
+    * @param order the receive order of the request
     * @return whether some selection was added or its call changed, or `None`
     *         if the context does not exist
     */
   def setCallSamples(
     contextId: ContextId,
-    params: CallSampleParams
+    params: CallSampleParams,
+    order: Long
   ): Option[Boolean] =
     synchronized {
       contexts.get(contextId).map { state =>
-        val before = state.callSampleParams.selections
-        state.callSampleParams = params
-        state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
-          params.selections.get(lambdaId).contains(stored.sample.requestedCall)
-        }
-        if (params.selections.isEmpty) {
-          // without selections the runs bind as without sampling
-          state.closeCallSampleSession()
-        }
-        params.selections.exists { case (lambdaId, call) =>
-          !before.get(lambdaId).contains(call)
-        }
+        if (order <= state.lastCallSampleOrder) false
+        else applyCallSamples(state, params, order)
       }
+    }
+
+  private def applyCallSamples(
+    state: ExecutionContextState,
+    params: CallSampleParams,
+    order: Long
+  ): Boolean = {
+    state.lastCallSampleOrder = order
+    val before = state.callSampleParams.selections
+    state.callSampleParams = params
+    state.callSampleStore.filterInPlace { case (lambdaId, stored) =>
+      params.selections.get(lambdaId).contains(stored.sample.requestedCall)
+    }
+    if (params.selections.isEmpty) {
+      // without selections the runs bind as without sampling
+      state.closeCallSampleSession()
+    }
+    val changed = params.selections.exists { case (lambdaId, call) =>
+      !before.get(lambdaId).contains(call)
+    }
+    if (changed) {
+      // Note [A Superseded Run Writes No Cache] in ExecutionService
+      state.callSampleGeneration.incrementAndGet()
+    }
+    changed
+  }
+
+  /** @param contextId the identifier of the execution context
+    * @return the generation counter of the context's runs (Note [A Superseded
+    *         Run Writes No Cache] in ExecutionService)
+    */
+  def getCallSampleGeneration(
+    contextId: ContextId
+  ): java.util.concurrent.atomic.AtomicLong =
+    synchronized {
+      contexts
+        .get(contextId)
+        .map(_.callSampleGeneration)
+        .getOrElse(new java.util.concurrent.atomic.AtomicLong())
     }
 
   /** @param contextId the identifier of the execution context
@@ -295,7 +329,7 @@ class ExecutionContextManager {
     */
   def getCallSampleSession(
     contextId: ContextId
-  ): Option[org.enso.interpreter.service.CallSampleSession] =
+  ): Option[org.enso.polyglot.debugger.IdExecutionService.SamplingSession] =
     synchronized {
       contexts.get(contextId).flatMap(_.callSampleSession)
     }
@@ -308,7 +342,9 @@ class ExecutionContextManager {
     */
   def setCallSampleSession(
     contextId: ContextId,
-    session: Option[org.enso.interpreter.service.CallSampleSession]
+    session: Option[
+      org.enso.polyglot.debugger.IdExecutionService.SamplingSession
+    ]
   ): Boolean =
     synchronized {
       contexts.get(contextId) match {

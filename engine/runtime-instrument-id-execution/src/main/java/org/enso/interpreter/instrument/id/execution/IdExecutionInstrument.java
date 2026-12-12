@@ -442,11 +442,15 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
    * context keeps both bindings from one run to the next: a run starts the
    * session with its callbacks and counters (on its own thread) and stops
    * it at its end; between runs, and for any other thread, the nodes do
-   * nothing. The session is made for one function, module and set of
+   * nothing, and the counters hold no listener (so an idle session keeps no
+   * run's values). The session is made for one function, module and set of
    * lambdas; the context closes it when they change, when it is destroyed,
-   * when its stack changes, or when no lambda is selected. A run that finds
-   * the session in use (a superseded run still going) binds for itself, as
-   * without a session.
+   * when its stack changes, or when no lambda is selected. A session in use
+   * is never disposed under its run: closing it then only refuses further
+   * starts, and the run disposes it when it stops, so its regular events,
+   * cache writes and per-node execution environments end as without a
+   * selection. A run that finds the session in use (a superseded run still
+   * going) binds for itself, as without a session.
    */
 
   @Override
@@ -485,7 +489,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final EventBinding<ExecutionEventNodeFactory> regular;
     private final EventBinding<ExecutionEventNodeFactory> sampling;
     private final Counters counters;
+    // no further start; disposed when the run using it stops
     private boolean closed;
+    private boolean disposed;
 
     KeptSession(
         Module module,
@@ -537,16 +543,26 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       if (factory.owner == Thread.currentThread()) {
         factory.owner = null;
         counters.owner = null;
+        counters.listener = null;
         callbacks.current = NO_CALLBACKS;
+        if (closed) {
+          dispose();
+        }
       }
     }
 
     @Override
     public synchronized void close() {
-      if (!closed) {
-        closed = true;
-        factory.owner = null;
-        counters.owner = null;
+      closed = true;
+      if (factory.owner == null) {
+        dispose();
+      }
+    }
+
+    private void dispose() {
+      if (!disposed) {
+        disposed = true;
+        counters.listener = null;
         regular.dispose();
         sampling.dispose();
         OPEN_SAMPLING_SESSIONS.decrementAndGet();

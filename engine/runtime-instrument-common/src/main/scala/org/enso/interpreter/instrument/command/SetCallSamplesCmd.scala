@@ -21,6 +21,10 @@ class SetCallSamplesCmd(
   request: Api.SetCallSamplesRequest
 ) extends AsynchronousCommand(maybeRequestId) {
 
+  // commands are made in the order the requests arrive; they may run in
+  // another order, so the manager applies them by this one
+  private val order = SetCallSamplesCmd.nextOrder.incrementAndGet()
+
   /** @inheritdoc */
   override def executeAsynchronously(implicit
     ctx: RuntimeContext,
@@ -53,7 +57,11 @@ class SetCallSamplesCmd(
             request.revision,
             request.selections.map(s => s.expressionId -> s.call).toMap
           )
-          ctx.contextManager.setCallSamples(request.contextId, params) match {
+          ctx.contextManager.setCallSamples(
+            request.contextId,
+            params,
+            order
+          ) match {
             case None =>
               // the context was destroyed since it was looked up
               reply(Api.ContextNotExistError(request.contextId))
@@ -100,6 +108,8 @@ class SetCallSamplesCmd(
 }
 
 object SetCallSamplesCmd {
+
+  private val nextOrder = new java.util.concurrent.atomic.AtomicLong()
 
   /** The error that refuses a request, if it is invalid: a call below 1, or a
     * lambda selected twice.

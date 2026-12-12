@@ -171,14 +171,6 @@ public interface IdExecutionService {
     void onCreated(int lambda);
 
     /**
-     * The sampled call of the lambda ended.
-     *
-     * @param lambda the lambda's index
-     * @param failed whether the call returned a dataflow error or was left by a panic
-     */
-    void onSampledCallEnd(int lambda, boolean failed);
-
-    /**
      * An expression of the lambda's body completed during the sampled call.
      *
      * @param lambda the lambda's index
@@ -243,7 +235,7 @@ public interface IdExecutionService {
     // per lambda and depth: the number of the running call, or 0 if it is not counted
     private final int[][] numbers;
 
-    /** Receives the creations, the end of the sampled calls and the values. */
+    /** Receives the creations and the values; {@code null} between runs. */
     public SampleListener listener;
 
     /** The thread that runs the execution. */
@@ -383,7 +375,6 @@ public interface IdExecutionService {
       if (sampledDepth[lambda] == at) {
         sampledDepth[lambda] = 0;
         continuing[lambda] = tailCall;
-        sampledCallEnded(lambda, failedCall);
       }
     }
 
@@ -401,11 +392,6 @@ public interface IdExecutionService {
     @CompilerDirectives.TruffleBoundary
     private void notifyCreated(int lambda) {
       listener.onCreated(lambda);
-    }
-
-    @CompilerDirectives.TruffleBoundary
-    private void sampledCallEnded(int lambda, boolean failedCall) {
-      listener.onSampledCallEnd(lambda, failedCall);
     }
 
     @CompilerDirectives.TruffleBoundary
@@ -463,10 +449,16 @@ public interface IdExecutionService {
      */
     boolean start(Callbacks callbacks);
 
-    /** Ends the current thread's use of the session: its nodes do nothing until the next start. */
+    /**
+     * Ends the current thread's use of the session: its nodes do nothing until the next start, and
+     * the counters forget the run's listener.
+     */
     void stop();
 
-    /** Disposes both bindings. */
+    /**
+     * Disposes both bindings, or, while a run uses them, makes the session refuse any further start
+     * and disposes them when that run stops (Note [A Sampling Session Keeps Both Bindings]).
+     */
     @Override
     void close();
   }

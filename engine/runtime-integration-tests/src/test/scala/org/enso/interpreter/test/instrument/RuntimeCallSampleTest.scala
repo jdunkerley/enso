@@ -1731,6 +1731,12 @@ class RuntimeCallSampleTest
     )
     val interrupted = receiveInterrupted(contextId, interrupt)
     bodyRuns should be < 20
+    // I7: an interrupted run ends with executionComplete, as on develop, and
+    // sends no call samples; the selection stays pending until the next run
+    interrupted.collect {
+      case Api.Response(_, Api.ExecutionComplete(`contextId`))  => "complete"
+      case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => "failed"
+    } shouldEqual Seq("complete")
     sampleUpdates(interrupted) shouldBe empty
     visualizationTexts(interrupted, visBody) shouldBe empty
 
@@ -2600,6 +2606,400 @@ class RuntimeCallSampleTest
     val responses = recompute(contextId)
     sampleUpdates(responses) shouldBe empty
     openSessions shouldEqual before
+  }
+
+  // === Council round 1 =====================================================
+
+  /** Receives messages until the end of the next execution of the context,
+    * keeping everything received before it.
+    */
+  private def receiveUntilEnd(contextId: UUID): List[Api.Response] =
+    receiveExecution(contextId)
+
+  /** Waits until the lambda's body has printed `call` at least `n` times. */
+  private def awaitBodyRuns(n: Int): Unit = {
+    val deadline = System.currentTimeMillis() + 60000
+    while (bodyRuns < n) {
+      if (System.currentTimeMillis() > deadline) {
+        fail(s"The body did not run $n times")
+      }
+      Thread.sleep(20)
+    }
+  }
+
+  // C1: a session in use by a run is never disposed under it
+  it should "keep a run's bindings when the selections are cleared while it runs" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 100\n        item * 2"
+    val program = new Program(
+      s"""    prices = (1.up_to 11).to_vector
+         |    result = prices.map $lambda
+         |    after = Output.is_enabled
+         |    IO.println after
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("after", "after = Output.is_enabled", "Output.is_enabled")
+      ),
+      header =
+        "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    setCallSamples(contextId, program.id("lambda") -> 1)
+    furtherRuns(contextId)
+
+    // the host runs in the live environment; the selections are cleared
+    // while it does
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(
+            Api.InvalidatedExpressions.Expressions(
+              Vector(program.id("result")),
+              "test"
+            )
+          ),
+          None,
+          Seq(
+            Api.ExpressionConfig(
+              program.id("result"),
+              Some(Api.ExecutionEnvironment.Live())
+            )
+          )
+        )
+      )
+    )
+    awaitBodyRuns(3)
+    sendCallSamples(contextId)
+    val responses = receiveUntilEnd(contextId)
+    responses.last shouldEqual context.executionComplete(contextId)
+    // the live environment of `result` ended with it, as without a selection
+    context.out.toString(StandardCharsets.UTF_8).linesIterator.toList should
+    contain("False")
+    context.out.toString(StandardCharsets.UTF_8).linesIterator.toList should
+    not contain "True"
+    // the expressions after the host are reported
+    updatesFor(responses, program.id("result")) should not be empty
+  }
+
+  // C2: describing a sampled value runs no guest code inside the program
+  it should "not run a value's description inside the observed run" in {
+    val lambda =
+      "item->\n        w = Warning.attach (Noisy.Value item) item\n        Warning.clear w"
+    val program = new Program(
+      s"""    IO.println "start"
+         |    prices = [1, 2, 3]
+         |    result = prices.map $lambda
+         |    IO.println "end"
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        (
+          "w",
+          "Warning.attach (Noisy.Value item) item",
+          "Warning.attach (Noisy.Value item) item"
+        )
+      ),
+      trailer =
+        "\ntype Noisy\n    Value x\n\n    to_display_text self =\n        IO.println \"noisy\"\n        \"noisy \" + self.x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    def noisyWithin(): Int = {
+      val lines =
+        context.out.toString(StandardCharsets.UTF_8).linesIterator.toList
+      lines
+        .dropWhile(_ != "start")
+        .takeWhile(_ != "end")
+        .count(_ == "noisy")
+    }
+    context.out.reset()
+    recompute(contextId)
+    val unsampled = noisyWithin()
+
+    context.out.reset()
+    val responses = setCallSamples(contextId, program.id("lambda") -> 2)
+    noisyWithin() shouldEqual unsampled
+    // the value is still described, with its warning
+    valueIn(sampleOf(responses, program.id("lambda")), program.id("w"))
+      .map(_.payload) should matchPattern {
+      case Some(Api.ExpressionUpdate.Payload.Value(Some(_), _)) =>
+    }
+  }
+
+  // I1: the counts of a stored sample are whole or replayed whole
+  private def twoPlacesProgram: Program = {
+    val lambda = "item-> item * rate"
+    new Program(
+      s"""    rate = 2
+         |    f = $lambda
+         |    first = (log "first" [1, 2]).map f
+         |    second = (log "second" [100, 200]).map f
+         |    first + second
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("body", lambda, "item * rate"),
+        (
+          "first",
+          "(log \"first\" [1, 2]).map f",
+          "(log \"first\" [1, 2]).map f"
+        ),
+        (
+          "second",
+          "(log \"second\" [100, 200]).map f",
+          "(log \"second\" [100, 200]).map f"
+        )
+      ),
+      trailer = "\nlog name xs =\n    IO.println name\n    xs\n"
+    )
+  }
+
+  it should "count every call again when only one of the lambda's hosts runs again" in {
+    val program   = twoPlacesProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    briefs(setCallSamples(contextId, lambdaId -> 3)) shouldEqual Seq(
+      sampled(lambdaId, 3, 4)
+    )
+
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(
+            Api.InvalidatedExpressions.Expressions(
+              Vector(program.id("second")),
+              "test"
+            )
+          ),
+          None,
+          Seq()
+        )
+      )
+    )
+    context.out.reset()
+    val recomputed = receiveExecution(contextId)
+    // the stored sample cannot be replayed whole: every host runs again
+    outputCount("first") shouldEqual 1
+    briefs(recomputed) shouldEqual Seq(sampled(lambdaId, 3, 4))
+  }
+
+  it should "not send a stored sample again when one host ran again with no calls" in {
+    val program   = twoPlacesProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    briefs(setCallSamples(contextId, lambdaId -> 3)) shouldEqual Seq(
+      sampled(lambdaId, 3, 4)
+    )
+
+    // as the IDE does, the edit comes with the id of the edited expression
+    val at       = program.position("[100, 200]")
+    val newCode  = program.code.replace("[100, 200]", "[]")
+    val edited   = "(log \"second\" []).map f"
+    val editedAt = newCode.indexOf(edited)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(
+            model.TextEdit(
+              model.Range(
+                at,
+                model.Position(at.line, at.character + "[100, 200]".length)
+              ),
+              "[]"
+            )
+          ),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(editedAt, editedAt + edited.length) ->
+                program.id("second")
+              )
+            )
+          )
+        )
+      )
+    )
+    briefs(receiveExecution(contextId)) shouldEqual Seq(
+      notReached(lambdaId, 3, 2)
+    )
+  }
+
+  // I3: a `notFound` the run looked for answers the selection
+  it should "not run the caller's host again for a selection not found in an entered function" in {
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = (host_of prices).map item-> item * 2
+         |    other = helper 5
+         |    result
+         |""".stripMargin,
+      Seq(
+        (
+          "result",
+          "(host_of prices).map item-> item * 2",
+          "(host_of prices).map item-> item * 2"
+        ),
+        ("lambda", "item-> item * 2", "item-> item * 2"),
+        ("other", "other = helper 5", "helper 5")
+      ),
+      trailer =
+        "\nhost_of xs =\n    IO.println \"host\"\n    xs\n\nhelper x = x + 1\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    setCallSamples(contextId, lambdaId -> 2)
+    briefs(
+      push(contextId, Api.StackItem.LocalCall(program.id("other")))
+    ) shouldEqual Seq(notFound(lambdaId, 2))
+
+    context.out.reset()
+    briefs(recompute(contextId)) shouldEqual Seq(notFound(lambdaId, 2))
+    briefs(recompute(contextId)) shouldEqual Seq(notFound(lambdaId, 2))
+    outputCount("host") shouldEqual 0
+  }
+
+  // I4: the untagged nodes of an unselected lambda nested in a selected one
+  // do not end the continuation of the selected one's sampled call
+  it should "count a selected inner lambda through a nested unselected lambda with branches" in {
+    val outer =
+      "row->\n        inner = v-> v * 10\n        row.map cell->\n            x = if cell > 0 then cell else 0\n            inner x"
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("outer", outer, outer),
+        ("inner", "inner = v-> v * 10", "v-> v * 10"),
+        ("branch", "then cell else", "cell"),
+        ("mainLast", "    result\n", "result")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val responses = setCallSamples(
+      contextId,
+      program.id("outer") -> 2,
+      program.id("inner") -> 1
+    )
+    briefs(responses) should contain theSameElementsAs Seq(
+      sampled(program.id("outer"), 2, 2),
+      sampled(program.id("inner"), 1, 3)
+    )
+  }
+
+  // I4: a closure that escapes the tail call is not counted once the program
+  // has moved on (the expression that returned it has an id, as in the IDE)
+  it should "not count an escaped closure of a sampled call invoked after its host" in {
+    val outer =
+      "row->\n        inner = v-> v * 10\n        @Tail_Call identity inner"
+    val program = new Program(
+      s"""    rows = [[1, 2], [10, 20, 30]]
+         |    closures = rows.map $outer
+         |    applied = closures.map c-> c 1
+         |    applied
+         |""".stripMargin,
+      Seq(
+        ("closures", s"rows.map $outer", s"rows.map $outer"),
+        ("outer", outer, outer),
+        ("inner", "inner = v-> v * 10", "v-> v * 10"),
+        ("applied", "closures.map c-> c 1", "closures.map c-> c 1")
+      ),
+      trailer = "\nidentity x = x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val responses = setCallSamples(
+      contextId,
+      program.id("outer") -> 2,
+      program.id("inner") -> 1
+    )
+    briefs(responses) should contain theSameElementsAs Seq(
+      sampled(program.id("outer"), 2, 2),
+      notReached(program.id("inner"), 1, 0)
+    )
+  }
+
+  // I5: a visualization of an untagged body expression shows only the
+  // sampled call's value
+  it should "not evaluate a visualization of an untagged body expression on other calls" in {
+    val lambda =
+      "item->\n        r = if item > 10 then item * 2 else item - 1\n        r"
+    val program = lambdaProgram(
+      "[12.5, 8, 20]",
+      s"prices.map $lambda",
+      Seq(("lambda", lambda, lambda), ("big", lambda, "item * 2"))
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val (visBig, _) = attachToText(contextId, program.id("big"))
+    val lambdaId    = program.id("lambda")
+
+    // call 2 (8) takes the other branch
+    val second = setCallSamples(contextId, lambdaId -> 2)
+    visualizationTexts(second, visBig) shouldBe empty
+    unavailableIn(sampleOf(second, lambdaId), program.id("big")) shouldEqual
+    Some(Api.UnavailableReason.NotExecuted())
+
+    val third = setCallSamples(contextId, lambdaId -> 3)
+    visualizationTexts(third, visBig) shouldEqual Seq("40")
+  }
+
+  // I9: an idle session does not keep the last run's values
+  it should "not keep a sampled value once its selection is removed" in {
+    val lambda =
+      "item->\n        sb = StringBuilder.new\n        keep = Polyglot.invoke Java_System.getProperties \"put\" [\"cs-weak\", WeakReference.new sb]\n        item"
+    val program = new Program(
+      s"""    prices = [1, 2, 3]
+         |    result = prices.map $lambda
+         |    other = [1].map x-> x + 1
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", lambda, lambda),
+        ("sb", "sb = StringBuilder.new", "StringBuilder.new"),
+        ("other", "x-> x + 1", "x-> x + 1")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.StringBuilder\npolyglot java import java.lang.System as Java_System\npolyglot java import java.lang.ref.WeakReference\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    // the last call's builder is the sampled one and the one referenced
+    setCallSamples(
+      contextId,
+      program.id("lambda") -> 3,
+      program.id("other")  -> 1
+    )
+    setCallSamplesNoRun(contextId, program.id("other") -> 1)
+
+    val reference = System.getProperties
+      .get("cs-weak")
+      .asInstanceOf[java.lang.ref.WeakReference[AnyRef]]
+    reference should not be null
+    val deadline = System.currentTimeMillis() + 20000
+    while (reference.get() != null && System.currentTimeMillis() < deadline) {
+      System.gc()
+      Thread.sleep(100)
+    }
+    reference.get() shouldBe null
   }
 
   // === Benchmark ===========================================================
