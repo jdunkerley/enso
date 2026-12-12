@@ -55,18 +55,18 @@ export function useFrames(
   bodyNotRun: (hostId: NodeId) => boolean = () => false,
 ) {
   /**
-   * The measured width of each frame's input chips, by host and parameter name: a width stays with
-   * its parameter when the parameters are reordered.
+   * The measured width of each frame's input chips, by host and position: two parameters may have
+   * the same name (`_-> _-> …`). A chip that changes its parameter is measured again.
    */
-  const inputWidths = shallowReactive(new Map<NodeId, ReadonlyMap<string, number>>())
+  const inputWidths = shallowReactive(new Map<NodeId, ReadonlyMap<number, number>>())
 
   /** Record the measured width of the chip of a frame's parameter; `undefined` when it is gone. */
-  function setInputWidth(hostId: NodeId, name: string, width: number | undefined) {
+  function setInputWidth(hostId: NodeId, index: number, width: number | undefined) {
     const old = inputWidths.get(hostId)
-    if (old?.get(name) === width) return
+    if (old?.get(index) === width) return
     const widths = new Map(old)
-    if (width == null) widths.delete(name)
-    else widths.set(name, width)
+    if (width == null) widths.delete(index)
+    else widths.set(index, width)
     if (widths.size === 0) inputWidths.delete(hostId)
     else inputWidths.set(hostId, widths)
   }
@@ -81,7 +81,7 @@ export function useFrames(
     const widths = inputWidths.get(hostId)
     return (
       frame.body.every((line) => bareSize(asNodeId(line.externalId)) != null) &&
-      frame.inputs.every((input) => widths?.has(input.name))
+      frame.inputs.every((_, index) => widths?.has(index))
     )
   }
 
@@ -108,7 +108,7 @@ export function useFrames(
       hostNode: new Rect(host.position, bare),
       hostMessage: hasMessage(hostId),
       inputNames: frame.inputs.map((input) => input.name),
-      inputWidths: frame.inputs.map((input) => inputWidths.get(hostId)?.get(input.name)),
+      inputWidths: frame.inputs.map((_, index) => inputWidths.get(hostId)?.get(index)),
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
         return {

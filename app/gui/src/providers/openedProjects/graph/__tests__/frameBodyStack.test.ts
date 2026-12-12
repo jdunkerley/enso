@@ -46,7 +46,7 @@ function layoutWith(saved: Partial<Record<(typeof LINES)[number], { x: number; y
   store.nodeBareSizes.set(nodeId('host'), new Vec2(160, 32))
   store.db.nodeIdToNode.get(nodeId('host'))!.position = new Vec2(0, 100)
   for (const name of LINES) store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
-  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  store.setFrameInputWidth(nodeId('host'), 0, 48)
   return { ...ctx, body: () => store.openFrames.get(nodeId('host'))!.layout.body }
 }
 

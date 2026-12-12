@@ -52,15 +52,15 @@ test.each(['item', 'item : Integer'])(
   },
 )
 
-test("a chip's measured width belongs to its parameter, not to its place", async () => {
-  // Two parameters: reordering them in the code moves each chip, and its width moves with it.
+test("a chip's measured width belongs to its place: two parameters may have the same name", async () => {
+  // `x-> x-> …`: the names say nothing about which chip is which.
   const text = `main =
     prices = [12.5, 8, 20]
-    result = prices.fold 0 accumulator-> item-> accumulator + item
+    result = prices.fold 0 x-> x-> x
     result
 `
   const from = text.indexOf('prices.fold')
-  const to = text.indexOf('accumulator + item') + 'accumulator + item'.length
+  const to = text.indexOf('x-> x-> x') + 'x-> x-> x'.length
   const { store, nodeId } = setupFrameStore(
     text,
     { host: SourceRange.unsafeFromBounds(from, to) },
@@ -72,8 +72,8 @@ test("a chip's measured width belongs to its parameter, not to its place", async
   assert(host != null)
   host.position = new Vec2(0, 0)
   store.updateNodeRect(hostId, new Rect(new Vec2(0, 0), new Vec2(160, 32)))
-  store.setFrameInputWidth(hostId, 'item', 300)
-  store.setFrameInputWidth(hostId, 'accumulator', 90)
+  store.setFrameInputWidth(hostId, 1, 300)
+  store.setFrameInputWidth(hostId, 0, 90)
   await nextTick()
   const inputs = store.openFrames.get(hostId)?.layout.inputs
   expect(inputs?.map((chip) => chip.width)).toEqual([90, 300])

@@ -87,25 +87,27 @@ const inputs = computed(() =>
     const rect = layout.value.inputs[index]
     // The chip is as wide as its name: it is measured, and the layout places the next one after it.
     return {
+      index,
       name: input.name,
       style: rect && { ...relative(rect.pos), height: `${rect.height}px` },
     }
   }),
 )
 
-function setInputWidth(name: string, width: number | undefined) {
-  graph.setFrameInputWidth(props.openFrame.hostId, name, width)
+function setInputWidth(index: number, width: number | undefined) {
+  graph.setFrameInputWidth(props.openFrame.hostId, index, width)
 }
-// A renamed parameter's chip is measured afresh; the old name's width is forgotten.
+// A parameter that is gone leaves its place's width behind: forgotten. (A renamed one is measured
+// afresh by its chip.)
 watch(
-  () => props.openFrame.frame.inputs.map((input) => input.name),
-  (names, before) => {
-    for (const name of before ?? []) if (!names.includes(name)) setInputWidth(name, undefined)
+  () => props.openFrame.frame.inputs.length,
+  (count, before) => {
+    for (let index = count; index < (before ?? 0); index++) setInputWidth(index, undefined)
   },
 )
 // Reopened, the chips are measured afresh.
 onUnmounted(() =>
-  props.openFrame.frame.inputs.forEach((input) => setInputWidth(input.name, undefined)),
+  props.openFrame.frame.inputs.forEach((_, index) => setInputWidth(index, undefined)),
 )
 </script>
 
@@ -138,10 +140,10 @@ onUnmounted(() =>
     </div>
     <FrameInputChip
       v-for="input in inputs"
-      :key="input.name"
+      :key="input.index"
       :name="input.name"
       :style="input.style"
-      @measured="setInputWidth(input.name, $event)"
+      @measured="setInputWidth(input.index, $event)"
     />
     <FrameInputChip
       class="returnChip"

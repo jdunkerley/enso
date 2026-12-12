@@ -49,7 +49,7 @@ function setup(afterY: number) {
   place('after', afterY)
   store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 32))
   store.nodeBareSizes.set(nodeId('roundExpr'), new Vec2(160, 32))
-  store.setFrameInputWidth(nodeId('host'), 'item', 48)
+  store.setFrameInputWidth(nodeId('host'), 0, 48)
   const frame = () => store.openFrames.get(nodeId('host'))!
   const frameBottom = () => store.openFrames.get(nodeId('host'))!.layout.rect.bottom
   const savedY = (name: keyof typeof spans) => {
