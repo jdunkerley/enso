@@ -4441,6 +4441,107 @@ class RuntimeCallSampleTest
     visualizationTexts(responses ++ rest, later) shouldEqual Seq("2")
   }
 
+  // Real-engine run 7: the IDE replaces a sampled body's lines and attaches
+  // body visualizations again around the edit. An attach served from the
+  // stored sample evaluated its visualization while the edit's compilation
+  // held the module (no compilation lock), and the compiler failed on the
+  // half-compiled module ("Name occurrence with missing aliasing
+  // information"). The attach takes the read compilation lock to evaluate,
+  // and waits for the sample when it cannot
+  it should "attach body visualizations around an edit that replaces the body without compiler errors" in {
+    context.close()
+    startContext(sequential = false)
+    val body   = "gross = item * rate\n        gross.round"
+    val lambda = s"item->\n        $body"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("round", "gross.round", "gross.round")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    receiveExecution(contextId)
+    val (_, served) = attachServed(contextId, program.id("round"))
+    furtherRuns(contextId)
+    context.logOut.reset()
+
+    // the body is replaced again and again; each edit is followed at once by
+    // an attach on the body, as the IDE does
+    var code  = program.code
+    var shown = body
+    val bodies = Seq(
+      "g = item * rate * 3\n        g.round",
+      "h = item + rate\n        h.round",
+      "g = item * rate * 3\n        g.round"
+    )
+    var lastId = program.id("round")
+    for (next <- bodies) {
+      val at     = code.indexOf(shown)
+      val before = code.substring(0, at)
+      val start = model.Position(
+        before.count(_ == '\n'),
+        at - before.lastIndexOf('\n') - 1
+      )
+      val lines = shown.split("\n", -1)
+      val end   = model.Position(start.line + lines.length - 1, lines.last.length)
+      val newCode =
+        code.substring(0, at) + next + code.substring(at + shown.length)
+      val lastLine  = next.split("\n").last.trim
+      val lastAt    = newCode.indexOf(lastLine, at)
+      val nextId    = UUID.randomUUID()
+      val newLambda = "item->\n        " + next
+      val newHost   = "prices.map " + newLambda
+      val lambdaAt  = newCode.indexOf(newLambda)
+      val hostAt    = newCode.indexOf(newHost)
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            context.pkg.mainFile,
+            Seq(model.TextEdit(model.Range(start, end), next)),
+            execute = true,
+            // as the IDE does: the ids of the nodes that stay, and of the new
+            // line
+            idMap = Some(
+              model.IdMap(
+                Vector(
+                  model.Span(lambdaAt, lambdaAt + newLambda.length) -> lambdaId,
+                  model.Span(hostAt, hostAt + newHost.length) -> program.id(
+                    "result"
+                  ),
+                  model.Span(lastAt, lastAt + lastLine.length) -> nextId
+                )
+              )
+            )
+          )
+        )
+      )
+      sendAttach(contextId, lastId, "x -> x.to_text")
+      sendAttach(contextId, nextId, "x -> x.to_text")
+      code   = newCode
+      shown  = next
+      lastId = nextId
+    }
+    val (_, rest) = drainFor(contextId)
+    val log       = context.logOut.toString(StandardCharsets.UTF_8)
+    log should not include "missing aliasing information"
+    log should not include "CompilerError"
+    // the last body: call 2 is 8 * 2 * 3
+    val (vis, last) = attachServed(contextId, lastId)
+    visualizationTexts(last, vis) shouldEqual Seq("48")
+    served shouldNot be(null)
+    rest shouldNot be(null)
+  }
+
   // === Benchmark ===========================================================
 
   // Not a test: it runs only with ENSO_CALL_SAMPLE_BENCH set, and prints its

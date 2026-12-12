@@ -985,7 +985,10 @@ private[job] object CallSamplesOfRun {
    * The values of a selected lambda's body live only in the context's stored
    * sample (StoredSample.values), never in the value cache. A visualization
    * attached to (or modified on) a body expression is evaluated from there at
-   * once, with no run. When the stored sample answers the selection but has
+   * once, with no run, also while a run holds the compilation lock for
+   * reading; the visualization is evaluated only under the read compilation
+   * lock, never while a compilation rewrites the module (as on develop, it
+   * then waits). When the stored sample answers the selection but has
    * no value for the expression (it is `unavailable`, or the call was not
    * reached or the lambda not called, also by a run that never reached the
    * function), the visualization is registered and told at once, with
@@ -1047,7 +1050,30 @@ private[job] object CallSamplesOfRun {
   )(implicit ctx: RuntimeContext): Option[SampledBody] = {
     val params = ctx.contextManager.getCallSampleParams(contextId)
     if (params.selections.isEmpty) None
-    else {
+    else
+      // the lookups read the module's IR; one that fails (a module being
+      // compiled) never fails the visualization's job: it is handled as an
+      // ordinary expression, as without a selection
+      try lookUpSampledBody(contextId, expressionId, params)
+      catch {
+        case e: Exception
+            if !e.isInstanceOf[
+              org.enso.interpreter.runtime.control.ThreadInterruptedException
+            ] =>
+          logger.debug("Cannot look the body expression {} up", expressionId, e)
+          None
+      }
+  }
+
+  private lazy val logger =
+    org.slf4j.LoggerFactory.getLogger(classOf[CallSamplesOfRun])
+
+  private def lookUpSampledBody(
+    contextId: Api.ContextId,
+    expressionId: UUID,
+    params: org.enso.interpreter.instrument.CallSampleParams
+  )(implicit ctx: RuntimeContext): Option[SampledBody] = {
+    {
       val stored     = ctx.contextManager.getStoredSamples(contextId).values
       lazy val stack = ctx.contextManager.getStack(contextId).toList
       stored

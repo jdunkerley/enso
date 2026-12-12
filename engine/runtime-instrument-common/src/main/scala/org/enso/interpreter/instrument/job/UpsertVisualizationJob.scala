@@ -148,10 +148,21 @@ class UpsertVisualizationJob(
                 CallSamplesOfRun.StoredValue(_, _, _) |
                 CallSamplesOfRun.NoValue(_, _, _)
               ) =>
-            val (needsCompilation, maybeResult) =
-              evaluateAndExecuteVisualization(hasWriteLock = false)
-            if (!needsCompilation) result = maybeResult
-            !needsCompilation
+            // evaluated only under the read compilation lock: never against
+            // a module a compilation is rewriting (Note [A Body
+            // Visualization Is Served From The Stored Sample] in
+            // CallSamplesOfRun); otherwise it waits like any other
+            var served = false
+            ctx.locking.tryWithReadCompilationLock(
+              classOf[UpsertVisualizationJob],
+              () => {
+                val (needsCompilation, maybeResult) =
+                  evaluateAndExecuteVisualization(hasWriteLock = false)
+                if (!needsCompilation) result = maybeResult
+                served                        = !needsCompilation
+              }
+            )
+            served
           case _ => false
         }
         if (!servedNow) {
@@ -250,17 +261,32 @@ class UpsertVisualizationJob(
         None
       case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
         // the visualization's own set-up failing is answered first, as on an
-        // ordinary node
-        UpsertVisualizationJob.evaluateVisualizationExpression(
-          config.visualizationModule,
-          config.expression,
-          false
-        ) match {
-          case Left(ModuleNotFound(moduleName)) =>
+        // ordinary node; the set-up is evaluated only under the read
+        // compilation lock, and when a compilation holds the module the
+        // answering run tells the visualization
+        var setUp: Option[
+          Either[UpsertVisualizationJob.EvaluationFailure, EvaluationResult]
+        ] = None
+        ctx.locking.tryWithReadCompilationLock(
+          classOf[UpsertVisualizationJob],
+          () =>
+            setUp = Some(
+              UpsertVisualizationJob.evaluateVisualizationExpression(
+                config.visualizationModule,
+                config.expression,
+                false
+              )
+            )
+        )
+        setUp match {
+          case None =>
+          // a compilation holds the module: the run after it tells the
+          // pending visualization
+          case Some(Left(ModuleNotFound(moduleName))) =>
             ctx.endpoint.sendToClient(
               Api.Response(Api.ModuleNotFound(moduleName))
             )
-          case Left(EvaluationFailed(failure, result)) =>
+          case Some(Left(EvaluationFailed(failure, result))) =>
             replyWithExpressionFailedError(
               config.executionContextId,
               visualizationId,
@@ -268,7 +294,7 @@ class UpsertVisualizationJob(
               failure,
               result
             )
-          case Left(RequiresCompilation) | Right(_) =>
+          case Some(Left(RequiresCompilation)) | Some(Right(_)) =>
             // set up, or its set-up cannot be evaluated without the write
             // compilation lock: the expression has no value either way, so it
             // is told so; a set-up error that needs compilation to show is
