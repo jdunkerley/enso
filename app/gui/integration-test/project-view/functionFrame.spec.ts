@@ -1800,6 +1800,33 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  // A press that slips by a pixel (a trackpad) is still a click: it must not select the host by the
+  // overlap of a one-pixel brush with the host's rectangle, which holds the frame.
+  for (const { name, target } of insideTargets.filter((t) =>
+    ['the frame background', 'an input chip', 'the return chip'].includes(t.name),
+  )) {
+    test(`a click that slips by a pixel on ${name} of an open frame, then Delete and Backspace, deletes nothing`, async ({
+      editorPage,
+      page,
+    }) => {
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      const before = await moduleCode(page)
+      const box = (await target(page).boundingBox())!
+      const x = box.x + 3
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 1, y + 1)
+      await page.mouse.up()
+      await expect(selectedNodes(page)).toHaveCount(0)
+      await page.keyboard.press(DELETE_KEY)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(300)
+      expect(await moduleCode(page)).toBe(before)
+    })
+  }
+
   test('a click on the host node selects it, and Delete deletes it', async ({
     editorPage,
     page,
