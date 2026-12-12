@@ -2,10 +2,7 @@ import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
-import {
-  visualizationConfigPreprocessorEqual,
-  withSampleKey,
-} from '$/providers/openedProjects/project/executionContext'
+import { visualizationConfigPreprocessorEqual } from '$/providers/openedProjects/project/executionContext'
 import type { ToValue } from '$/utils/reactivity'
 import { previewExpression } from '@/components/GraphEditor/GraphVisualization/previewExpression'
 import LoadingErrorVisualization from '@/components/visualizations/LoadingErrorVisualization.vue'
@@ -73,29 +70,21 @@ export function useVisualizationData({
   const nodeDataLoading = ref(false)
   const preprocessorLoading = computed(() => moduleLoading.value || nodeDataLoading.value)
 
-  // The node's data, if it is in the body of a function frame, is the sampled call's: nothing to
-  // ask for until the engine has sampled it, and then for that call (see `withSampleKey`).
-  const sampleKey = computed(() => {
-    const dataSourceValue = toValue(dataSource)
-    return dataSourceValue?.type === 'node' ?
-        graph.db.frameSampleKey(dataSourceValue.nodeId as NodeId, true)
-      : undefined
-  })
-
-  const configForGettingDefaultVisualization = computed<NodeVisualizationConfiguration | undefined>(
-    () => {
+  // The node's data, if it is in the body of a function frame, is the sampled call's: the project
+  // keys the configuration (nothing to ask for until the engine has sampled it, and then for that
+  // call), and the keyed one is used here too, so that the loading state follows a step.
+  const configForGettingDefaultVisualization = projectStore.keyConfiguration(
+    computed<NodeVisualizationConfiguration | undefined>(() => {
       if (toValue(selectedVis)) return
       const dataSourceValue = toValue(dataSource)
       if (dataSourceValue?.type !== 'node') return
-      return withSampleKey(
-        {
-          visualizationModule: 'Standard.Visualization.Id',
-          expression: 'a -> (Id.from a).to_js_object.to_json',
-          expressionId: dataSourceValue.nodeId,
-        },
-        sampleKey.value,
-      )
-    },
+      return {
+        visualizationModule: 'Standard.Visualization.Id',
+        expression: 'a -> (Id.from a).to_js_object.to_json',
+        expressionId: dataSourceValue.nodeId,
+      }
+    }),
+    true,
   )
 
   const defaultVisualizationRaw = projectStore.useVisualizationData(
@@ -158,14 +147,14 @@ export function useVisualizationData({
     return false
   })
 
-  const nodeVisualizationConfig = computed<NodeVisualizationConfiguration | undefined>(() => {
-    const dataSourceValue = toValue(dataSource)
-    if (dataSourceValue?.type !== 'node') return
-    return withSampleKey(
-      { ...visPreprocessor.value, expressionId: dataSourceValue.nodeId },
-      sampleKey.value,
-    )
-  })
+  const nodeVisualizationConfig = projectStore.keyConfiguration(
+    computed<NodeVisualizationConfiguration | undefined>(() => {
+      const dataSourceValue = toValue(dataSource)
+      if (dataSourceValue?.type !== 'node') return
+      return { ...visPreprocessor.value, expressionId: dataSourceValue.nodeId }
+    }),
+    true,
+  )
   const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig)
 
   // When a node visualization switches preprocessors, the old payload can remain visible until the

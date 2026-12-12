@@ -711,7 +711,7 @@ export function createGraphStore(
   db.useFrameSamples(proj.executionContext.frameSamples)
   // The data a visualization of a body expression asks for is that of the sampled call: the
   // project keys every visualization by the frame's call.
-  proj.setFrameSampleKey((id) => db.frameSampleKey(id))
+  proj.setFrameSampleKey((id, requireValue) => db.frameSampleKey(id, requireValue))
   db.useDataflowErrorTexts({
     ordinary: (id) => proj.dataflowErrors.lookup(id)?.value?.message,
     body: (id) => proj.bodyDataflowErrors.lookup(id)?.value?.message,

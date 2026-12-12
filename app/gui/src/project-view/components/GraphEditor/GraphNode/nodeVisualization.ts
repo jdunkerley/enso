@@ -30,7 +30,10 @@ interface NodeVisualizationOptions {
   hidden: ToValue<boolean>
   /**
    * The visualization is not rendered at all, its metadata kept: the node is in a function frame
-   * whose values are hidden, and it would show another call's data.
+   * whose values are hidden, and it would show another call's data. The data is not asked for then
+   * either (the configuration is keyed to the sampled call, and has none to ask for), but this keeps
+   * the node's look: without it the panel would be drawn with its loading placeholder in a dimmed,
+   * pending node.
    */
   suppressed?: ToValue<boolean>
   emit: Emit

@@ -197,7 +197,22 @@ export function createProjectStore(
    * Which call's data the visualization of an expression asks for, when the expression is in a
    * function frame's body (`GraphDb.frameSampleKey`); set by the graph store.
    */
-  const frameSampleKey = shallowRef<(id: ExternalId) => string | null | undefined>(() => undefined)
+  const frameSampleKey = shallowRef<
+    (id: ExternalId, requireValue?: boolean) => string | null | undefined
+  >(() => undefined)
+
+  /**
+   * A configuration keyed to the sampled call (see {@link keyedConfiguration}); `requireValue` asks
+   * for a visualization of the value itself, which an expression with none has no data for. The
+   * one place a body expression's visualization is keyed: `useVisualizationData` does it for every
+   * caller, and a component that wants the keyed configuration (to know when it changes) asks here.
+   */
+  function keyConfiguration(
+    configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    requireValue = false,
+  ) {
+    return keyedConfiguration(configuration, () => (id) => frameSampleKey.value(id, requireValue))
+  }
 
   function useVisualizationData(
     unkeyed: WatchSource<Opt<NodeVisualizationConfiguration>>,
@@ -205,7 +220,7 @@ export function createProjectStore(
     const visId = ref<Uuid>()
     // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
     // text) is for the sampled call: none while there is none, a new slot for each call.
-    const configuration = keyedConfiguration(unkeyed, () => frameSampleKey.value)
+    const configuration = keyConfiguration(unkeyed)
 
     watch(
       configuration,
@@ -548,8 +563,10 @@ export function createProjectStore(
     recordMode,
     dataflowErrors,
     bodyDataflowErrors,
-    setFrameSampleKey: (key: (id: ExternalId) => string | null | undefined) =>
-      (frameSampleKey.value = key),
+    keyConfiguration,
+    setFrameSampleKey: (
+      key: (id: ExternalId, requireValue?: boolean) => string | null | undefined,
+    ) => (frameSampleKey.value = key),
     executeExpression,
     queuedExecuteExpression,
     queuedExecuteExpressionRaw,
