@@ -42,6 +42,7 @@ import {
   type ValueTypes,
 } from './TableVisualization/TableVizDataSourceUtils'
 import { columnValueToEnso } from './TableVisualization/columnValueToEnso'
+import { usePageFailure } from './TableVisualization/pageFailure'
 import { tableMenuEntries } from './TableVisualization/tableContextMenu'
 import { makeFilterModelList, type GridFilterModel } from './TableVisualization/tableVizFilterUtils'
 import {
@@ -100,8 +101,6 @@ const page = ref(0)
 const pageLimit = ref(0)
 const rowCount = ref(0)
 const filteredRowCount = ref<number | null>(null)
-/** Why the last page of rows could not be fetched, shown over the grid; undefined while it can. */
-const pageFailure = ref<string>()
 const showRowCount = ref(true)
 const isTruncated = ref(false)
 const filterModel = ref<GridFilterModel[]>([])
@@ -153,6 +152,9 @@ const allRowCount = computed(() => viewFlags.value.allRowCount)
 const tableVersionHash = computed(() => viewFlags.value.versionHash)
 
 const isSSRM = computed(() => viewFlags.value.isSSRM)
+
+/** Why the last page of rows could not be fetched, for the table now shown (see `usePageFailure`). */
+const pageFailure = usePageFailure(() => `${tableVersionHash.value}:${isSSRM.value}`)
 
 const bottomStatusBar = computed(() =>
   computeBottomStatusBar(
