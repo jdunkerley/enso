@@ -863,6 +863,8 @@ function runMockExecution(contextId: ContextId) {
       // the set no longer holds, or what a pop has cleared since, is not stored nor published: the
       // run that follows the change does that.
       const current = mockCallSampleStates.get(contextId)
+      // The mock was reset meanwhile (the next test's): this run belongs to no context any more.
+      if (current !== state) return
       const held = current === state && state.epoch === epoch ? state.selections : []
       const stillHeld = (selection: { expressionId: string; call: number }) =>
         held.some((h) => h.expressionId === selection.expressionId && h.call === selection.call)
@@ -936,6 +938,12 @@ export function setMockBodyVisualization(
   mockBodyVisualization = data
 }
 
+/** Whether the slot is a one-shot evaluation (`inFrame`): no live frame holds a stored value for it. */
+function isOneShotSlot(slot: YMap<unknown>): boolean {
+  const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
+  return typeof request?.expression === 'object' && 'inFrame' in request.expression
+}
+
 /** The call whose stored entry has a value for the expression, if any. */
 function storedCallWithValueOf(
   expressionId: string | undefined,
@@ -956,6 +964,7 @@ function publishBodyVisualizations() {
   if (!mockBodyVisualization) return
   for (const slots of visSlotsMaps) {
     for (const [, slot] of slots.entries()) {
+      if (isOneShotSlot(slot)) continue
       const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
       const call = storedCallWithValueOf(
         id,
@@ -1528,7 +1537,7 @@ function maybeRespondToSlot(slot: YMap<unknown>): void {
   const key = slotPreprocessorKey(request)
   if (!key) return
   // A visualization of an expression in a sampled call's body: evaluated from the stored sample.
-  if (mockBodyVisualization) {
+  if (mockBodyVisualization && !isOneShotSlot(slot)) {
     const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
     const call = storedCallWithValueOf(
       id,

@@ -326,16 +326,17 @@ now (#977):
   values for any expression. So an input chip cannot show a value without the
   engine sending a display text for it, or a visualization attached to the id.
 - **The mock engine is strict about selections**: `setCallSamples` before the
-  context exists or has had its stack pushed is refused
-  (`mockCallSampleRefused`), as is an invalid set (code 2008), as a real engine
-  may. The sync task creates the context, pushes the stack, then selects calls,
-  and does so again for a context made anew (`clearMockExecutionContexts`). It
-  answers each set with one `callSamples` message: the status comes from
-  `setMockCallSampleTotal` or `setMockCallSampleStatus`, the body's values from
-  `mockFrameBodyValues` (`expressionUpdates.ts`). The initialization reply lists
-  `callSamples` unless `setMockCallSamplesFeatureMissing` was set before the
-  page loaded. `setMockOpenFrames` opens frames at load (the mock reads no
-  metadata from the file).
+  context exists is refused (`mockCallSampleRefused`; a set sent before the
+  first push is kept, and answered once the stack is pushed), as is an invalid
+  set (code 2008), as a real engine may. The sync task creates the context,
+  pushes the stack, then selects calls, and does so again for a context made
+  anew (`clearMockExecutionContexts`). It answers each set with one
+  `callSamples` message: the status comes from `setMockCallSampleTotal` or
+  `setMockCallSampleStatus`, the body's values from `mockFrameBodyValues`
+  (`expressionUpdates.ts`). The initialization reply lists `callSamples` unless
+  `setMockCallSamplesFeatureMissing` was set before the page loaded.
+  `setMockOpenFrames` opens frames at load (the mock reads no metadata from the
+  file).
 
 ## Visualizations
 

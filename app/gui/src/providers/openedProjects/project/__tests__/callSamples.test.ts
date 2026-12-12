@@ -892,6 +892,13 @@ test('a request that keeps failing is given up on after a few retries, with one 
       // No more attempts, however long it waits.
       for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(31_000)
       expect(ctx.sampleRequests()).toHaveLength(sent)
+      // An answer that does come (the engine took the set after all) restores the picker.
+      ctx.notify('executionContext/callSamples', {
+        contextId: ctx.context.id,
+        revision: lastRequest(ctx).revision,
+        samples: [entry(LAMBDA, 2, 3)],
+      })
+      await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toBeUndefined())
       // A changed set is tried again.
       ctx.context.setCallSample(LAMBDA, 3)
       await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(sent + 1))
@@ -932,3 +939,17 @@ test('the environment recorded is the one that was sent: a mode changed back mea
   ctx.releaseAck()
   await vi.waitFor(() => expect(ctx.environmentRequests()).toEqual(['Live', 'Design']))
 })
+
+test('the same set reopened before it is sent again is not sent, and keeps its refusal reason', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 100, code: 2008 } })
+    ctx.context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
+    // Closed and opened again at the same call, within one synchronisation.
+    ctx.context.setCallSample(LAMBDA, null)
+    ctx.context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(ctx.sampleRequests()).toHaveLength(1)
+    expect(ctx.context.callSamplesNotReported).toMatch(/refused/)
+  }))

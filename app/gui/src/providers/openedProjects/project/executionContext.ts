@@ -219,6 +219,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
   private callSampleFailureReported = false
   private readonly _callSamplesNotReported = ref<string>()
+  /** The reason the set in `refusedSelections` was refused with, shown again when it is asked again. */
+  private refusedReason: string | undefined
+  /** Whether `_callSamplesNotReported` is the giving up on a failing request (an answer clears it). */
+  private callSampleGivenUp = false
   /**
    * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
    * `setCallSamples` with "method not found"); reset with the context.
@@ -367,6 +371,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     if (this.desiredCallSamples.get(lambdaId) === (call ?? undefined)) return
     this.callSampleRevision++
     this._callSamplesNotReported.value = undefined
+    this.callSampleGivenUp = false
     this.callSampleFailedSyncs = 0
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
@@ -434,6 +439,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.callSampleFailedSyncs = 0
     this.callSampleFailureReported = false
     this._callSamplesNotReported.value = undefined
+    this.callSampleGivenUp = false
     if (this.desiredCallSamples.size === 0) return
     this.callSampleRevision++
     for (const [id, sample] of this._frameSamples) {
@@ -459,6 +465,11 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     if (revision < known.selectedAt || entry.requestedCall !== known.call) {
       this._frameSamples.set(id, { ...known, last: entry })
       return
+    }
+    // The engine does answer: the picker is back, if it was given up on.
+    if (this.callSampleGivenUp) {
+      this.callSampleGivenUp = false
+      this._callSamplesNotReported.value = undefined
     }
     // An entry sent again for a run that took the host from the cache carries what is held.
     const same = known.entry?.snapshot === entry.snapshot && known.entry.status === entry.status
@@ -581,6 +592,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       if (this._callSamplesNotReported.value == null) {
         console.warn('Giving up on the call sample request: it keeps failing.')
         this._callSamplesNotReported.value = 'The engine did not answer the request for the calls.'
+        this.callSampleGivenUp = true
       }
       return
     }
@@ -726,7 +738,11 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           const selections = sentSelections()
           const selectionsKey = JSON.stringify(selections)
           // Refused for good: not sent again unchanged (an unrelated synchronisation, say).
-          if (state.refusedSelections === selectionsKey) break
+          if (state.refusedSelections === selectionsKey) {
+            // The same set again (a frame closed and opened within one synchronisation): still refused.
+            this._callSamplesNotReported.value = this.refusedReason
+            break
+          }
           const before = state.heldSelections
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
@@ -770,7 +786,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           // it again.
           if (isRefusedForGood(result.error)) {
             state.refusedSelections = selectionsKey
-            this._callSamplesNotReported.value = `The engine refused the selected calls: ${result.error.message()}`
+            this.refusedReason = `The engine refused the selected calls: ${result.error.message()}`
+            this._callSamplesNotReported.value = this.refusedReason
           } else this.scheduleCallSampleRetry()
           return Ok()
         }
