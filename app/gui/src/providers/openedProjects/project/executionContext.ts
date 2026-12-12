@@ -155,6 +155,15 @@ type ExecutionContextState =
        * null while it has none (a new context has no selections, and an empty set is not sent to it).
        */
       callSampleRevision: number | null
+      /**
+       * The selections of the request the engine last accepted (the set it holds), and the client
+       * revision up to which the desired set is reconciled with it: they differ when the desired set
+       * went away and came back before a request went out (see `restoreHeldSamples`).
+       */
+      heldSelections: ReadonlyMap<ExternalId, number> | null
+      settledRevision: number | null
+      /** The set the engine refused for good: it is not sent again unchanged. */
+      refusedSelections: string | null
       stack: StackItem[]
       environment: ExecutionEnvironment
     }
@@ -201,6 +210,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private callSampleRevision = 0
   /** What is known of the lambdas in {@link desiredCallSamples}. */
   private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
+  /** The samples of the lambdas whose selection was cleared, until the engine has heard of it. */
+  private readonly retainedSamples = new Map<ExternalId, FrameSample>()
   private callSampleFailureReported = false
   /**
    * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
@@ -351,10 +362,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.callSampleRevision++
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
+      // Kept in case the frame opens again before the engine hears of it (see `restoreHeldSamples`).
+      const closed = this._frameSamples.get(lambdaId)
+      if (closed) this.retainedSamples.set(lambdaId, closed)
       this._frameSamples.delete(lambdaId)
     } else {
       this.desiredCallSamples.set(lambdaId, call)
-      const known = this._frameSamples.get(lambdaId)
+      const known = this._frameSamples.get(lambdaId) ?? this.retainedSamples.get(lambdaId)
+      this.retainedSamples.delete(lambdaId)
       // The answer to the previous call is not the answer to this one: the frame waits for it, its
       // last counts and values staying meanwhile.
       this._frameSamples.set(lambdaId, {
@@ -397,7 +412,40 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    * staying), under a new revision, so that nothing from the context before can answer it. It may be
    * another engine (restarted, updated), which is asked again.
    */
+  /**
+   * The desired set is, by content, the set the engine holds (a call was stepped away from and back
+   * before a request went out, or a frame closed and opened): the engine runs nothing for an
+   * unchanged set, so what it answered is still the answer. The selections take back the entry they
+   * had, and the revision the engine holds. Returns whether some selection has no entry to take
+   * back (its answer never came): the engine is then asked to run again.
+   */
+  private restoreHeldSamples(heldRevision: number): boolean {
+    let missing = false
+    for (const [id, call] of this.desiredCallSamples) {
+      const sample = this._frameSamples.get(id)
+      if (sample == null || sample.state === 'unsupported') continue
+      if (sample.state !== 'pending') {
+        this._frameSamples.set(id, { ...sample, selectedAt: heldRevision })
+        continue
+      }
+      const last = sample.last
+      if (last != null && last.requestedCall === call) {
+        this._frameSamples.set(id, {
+          ...sample,
+          state: last.status,
+          entry: last,
+          selectedAt: heldRevision,
+        })
+      } else {
+        this._frameSamples.set(id, { ...sample, selectedAt: heldRevision })
+        missing = true
+      }
+    }
+    return missing
+  }
+
   private resetCallSamples() {
+    this.retainedSamples.clear()
     this._callSamplingUnsupported.value = false
     // What went wrong with the context before is not known of this one.
     clearTimeout(this.callSampleRetryTimer)
@@ -587,6 +635,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             visualizationSlotByVisId: new Map(),
             visualizations: new Map(),
             callSampleRevision: null,
+            heldSelections: null,
+            settledRevision: null,
+            refusedSelections: null,
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
           }
@@ -653,8 +704,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         // The desired set can change while a request is in flight: compare afresh each time.
         // Nothing to send: the set is unchanged, or empty on a context that has none.
         const nothingToSend = () =>
-          state.callSampleRevision === this.callSampleRevision ||
-          (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
+          state.settledRevision === this.callSampleRevision ||
+          (state.settledRevision == null && this.desiredCallSamples.size === 0)
         while (!this._callSamplingUnsupported.value) {
           if (nothingToSend()) break
           if (!(await this.lsRpc.features).includes(CALL_SAMPLES_FEATURE)) {
@@ -665,16 +716,35 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           // selections are taken together, after, so the engine answers the set under the revision it
           // was made at (a corrected request for the same set would schedule no run).
           if (nothingToSend()) break
-          const revision = this.callSampleRevision
           const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
             expressionId,
             call,
           }))
+          const selectionsKey = JSON.stringify(selections)
+          // Refused for good: not sent again unchanged (an unrelated synchronisation, say).
+          if (state.refusedSelections === selectionsKey) break
+          if (
+            state.heldSelections != null &&
+            state.callSampleRevision != null &&
+            sameSelections(state.heldSelections, this.desiredCallSamples)
+          ) {
+            // What the engine holds: it would run nothing for it. The answers it gave stand.
+            const missing = this.restoreHeldSamples(state.callSampleRevision)
+            state.settledRevision = this.callSampleRevision
+            if (missing) await this.lsRpc.recomputeExecutionContext(this.id)
+            continue
+          }
+          const revision = this.callSampleRevision
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
           const result = await this.lsRpc.setCallSamples(this.id, revision, selections)
           if (result.ok) {
             state.callSampleRevision = revision
+            state.settledRevision = revision
+            state.heldSelections = new Map(this.desiredCallSamples)
+            state.refusedSelections = null
+            // The engine dropped what it held for the selections that went.
+            this.retainedSamples.clear()
             continue
           }
           // A lost context is for the caller to recreate. Any other failure leaves the selections
@@ -692,7 +762,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           // `scheduleCallSampleRetry`), or by the next synchronisation. Not when it cannot succeed
           // (an invalid selection, no right to modify the context): the next change of the set sends
           // it again.
-          if (!isRefusedForGood(result.error)) this.scheduleCallSampleRetry()
+          if (isRefusedForGood(result.error)) state.refusedSelections = selectionsKey
+          else this.scheduleCallSampleRetry()
           return Ok()
         }
         this.callSampleFailedSyncs = 0
@@ -822,6 +893,15 @@ function isMethodNotFound(error: ResultError): boolean {
     error.payload.cause instanceof Error &&
     (error.payload.cause as { code?: unknown }).code === METHOD_NOT_FOUND
   )
+}
+
+function sameSelections(
+  a: ReadonlyMap<ExternalId, number>,
+  b: ReadonlyMap<ExternalId, number>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [id, call] of a) if (b.get(id) !== call) return false
+  return true
 }
 
 /** The engine refused the request for a reason that a repeat does not change. */

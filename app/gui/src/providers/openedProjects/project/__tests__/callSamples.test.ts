@@ -98,8 +98,9 @@ function setup(
   )
   const sampleRequests = () =>
     requests.filter((r) => r.method === 'executionContext/setCallSamples').map((r) => r.params)
+  const methods = () => requests.map((r) => r.method)
   const creations = () => requests.filter((r) => r.method === 'executionContext/create').length
-  return { ls, context, notify, sampleRequests, creations }
+  return { ls, context, notify, sampleRequests, creations, methods }
 }
 
 /** A body value in the item shape of `expressionUpdates`. */
@@ -566,4 +567,105 @@ test('a new context forgets the failures of the one before: no retry waits, the 
     // The timer of the old context's failure is gone: nothing more is sent after it would have fired.
     await new Promise((resolve) => setTimeout(resolve, 800))
     expect(sampleRequests()).toHaveLength(2)
+  }))
+
+/** Select `call` of `LAMBDA` and let the engine answer it (a sampled call 1 of `total` by default). */
+async function answered(ctx: ReturnType<typeof setup>, call: number, total = 3) {
+  ctx.context.setCallSample(LAMBDA, call)
+  await vi.waitFor(() => expect(ctx.sampleRequests().length).toBeGreaterThan(0))
+  const sent = ctx.sampleRequests().at(-1)!
+  ctx.notify('executionContext/callSamples', {
+    contextId: ctx.context.id,
+    revision: sent.revision,
+    samples: [entry(LAMBDA, call, total)],
+  })
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(LAMBDA)?.entry).toBeDefined())
+  return sent
+}
+const recomputes = (ctx: ReturnType<typeof setup>) =>
+  ctx.methods().filter((m) => m === 'executionContext/recompute').length
+
+test('a call stepped away from and back before a request goes out keeps its answer: the engine runs nothing for an unchanged set', async () => {
+  const ctx = setup()
+  const held = await answered(ctx, 1)
+  const before = ctx.sampleRequests().length
+  // Coalesced: the request for 2 never goes out.
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(LAMBDA)?.state).toBe('sampled'))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(ctx.sampleRequests()).toHaveLength(before)
+  expect(recomputes(ctx)).toBe(0)
+  // It answers under the revision the engine holds: a later run's answer is taken.
+  ctx.notify('executionContext/callSamples', {
+    contextId: ctx.context.id,
+    revision: held.revision,
+    samples: [entry(LAMBDA, 1, 4, { snapshot: 2 })],
+  })
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(LAMBDA)?.entry?.totalCalls).toBe(4))
+})
+
+test('a frame closed and opened within one synchronisation keeps its answer', async () => {
+  const ctx = setup()
+  await answered(ctx, 1)
+  const before = ctx.sampleRequests().length
+  ctx.context.setCallSample(LAMBDA, null)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(LAMBDA)?.state).toBe('sampled'))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(ctx.sampleRequests()).toHaveLength(before)
+  expect(recomputes(ctx)).toBe(0)
+})
+
+test('a call beyond the count, stepped away from and back, keeps its notReached answer', async () => {
+  const ctx = setup()
+  await answered(ctx, 5, 3)
+  expect(ctx.context.frameSamples.get(LAMBDA)?.state).toBe('notReached')
+  const before = ctx.sampleRequests().length
+  ctx.context.setCallSample(LAMBDA, 3)
+  ctx.context.setCallSample(LAMBDA, 5)
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(LAMBDA)?.state).toBe('notReached'))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(ctx.sampleRequests()).toHaveLength(before)
+})
+
+test('away and back after the request for the other call went out is a real change: it is sent', async () => {
+  const ctx = setup()
+  await answered(ctx, 1)
+  ctx.context.setCallSample(LAMBDA, 2)
+  await vi.waitFor(() =>
+    expect(ctx.sampleRequests().at(-1)?.selections).toEqual([selection(LAMBDA, 2)]),
+  )
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() =>
+    expect(ctx.sampleRequests().at(-1)?.selections).toEqual([selection(LAMBDA, 1)]),
+  )
+  // The engine holds 1 again: the frame waits for its answer.
+  expect(ctx.context.frameSamples.get(LAMBDA)?.state).toBe('pending')
+})
+
+test('away and back when the call was never answered asks the engine to run again', async () => {
+  const ctx = setup()
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
+  // No answer came (or it was lost). Away and back before a request goes out:
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
+  expect(ctx.sampleRequests()).toHaveLength(1)
+})
+
+test('a set refused for good is not sent again unchanged by an unrelated synchronisation', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 100, code: 2008 } })
+    ctx.context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
+    // Another synchronisation (a visualization, say) finds the same set to send.
+    ctx.context.setVisualization(crypto.randomUUID() as Uuid, null)
+    ctx.context.recompute()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(ctx.sampleRequests()).toHaveLength(1)
+    // A changed set is sent.
+    ctx.context.setCallSample(LAMBDA, 3)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
   }))
