@@ -7,6 +7,7 @@ import type { ToValue } from '$/utils/reactivity'
 import { previewExpression } from '@/components/GraphEditor/GraphVisualization/previewExpression'
 import LoadingErrorVisualization from '@/components/visualizations/LoadingErrorVisualization.vue'
 import LoadingVisualization from '@/components/visualizations/LoadingVisualization.vue'
+import NotObservedVisualization from '@/components/visualizations/NotObservedVisualization.vue'
 import type { ToolbarItem } from '@/components/visualizations/toolbar'
 import type { VisualizationStatus } from '@/mcp/visualizationRegistry'
 import {
@@ -33,7 +34,7 @@ import {
   type ShallowRef,
 } from 'vue'
 import { isIdentifier } from 'ydoc-shared/ast'
-import type { VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+import type { ExternalId, VisualizationIdentifier } from 'ydoc-shared/yjsModel'
 
 /** Used for testing. */
 export type RawDataSource = { type: 'raw'; data: any }
@@ -216,9 +217,19 @@ export function useVisualizationData({
     { onError: console.error },
   )
 
+  // The node is in a function frame's body, and the sampled call did not observe it: there is no
+  // data to wait for, and the reason is what to show.
+  const unobservedReason = computed(() => {
+    const dataSourceValue = toValue(dataSource)
+    return dataSourceValue?.type === 'node' ?
+        graph.db.getUnobservedReason(dataSourceValue.nodeId as ExternalId)
+      : undefined
+  })
+
   const effectiveVisualizationData = computed(() => {
     const dataSourceValue = toValue(dataSource)
     const name = currentVisualization.value?.name
+    if (unobservedReason.value != null) return { reason: unobservedReason.value }
     if (dataSourceValue?.type === 'raw') return dataSourceValue.data
     if (vueError.value) return { name, error: vueError.value }
     if (dataSourceValue?.type === 'node' && preprocessorLoading.value) return
@@ -290,6 +301,7 @@ export function useVisualizationData({
   const allVisualizations = computed(() => Array.from(visualizationStore.byType(toValue(typeinfo))))
 
   const effectiveVisualization = computed(() => {
+    if (unobservedReason.value != null) return NotObservedVisualization
     const visualizationIsReady = toValue(dataSource)?.type !== 'node' || !preprocessorLoading.value
     if (
       vueError.value ||

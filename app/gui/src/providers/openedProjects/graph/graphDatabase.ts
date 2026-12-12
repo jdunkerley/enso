@@ -421,6 +421,17 @@ export class GraphDb {
     return `${lambdaId}:${sample.selectedAt}`
   }
 
+  /**
+   * Why an expression in the body of a sampled frame has no value to show, when the call did not
+   * observe it (it did not run in the call, or left the body by a tail call); undefined for any
+   * other expression. The text is the one its `Pending` payload carries.
+   */
+  getUnobservedReason(id: ExternalId): string | undefined {
+    if (this.frameSampleKey(id) == null) return undefined
+    const payload = this.getExpressionInfo(id)?.payload
+    return payload?.type === 'Pending' ? payload.message : undefined
+  }
+
   private unavailableInfo(reason: UnavailableReason, call: number): ExpressionInfo {
     const key = `${reason}:${call}`
     let info = this.unavailableInfos.get(key)

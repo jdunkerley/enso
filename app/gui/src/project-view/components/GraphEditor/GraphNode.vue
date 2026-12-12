@@ -504,6 +504,10 @@ const nodeStyle = computed(() => {
 
 const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
 
+// Why a node in a function frame's body has no value, when the sampled call did not observe it.
+const unobservedReason = computed(() =>
+  graph.db.getUnobservedReason(props.node.innerExpr.externalId),
+)
 const nodeProgress = computed(() => evaluationProgress(expressionInfo.value) ?? 100)
 const { progressStyles, watchProgress } = useProgressBackground(nodeProgress, {
   progressId: () => expressionInfo.value?.evaluationId ?? 0,
@@ -689,6 +693,8 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :class="nodeClass"
     :data-node-id="nodeId"
     :data-testid="readonly ? 'frame-body-node' : undefined"
+    :title="unobservedReason"
+    :data-not-observed="unobservedReason"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />

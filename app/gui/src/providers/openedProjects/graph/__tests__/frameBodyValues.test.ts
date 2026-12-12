@@ -360,3 +360,24 @@ test('an expression the snapshot lists as unavailable asks for no data: the engi
   // A widget's query is still keyed to the call: it answers with no value of its own.
   expect(store.db.frameSampleKey(eid('roundExpr'))).toBe(`${lambda}:1`)
 })
+
+test('a body expression the call did not observe has its reason to show, nothing else has', async () => {
+  const { eid, store, sampled, setSample, lambda } = setup(2)
+  sampled(
+    2,
+    ['grossExpr'],
+    [
+      ['two', 'tailCall'],
+      ['roundExpr', 'notExecuted'],
+    ],
+  )
+  await nextTick()
+  expect(store.db.getUnobservedReason(eid('two'))).toBe('Value not observed (tail call)')
+  expect(store.db.getUnobservedReason(eid('roundExpr'))).toBe('Not run in call 2')
+  // A value, a host, and a call that is awaited are not "not observed".
+  expect(store.db.getUnobservedReason(eid('grossExpr'))).toBeUndefined()
+  expect(store.db.getUnobservedReason(eid('host'))).toBeUndefined()
+  setSample(pendingFrameSample(3, callSampleEntry(lambda, 2, 3, { status: 'sampled' })))
+  await nextTick()
+  expect(store.db.getUnobservedReason(eid('two'))).toBeUndefined()
+})

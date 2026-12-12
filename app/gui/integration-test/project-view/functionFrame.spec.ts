@@ -395,6 +395,28 @@ test.describe('Function frames', () => {
     await expect(body.nth(0).locator('.GraphNodeMessage')).toHaveCount(1)
   })
 
+  test('a body node the call did not observe says why, on the node and in its visualization, with no spinner', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(
+      page,
+      [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
+      [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'tailCall' }],
+    )
+    const node = body.nth(1)
+    await expect(node).toHaveAttribute('title', 'Value not observed (tail call)')
+    await node.hover()
+    await toggleVisualizationButton(node).click()
+    await expect(anyVisualization(node)).toContainText('Value not observed (tail call)')
+    await expect(anyVisualization(node).locator('.LoadingVisualization')).toHaveCount(0)
+    // A value it did observe has no such text.
+    await expect(body.nth(0)).not.toHaveAttribute('title', /.+/)
+  })
+
   test('a body expression that did not run in the sampled call keeps the pending look', async ({
     editorPage,
     page,
