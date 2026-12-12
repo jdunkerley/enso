@@ -206,3 +206,14 @@ test('a node the body uses is a dependency of the host: connecting the host back
   expect([...store.db.nodeDependents.lookup(nodeId('rate'))]).toEqual([nodeId('host')])
   expect(store.ensureCorrectNodeOrder(mod, nodeId('host'), nodeId('rate'))).toBe('circular')
 })
+
+test('deleting a node the body uses blanks that use only, whether the frame is open or closed', async () => {
+  for (const open of [true, false]) {
+    const ctx = setupFrameStore(CODE, spans, 'host', { open, call: 1 })
+    const result = await ctx.store.deleteNodes([ctx.nodeId('rate')])
+    expect(result.ok).toBe(true)
+    expect(ctx.ast.code()).not.toContain('rate = 1.2')
+    // The use of the deleted name is blanked; the lambda's own parameter stays.
+    expect(ctx.ast.code()).toContain('gross = item * _')
+  }
+})

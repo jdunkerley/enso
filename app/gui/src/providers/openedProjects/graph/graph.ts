@@ -346,6 +346,16 @@ export function createGraphStore(
           // Skip ports on already deleted nodes.
           if (nodeId && deletedNodes.has(nodeId)) continue
 
+          // A use inside a function frame's lambda, open or closed, has no editing widget (the body is
+          // drawn as read-only nodes, or as a summary): it is blanked directly, as a widget would.
+          if (
+            isAstId(usage) &&
+            (isFrameBodyNode(db.getExpressionNodeId(usage)) ||
+              getPortPrimaryInstance(usage) == null)
+          ) {
+            edit.replaceValue(usage, Ast.Wildcard.new(edit))
+            continue
+          }
           const result = await updatePortValue(usage, undefined, edit, false)
           if (!result.ok) return result
         }

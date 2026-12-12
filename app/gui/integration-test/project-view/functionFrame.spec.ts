@@ -35,6 +35,7 @@ import {
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
 import { mockExpressionUpdate, mockFrameBodyValues } from './expressionUpdates'
+import { DELETE_KEY } from './keyboard'
 
 /** The gap between two input chips of a frame (`CHIP_GAP_X` in `frameLayout.ts`), in px at scale 1. */
 const CHIP_GAP_X = 12
@@ -1483,6 +1484,26 @@ test.describe('Function frames: the host edge', () => {
     await page.waitForTimeout(500)
     expect(await moduleCode(page)).toBe(before)
   })
+
+  for (const open of [false, true]) {
+    test(`deleting a node the lambda uses works with the frame ${open ? 'open' : 'closed'}`, async ({
+      editorPage,
+      page,
+    }) => {
+      if (open) {
+        await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      }
+      await locate.graphNodeIcon(editorPage.locateNodes('rate')).click()
+      await page.keyboard.press(DELETE_KEY)
+      await expect(editorPage.locateNodes('rate')).toHaveCount(0)
+      const after = await moduleCode(page)
+      // The node is gone, and the use of its name is a blank, as for any use of a deleted node.
+      expect(after).not.toContain('rate = 1.2')
+      expect(after).not.toContain('item * rate')
+      expect(after).toContain('gross = item *')
+    })
+  }
 
   test("dragging from the frame's bottom edge starts an edge from the host", async ({
     editorPage,
