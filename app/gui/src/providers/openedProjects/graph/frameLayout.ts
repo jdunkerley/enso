@@ -52,6 +52,8 @@ export const FRAME_ARROW_ROOM = 28
  */
 export const FRAME_GRIP_SIZE = 12
 export const FRAME_GRIP_OUTSET = 8
+/** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
+export const FRAME_BORDER_WIDTH = 2
 /** The `return` chip's label. */
 export const RETURN_LABEL = 'return'
 /** A body node's size until it is measured. */

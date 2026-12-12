@@ -221,8 +221,10 @@ providePopoverRoot(rootNode)
 const frameInputCount = computed(() => graph.openFrames.get(nodeId.value)?.frame.inputs.length ?? 0)
 let measuredChips = 0
 function measureFrameChips() {
-  const root = rootNode.value
   const count = frameInputCount.value
+  // A node without an open frame (nearly every node) has nothing to measure, and reads no DOM.
+  if (count === 0 && measuredChips === 0) return
+  const root = rootNode.value
   const left = root?.getBoundingClientRect().left ?? 0
   for (let index = 0; index < Math.max(count, measuredChips); index++) {
     const chip = index < count ? root?.querySelector(`[data-input-index="${index}"]`) : null

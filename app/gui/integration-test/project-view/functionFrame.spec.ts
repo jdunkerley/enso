@@ -38,14 +38,13 @@ import {
   selectedNodes,
   toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
-import { mockExpressionUpdate, mockFrameBodyValues } from './expressionUpdates'
+import { mockExpressionUpdate, mockFrameBodyValues, mockMethodCallInfo } from './expressionUpdates'
 import { DELETE_KEY } from './keyboard'
 
-/** The gap between two input chips of a frame (`CHIP_GAP_X` in `frameLayout.ts`), in px at scale 1. */
-const CHIP_GAP_X = 12
-/** The gap above the `return` chip and the padding under it (`frameLayout.ts`). */
+/** The gap between two parameter chips in the node's row (`WidgetFunctionFrame.vue`), in px at scale 1. */
+const CHIP_GAP = 6
+/** The gap above the `return` chip (`frameLayout.ts`): it is docked on the frame's bottom edge. */
 const RETURN_GAP = 36
-const FRAME_PADDING_BOTTOM = 16
 /** The height of an input chip (`FrameInputChip.vue`, 24px with its border) in scene px. */
 const CHIP_HEIGHT = 24
 
@@ -102,7 +101,7 @@ test.describe('Function frames', () => {
     await expect(bodyNodes(page)).toHaveCount(2)
     await expect(bodyNodes(page).nth(0)).toContainText('item')
     await expect(bodyNodes(page).nth(1)).toContainText('round')
-    await expect(frameInputs(frame(page))).toHaveText(['item'])
+    await expect(frameInputs(result)).toHaveText(['item'])
     // Opening selects the first call.
     await expect.poll(() => mockCallSampleCall()).toBe(1)
     const stepper = frameStepper(frame(page))
@@ -162,7 +161,7 @@ test.describe('Function frames', () => {
     await frameToggle(scaled).click()
     await expect(frame(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toHaveCount(1)
-    await expect(frameInputs(frame(page))).toHaveText(['price'])
+    await expect(frameInputs(scaled)).toHaveText(['price'])
     // The engine is asked about the lambda itself.
     await expect.poll(() => mockCallSampleCall()).toBe(1)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
@@ -171,17 +170,18 @@ test.describe('Function frames', () => {
   test('a curried lambda has an input per parameter', async ({ editorPage, page }) => {
     const indexed = editorPage.locateNodes('indexed')
     await frameToggle(indexed).click()
-    await expect(frameInputs(frame(page))).toHaveText(['index', 'item'])
+    await expect(frameInputs(indexed)).toHaveText(['index', 'item'])
     await expect(bodyNodes(page)).toHaveCount(1)
     await expect(bodyNodes(page)).toContainText('index')
   })
 
-  test('the chips of a curried lambda have the normal gap between them, once measured', async ({
+  test("the chips of a curried lambda sit in the node's row with the same gap at any zoom", async ({
     editorPage,
     page,
   }) => {
-    await frameToggle(editorPage.locateNodes('indexed')).click()
-    const chips = frameInputs(frame(page))
+    const indexed = editorPage.locateNodes('indexed')
+    await frameToggle(indexed).click()
+    const chips = frameInputs(indexed)
     await expect(chips).toHaveText(['index', 'item'])
     // In scene units: the page is scaled by the zoom, so the chip's height (24) gives the scale.
     const gap = async () => {
@@ -189,17 +189,16 @@ test.describe('Function frames', () => {
       const second = (await chips.nth(1).boundingBox())!
       return (second.x - (first.x + first.width)) / (first.height / CHIP_HEIGHT)
     }
-    // The widths are measured after the first layout: the gap settles at the layout's own.
-    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
-    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP + 0.5)
     // Zoomed out, the same.
     await page.keyboard.down('Control')
     await page.mouse.move(600, 300)
     await page.mouse.wheel(0, 400)
     await page.keyboard.up('Control')
     await page.waitForTimeout(500)
-    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP_X - 0.5)
-    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP_X + 0.5)
+    await expect.poll(gap).toBeGreaterThanOrEqual(CHIP_GAP - 0.5)
+    await expect.poll(gap).toBeLessThanOrEqual(CHIP_GAP + 0.5)
   })
 
   test('a body that never ran shows `not run`', async ({ editorPage, page }) => {
@@ -497,10 +496,10 @@ test.describe('Function frames', () => {
     const returnBox = await box(frameReturn(frame(page)))
     const lastBody = await box(body.nth(1))
     // Nothing is drawn, nothing is reserved: the `return` chip follows the last body node with the
-    // usual gap, and the frame ends a padding below it.
+    // usual gap, and the frame ends with it (it is docked on the frame's bottom edge).
     expect(returnBox.y - (lastBody.y + lastBody.height)).toBeLessThanOrEqual(RETURN_GAP + 4)
-    expect(frameBox.y + frameBox.height - (returnBox.y + returnBox.height)).toBeLessThanOrEqual(
-      FRAME_PADDING_BOTTOM + 4,
+    expect(Math.abs(frameBox.y + frameBox.height - (returnBox.y + returnBox.height))).toBeLessThan(
+      2,
     )
     await expect(anyVisualization(body.nth(0))).toHaveCount(0)
     // The visualization is on, only not drawn: once the lambda runs it has its room, and it gives
@@ -553,7 +552,7 @@ test.describe('Function frames', () => {
       node: (await editorPage.locateNodes('result').boundingBox())!,
     })
     const { stepper: s, chip: c, frame: f } = await boxes()
-    // Left of the picker, which stays at the frame's right.
+    // Left of the picker, which is left of `return`, all on the bottom edge.
     expect(c.x + c.width).toBeLessThanOrEqual(s.x)
     expect(s.x + s.width).toBeLessThanOrEqual(f.x + f.width)
     expect(c.x).toBeGreaterThanOrEqual(f.x)
@@ -568,8 +567,10 @@ test.describe('Function frames', () => {
     const wide = await boxes()
     expect(wide.chip.x + wide.chip.width).toBeLessThanOrEqual(wide.stepper.x)
     expect(wide.stepper.x + wide.stepper.width).toBeLessThanOrEqual(wide.frame.x + wide.frame.width)
-    // Still right of the host node: the frame is wide enough for the node, the chip and the picker.
-    expect(wide.chip.x).toBeGreaterThan(wide.node.x + wide.node.width)
+    // Docked on the bottom edge, in the order failed chip, picker, return.
+    const returnBox = (await frameReturn(frame(page)).boundingBox())!
+    expect(wide.stepper.x + wide.stepper.width).toBeLessThanOrEqual(returnBox.x)
+    expect(wide.chip.x).toBeGreaterThanOrEqual(wide.frame.x)
   })
 
   test('the failed chip stays, dimmed, while the answer to a step is awaited', async ({
@@ -951,48 +952,32 @@ test.describe('Function frames: layout', () => {
     return rect!
   }
 
-  test("the frame's top-left corner is the node's: the node sits flush in it", async ({
+  test("the node spans the frame: its left, top and right edges are the frame's", async ({
     editorPage,
     page,
   }) => {
     const result = editorPage.locateNodes('result')
+    const closedWidth = (await box(result)).width
     await frameToggle(result).click()
     await expect(bodyNodes(page)).toHaveCount(2)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
     const node = await box(result)
     const frameBox = await box(frame(page))
-    // The frame's top and left edges are the node's.
+    // Point 1: the node is as wide as the frame, flush with its top, left and right edges.
     expect(Math.abs(frameBox.y - node.y)).toBeLessThanOrEqual(1)
     expect(Math.abs(frameBox.x - node.x)).toBeLessThanOrEqual(1)
-    // The two outlines coincide in the corner: the frame has the node's corner radius.
+    expect(Math.abs(frameBox.x + frameBox.width - (node.x + node.width))).toBeLessThanOrEqual(1)
+    // The node is no taller than a node's row: the frame's body is below it.
+    expect(node.height).toBeLessThan(frameBox.height)
+    // The frame's top corners take the node's radius.
     const radius = (target: Locator, selector?: string) =>
       (selector ? target.locator(selector).first() : target).evaluate(
         (el) => getComputedStyle(el).borderTopLeftRadius,
       )
     expect(await radius(frame(page))).toBe(await radius(result, '.content'))
-    // The node, a gap and the call picker fit on one row, the node not hanging off the right.
-    expect(frameBox.x + frameBox.width).toBeGreaterThan(node.x + node.width)
-    const picker = await box(frameStepper(frame(page)))
-    expect(picker.x).toBeGreaterThan(node.x + node.width)
-    // The picker's right edge is in the frame's inner right padding, and it is centred on the node.
-    const gap = frameBox.x + frameBox.width - (picker.x + picker.width)
-    expect(gap).toBeGreaterThanOrEqual(8)
-    expect(gap).toBeLessThanOrEqual(24)
-    expect(Math.abs(picker.y + picker.height / 2 - (node.y + node.height / 2))).toBeLessThanOrEqual(
-      2,
-    )
-    // Quiet: plain text, no background of its own.
-    const opaque = (target: Locator) =>
-      target.evaluate((el) => {
-        const colour = getComputedStyle(el).backgroundColor
-        return colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent'
-      })
-    expect(await opaque(frameStepper(frame(page)))).toBe(false)
-    // The chips are below the node, clear of the host's component menu at its left end.
-    const chip = await box(frameInputs(frame(page)).first())
-    expect(chip.y).toBeGreaterThanOrEqual(node.y + node.height)
-    expect(chip.x - frameBox.x).toBeGreaterThanOrEqual(40)
-    expect((await overlap(result, frameInputs(frame(page)).first())).overlaps).toBe(false)
+    // At least as wide as the node's natural content: it is wider than the closed node.
+    expect(node.width).toBeGreaterThan(closedWidth - 1)
     // The node is drawn above the frame's border and tint: where both are, the node is on top. The
     // frame takes no pointer events, so it is made to for the probe.
     const nodeOnTop = await frame(page).evaluate(
@@ -1010,6 +995,10 @@ test.describe('Function frames: layout', () => {
       { x: node.x + node.width / 2, y: node.y + node.height - 4 },
     )
     expect(nodeOnTop).toBe(true)
+    // Closed again, the node is exactly as it was.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    await expect.poll(async () => (await box(result)).width).toBeCloseTo(closedWidth, 0)
   })
 
   test('an error message of the host hangs below its frame, whenever it appears or goes', async ({
@@ -1112,7 +1101,7 @@ test.describe('Function frames: layout', () => {
       .first()
       .evaluate((el) => Number(getComputedStyle(el).zIndex))
     expect(await layerOf(frameStepper(frame(page)))).toBeGreaterThan(edges)
-    expect(await layerOf(frameInputs(frame(page)).first())).toBeGreaterThan(edges)
+    expect(await layerOf(frameReturn(frame(page)))).toBeGreaterThan(edges)
     expect(await layerOf(frame(page))).toBeGreaterThan(edges)
   })
 
@@ -1375,9 +1364,11 @@ test.describe('Function frames: the host edge', () => {
     const lastBody = bodyNodes(page).nth(1)
     const lastBox = await boxOf(lastBody)
     const frameBox = await boxOf(frame(page))
-    // Under the last body node, inside the frame with room to spare.
+    // Under the last body node, docked on the frame's bottom edge: its bottom edge is the frame's.
     expect(chipBox.y).toBeGreaterThanOrEqual(lastBox.y + lastBox.height)
-    expect(chipBox.y + chipBox.height).toBeLessThan(frameBox.y + frameBox.height - 8)
+    expect(
+      Math.abs(chipBox.y + chipBox.height - (frameBox.y + frameBox.height)),
+    ).toBeLessThanOrEqual(1)
     expect(chipBox.x).toBeGreaterThanOrEqual(frameBox.x)
     // Styled like the input chips.
     const style = (target: Locator) =>
@@ -1385,7 +1376,9 @@ test.describe('Function frames: the host edge', () => {
         const s = getComputedStyle(el)
         return [s.backgroundColor, s.color, s.fontSize, s.height, s.borderRadius].join('|')
       })
-    expect(await style(chip)).toBe(await style(frameInputs(frame(page)).first()))
+    // The chips are in the node's row now: the same colours and type, the return chip's corners aside.
+    const [chipStyle, inputStyle] = [await style(chip), await style(frameInputs(result).first())]
+    expect(chipStyle.split('|').slice(0, 4)).toEqual(inputStyle.split('|').slice(0, 4))
     // The edge from the last body line ends in the top of the chip.
     const lastId = await lastBody.getAttribute('data-node-id')
     const edge = page.locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
@@ -1431,7 +1424,7 @@ test.describe('Function frames: the host edge', () => {
     const nodeBox = await boxOf(result)
     const covered = [
       ...(await bodyNodes(page).all()),
-      ...(await frameInputs(frame(page)).all()),
+      ...(await frameInputs(result).all()),
       frameReturn(frame(page)),
     ]
     const boxes = await Promise.all(covered.map(boxOf))
@@ -1771,7 +1764,6 @@ test.describe('Function frames: the host edge', () => {
       target: (page) => bodyNodes(page).first().locator('.WidgetPort').first(),
     },
     { name: 'the frame background', target: (page) => frame(page) },
-    { name: 'an input chip', target: (page) => frameInputs(page).first() },
     { name: 'the return chip', target: (page) => frameReturn(page) },
     { name: 'the call picker', target: (page) => frameStepper(page) },
   ]
@@ -1803,7 +1795,7 @@ test.describe('Function frames: the host edge', () => {
   // A press that slips by a pixel (a trackpad) is still a click: it must not select the host by the
   // overlap of a one-pixel brush with the host's rectangle, which holds the frame.
   for (const { name, target } of insideTargets.filter((t) =>
-    ['the frame background', 'an input chip', 'the return chip'].includes(t.name),
+    ['the frame background', 'the return chip'].includes(t.name),
   )) {
     test(`a click that slips by a pixel on ${name} of an open frame, then Delete and Backspace, deletes nothing`, async ({
       editorPage,
@@ -1842,6 +1834,17 @@ test.describe('Function frames: the host edge', () => {
     await page.keyboard.press('Enter')
     await expect(stepper).toContainText('call 2 of 3')
     await expect(componentBrowser(page)).toBeHidden()
+  })
+
+  test("a click on a parameter chip, in the host's row, selects the host", async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await frameInputs(editorPage.locateNodes('result')).first().click()
+    await expect(selectedNodes(page)).toHaveCount(1)
+    await expect(selectedNodes(page)).toContainText('result')
   })
 
   test('a click on the host node selects it, and Delete deletes it', async ({
@@ -2068,5 +2071,471 @@ test.describe('Function frames: the host edge', () => {
     await page.keyboard.press('Escape')
     await page.mouse.up()
     await expect(dragged).toBeAttached({ attached: false })
+  })
+})
+
+/**
+ * The open node spans its frame: its row holds the function argument (its name, then the lambda's
+ * parameters as chips) and the collapse arrow, and `return` and the call picker are docked on the
+ * frame's bottom edge (`docs/superpowers/specs/2026-12-10-function-frames-design.md`, Part 3).
+ */
+test.describe('Function frames: the node is the frame header', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    mapped = prices.map item-> item * rate',
+            '    problems = prices.map (item-> item * rate) on_problems=..Report_Error',
+            '    folded = prices.fold 0 acc-> item-> acc + item',
+            '    indexed = prices.map_with_index index-> item-> index * item',
+            '    result = prices.map item->',
+            '        gross = item * rate',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  /** The engine says which method each node calls, so that its arguments have names. */
+  async function mockCalls(page: Page, editorPage: { locateNodes: (name: string) => Locator }) {
+    const module = 'Standard.Base.Data.Vector'
+    const call = (name: string, notAppliedArguments: number[]) => ({
+      methodPointer: { module, definedOnType: `${module}.Vector`, name },
+      notAppliedArguments,
+    })
+    await mockMethodCallInfo(page, 'mapped', call('map', [1]))
+    await mockMethodCallInfo(page, 'problems', call('map', []))
+    await mockMethodCallInfo(page, 'folded', call('fold', []))
+    await mockMethodCallInfo(page, 'indexed', call('map_with_index', [1]))
+    await mockMethodCallInfo(page, 'result', call('map', [1]))
+    // The nodes draw their arguments' names once the call is known (and the old tree is gone).
+    for (const name of ['mapped', 'problems', 'folded', 'indexed', 'result']) {
+      await expect(editorPage.locateNodes(name).getByTestId('frame-toggle')).toHaveCount(1)
+      await expect(
+        editorPage.locateNodes(name).locator('.WidgetArgumentName > .name').first(),
+      ).toBeVisible()
+    }
+  }
+
+  const box = async (target: Locator) => {
+    const rect = await target.boundingBox()
+    expect(rect, 'drawn').not.toBeNull()
+    return rect!
+  }
+
+  /** What the node's row shows, left to right: its parts, by where each starts. */
+  const rowParts = (node: Locator) =>
+    node.evaluate((root) => {
+      const parts: { label: string; x: number }[] = []
+      const add = (label: string, element: Element | null) => {
+        if (element) parts.push({ label, x: element.getBoundingClientRect().left })
+      }
+      add('icon', root.querySelector('.WidgetIcon'))
+      const method = root.querySelector('.WidgetToken')
+      add(method?.textContent?.trim() ?? '?', method)
+      for (const name of root.querySelectorAll('.WidgetArgumentName > .name'))
+        add(name.textContent!.trim(), name)
+      for (const chip of root.querySelectorAll('[data-testid="frame-input"]'))
+        add(chip.textContent!.trim(), chip)
+      add('arrow', root.querySelector('[data-testid="frame-toggle"]'))
+      return parts.sort((a, b) => a.x - b.x).map((part) => part.label)
+    })
+
+  const rows: [string, string[]][] = [
+    ['mapped', ['icon', 'map', 'function', 'item', 'arrow']],
+    ['problems', ['icon', 'map', 'function', 'item', 'on_problems', 'arrow']],
+    ['folded', ['icon', 'fold', 'init', 'function', 'acc', 'item', 'arrow']],
+    ['indexed', ['icon', 'map_with_index', 'function', 'index', 'item', 'arrow']],
+  ]
+  for (const [name, expected] of rows) {
+    test(`points 1 and 2: the open \`${name}\` node spans its frame, and its row reads in argument order`, async ({
+      editorPage,
+      page,
+    }) => {
+      await mockCalls(page, editorPage)
+      const node = editorPage.locateNodes(name)
+      const closed = await box(node)
+      await frameToggle(node).click()
+      await expect(frame(page)).toHaveCount(1)
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      await page.mouse.move(5, 5)
+      // Point 1: the node's left, top and right edges are the frame's.
+      const open = await box(node)
+      const frameBox = await box(frame(page))
+      expect(Math.abs(open.x - frameBox.x)).toBeLessThanOrEqual(1)
+      expect(Math.abs(open.y - frameBox.y)).toBeLessThanOrEqual(1)
+      expect(Math.abs(open.x + open.width - (frameBox.x + frameBox.width))).toBeLessThanOrEqual(1)
+      // Never wrapped: still one row high, and every part of the row is inside the node.
+      expect(Math.abs(open.height - closed.height)).toBeLessThanOrEqual(1)
+      for (const chip of await frameInputs(node).all()) {
+        const c = await box(chip)
+        expect(c.x + c.width).toBeLessThanOrEqual(open.x + open.width)
+      }
+      // Point 2: icon and name, the arguments before the function, the function's name and its
+      // parameters as chips, the arguments after it, and the collapse arrow.
+      expect(await rowParts(node)).toEqual(expected)
+      // The lambda's steps summary is not shown while open.
+      await expect(frameSummary(node)).toHaveCount(0)
+      // The arrow is at the far right end of the row, and closes the frame.
+      const arrow = await box(frameToggle(node))
+      expect(open.x + open.width - (arrow.x + arrow.width)).toBeLessThanOrEqual(16)
+      // Closed again, the node is exactly as it was.
+      await frameToggle(node).click()
+      await expect(frame(page)).toHaveCount(0)
+      await expect
+        .poll(async () => {
+          const again = await box(node)
+          return [again.width, again.height]
+        })
+        .toEqual([closed.width, closed.height])
+    })
+  }
+
+  test('point 3: the edges into the body start at the bottom of the parameter chips', async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    for (const name of ['indexed', 'mapped']) {
+      const node = editorPage.locateNodes(name)
+      await frameToggle(node).click()
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      await page.mouse.move(5, 5)
+      const nodeBox = await box(node)
+      const chips = await frameInputs(node).all()
+      const hostId = await node.getAttribute('data-node-id')
+      const bodyId = await bodyNodes(page).first().getAttribute('data-node-id')
+      // Each edge starts in the column of its chip, in the node's row, and leaves the row at its
+      // bottom edge: the first point of its path is in the row, and below the row it is a path down
+      // into the body.
+      const paths = await page
+        .locator(`.GraphEdge[data-source-node-id="${hostId}"][data-target-node-id="${bodyId}"]`)
+        .evaluateAll((groups) =>
+          groups.map((group) => {
+            const path = group.querySelector('path')!
+            const matrix = path.getScreenCTM()!
+            const length = path.getTotalLength()
+            const point = (at: number) => {
+              const p = path.getPointAtLength(at).matrixTransform(matrix)
+              return { x: p.x, y: p.y }
+            }
+            return { start: point(0), end: point(length) }
+          }),
+        )
+      // One edge per chip the body uses (the curried lambda's body uses both).
+      expect(paths).toHaveLength(name === 'indexed' ? 2 : 1)
+      const chipBoxes = await Promise.all(chips.map(box))
+      for (const { start, end } of paths) {
+        expect(start.y).toBeGreaterThanOrEqual(nodeBox.y)
+        expect(start.y).toBeLessThanOrEqual(nodeBox.y + nodeBox.height)
+        expect(chipBoxes.some((c) => start.x >= c.x - 1 && start.x <= c.x + c.width + 1)).toBe(true)
+        expect(end.y).toBeGreaterThan(nodeBox.y + nodeBox.height)
+      }
+      // Chips keep their measured widths: their text is not cut.
+      for (const c of chipBoxes) expect(c.width).toBeGreaterThanOrEqual(48)
+      await frameToggle(node).click()
+      await expect(frame(page)).toHaveCount(0)
+    }
+  })
+
+  test('points 4 and 5: return and the call picker are docked on the bottom edge, right', async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    const node = editorPage.locateNodes('result')
+    await frameToggle(node).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const frameBox = await box(frame(page))
+    const ret = await box(frameReturn(frame(page)))
+    const nodeBox = await box(node)
+    // Point 4: return's bottom edge is the frame's bottom, and its right edge is as far from the
+    // frame's right edge as the node's icon is from the node's left edge.
+    expect(Math.abs(ret.y + ret.height - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
+    const icon = await box(node.locator('.WidgetIcon').first())
+    const inset = icon.x - nodeBox.x
+    expect(Math.abs(frameBox.x + frameBox.width - (ret.x + ret.width) - inset)).toBeLessThanOrEqual(
+      1,
+    )
+    // A flat bottom and rounded top corners.
+    const corners = await frameReturn(frame(page)).evaluate((el) => {
+      const style = getComputedStyle(el)
+      return [
+        style.borderTopLeftRadius,
+        style.borderBottomLeftRadius,
+        style.borderBottomRightRadius,
+      ]
+    })
+    expect(parseFloat(corners[0]!)).toBeGreaterThan(0)
+    expect(corners[1]).toBe('0px')
+    expect(corners[2]).toBe('0px')
+    // The last body line's edge ends in its top.
+    const lastId = await bodyNodes(page).nth(1).getAttribute('data-node-id')
+    const [end] = await page
+      .locator(`.GraphEdge[data-source-node-id="${lastId}"]`)
+      .evaluateAll((g) =>
+        g.map((group) => {
+          const path = group.querySelector('path')!
+          const p = path
+            .getPointAtLength(path.getTotalLength())
+            .matrixTransform(path.getScreenCTM()!)
+          return { x: p.x, y: p.y }
+        }),
+      )
+    expect(Math.abs(end!.y - ret.y)).toBeLessThanOrEqual(3)
+    // Point 5: the picker is immediately left of return (a small gap), centred on it.
+    const picker = await box(stepper)
+    expect(ret.x - (picker.x + picker.width)).toBeGreaterThanOrEqual(0)
+    expect(ret.x - (picker.x + picker.width)).toBeLessThanOrEqual(12)
+    expect(Math.abs(picker.y + picker.height / 2 - (ret.y + ret.height / 2))).toBeLessThanOrEqual(1)
+    // The failed chip, then the picker, then return, left to right.
+    setMockCallSampleFailed(1)
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    const chip = frameFailedChip(frame(page))
+    await expect(chip).toHaveText('1 failed')
+    const chipBox = await box(chip)
+    const pickerAfter = await box(stepper)
+    expect(chipBox.x + chipBox.width).toBeLessThanOrEqual(pickerAfter.x)
+    expect(Math.abs(chipBox.y + chipBox.height / 2 - (ret.y + ret.height / 2))).toBeLessThanOrEqual(
+      1,
+    )
+    setMockCallSampleFailed(0)
+  })
+
+  test('point 5: the labels that take the picker place are docked left of return too', async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    const node = editorPage.locateNodes('result')
+    setMockCallSampleTotal(0)
+    await frameToggle(node).click()
+    const label = frameNotRunLabel(frame(page))
+    await expect(label).toHaveText('not run')
+    const docked = async (target: Locator) => {
+      const ret = await box(frameReturn(frame(page)))
+      const rect = await box(target)
+      expect(ret.x - (rect.x + rect.width)).toBeGreaterThanOrEqual(0)
+      expect(ret.x - (rect.x + rect.width)).toBeLessThanOrEqual(12)
+      expect(Math.abs(rect.y + rect.height / 2 - (ret.y + ret.height / 2))).toBeLessThanOrEqual(1)
+    }
+    await docked(label)
+    setMockCallSampleTotal(3)
+    setMockCallSampleStatus(mockCallSampleRequests.at(-1)!.selections[0]!.expressionId, 'notFound')
+    await expect(frameNotFoundLabel(frame(page))).toHaveText('not found')
+    await docked(frameNotFoundLabel(frame(page)))
+  })
+
+  test('point 5: calls not reported, with its title, is docked left of return', async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    setMockCallSamplingUnsupported(true)
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const label = frameCallsNotReportedLabel(frame(page))
+    await expect(label).toHaveText('calls not reported')
+    await expect(label).toHaveAttribute('title', /does not report the calls/)
+    const ret = await box(frameReturn(frame(page)))
+    const rect = await box(label)
+    expect(ret.x - (rect.x + rect.width)).toBeLessThanOrEqual(12)
+    expect(Math.abs(rect.y + rect.height / 2 - (ret.y + ret.height / 2))).toBeLessThanOrEqual(1)
+  })
+
+  test("point 6: the host's own output is where the closed node's is", async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    const node = editorPage.locateNodes('mapped')
+    const port = async () =>
+      await box(
+        page.locator(
+          `.GraphNodeOutputPorts[data-output-ports-node-id="${await node.getAttribute('data-node-id')}"] .outputPort`,
+        ),
+      )
+    const closed = await box(node)
+    const closedPort = await port()
+    await frameToggle(node).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    // The output's outline is the node's, now the frame's; its left end is under the node's icon,
+    // bottom left, where the closed node's is. Nothing at the right end (return, the picker) is it.
+    const openPort = await port()
+    expect(Math.abs(openPort.x - closedPort.x)).toBeLessThanOrEqual(1)
+    // It reaches down to the frame's bottom edge, which it outlines with the band.
+    const frameBox = await box(frame(page))
+    expect(
+      Math.abs(openPort.y + openPort.height - (frameBox.y + frameBox.height)),
+    ).toBeLessThanOrEqual(8)
+    expect(openPort.height).toBeGreaterThan(closedPort.height)
+    expect(closed.x).toBe((await box(node)).x)
+  })
+
+  /** The frame of the block node `result`, open, and its parts. */
+  async function openResult(page: Page, editorPage: { locateNodes: (name: string) => Locator }) {
+    await mockCalls(page, editorPage)
+    const node = editorPage.locateNodes('result')
+    await frameToggle(node).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    return node
+  }
+
+  async function drag(page: Page, from: { x: number; y: number }, by: { x: number; y: number }) {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x + by.x / 2, from.y + by.y / 2, { steps: 4 })
+    await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 4 })
+    await page.mouse.up()
+  }
+
+  test('point 7: the grip resizes the frame, never below its content, and a double-click resets', async ({
+    editorPage,
+    page,
+  }) => {
+    const node = await openResult(page, editorPage)
+    const grip = frame(page).getByTestId('frame-resize-grip')
+    const fit = await box(frame(page))
+    const gripBox = await box(grip)
+    const center = { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 }
+    // Grow in both directions.
+    await drag(page, center, { x: 160, y: 90 })
+    await expect
+      .poll(async () => {
+        const b = await box(frame(page))
+        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
+      })
+      .toEqual([160, 90])
+    const grown = await box(frame(page))
+    // The node spans the new width, and return and the picker stay docked bottom right.
+    const nodeBox = await box(node)
+    expect(Math.abs(nodeBox.x + nodeBox.width - (grown.x + grown.width))).toBeLessThanOrEqual(1)
+    const ret = await box(frameReturn(frame(page)))
+    expect(Math.abs(grown.x + grown.width - (ret.x + ret.width) - 4)).toBeLessThanOrEqual(1)
+    expect(Math.abs(grown.y + grown.height - (ret.y + ret.height))).toBeLessThanOrEqual(1)
+    const picker = await box(frameStepper(frame(page)))
+    expect(ret.x - (picker.x + picker.width)).toBeLessThanOrEqual(12)
+    // The arrow is at the new far right end of the row.
+    const arrow = await box(frameToggle(node))
+    expect(nodeBox.x + nodeBox.width - (arrow.x + arrow.width)).toBeLessThanOrEqual(16)
+    // Dragging the grip back past the content-fit size stops at it, width and height alone.
+    const gripNow = await box(grip)
+    await drag(
+      page,
+      { x: gripNow.x + gripNow.width / 2, y: gripNow.y + gripNow.height / 2 },
+      { x: -600, y: 30 },
+    )
+    await expect
+      .poll(async () => {
+        const b = await box(frame(page))
+        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
+      })
+      .toEqual([0, 120])
+    // A double-click on the grip is automatic again.
+    await grip.dblclick()
+    await expect
+      .poll(async () => {
+        const b = await box(frame(page))
+        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
+      })
+      .toEqual([0, 0])
+  })
+
+  test('point 7: the grip is in the corner outside return, and is not the host: nothing is selected or moved', async ({
+    editorPage,
+    page,
+  }) => {
+    const node = await openResult(page, editorPage)
+    const grip = frame(page).getByTestId('frame-resize-grip')
+    const gripBox = await box(grip)
+    const ret = await box(frameReturn(frame(page)))
+    // Return cannot cover it: they do not overlap.
+    const overlaps =
+      gripBox.x < ret.x + ret.width &&
+      ret.x < gripBox.x + gripBox.width &&
+      gripBox.y < ret.y + ret.height &&
+      ret.y < gripBox.y + gripBox.height
+    expect(overlaps).toBe(false)
+    // The grip is what is at its own centre.
+    const onTop = await page.evaluate(
+      ({ x, y }) =>
+        document.elementFromPoint(x, y)?.closest('[data-testid="frame-resize-grip"]') != null,
+      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
+    )
+    expect(onTop).toBe(true)
+    const before = await box(node)
+    await drag(
+      page,
+      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
+      { x: 50, y: 30 },
+    )
+    await expect(selectedNodes(page)).toHaveCount(0)
+    const after = await box(node)
+    expect([after.x, after.y]).toEqual([before.x, before.y])
+  })
+
+  test('point 7: a resize is a step of the undo stack, and a saved size is there when the project loads', async ({
+    editorPage,
+    page,
+  }) => {
+    const node = await openResult(page, editorPage)
+    const grip = frame(page).getByTestId('frame-resize-grip')
+    const fit = await box(frame(page))
+    const gripBox = await box(grip)
+    await drag(
+      page,
+      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
+      { x: 100, y: 60 },
+    )
+    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(100)
+    // Undo takes the size back (the frame stays open), redo gives it again.
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(0)
+    await expect(frame(page)).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(100)
+    await expect(node).toBeVisible()
+  })
+
+  test.describe('saved with the project', () => {
+    test.use({
+      setupApi: {
+        local: () => {
+          setMockMainFile(
+            [
+              'from Standard.Base import all',
+              '',
+              'main =',
+              '    prices = [12.5, 8, 20]',
+              '    rate = 1.2',
+              '    mapped = prices.map item-> item * rate',
+              '',
+            ].join('\n'),
+          )
+          setMockOpenFrames([{ binding: 'mapped', call: 1, size: { width: 520, height: 300 } }])
+        },
+      },
+    })
+
+    test('point 7: a frame loads at its saved size', async ({ editorPage, page }) => {
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      const b = await box(frame(page))
+      expect([Math.round(b.width), Math.round(b.height)]).toEqual([520, 300])
+      const node = await box(editorPage.locateNodes('mapped'))
+      expect(Math.abs(node.width - b.width)).toBeLessThanOrEqual(1)
+    })
   })
 })

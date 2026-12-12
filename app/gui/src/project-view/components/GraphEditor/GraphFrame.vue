@@ -5,8 +5,10 @@ import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import {
+  FRAME_BORDER_WIDTH,
   FRAME_GRIP_OUTSET,
   FRAME_GRIP_SIZE,
+  FRAME_RETURN_INSET,
   RETURN_LABEL,
 } from '$/providers/openedProjects/graph/frameLayout'
 import { usePointer } from '@/composables/events'
@@ -81,20 +83,13 @@ const frameStyle = computed(() => ({
   '--node-group-color': hostColor.value,
 }))
 
-// The picker is docked on the bottom edge, left of the `return` chip, centred on it.
-const controlsStyle = computed(() => ({
-  top: `${layout.value.controlsTop - origin.value.y}px`,
-  right: `${layout.value.controlsRight}px`,
-}))
-// The `return` chip is docked on the bottom edge at the right end: its bottom edge is the frame's.
-const returnStyle = computed(() => {
-  const chip = layout.value.returnChip
-  return {
-    left: `${chip.left - origin.value.x}px`,
-    top: `${chip.top - origin.value.y}px`,
-    height: `${chip.height}px`,
-  }
-})
+// The dock is on the bottom edge at the right end: its bottom edge is the frame's, and its right
+// edge is the node-icon inset from the frame's right edge. Offsets are from the padding edge, inside
+// the border.
+const dockStyle = {
+  right: `${FRAME_RETURN_INSET - FRAME_BORDER_WIDTH}px`,
+  bottom: `${-FRAME_BORDER_WIDTH}px`,
+}
 
 // === Resizing ===
 
@@ -150,35 +145,39 @@ function resetSize() {
   >
     <!-- The call picker stops the pointer from reaching the canvas: the click clears the selection
          as a click on the canvas does, or Delete would act on a node selected before. -->
-    <div class="controls" :style="controlsStyle" @pointerdown.capture="selection?.deselectAll()">
-      <span
-        v-if="samplingUnsupported || notReportedReason"
-        class="label"
-        data-testid="frame-calls-not-reported"
-        :title="
-          samplingUnsupported ?
-            'This engine does not report the calls of a function: the body shows the values it sends.'
-          : notReportedReason
-        "
-        v-text="'calls not reported'"
-      />
-      <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
-      <span v-else-if="notFound" class="label" data-testid="frame-not-found" v-text="'not found'" />
-      <template v-else>
-        <FrameFailedChip
-          v-if="failedCalls > 0"
-          :count="failedCalls"
-          :pending="sample?.state !== 'sampled'"
+    <!-- The bottom edge's dock: the picker (or the labels and the failed chip that take its place),
+         then the `return` chip, left to right, from the frame's bottom-right corner. -->
+    <div class="dock" :style="dockStyle">
+      <div class="controls" @pointerdown.capture="selection?.deselectAll()">
+        <span
+          v-if="samplingUnsupported || notReportedReason"
+          class="label"
+          data-testid="frame-calls-not-reported"
+          :title="
+            samplingUnsupported ?
+              'This engine does not report the calls of a function: the body shows the values it sends.'
+            : notReportedReason
+          "
+          v-text="'calls not reported'"
         />
-        <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
-      </template>
+        <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
+        <span
+          v-else-if="notFound"
+          class="label"
+          data-testid="frame-not-found"
+          v-text="'not found'"
+        />
+        <template v-else>
+          <FrameFailedChip
+            v-if="failedCalls > 0"
+            :count="failedCalls"
+            :pending="sample?.state !== 'sampled'"
+          />
+          <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
+        </template>
+      </div>
+      <FrameInputChip class="returnChip" :name="RETURN_LABEL" testId="frame-return" />
     </div>
-    <FrameInputChip
-      class="returnChip"
-      :name="RETURN_LABEL"
-      :style="returnStyle"
-      testId="frame-return"
-    />
     <!-- The grip is in the corner, outside the `return` chip's inset. It is not the host's: the
          pointer does not reach the canvas, and the host is not selected or dragged. -->
     <div
@@ -187,10 +186,10 @@ function resetSize() {
       :style="{
         width: `${FRAME_GRIP_SIZE}px`,
         height: `${FRAME_GRIP_SIZE}px`,
-        right: `-${FRAME_GRIP_OUTSET}px`,
-        bottom: `-${FRAME_GRIP_OUTSET}px`,
+        right: `${-(FRAME_GRIP_OUTSET + FRAME_BORDER_WIDTH)}px`,
+        bottom: `${-(FRAME_GRIP_OUTSET + FRAME_BORDER_WIDTH)}px`,
       }"
-      @pointerdown.stop.capture="selection?.deselectAll()"
+      @pointerdown.capture="selection?.deselectAll()"
       @dblclick.stop="resetSize"
       v-on="grip.events"
     />
@@ -213,11 +212,18 @@ function resetSize() {
   pointer-events: none;
 }
 
-.controls {
+.dock {
   position: absolute;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  gap: 8px;
+  height: 24px;
+  pointer-events: none;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
   gap: 6px;
   height: 24px;
 }
@@ -235,7 +241,6 @@ function resetSize() {
 
 /* The chip is display only, docked on the frame's bottom edge: flat bottom, rounded top. */
 .returnChip {
-  position: absolute;
   pointer-events: none;
   border-radius: 12px 12px 0 0;
   border-bottom: none;
