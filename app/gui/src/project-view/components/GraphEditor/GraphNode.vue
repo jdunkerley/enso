@@ -219,6 +219,14 @@ providePopoverRoot(rootNode)
 // and how wide) is where the edges into the body start, and is read off the DOM when the row's
 // content changes. Nothing here is read by a synchronous watcher.
 const frameInputCount = computed(() => graph.openFrames.get(nodeId.value)?.frame.inputs.length ?? 0)
+// The parameters' names, in order: a rename or a reorder moves the chips with the count unchanged.
+const frameInputNames = computed(
+  () =>
+    graph.openFrames
+      .get(nodeId.value)
+      ?.frame.inputs.map((input) => input.name)
+      .join('|') ?? '',
+)
 let measuredChips = 0
 function measureFrameChips() {
   const count = frameInputCount.value
@@ -241,7 +249,7 @@ function measureFrameChips() {
   measuredChips = count
 }
 watch(
-  [() => openFrameLayout.value != null, frameInputCount, widgetsDomSize],
+  [() => openFrameLayout.value != null, frameInputCount, frameInputNames, widgetsDomSize],
   () => measureFrameChips(),
   { flush: 'post', immediate: true },
 )
@@ -570,7 +578,8 @@ const nodeHeightOverridden = computed(() => props.node.height != null)
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
-    minWidth: `${visualizationWidth.value ?? 200}px`,
+    // Open, the visualization hangs below the frame and sizes itself: the node is the frame's width.
+    minWidth: openFrameLayout.value ? undefined : `${visualizationWidth.value ?? 200}px`,
     // With its frame open the node spans the frame: its left, top and right edges are the frame's.
     // Its natural width is measured from its widgets, which keep theirs (see `nodeDomSize`).
     width: openFrameLayout.value ? `${openFrameLayout.value.rect.width}px` : undefined,

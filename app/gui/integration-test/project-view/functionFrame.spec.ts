@@ -2199,6 +2199,43 @@ test.describe('Function frames: the node is the frame header', () => {
     })
   }
 
+  test('point 3: a reordered parameter list is measured again: each edge starts at its chip', async ({
+    editorPage,
+    page,
+  }) => {
+    await mockCalls(page, editorPage)
+    const node = editorPage.locateNodes('indexed')
+    await frameToggle(node).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    // The parameters swap places: the same count and the same total width, other widths in place.
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeVisible()
+    await page.evaluate(() => {
+      const api = (window as any).__codeEditorApi
+      const text: string = api.textContent()
+      const from = 'index-> item-> index * item'
+      const start = text.indexOf(from)
+      api.selectAndReplace(start, start + from.length, 'item-> index-> index * item')
+    })
+    await expect(frameInputs(node)).toHaveText(['item', 'index'])
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(700)
+    const hostId = await node.getAttribute('data-node-id')
+    const bodyId = await bodyNodes(page).first().getAttribute('data-node-id')
+    const starts: number[] = await page
+      .locator(`.GraphEdge[data-source-node-id="${hostId}"][data-target-node-id="${bodyId}"]`)
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const path = group.querySelector('path')!
+          return path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!).x
+        }),
+      )
+    for (const chip of await frameInputs(node).all()) {
+      const c = await box(chip)
+      expect(starts.some((x) => Math.abs(x - c.x) <= 1.5)).toBe(true)
+    }
+  })
+
   test('point 3: the edges into the body start at the bottom of the parameter chips', async ({
     editorPage,
     page,
@@ -2537,5 +2574,90 @@ test.describe('Function frames: the node is the frame header', () => {
       const node = await box(editorPage.locateNodes('mapped'))
       expect(Math.abs(node.width - b.width)).toBeLessThanOrEqual(1)
     })
+  })
+})
+
+test.describe('Function frames: a wide visualization of the host', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    narrow = prices.map item-> item * 2',
+            '',
+          ].join('\n'),
+        )
+        setMockOpenFrames([
+          { binding: 'narrow', call: 1, visualization: { width: 800, height: 200 } },
+        ])
+      },
+    },
+  })
+
+  test('does not stretch the open node past its frame: the node is as wide as the frame', async ({
+    editorPage,
+    page,
+  }) => {
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.waitForTimeout(500)
+    const frameBox = (await frame(page).boundingBox())!
+    const node = (await editorPage.locateNodes('narrow').boundingBox())!
+    expect(Math.abs(node.x + node.width - (frameBox.x + frameBox.width))).toBeLessThanOrEqual(1)
+  })
+})
+
+test.describe('Function frames: one toggle, whatever the widgets are doing', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    rate = 1.2',
+            '    grouped = prices.map (item-> item * rate)',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  // The call's information arrives after the node is drawn: the argument's widgets are redrawn with
+  // its name, and the old ones stay for a moment while they leave (`SizeTransition`). The leaving
+  // copy must not be a second toggle.
+  test('a parenthesized one-line lambda never shows two collapse arrows as the call info arrives', async ({
+    editorPage,
+    page,
+  }) => {
+    const node = editorPage.locateNodes('grouped')
+    await expect(frameToggle(node)).toHaveCount(1)
+    await page.evaluate(() => {
+      const w = window as any
+      w.__toggleMax = 0
+      w.__toggleTimer = setInterval(() => {
+        const count = document.querySelectorAll('.GraphNode [data-testid="frame-toggle"]').length
+        w.__toggleMax = Math.max(w.__toggleMax, count)
+      }, 4)
+    })
+    const module = 'Standard.Base.Data.Vector'
+    await mockMethodCallInfo(page, 'grouped', {
+      methodPointer: { module, definedOnType: `${module}.Vector`, name: 'map' },
+      notAppliedArguments: [1],
+    })
+    await expect(node.locator('.WidgetArgumentName > .name').first()).toBeVisible()
+    await page.waitForTimeout(800)
+    expect(await page.evaluate(() => (window as any).__toggleMax)).toBe(1)
+    await page.evaluate(() => clearInterval((window as any).__toggleTimer))
+    // And opened, the frame has the one arrow of the node.
+    await frameToggle(node).click()
+    await expect(frameToggle(node)).toHaveCount(1)
   })
 })

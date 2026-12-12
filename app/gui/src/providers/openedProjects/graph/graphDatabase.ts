@@ -1026,10 +1026,16 @@ export class GraphDb {
   }
 }
 
+/** The largest side of a frame the user can have given it (the file format's bound too). */
+const MAX_FRAME_SIDE = 20000
+
 function copyFrameSize(
   size: Readonly<{ width: number; height: number }> | undefined,
 ): { width: number; height: number } | undefined {
-  return size && { width: size.width, height: size.height }
+  const sane = (side: number) => Number.isFinite(side) && side > 0 && side <= MAX_FRAME_SIDE
+  return size && sane(size.width) && sane(size.height) ?
+      { width: size.width, height: size.height }
+    : undefined
 }
 
 /**

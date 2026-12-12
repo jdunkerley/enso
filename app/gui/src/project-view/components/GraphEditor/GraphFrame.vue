@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.vue'
+import {
+  useCurrentProject,
+  useGraphStore,
+  useProjectStore,
+} from '$/components/WithCurrentProject.vue'
 import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
@@ -14,7 +18,7 @@ import {
 import { usePointer } from '@/composables/events'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 
 /**
  * An open function frame, attached to its host node (the node spans the frame and is its header,
@@ -95,11 +99,27 @@ const dockStyle = {
 
 const MIN_DRAG_EPSILON = 0.5
 let dragBase: { width: number; height: number } | undefined
+// A resize is one undo step of its own, apart from the one before and after it (the manager merges
+// changes within its capture window): held from the drag's start to its end.
+const { module } = useCurrentProject()
+let releaseUndoStep: (() => void) | undefined
+function endResize() {
+  dragBase = undefined
+  releaseUndoStep?.()
+  releaseUndoStep = undefined
+}
+// A frame closed mid-drag (another client, an undo) removes the grip without a pointer event: the
+// draft and the held step go with it.
+onBeforeUnmount(() => {
+  if (dragBase) graph.setFrameDraftSize(props.openFrame.hostId, undefined)
+  endResize()
+})
 const grip = usePointer((pos, _event, type) => {
   const host = props.openFrame.hostId
   const scale = navigator?.scale ?? 1
   switch (type) {
     case 'start':
+      releaseUndoStep = module.value.undoManager.holdStep()
       dragBase = { width: layout.value.rect.width, height: layout.value.rect.height }
       return
     case 'move': {
@@ -122,12 +142,12 @@ const grip = usePointer((pos, _event, type) => {
         host,
         automatic ? undefined : { width: size.width, height: size.height },
       )
-      dragBase = undefined
+      endResize()
       return
     }
     case 'cancel':
       graph.setFrameDraftSize(host, undefined)
-      dragBase = undefined
+      endResize()
   }
 })
 function resetSize() {

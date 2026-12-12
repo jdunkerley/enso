@@ -297,4 +297,8 @@ test('the size the user gave a frame is saved, read back, and a malformed one is
     node: { [NODE_A]: { position: { vector: [1, 2] }, frameSize: { width: -4, height: 'x' } } },
   })
   expect(bad.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
+  const huge = parseIde({
+    node: { [NODE_A]: { position: { vector: [1, 2] }, frameSize: { width: 1e9, height: 300 } } },
+  })
+  expect(huge.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
 })

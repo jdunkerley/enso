@@ -150,6 +150,8 @@ let mockOpenFrames: {
   call: number
   /** The size the user gave the frame, as a saved project has it. */
   size?: { width: number; height: number }
+  /** A visible visualization of the host, as a saved project has it. */
+  visualization?: { width: number; height: number }
 }[] = []
 
 /** Have the frames of the nodes `frames` open when the mock project loads, until restored. */
@@ -160,7 +162,7 @@ export function setMockOpenFrames(frames: typeof mockOpenFrames) {
 function applyMockOpenFrames(mod: Ast.MutableModule) {
   const root = mod.root()
   if (!root) return
-  for (const { binding, call, size } of mockOpenFrames) {
+  for (const { binding, call, size, visualization } of mockOpenFrames) {
     let expression: Ast.AstId | undefined
     Ast.visitRecursive(root, (ast) => {
       if (ast instanceof Ast.Assignment && ast.pattern.code() === binding)
@@ -171,6 +173,8 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
       metadata.set('frame', { open: true })
       metadata.set('frameCall', call)
       if (size) metadata.set('frameSize', size)
+      if (visualization)
+        metadata.set('visualization', { identifier: null, visible: true, ...visualization })
     }
   }
 }

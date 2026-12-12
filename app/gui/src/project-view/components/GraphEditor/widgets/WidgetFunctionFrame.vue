@@ -13,7 +13,7 @@ import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
-import { computed, inject, provide } from 'vue'
+import { computed, inject, onBeforeUnmount, provide, useTemplateRef } from 'vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
 const graph = useGraphStore()
@@ -32,6 +32,20 @@ const summary = computed(() => (frame.value ? frameSummary(frame.value) : undefi
 // Open, the lambda's parameters are chips in the node's row, after the argument's name (drawn by
 // the argument-name widget around this one, as for any argument).
 const inputs = computed(() => frame.value?.inputs ?? [])
+
+// The widgets of an argument are redrawn when the call's information arrives, and the old ones stay
+// for a moment while they leave (`SizeTransition` in `WidgetApplication`). A leaving copy is not a
+// toggle: it keeps its look but is no longer found, reached or clicked, so there is never a second.
+const root = useTemplateRef<HTMLElement>('root')
+onBeforeUnmount(() => {
+  for (const element of root.value?.querySelectorAll('[data-testid]') ?? [])
+    element.removeAttribute('data-testid')
+  for (const button of root.value?.querySelectorAll('button') ?? []) {
+    button.setAttribute('aria-hidden', 'true')
+    button.tabIndex = -1
+    button.style.pointerEvents = 'none'
+  }
+})
 
 function toggle() {
   if (!hostId.value) return
@@ -70,7 +84,7 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div v-if="open" class="WidgetFunctionFrame widgetParent open">
+  <div v-if="open" ref="root" class="WidgetFunctionFrame widgetParent open">
     <span class="chips widgetSingleLine">
       <FrameInputChip
         v-for="(input, index) in inputs"
@@ -80,7 +94,7 @@ export const widgetDefinition = defineWidget(
       />
     </span>
   </div>
-  <div v-else class="WidgetFunctionFrame widgetParent">
+  <div v-else ref="root" class="WidgetFunctionFrame widgetParent">
     <button
       class="toggle widgetApplyPadding"
       data-testid="frame-toggle"

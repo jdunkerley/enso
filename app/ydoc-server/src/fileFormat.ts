@@ -66,7 +66,8 @@ const nodeMetadata = z
       .optional()
       .catch(() => undefined),
     frameSize: z
-      .object({ width: z.number().positive(), height: z.number().positive() })
+      // A scene-safe range: a size outside it is dropped, not laid out (it would push every neighbour).
+      .object({ width: z.number().positive().max(20000), height: z.number().positive().max(20000) })
       .optional()
       .catch(() => undefined),
   })

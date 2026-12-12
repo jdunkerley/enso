@@ -101,3 +101,27 @@ test('a closed frame ignores the size, and keeps it for when it is opened again'
   store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
   expect(store.db.nodeIdToNode.get(nodeId('host'))?.frameSize).toEqual({ width: 500, height: 400 })
 })
+
+test('a frame that goes during a drag leaves no draft behind for when it is opened again', async () => {
+  const { store, nodeId, layout, sync } = setup()
+  const fit = layout().rect.size
+  store.setFrameDraftSize(nodeId('host'), { width: fit.x + 300, height: fit.y + 300 })
+  await nextTick()
+  // The frame is closed from elsewhere (another client, an undo) while the grip is held.
+  store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
+  sync()
+  await nextTick()
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  sync()
+  await nextTick()
+  expect(layout().rect.size).toEqual(fit)
+})
+
+test('a size outside the scene-safe range is no size at all', () => {
+  const { store, nodeId, layout, sync } = setup()
+  const fit = layout().rect.size
+  store.setNodeFrameSize(nodeId('host'), { width: 1e9, height: 300 })
+  sync()
+  expect(store.db.nodeIdToNode.get(nodeId('host'))?.frameSize).toBeUndefined()
+  expect(layout().rect.size).toEqual(fit)
+})

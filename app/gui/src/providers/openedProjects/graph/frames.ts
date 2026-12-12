@@ -144,6 +144,13 @@ export function useFrames(
     return frames
   })
 
+  // A frame that goes (closed from elsewhere, an undo) takes its resize draft with it: reopened, it
+  // is laid out by its saved size.
+  watchEffect(() => {
+    for (const hostId of [...draftSizes.keys()])
+      if (!openFrames.value.has(hostId)) draftSizes.delete(hostId)
+  })
+
   watchEffect(() => {
     for (const { frame, layout } of openFrames.value.values()) {
       frame.body.forEach((line, index) => {
