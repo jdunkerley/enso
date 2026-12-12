@@ -3800,8 +3800,8 @@ class RuntimeCallSampleTest
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
     furtherRuns(contextId)
-    val lambdaId = program.id("lambda")
-    sendCallSamples(contextId, lambdaId -> 2)
+    val lambdaId         = program.id("lambda")
+    val (_, oldRevision) = sendCallSamples(contextId, lambdaId -> 2)
     receiveExecution(contextId)
     furtherRuns(contextId)
 
@@ -3847,7 +3847,9 @@ class RuntimeCallSampleTest
       val (_, late) = drainFor(contextId)
       val received  = early.toList ++ late
       val old =
-        sampleUpdates(received).filter(_.revision == 1).flatMap(_.samples)
+        sampleUpdates(received)
+          .filter(_.revision == oldRevision)
+          .flatMap(_.samples)
       old.map(brief) shouldEqual Seq(sampled(lambdaId, 2, 3))
       // a recompute answers the new selection: counted anew (or with the
       // entry of a run that started after the step back), not with the old
