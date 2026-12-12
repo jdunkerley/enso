@@ -204,6 +204,9 @@ test('a click in the rectangle of an element that is not hit by a point selects 
     return selected
   }
   expect(await run(new Vec2(5, 5), new Vec2(5, 5))).toEqual([])
+  // A press that slips by a pixel is still a click: it does not select the host by overlap.
+  expect(await run(new Vec2(5, 5), new Vec2(6, 5))).toEqual([])
+  expect(await run(new Vec2(5, 5), new Vec2(7, 7))).toEqual([])
   expect(await run(new Vec2(25, 5), new Vec2(25, 5))).toEqual([2])
   expect(await run(new Vec2(0, 0), new Vec2(12, 12))).toEqual([1])
 })

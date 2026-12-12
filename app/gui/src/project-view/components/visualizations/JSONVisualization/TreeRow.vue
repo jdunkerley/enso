@@ -200,6 +200,8 @@ button.arrow {
 
 .error {
   display: flex;
+  /* A flex item does not shrink below its content by default, so the text inside could not give way. */
+  min-width: 0;
   gap: 8px;
   color: #b00020;
 }
