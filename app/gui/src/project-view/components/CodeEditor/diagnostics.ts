@@ -124,9 +124,17 @@ function atOrigin(diagnostics: Diagnostic[]): Diagnostic[] {
     outer.from <= inner.from &&
     inner.to <= outer.to &&
     (outer.from < inner.from || inner.to < outer.to)
+  // Only diagnostics of one message enclose one another: compare within the group, so the cost is
+  // quadratic in the repeats of a message, not in all the diagnostics of the module.
+  const byMessage = new Map<string, Diagnostic[]>()
+  for (const d of diagnostics) {
+    const group = byMessage.get(d.message)
+    if (group) group.push(d)
+    else byMessage.set(d.message, [d])
+  }
   const seen = new Set<string>()
   return diagnostics.filter((d) => {
-    if (diagnostics.some((other) => encloses(d, other))) return false
+    if (byMessage.get(d.message)!.some((other) => encloses(d, other))) return false
     const key = `${d.from}:${d.to}:${d.message}`
     if (seen.has(key)) return false
     seen.add(key)
