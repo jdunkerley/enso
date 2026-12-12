@@ -7,10 +7,12 @@ import {
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert, assertDefined } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test, vi } from 'vitest'
 import { watchEffect } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
 import { buildForest } from '../streamLayout'
 import { buildTidyModel, useGraphTidy } from '../useGraphTidy'
 
@@ -73,6 +75,7 @@ function setUpStores(db: GraphDb, func: Ast.FunctionDef) {
   const graphStore = {
     db,
     visibleArea: () => undefined,
+    openFrames: new Map(),
     setNodePosition,
     setNodePositions,
     pickInCodeOrder: pickInCodeOrder(func),
@@ -295,4 +298,164 @@ test('useGraphTidy: does nothing with fewer than two in-scope components', () =>
 
   expect(setNodePositions).not.toHaveBeenCalled()
   expect(setNodePosition).not.toHaveBeenCalled()
+})
+
+const FRAME_CODE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        gross.round
+    result
+`
+
+test('buildTidyModel: the body nodes of an open function frame are not laid out', () => {
+  const from = FRAME_CODE.indexOf('prices.map')
+  const to = FRAME_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open: true, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_CODE, getSpan })
+  assignPositions(db)
+  expect([...db.nodeIdToNode.values()].filter((n) => n.frameHost != null)).toHaveLength(2)
+  const model = buildTidyModel(
+    db,
+    undefined,
+    () => new Vec2(100, 32),
+    new Vec2(100, 32),
+    pickInCodeOrder(func),
+  )
+  expect(model.map((c) => db.nodeIdToNode.get(c.id)?.frameHost)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ])
+})
+
+const FRAME_RATE_CODE = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        gross.round
+    result
+`
+
+/** The tidy model of {@link FRAME_RATE_CODE}, with the frame of `result` open or closed. */
+function frameRateModel(open: boolean) {
+  const from = FRAME_RATE_CODE.indexOf('prices.map')
+  const to = FRAME_RATE_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_RATE_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_RATE_CODE, getSpan })
+  assignPositions(db)
+  expect([...db.nodeIdToNode.values()].some((n) => n.frameHost != null)).toBe(open)
+  const name = (nodeId: NodeId) => db.nodeIdToNode.get(nodeId)?.pattern?.code()
+  return buildTidyModel(
+    db,
+    undefined,
+    () => new Vec2(100, 32),
+    new Vec2(100, 32),
+    pickInCodeOrder(func),
+  ).map((c) => ({
+    name: name(c.id),
+    inputs: c.inputs.map(name),
+    selfSource: c.selfSource && name(c.selfSource),
+  }))
+}
+
+test('buildTidyModel: a name captured by a frame body is an input of the host, as when closed', () => {
+  const closed = frameRateModel(false)
+  expect([...(closed.find((c) => c.name === 'result')?.inputs ?? [])].sort()).toEqual([
+    'prices',
+    'rate',
+  ])
+  expect(frameRateModel(true)).toEqual(closed)
+})
+
+/**
+ * Tidy up the graph of {@link FRAME_CODE} with the frame of `result` open: attached to its node, and
+ * reaching down to `bottom` (the frame, or the host's message under it), with `area` the room the
+ * host's node reports. Checks that no other node is put over the host's box.
+ */
+function tidyAroundOpenFrame(hostArea: (pos: Vec2) => Rect, extraBelowFrame: number) {
+  const from = FRAME_CODE.indexOf('prices.map')
+  const to = FRAME_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', { open: true, call: 1 })
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_CODE, getSpan })
+  assignPositions(db)
+  const hostId = db.getIdentDefiningNode('result')
+  assertDefined(hostId)
+  const NODE_SIZE = new Vec2(100, 32)
+  const hostNode = db.nodeIdToNode.get(hostId)!
+  // The frame is attached to the node (its top edge through the node's middle) and is much taller
+  // than the gap tidy up leaves between nodes.
+  const frameAt = (pos: Vec2) => new Rect(pos.add(new Vec2(0, NODE_SIZE.y / 2)), new Vec2(300, 400))
+  const frameRect = frameAt(hostNode.position)
+  const { graphStore, setNodePosition } = setUpStores(db, func)
+  Object.assign(graphStore, {
+    visibleArea: (nodeId: NodeId) => {
+      const node = db.nodeIdToNode.get(nodeId)
+      if (!node) return undefined
+      return nodeId === hostId ? hostArea(node.position) : new Rect(node.position, NODE_SIZE)
+    },
+    openFrames: new Map([
+      [hostId, { layout: { rect: frameRect, bottom: frameRect.bottom + extraBelowFrame } }],
+    ]),
+  })
+
+  useGraphTidy(graphStore).tidy()
+
+  const moved = new Map(setNodePosition.mock.calls.map(([nodeId, pos]) => [nodeId, pos as Vec2]))
+  const hostPos = moved.get(hostId) ?? hostNode.position
+  const frame = frameAt(hostPos)
+  const occupied = Rect.Bounding(
+    hostArea(hostPos),
+    new Rect(hostPos, new Vec2(frame.width, frame.bottom + extraBelowFrame - hostPos.y)),
+  )
+  expect(moved.size).toBeGreaterThan(1)
+  for (const [nodeId, pos] of moved) {
+    if (nodeId === hostId) continue
+    expect(new Rect(pos, NODE_SIZE).intersects(occupied), `${nodeId} is on the host`).toBe(false)
+  }
+}
+
+test('tidy: a host with an open frame occupies its node and its frame, so nothing is put over it', () => {
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(100, 32)), 0)
+})
+
+test("tidy: what hangs under the host's open frame (its message) is part of its box", () => {
+  // Far more than a message's room, so that the gap tidy up leaves cannot hide a miss.
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(100, 32)), 200)
+})
+
+test("tidy: the host's visualization under its open frame is part of its box", () => {
+  // The node reports the whole: node, frame, message and the visualization under them.
+  tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(320, 16 + 400 + 8 + 200)), 0)
 })

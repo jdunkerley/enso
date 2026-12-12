@@ -102,7 +102,8 @@ export function useNodeAppearanceCache(
     if (!ready()) return result
     const db = graph.db
     for (const [id, node] of db.nodeIdToNode.entries()) {
-      if (node.type !== 'component') continue
+      // A line of a function frame's lambda is no node of the graph: it has no metadata of its own.
+      if (node.type !== 'component' || node.frameHost != null) continue
       const payload = db.getExpressionInfo(node.innerExpr.externalId)?.payload.type ?? 'Unknown'
       const pending = payload === 'Unknown' || payload === 'Pending'
       if (pending) continue

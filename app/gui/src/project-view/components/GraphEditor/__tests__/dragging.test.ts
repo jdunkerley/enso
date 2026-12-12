@@ -1,8 +1,12 @@
-import { SnapGrid } from '@/components/GraphEditor/nodesDragging'
+import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { SnapGrid, snapTargets } from '@/components/GraphEditor/nodesDragging'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { computed } from 'vue'
+import type { ExternalId } from 'ydoc-shared/yjsModel'
+
+const id = (name: string) => asNodeId(name as ExternalId)
 
 test.each([
   {
@@ -101,3 +105,13 @@ test.each`
     expect(grid.snap(ySnapped, 16.0).y).toBeCloseTo(expectedSnap)
   },
 )
+
+test('nodes to snap to: not the dragged ones, nor the lines of a function frame', () => {
+  const nodes = new Map<NodeId, { frameHost: NodeId | undefined }>([
+    [id('a'), { frameHost: undefined }],
+    [id('dragged'), { frameHost: undefined }],
+    [id('host'), { frameHost: undefined }],
+    [id('line'), { frameHost: id('host') }],
+  ])
+  expect([...snapTargets(nodes, new Set([id('dragged')]))]).toEqual([id('a'), id('host')])
+})

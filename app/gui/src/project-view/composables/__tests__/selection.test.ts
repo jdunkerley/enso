@@ -175,3 +175,38 @@ function mockPointerEvent(
 
   return event
 }
+
+test('a click in the rectangle of an element that is not hit by a point selects nothing, a drag over it selects it', async () => {
+  const run = async (start: Vec2, stop: Vec2) => {
+    let selected: number[] = []
+    const [test, app] = await appWithSetup(async () => {
+      const rects = new Map([
+        [1, Rect.FromBounds(1, 1, 10, 10)],
+        [2, Rect.FromBounds(20, 1, 30, 10)],
+      ])
+      const mockDom = document.createElement('div')
+      vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+      const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+      // 1 is a host whose rectangle holds its frame: a point in it is not a click on the host.
+      const selection = useSelection(navigator, rects, { pointHit: (id) => id !== 1 })
+      selection.setSelection(new Set([2]))
+      await nextTick()
+      const binding = bindingReplace
+      mockDom.dispatchEvent(mockPointerEvent('pointerdown', start, binding, mockDom))
+      mockDom.dispatchEvent(mockPointerEvent('pointermove', start, binding, mockDom))
+      if (!stop.equals(start))
+        mockDom.dispatchEvent(mockPointerEvent('pointermove', stop, binding, mockDom))
+      selected = [...selection.selected.value]
+      mockDom.dispatchEvent(mockPointerEvent('pointerup', stop, binding, mockDom))
+    })
+    await test
+    app.unmount()
+    return selected
+  }
+  expect(await run(new Vec2(5, 5), new Vec2(5, 5))).toEqual([])
+  // A press that slips by a pixel is still a click: it does not select the host by overlap.
+  expect(await run(new Vec2(5, 5), new Vec2(6, 5))).toEqual([])
+  expect(await run(new Vec2(5, 5), new Vec2(7, 7))).toEqual([])
+  expect(await run(new Vec2(25, 5), new Vec2(25, 5))).toEqual([2])
+  expect(await run(new Vec2(0, 0), new Vec2(12, 12))).toEqual([1])
+})

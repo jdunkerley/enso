@@ -9,7 +9,10 @@ import type { QualifiedName } from '@/util/qualifiedName'
 import { YjsChannel } from 'ydoc-channel'
 import { ErrorCode } from 'ydoc-shared/languageServer'
 import type {
+  CallSampleEntry,
   ContextId,
+  ExpressionId,
+  ExpressionUpdate,
   FileAttributes,
   LibraryComponentGroup,
   LibraryLoadFailure,
@@ -137,9 +140,39 @@ export function setMockLibraryLoadFailures(
   mockEditionCheck = check
 }
 
+/**
+ * The nodes whose function frame is saved open in the mock project, as `binding`, and the call
+ * the frame has selected: a project reopened with frames open. The mock reads no metadata from the
+ * file, so the open state is set on the node after the code is read.
+ */
+let mockOpenFrames: { binding: string; call: number }[] = []
+
+/** Have the frames of the nodes `frames` open when the mock project loads, until restored. */
+export function setMockOpenFrames(frames: { binding: string; call: number }[]) {
+  mockOpenFrames = frames
+}
+
+function applyMockOpenFrames(mod: Ast.MutableModule) {
+  const root = mod.root()
+  if (!root) return
+  for (const { binding, call } of mockOpenFrames) {
+    let expression: Ast.AstId | undefined
+    Ast.visitRecursive(root, (ast) => {
+      if (ast instanceof Ast.Assignment && ast.pattern.code() === binding)
+        expression = ast.expression.id
+    })
+    if (expression) {
+      const metadata = mod.get(expression).mutableNodeMetadata()
+      metadata.set('frame', { open: true })
+      metadata.set('frameCall', call)
+    }
+  }
+}
+
 /** Serve the standard mock `Main.enso`, no declared types and no load failures again. */
 export function restoreMockMainFile() {
   mainFileOverride = undefined
+  mockOpenFrames = []
   mockPublicTypes = []
   mockLoadFailures = []
   mockEditionCheck = undefined
@@ -682,10 +715,289 @@ export function mockExpressionValues(expressionIds: readonly string[]) {
   }
 }
 
-/** Forgets the execution contexts of an earlier test's page. */
+/**
+ * Forgets the execution contexts, as an engine that restarted does (or of an earlier test's page):
+ * the next request on one is answered with `ContextNotFound`, and the IDE creates it again.
+ */
 export function clearMockExecutionContexts() {
   executionContexts.clear()
+  pushedExecutionContexts.clear()
 }
+
+/** The contexts whose stack has had an item pushed: a real engine selects calls only then. */
+const pushedExecutionContexts = new Set<ContextId>()
+
+/**
+ * The `setCallSamples` requests a strict engine refused, with the reason: no such context, or no
+ * stack item pushed yet. A real engine may answer such a request with an error, and the IDE must
+ * not send it then.
+ */
+export const mockCallSampleRefused: { contextId: string; reason: string }[] = []
+
+/** How many calls of every sampled lambda the mock engine reports (`callSamples`). */
+let mockCallSampleTotal = 3
+/** The `executionContext/setCallSamples` requests received since the last reset, in order. */
+export const mockCallSampleRequests: {
+  revision: number
+  selections: { expressionId: string; call: number }[]
+}[] = []
+
+/** The call selected for `expressionId` by the latest request (any lambda when omitted); null if none. */
+export function mockCallSampleCall(expressionId?: string): number | null {
+  const selections = mockCallSampleRequests.at(-1)?.selections ?? []
+  return (
+    (expressionId != null ?
+      selections.find((selection) => selection.expressionId === expressionId)
+    : selections[0]
+    )?.call ?? null
+  )
+}
+
+/** Set how many calls the mock engine reports for every sampled lambda (0: the body never ran). */
+export function setMockCallSampleTotal(total: number) {
+  mockCallSampleTotal = total
+}
+
+/** How many of the calls the mock engine reports failed, the first being call 2. */
+let mockCallSampleFailed = 0
+
+/** Set how many of the calls the mock engine reports failed (`failedCalls`; the first is call 2). */
+export function setMockCallSampleFailed(failed: number) {
+  mockCallSampleFailed = failed
+}
+
+/** Whether the mock engine is an older one, answering `setCallSamples` with "method not found". */
+let mockCallSamplingUnsupported = false
+/** Whether the mock engine's initialization reply lists no `callSamples` feature. */
+let mockCallSamplesFeatureMissing = false
+/** How long the mock engine takes to answer a selection with its `callSamples`, in ms. */
+let mockCallSampleDelayMs = 0
+
+/** Make the mock engine an older one, which does not know `setCallSamples`. */
+export function setMockCallSamplingUnsupported(unsupported: boolean) {
+  mockCallSamplingUnsupported = unsupported
+}
+
+/** Make the mock engine one whose initialization reply lists no features (the request is not sent). */
+export function setMockCallSamplesFeatureMissing(missing: boolean) {
+  mockCallSamplesFeatureMissing = missing
+}
+
+/** Delay the mock engine's answer (`callSamples`) to each selection by `ms`. */
+export function setMockCallSampleDelay(ms: number) {
+  mockCallSampleDelayMs = ms
+}
+
+/** The statuses the mock engine answers for the lambdas it was told of (default: by the total). */
+const mockCallSampleStatuses = new Map<string, 'notEvaluated' | 'notFound'>()
+
+/**
+ * Make the mock engine answer `notEvaluated` or `notFound` for a lambda (`undefined`: as by
+ * default). The program changed: the engine runs it again.
+ */
+export function setMockCallSampleStatus(
+  lambdaId: string,
+  status: 'notEvaluated' | 'notFound' | undefined,
+) {
+  if (status == null) mockCallSampleStatuses.delete(lambdaId)
+  else mockCallSampleStatuses.set(lambdaId, status)
+  runMockExecutions()
+}
+
+/** What the mock engine reports for the body of a sampled lambda's call. */
+type MockCallSampleValues = (lambdaId: string, call: number) => ExpressionUpdate[]
+type MockCallSampleUnavailable = (
+  lambdaId: string,
+  call: number,
+) => { expressionId: string; reason: 'notExecuted' | 'tailCall' }[]
+let mockCallSampleValues: MockCallSampleValues = () => []
+let mockCallSampleUnavailable: MockCallSampleUnavailable = () => []
+
+/**
+ * Set the values the mock engine sends in the entry of a sampled call (`values`). The program
+ * changed: the engine runs it again, and the new values replace the old ones.
+ */
+export function setMockCallSampleValues(
+  values: MockCallSampleValues,
+  unavailable: MockCallSampleUnavailable = () => [],
+) {
+  mockCallSampleValues = values
+  mockCallSampleUnavailable = unavailable
+  runMockExecutions()
+}
+
+/**
+ * What the mock engine holds for a context, as the engine does: the set of selections with the
+ * revision the client gave it, and the entry stored for each selected lambda (an entry is sent
+ * again, with the same `snapshot`, by a run that finds nothing changed).
+ */
+interface MockCallSampleState {
+  revision: number
+  selections: { expressionId: string; call: number }[]
+  stored: Map<string, { content: string; entry: CallSampleEntry }>
+  /** Bumped by a push and a pop: a run that started in an earlier stack stores nothing. */
+  epoch: number
+}
+const mockCallSampleStates = new Map<ContextId, MockCallSampleState>()
+let mockCallSampleSnapshot = 0
+
+/** How many executions the mock engine has run (each sends `executionComplete`), for the specs. */
+export const mockExecutionCounts = { runs: 0 }
+
+/**
+ * An execution of a context, as the engine runs one: the answer to the selections held when it
+ * starts (one `callSamples` message, under the revision in force then), then `executionComplete`.
+ * It takes `mockCallSampleDelayMs`; a set that changes meanwhile is answered by the next run. Nothing
+ * runs for a context with no selections or no stack item.
+ */
+function runMockExecution(contextId: ContextId) {
+  const sendMessage = executionContexts.get(contextId)
+  const state = mockCallSampleStates.get(contextId)
+  if (!sendMessage || !state || state.selections.length === 0) return
+  if (!pushedExecutionContexts.has(contextId)) return
+  const { revision, epoch } = state
+  const selections = [...state.selections]
+  setTimeout(() => {
+    try {
+      // A run answers the selections it started with, under the revision it started with. What
+      // the set no longer holds, or what a pop has cleared since, is not stored nor published: the
+      // run that follows the change does that.
+      const current = mockCallSampleStates.get(contextId)
+      const held = current === state && state.epoch === epoch ? state.selections : []
+      const stillHeld = (selection: { expressionId: string; call: number }) =>
+        held.some((h) => h.expressionId === selection.expressionId && h.call === selection.call)
+      const samples = selections.map(({ expressionId, call }): CallSampleEntry => {
+        const totalCalls = mockCallSampleTotal
+        const forced = mockCallSampleStatuses.get(expressionId)
+        const status: CallSampleEntry['status'] =
+          forced ?? (call <= totalCalls ? 'sampled' : 'notReached')
+        const counted = forced != null ? 0 : totalCalls
+        const failed = forced != null ? 0 : mockCallSampleFailed
+        const content = {
+          requestedCall: call,
+          status,
+          totalCalls: counted,
+          failedCalls: failed,
+          ...(status === 'sampled' ?
+            {
+              values: mockCallSampleValues(expressionId, call),
+              unavailable: mockCallSampleUnavailable(expressionId, call),
+            }
+          : {}),
+        }
+        const key = JSON.stringify(content)
+        const stored = state.stored.get(expressionId)
+        // Nothing changed: the stored entry again, with its snapshot.
+        if (stored?.content === key) return stored.entry
+        const keep = stillHeld({ expressionId, call })
+        const entry = {
+          expressionId: expressionId as ExpressionId,
+          requestedCall: call,
+          status,
+          snapshot: ++mockCallSampleSnapshot,
+          totalCalls: counted,
+          failedCalls: failed,
+          ...(failed > 0 ? { firstFailedCall: Math.min(2, counted) } : {}),
+          ...(status === 'sampled' ?
+            {
+              values: content.values,
+              unavailable: content.unavailable as NonNullable<CallSampleEntry['unavailable']>,
+            }
+          : {}),
+        } as CallSampleEntry
+        if (keep) state.stored.set(expressionId, { content: key, entry })
+        return entry
+      })
+      if (samples.length > 0)
+        sendMessage({
+          method: 'executionContext/callSamples',
+          params: { contextId, revision, samples },
+        })
+      publishBodyVisualizations()
+      mockExecutionCounts.runs++
+      sendMessage({ method: 'executionContext/executionComplete', params: { contextId } })
+    } catch {
+      executionContexts.delete(contextId)
+    }
+  }, mockCallSampleDelayMs)
+}
+
+/**
+ * What a visualization of a body expression shows, by the call the stored entry is for (the engine
+ * evaluates it from the stored sample, never from a run of its own): the data for the expression,
+ * or none. Unset: the usual mock responses.
+ */
+let mockBodyVisualization: ((call: number, expressionId: string) => unknown) | undefined
+
+/** Set what a visualization of an expression in a sampled call's body shows, by the call. */
+export function setMockBodyVisualization(
+  data: ((call: number, expressionId: string) => unknown) | undefined,
+) {
+  mockBodyVisualization = data
+}
+
+/** The call whose stored entry has a value for the expression, if any. */
+function storedCallWithValueOf(
+  expressionId: string | undefined,
+  contextId: string | undefined,
+): number | undefined {
+  if (expressionId == null || contextId == null) return undefined
+  // The context's own store: another context may sample the same lambda at another call.
+  const state = mockCallSampleStates.get(contextId as ContextId)
+  if (state == null) return undefined
+  for (const { entry } of state.stored.values())
+    if (entry.status === 'sampled' && entry.values?.some((v) => v.expressionId === expressionId))
+      return entry.requestedCall
+  return undefined
+}
+
+/** Publish the stored values to the visualizations of the expressions they are for. */
+function publishBodyVisualizations() {
+  if (!mockBodyVisualization) return
+  for (const slots of visSlotsMaps) {
+    for (const [, slot] of slots.entries()) {
+      const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
+      const call = storedCallWithValueOf(
+        id,
+        slot.get(VIS_SLOT_FIELDS.contextId) as string | undefined,
+      )
+      if (call != null && id != null)
+        writeSlotResponse(slot, encodeJSON(mockBodyVisualization(call, id)))
+    }
+  }
+}
+
+/** Run every context again: the program changed (an edit, a recompute, other values). */
+function runMockExecutions() {
+  for (const contextId of executionContexts.keys()) runMockExecution(contextId)
+}
+
+/** Restore the default call sampling (3 calls, answered at once) and forget the requests received. */
+export function restoreMockCallSamples() {
+  mockCallSampleTotal = 3
+  mockCallSampleFailed = 0
+  mockCallSamplingUnsupported = false
+  mockCallSamplesFeatureMissing = false
+  mockCallSampleDelayMs = 0
+  mockCallSampleRequests.length = 0
+  mockCallSampleRefused.length = 0
+  mockCallSampleStatuses.clear()
+  mockCallSampleValues = () => []
+  mockCallSampleUnavailable = () => []
+  mockCallSampleStates.clear()
+  mockRequestLog.length = 0
+  mockSlotLog.length = 0
+  mockBodyVisualization = undefined
+  mockExecutionCounts.runs = 0
+}
+
+/**
+ * Every request the mock language server got since the last reset, in order, by method (the
+ * connection's housekeeping included), and every visualization slot the clients attached or
+ * detached. A spec that pins what an action sends reads them from its mark.
+ */
+export const mockRequestLog: string[] = []
+export const mockSlotLog: { op: 'attach' | 'detach'; slot: string; node: string | undefined }[] = []
 
 export const mockLSHandler = async (
   method: string,
@@ -693,16 +1005,20 @@ export const mockLSHandler = async (
   sendMessage: (message: { method: string; params: object }) => void,
   _sendBinary: (data?: ArrayBuffer) => void,
 ) => {
+  mockRequestLog.push(method)
   switch (method) {
     case 'session/initProtocolConnection':
       return {
         contentRoots: [{ type: 'Project', id: mockProjectId }],
+        ...(mockCallSamplesFeatureMissing ? {} : { features: ['callSamples'] }),
       } satisfies response.InitProtocolConnection
     case 'executionContext/create': {
       const data_ = params as {
         contextId: ContextId
       }
       executionContexts.set(data_.contextId, sendMessage)
+      pushedExecutionContexts.delete(data_.contextId)
+      mockCallSampleStates.delete(data_.contextId)
       setTimeout(
         () =>
           sendMessage({
@@ -716,9 +1032,84 @@ export const mockLSHandler = async (
     case 'executionContext/setExecutionEnvironment':
       lastExecutionEnvironment = (params as { executionEnvironment?: string }).executionEnvironment
       return {}
+    case 'executionContext/setCallSamples': {
+      // The engine takes the whole set, and answers it with one `callSamples` message once the run
+      // that follows has reached its end, before the execution completes.
+      const { contextId, revision, selections } = params as {
+        contextId: ContextId
+        revision: number
+        selections: { expressionId: string; call: number }[]
+      }
+      mockCallSampleRequests.push({ revision, selections })
+      if (mockCallSamplingUnsupported)
+        return Promise.reject({ code: -32601, message: 'Method not found' })
+      // Strict, as a real engine may be: the context must exist and have its first stack item.
+      if (!executionContexts.has(contextId)) {
+        mockCallSampleRefused.push({ contextId, reason: 'no such context' })
+        return Promise.reject({
+          code: ErrorCode.CONTEXT_NOT_FOUND,
+          message: `Context ${contextId} not found.`,
+        })
+      }
+      // An invalid set is refused whole, and the previous one stays in force.
+      const seen = new Set<string>()
+      for (const { expressionId, call } of selections) {
+        if (!Number.isInteger(call) || call < 1 || seen.has(expressionId)) {
+          mockCallSampleRefused.push({ contextId, reason: 'invalid call sample' })
+          return Promise.reject({
+            code: ErrorCode.INVALID_CALL_SAMPLE,
+            message: `Invalid call sample for ${expressionId}.`,
+          })
+        }
+        seen.add(expressionId)
+      }
+      // The engine stores the set (it needs no stack item for that), forgets what it held for the
+      // selections that went or changed, and runs only when one was added or changed.
+      const state = mockCallSampleStates.get(contextId) ?? {
+        revision,
+        selections: [],
+        stored: new Map(),
+        epoch: 0,
+      }
+      mockCallSampleStates.set(contextId, state)
+      const before = new Map(
+        state.selections.map((selection) => [selection.expressionId, selection.call]),
+      )
+      const now = new Map(selections.map((selection) => [selection.expressionId, selection.call]))
+      let added = false
+      for (const [id, call] of now) if (before.get(id) !== call) added = true
+      for (const id of [...state.stored.keys()])
+        if (now.get(id) !== before.get(id) || !now.has(id)) state.stored.delete(id)
+      state.revision = revision
+      state.selections = selections
+      if (added) runMockExecution(contextId)
+      return null
+    }
     case 'executionContext/push':
     case 'executionContext/pop':
     case 'executionContext/recompute': {
+      const { contextId } = params as { contextId?: ContextId }
+      if (contextId != null && !executionContexts.has(contextId))
+        return Promise.reject({
+          code: ErrorCode.CONTEXT_NOT_FOUND,
+          message: `Context ${contextId} not found.`,
+        })
+      if (method === 'executionContext/push' && contextId != null) {
+        pushedExecutionContexts.add(contextId)
+        const held = mockCallSampleStates.get(contextId)
+        held?.stored.clear()
+        if (held) held.epoch++
+        runMockExecution(contextId)
+      }
+      if (method === 'executionContext/pop' && contextId != null) {
+        // The function changes: what the engine stored for the old one is gone, and the set is
+        // answered by the run that follows.
+        const held = mockCallSampleStates.get(contextId)
+        held?.stored.clear()
+        if (held) held.epoch++
+        runMockExecution(contextId)
+      }
+      if (method === 'executionContext/recompute' && contextId != null) runMockExecution(contextId)
       return {}
     }
     case 'search/getSuggestionsDatabase':
@@ -1058,6 +1449,15 @@ export function pendingVisualizationRequests(preprocessor: string): number {
   return pending
 }
 
+/** Test entry point: the request ids of the visualization slots written for the expression. */
+export function visualizationSlotsOf(nodeExternalId: string): string[] {
+  const keys: string[] = []
+  for (const slots of visSlotsMaps)
+    for (const [key, slot] of slots.entries())
+      if (slot.get(VIS_SLOT_FIELDS.nodeExternalId) === nodeExternalId) keys.push(key)
+  return keys
+}
+
 /** Write response bytes + `status: 'ready'` into `slot`. */
 function writeSlotResponse(slot: YMap<unknown>, bytes: Uint8Array): void {
   const doc = slot.doc
@@ -1127,6 +1527,18 @@ function maybeRespondToSlot(slot: YMap<unknown>): void {
   if (!request) return
   const key = slotPreprocessorKey(request)
   if (!key) return
+  // A visualization of an expression in a sampled call's body: evaluated from the stored sample.
+  if (mockBodyVisualization) {
+    const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
+    const call = storedCallWithValueOf(
+      id,
+      slot.get(VIS_SLOT_FIELDS.contextId) as string | undefined,
+    )
+    if (call != null && id != null) {
+      writeSlotResponse(slot, encodeJSON(mockBodyVisualization(call, id)))
+      return
+    }
+  }
   // A direct widget query (the format of a dropped file, #489) is answered only in the context
   // the engine would run it in: a method's body. In the definition itself nothing ever
   // runs, so the real engine never answers there.
@@ -1284,6 +1696,25 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
     // harmless - its slots resolve to `.doc === null` and the write is a
     // no-op.
     visSlotsMaps.add(vis.slots)
+    vis.slots.observe((event) => {
+      for (const [key, change] of event.changes.keys) {
+        if (change.action === 'add') {
+          const slot = vis.slots.get(key)
+          mockSlotLog.push({
+            op: 'attach',
+            slot: key,
+            node: slot?.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+          })
+        } else if (change.action === 'delete') {
+          const old = change.oldValue as YMap<unknown> | undefined
+          mockSlotLog.push({
+            op: 'detach',
+            slot: key,
+            node: old?.get?.(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+          })
+        }
+      }
+    })
     vis.slots.observeDeep(() => {
       for (const [, slot] of vis.slots.entries()) {
         const status = slot.get(VIS_SLOT_FIELDS.status)
@@ -1294,8 +1725,20 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
   } else if (room.startsWith('mock-')) {
     const fileContents = srcFiles[room.slice('mock-'.length)]
     if (fileContents) {
-      new Ast.MutableModule(doc).syncToCode(fileContents)
+      const mod = new Ast.MutableModule(doc)
+      mod.syncToCode(fileContents)
+      if (room === 'mock-Main.enso') applyMockOpenFrames(mod)
       mockModuleDocs.add(doc)
+      if (room === 'mock-Main.enso') {
+        // An edit of the code (not of metadata) is an execution of the contexts that sample.
+        let lastCode = mod.root()?.code()
+        doc.on('update', () => {
+          const code = new Ast.MutableModule(doc).root()?.code()
+          if (code === lastCode) return
+          lastCode = code
+          runMockExecutions()
+        })
+      }
     }
   }
 }
@@ -1434,4 +1877,9 @@ export function mockFsDirectoryHandle(
     entries,
     [Symbol.asyncIterator]: entries,
   }
+}
+
+/** For the mock's own tests: the call a context's stored entry holds a value of the expression for. */
+export function mockStoredCallFor(expressionId: string, contextId: string): number | undefined {
+  return storedCallWithValueOf(expressionId, contextId)
 }
