@@ -4,6 +4,7 @@ import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegist
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
 import { visualizationConfigPreprocessorEqual } from '$/providers/openedProjects/project/executionContext'
 import type { ToValue } from '$/utils/reactivity'
+import { unavailableInFrame } from '@/components/GraphEditor/GraphVisualization/frameExecute'
 import { previewExpression } from '@/components/GraphEditor/GraphVisualization/previewExpression'
 import LoadingErrorVisualization from '@/components/visualizations/LoadingErrorVisualization.vue'
 import LoadingVisualization from '@/components/visualizations/LoadingVisualization.vue'
@@ -112,6 +113,9 @@ export function useVisualizationData({
   ) => {
     const dataSourceValue = toValue(dataSource)
     if (dataSourceValue?.type !== 'node') return
+    // No request: the engine refuses it for an expression in a function frame (see `frameExecute`).
+    const refused = unavailableInFrame(graph.isFrameBodyNode(dataSourceValue.nodeId as NodeId))
+    if (refused) return refused
 
     const graphDb = graph.db
     const nodeFirstOutputPort = graphDb.getNodeFirstOutputPort(dataSourceValue.nodeId as NodeId)
