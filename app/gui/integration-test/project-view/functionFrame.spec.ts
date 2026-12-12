@@ -128,6 +128,28 @@ test.describe('Function frames', () => {
     await expect(frameSummary(result)).toHaveText('item -> 2 steps')
   })
 
+  test('undoing the opening of a frame closes it, whatever calls were stepped through since', async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 2 of 3')
+    await stepper.getByRole('button', { name: 'Next call' }).click()
+    await expect(stepper).toContainText('call 3 of 3')
+    // The calls are view state, not steps of the undo stack: one undo undoes the opening.
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(frame(page)).toHaveCount(0)
+    await expect(frameSummary(result)).toHaveText('item -> 2 steps')
+    // And redo opens it again, on the call the frame was left at.
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    await expect(frame(page)).toHaveCount(1)
+    await expect(frameStepper(frame(page))).toContainText('call 3 of 3')
+  })
+
   test('a lambda in parentheses opens too, its parenthesised parameter is a chip', async ({
     editorPage,
     page,

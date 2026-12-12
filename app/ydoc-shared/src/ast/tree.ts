@@ -163,8 +163,14 @@ export interface NodeMetadataFields {
   displayMode?: 'expanded' | 'collapsed' | undefined
   cachedAppearance?: CachedAppearance | undefined
   displaced?: NodeDisplacementMetadata | undefined
-  /** A function frame hanging below this node. */
-  frame?: { open: boolean; call: number } | undefined
+  /**
+   * A function frame hanging below this node: whether it is open. A step through the calls does not
+   * change it (undoing the opening must not depend on them). `call` is the shape the call was first
+   * saved in, read when there is no `frameCall`.
+   */
+  frame?: { open: boolean; call?: number | undefined } | undefined
+  /** The call the frame shows (1-based): view state, kept off the undo stack. */
+  frameCall?: number | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -175,6 +181,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   cachedAppearance: null,
   displaced: null,
   frame: null,
+  frameCall: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

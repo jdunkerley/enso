@@ -161,7 +161,11 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
       if (ast instanceof Ast.Assignment && ast.pattern.code() === binding)
         expression = ast.expression.id
     })
-    if (expression) mod.get(expression).mutableNodeMetadata().set('frame', { open: true, call })
+    if (expression) {
+      const metadata = mod.get(expression).mutableNodeMetadata()
+      metadata.set('frame', { open: true })
+      metadata.set('frameCall', call)
+    }
   }
 }
 

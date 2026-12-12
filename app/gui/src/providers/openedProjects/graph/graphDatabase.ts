@@ -630,7 +630,8 @@ export class GraphDb {
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
-        frame: frameHost != null ? undefined : nodeMeta.get('frame'),
+        frame: frameHost != null ? undefined : frameOfMetadata(nodeMeta),
+        frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -735,10 +736,13 @@ export class GraphDb {
       if (node.frameHost == null && !newPosVec.equals(node.position)) node.position = newPosVec
       if (newPos.h !== node.height) node.height = newPos.h
     }
-    if (changes.has('frame') && node.frameHost == null) {
-      const newFrame = changes.get('frame')
+    if ((changes.has('frame') || changes.has('frameCall')) && node.frameHost == null) {
+      // `changes` has the keys that changed: the other half of the frame is what the node has.
+      if (changes.has('frameCall')) node.frameCall = changes.get('frameCall')
+      const open = changes.has('frame') ? changes.get('frame') : node.frame
+      const newFrame = open && { open: open.open, call: node.frameCall ?? open.call ?? 1 }
       if (newFrame?.open !== node.frame?.open || newFrame?.call !== node.frame?.call)
-        node.frame = newFrame && { open: newFrame.open, call: newFrame.call }
+        node.frame = newFrame
     }
     if (changes.has('visualization')) {
       const newVis = changes.get('visualization')
@@ -887,12 +891,25 @@ export class GraphDb {
       isExpanded: false,
       frameHost: undefined,
       frame: undefined,
+      frameCall: undefined,
     }
     const bindingId = pattern.id
     this.nodeIdToNode.set(id, node)
     this.bindings.set(bindingId, { identifier: binding, usages: new Set() })
     return node
   }
+}
+
+/**
+ * The frame a node's metadata describes: whether it is open, and the call it shows (the first, when
+ * none was chosen). A call saved with the open flag, in the shape it was first saved in, is read
+ * when there is no `frameCall`.
+ */
+function frameOfMetadata(
+  meta: Pick<NodeMetadata, 'get'>,
+): { open: boolean; call: number } | undefined {
+  const frame = meta.get('frame')
+  return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
 }
 
 /** Source code data of the specific node. */
@@ -1054,6 +1071,11 @@ export interface NodeDataFromMetadata {
   position: Vec2
   /** The function frame hanging below this node, if it has been opened. */
   frame: { open: boolean; call: number } | undefined
+  /**
+   * The call saved for the frame, kept when the frame is closed or its flag is undone: the call is
+   * its own metadata key.
+   */
+  frameCall: number | undefined
   height: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>

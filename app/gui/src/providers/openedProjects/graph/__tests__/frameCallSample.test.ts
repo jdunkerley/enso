@@ -48,7 +48,9 @@ function setup(call: number) {
   const frame = () => {
     const id = ctx.store.db.idFromExternal(ctx.nodeId('host'))
     assert(id != null)
-    return ctx.mod.get(id).nodeMetadata.get('frame')
+    const meta = ctx.mod.get(id).nodeMetadata
+    const frame = meta.get('frame')
+    return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call }
   }
   /** The engine answers the call selected (the sample's `call`, which the frame's call follows). */
   const answer = (entry: CallSampleEntry, selected = entry.requestedCall) =>

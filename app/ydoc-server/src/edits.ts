@@ -163,6 +163,7 @@ export function nodeMetadataToFile(
     cachedAppearance: copyCachedAppearance(metadata.get('cachedAppearance')),
     displaced: displacedToFile(metadata.get('displaced')),
     frame: copyFrame(metadata.get('frame')),
+    frameCall: metadata.get('frameCall'),
   }
 }
 
@@ -195,12 +196,15 @@ export function applyNodeMetadataFromFile(
   const newFrame = copyFrame(meta.frame)
   if (oldFrame?.open !== newFrame?.open || oldFrame?.call !== newFrame?.call)
     metadata.set('frame', newFrame)
+  if (metadata.get('frameCall') !== meta.frameCall) metadata.set('frameCall', meta.frameCall)
 }
 
 function copyFrame(
-  frame: Ast.DeepReadonly<{ open: boolean; call: number }> | undefined,
-): { open: boolean; call: number } | undefined {
-  return frame && { open: frame.open, call: frame.call }
+  frame: Ast.DeepReadonly<{ open: boolean; call?: number | undefined }> | undefined,
+): { open: boolean; call?: number } | undefined {
+  return (
+    frame && (frame.call != null ? { open: frame.open, call: frame.call } : { open: frame.open })
+  )
 }
 
 /**

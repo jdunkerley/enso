@@ -602,8 +602,10 @@ export function createGraphStore(
     const node = db.nodeIdToNode.get(nodeId)
     if (!node || node.frameHost != null) return
     const openChanges = (node.frame?.open ?? false) !== frame.open
-    module.batchEdits(
-      () => {
+    // Two keys: the open flag is a step of the undo stack, the call is not (a step through the calls
+    // must not stand between the opening and its undo, nor conflict with another client's opening).
+    if (openChanges || node.frame == null) {
+      module.batchEdits(() => {
         if (openChanges) {
           const size = frame.open ? frames.frameSize(nodeId) : undefined
           layOut(new Map([[nodeId, { frame: size }]]))
@@ -611,10 +613,14 @@ export function createGraphStore(
           // than take that first size for the layout of a project just loaded.
           if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
         }
-        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { ...frame })
-      },
-      openChanges ? undefined : 'local:derivedMetadata',
-    )
+        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { open: frame.open })
+      })
+    }
+    if (frame.call !== (node.frame?.call ?? 1)) {
+      module.batchEdits(() => {
+        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameCall', frame.call)
+      }, 'local:derivedMetadata')
+    }
   }
 
   // The engine samples the chosen call of each open frame's lambda: tell it when a frame opens,
@@ -671,7 +677,8 @@ export function createGraphStore(
   useStaleFrameMetadata(db, (stale) => {
     module.batchEdits(() => {
       for (const id of stale)
-        module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
+        for (const key of ['frame', 'frameCall'] as const)
+          module.mutableNodeMetadata(db.idFromExternal(id))?.set(key, undefined)
     }, 'local:derivedMetadata')
   })
   /**

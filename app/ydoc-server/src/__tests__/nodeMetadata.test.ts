@@ -225,3 +225,25 @@ test('a malformed frame drops only that field', () => {
   })
   expect(ide.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
 })
+
+test('the open flag and the call of a frame are saved apart, and the old shape is still read', () => {
+  const saved = expression()
+  saved.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  saved.mutableNodeMetadata().set('frame', { open: true })
+  saved.mutableNodeMetadata().set('frameCall', 4)
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(file?.frame).toEqual({ open: true })
+  expect(file?.frameCall).toBe(4)
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(JSON.stringify(file)) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true })
+  expect(loaded.nodeMetadata.get('frameCall')).toBe(4)
+  // Loading a file without the call clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { frame: { open: true, call: 2 } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('frameCall')).toBeUndefined()
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true, call: 2 })
+})

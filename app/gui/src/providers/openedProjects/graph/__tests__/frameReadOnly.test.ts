@@ -217,3 +217,26 @@ test('deleting a node the body uses blanks that use only, whether the frame is o
     expect(ctx.ast.code()).toContain('gross = item * _')
   }
 })
+
+test('the open flag is a step of the undo stack, the call is not, and they are saved apart', () => {
+  const ctx = setupFrameStore(CODE, spans, 'host', undefined)
+  const { store, nodeId, mod, module } = ctx
+  const id = store.db.idFromExternal(nodeId('host'))
+  assert(id != null)
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true })
+  expect(mod.get(id).nodeMetadata.get('frameCall')).toBeUndefined()
+  const origins = () => module.batchEdits.mock.calls.map((call) => call[1])
+  expect(origins().at(-1)).toBeUndefined()
+  store.db.updateMetadata(id, mod.get(id).nodeMetadata)
+  store.setNodeFrame(nodeId('host'), { open: true, call: 3 })
+  expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true })
+  expect(mod.get(id).nodeMetadata.get('frameCall')).toBe(3)
+  expect(origins().at(-1)).toBe('local:derivedMetadata')
+  store.db.updateMetadata(id, mod.get(id).nodeMetadata)
+  expect(store.db.nodeIdToNode.get(nodeId('host'))?.frame).toEqual({ open: true, call: 3 })
+  // Closing keeps the call, for the redo.
+  store.setNodeFrame(nodeId('host'), { open: false, call: 3 })
+  expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: false })
+  expect(mod.get(id).nodeMetadata.get('frameCall')).toBe(3)
+})
