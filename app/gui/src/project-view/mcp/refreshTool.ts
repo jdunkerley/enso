@@ -72,7 +72,7 @@ export async function refreshTool(deps: RefreshToolDeps): Promise<McpToolResult>
         // Only the computed nodes report: the engine sends nothing for a function's argument (an
         // input node) or for the bare name an output node returns, so waiting for those would
         // always run out the 20 s.
-        if (node.type === 'component') ids.push(id)
+        if (node.type === 'component' && node.frameHost == null) ids.push(id)
       }
       // The one engine call: exactly this argument, no environment and no expression configs.
       deps.executionContext.recompute('all')

@@ -1,3 +1,4 @@
+import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parseWithSpans'
 import { GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   COLLAPSED_FUNCTION_NAME,
@@ -13,6 +14,7 @@ import { unwrap } from 'enso-common/src/utilities/data/result'
 import { expect, test } from 'vitest'
 import { watchEffect } from 'vue'
 import type { Identifier } from 'ydoc-shared/ast'
+import { SourceRange } from 'ydoc-shared/util/data/text'
 import { nodeIdFromOuterAst } from '../../../../providers/openedProjects/graph/graphDatabase'
 
 // ===============================
@@ -324,4 +326,74 @@ test('Perform collapse with a base name already taken', () => {
   )
   expect(result.collapsedName).toBe('my_group_1')
   expect(root.code()).toContain('    target = Main.my_group_1')
+})
+
+// === A function frame ===
+
+const FRAME_CODE = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        gross.round
+    result
+`
+
+/** The graph of {@link FRAME_CODE}, with the frame of `result` as given. */
+function setUpFrame(frame: { open: boolean; call: number }) {
+  const from = FRAME_CODE.indexOf('prices.map')
+  const to = FRAME_CODE.indexOf('\n    result\n')
+  const { ast, id, getSpan } = parseWithSpans(FRAME_CODE, {
+    host: SourceRange.unsafeFromBounds(from, to),
+  })
+  const host = ast.module.get(id('host'))
+  assert(host instanceof Ast.MutableApp)
+  host.mutableNodeMetadata().set('frame', frame)
+  const db = GraphDb.Mock()
+  const func = iter.first(ast.statements())
+  assert(func instanceof Ast.FunctionDef)
+  db.updateExternalIds(ast)
+  db.updateNodes(func, { watchEffect })
+  db.updateBindings(func, { text: FRAME_CODE, getSpan })
+  const nodeNamed = (ident: string) => {
+    const nodeId = db.getIdentDefiningNode(ident)
+    assert(nodeId != null)
+    return nodeId
+  }
+  return { db, nodeNamed }
+}
+
+/** The information about collapsing the nodes defining `names`, with node ids replaced by names. */
+function collapseInfo({ db, nodeNamed }: ReturnType<typeof setUpFrame>, names: string[]) {
+  const result = prepareCollapsedInfo(new Set(names.map(nodeNamed)), db)
+  if (!result.ok) return { error: result.error.message() }
+  const name = (id: NodeId) => db.nodeIdToNode.get(id)?.pattern?.code()
+  const { extracted, refactored } = result.value
+  return {
+    ids: [...extracted.ids].map(name).sort(),
+    inputs: extracted.inputs.slice().sort(),
+    output: { node: name(extracted.output.node), identifier: extracted.output.identifier },
+    replace: name(refactored.id),
+    pattern: refactored.pattern,
+    arguments: refactored.arguments.slice().sort(),
+  }
+}
+
+test.each([['result'], ['result', 'rate'], ['rate'], ['prices', 'result']])(
+  'Collapsing %s with an open function frame is the same as with it closed',
+  (...names) => {
+    const open = setUpFrame({ open: true, call: 1 })
+    expect([...open.db.nodeIdToNode.values()].some((n) => n.frameHost != null)).toBe(true)
+    const closed = setUpFrame({ open: false, call: 1 })
+    expect(collapseInfo(open, names)).toEqual(collapseInfo(closed, names))
+  },
+)
+
+test('Collapsing the host of an open frame takes the names the lambda uses from outside', () => {
+  const open = setUpFrame({ open: true, call: 1 })
+  expect(collapseInfo(open, ['result'])).toMatchObject({
+    ids: ['result'],
+    inputs: ['prices', 'rate'],
+    output: { node: 'result', identifier: 'result' },
+  })
 })

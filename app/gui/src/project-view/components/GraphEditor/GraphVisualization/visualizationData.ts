@@ -4,9 +4,11 @@ import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegist
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
 import { visualizationConfigPreprocessorEqual } from '$/providers/openedProjects/project/executionContext'
 import type { ToValue } from '$/utils/reactivity'
+import { unavailableInFrame } from '@/components/GraphEditor/GraphVisualization/frameExecute'
 import { previewExpression } from '@/components/GraphEditor/GraphVisualization/previewExpression'
 import LoadingErrorVisualization from '@/components/visualizations/LoadingErrorVisualization.vue'
 import LoadingVisualization from '@/components/visualizations/LoadingVisualization.vue'
+import NotObservedVisualization from '@/components/visualizations/NotObservedVisualization.vue'
 import type { ToolbarItem } from '@/components/visualizations/toolbar'
 import type { VisualizationStatus } from '@/mcp/visualizationRegistry'
 import {
@@ -33,7 +35,7 @@ import {
   type ShallowRef,
 } from 'vue'
 import { isIdentifier } from 'ydoc-shared/ast'
-import type { VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+import type { ExternalId, VisualizationIdentifier } from 'ydoc-shared/yjsModel'
 
 /** Used for testing. */
 export type RawDataSource = { type: 'raw'; data: any }
@@ -70,8 +72,11 @@ export function useVisualizationData({
   const nodeDataLoading = ref(false)
   const preprocessorLoading = computed(() => moduleLoading.value || nodeDataLoading.value)
 
-  const configForGettingDefaultVisualization = computed<NodeVisualizationConfiguration | undefined>(
-    () => {
+  // The node's data, if it is in the body of a function frame, is the sampled call's: the project
+  // keys the configuration (nothing to ask for until the engine has sampled it, and then for that
+  // call), and the keyed one is used here too, so that the loading state follows a step.
+  const configForGettingDefaultVisualization = projectStore.keyConfiguration(
+    computed<NodeVisualizationConfiguration | undefined>(() => {
       if (toValue(selectedVis)) return
       const dataSourceValue = toValue(dataSource)
       if (dataSourceValue?.type !== 'node') return
@@ -80,11 +85,13 @@ export function useVisualizationData({
         expression: 'a -> (Id.from a).to_js_object.to_json',
         expressionId: dataSourceValue.nodeId,
       }
-    },
+    }),
+    true,
   )
 
   const defaultVisualizationRaw = projectStore.useVisualizationData(
     configForGettingDefaultVisualization,
+    true,
   ) as ShallowRef<Result<{ library: { name: string } | null; name: string } | undefined>>
 
   const defaultVisualizationForCurrentNodeSource = computed<VisualizationIdentifier | undefined>(
@@ -107,6 +114,9 @@ export function useVisualizationData({
   ) => {
     const dataSourceValue = toValue(dataSource)
     if (dataSourceValue?.type !== 'node') return
+    // No request: the engine refuses it for an expression in a function frame (see `frameExecute`).
+    const refused = unavailableInFrame(graph.isFrameBodyNode(dataSourceValue.nodeId as NodeId))
+    if (refused) return refused
 
     const graphDb = graph.db
     const nodeFirstOutputPort = graphDb.getNodeFirstOutputPort(dataSourceValue.nodeId as NodeId)
@@ -143,15 +153,15 @@ export function useVisualizationData({
     return false
   })
 
-  const nodeVisualizationConfig = computed<NodeVisualizationConfiguration | undefined>(() => {
-    const dataSourceValue = toValue(dataSource)
-    if (dataSourceValue?.type !== 'node') return
-    return {
-      ...visPreprocessor.value,
-      expressionId: dataSourceValue.nodeId,
-    }
-  })
-  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig)
+  const nodeVisualizationConfig = projectStore.keyConfiguration(
+    computed<NodeVisualizationConfiguration | undefined>(() => {
+      const dataSourceValue = toValue(dataSource)
+      if (dataSourceValue?.type !== 'node') return
+      return { ...visPreprocessor.value, expressionId: dataSourceValue.nodeId }
+    }),
+    true,
+  )
+  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig, true)
 
   // When a node visualization switches preprocessors, the old payload can remain visible until the
   // new attachment starts producing updates. Keep the visualization in loading state during that gap.
@@ -212,9 +222,19 @@ export function useVisualizationData({
     { onError: console.error },
   )
 
+  // The node is in a function frame's body, and the sampled call did not observe it: there is no
+  // data to wait for, and the reason is what to show.
+  const unobservedReason = computed(() => {
+    const dataSourceValue = toValue(dataSource)
+    return dataSourceValue?.type === 'node' ?
+        graph.db.getUnobservedReason(dataSourceValue.nodeId as ExternalId)
+      : undefined
+  })
+
   const effectiveVisualizationData = computed(() => {
     const dataSourceValue = toValue(dataSource)
     const name = currentVisualization.value?.name
+    if (unobservedReason.value != null) return { reason: unobservedReason.value }
     if (dataSourceValue?.type === 'raw') return dataSourceValue.data
     if (vueError.value) return { name, error: vueError.value }
     if (dataSourceValue?.type === 'node' && preprocessorLoading.value) return
@@ -286,6 +306,7 @@ export function useVisualizationData({
   const allVisualizations = computed(() => Array.from(visualizationStore.byType(toValue(typeinfo))))
 
   const effectiveVisualization = computed(() => {
+    if (unobservedReason.value != null) return NotObservedVisualization
     const visualizationIsReady = toValue(dataSource)?.type !== 'node' || !preprocessorLoading.value
     if (
       vueError.value ||

@@ -5,6 +5,8 @@ const MENU_CLOSE_TIMEOUT_MS = 300
 </script>
 
 <script setup lang="ts">
+import { provideNodeReadonly } from '@/providers/nodeReadonly'
+import { hostBoxSize } from '$/providers/openedProjects/graph/frameLayout'
 import {
   useCurrentProject,
   useGraphStore,
@@ -22,6 +24,7 @@ import ComponentWidgetTree, {
   GRAB_HANDLE_X_MARGIN_R,
   ICON_WIDTH,
 } from '@/components/GraphEditor/ComponentWidgetTree.vue'
+import { useNodeMessageWidth } from '@/components/GraphEditor/GraphNode/messageWidth'
 import { useNodeMessage } from '@/components/GraphEditor/GraphNode/nodeMessage'
 import { useNodeVisualization } from '@/components/GraphEditor/GraphNode/nodeVisualization'
 import GraphNodeComment from '@/components/GraphEditor/GraphNodeComment.vue'
@@ -92,6 +95,80 @@ const nodeExecution = useNodeExecution()
 
 const nodeId = computed(() => asNodeId(props.node.rootExpr.externalId))
 const primaryApplication = computed(() => props.node.primaryApplication)
+/**
+ * The layout of the node's function frame, when it is open. The frame is attached to the node, and
+ * the node's message and visualization hang below it: they describe the result of the whole call,
+ * which leaves the frame through its output port.
+ */
+const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
+/**
+ * A node inside a function frame is read-only: it cannot be edited, dragged, selected (so not
+ * deleted) or connected. Hover and its visualization work as for any node.
+ */
+const readonly = computed(() => props.node.frameHost != null)
+provideNodeReadonly(readonly)
+
+/**
+ * The events that edit, drag, drop on or start a connection from a widget. A read-only node stops
+ * them before they reach its widgets, which still get the pointer's enter, leave, move and hover.
+ */
+const EDITING_EVENTS = [
+  'pointerdown',
+  'pointerup',
+  'mousedown',
+  'mouseup',
+  'click',
+  'dblclick',
+  'auxclick',
+  'keydown',
+  'keyup',
+  'keypress',
+  'beforeinput',
+  'input',
+  'change',
+  'cut',
+  'paste',
+  'dragstart',
+  'dragenter',
+  'dragover',
+  'drop',
+] as const
+const readonlyBlockers = Object.fromEntries([
+  ...EDITING_EVENTS.map((name) => [
+    `${name}Capture`,
+    (event: Event) => {
+      event.stopPropagation()
+      // Without it, the press still focuses the widget under it.
+      if (event.type === 'mousedown') event.preventDefault()
+    },
+  ]),
+  // A table's own menu (cut, paste, remove row) is an edit.
+  [
+    'contextmenuCapture',
+    (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.ag-root-wrapper')) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
+  ],
+  // A widget cannot keep the focus a keyboard or script gave it.
+  [
+    'focusinCapture',
+    (event: FocusEvent) => {
+      if (readonly.value && event.target instanceof HTMLElement) event.target.blur()
+    },
+  ],
+])
+/**
+ * The node is inside a function frame that has no values to show: the engine has not answered the
+ * frame's call yet (pending), or the body never ran. It is dimmed and shows no value, message or
+ * visualization, rather than those of another call or an earlier run.
+ */
+const frameValuesHidden = computed(() => {
+  const host = props.node.frameHost
+  return host != null && graph.frameBodyValuesHidden(host)
+})
 
 const scale = computed(() => navigator?.scale ?? 1)
 
@@ -135,11 +212,55 @@ watch(
 
 providePopoverRoot(rootNode)
 
-const { visibleMessage, hiddenMessage } = useNodeMessage({
-  projectStore,
+// Declared before the node's message: whether a message is shown depends on them (`expand`), and
+// the watchers below read the message while the component is set up. Declared after, they were
+// read before initialisation for a node that mounts with a message shown on hover (a warning, or
+// an error from an input): "Try again" after a render error crashed again (real-engine run 4, R1).
+const nodeHovered = ref(false)
+watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
+const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
+
+const nodeMessage = useNodeMessage({
   graphDb: graph.db,
   expand: () => nodeHovered.value || selected.value,
   nodeId,
+})
+const visibleMessage = computed(() =>
+  frameValuesHidden.value ? undefined : nodeMessage.visibleMessage.value,
+)
+const hiddenMessage = computed(() =>
+  frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
+)
+// Under an open function frame, the message hangs between the frame and the visualization. Its
+// room is kept whether it is shown in full or as an icon (the icon expands when the node is
+// hovered), so the graph store lays out around it and hovering moves nothing.
+watch(
+  // Only where the layout reads it (a host with a frame, a line of a body).
+  () =>
+    (readonly.value || openFrameLayout.value != null) &&
+    (visibleMessage.value != null || hiddenMessage.value != null),
+  (hasMessage) => graph.nodeHasMessage.set(nodeId.value, hasMessage),
+  { immediate: true },
+)
+// The message may be wider than its node: under an open frame, the host's edges start below it.
+const messageNode = ref<{ $el: HTMLElement }>()
+// Measured only where it matters: under an open frame, and in a frame's body (the layout reserves
+// its width). An ordinary node has no frame to lay out around it.
+const messageSizeClientPx = useResizeObserver(
+  () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
+  false,
+)
+// Not a synchronous watcher of the message: see `useNodeMessageWidth`.
+useNodeMessageWidth({
+  sizeClientPx: messageSizeClientPx,
+  scale: () => scale.value,
+  // Only where the width is laid out around (see the measurement above): an ordinary node reads
+  // nothing here.
+  shown: () => (readonly.value || openFrameLayout.value != null) && visibleMessage.value != null,
+  report: (width) => {
+    if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
+    else graph.nodeMessageWidths.delete(nodeId.value)
+  },
 })
 
 const detailedView = computed<boolean>(
@@ -150,9 +271,6 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 })
 
 const expanded = toRef(() => props.node.isExpanded)
-
-const nodeHovered = ref(false)
-watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
 
 const menuVisible = computed(() => menuEnabledByHover.value || detailedView.value)
 const menuFull = ref(false)
@@ -236,9 +354,25 @@ const {
   isFocused: detailedView,
   typeinfo: () => expressionInfo.value?.typeInfo,
   dataSource: () => ({ type: 'node', nodeId: props.node.rootExpr.externalId }) as const,
-  hidden: toRef(props, 'edited'),
+  hidden: computed(() => props.edited || frameValuesHidden.value),
+  suppressed: frameValuesHidden,
   emit,
   onResizingChange: setVisualizationResizing,
+})
+/** Where the visualization's panel starts, from the node's top, when it hangs below a frame. */
+const visualizationPanelTop = computed(() => {
+  const frame = openFrameLayout.value
+  return frame && frame.hostVisualizationTop - props.node.position.y
+})
+/** Where the message starts, from the node's top, when it hangs below a frame. */
+const messageStyle = computed(() => {
+  const frame = openFrameLayout.value
+  if (!frame) return undefined
+  return {
+    top: `${frame.hostMessageTop - props.node.position.y}px`,
+    marginTop: 0,
+    transform: 'none',
+  }
 })
 
 watch(isVisualizationPreviewed, (newVal) => {
@@ -265,20 +399,31 @@ const popOutDrag = usePopOutDrag({
 })
 const { isDragged, isPointerDown, pointerEvents } = useClickableDraggable({
   dragMove: (fullOffset) => {
+    if (readonly.value) return
     if (!popOutDrag.dragMove(fullOffset)) emit('dragging', fullOffset)
   },
   dragCommit: () => {
+    if (readonly.value) return
     if (!popOutDrag.dragCommit()) emit('draggingCommited')
   },
   dragCancel: () => {
+    if (readonly.value) return
     if (!popOutDrag.dragCancel()) emit('draggingCancelled')
   },
   click: (e: MouseEvent) => {
+    if (readonly.value) return
     nodeSelection?.handleSelectionOf(e, new Set([nodeId.value]))
     nodeEditHandler(e)
   },
-  doubleClick: () => emit('enterNode'),
+  doubleClick: () => {
+    if (!readonly.value) emit('enterNode')
+  },
 })
+// The blockers are installed on the nodes of a frame's body only: an ordinary node has 20 fewer
+// listeners to run for every pointer and key event.
+const contentEvents = computed(() =>
+  readonly.value ? { ...readonlyBlockers, ...pointerEvents } : pointerEvents,
+)
 watch(isDragged, () => graph.db.moveNodeToTop(nodeId.value))
 const popOutGhost = computed(() => {
   const ghost = popOutDrag.ghost.value
@@ -301,6 +446,7 @@ const isRecordingOverridden = computed({
     return props.node.prefixes.enableRecording != null
   },
   set(shouldOverride) {
+    if (readonly.value) return
     module.value.edit((edit) => {
       // The prefix takes no arguments of its own. A legacy three-argument prefix is always dropped:
       // when Write is turned on it is replaced by the current form.
@@ -326,9 +472,23 @@ watchEffect(() => {
   // A previewed visualization (modifier held while hovering) floats over the graph: it is not part
   // of the node's rectangle, so the node's edges and output port stay where they are.
   const vizInRect = !isVisualizationPreviewed.value
-  const width = Math.max(nodeDomSize.value.x, vizInRect ? visualizationWidth.value : 0)
-  const height = nodeDomSize.value.y + (vizInRect ? vizHeight.value : 0)
-  const newRect = new Rect(props.node.position, new Vec2(width, height))
+  const vizWidth = vizInRect ? visualizationWidth.value : 0
+  const vizShown = vizInRect ? vizHeight.value : 0
+  const frame = openFrameLayout.value
+  // With its function frame open, the node, the frame attached to it, the message under the frame
+  // and the visualization under that are one box: what selection, dragging, snapping, fitting to
+  // the view and tidy up see of the node.
+  const newRect = new Rect(
+    props.node.position,
+    hostBoxSize({
+      nodeSize: nodeDomSize.value,
+      nodeTop: props.node.position.y,
+      visualizationWidth: vizWidth,
+      visualizationHeight: vizShown,
+      frame,
+      messageWidth: graph.nodeMessageWidths.get(nodeId.value),
+    }),
+  )
   if (!prevNodeRect?.equals(newRect)) {
     emit('update:rect', newRect)
     prevNodeRect = newRect
@@ -374,8 +534,10 @@ const nodeStyle = computed(() => {
   }
 })
 
-const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
-
+// Why a node in a function frame's body has no value, when the sampled call did not observe it.
+const unobservedReason = computed(() =>
+  graph.db.getUnobservedReason(props.node.innerExpr.externalId),
+)
 const nodeProgress = computed(() => evaluationProgress(expressionInfo.value) ?? 100)
 const { progressStyles, watchProgress } = useProgressBackground(nodeProgress, {
   progressId: () => expressionInfo.value?.evaluationId ?? 0,
@@ -397,6 +559,8 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     menuFull: menuFull.value,
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
+    readonly: readonly.value,
+    frameNoValues: frameValuesHidden.value,
   }
 })
 
@@ -525,8 +689,14 @@ const spacingMenuActions: DisplayableActionName[] = [
 const selectionSize = computed(() => nodeSelection?.selected.size ?? 0)
 const hasMultiSelection = computed(() => selectionSize.value > 1)
 
+const readonlyMenuActions: DisplayableActionName[] = ['component.toggleVisualization']
+
+const menuActions = computed(() => (readonly.value ? readonlyMenuActions : nodeMenuActions))
+
 const contextMenuActions = computed<DisplayableActionName[]>(() =>
-  hasMultiSelection.value ? multiSelectionMenuActions : nodeMenuActions,
+  readonly.value ? readonlyMenuActions
+  : hasMultiSelection.value ? multiSelectionMenuActions
+  : nodeMenuActions,
 )
 
 onWindowBlur(() => {
@@ -552,11 +722,14 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :style="nodeStyle"
     :class="nodeClass"
     :data-node-id="nodeId"
+    :data-testid="readonly ? 'frame-body-node' : undefined"
+    :title="unobservedReason"
+    :data-not-observed="unobservedReason"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />
     <button
-      v-if="!menuVisible && isRecordingOverridden"
+      v-if="!menuVisible && isRecordingOverridden && !readonly"
       class="overrideRecordButton clickable"
       data-testid="recordingOverriddenButton"
       @click="((isRecordingOverridden = false), setSoleSelected())"
@@ -568,7 +741,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       :colorPickerOpened="colorPickerOpened"
       :currentNodeColor="nodeColor"
       :matchableColors="matchableColors"
-      :actions="nodeMenuActions"
+      :actions="menuActions"
       @setNodeColor="emit('setNodeColor', $event)"
       @closeColorPicker="colorPickerOpened = false"
       @update:hovered="menuHovered = $event"
@@ -576,7 +749,8 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     />
     <GraphVisualization
       v-bind="visualization"
-      @createNodes="emit('createNodes', $event)"
+      :panelTop="visualizationPanelTop"
+      @createNodes="!readonly && emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
     <GraphNodeComment
@@ -595,8 +769,8 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       <div
         :class="{ content: true, dragged: isDragged }"
         :style="contentNodeStyle"
-        @pointerdown.capture="popOutDrag.pointerdown"
-        v-on="pointerEvents"
+        @pointerdown.capture="!readonly && popOutDrag.pointerdown($event)"
+        v-on="contentEvents"
         @pointerenter="((nodeHovered = true), updateNodeHover($event))"
         @pointerleave="((nodeHovered = false), updateNodeHover(undefined))"
         @pointermove="updateNodeHover"
@@ -612,7 +786,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :showDetails="detailedView"
           :expanded="expanded"
         />
-        <ResizeHandles v-if="isExpanded" bottom v-on="resizeHandles.events" />
+        <ResizeHandles v-if="isExpanded && !readonly" bottom v-on="resizeHandles.events" />
         <div
           v-if="popOutGhost"
           class="popOutGhost"
@@ -627,8 +801,10 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     </div>
     <GraphNodeMessage
       v-if="visibleMessage"
+      ref="messageNode"
       v-bind="visibleMessage"
       class="afterNode shiftWhenMenuVisible"
+      :style="messageStyle"
     />
     <div class="nodeBackground" :style="backgroundStyles" v-on="backgroundProgressEvents"></div>
   </div>
@@ -661,6 +837,10 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
 
 .ComponentWidgetTree {
   height: 100%;
+}
+
+.frameNoValues {
+  opacity: 0.5;
 }
 
 .content {

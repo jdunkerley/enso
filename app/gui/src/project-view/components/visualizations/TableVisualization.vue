@@ -42,6 +42,7 @@ import {
   type ValueTypes,
 } from './TableVisualization/TableVizDataSourceUtils'
 import { columnValueToEnso } from './TableVisualization/columnValueToEnso'
+import { usePageFailure } from './TableVisualization/pageFailure'
 import { tableMenuEntries } from './TableVisualization/tableContextMenu'
 import { makeFilterModelList, type GridFilterModel } from './TableVisualization/tableVizFilterUtils'
 import {
@@ -49,6 +50,7 @@ import {
   distinctValuesFromResponse,
   getSvgTemplate,
   INDEX_FIELD_NAME,
+  pageFailureMessage,
   rowsFromPage,
   tableViewFlags,
   viewLink,
@@ -150,6 +152,9 @@ const allRowCount = computed(() => viewFlags.value.allRowCount)
 const tableVersionHash = computed(() => viewFlags.value.versionHash)
 
 const isSSRM = computed(() => viewFlags.value.isSSRM)
+
+/** Why the last page of rows could not be fetched, for the table now shown (see `usePageFailure`). */
+const pageFailure = usePageFailure(() => `${tableVersionHash.value}:${isSSRM.value}`)
 
 const bottomStatusBar = computed(() =>
   computeBottomStatusBar(
@@ -386,10 +391,12 @@ function createServer() {
         if (response == null) return { success: false, rows: [], rowCount: undefined }
         if (!response.ok) {
           response.error.log('Error loading rows for table')
+          pageFailure.value = pageFailureMessage(response.error)
           return { success: false, rows: [], rowCount: undefined }
         }
         const page = rowsFromPage(columnDefs.value, response.value)
         filteredRowCount.value = page.rowCount
+        pageFailure.value = undefined
         return { success: true, rows: page.rows, rowCount: page.rowCount }
       } catch (error) {
         console.warn('Error loading rows for table.', error)
@@ -639,6 +646,7 @@ config.setToolbar(
     </template>
     <!-- TODO[ao]: Suspence in theory is not needed here (the entire visualization is inside
      suspense), but for some reason it causes reactivity loop - see https://github.com/enso-org/enso/issues/10782 -->
+    <div v-if="pageFailure" class="pageFailure" role="alert" v-text="pageFailure"></div>
     <Suspense>
       <AgGridTableView
         ref="grid"
@@ -671,6 +679,14 @@ config.setToolbar(
   flex-flow: column;
   position: relative;
   height: 100%;
+}
+
+.pageFailure {
+  flex: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--color-ag-header-text);
+  white-space: pre-wrap;
 }
 
 /* The row counts below the grid; see `bottomStatusBar`. */
