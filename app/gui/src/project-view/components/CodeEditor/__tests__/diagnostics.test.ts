@@ -42,8 +42,8 @@ const info = (payload: ExpressionInfo['payload']): ExpressionInfo => ({
   evaluationId: 0,
 })
 
-function setup() {
-  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+function setup(open = true) {
+  const ctx = setupFrameStore(CODE, spans, 'host', { open, call: 1 })
   const { store, registry, module, eid } = ctx
   const diagnostics = useExpressionUpdateDiagnostics({
     spanOfExternalId: (id) => {
@@ -93,4 +93,22 @@ test('the body expressions of a sampled call get theirs, and lose them when it i
   executionContext.frameSamples.set(lambda, pendingFrameSample(2))
   await nextTick()
   expect(diagnostics.value).toEqual([])
+})
+
+test('a panic is marked where it comes from: not also on every expression it propagated out of', () => {
+  const { diagnostics, registry, eid } = setup(false)
+  // The engine reports a panic that leaves a call for every expression it leaves: the failing
+  // expression, the host that ran it, ... as the same message. Only the origin is marked, once.
+  const sameMessage = () => info({ type: 'Panic', message: 'boom', trace: [] })
+  registry.db.set(eid('host'), sameMessage())
+  registry.db.set(eid('grossExpr'), sameMessage())
+  registry.db.set(eid('roundExpr'), info({ type: 'Panic', message: 'another', trace: [] }))
+  // `host` contains `grossExpr` and `roundExpr`: it carries the same message as the first, another
+  // than the second.
+  const marked = diagnostics.value.map((d) => [d.message, d.to - d.from]).sort()
+  expect(marked).toHaveLength(2)
+  expect(marked.map(([message]) => message).sort()).toEqual(['another', 'boom'])
+  // The `boom` is the short one (the failing expression), not the host's.
+  const boom = diagnostics.value.find((d) => d.message === 'boom')!
+  expect(boom.to - boom.from).toBe('item * 2'.length)
 })

@@ -108,7 +108,29 @@ export function useExpressionUpdateDiagnostics({
         }
       }
     }
-    return diagnostics
+    return atOrigin(diagnostics)
+  })
+}
+
+/**
+ * The diagnostics where a problem comes from. A panic leaves every expression that ran what threw
+ * it, so the engine reports it for each of them (the failing expression, its call, the node, the
+ * function's body), with the same message: only the innermost is marked, once; marking the others
+ * would underline everything around it, up to the whole function.
+ */
+function atOrigin(diagnostics: Diagnostic[]): Diagnostic[] {
+  const encloses = (outer: Diagnostic, inner: Diagnostic) =>
+    outer.message === inner.message &&
+    outer.from <= inner.from &&
+    inner.to <= outer.to &&
+    (outer.from < inner.from || inner.to < outer.to)
+  const seen = new Set<string>()
+  return diagnostics.filter((d) => {
+    if (diagnostics.some((other) => encloses(d, other))) return false
+    const key = `${d.from}:${d.to}:${d.message}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
   })
 }
 
