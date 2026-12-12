@@ -158,7 +158,7 @@ object RecomputeContextCmd {
     * @param expressionId the expression id
     * @return commands to invalidate dependent nodes of the provided expression
     */
-  private def invalidateDependent(
+  private[instrument] def invalidateDependent(
     expressionId: Api.ExpressionId
   )(implicit ctx: RuntimeContext): Seq[CacheInvalidation] = {
     val builder = Vector.newBuilder[CacheInvalidation]
@@ -193,7 +193,7 @@ object RecomputeContextCmd {
     builder.result()
   }
 
-  private def sendPendingUpdates(
+  private[instrument] def sendPendingUpdates(
     stack: Iterable[InstrumentFrame],
     contextId: Api.ContextId,
     cacheInvalidations: Seq[CacheInvalidation]

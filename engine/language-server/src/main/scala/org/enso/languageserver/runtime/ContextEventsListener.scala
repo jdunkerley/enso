@@ -67,6 +67,15 @@ final class ContextEventsListener(
 
       message.pipeTo(sessionRouter)
 
+    case Api.CallSamplesUpdate(`contextId`, revision, samples) =>
+      // the body values travel inside the samples: nothing to wait for
+      val payload = ContextRegistryProtocol.CallSamplesNotification(
+        contextId,
+        revision,
+        samples.map(toProtocolCallSample)
+      )
+      sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+
     case Api.ExecutionComplete(`contextId`) =>
       val payload =
         ContextRegistryProtocol.ExecutionCompleteNotification(contextId)
@@ -102,22 +111,69 @@ final class ContextEventsListener(
   private def runExpressionUpdates(
     expressionUpdates: Vector[Api.ExpressionUpdate]
   ): Unit = {
-    val computedExpressions = expressionUpdates.map { update =>
-      ContextRegistryProtocol.ExpressionUpdate(
-        update.expressionId,
-        update.expressionType.map(_.visibleType).getOrElse(Vector()),
-        update.expressionType.map(_.hiddenType).getOrElse(Vector()),
-        update.methodCall.map(toProtocolMethodCall),
-        update.profilingInfo.map(toProtocolProfilingInfo),
-        update.fromCache,
-        toProtocolPayload(update.payload)
-      )
-    }
+    val computedExpressions =
+      expressionUpdates.map(toProtocolExpressionUpdate)
     val payload = ContextRegistryProtocol.ExpressionUpdatesNotification(
       contextId,
       computedExpressions
     )
     sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+  }
+
+  /** Convert a runtime expression update to the context registry protocol
+    * representation: an item of `executionContext/expressionUpdates`, and of
+    * a call sample's values.
+    *
+    * @param update the runtime update
+    * @return the registry protocol representation of the update
+    */
+  private def toProtocolExpressionUpdate(
+    update: Api.ExpressionUpdate
+  ): ContextRegistryProtocol.ExpressionUpdate =
+    ContextRegistryProtocol.ExpressionUpdate(
+      update.expressionId,
+      update.expressionType.map(_.visibleType).getOrElse(Vector()),
+      update.expressionType.map(_.hiddenType).getOrElse(Vector()),
+      update.methodCall.map(toProtocolMethodCall),
+      update.profilingInfo.map(toProtocolProfilingInfo),
+      update.fromCache,
+      toProtocolPayload(update.payload)
+    )
+
+  /** Convert a runtime call sample to the context registry protocol
+    * representation.
+    *
+    * @param sample the runtime call sample
+    * @return the registry protocol representation of the sample
+    */
+  private def toProtocolCallSample(
+    sample: Api.CallSample
+  ): ContextRegistryProtocol.CallSample = {
+    val (status, isSampled) = sample.status match {
+      case Api.CallSampleStatus.Sampled()      => ("sampled", true)
+      case Api.CallSampleStatus.NotReached()   => ("notReached", false)
+      case Api.CallSampleStatus.NotEvaluated() => ("notEvaluated", false)
+      case Api.CallSampleStatus.NotFound()     => ("notFound", false)
+    }
+    ContextRegistryProtocol.CallSample(
+      sample.expressionId,
+      sample.requestedCall,
+      status,
+      sample.snapshot,
+      sample.totalCalls,
+      sample.failedCalls,
+      sample.firstFailedCall,
+      Option.when(isSampled)(sample.values.map(toProtocolExpressionUpdate)),
+      Option.when(isSampled)(sample.unavailable.map { value =>
+        ContextRegistryProtocol.UnavailableValue(
+          value.expressionId,
+          value.reason match {
+            case Api.UnavailableReason.NotExecuted() => "notExecuted"
+            case Api.UnavailableReason.TailCall()    => "tailCall"
+          }
+        )
+      })
+    )
   }
 
   /** Convert the runtime expression update payload to the context registry

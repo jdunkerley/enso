@@ -285,6 +285,132 @@ class ContextEventsListenerSpec
         )
     }
 
+    "send call samples at once, with the values in the expression update shape" taggedAs Retry in withEventsListener(
+      0.seconds
+    ) { (clientId, contextId, router, _, listener) =>
+      val lambdaId = UUID.randomUUID()
+      val bodyId   = UUID.randomUUID()
+      val otherId  = UUID.randomUUID()
+      // a pending expression update does not hold the call samples back
+      listener ! Api.ExpressionUpdates(
+        contextId,
+        Set(
+          Api.ExpressionUpdate(
+            Suggestions.local.externalId.get,
+            None,
+            None,
+            Vector(),
+            false,
+            false,
+            Api.ExpressionUpdate.Payload.Value()
+          )
+        )
+      )
+      listener ! Api.CallSamplesUpdate(
+        contextId,
+        7,
+        Vector(
+          Api.CallSample(
+            lambdaId,
+            2,
+            Api.CallSampleStatus.Sampled(),
+            41,
+            3,
+            1,
+            Some(2),
+            Vector(
+              Api.ExpressionUpdate(
+                bodyId,
+                Some(Api.ExpressionType(Vector("Number"), Vector())),
+                None,
+                Vector(Api.ProfilingInfo.ExecutionTime(5)),
+                false,
+                true,
+                Api.ExpressionUpdate.Payload.Value()
+              )
+            ),
+            Vector(
+              Api.UnavailableValue(
+                otherId,
+                Api.UnavailableReason.TailCall()
+              )
+            )
+          ),
+          Api.CallSample(
+            otherId,
+            1,
+            Api.CallSampleStatus.NotEvaluated(),
+            42,
+            0,
+            0,
+            None,
+            Vector(),
+            Vector()
+          )
+        )
+      )
+
+      router.expectMsg(
+        DeliverToJsonController(
+          clientId,
+          CallSamplesNotification(
+            contextId,
+            7,
+            Vector(
+              ContextRegistryProtocol.CallSample(
+                lambdaId,
+                2,
+                "sampled",
+                41,
+                3,
+                1,
+                Some(2),
+                Some(
+                  Vector(
+                    ContextRegistryProtocol.ExpressionUpdate(
+                      bodyId,
+                      Vector("Number"),
+                      Vector(),
+                      None,
+                      Vector(ProfilingInfo.ExecutionTime(5)),
+                      false,
+                      ContextRegistryProtocol.ExpressionUpdate.Payload
+                        .Value(None, None)
+                    )
+                  )
+                ),
+                Some(
+                  Vector(
+                    ContextRegistryProtocol
+                      .UnavailableValue(otherId, "tailCall")
+                  )
+                )
+              ),
+              ContextRegistryProtocol.CallSample(
+                otherId,
+                1,
+                "notEvaluated",
+                42,
+                0,
+                0,
+                None,
+                None,
+                None
+              )
+            )
+          )
+        )
+      )
+      // the expression updates go out with the next batch, as before
+      listener ! ContextEventsListener.RunExpressionUpdates
+      router.expectMsgPF() {
+        case DeliverToJsonController(
+              `clientId`,
+              _: ExpressionUpdatesNotification
+            ) =>
+      }
+    }
+
     "send execution complete notification" taggedAs Retry in withEventsListener {
       (clientId, contextId, router, _, listener) =>
         listener ! Api.ExecutionComplete(contextId)

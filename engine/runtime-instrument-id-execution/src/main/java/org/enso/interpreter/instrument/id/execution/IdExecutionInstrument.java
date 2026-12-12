@@ -20,7 +20,10 @@ import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.enso.interpreter.node.ClosureRootNode;
@@ -43,6 +46,8 @@ import org.enso.interpreter.runtime.state.PutStateNode;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
 import org.enso.polyglot.debugger.IdExecutionService;
+import org.enso.polyglot.debugger.IdExecutionService.Counters;
+import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
 
 /** An instrument for getting values from AST-identified expressions. */
 @TruffleInstrument.Registration(
@@ -70,6 +75,10 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final Callbacks callbacks;
     private final Timer timer;
     private final EvalNode evalNode = EvalNode.build();
+    // Note [A Sampling Session Keeps Both Bindings]: whether a session keeps this binding from one
+    // run to the next; its nodes then observe only the thread of the run that uses it
+    private final boolean kept;
+    private volatile Thread owner;
 
     /**
      * Creates a new event node factory.
@@ -79,9 +88,15 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * @param timer the timer for timing execution
      */
     IdEventNodeFactory(CallTarget entryCallTarget, Callbacks callbacks, Timer timer) {
+      this(entryCallTarget, callbacks, timer, false);
+    }
+
+    private IdEventNodeFactory(
+        CallTarget entryCallTarget, Callbacks callbacks, Timer timer, boolean kept) {
       this.entryCallTarget = entryCallTarget;
       this.callbacks = callbacks;
       this.timer = timer;
+      this.kept = kept;
     }
 
     /**
@@ -206,7 +221,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       @Override
       public void onEnter(VirtualFrame frame) {
-        if (!isTopFrame(entryCallTarget)) {
+        if (isOtherRun() || !isTopFrame(entryCallTarget)) {
           return;
         }
 
@@ -229,6 +244,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        */
       @Override
       public void onReturnValue(VirtualFrame frame, Object result) {
+        if (isOtherRun()) {
+          return;
+        }
         nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
         if (!isTopFrame(entryCallTarget)) {
           return;
@@ -268,8 +286,20 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         }
       }
 
+      /**
+       * @return whether the node is kept by a session and the event is not the run's that uses it
+       *     (Note [A Sampling Session Keeps Both Bindings]); always {@code false} for a binding
+       *     made for one run
+       */
+      private boolean isOtherRun() {
+        return kept && Thread.currentThread() != owner;
+      }
+
       @Override
       public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+        if (isOtherRun()) {
+          return;
+        }
         if (exception instanceof TailCallException) {
           onTailCallReturn(exception);
         } else if (exception instanceof PanicSentinel) {
@@ -369,6 +399,19 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
   public EventBinding<ExecutionEventNodeFactory> bind(
       TruffleObject mod, CallTarget entryCallTarget, Callbacks callbacks, Object timer) {
     var module = (Module) mod;
+    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer);
+    return env.getInstrumenter()
+        .attachExecutionEventFactory(regularFilter(module, entryCallTarget), factory);
+  }
+
+  /**
+   * The filter of the regular binding ({@link #bind}).
+   *
+   * @param module the module that contains the code
+   * @param entryCallTarget the call target being observed
+   * @return the filter
+   */
+  private static SourceSectionFilter regularFilter(Module module, CallTarget entryCallTarget) {
     var builder =
         SourceSectionFilter.newBuilder()
             .tagIs(StandardTags.ExpressionTag.class, StandardTags.CallTag.class)
@@ -384,8 +427,631 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       final int afterFunctionLine = section.getEndLine() + 1;
       builder.lineIn(SourceSectionFilter.IndexRange.between(firstFunctionLine, afterFunctionLine));
     }
-    var filter = builder.build();
-    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer);
+    return builder.build();
+  }
+
+  /* Note [A Sampling Session Keeps Both Bindings]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Attaching a binding inserts wrapper nodes into the code it observes, and
+   * attaching or disposing any binding makes Truffle invalidate the probes it
+   * visits again: the compiled code holding them is thrown away. A sampled
+   * lambda runs once per element and is compiled into the loop that calls it
+   * (`map`'s); if the regular binding is attached and disposed per run, as
+   * without a selection, every run of a large map runs in the interpreter
+   * again. So while a context samples lambdas, a session owned by the
+   * context keeps both bindings from one run to the next: a run starts the
+   * session with its callbacks and counters (on its own thread) and stops
+   * it at its end; between runs, and for any other thread, the nodes do
+   * nothing, and the counters hold no listener (so an idle session keeps no
+   * run's values). The session is made for one function, module and set of
+   * lambdas; the context closes it when they change, when it is destroyed,
+   * when its stack changes, or when no lambda is selected. A session in use
+   * is never disposed under its run: closing it then only refuses further
+   * starts, and the run disposes it when it stops, so its regular events,
+   * cache writes and per-node execution environments end as without a
+   * selection. A run that finds the session in use (a superseded run still
+   * going) binds for itself, as without a session.
+   */
+
+  @Override
+  public SamplingSession openSamplingSession(
+      TruffleObject mod,
+      CallTarget entryCallTarget,
+      Object timer,
+      List<SampledLambda> lambdas,
+      Counters counters) {
+    var module = (Module) mod;
+    var callbacks = new SwitchingCallbacks();
+    var factory = new IdEventNodeFactory(entryCallTarget, callbacks, (Timer) timer, true);
+    EventBinding<ExecutionEventNodeFactory> regular =
+        env.getInstrumenter()
+            .attachExecutionEventFactory(regularFilter(module, entryCallTarget), factory);
+    EventBinding<ExecutionEventNodeFactory> sampling;
+    try {
+      sampling = bindCallSamples(mod, entryCallTarget, timer, lambdas, counters);
+    } catch (RuntimeException e) {
+      // no half-attached session
+      regular.dispose();
+      throw e;
+    }
+    OPEN_SAMPLING_SESSIONS.incrementAndGet();
+    return new KeptSession(
+        module,
+        entryCallTarget,
+        List.copyOf(lambdas),
+        factory,
+        callbacks,
+        regular,
+        sampling,
+        counters);
+  }
+
+  /** The bindings of a sampling session (Note [A Sampling Session Keeps Both Bindings]). */
+  private static final class KeptSession implements SamplingSession {
+    private final Module module;
+    private final CallTarget entryCallTarget;
+    private final List<SampledLambda> lambdas;
+    private final IdEventNodeFactory factory;
+    private final SwitchingCallbacks callbacks;
+    private final EventBinding<ExecutionEventNodeFactory> regular;
+    private final EventBinding<ExecutionEventNodeFactory> sampling;
+    private final Counters counters;
+    // no further start; disposed when the run using it stops
+    private boolean closed;
+    private boolean disposed;
+
+    KeptSession(
+        Module module,
+        CallTarget entryCallTarget,
+        List<SampledLambda> lambdas,
+        IdEventNodeFactory factory,
+        SwitchingCallbacks callbacks,
+        EventBinding<ExecutionEventNodeFactory> regular,
+        EventBinding<ExecutionEventNodeFactory> sampling,
+        Counters counters) {
+      this.module = module;
+      this.entryCallTarget = entryCallTarget;
+      this.lambdas = lambdas;
+      this.factory = factory;
+      this.callbacks = callbacks;
+      this.regular = regular;
+      this.sampling = sampling;
+      this.counters = counters;
+    }
+
+    @Override
+    public synchronized boolean isFor(
+        TruffleObject module, CallTarget entryCallTarget, List<SampledLambda> lambdas) {
+      return !closed
+          && this.module == module
+          && this.entryCallTarget == entryCallTarget
+          && this.lambdas.equals(lambdas);
+    }
+
+    @Override
+    public Counters counters() {
+      return counters;
+    }
+
+    @Override
+    public synchronized boolean start(Callbacks runCallbacks) {
+      if (closed || factory.owner != null) {
+        return false;
+      }
+      var thread = Thread.currentThread();
+      callbacks.current = runCallbacks;
+      factory.owner = thread;
+      counters.owner = thread;
+      return true;
+    }
+
+    @Override
+    public synchronized void stop() {
+      if (factory.owner == Thread.currentThread()) {
+        factory.owner = null;
+        counters.owner = null;
+        counters.listener = null;
+        callbacks.current = NO_CALLBACKS;
+        if (closed) {
+          dispose();
+        }
+      }
+    }
+
+    @Override
+    public synchronized void close() {
+      closed = true;
+      if (factory.owner == null) {
+        dispose();
+      }
+    }
+
+    private void dispose() {
+      if (!disposed) {
+        disposed = true;
+        counters.listener = null;
+        regular.dispose();
+        sampling.dispose();
+        OPEN_SAMPLING_SESSIONS.decrementAndGet();
+      }
+    }
+  }
+
+  /** The callbacks of a kept regular binding: those of the run that uses it. */
+  private static final class SwitchingCallbacks implements Callbacks {
+    private volatile Callbacks current = NO_CALLBACKS;
+
+    @Override
+    public Object findCachedResult(Info info) {
+      return current.findCachedResult(info);
+    }
+
+    @Override
+    public void updateCachedResult(Info info) {
+      current.updateCachedResult(info);
+    }
+
+    @Override
+    public Object onFunctionReturn(Info info) {
+      return current.onFunctionReturn(info);
+    }
+
+    @Override
+    public Object getExecutionEnvironment(Info info) {
+      return current.getExecutionEnvironment(info);
+    }
+
+    @Override
+    public void updateLocalExecutionEnvironment(
+        UUID uuid,
+        java.util.function.Predicate<Object> shouldUpdate,
+        java.util.function.Function<Object, Object> onSuccess) {
+      current.updateLocalExecutionEnvironment(uuid, shouldUpdate, onSuccess);
+    }
+  }
+
+  /** The callbacks of a kept binding between runs: its nodes never call them. */
+  private static final Callbacks NO_CALLBACKS =
+      new Callbacks() {
+        @Override
+        public Object findCachedResult(Info info) {
+          return null;
+        }
+
+        @Override
+        public void updateCachedResult(Info info) {}
+
+        @Override
+        public Object onFunctionReturn(Info info) {
+          return null;
+        }
+
+        @Override
+        public Object getExecutionEnvironment(Info info) {
+          return null;
+        }
+
+        @Override
+        public void updateLocalExecutionEnvironment(
+            UUID uuid,
+            java.util.function.Predicate<Object> shouldUpdate,
+            java.util.function.Function<Object, Object> onSuccess) {}
+      };
+
+  /**
+   * Attach the sampling binding (function frames).
+   *
+   * <p>{@link #bind} leaves out the nodes tagged {@link AvoidIdInstrumentationTag}, among them
+   * everything in an inline lambda. This binding takes those nodes within the sampled lambdas'
+   * source ranges: the identified expressions of the bodies, the lambda expressions themselves, and
+   * the root blocks that count the calls. It also takes the entered function's root block, to count
+   * the entered function's running calls (Note [The Entered Function's Calls Are Counted, Not
+   * Looked For]); the filter therefore takes the entered function's range too, and the factory
+   * leaves out every other node.
+   *
+   * @param mod module that contains the code
+   * @param entryCallTarget the call target of the entered function
+   * @param timer the execution timer
+   * @param lambdas the sampled lambdas
+   * @param counters their counters
+   * @return the binding
+   */
+  @Override
+  public EventBinding<ExecutionEventNodeFactory> bindCallSamples(
+      TruffleObject mod,
+      CallTarget entryCallTarget,
+      Object timer,
+      List<SampledLambda> lambdas,
+      Counters counters) {
+    var module = (Module) mod;
+    var ranges = new ArrayList<SourceSectionFilter.IndexRange>();
+    for (var lambda : lambdas) {
+      ranges.add(SourceSectionFilter.IndexRange.byLength(lambda.start(), lambda.length()));
+    }
+    if (entryCallTarget instanceof RootCallTarget root
+        && root.getRootNode().getSourceSection() instanceof SourceSection entry
+        && entry.isAvailable()) {
+      ranges.add(
+          SourceSectionFilter.IndexRange.byLength(entry.getCharIndex(), entry.getCharLength()));
+    }
+    var filter =
+        SourceSectionFilter.newBuilder()
+            .tagIs(
+                StandardTags.ExpressionTag.class,
+                StandardTags.CallTag.class,
+                StandardTags.RootTag.class)
+            .tagIs(IdentifiedTag.class, StandardTags.RootTag.class)
+            .sourceIs(module::isModuleSource)
+            .indexIn(ranges.toArray(SourceSectionFilter.IndexRange[]::new))
+            .build();
+    var factory =
+        new SamplingEventNodeFactory(
+            entryCallTarget, (Timer) timer, List.copyOf(lambdas), counters);
     return env.getInstrumenter().attachExecutionEventFactory(filter, factory);
+  }
+
+  /* Note [Counting The Calls Of A Sampled Lambda]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A call of a lambda is one execution of its body. The compiler gives a
+   * lambda's root node the lambda's own source section and makes the root's
+   * body a root-tagged block (BlockNode.Root), which runs once per call
+   * whatever calls the lambda (`map`, `fold`, a curried application, ...).
+   * The root is found by where its section starts: for a lambda with a block
+   * body the compiled section can end a character after the lambda's IR
+   * location, and no other root-tagged block in the lambda's range starts
+   * where the lambda does (an argument's thunk does, but has no root block).
+   * A curried chain `index-> item-> body` is consolidated into one lambda
+   * with the outermost lambda's id and a section from the first parameter
+   * to the end of the body (LambdaConsolidate), so it is one call per body
+   * execution too.
+   *
+   * The event node on that block keeps the counters (IdExecutionService.
+   * Counters) in plain arrays that compiled code reads and writes: how many
+   * calls of the lambda run (depth), how many were counted, and at which
+   * depth the sampled call runs. A body expression observes only when the
+   * innermost running call of its own lambda is the sampled one: two field
+   * reads otherwise (Note [A Skipped Call Costs A Field Read]). So a value
+   * forced after its call, or during another lambda's call, is never filed
+   * under the wrong call. A lambda written inside another sampled lambda is
+   * counted only during that lambda's sampled call.
+   *
+   * Nothing is run in place and nothing is answered from a cache. A tail
+   * call leaving the body ends the call as not failed and goes on to the
+   * caller's loop; the expression that made it is reported as `tailCall`
+   * (its value is not observed). A panic is recorded by each expression it
+   * leaves and goes on unchanged. So a selection never changes what one
+   * evaluation of the program computes, its stack or its warnings. (A
+   * selection or a step does make the context run the lambda's hosts again,
+   * with whatever effects they have, as any recompute does; and the values
+   * are described, which can run `to_display_text`, after the program.)
+   */
+
+  /* Note [The Continuation Of A Sampled Call]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A body that ends in a call often leaves by a TailCallException, not
+   * only with `@Tail_Call`: a call in tail position becomes a tail call once
+   * the engine's stack-depth profile switches it to looping, and a lambda
+   * body ending in `row.map inner` was seen to leave so in every call. The
+   * caller's loop then runs the call right after the body has left. Nothing
+   * is run in place, so the sampled call has ended when, say, `row.map`
+   * calls a selected inner lambda; but those calls are the work of the
+   * sampled call. So when the sampled call of a lambda ends by a tail call,
+   * the lambdas written in it go on being counted (`continuing`) until the
+   * lambda is called again or the program moves on: the regular binding
+   * reports an expression of the entered function outside every selected
+   * lambda, nested lambdas included (CallSampleRun.onRegularEvent). The
+   * expression that made the tail call has no observed value (`tailCall`).
+   *
+   * Limit: the window is not tied to the caller's loop itself (the
+   * instrument API offers no event when that loop returns, and the frame of
+   * the loop has no stable identity). A closure that escapes the tail call
+   * and is called before the program's next regular event is counted in the
+   * sampled call: by library code inside an expression that has no id, or
+   * by a library function (`closures.map c-> c 1`) applied to the result of
+   * a binding that has no id, so that nothing is reported between the host
+   * and that call (pinned by the test "count escaped closures invoked by a
+   * library function before the next id"). In the IDE every expression has
+   * an id, so the window ends as soon as the expression that returned the
+   * closure completes. Tying the window to the loop would need a hook in
+   * LoopingCallOptimiserNode, which is the interpreter's code, not the
+   * instrument's: a callback there, even one guarded by an Assumption that
+   * costs nothing while no lambda is sampled, adds a path to every tail call
+   * of every program and an interpreter-to-instrument contract for one
+   * limit that the IDE's ids already close; it was left out.
+   */
+
+  /* Note [A Skipped Call Costs A Field Read]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A sampled lambda runs once per element of its input; only one of its
+   * calls is sampled. Its body expressions read two fields of the counters
+   * in compiled code and return when the innermost running call is not the
+   * sampled one. Only in the sampled call do they cross a boundary, which
+   * checks the thread and the entered function's depth.
+   */
+
+  /* Note [The Entered Function's Calls Are Counted, Not Looked For]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Only what runs in the top call of the entered function is reported: a
+   * recursive call of it is not what the IDE shows. The regular binding
+   * walks the stack for that (isTopFrame); at about 10 microseconds per walk
+   * that is too slow for a lambda called once per element. So the sampling
+   * binding counts: an event node on the entered function's root block adds
+   * one to entryDepth on entry and takes it off on exit (on the owner
+   * thread), and an event in a sampled lambda is in the top call when at
+   * most one call of the entered function is running.
+   */
+
+  /* Note [What The Sampling Binding Observes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Most nodes of a lambda's body carry AvoidIdInstrumentationTag, so the
+   * regular binding leaves them out; but not all: a lambda bound to a name
+   * in a body (`inner = r-> ...`) and the suspended branches of an `if` are
+   * not tagged, and the regular binding observes them as it does on develop.
+   * The sampling binding takes every identified node of a selected lambda's
+   * own body, tagged or not, so that the sampled call's values are complete;
+   * a node both bindings observe reports through the regular callbacks as
+   * without a selection, and is recorded in the sample as well. Outside the
+   * selected lambdas' bodies it takes only the entered function's root
+   * block.
+   */
+
+  /** The factory of the sampling binding ({@link #bindCallSamples}). */
+  private static final class SamplingEventNodeFactory implements ExecutionEventNodeFactory {
+    private final CallTarget entryCallTarget;
+    private final Timer timer;
+    private final List<SampledLambda> lambdas;
+    private final Counters counters;
+
+    SamplingEventNodeFactory(
+        CallTarget entryCallTarget, Timer timer, List<SampledLambda> lambdas, Counters counters) {
+      this.entryCallTarget = entryCallTarget;
+      this.timer = timer;
+      this.lambdas = lambdas;
+      this.counters = counters;
+    }
+
+    @Override
+    public ExecutionEventNode create(EventContext context) {
+      var node = context.getInstrumentedNode();
+      var isRootBlock =
+          context.hasTag(StandardTags.RootTag.class) && !context.hasTag(IdentifiedTag.class);
+      if (isRootBlock && node.getRootNode() == entryRoot()) {
+        return new EntryEventNode(counters);
+      }
+      // Note [What The Sampling Binding Observes]
+      if (isRootBlock) {
+        var lambda = lambdaOfRoot(node);
+        return lambda < 0 ? null : new LambdaCallEventNode(counters, lambda);
+      }
+      var id = nodeId(node);
+      if (id == null) {
+        return null;
+      }
+      for (var i = 0; i < lambdas.size(); i++) {
+        if (lambdas.get(i).id().equals(id)) {
+          return node instanceof ExpressionNode ? new CreatedEventNode(counters, i) : null;
+        }
+      }
+      var lambda = innermostLambda(context.getInstrumentedSourceSection());
+      return lambda < 0 ? null : new SampledValueNode(context, counters, timer, lambda, id);
+    }
+
+    private RootNode entryRoot() {
+      return entryCallTarget instanceof RootCallTarget root ? root.getRootNode() : null;
+    }
+
+    /**
+     * The sampled lambda whose body a root block is: the root's section starts where the lambda
+     * does (Note [Counting The Calls Of A Sampled Lambda]).
+     */
+    private int lambdaOfRoot(Node node) {
+      var root = node.getRootNode();
+      var section = root == null ? null : root.getSourceSection();
+      if (section == null || !section.isAvailable()) {
+        return -1;
+      }
+      for (var i = 0; i < lambdas.size(); i++) {
+        if (lambdas.get(i).start() == section.getCharIndex()) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    /**
+     * The sampled lambda an expression belongs to: the innermost lambda it starts in, among the
+     * sampled lambdas and the unsampled lambdas nested in them, if that one is sampled.
+     */
+    private int innermostLambda(SourceSection section) {
+      if (section == null || !section.isAvailable()) {
+        return -1;
+      }
+      var start = section.getCharIndex();
+      var innermost = Integer.MAX_VALUE;
+      var found = -1;
+      for (var i = 0; i < lambdas.size(); i++) {
+        var lambda = lambdas.get(i);
+        if (lambda.contains(start) && lambda.length() < innermost) {
+          innermost = lambda.length();
+          found = i;
+        }
+        for (var nested : lambda.unsampled()) {
+          if (nested.contains(start) && nested.length() < innermost) {
+            innermost = nested.length();
+            found = -1;
+          }
+        }
+      }
+      return found;
+    }
+
+    private static UUID nodeId(Node node) {
+      return switch (node) {
+        case ExpressionNode n -> n.getId();
+        case FunctionCallInstrumentationNode n -> n.getId();
+        case null -> null;
+        default -> null;
+      };
+    }
+  }
+
+  /** Counts the running calls of the entered function, on its root block. */
+  private static final class EntryEventNode extends ExecutionEventNode {
+    private final Counters counters;
+
+    EntryEventNode(Counters counters) {
+      this.counters = counters;
+    }
+
+    @Override
+    public void onEnter(VirtualFrame frame) {
+      if (Thread.currentThread() == counters.owner) {
+        counters.entryDepth++;
+      }
+    }
+
+    @Override
+    public void onReturnValue(VirtualFrame frame, Object result) {
+      leave();
+    }
+
+    @Override
+    public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+      leave();
+    }
+
+    private void leave() {
+      if (Thread.currentThread() == counters.owner) {
+        counters.entryDepth--;
+      }
+    }
+  }
+
+  /** Counts the calls of a sampled lambda, on the lambda's root block. */
+  private static final class LambdaCallEventNode extends ExecutionEventNode {
+    private final Counters counters;
+    private final int lambda;
+
+    LambdaCallEventNode(Counters counters, int lambda) {
+      this.counters = counters;
+      this.lambda = lambda;
+    }
+
+    @Override
+    public void onEnter(VirtualFrame frame) {
+      counters.enter(lambda);
+    }
+
+    @Override
+    public void onReturnValue(VirtualFrame frame, Object result) {
+      // a panic sentinel is an AbstractTruffleException
+      counters.exit(
+          lambda,
+          result instanceof DataflowError || result instanceof AbstractTruffleException,
+          false);
+    }
+
+    @Override
+    public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+      // Note [The Continuation Of A Sampled Call]: a tail call ends the call, as not failed; the
+      // caller's loop runs it
+      var tailCall = exception instanceof TailCallException;
+      counters.exit(lambda, !tailCall && exception instanceof AbstractTruffleException, tailCall);
+    }
+  }
+
+  /** Tells the counters that a sampled lambda's own expression was evaluated. */
+  private static final class CreatedEventNode extends ExecutionEventNode {
+    private final Counters counters;
+    private final int lambda;
+
+    CreatedEventNode(Counters counters, int lambda) {
+      this.counters = counters;
+      this.lambda = lambda;
+    }
+
+    @Override
+    public void onReturnValue(VirtualFrame frame, Object result) {
+      counters.created(lambda);
+    }
+  }
+
+  /** Observes an expression of a sampled lambda's body during the sampled call. */
+  private static final class SampledValueNode extends ExecutionEventNode {
+    private final EventContext context;
+    private final Counters counters;
+    private final Timer timer;
+    private final int lambda;
+    private final UUID id;
+
+    /*
+     * When the expression was entered in the sampled call, for its execution time only. One field
+     * per node, not per run, and that is enough: the node belongs to one binding (one run, or one
+     * context's session), whose counters sample one call of the lambda at a time and only on the
+     * owner thread (`isSampling`), and an expression is evaluated once per call. A recursive call
+     * of the lambda inside the sampled call is not sampled, so it does not write the field; a run
+     * that adopts the session writes it only after the run before it has stopped.
+     */
+    private long started;
+
+    SampledValueNode(EventContext context, Counters counters, Timer timer, int lambda, UUID id) {
+      this.context = context;
+      this.counters = counters;
+      this.timer = timer;
+      this.lambda = lambda;
+      this.id = id;
+    }
+
+    @Override
+    public void onEnter(VirtualFrame frame) {
+      if (counters.isSampling(lambda)) {
+        started = timer.getTime();
+      }
+    }
+
+    @Override
+    public void onReturnValue(VirtualFrame frame, Object result) {
+      if (counters.isSampling(lambda)) {
+        onValue(result, timer.getTime() - started);
+      }
+    }
+
+    @Override
+    public void onReturnExceptional(VirtualFrame frame, Throwable exception) {
+      if (counters.isSampling(lambda)) {
+        onException(exception);
+      }
+    }
+
+    @CompilerDirectives.TruffleBoundary
+    private void onValue(Object result, long nanos) {
+      if (!counters.isOwnTopCall()) {
+        return;
+      }
+      var node = context.getInstrumentedNode();
+      if (node instanceof FunctionCallInstrumentationNode) {
+        if (result instanceof FunctionCallInstrumentationNode.FunctionCall) {
+          counters.listener.recordFunctionCall(lambda, id, result);
+        }
+      } else if (!(result instanceof UnresolvedConstructor)) {
+        counters.listener.record(lambda, id, result, nanos);
+      }
+    }
+
+    @CompilerDirectives.TruffleBoundary
+    private void onException(Throwable exception) {
+      if (!counters.isOwnTopCall() || !(context.getInstrumentedNode() instanceof ExpressionNode)) {
+        return;
+      }
+      if (exception instanceof TailCallException) {
+        counters.listener.recordTailCall(lambda, id);
+      } else if (exception instanceof PanicSentinel sentinel) {
+        // recorded, and it goes on unchanged
+        counters.listener.record(lambda, id, sentinel, -1);
+      } else if (exception instanceof AbstractTruffleException ex) {
+        counters.listener.record(
+            lambda, id, new PanicSentinel(ex, context.getInstrumentedNode()), -1);
+      }
+    }
   }
 }

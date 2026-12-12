@@ -123,6 +123,55 @@ object ExecutionApi {
       }
   }
 
+  /** Replaces the whole set of selected calls of a context (function
+    * frames). Each run that reaches its end then sends
+    * `executionContext/callSamples`.
+    */
+  case object ExecutionContextSetCallSamples
+      extends Method("executionContext/setCallSamples") {
+
+    /** @param contextId the execution context
+      * @param revision a number the client picks for this set; echoed in the
+      * call samples of the runs that start with it
+      * @param selections the selected calls, at most one per lambda
+      */
+    case class Params(
+      contextId: ContextId,
+      revision: Long,
+      selections: Vector[ContextRegistryProtocol.CallSampleSelection]
+    )
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextSetCallSamples.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextSetCallSamples.Params
+      }
+    implicit val hasResult: HasResult.Aux[this.type, Unused.type] =
+      new HasResult[this.type] {
+        type Result = Unused.type
+      }
+  }
+
+  /** One entry per selection, sent by every run of a context with selected
+    * calls that reaches its end, before `executionContext/executionComplete`
+    * or `executionContext/executionFailed`.
+    */
+  case object ExecutionContextCallSamples
+      extends Method("executionContext/callSamples") {
+
+    case class Params(
+      contextId: ContextId,
+      revision: Long,
+      samples: Vector[ContextRegistryProtocol.CallSample]
+    )
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextCallSamples.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextCallSamples.Params
+      }
+  }
+
   case object ExecutionContextInterrupt
       extends Method("executionContext/interrupt") {
 
@@ -246,5 +295,8 @@ object ExecutionApi {
 
   case class ModuleNotFoundError(moduleName: String)
       extends Error(2005, s"Module not found [$moduleName]")
+
+  case class InvalidCallSampleError(reason: String)
+      extends Error(2008, s"Invalid call sample: $reason")
 
 }
