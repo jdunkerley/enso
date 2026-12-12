@@ -646,18 +646,21 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (state.status !== 'created')
           return Err('Cannot sync call samples when execution context is not created')
         // The desired set can change while a request is in flight: compare afresh each time.
+        // Nothing to send: the set is unchanged, or empty on a context that has none.
+        const nothingToSend = () =>
+          state.callSampleRevision === this.callSampleRevision ||
+          (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
         while (!this._callSamplingUnsupported.value) {
-          const revision = this.callSampleRevision
-          // Nothing to send: the set is unchanged, or empty on a context that has none.
-          if (
-            state.callSampleRevision === revision ||
-            (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
-          )
-            break
+          if (nothingToSend()) break
           if (!(await this.lsRpc.features).includes(CALL_SAMPLES_FEATURE)) {
             this.markCallSamplingUnsupported()
             break
           }
+          // The set can change while the features are awaited (a frame opens): the revision and the
+          // selections are taken together, after, so the engine answers the set under the revision it
+          // was made at (a corrected request for the same set would schedule no run).
+          if (nothingToSend()) break
+          const revision = this.callSampleRevision
           const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
             expressionId,
             call,

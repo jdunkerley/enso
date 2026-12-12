@@ -511,3 +511,29 @@ test('the failure is reported once', () => {
     }
   })()
 })
+
+test('a selection made while the features are awaited is sent under the revision of the set sent', async () => {
+  const { ls, context, notify, sampleRequests } = setup()
+  let release!: () => void
+  const gate = new Promise<readonly string[]>(
+    (resolve) => (release = () => resolve(['callSamples'])),
+  )
+  const features = vi.spyOn(ls, 'features', 'get').mockReturnValue(gate)
+  context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(features).toHaveBeenCalled())
+  // A second frame opens in the gap.
+  context.setCallSample(OTHER_LAMBDA, 2)
+  release()
+  await vi.waitFor(() => expect(sampleRequests().length).toBeGreaterThan(0))
+  // The first request is the one the engine runs for (a repeat of the same set schedules no run).
+  const sent = sampleRequests()[0]!
+  expect(sent.selections).toEqual([selection(LAMBDA, 1), selection(OTHER_LAMBDA, 2)])
+  // The engine answers the set it got, under the revision it got: it answers both selections.
+  notify('executionContext/callSamples', {
+    contextId: context.id,
+    revision: sent.revision,
+    samples: [entry(LAMBDA, 1, 3), entry(OTHER_LAMBDA, 2, 3)],
+  })
+  await vi.waitFor(() => expect(context.frameSamples.get(OTHER_LAMBDA)?.state).toBe('sampled'))
+  expect(context.frameSamples.get(LAMBDA)?.state).toBe('sampled')
+})
