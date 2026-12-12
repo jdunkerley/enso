@@ -1,3 +1,4 @@
+import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
 import {
   ComputedValueRegistry,
   translateMethodCall,
@@ -1025,9 +1026,6 @@ export class GraphDb {
     return node
   }
 }
-
-/** The largest side of a frame the user can have given it (the file format's bound too). */
-const MAX_FRAME_SIDE = 20000
 
 function copyFrameSize(
   size: Readonly<{ width: number; height: number }> | undefined,

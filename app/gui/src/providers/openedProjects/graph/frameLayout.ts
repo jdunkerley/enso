@@ -52,6 +52,8 @@ export const FRAME_ARROW_ROOM = 28
  */
 export const FRAME_GRIP_SIZE = 12
 export const FRAME_GRIP_OUTSET = 8
+/** The largest side of a frame the user can give it: the saved size is read only up to this too. */
+export const MAX_FRAME_SIDE = 20000
 /** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
 export const FRAME_BORDER_WIDTH = 2
 /** The `return` chip's label. */

@@ -2626,40 +2626,78 @@ test.describe('Function frames: one toggle, whatever the widgets are doing', () 
             '    prices = [12.5, 8, 20]',
             '    rate = 1.2',
             '    grouped = prices.map (item-> item * rate)',
+            '    plain = prices.map item-> item * rate',
             '',
           ].join('\n'),
         ),
     },
   })
 
-  // The call's information arrives after the node is drawn: the argument's widgets are redrawn with
-  // its name, and the old ones stay for a moment while they leave (`SizeTransition`). The leaving
-  // copy must not be a second toggle.
-  test('a parenthesized one-line lambda never shows two collapse arrows as the call info arrives', async ({
-    editorPage,
-    page,
-  }) => {
-    const node = editorPage.locateNodes('grouped')
-    await expect(frameToggle(node)).toHaveCount(1)
-    await page.evaluate(() => {
+  /**
+   * Counts, in the page, the arrows and the chips of the frame that a user can see: drawn with a box,
+   * and not hidden by `visibility` or a zero `opacity` of themselves or of what holds them. The most
+   * either count reaches is kept.
+   */
+  const watchVisible = (page: Page) =>
+    page.evaluate(() => {
       const w = window as any
-      w.__toggleMax = 0
-      w.__toggleTimer = setInterval(() => {
-        const count = document.querySelectorAll('.GraphNode [data-testid="frame-toggle"]').length
-        w.__toggleMax = Math.max(w.__toggleMax, count)
+      w.__visibleMax = { arrows: 0, chips: 0 }
+      const visible = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        if (r.width === 0 || r.height === 0) return false
+        for (let e: Element | null = el; e; e = e.parentElement) {
+          const style = getComputedStyle(e)
+          if (style.visibility === 'hidden' || style.opacity === '0') return false
+        }
+        return true
+      }
+      w.__visibleTimer = setInterval(() => {
+        for (const node of document.querySelectorAll('.GraphNode')) {
+          const arrows = [
+            ...node.querySelectorAll('.WidgetFunctionFrame .toggle, .frameToggle'),
+          ].filter(visible).length
+          const chips = [...node.querySelectorAll('.FrameInputChip')].filter(visible).length
+          w.__visibleMax.arrows = Math.max(w.__visibleMax.arrows, arrows)
+          w.__visibleMax.chips = Math.max(w.__visibleMax.chips, chips)
+        }
       }, 4)
     })
-    const module = 'Standard.Base.Data.Vector'
-    await mockMethodCallInfo(page, 'grouped', {
-      methodPointer: { module, definedOnType: `${module}.Vector`, name: 'map' },
+  const visibleMax = async (page: Page) => {
+    await page.evaluate(() => clearInterval((window as any).__visibleTimer))
+    return page.evaluate(() => (window as any).__visibleMax as { arrows: number; chips: number })
+  }
+  const callInfo = (page: Page, binding: string) =>
+    mockMethodCallInfo(page, binding, {
+      methodPointer: {
+        module: 'Standard.Base.Data.Vector',
+        definedOnType: 'Standard.Base.Data.Vector.Vector',
+        name: 'map',
+      },
       notAppliedArguments: [1],
     })
-    await expect(node.locator('.WidgetArgumentName > .name').first()).toBeVisible()
-    await page.waitForTimeout(800)
-    expect(await page.evaluate(() => (window as any).__toggleMax)).toBe(1)
-    await page.evaluate(() => clearInterval((window as any).__toggleTimer))
-    // And opened, the frame has the one arrow of the node.
-    await frameToggle(node).click()
-    await expect(frameToggle(node)).toHaveCount(1)
-  })
+
+  // The call's information arrives after the node is drawn: the argument's widgets are redrawn with
+  // its name, and the old ones stay for a moment while they leave (`SizeTransition`). A user must
+  // never see the outgoing copy's arrow or chips beside the new ones.
+  for (const name of ['grouped', 'plain']) {
+    for (const open of [false, true]) {
+      test(`${name}: no second arrow or chip is visible as the call info arrives, the frame ${open ? 'open' : 'closed'}`, async ({
+        editorPage,
+        page,
+      }) => {
+        const node = editorPage.locateNodes(name)
+        await expect(frameToggle(node)).toHaveCount(1)
+        if (open) await frameToggle(node).click()
+        await expect(frameToggle(node)).toHaveCount(1)
+        await watchVisible(page)
+        await callInfo(page, name)
+        await expect(node.locator('.WidgetArgumentName > .name').first()).toBeVisible()
+        await page.waitForTimeout(800)
+        const max = await visibleMax(page)
+        expect(max.arrows).toBe(1)
+        expect(max.chips).toBe(open ? 1 : 0)
+        await expect(frameToggle(node)).toHaveCount(1)
+      })
+    }
+  }
 })

@@ -34,12 +34,16 @@ const summary = computed(() => (frame.value ? frameSummary(frame.value) : undefi
 const inputs = computed(() => frame.value?.inputs ?? [])
 
 // The widgets of an argument are redrawn when the call's information arrives, and the old ones stay
-// for a moment while they leave (`SizeTransition` in `WidgetApplication`). A leaving copy is not a
-// toggle: it keeps its look but is no longer found, reached or clicked, so there is never a second.
+// for a moment while they leave (`SizeTransition` in `WidgetApplication`). A leaving copy's own
+// parts (the arrow, the parameter chips) are hidden from the moment it leaves, keeping their room, so
+// the user never sees a second arrow or set of chips beside the new ones; and they are no longer
+// found, reached or clicked.
 const root = useTemplateRef<HTMLElement>('root')
 onBeforeUnmount(() => {
   for (const element of root.value?.querySelectorAll('[data-testid]') ?? [])
     element.removeAttribute('data-testid')
+  for (const part of root.value?.querySelectorAll('.toggle, .chips') ?? [])
+    (part as HTMLElement).style.visibility = 'hidden'
   for (const button of root.value?.querySelectorAll('button') ?? []) {
     button.setAttribute('aria-hidden', 'true')
     button.tabIndex = -1

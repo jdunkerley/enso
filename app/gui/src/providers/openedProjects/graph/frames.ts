@@ -3,6 +3,7 @@ import { nodeBox } from '$/providers/openedProjects/graph/displacement'
 import {
   DEFAULT_BODY_NODE_SIZE,
   layoutFrame,
+  MAX_FRAME_SIDE,
   NODE_MESSAGE_HEIGHT,
   type FrameLayout,
 } from '$/providers/openedProjects/graph/frameLayout'
@@ -79,7 +80,7 @@ export function useFrames(
    */
   const draftSizes = shallowReactive(new Map<NodeId, { width: number; height: number }>())
   function setDraftSize(hostId: NodeId, size: { width: number; height: number } | undefined) {
-    if (size) draftSizes.set(hostId, size)
+    if (size) draftSizes.set(hostId, clampFrameSize(size))
     else draftSizes.delete(hostId)
   }
 
@@ -277,6 +278,14 @@ export function useFrames(
     isMeasured,
     setInputPlace,
     setDraftSize,
+  }
+}
+
+/** A frame size within what is saved: the grip cannot give a size the project would not read. */
+export function clampFrameSize(size: { width: number; height: number }) {
+  return {
+    width: Math.min(size.width, MAX_FRAME_SIDE),
+    height: Math.min(size.height, MAX_FRAME_SIDE),
   }
 }
 

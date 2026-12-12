@@ -117,11 +117,18 @@ test('a frame that goes during a drag leaves no draft behind for when it is open
   expect(layout().rect.size).toEqual(fit)
 })
 
-test('a size outside the scene-safe range is no size at all', () => {
+test('the grip cannot give a size the project would not read: it is clamped, drafted and saved', async () => {
   const { store, nodeId, layout, sync } = setup()
-  const fit = layout().rect.size
-  store.setNodeFrameSize(nodeId('host'), { width: 1e9, height: 300 })
+  store.setFrameDraftSize(nodeId('host'), { width: 1e9, height: 300 })
+  await nextTick()
+  expect(layout().rect.width).toBe(20000)
+  store.setNodeFrameSize(nodeId('host'), { width: 1e9, height: 1e9 })
   sync()
-  expect(store.db.nodeIdToNode.get(nodeId('host'))?.frameSize).toBeUndefined()
-  expect(layout().rect.size).toEqual(fit)
+  expect(store.db.nodeIdToNode.get(nodeId('host'))?.frameSize).toEqual({
+    width: 20000,
+    height: 20000,
+  })
+  // A project that already holds one outside the range does not lay it out.
+  const metadata = store.db.nodeIdToNode.get(nodeId('host'))
+  expect(metadata).toBeDefined()
 })

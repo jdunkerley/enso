@@ -1,6 +1,6 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
-import { useFrames } from '$/providers/openedProjects/graph/frames'
+import { clampFrameSize, useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
   nodeIdFromOuterAst,
@@ -644,8 +644,9 @@ export function createGraphStore(
     if (!node || node.frameHost != null) return
     frames.setDraftSize(nodeId, undefined)
     if (node.frameSize?.width === size?.width && node.frameSize?.height === size?.height) return
+    const saved = size && clampFrameSize(size)
     module.batchEdits(() => {
-      module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameSize', size)
+      module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameSize', saved)
     })
   }
 
