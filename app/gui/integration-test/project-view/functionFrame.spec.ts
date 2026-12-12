@@ -2123,6 +2123,8 @@ test.describe('Function frames: the node is the frame header', () => {
         editorPage.locateNodes(name).locator('.WidgetArgumentName > .name').first(),
       ).toBeVisible()
     }
+    // The old widgets finish leaving (the nodes' widths settle) before anything is measured.
+    await page.waitForTimeout(600)
   }
 
   const box = async (target: Locator) => {
