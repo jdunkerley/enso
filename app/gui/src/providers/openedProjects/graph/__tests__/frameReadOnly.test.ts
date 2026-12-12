@@ -267,3 +267,17 @@ test('a body line that uses the line before it depends on it: the message de-dup
     nodeId('grossExpr'),
   ])
 })
+
+test('the write entry point of every widget edit refuses a body node, whether or not it has a port', async () => {
+  const { store, nodeId, ast, db } = (() => {
+    const ctx = setup()
+    return { ...ctx, db: ctx.store.db }
+  })()
+  const before = ast.code()
+  const portOfBody = db.idFromExternal(nodeId('grossExpr'))
+  assert(portOfBody != null)
+  const result = await store.updatePortValue(portOfBody, undefined)
+  expect(result.ok).toBe(false)
+  if (!result.ok) expect(result.error.message()).toContain('read-only')
+  expect(ast.code()).toBe(before)
+})

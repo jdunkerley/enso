@@ -27,6 +27,7 @@ const { editorView, contentElement } = useCodeMirror(editorRoot, {
   vueHost: () => vueHost,
   contentTestId,
   lineMode: 'single',
+  readonly: () => readonly,
 })
 
 useLinkTitles(editorView, { readonly })

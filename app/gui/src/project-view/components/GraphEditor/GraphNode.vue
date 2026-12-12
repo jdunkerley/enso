@@ -5,6 +5,7 @@ const MENU_CLOSE_TIMEOUT_MS = 300
 </script>
 
 <script setup lang="ts">
+import { provideNodeReadonly } from '@/providers/nodeReadonly'
 import { hostBoxSize } from '$/providers/openedProjects/graph/frameLayout'
 import {
   useCurrentProject,
@@ -105,6 +106,7 @@ const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layou
  * deleted) or connected. Hover and its visualization work as for any node.
  */
 const readonly = computed(() => props.node.frameHost != null)
+provideNodeReadonly(readonly)
 
 /**
  * The events that edit, drag, drop on or start a connection from a widget. A read-only node stops
@@ -140,6 +142,16 @@ const readonlyBlockers = Object.fromEntries([
       if (event.type === 'mousedown') event.preventDefault()
     },
   ]),
+  // A table's own menu (cut, paste, remove row) is an edit.
+  [
+    'contextmenuCapture',
+    (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.ag-root-wrapper')) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
+  ],
   // A widget cannot keep the focus a keyboard or script gave it.
   [
     'focusinCapture',
@@ -431,6 +443,7 @@ const isRecordingOverridden = computed({
     return props.node.prefixes.enableRecording != null
   },
   set(shouldOverride) {
+    if (readonly.value) return
     module.value.edit((edit) => {
       // The prefix takes no arguments of its own. A legacy three-argument prefix is always dropped:
       // when Write is turned on it is replaced by the current form.
@@ -740,7 +753,6 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <GraphNodeComment
       v-model:editing="editingComment"
       :node="node"
-      :readonly="readonly"
       class="beforeNode"
       @click.capture="setSoleSelected"
     />

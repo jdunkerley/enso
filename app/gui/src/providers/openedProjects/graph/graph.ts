@@ -884,6 +884,8 @@ export function createGraphStore(
     edit?: MutableModule,
     directInteraction: boolean = true,
   ): UpdateResult | Promise<UpdateResult> {
+    // The write entry point every widget edit goes through: a body node is read-only.
+    if (isFrameBodyNode(getPortNodeId(id))) return Err('A node in a function frame is read-only')
     const update = getPortPrimaryInstance(id)?.onUpdate
     if (!update) return Err('Port not registered')
     return update({

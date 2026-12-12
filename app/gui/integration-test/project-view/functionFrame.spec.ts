@@ -763,6 +763,76 @@ test.describe('Function frames: comments and overrides of a body line', () => {
     expect(text).toContain('## a comment on the line')
     expect(text).not.toContain('XYZ')
   })
+
+  test('the comment editor of a body line takes no input, even when focused by a script', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const comment = body.nth(0).getByTestId('graph-node-comment-content')
+    await expect(comment).toContainText('a comment on the line')
+    await comment.evaluate((el) => (el as HTMLElement).focus())
+    await page.keyboard.type('XYZ')
+    await page.evaluate(async () => {
+      const target = document.activeElement
+      const data = new DataTransfer()
+      data.setData('text/plain', 'PASTED')
+      target?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+    })
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(300)
+    await expect(comment).toHaveText('a comment on the line')
+    expect(await comment.getAttribute('contenteditable')).not.toBe('true')
+  })
+
+  test('the Fix Import action is not offered on the message of a body line', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * 2' },
+        update: {
+          payload: {
+            type: 'Panic',
+            message: 'Compile error: Fully qualified name references a library Foo.Bar',
+            trace: [],
+          },
+        },
+      },
+    ])
+    const message = body.nth(0).locator('.GraphNodeMessage')
+    await expect(message).toContainText('references a library')
+    await expect(message.locator('.fixImportButton')).toHaveCount(0)
+    await expect(message.locator('.copyButton')).toHaveCount(1)
+  })
+
+  test('a context menu over a table inside a body node never reaches the table', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    // A stand-in for a table editor's grid (its menu is the grid's own, on its root).
+    const reached = await body.nth(0).evaluate((node) => {
+      const grid = document.createElement('div')
+      grid.className = 'ag-root-wrapper'
+      grid.textContent = 'grid'
+      node.querySelector('.content')!.appendChild(grid)
+      let seen = false
+      grid.addEventListener('contextmenu', () => (seen = true))
+      grid.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      grid.remove()
+      return seen
+    })
+    expect(reached).toBe(false)
+  })
 })
 
 test.describe('Function frames: keyboard', () => {
