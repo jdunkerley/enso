@@ -9,10 +9,16 @@ import { FRAME_METADATA_SETTLE_MS, useStaleFrameMetadata } from '../staleFrameMe
 const HOST = 'host' as NodeId
 
 /** A graph database of one node, `HOST`, whose lambda (and so its frame) the test adds and removes. */
-function setup(code: string) {
+function setup(
+  code: string,
+  meta: { frame?: { open: boolean; call: number }; frameCall?: number } = {
+    frame: { open: true, call: 3 },
+  },
+) {
   const outerAst = Ast.parseExpression(code)!
   const node = shallowReactive({
-    frame: { open: true, call: 3 } as { open: boolean; call: number } | undefined,
+    frame: meta.frame as { open: boolean; call: number } | undefined,
+    frameCall: meta.frameCall as number | undefined,
     frameHost: undefined,
     outerAst,
   })
@@ -65,6 +71,14 @@ describe('useStaleFrameMetadata', () => {
     await setUnreadable(false)
     await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
     expect(clear).toHaveBeenCalledOnce()
+  })
+
+  test('clears a saved call that undo left without its open flag', async () => {
+    // Undo removed `frame` and left `frameCall`, which is off the undo stack.
+    const { clear, edit } = setup('prices.map item-> item * 2', { frameCall: 3 })
+    await edit('prices.map item', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
   })
 
   test('keeps it when the lambda is removed and typed back within the delay', async () => {

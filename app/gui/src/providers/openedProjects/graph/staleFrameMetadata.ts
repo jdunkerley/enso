@@ -27,7 +27,7 @@ export function useStaleFrameMetadata(
     for (const [id, node] of db.nodeIdToNode.entries()) {
       if (
         node.frameHost == null &&
-        node.frame != null &&
+        (node.frame != null || node.frameCall != null) &&
         // A frame that could not be read is not a node without a lambda: never cleared on that.
         !db.isNodeFrameStale(id) &&
         db.getNodeFrame(id) == null &&
