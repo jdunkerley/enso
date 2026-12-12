@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import NestedClip from '@/components/GraphEditor/NestedClip.vue'
+import { edgeClipPaths } from '@/components/GraphEditor/edgeClip'
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
@@ -366,24 +368,21 @@ const crossedFrameMasks = computed<NodeMask[]>(() => {
   return masks
 })
 
-const clipPath = computed(() => {
+const clipPaths = computed<string[]>(() => {
   const masks = [sourceMask.value, ...crossedFrameMasks.value].filter(isDef)
-  if (masks.length === 0) return
+  if (masks.length === 0) return []
   const bounds = pathBoundingBox.value
   const origin = sourceOriginPoint.value
-  if (!bounds || !origin) return
-
+  if (!bounds || !origin) return []
   // Expand bounding box enough to account for path width and all attached markers.
-  const boundsPath = bounds.offsetBy(origin).expand(10).asSvgPath()
-  const maskPaths = masks.map((mask) => mask.rect.asSvgPath(mask.radius)).join(' ')
-  // Draw the paths on top of each other using `evenodd` clip rule, so in effect we end up creating
-  // a hole shaped like each mask within the path's bounds. (Masks do not overlap.)
-  return `path(evenodd, "${boundsPath} ${maskPaths}") view-box`
+  return edgeClipPaths(bounds.offsetBy(origin).expand(10).asSvgPath(), masks)
 })
 
 const $attrs = useAttrs()
 const groupAttrs = computed(() => {
-  const clip = clipPath.value
+  // The first clip is the group's own; the others are nested inside it (see `NestedClip`), so that
+  // masks that overlap hide the edge where they overlap too.
+  const clip = clipPaths.value[0]
   if (clip) {
     return { ...$attrs, 'clip-path': clip }
   } else {
@@ -402,30 +401,32 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
       :data-source-node-id="sourceNode"
       :data-target-node-id="targetNode"
     >
-      <path
-        ref="base"
-        :d="basePath"
-        :marker-end="markerEnd"
-        class="edge define-node-colors visible"
-        :class="{ ...baseClass, ...colorClasses }"
-        :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
-      />
-      <path
-        v-if="isConnected(edge) && !isReadOnlyFrameEdge"
-        :d="basePath"
-        class="edge io clickable"
-        :data-testid="edgeIsBroken ? 'broken-edge' : null"
-        @pointerdown.stop="click"
-        @pointerenter="hovered = true"
-        @pointerleave="hovered = false"
-      />
-      <path
-        v-if="activePath"
-        :d="basePath"
-        class="edge define-node-colors visible"
-        :class="colorClasses"
-        :style="{ ...baseStyle, ...activeStyle }"
-      />
+      <NestedClip :clips="clipPaths.slice(1)">
+        <path
+          ref="base"
+          :d="basePath"
+          :marker-end="markerEnd"
+          class="edge define-node-colors visible"
+          :class="{ ...baseClass, ...colorClasses }"
+          :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
+        />
+        <path
+          v-if="isConnected(edge) && !isReadOnlyFrameEdge"
+          :d="basePath"
+          class="edge io clickable"
+          :data-testid="edgeIsBroken ? 'broken-edge' : null"
+          @pointerdown.stop="click"
+          @pointerenter="hovered = true"
+          @pointerleave="hovered = false"
+        />
+        <path
+          v-if="activePath"
+          :d="basePath"
+          class="edge define-node-colors visible"
+          :class="colorClasses"
+          :style="{ ...baseStyle, ...activeStyle }"
+        />
+      </NestedClip>
     </g>
   </template>
 </template>

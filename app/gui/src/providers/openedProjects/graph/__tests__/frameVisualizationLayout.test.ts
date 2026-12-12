@@ -175,3 +175,22 @@ test('a body visualization takes no room while the lambda did not run, as it is 
   )
   expect(height()).toBe(reserved)
 })
+
+test('a node being dragged is pushed as ever when no frame is open: it is fixed only to keep a frame off it', () => {
+  const { store, nodeId, savedY } = setup(false)
+  store.nodeBareSizes.set(nodeId('after'), new Vec2(160, 32))
+  // `after` is under `host`; a visualization of `host` grows over it.
+  store.db.nodeIdToNode.get(nodeId('after'))!.position = new Vec2(0, 140)
+  store.setNodesDragged([nodeId('after')])
+  store.setNodeVisualization(nodeId('host'), { visible: true, height: 300 })
+  expect(savedY('after')).toBeGreaterThan(140)
+})
+
+test('a node being dragged is not pushed by a frame that opens over it', () => {
+  const { store, nodeId, savedY } = setup(false)
+  store.nodeBareSizes.set(nodeId('after'), new Vec2(160, 32))
+  store.db.nodeIdToNode.get(nodeId('after'))!.position = new Vec2(0, 140)
+  store.setNodesDragged([nodeId('after')])
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  expect(savedY('after')).toBeUndefined()
+})

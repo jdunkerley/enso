@@ -404,6 +404,8 @@ export function createGraphStore(
 
   /** The nodes the user is dragging: no layout moves them under the pointer. */
   const draggedNodes = shallowReactive(new Set<NodeId>())
+  /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
+  let openingFrame = false
   function setNodesDragged(ids: Iterable<NodeId>) {
     draggedNodes.clear()
     for (const id of ids) draggedNodes.add(id)
@@ -420,7 +422,11 @@ export function createGraphStore(
           vis: node.vis,
           // The size the layout last gave the frame: its measured size may have changed since.
           frame: frameRelayout.laidOutSize(id),
-          fixed: node.type === 'input' || draggedNodes.has(id),
+          // A node being dragged is kept off by a frame that grows; with no frame involved it is
+          // pushed as any node is.
+          fixed:
+            node.type === 'input' ||
+            (draggedNodes.has(id) && (frames.openFrames.value.size > 0 || openingFrame)),
         }
       }
     },
@@ -608,7 +614,12 @@ export function createGraphStore(
       module.batchEdits(() => {
         if (openChanges) {
           const size = frame.open ? frames.frameSize(nodeId) : undefined
-          layOut(new Map([[nodeId, { frame: size }]]))
+          openingFrame = true
+          try {
+            layOut(new Map([[nodeId, { frame: size }]]))
+          } finally {
+            openingFrame = false
+          }
           // No size yet (the host is not placed): lay the frame out once it can be sized, rather
           // than take that first size for the layout of a project just loaded.
           if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
