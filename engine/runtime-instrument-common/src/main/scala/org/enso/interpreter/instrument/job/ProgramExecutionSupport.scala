@@ -422,9 +422,6 @@ object ProgramExecutionSupport {
       contextId,
       ctx.contextManager.snapshotCallSamples(contextId)
     )
-    if (explicitCallOpt.isDefined) {
-      callSamples.prepare(stack)
-    }
     // whether the run failed by an interrupt or an abort
     var interrupted = false
     def runOnce(): Either[Option[Api.ExecutionResult], Unit] = for {
@@ -442,8 +439,21 @@ object ProgramExecutionSupport {
           }
     } yield ()
     val executionResult =
-      try runOnce()
-      finally callSamples.release()
+      try {
+        if (explicitCallOpt.isDefined) {
+          // Note [Sampling Never Fails The Run] in CallSamplesOfRun
+          try callSamples.prepare(stack)
+          catch {
+            case e: Exception if !isInterruption(e) =>
+              logger.warn(
+                "Cannot prepare the call samples of the run; it runs unsampled",
+                e
+              )
+              callSamples.fallBack(stack)
+          }
+        }
+        runOnce()
+      } finally callSamples.release()
     if (!interrupted) {
       // the shown function was not reached: an entered call that did not
       // run, or a failure in a lower frame (Note [A Run Answers The
@@ -1197,12 +1207,50 @@ object ProgramExecutionSupport {
     visualizationId: UUID,
     expressionId: UUID,
     expressionValue: AnyRef
-  )(implicit ctx: RuntimeContext): Unit = {
+  )(implicit ctx: RuntimeContext): Unit =
+    prepareVisualizationUpdate(
+      visualizationResult,
+      contextId,
+      visualizationId,
+      expressionId,
+      expressionValue
+    ).foreach(sendPrepared(syncState, visualizationId, _))
+
+  /** Sends a prepared visualization outcome and marks the visualization
+    * synchronised; it runs no guest code.
+    */
+  private[job] def sendPrepared(
+    syncState: UpdatesSynchronizationState,
+    visualizationId: UUID,
+    response: Api.Response
+  )(implicit ctx: RuntimeContext): Unit =
+    syncState.runAndSetVisualizationSync(
+      visualizationId,
+      true,
+      () => ctx.endpoint.sendToClient(response)
+    )
+
+  /** The outcome of a visualization, ready to send: its bytes, or the
+    * failure with its message. Serialising, and describing a failure (which
+    * looks up the value's type), can run guest code, so this is done before
+    * any lock is taken (Note [A Body Visualization Shows The Stored Entry] in
+    * CallSamplesOfRun).
+    *
+    * @return the response, or `None` for an interrupted visualization
+    */
+  private[job] def prepareVisualizationUpdate(
+    visualizationResult: Either[Throwable, AnyRef],
+    contextId: Api.ContextId,
+    visualizationId: UUID,
+    expressionId: UUID,
+    expressionValue: AnyRef
+  )(implicit ctx: RuntimeContext): Option[Api.Response] = {
     val visualizationBytes = visualizationResultToBytes(visualizationResult)
     // Note [An Interrupted Visualization Is Not A Failure]
     visualizationBytes.left.foreach(e => rethrowIfInterrupted(Some(e)))
     visualizationBytes match {
       case Left(error) if interruptOf(error).isDefined =>
+        None
 
       case Left(throwable) =>
         val error = throwable match {
@@ -1243,25 +1291,19 @@ object ProgramExecutionSupport {
             case _ =>
           }
         }
-        syncState.runAndSetVisualizationSync(
-          visualizationId,
-          true,
-          () => {
-            ctx.endpoint.sendToClient(
-              Api.Response(
-                Api.VisualizationEvaluationFailed(
-                  Api
-                    .VisualizationContext(
-                      visualizationId,
-                      contextId,
-                      expressionId
-                    ),
-                  message,
-                  getDiagnosticOutcome(error)
-                )
-              )
+        Some(
+          Api.Response(
+            Api.VisualizationEvaluationFailed(
+              Api
+                .VisualizationContext(
+                  visualizationId,
+                  contextId,
+                  expressionId
+                ),
+              message,
+              getDiagnosticOutcome(error)
             )
-          }
+          )
         )
 
       case Right(data) =>
@@ -1270,23 +1312,17 @@ object ProgramExecutionSupport {
           visualizationId,
           expressionId
         )
-        syncState.runAndSetVisualizationSync(
-          visualizationId,
-          true,
-          () => {
-            ctx.endpoint.sendToClient(
-              Api.Response(
-                Api.VisualizationUpdate(
-                  Api.VisualizationContext(
-                    visualizationId,
-                    contextId,
-                    expressionId
-                  ),
-                  data
-                )
-              )
+        Some(
+          Api.Response(
+            Api.VisualizationUpdate(
+              Api.VisualizationContext(
+                visualizationId,
+                contextId,
+                expressionId
+              ),
+              data
             )
-          }
+          )
         )
     }
   }
@@ -1318,18 +1354,19 @@ object ProgramExecutionSupport {
         expressionId,
         expressionValue
       )
-    // a sampled body value is sent only while its entry is stored (Note [A
-    // Body Visualization Shows The Stored Entry] in CallSamplesOfRun)
-    deliver(
-      sendVisualizationUpdate(
+    // a sampled body value is sent only while its entry is stored; the
+    // outcome is prepared first, outside the delivery's lock (Note [A Body
+    // Visualization Shows The Stored Entry] in CallSamplesOfRun)
+    CallSamplesOfRun.prepareThenDeliver(
+      prepareVisualizationUpdate(
         visualizationResult,
         contextId,
-        syncState,
         visualization.id,
         expressionId,
         expressionValue
-      )
-    )
+      ),
+      deliver
+    )(sendPrepared(syncState, visualization.id, _))
   }
 
   /** Convert the result of Enso visualization function to a byte array.

@@ -250,10 +250,43 @@ class ExecutionContextManager {
       // without selections the runs bind as without sampling
       state.closeCallSampleSession()
     }
-    params.selections.exists { case (lambdaId, call) =>
+    val changed = params.selections.filter { case (lambdaId, call) =>
       !before.get(lambdaId).contains(call)
     }
+    state.callSampleGenerations.filterInPlace { case (lambdaId, _) =>
+      params.selections.contains(lambdaId)
+    }
+    changed.keys.foreach { lambdaId =>
+      state.lastCallSampleGeneration += 1
+      state.callSampleGenerations.update(
+        lambdaId,
+        state.lastCallSampleGeneration
+      )
+    }
+    changed.nonEmpty
   }
+
+  /** Stamps a replayed entry with the module IR the run proved it current
+    * for, if the context still stores it (its identity is unchanged).
+    *
+    * @param contextId the identifier of the execution context
+    * @param lambdaId the lambda
+    * @param sample the replayed entry
+    * @param moduleIr the module's present IR
+    */
+  def restampModuleIr(
+    contextId: ContextId,
+    lambdaId: ExpressionId,
+    sample: StoredSample,
+    moduleIr: AnyRef
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach { state =>
+        if (state.callSampleStore.get(lambdaId).exists(_ eq sample)) {
+          sample.moduleIr = moduleIr
+        }
+      }
+    }
 
   /** Takes what a run needs of the context's call samples, in one step (Note
     * [A Run Owns One Snapshot] in CallSamplesOfRun), and numbers the run.
@@ -271,7 +304,8 @@ class ExecutionContextManager {
             state.lastCallSampleRun,
             state.stackEpoch,
             state.callSampleStore.toMap,
-            state.callSampleGuard
+            state.callSampleGuard,
+            state.callSampleGenerations.toMap
           )
         case None =>
           CallSampleSnapshot(
@@ -294,7 +328,10 @@ class ExecutionContextManager {
   ): Boolean =
     state.stackEpoch == snapshot.stackEpoch &&
     state.callSampleParams.selections.get(lambdaId) ==
-    snapshot.params.selections.get(lambdaId)
+    snapshot.params.selections.get(lambdaId) &&
+    // stepped away and back since the snapshot: another selection
+    state.callSampleGenerations.get(lambdaId) ==
+    snapshot.generations.get(lambdaId)
 
   /** Stores what a run found, for the selections the context still has as
     * the run started with them, and says which of the run's entries may be
@@ -328,6 +365,11 @@ class ExecutionContextManager {
                 state.callSampleStore.get(lambdaId).exists(_ eq sample) =>
               lambdaId
           }
+          // a visualization's last outcome is kept while its entry is stored
+          val entries = state.callSampleStore.values.toSet
+          state.callSampleDelivered.filterInPlace { case (_, sample) =>
+            entries.exists(_ eq sample)
+          }
           (stored ++ kept).toSet
         case None => Set()
       }
@@ -342,15 +384,36 @@ class ExecutionContextManager {
   def deliverIfStored(
     contextId: ContextId,
     lambdaId: ExpressionId,
-    sample: StoredSample
+    sample: StoredSample,
+    visualizationId: java.util.UUID
   )(deliver: => Unit): Boolean =
     synchronized {
-      val stored = contexts
-        .get(contextId)
-        .flatMap(_.callSampleStore.get(lambdaId))
-        .exists(_ eq sample)
-      if (stored) deliver
-      stored
+      contexts.get(contextId) match {
+        case Some(state) =>
+          val due =
+            state.callSampleStore.get(lambdaId).exists(_ eq sample) &&
+            !state.callSampleDelivered.get(visualizationId).exists(_ eq sample)
+          if (due) {
+            // at most one outcome per visualization and stored entry
+            state.callSampleDelivered.update(visualizationId, sample)
+            deliver
+          }
+          due
+        case None => false
+      }
+    }
+
+  /** A visualization was attached or modified: it is due an outcome again.
+    *
+    * @param contextId the identifier of the execution context
+    * @param visualizationId the visualization
+    */
+  def forgetDelivery(
+    contextId: ContextId,
+    visualizationId: java.util.UUID
+  ): Unit =
+    synchronized {
+      contexts.get(contextId).foreach(_.callSampleDelivered -= visualizationId)
     }
 
   /** Keeps a run's session for the context's next runs, closing the one it

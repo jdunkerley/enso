@@ -68,6 +68,12 @@ class UpsertVisualizationJob(
 
   /** @inheritdoc */
   override def runImpl(implicit ctx: RuntimeContext): Option[Executable] = {
+    // attached or modified: due an outcome again (Note [A Body Visualization
+    // Shows The Stored Entry] in CallSamplesOfRun)
+    ctx.contextManager.forgetDelivery(
+      config.executionContextId,
+      visualizationId
+    )
     // InFrame expressions bypass the module-scope compile/evaluate path and
     // register a one-shot evaluation tied to the node's breakpoint frame.
     // The returned Executable causes the enclosing AttachVisualizationCmd to
@@ -145,7 +151,8 @@ class UpsertVisualizationJob(
           expressionId
         ) match {
           case Some(
-                CallSamplesOfRun.StoredValue(_) | CallSamplesOfRun.NoValue(_)
+                CallSamplesOfRun.StoredValue(_, _, _) |
+                CallSamplesOfRun.NoValue(_, _, _)
               ) =>
             val (needsCompilation, maybeResult) =
               evaluateAndExecuteVisualization(hasWriteLock = false)
@@ -247,12 +254,17 @@ class UpsertVisualizationJob(
       case Some(CallSamplesOfRun.WaitsForSample) =>
         // the run that answers the selection evaluates it
         None
-      case Some(CallSamplesOfRun.NoValue(message)) =>
+      case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
         CallSamplesOfRun.failNoValue(
           config.executionContextId,
           visualizationId,
           expressionId,
-          message
+          message,
+          CallSamplesOfRun.guardedDelivery(
+            config.executionContextId,
+            lambdaId,
+            sample
+          )(visualizationId)
         )
         None
       case _ =>
@@ -389,23 +401,38 @@ class UpsertVisualizationJob(
     // looked up again now that it is registered: a run that stored the value
     // in between did not see it (Note [A Body Visualization Is Served From
     // The Stored Sample])
+    // the delivery of a value from a stored entry is guarded like a
+    // published one (Note [A Body Visualization Shows The Stored Entry] in
+    // CallSamplesOfRun)
+    var deliver: (=> Unit) => Unit = send => send
     val cachedValue = sampledBody.flatMap(_ =>
       CallSamplesOfRun
         .sampledBody(config.executionContextId, expressionId)
     ) match {
-      case Some(CallSamplesOfRun.StoredValue(value)) => Some(value)
-      case Some(CallSamplesOfRun.WaitsForSample)     =>
+      case Some(CallSamplesOfRun.StoredValue(value, lambdaId, sample)) =>
+        deliver = CallSamplesOfRun.guardedDelivery(
+          config.executionContextId,
+          lambdaId,
+          sample
+        )(visualizationId)
+        Some(value)
+      case Some(CallSamplesOfRun.WaitsForSample) =>
         // the run that answers the selection evaluates it
         return None
       case Some(CallSamplesOfRun.Stale) =>
         // a run answers the selection again and evaluates it
         None
-      case Some(CallSamplesOfRun.NoValue(message)) =>
+      case Some(CallSamplesOfRun.NoValue(message, lambdaId, sample)) =>
         CallSamplesOfRun.failNoValue(
           config.executionContextId,
           visualizationId,
           expressionId,
-          message
+          message,
+          CallSamplesOfRun.guardedDelivery(
+            config.executionContextId,
+            lambdaId,
+            sample
+          )(visualizationId)
         )
         return None
       case None =>
@@ -420,7 +447,8 @@ class UpsertVisualizationJob(
           stack.headOption.get.syncState,
           visualization,
           expressionId,
-          value
+          value,
+          deliver
         )
         None
       case None =>

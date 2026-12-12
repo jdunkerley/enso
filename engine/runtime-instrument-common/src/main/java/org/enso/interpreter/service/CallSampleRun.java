@@ -170,6 +170,20 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
   }
 
   /**
+   * Gives up sampling for this run, whose sampling bindings could not be set up: it answers its
+   * selections as not evaluated, unresolved (Note [Sampling Never Fails The Run] in
+   * CallSamplesOfRun).
+   */
+  public void abandon() {
+    var c = counters;
+    if (c != null) {
+      c.owner = null;
+    }
+    counters = null;
+    finishFailed = true;
+  }
+
+  /**
    * Closes the session the context did not take, once the run has stopped it (Note [A Run Owns One
    * Snapshot] in CallSamplesOfRun).
    */

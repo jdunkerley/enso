@@ -52,7 +52,8 @@ public class ExecutionContextManagerTest {
         Map$.MODULE$.<UUID, Object>empty(),
         Set$.MODULE$.<UUID>empty(),
         Option.empty(),
-        null);
+        null,
+        Map$.MODULE$.<UUID, Object>empty());
   }
 
   /** Stores samples as a run that started now would. */
@@ -167,6 +168,29 @@ public class ExecutionContextManagerTest {
     manager.storeSamplesFor(contextId, snapshot, samples(stored(a, 2)), samples());
 
     assertFalse(manager.getStoredSamples(contextId).contains(a));
+  }
+
+  // round 4, item 3: a run that started before the client stepped away and back stores nothing
+  @Test
+  public void aRunFromBeforeASteppingAwayAndBackStoresNothing() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var a = UUID.randomUUID();
+    manager.create(contextId);
+    set(manager, contextId, params(1, a, 2));
+    var snapshot = manager.snapshotCallSamples(contextId);
+    set(manager, contextId, params(2, a, 3));
+    set(manager, contextId, params(3, a, 2));
+
+    assertTrue(
+        manager.storeSamplesFor(contextId, snapshot, samples(stored(a, 2)), samples()).isEmpty());
+    assertFalse(manager.getStoredSamples(contextId).contains(a));
+
+    // an identical set keeps the generation: a run from before it still stores
+    var later = manager.snapshotCallSamples(contextId);
+    set(manager, contextId, params(4, a, 2));
+    assertFalse(
+        manager.storeSamplesFor(contextId, later, samples(stored(a, 2)), samples()).isEmpty());
   }
 
   @Test

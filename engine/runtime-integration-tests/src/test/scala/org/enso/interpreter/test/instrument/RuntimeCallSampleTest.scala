@@ -3588,7 +3588,11 @@ class RuntimeCallSampleTest
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
-    setCallSamples(contextId, program.id("lambda") -> 2)
+    val first =
+      sampleOf(
+        setCallSamples(contextId, program.id("lambda") -> 2),
+        program.id("lambda")
+      )
     furtherRuns(contextId)
     val at     = program.position("rate = 2")
     val rateAt = program.code.indexOf("rate = 2") + 7
@@ -3625,7 +3629,10 @@ class RuntimeCallSampleTest
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
     } shouldEqual 1
-    visualizationTexts(served ++ rest, visGross) should have size 1
+    // that run proves the entry current again and replays it: call 2's value,
+    // the same snapshot
+    visualizationTexts(served ++ rest, visGross) shouldEqual Seq("16")
+    samplesIn(served ++ rest).map(_.snapshot) shouldEqual Vector(first.snapshot)
   }
 
   // a set equal in content to the one in force updates the revision and runs
@@ -3683,6 +3690,255 @@ class RuntimeCallSampleTest
     val responses = recompute(contextId)
     revisionIn(responses) shouldEqual revision
     briefs(responses) shouldEqual Seq(sampled(lambdaId, 2, 20))
+  }
+
+  // === Council round 4 =====================================================
+
+  /** Attaches a text visualization without waiting for anything. */
+  private def sendAttach(
+    contextId: UUID,
+    expressionId: UUID,
+    code: String
+  ): UUID = {
+    val visualizationId = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.AttachVisualization(
+          visualizationId,
+          expressionId,
+          Api.VisualizationConfiguration(
+            contextId,
+            Api.VisualizationExpression.Text(moduleName, code, Vector()),
+            moduleName
+          )
+        )
+      )
+    )
+    visualizationId
+  }
+
+  /** Waits until the output says `text` at least `n` times. */
+  private def awaitOutput(text: String, n: Int = 1): Unit = {
+    val deadline = System.currentTimeMillis() + 60000
+    while (outputCount(text) < n) {
+      if (System.currentTimeMillis() > deadline) fail(s"No `$text` printed")
+      Thread.sleep(20)
+    }
+  }
+
+  private val slowTrailer =
+    "\nslow_text x =\n    IO.println \"slow\"\n    Thread.sleep 2000\n    x.to_text\n"
+
+  private def slowMapProgram: Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n",
+      trailer = slowTrailer
+    )
+  }
+
+  // item 2: an attach evaluating a stored value that the client steps away
+  // from does not send it
+  it should "not send a slow attach's value of an entry the client stepped away from" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = slowMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    context.out.reset()
+    val slow = sendAttach(contextId, program.id("gross"), "x -> slow_text x")
+    awaitOutput("slow")
+    // the attach evaluates call 2's value; the client steps to call 3
+    sendCallSamples(contextId, lambdaId -> 3)
+    val (_, received) = drainFor(contextId)
+    val (_, rest)     = drainFor(contextId)
+    // only the new entry's value (call 3 is 20: 40, the slow code's text)
+    visualizationTexts(received ++ rest, slow) shouldEqual Seq("40")
+  }
+
+  // item 3: a run from before a step away and back stores nothing
+  it should "not store a superseded run's entry after the client steps away and back" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_latch result
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("pause", "pause = await_latch result", "await_latch result")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-latch\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    val latch = new java.util.concurrent.CountDownLatch(1)
+    System.getProperties.put("cs-latch", latch)
+    try {
+      // a live run (not aborted) counts call 2 again and waits on the latch
+      context.out.reset()
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(
+              Api.InvalidatedExpressions.Expressions(
+                Vector(program.id("result")),
+                "test"
+              )
+            ),
+            Some(Api.ExecutionEnvironment.Live()),
+            Seq()
+          )
+        )
+      )
+      awaitOutput("pause")
+      // step away and back, each applied before the next is sent
+      val early = ListBuffer[Api.Response]()
+      def applied(requestId: UUID): Unit =
+        while (
+          !early.contains(
+            Api.Response(requestId, Api.SetCallSamplesResponse(contextId))
+          )
+        ) {
+          context.receiveWithTimeout(60) match {
+            case Some(msg) => early += msg
+            case None      => fail(s"Not applied; received: $early")
+          }
+        }
+      applied(sendCallSamples(contextId, lambdaId -> 3)._1)
+      val (backRequest, back) = sendCallSamples(contextId, lambdaId -> 2)
+      applied(backRequest)
+      latch.countDown()
+      val (_, late) = drainFor(contextId)
+      val received  = early.toList ++ late
+      val old =
+        sampleUpdates(received).filter(_.revision == 1).flatMap(_.samples)
+      old.map(brief) shouldEqual Seq(sampled(lambdaId, 2, 3))
+      // a recompute answers the new selection: counted anew (or with the
+      // entry of a run that started after the step back), not with the old
+      // run's entry
+      val answers = sampleUpdates(recompute(contextId)).flatMap(_.samples)
+      sampleUpdates(received).filter(_.revision == back).foreach { update =>
+        update.samples.map(_.snapshot) should not contain old.head.snapshot
+      }
+      answers.map(brief) shouldEqual Seq(sampled(lambdaId, 2, 3))
+      answers.map(_.snapshot) should not contain old.head.snapshot
+    } finally {
+      latch.countDown()
+      System.getProperties.remove("cs-latch")
+    }
+  }
+
+  // item 4: a failure in the preparation of sampling does not fail the run
+  it should "run unsampled when the preparation of the call samples fails" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    System.setProperty("enso.callSamples.fault.preparation", "1")
+    val responses = setCallSamples(contextId, lambdaId -> 2)
+    responses.last shouldEqual context.executionComplete(contextId)
+    briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+    // the next run counts again
+    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+  }
+
+  it should "run unsampled and release the session when the sampling set-up fails" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    setCallSamples(contextId, lambdaId -> 1)
+    System.setProperty("enso.callSamples.fault.setup", "1")
+    val responses = setCallSamples(contextId, lambdaId -> 2)
+    responses.last shouldEqual context.executionComplete(contextId)
+    briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+    // the kept session was stopped: the next run starts it and samples
+    briefs(recompute(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
+  }
+
+  // s1: a replayed entry is current for the present IR: attaching after an
+  // edit runs nothing
+  it should "serve body visualizations without a run after an edit that the host survives" in {
+    val contextId         = UUID.randomUUID()
+    val (program, before) = sampledHost(contextId)
+    // an edit below the host gives the module a new IR; its run replays
+    val at = program.position("other = 5")
+    editFile(
+      model.Position(at.line, at.character + 8),
+      model.Position(at.line, at.character + 9),
+      "6"
+    )
+    samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
+    furtherRuns(contextId)
+    for (_ <- 1 to 2) {
+      val (vis, served) = attachServed(contextId, program.id("gross"))
+      visualizationTexts(served, vis) shouldEqual Seq("16")
+      furtherRuns(contextId) shouldEqual 0
+    }
+  }
+
+  // s2: removing an outer selection changes the scope the inner one is
+  // counted in: its entry is not replayed
+  it should "count an inner selection again when its outer selection is removed" in {
+    val outer = "row->\n        row.map item-> item * 2"
+    val program = new Program(
+      s"""    rows = [[1], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"rows.map $outer", s"rows.map $outer"),
+        ("outer", outer, outer),
+        ("inner", "item-> item * 2", "item-> item * 2")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val outerId = program.id("outer")
+    val innerId = program.id("inner")
+    briefs(setCallSamples(contextId, outerId -> 2, innerId -> 1)) should
+    contain theSameElementsAs Seq(
+      sampled(outerId, 2, 2),
+      sampled(innerId, 1, 3)
+    )
+    setCallSamplesNoRun(contextId, innerId -> 1)
+    briefs(recompute(contextId)) shouldEqual Seq(sampled(innerId, 1, 4))
   }
 
   // === Benchmark ===========================================================

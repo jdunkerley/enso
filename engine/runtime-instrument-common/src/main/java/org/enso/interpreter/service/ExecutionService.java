@@ -224,35 +224,50 @@ public final class ExecutionService {
           var sampling =
               callSampleRunOrNull != null
                   && callSampleRunOrNull.enter(callTarget.getRootNode().getSourceSection());
-          var session =
-              sampling && idExecutionInstrument.isPresent()
-                  ? startSession(
-                      idExecutionInstrument.get(), callTarget, callbacks, callSampleRunOrNull)
-                  : null;
+          IdExecutionService.SamplingSession session = null;
           Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory = Optional.empty();
           Optional<EventBinding<ExecutionEventNodeFactory>> samplingBinding = Optional.empty();
+          if (sampling && idExecutionInstrument.isPresent()) {
+            // Note [Sampling Never Fails The Run] in CallSamplesOfRun
+            try {
+              session =
+                  startSession(
+                      idExecutionInstrument.get(), callTarget, callbacks, callSampleRunOrNull);
+              CallSampleFaults.fireIfSet(CallSampleFaults.SAMPLING_SETUP);
+              if (session == null) {
+                // the context's session is in use by a superseded run: bind for this run only
+                callSampleRunOrNull.counters().owner = Thread.currentThread();
+                samplingBinding =
+                    Optional.of(
+                        idExecutionInstrument
+                            .get()
+                            .bindCallSamples(
+                                callSampleRunOrNull.module(),
+                                callTarget,
+                                this.timer,
+                                callSampleRunOrNull.lambdas(),
+                                callSampleRunOrNull.counters()));
+              }
+            } catch (RuntimeException e) {
+              CallSampleRun.rethrowIfInterrupt(e);
+              LOGGER.warn("Cannot set up the call samples of the run; it runs unsampled", e);
+              if (session != null) {
+                session.stop();
+              }
+              session = null;
+              callSampleRunOrNull.abandon();
+              callSampleRunOrNull.closeOwnedSession();
+            }
+          } else if (callSampleRunOrNull != null && !sampling) {
+            // the shown function holds no selected lambda
+            callSampleRunOrNull.keepSession(null);
+          }
           if (session == null) {
             eventNodeFactory =
                 idExecutionInstrument.map(
                     service ->
                         service.bind(
                             module, call.getFunction().getCallTarget(), callbacks, this.timer));
-            if (sampling) {
-              // the context's session is in use by a superseded run: bind for this run only
-              callSampleRunOrNull.counters().owner = Thread.currentThread();
-              samplingBinding =
-                  idExecutionInstrument.map(
-                      service ->
-                          service.bindCallSamples(
-                              callSampleRunOrNull.module(),
-                              callTarget,
-                              this.timer,
-                              callSampleRunOrNull.lambdas(),
-                              callSampleRunOrNull.counters()));
-            } else if (callSampleRunOrNull != null) {
-              // the shown function holds no selected lambda
-              callSampleRunOrNull.keepSession(null);
-            }
           }
           Object prevEnv = null;
           try {

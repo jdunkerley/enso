@@ -62,8 +62,13 @@ import scala.util.Try
  * publish is decided at its end, again in one step with the context
  * (ExecutionContextManager.storeSamplesFor): an entry is stored only if the
  * context still shows the same function and still selects the same call of
- * that lambda, and only a stored entry (or a replayed one the context still
- * holds) is published to the visualizations of the body. A run whose set was
+ * that lambda with the same selection generation (a step away and back gives
+ * a new one, an identical set keeps it), and only a stored entry (or a
+ * replayed one the context still holds) is published to the visualizations
+ * of the body. An entry also records the selected lambdas it was counted
+ * within, with their calls; a replay needs the same (removing or changing an
+ * outer selection changes what an inner one counts). A replayed entry is
+ * stamped with the module IR the replay decision proved it current for. A run whose set was
  * replaced still sends its whole answer, with its own revision. Likewise its
  * new sampling session is kept for the context only if the context's set is
  * still the run's; otherwise the run closes it once it has stopped it.
@@ -102,6 +107,20 @@ import scala.util.Try
  * does not wait for its EnsureCompiledJob), so a module can have no IR
  * when the run starts. By the time the run enters the function, the
  * function's module is compiled.
+ */
+
+/* Note [Sampling Never Fails The Run]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Call sampling is an observation; a failure in it must not fail the user's
+ * run. If preparing a run's selections fails (the IR walk, the invalidation),
+ * the run goes on unsampled: every selected host is invalidated as far as
+ * possible and every selection is answered `notEvaluated`, unresolved, so the
+ * next run counts again. If setting up the sampling bindings fails, the
+ * session started for the run is stopped (and closed if the context did not
+ * take it), the counters lose their owner, and the run goes on with the
+ * regular binding only, answering `notEvaluated`. The protection a run took
+ * is released when it ends, however it ends. CallSampleFaults injects both
+ * failures for the tests.
  */
 
 /* Note [Sampled Ranges Are In The Runtime's Coordinates]
@@ -144,6 +163,10 @@ final private[job] class CallSamplesOfRun(
   val guardCache: UnaryOperator[RuntimeCache.Mutable] =
     cache => snapshot.guard.guard(cache, snapshot.run)
 
+  /** The calls of the run's selections of some lambdas. */
+  private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
+    ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
+
   /** Ends the run's protection of the hosts it invalidated. */
   def release(): Unit = snapshot.guard.release(snapshot.run)
 
@@ -152,28 +175,34 @@ final private[job] class CallSamplesOfRun(
     */
   def prepare(stack: List[InstrumentFrame]): Unit =
     if (params.selections.nonEmpty) {
+      org.enso.interpreter.service.CallSampleFaults.fireIfSet(
+        org.enso.interpreter.service.CallSampleFaults.PREPARATION
+      )
       val decided = params.selections.toSeq.map { case (lambda, call) =>
         val now = lambdaNow(lambda)
         val hosts =
           now
             .map { case (ir, lambdaIr) => hostsOf(ir, lambdaIr) }
             .getOrElse(Set()) ++ dependentsOf(lambda)
+        val ancestors = now
+          .map { case (ir, lambdaIr) =>
+            selectedAncestorsOf(ir, lambdaIr, params.selections.keySet)
+          }
+          .getOrElse(Set())
         val replayed = snapshot.stored.get(lambda).filter { sample =>
           sample.answers(call) && (sample.sample.status match {
             case Api.CallSampleStatus.NotFound() =>
               // the same lambda (or none) as when the run looked for it
               sample.seenLambda == now.map(_._2.getId)
             case _ =>
+              // counted in the same scope: the same selected ancestors, with
+              // the same calls
+              sample.ancestorCalls == ancestorCallsOf(ancestors) &&
               now.exists { case (ir, lambdaIr) =>
                 callersCached(stack, ir, lambdaIr, hosts)
               }
           })
         }
-        val ancestors = now
-          .map { case (ir, lambdaIr) =>
-            selectedAncestorsOf(ir, lambdaIr, params.selections.keySet)
-          }
-          .getOrElse(Set())
         (lambda, replayed, hosts, ancestors)
       }
       def commandsOf(lambda: UUID, hosts: Set[UUID]): Seq[CacheInvalidation] =
@@ -217,6 +246,12 @@ final private[job] class CallSamplesOfRun(
         case (lambda, Some(sample), _, _) if !invalidated.contains(lambda) =>
           lambda -> sample
       }.toMap
+      // the decision proves each replayed entry current for the present IR
+      replay.foreach { case (lambda, sample) =>
+        lambdaNow(lambda).foreach { case (ir, _) =>
+          ctx.contextManager.restampModuleIr(contextId, lambda, sample, ir)
+        }
+      }
       if (invalidated.nonEmpty) {
         val commands = invalidated.values.flatten.toSeq
         // Note [A Superseded Run Writes No Cache] in CallSampleGuard
@@ -228,6 +263,34 @@ final private[job] class CallSamplesOfRun(
         RecomputeContextCmd.sendPendingUpdates(stack, contextId, commands)
       }
     }
+
+  /** The preparation failed: the run goes on unsampled and answers every
+    * selection `notEvaluated`, after every selected host is invalidated as
+    * far as that is possible, so the next run counts them again (Note
+    * [Sampling Never Fails The Run]).
+    */
+  def fallBack(stack: List[InstrumentFrame]): Unit = {
+    unsampled = true
+    replay    = Map()
+    params.selections.keys.foreach { lambda =>
+      Try {
+        val hosts = lambdaNow(lambda)
+          .map { case (ir, lambdaIr) => hostsOf(ir, lambdaIr) }
+          .getOrElse(Set())
+        val commands = RecomputeContextCmd.invalidateDependent(lambda) :+
+          CacheInvalidation(
+            CacheInvalidation.StackSelector.All,
+            CacheInvalidation.Command.InvalidateKeys(
+              hosts,
+              "the call samples of the run could not be prepared"
+            )
+          )
+        CacheInvalidation.runAll(stack, commands)
+      }
+    }
+  }
+
+  @volatile private var unsampled = false
 
   /** Whether an expression is in the body of a lambda the run samples. */
   def isBodyId(expressionId: UUID): Boolean =
@@ -248,7 +311,7 @@ final private[job] class CallSamplesOfRun(
     * @return the run's observer, or `null` if nothing is selected
     */
   def start(): CallSampleRun =
-    if (params.selections.isEmpty) null
+    if (params.selections.isEmpty || unsampled) null
     else {
       // Note [Selections Are Resolved When The Run Enters The Function]
       val resolve: Supplier[java.util.List[CallSampleRun.Resolved]] = () =>
@@ -290,6 +353,7 @@ final private[job] class CallSamplesOfRun(
                 lambdaId,
                 ResolvedLambda(
                   ir,
+                  selectedAncestorsOf(ir, lambda, selected),
                   bodyIdsOf(lambda),
                   lambda.preorder().flatMap(_.getExternalId.toList).toSet
                 )
@@ -444,7 +508,10 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 o.rawValues().asScala.toMap,
                 bodyIds,
-                moduleIr = found.get(lambda).map(_.moduleIr).orNull
+                moduleIr = found.get(lambda).map(_.moduleIr).orNull,
+                ancestorCalls = ancestorCallsOf(
+                  found.get(lambda).map(_.ancestors).getOrElse(Set())
+                )
               )
             )
           } else if (o.totalCalls() == 0 && replayed) {
@@ -461,7 +528,10 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 Map(),
                 bodyIds,
-                moduleIr = found.get(lambda).map(_.moduleIr).orNull
+                moduleIr = found.get(lambda).map(_.moduleIr).orNull,
+                ancestorCalls = ancestorCallsOf(
+                  found.get(lambda).map(_.ancestors).getOrElse(Set())
+                )
               )
             )
           }
@@ -497,10 +567,6 @@ final private[job] class CallSamplesOfRun(
       val isFresh = fresh.contains(lambda)
       fresh.get(lambda).orElse(replay.get(lambda)).foreach { sample =>
         // Note [A Body Visualization Shows The Stored Entry]
-        val deliver: (=> Unit) => Unit = send => {
-          val _ = ctx.contextManager
-            .deliverIfStored(contextId, lambda, sample)(send)
-        }
         sample.values.foreach { case (expressionId, value) =>
           publishValue(
             contextId,
@@ -509,7 +575,7 @@ final private[job] class CallSamplesOfRun(
             cache,
             syncState,
             all = isFresh,
-            deliver
+            guardedDelivery(contextId, lambda, sample)
           )
         }
         if (isFresh) failNoValues(lambda, sample)
@@ -529,14 +595,13 @@ final private[job] class CallSamplesOfRun(
           .map(_.id) ++
         unevaluated.filter(_.expressionId == expressionId).map(_.id)
       ids.distinct.foreach { visualizationId =>
-        ctx.contextManager.deliverIfStored(contextId, lambda, sample) {
-          failNoValue(
-            contextId,
-            visualizationId,
-            expressionId,
-            noValueMessage(sample, expressionId)
-          )
-        }
+        failNoValue(
+          contextId,
+          visualizationId,
+          expressionId,
+          noValueMessage(sample, expressionId),
+          guardedDelivery(contextId, lambda, sample)(visualizationId)
+        )
       }
     }
   }
@@ -560,12 +625,14 @@ private[job] object CallSamplesOfRun {
   /** What the resolution of a selected lambda found.
     *
     * @param moduleIr the IR of the lambda's module it was found in
+    * @param ancestors the selected lambdas it is written in
     * @param bodyIds the ids of the lambda's own body expressions
     * @param subtreeIds the ids of every expression inside the lambda, those
     *                   of the lambdas written in it included
     */
   final case class ResolvedLambda(
     moduleIr: AnyRef,
+    ancestors: Set[UUID],
     bodyIds: Set[UUID],
     subtreeIds: Set[UUID]
   )
@@ -727,7 +794,7 @@ private[job] object CallSamplesOfRun {
     cache: RuntimeCache,
     syncState: UpdatesSynchronizationState,
     all: Boolean,
-    deliver: (=> Unit) => Unit
+    deliverFor: UUID => ((=> Unit) => Unit)
   )(implicit ctx: RuntimeContext): Unit = {
     ctx.contextManager
       .findVisualizationsForExpression(contextId, expressionId)
@@ -740,7 +807,7 @@ private[job] object CallSamplesOfRun {
             visualization,
             expressionId,
             value,
-            deliver
+            deliverFor(visualization.id)
           )
         }
       }
@@ -755,9 +822,61 @@ private[job] object CallSamplesOfRun {
           syncState,
           unevaluated,
           value,
-          deliver
+          deliverFor(unevaluated.id)
         )
       }
+  }
+
+  /** The delivery of an outcome for a stored entry to one visualization: it
+    * happens only while the context stores that very entry for the lambda,
+    * and at most once per visualization and entry (Note [A Body Visualization
+    * Shows The Stored Entry]).
+    */
+  def guardedDelivery(
+    contextId: Api.ContextId,
+    lambdaId: UUID,
+    sample: StoredSample
+  )(visualizationId: UUID)(implicit
+    ctx: RuntimeContext
+  ): (=> Unit) => Unit =
+    send => {
+      val _ = ctx.contextManager
+        .deliverIfStored(contextId, lambdaId, sample, visualizationId)(send)
+    }
+
+  /** [[prepareThenDeliver]] with the manager's guarded delivery, in Java
+    * types (for the tests).
+    */
+  def prepareThenDeliverIfStored(
+    manager: org.enso.interpreter.instrument.ExecutionContextManager,
+    contextId: Api.ContextId,
+    lambdaId: UUID,
+    sample: StoredSample,
+    visualizationId: UUID,
+    prepare: java.util.function.Supplier[AnyRef],
+    send: java.util.function.Consumer[AnyRef]
+  ): Unit =
+    prepareThenDeliver(
+      Option(prepare.get()),
+      deliver => {
+        val _ = manager.deliverIfStored(
+          contextId,
+          lambdaId,
+          sample,
+          visualizationId
+        )(deliver)
+      }
+    )(send.accept)
+
+  /** Prepares an outcome, then delivers it: the preparation (which can run
+    * guest code) never runs inside the delivery's lock.
+    */
+  def prepareThenDeliver[T](
+    prepare: => Option[T],
+    deliver: (=> Unit) => Unit
+  )(send: T => Unit): Unit = {
+    val prepared = prepare
+    prepared.foreach(message => deliver(send(message)))
   }
 
   /** Tells a visualization of a body expression that the sampled call has no
@@ -768,17 +887,18 @@ private[job] object CallSamplesOfRun {
     contextId: Api.ContextId,
     visualizationId: UUID,
     expressionId: UUID,
-    message: String
-  )(implicit ctx: RuntimeContext): Unit =
-    ctx.endpoint.sendToClient(
-      Api.Response(
-        Api.VisualizationEvaluationFailed(
-          Api.VisualizationContext(visualizationId, contextId, expressionId),
-          message,
-          None
-        )
+    message: String,
+    deliver: (=> Unit) => Unit
+  )(implicit ctx: RuntimeContext): Unit = {
+    val response = Api.Response(
+      Api.VisualizationEvaluationFailed(
+        Api.VisualizationContext(visualizationId, contextId, expressionId),
+        message,
+        None
       )
     )
+    deliver(ctx.endpoint.sendToClient(response))
+  }
 
   /** Why a stored sample has no value for one of its body expressions. */
   def noValueMessage(sample: StoredSample, expressionId: UUID): String =
@@ -828,12 +948,20 @@ private[job] object CallSamplesOfRun {
   sealed trait SampledBody
 
   /** The stored sample holds the expression's value. */
-  final case class StoredValue(value: AnyRef) extends SampledBody
+  final case class StoredValue(
+    value: AnyRef,
+    lambdaId: UUID,
+    sample: StoredSample
+  ) extends SampledBody
 
   /** The stored sample answers the selection and has no value for the
     * expression.
     */
-  final case class NoValue(message: String) extends SampledBody
+  final case class NoValue(
+    message: String,
+    lambdaId: UUID,
+    sample: StoredSample
+  ) extends SampledBody
 
   /** The expression is in a selected lambda's body, with no sample yet. */
   case object WaitsForSample extends SampledBody
@@ -867,8 +995,17 @@ private[job] object CallSamplesOfRun {
               sample.values.contains(expressionId) =>
             if (!isCurrent(stack, sample)) Stale
             else if (sample.values.contains(expressionId))
-              StoredValue(sample.values(expressionId))
-            else NoValue(noValueMessage(sample, expressionId))
+              StoredValue(
+                sample.values(expressionId),
+                sample.sample.expressionId,
+                sample
+              )
+            else
+              NoValue(
+                noValueMessage(sample, expressionId),
+                sample.sample.expressionId,
+                sample
+              )
         }
         .orElse {
           val inBody = params.selections.keys.exists(lambdaId =>
@@ -884,12 +1021,21 @@ private[job] object CallSamplesOfRun {
    * A visualization result for a body expression always belongs to the
    * stored entry for the current selection. Evaluating a visualization runs
    * guest code and can take long; meanwhile the client can step, and attach a
-   * visualization for the new call. So a run publishing an entry checks, when
-   * each result is ready and under the manager's lock, that its entry is still
-   * the one the context stores for the lambda; if not, the result is dropped,
-   * and the run that answers the new selection publishes. Every visualization
-   * of a body expression, evaluated or still waiting, gets one outcome per
-   * stored entry: the expression's value, or VisualizationEvaluationFailed.
+   * visualization for the new call. So every outcome for a body expression,
+   * from a run's publication or from an attach or modify served from the
+   * store, carries the entry it was computed from and goes through one
+   * delivery (guardedDelivery): the outcome is prepared first, with no lock
+   * (serialising it, or describing a failure, which looks up the value's type
+   * and so can wait for the guest thread), and then, under the manager's lock,
+   * it is handed to the endpoint only if its entry is still the one the
+   * context stores for the lambda; otherwise it is dropped, and the run that
+   * answers the new selection publishes. Under the same lock each
+   * visualization records the entry it last received an outcome for, so a
+   * visualization receives at most one outcome per entry (an attach that is
+   * deferred and the run's publication cannot both send it); an attach or a
+   * modify makes it due again. Every visualization of a body expression,
+   * evaluated or still waiting, gets one outcome per stored entry: the
+   * expression's value, or VisualizationEvaluationFailed.
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of

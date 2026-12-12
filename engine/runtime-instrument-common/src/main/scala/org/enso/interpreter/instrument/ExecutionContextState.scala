@@ -52,6 +52,22 @@ case class ExecutionContextState(
     : mutable.Map[ExpressionId, (AnyRef, Set[ExpressionId])] =
     mutable.Map()
 
+  /** The stored entry each visualization last received an outcome for (Note
+    * [A Body Visualization Shows The Stored Entry] in CallSamplesOfRun);
+    * pruned when entries are stored.
+    */
+  val callSampleDelivered: mutable.Map[java.util.UUID, StoredSample] =
+    mutable.Map()
+
+  /** The generation of each selection: changed when the lambda's call
+    * changes or it is selected again after a removal, kept while the set
+    * keeps it unchanged (Note [A Run Owns One Snapshot] in CallSamplesOfRun).
+    */
+  val callSampleGenerations: mutable.Map[ExpressionId, Long] = mutable.Map()
+
+  /** The last selection generation given out. */
+  var lastCallSampleGeneration: Long = 0
+
   /** The receive order of the last applied SetCallSamplesRequest. */
   var lastCallSampleOrder: Long = 0
 
@@ -91,13 +107,15 @@ final case class CallSampleParams(
   * @param stackEpoch the stack the run shows
   * @param stored the stored samples, by lambda
   * @param guard the context's guard of its cache writes
+  * @param generations the generation of each selection
   */
 final case class CallSampleSnapshot(
   params: CallSampleParams,
   run: Long,
   stackEpoch: Long,
   stored: Map[ExpressionId, StoredSample],
-  guard: CallSampleGuard
+  guard: CallSampleGuard,
+  generations: Map[ExpressionId, Long] = Map()
 )
 
 object CallSampleParams {
@@ -112,7 +130,10 @@ object CallSampleParams {
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
   * @param moduleIr the IR of the lambda's module the values are of, if any
-  *                 (every edit gives the module a new IR)
+  *                 (every edit gives the module a new IR); stamped again,
+  *                 under the manager's lock, when a run replays the entry
+  * @param ancestorCalls the selected lambdas the lambda is written in, with
+  *                      their calls, when the entry was made
   * @param seenLambda for `notFound`: the IR id of the lambda the id named when
   *                   the run looked, if any
   */
@@ -121,8 +142,9 @@ final case class StoredSample(
   resolved: Boolean,
   values: Map[ExpressionId, AnyRef],
   bodyIds: Set[ExpressionId],
-  seenLambda: Option[java.util.UUID] = None,
-  moduleIr: AnyRef                   = null
+  seenLambda: Option[java.util.UUID]    = None,
+  var moduleIr: AnyRef                  = null,
+  ancestorCalls: Map[ExpressionId, Int] = Map()
 ) {
 
   /** Whether this sample answers a selection of the given call. */
