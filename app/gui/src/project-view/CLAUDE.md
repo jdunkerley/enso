@@ -151,7 +151,10 @@ now (#977):
   the nodes of the graph only. A frame's body reads its values from the engine's
   snapshot of the frame's call (`GraphDb.getExpressionInfo` reads
   `executionContext.frameSamples`, never the value registry, for a body
-  expression; so does the node message). Expressions that did not run in the
+  expression that the sample lists; an id it does not list (inside a nested
+  lambda of a line, say) is what the engine reports by itself, in the registry;
+  so does the node message; both roots of a line with a Write prefix, outer and
+  inner, are resolved through the sample). Expressions that did not run in the
   sampled call are `Pending` with the reason; while the call is awaited, or the
   lambda did not run (not evaluated, not found, no calls), they are `Pending`
   and the body nodes are dimmed with no message or visualization
