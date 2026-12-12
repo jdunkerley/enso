@@ -1,5 +1,10 @@
 # Call samples as one snapshot per call: rework of #978 and #977
 
+> **Status (2026-12-12): complete.** The engine side is #984 (E0, the
+> block-lambda id) and #985; the GUI side is #977. Both are merged into
+> `develop`. #978 is replaced by #985. Section 1.4 records the contract wording
+> agreed during review.
+
 > **For agentic workers:** this plan replaces Part 2's protocol details in
 > `docs/superpowers/specs/2026-12-10-function-frames-design.md` and the "Fixed
 > interfaces" of `docs/superpowers/plans/2026-12-10-function-frames.md` for call
@@ -248,6 +253,118 @@ Rules:
   interrupt or `executionFailed` without a sample, which the client already
   sees.
 - Removing a lambda from the set has no answer: the client drops its state.
+
+### 1.4 Contract wording agreed during review
+
+Added 2026-12-12. Section 1 is the protocol as designed. The sentences below
+were agreed in the council rounds on #985 and are in the wiki page
+[Language-Server-Protocol-Language-Server](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextsetcallsamples),
+which is the authority on the exact shapes. The JSON shapes, names, statuses,
+error code and feature flag of section 1 were not changed. Where the wiki has
+the wording, it is quoted.
+
+**When `callSamples` is sent, and when it is not**
+
+- The guarantee has an exception: "a run interrupted by
+  `executionContext/interrupt` or aborted by a later request: it sends no
+  `callSamples` (or has already sent them, if the interrupt lands after), and
+  the client sends `executionContext/recompute` to get an answer." A run
+  interrupted that way still ends with `executionComplete`; the selection stays
+  pending until the next run answers it. Nothing starts that run by itself.
+- An interrupt can land after a run has sent its `callSamples` and before its
+  `executionComplete`: "the entry stands, and the body visualization outcomes it
+  had not delivered yet arrive with the next run that sends that entry."
+- A run that "fails before it reaches that function (a failure in a frame lower
+  on the stack, or an empty stack)" still sends `callSamples`, with every entry
+  `notEvaluated`.
+
+**Sets, order and revisions**
+
+- "The server applies the requests in the order they arrive on the connection:
+  it stamps each one on arrival, and a set that arrived before the one in force
+  is dropped, whatever order the requests are then processed in." An older set
+  received late is dropped.
+- "It does not retry a request on its own: a client whose request fails sends
+  the whole set again."
+- When sets overlap, "the last set received wins: it is the one in force, and
+  the runs that start with it echo its revision. A run that started with an
+  earlier set still answers that set, with the earlier revision."
+- "A set equal in content to the one in force updates the revision and runs
+  nothing; the next run answers under the new revision (replaying the kept
+  entries with their `snapshot` when the hosts are cached)."
+- A selection that is added, or whose call changes, starts a run of the context
+  (when its stack is not empty); removing selections starts none. The selections
+  stay while the stack changes, while the code is edited, and when a run does
+  not find their lambda.
+- After an interrupt, an equal-content set alone runs nothing: the client sends
+  `executionContext/recompute` or changes the set.
+- `snapshot`: a run that takes every host of the lambda from the cache sends the
+  stored entry again with the same number. "When only some hosts are cached, or
+  the lambda is called from a line that is not a binding (the function's last
+  line, `IO.println (xs.map f)`), the run evaluates them all again, so the
+  counts are always whole."
+
+**The lambda id**
+
+- A selection names "the lambda expression's own id, the lambda that starts at
+  its first parameter. For a curried chain (`index-> item-> body`) that is the
+  outermost lambda's id." The table in the wiki: `item-> item * rate` for
+  `prices.map item-> item * rate`; the lambda from `item->` to the body's end
+  for a block body; the lambda inside the `()` for `prices.map (item-> ...)`;
+  the outer `acc-> ...` for `prices.fold 0 (acc-> item-> acc + item)`; the outer
+  `index-> ...` for `map_with_index`; the right side of the binding for
+  `f = item-> ...` then `prices.map f`.
+- #984 made a block lambda take the id of its own span.
+- Error code 2008 (`InvalidCallSampleError`), not 2006: "when a call is below 1
+  or a lambda is selected twice. The whole request is refused and the selections
+  in force stay as they were." `sampledCall` is removed.
+
+**What the sample says**
+
+- `values` holds "one item per identified expression of the lambda's own body
+  that completed in that call". "Every body expression that can have a value is
+  in exactly one of the two (the names that bindings define are in neither). The
+  bodies of lambdas written inside the lambda are not part of it."
+- For an id listed in an entry's `values` or `unavailable`, "the entry is the
+  authority on that id for the selected call, and it wins over
+  `expressionUpdates`." Those are batched and may arrive after the `callSamples`
+  or even after the `executionComplete` of the same run; "a client must not let
+  such a late update overwrite what the entry says about a body expression."
+- "The few body nodes the server observes as on any run (an `if` branch, a
+  lambda bound to a name) still appear in `expressionUpdates` as without a
+  selection."
+- "What a selection changes: never what one evaluation of the program computes,
+  its stack or its warnings. A selection or a step does run the lambda's hosts
+  again (with whatever effects they have, as any recompute does), and the
+  sampled values are described after the program has run (which can run a
+  value's `to_display_text`)."
+- How calls are counted: across every place that calls the lambda, in execution
+  order. A selected lambda inside another selected lambda is counted only within
+  the outer one's sampled call, including the tail call that may end it. Calls
+  made by visualization code are not counted.
+
+**Visualizations of body expressions**
+
+- They are evaluated from the sampled call's value (no run), and only after the
+  client has the entry answering the selection.
+- When the entry has no value for the expression (`unavailable`, `notReached` or
+  `notEvaluated`), the visualization stays attached and gets
+  `VisualizationEvaluationFailed` with a message, at attach and each time a
+  later entry has no value for it.
+- Outcomes: "every visualization of a body expression that can be set up (also
+  one attached while a run was going) receives exactly one outcome per entry and
+  configuration, its value or `VisualizationEvaluationFailed`; a modify is a new
+  configuration." A result for a replaced entry or configuration is dropped. One
+  whose own set-up fails is answered as on an ordinary node.
+- Only the run whose entries the server keeps evaluates body visualizations.
+- "Visualization outcomes carry no revision, so a client uses a new
+  visualization id for each selection and revision it attaches for, and may
+  ignore outcomes for ids it has detached; within one revision a visualization
+  id cannot tell two snapshots of an entry apart."
+- After an interrupt the client sends `recompute` (or changes the set) to get an
+  answer.
+- An `InFrame` one-shot visualization of a body expression fails with
+  `VisualizationEvaluationFailed`.
 
 ---
 

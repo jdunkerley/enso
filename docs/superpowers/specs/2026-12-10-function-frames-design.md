@@ -4,6 +4,17 @@ Status: design for review. Agreed with the owner on 2026-12-10, section by
 section, from a mock-up shown in the conversation (closed node, open `map`,
 `map_with_index`, `fold`, and a failing call).
 
+**Status (2026-12-12): delivery steps 1–3 are merged; steps 4–6 are not built.**
+The merged work is #976 (named parameters in function types), #984 (the block
+lambda's id), #985 (the engine's call samples) and #977 (the read-only frame).
+This document was written before the build and has been brought in line with it:
+Part 2 describes the protocol as built, Part 3 the frame as the owner approved
+it, and "Known limits" lists what is open. The exact protocol shapes are in the
+wiki page
+[Language-Server-Protocol-Language-Server](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextsetcallsamples).
+The plans are `docs/superpowers/plans/2026-12-10-function-frames.md` and, for
+call sampling, `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md`.
+
 ## Why
 
 `Vector.map`, `map_with_index`, `fold`, `filter`, `each` and `Column.map` take a
@@ -153,7 +164,7 @@ Matching is by name, not position: `fold_with_index` takes `accumulator`,
 ### Library work
 
 Add the names to every function-taking method on `Vector`, `Array`, `Range`,
-`Date_Range`, `Dictionary`, `File_By_Line` and `Column`: the 23 `_with_index`
+`Date_Range`, `Dictionary`, `File_By_Line` and `Column`: the 14 `_with_index`
 methods, their partners, and `filter`, `each`, `fold` and similar.
 
 ## Part 2: engine and protocol
@@ -173,43 +184,86 @@ Findings this rests on (from reading the code on 2026-12-10; nothing was run):
 
 ### Selecting a call
 
-- A new request on the execution context: for this lambda expression, sample
-  call N. One selection per open frame. A closed frame has none and costs
-  nothing.
-- The selection is separate from the enter-node stack, so it works at any depth
-  and for several frames at once.
-- Changing it invalidates the node that holds the lambda and re-runs from there.
-  Upstream nodes come from the cache as usual.
+As built, the client sends the whole set of selections in one request,
+`executionContext/setCallSamples { contextId, revision, selections }`. Each
+selection is `{ expressionId, call }`: the lambda's own id (for a curried chain
+the outermost lambda's id) and the call to sample, from 1. The set replaces the
+previous one in full and `[]` clears it. `revision` is a number the client
+picks; the server echoes it and does not interpret it. A closed frame has no
+selection and costs nothing.
+
+- The selections are a parameter of the context, separate from the enter-node
+  stack. They stay while the stack changes and while the code is edited.
+- Adding a selection or changing its call runs the context; removing one runs
+  nothing. Upstream nodes come from the cache as usual.
+- Sets apply in the order they arrive. The server does not retry; a client whose
+  request fails sends the whole set again.
+- An invalid set (a call below 1, or a lambda selected twice) is refused whole
+  with error 2008 (`InvalidCallSampleError`).
+- Support is announced by the feature flag `callSamples` in the result of
+  `session/initProtocolConnection`. An older server answers the request with
+  `-32601`.
 
 ### During the run
 
-- The engine counts entries into each selected lambda, in execution order.
-- Expressions in the lambda's body report values only during call N. Other calls
-  report nothing. This also replaces today's update per expression per call with
-  one.
-- A visualisation attached to a body node evaluates once, on call N.
-- Nothing is stored for calls that are not selected.
+- A sampling binding only observes. It counts entries into each selected lambda,
+  in execution order, and records the values of the body during call N. It never
+  reads or writes the value cache, never runs a tail call in place and never
+  changes the execution environment or the control flow.
+- The sampled values are described after the program has finished, not during
+  the call.
+- Nothing is stored for calls that are not selected. With no selection none of
+  this runs.
 
 ### Reported back
 
-- One update per selected lambda after the run: total calls, failed calls, the
-  number of the first failed call, and the call actually sampled.
-- A call has failed if it returns an error value or panics.
-- If N is beyond the total (the input shrank), the engine samples the last call
-  and says so; the IDE adjusts the stepper.
-- Zero calls is a valid answer: an empty input, or a database column whose
-  function is not run per row. The frame shows that state, not stale values.
+One notification,
+`executionContext/callSamples { contextId, revision, samples }`, after every run
+that reaches its end and before its `executionComplete` or `executionFailed`. It
+has one entry per selection. Each entry has:
+
+- `status`: `sampled`, `notReached`, `notEvaluated` or `notFound`;
+- `snapshot`: a number that changes only when the entry's contents are new, so a
+  client can skip an entry it already has;
+- `totalCalls`, `failedCalls` and `firstFailedCall`: a call has failed if it
+  returns an error value or panics;
+- when `sampled`, `values` (the item shape of `expressionUpdates`) and
+  `unavailable` (each other body expression, with `notExecuted` or `tailCall`).
+
+A run that is interrupted (`executionContext/interrupt`) or aborted by a later
+request sends no `callSamples`; the client sends `executionContext/recompute` to
+get an answer. A run that fails before it reaches the shown function answers
+every selection `notEvaluated`. Zero calls is a valid answer (`notReached` with
+`totalCalls: 0`): an empty input, or a database column whose function is not run
+per row. The frame shows that state, not stale values.
+
+### Where the built protocol differs from the first design
+
+- **The engine does not clamp.** A call beyond the last gets `notReached` with
+  the count. The client moves the selection (the first design had the engine
+  sample the last call and say so).
+- **Sampled values travel in the sample**, not in `expressionUpdates`. For an id
+  the entry lists, the entry wins over a late `expressionUpdates`.
+- **Per-node execution environments do not apply to body nodes.**
+- **A one-shot (`InFrame`) evaluation of a body expression is refused**, with
+  `VisualizationEvaluationFailed`. Visualizations of body expressions are served
+  from the stored sample.
+- **Stepping re-runs the host.** A selection or a step runs the lambda's hosts
+  again, with whatever effects they have, as any recompute does. A selection
+  never changes what one evaluation of the program computes, its stack or its
+  warnings.
 
 ### Nesting
 
 An inner selected lambda is counted only inside the outer lambda's selected
 call, starting from 1 each time. "Call 2 of the inner" always means within the
-outer call on show.
+outer call on show. The engine does this and tests it; no GUI uses nested
+selections yet (#989).
 
 ### Caching
 
-Expressions inside a lambda body are never answered from the value cache. This
-gets its own test before anything is built on it.
+Expressions inside a lambda body are never answered from the value cache: the
+sampling binding does not touch it. This has its own test.
 
 ### Limits accepted for now
 
@@ -222,17 +276,40 @@ gets its own test before anything is built on it.
 
 ### Structure
 
-- A frame belongs to its host node and hangs below it. Lambda parameters are
-  input chips, each body line is a full node (widgets, visualisation, hover),
-  and the last line feeds the output port.
-- Open or closed, the sampled call number, and body node positions are node
-  metadata.
+This is the frame as built in step 3 and approved by the owner.
+
+- A frame belongs to its host node. Its top edge is the host node's top and its
+  left edge the node's, so the node sits in the frame's top-left corner. The
+  frame is at least as wide as the node plus a margin, so the node does not hang
+  off its right side.
+- Lambda parameters are input chips, and each body line is a node (widgets,
+  visualisation, hover). Body nodes are read-only for now: they cannot be
+  dragged or edited.
+- The call picker (`‹ call 2 of 3 ›`, or `not run` / `calls not reported`) is
+  quiet text at the top right of the frame. The failed-calls chip sits to its
+  left.
+- A display-only `return` chip takes the last body line; that line's edge ends
+  in it. Nothing inside the frame is linked to the frame's output.
+- There is no port dot. The host's edge starts on the frame's bottom border, and
+  hovering the bottom shows the node-style port band and the `+` button.
+- Edges of other nodes that cross an open frame are hidden inside it.
+- The host's error message and its visualisation hang below the frame. The node,
+  its frame, its message and its visualisation count as one box for
+  displacement, tidy up and selection.
+- The open state is node metadata, `frame: { open }`, and is undoable. The
+  sampled call number is node metadata too, `frameCall`, and is not on the undo
+  stack. Body nodes have no metadata of their own: they are always stacked top
+  to bottom in code order.
 - Opening pushes neighbouring nodes aside with the existing displacement
   behaviour (`2026-11-13-node-displacement-design.md`); closing lets them
   return.
-- A frame can contain a node that has its own frame, under the same rules.
+- A frame cannot contain a node that has its own frame yet (#977: body nodes
+  host no frames). Nesting is a later step.
 
 ### Connections
+
+Design for step 4; not built. In step 3 edges into the frame end at the body
+nodes and the chips, and the host's edge leaves from the frame's bottom border.
 
 - Outside to inside is allowed: a capture.
 - Inside to outside is not: a body value exists only per call. The only way out
@@ -241,6 +318,8 @@ gets its own test before anything is built on it.
   last line.
 
 ### Editing
+
+Design for step 4; not built.
 
 - Adding a node inside opens the component browser scoped to the frame, offering
   the inputs and outer values.
@@ -253,10 +332,11 @@ gets its own test before anything is built on it.
 
 ### Frame controls
 
-- The stepper, with typed entry.
-- `+ index`, where a partner method exists.
-- The failed-calls chip, which jumps to the first failure.
-- Distinct states for running (body nodes pending) and for zero calls.
+Built: the call picker with typed entry, the failed-calls chip (display only)
+and distinct states for pending (body nodes dimmed), `not run` (zero calls, or
+the lambda was not evaluated), `not found` and `calls not reported` (an engine
+without the `callSamples` feature). Not built (step 5): `+ index`, and the
+failed-calls chip jumping to the first failure.
 
 ## Delivery order
 
@@ -271,6 +351,58 @@ gets its own test before anything is built on it.
 
 Steps 1 and 2 do not depend on the current frontend and carry over to a
 replacement.
+
+## Known limits
+
+As of the merge of #977 and #985. Each is a follow-up or an accepted limit; the
+issue number is where it is tracked. #988 (GUI) and #989 (engine) hold the
+reviewers' follow-ups.
+
+Engine (#985, #989):
+
+- A call that ends in a tail call counts as not failed even if the continuation
+  fails.
+- A body expression that made a tail call is `unavailable: tailCall`; its value
+  is not observed.
+- Each re-entry of a self-tail-calling lambda's root counts as one call.
+- A closure that a sampled outer lambda returns, and that a library helper calls
+  before the identified host returns, is counted inside the sampled call (#989:
+  closing it needs a hook in the interpreter's tail-call loop).
+- An edit sent with `execute: false` invalidates no cache, so a later attach can
+  replay an entry computed from the old code (#989).
+- Nested selections have unit and integration tests but no GUI and no real-IDE
+  run (#989).
+- Only the lambdas of the entered function (the top of the stack) are sampled;
+  others are `notFound`.
+- A suspended body value forced after its call is `notExecuted`, not attributed
+  to the call that made it.
+- A lambda reached only through a value (`fs = [f]`, then `fs.first 1`) is not
+  seen as a call site when the engine decides what to replay.
+- A call in tail position of an entered function runs twice per run on
+  `develop`, with or without a selection (#986).
+- Stepping during a non-cancellable run can drop the scheduled run (#987).
+- A deferred visualization attach whose set-up needs the compilation lock is
+  told "no value" without its set-up error on that attempt (#989).
+
+Frame (#977, #988):
+
+- Input chips show a type but no value: the engine sends only a type for a
+  parameter (#988).
+- `calls not reported` is context-wide and replaces the call picker in every
+  open frame, including frames with valid answers (#988).
+- Paging a Table past the first page, and expanding a nested JSON branch, are
+  refused for a body node (#988).
+- The type label in the visualization toolbar is clipped inside a frame (#988).
+- A body edit that stops the lambda compiling shows `call 2 of 1` (#988).
+- The `+` button shows only while the pointer is near the frame's bottom edge;
+  the frame has no hover area of its own (#988).
+- Reopening a project with a frame open re-runs the loop (#988).
+- Each client's frame follows the other's stepping, because the selected call is
+  node metadata; two-client behaviour is untested (#988).
+- Frame metadata follows the node, not the lambda: an edit that replaces one
+  lambda with another in one valid step keeps the frame open on the same call
+  (no issue).
+- Nested frames are unsupported (no issue; step 4 and later).
 
 ## Testing
 

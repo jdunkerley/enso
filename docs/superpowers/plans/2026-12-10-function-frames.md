@@ -5,6 +5,17 @@
 > superpowers:executing-plans to implement this plan task-by-task. Steps use
 > checkbox (`- [ ]`) syntax for tracking.
 
+> **Status (2026-12-12): complete.** WP1 is #976, WP2 is #984 and #985 (engine
+> call samples, reworked from #978 as described in
+> `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md`), WP3 is #977.
+> The real-engine checks of WP4 were run against #977 and are reported in its
+> comments. **The call-sampling interfaces in "Fixed interfaces" below were
+> superseded** by that plan and by the wiki page
+> [Language-Server-Protocol-Language-Server](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextsetcallsamples):
+> `setCallSample` and `callSampleUpdate` do not exist; the protocol is
+> `setCallSamples` and `callSamples`. This plan is kept as written, as the
+> record of the first design.
+
 **Goal:** A lambda written as an argument (`prices.map item-> ...`) can be
 opened into a read-only frame of nodes on the canvas that shows each body node's
 value for one chosen call.
@@ -45,6 +56,13 @@ structure exists.
 - Commit trailer: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
 
 ## Fixed interfaces
+
+> **Superseded for call sampling.** "Named function types" below was implemented
+> by #976. "Call sampling: runtime API", "Call sampling: JSON-RPC" were replaced
+> by `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` (section 1)
+> and the wiki page named at the top. "Node metadata" is also changed: the call
+> number is now its own field, `frameCall`, outside the undo stack (the spec,
+> Part 3). The work packages are complete: #976, #984 and #985, #977.
 
 Every work package uses exactly these names.
 
