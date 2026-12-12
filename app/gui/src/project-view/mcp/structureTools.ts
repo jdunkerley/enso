@@ -7,6 +7,7 @@
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import type { CollapseOutcome } from '@/components/GraphEditor/collapseNodes'
 import { Ast } from '@/util/ast'
+import { hasSyntaxError } from '@/util/ast/syntax'
 import type { Identifier } from '@/util/qualifiedName'
 import type { McpToolResult } from 'enso-common/src/mcp'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
@@ -24,7 +25,7 @@ import {
   type EditToolDeps,
 } from './editTools'
 import { findNode, jsonResult, type GraphToolDeps } from './graphTools'
-import { hasSyntaxError, quote } from './importLines'
+import { quote } from './importLines'
 import { writeRefusal } from './writeGuard'
 
 export interface StructureToolDeps

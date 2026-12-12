@@ -4,6 +4,7 @@ import {
   type ExpressionInfo,
   type TypeInfo,
 } from '$/providers/openedProjects/project/computedValueRegistry'
+import type { FrameSample } from '$/providers/openedProjects/project/executionContext'
 import {
   mockProjectNameStore,
   type ProjectNameStore,
@@ -25,7 +26,7 @@ import { Ast } from '@/util/ast'
 import type { AstId, NodeMetadata } from '@/util/ast/abstract'
 import { isAstId, MutableModule } from '@/util/ast/abstract'
 import { analyzeBindings, type BindingInfo } from '@/util/ast/bindings'
-import { inputNodeFromAst, nodeFromAst, nodeRootExpr } from '@/util/ast/node'
+import { frameBodyNodeFromAst, inputNodeFromAst, nodeFromAst, nodeRootExpr } from '@/util/ast/node'
 import { sanitizeCachedAppearance, type ValidCachedAppearance } from '@/util/cachedAppearance'
 import { arrayEquals, tryGetIndex } from '@/util/data/array'
 import { recordEqual } from '@/util/data/object'
@@ -38,21 +39,30 @@ import {
   type StackItem,
 } from '@/util/methodPointer'
 import { tryIdentifier } from '@/util/qualifiedName'
+import * as iter from 'enso-common/src/utilities/data/iter'
 import * as objects from 'enso-common/src/utilities/data/object'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import { unwrap } from 'enso-common/src/utilities/data/result'
 import * as set from 'lib0/set'
 import {
+  computed,
   reactive,
   ref,
   shallowReactive,
+  watch,
   type DeepReadonly,
   type Ref,
   type WatchStopHandle,
 } from 'vue'
 import type { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
+import type {
+  ExpressionUpdatePayload,
+  ProfilingInfo,
+  UnavailableReason,
+} from 'ydoc-shared/languageServerTypes'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { isUuid, visMetadataEquals } from 'ydoc-shared/yjsModel'
+import { checkedFunctionFrameOf, type FunctionFrame } from './functionFrame'
 import type { ConnectedEdge } from './graph'
 
 export interface MethodCallInfo {
@@ -117,9 +127,78 @@ export class GraphDb {
 
   private nodeIdToExprIds = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
     const exprs: AstId[] = []
-    Ast.visitRecursive(entry.innerExpr, (ast) => void exprs.push(ast.id))
+    // The lines of an open frame's body are nodes of their own; the lambda's parameters stay here.
+    const bodyLines = new Set(
+      this.openFrameOf(id, entry)?.body.map((line) => line.outerAst.id) ?? [],
+    )
+    Ast.visitRecursive(entry.innerExpr, (ast) => {
+      if (bodyLines.has(ast.id)) return false
+      exprs.push(ast.id)
+      return true
+    })
     return Array.from(exprs, (expr) => [id, expr])
   })
+
+  /**
+   * Each node's function frame, open or closed (see {@link functionFrameOf}), and whether it is
+   * none because a part of the call is not in the module (`stale`). A node inside a frame hosts
+   * none.
+   */
+  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (id, entry) => {
+    void this.frameRereadCount.get(id)
+    return entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME
+  })
+
+  /**
+   * How many times the frame of each node has been asked to be read again. Nothing tells a computed
+   * that the ids an edit removed came back as others: a whole body line replaced in the code editor
+   * leaves the node's frame empty for good without a re-read (`functionFrame.spec.ts`, "replacing a
+   * whole line of the lambda in one edit works"). A reader that finds the frame stale asks for it
+   * from the watcher below, never from the computed itself.
+   */
+  private readonly frameRereadCount = shallowReactive(new Map<NodeId, number>())
+  private readonly frameRereadsLeft = new Map<NodeId, number>()
+  private readonly staleFrameWatcher = watch(
+    () => {
+      const stale: NodeId[] = []
+      for (const id of this.nodeIdToNode.keys())
+        if (this.nodeFrameReads.lookup(id)?.stale) stale.push(id)
+      return stale
+    },
+    (stale) => {
+      const staleSet = new Set(stale)
+      for (const id of [...this.frameRereadsLeft.keys()])
+        if (!staleSet.has(id)) this.frameRereadsLeft.delete(id)
+      for (const id of stale) {
+        // Each node has its own few tries: one that stays stale is given up on, the others go on.
+        const left = this.frameRereadsLeft.get(id) ?? FRAME_REREADS
+        if (left <= 0) continue
+        this.frameRereadsLeft.set(id, left - 1)
+        setTimeout(() => this.frameRereadCount.set(id, (this.frameRereadCount.get(id) ?? 0) + 1), 0)
+      }
+    },
+    { immediate: true },
+  )
+
+  /** The function frame of the node, open or closed. */
+  getNodeFrame(id: NodeId): FunctionFrame | undefined {
+    return this.nodeFrameReads.lookup(id)?.frame
+  }
+
+  /**
+   * Whether the node's frame could not be read because a part of its call is not in the module (an
+   * edit is half done, or the re-reads ran out): there is no frame to tell it from a node that
+   * holds none, and nothing may be concluded from the absence.
+   */
+  isNodeFrameStale(id: NodeId): boolean {
+    return this.nodeFrameReads.lookup(id)?.stale ?? false
+  }
+
+  /** The node's frame if it is open: its body lines are then nodes. */
+  private openFrameOf(id: NodeId, node: Node): FunctionFrame | undefined {
+    if (node.frameHost != null || !node.frame?.open) return undefined
+    return this.getNodeFrame(id)
+  }
 
   connections = new ReactiveIndex(this.bindings, (alias, info) => {
     const srcNode = this.getPatternExpressionNodeId(alias) ?? this.getExpressionNodeId(alias)
@@ -131,7 +210,14 @@ export class GraphDb {
     const result = new Set<NodeId>()
     for (const port of this.getNodeUsages(id)) {
       const portNode = this.getExpressionNodeId(port)
-      if (portNode != null) result.add(portNode)
+      // A use inside an open frame's body is a dependency of the host: the body nodes are not lines
+      // of the method, and the order and cycle checks are about the method's lines.
+      // Not between the lines of one body: those depend on each other (the message of a line that
+      // only passes on the error of the line before it is not shown again).
+      const targetHost = portNode != null ? this.nodeIdToNode.get(portNode)?.frameHost : undefined
+      const sourceHost = this.nodeIdToNode.get(id)?.frameHost
+      const target = targetHost != null && targetHost !== sourceHost ? targetHost : portNode
+      if (target != null && target !== id) result.add(target)
     }
     return Array.from(result, (target) => [id, target])
   })
@@ -222,15 +308,227 @@ export class GraphDb {
     return exprId && set.first(this.nodeIdToPatternExprIds.reverseLookup(exprId))
   }
 
-  /** TODO: Add docs */
+  /**
+   * The node whose pattern binds the identifier. Only the nodes of the graph count: a name bound
+   * inside a function frame's lambda defines no node, the frame being open or closed.
+   */
   getIdentDefiningNode(ident: string): NodeId | undefined {
-    const binding = set.first(this.identifierToBindingId.lookup(ident))
-    return this.getPatternExpressionNodeId(binding)
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const nodeId = this.getPatternExpressionNodeId(binding)
+      if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost == null) return nodeId
+    }
+    return undefined
   }
 
-  /** TODO: Add docs */
+  /** What the engine said of each selected lambda's call; set by the graph store. */
+  private frameSamples: ReadonlyMap<ExternalId, FrameSample> = new Map()
+  private frameSampleOf(lambdaId: ExternalId): FrameSample | undefined {
+    return this.frameSamples.get(lambdaId)
+  }
+
+  /**
+   * Read the values of the expressions in the body of an open function frame from the engine's
+   * sample of the frame's call, given the sample of each lambda. See {@link getExpressionInfo}.
+   */
+  useFrameSamples(samples: ReadonlyMap<ExternalId, FrameSample>) {
+    this.frameSamples = samples
+  }
+
+  /** Where the text of a dataflow error is fetched from: an ordinary expression's, and a body's. */
+  private dataflowErrorTexts = {
+    ordinary: (_id: ExternalId): string | undefined => undefined,
+    body: (_id: ExternalId): string | undefined => undefined,
+  }
+
+  /** Set where the text of a dataflow error comes from. See {@link getDataflowErrorMessage}. */
+  useDataflowErrorTexts(texts: GraphDb['dataflowErrorTexts']) {
+    this.dataflowErrorTexts = texts
+  }
+
+  /**
+   * The text of the dataflow error an expression has, once fetched. For an expression in the body
+   * of a function frame it is the text of the error in the sampled call; while the frame has no
+   * sampled call there is none. (The payload of a `DataflowError` carries no text: it is a
+   * visualization of the expression that brings it, which for a body expression is keyed to the
+   * sample.)
+   */
+  getDataflowErrorMessage(id: ExternalId): string | undefined {
+    const key = this.frameSampleKey(id)
+    if (key === undefined) return this.dataflowErrorTexts.ordinary(id)
+    return key === null ? undefined : this.dataflowErrorTexts.body(id)
+  }
+
+  /**
+   * The infos of the body expressions of every sampled frame's call: what the engine reported for
+   * them, none of which is in the value registry.
+   */
+  *sampledBodyInfos(): IterableIterator<[ExternalId, ExpressionInfo]> {
+    for (const sample of this.frameSamples.values()) {
+      if (sample.state !== 'sampled') continue
+      yield* sample.infos
+    }
+  }
+
+  /** Whether a function frame is open anywhere in the graph: it then has body nodes. */
+  private readonly anyFrameOpen = computed(() => {
+    for (const node of this.nodeIdToNode.values()) if (node.frameHost != null) return true
+    return false
+  })
+
+  /** The views of expression infos whose value is hidden, one per info. */
+  private withoutValues = new WeakMap<ExpressionInfo, ExpressionInfo>()
+  /** The infos of body expressions that have no value in the sampled call, by reason and call. */
+  private unavailableInfos = new Map<string, ExpressionInfo>()
+
+  /**
+   * The sample of the function frame whose body the expression is in, with the lambda it is for;
+   * undefined when it is not in the body of an open frame. A frame whose lambda the execution
+   * context has no sample for yet is `pending` with no values.
+   */
+  /**
+   * The node an expression belongs to. The expression index starts at the node's inner expression,
+   * so the outer root of a prefixed line (a Write prefix) is found by being the node itself.
+   */
+  private nodeOfExpression(astId: AstId | undefined): NodeId | undefined {
+    const indexed = this.getExpressionNodeId(astId)
+    if (indexed != null || astId == null) return indexed
+    const external = this.idToExternal(astId)
+    return external != null && this.nodeIdToNode.has(external as NodeId) ?
+        (external as NodeId)
+      : undefined
+  }
+
+  /**
+   * Whether the expression is in a line of an open function frame's body (the line, or any
+   * expression inside it), by membership: whatever the frame's sample says of it, or that the
+   * engine samples no calls at all.
+   */
+  isFrameBodyExpression(id: ExternalId): boolean {
+    const nodeId = this.nodeOfExpression(this.idFromExternal(id)) ?? (id as NodeId)
+    return this.nodeIdToNode.get(nodeId)?.frameHost != null
+  }
+
+  private frameBodyOf(
+    astId: AstId | undefined,
+  ): { lambdaId: ExternalId; sample: FrameSample } | undefined {
+    const nodeId = this.nodeOfExpression(astId)
+    const host = nodeId != null ? this.nodeIdToNode.get(nodeId)?.frameHost : undefined
+    if (host == null) return undefined
+    const lambdaId = this.getNodeFrame(host)?.lambdaId
+    if (lambdaId == null) return undefined
+    return { lambdaId, sample: this.frameSampleOf(lambdaId) ?? NOT_SAMPLED }
+  }
+
+  /**
+   * What the engine last reported for the expression. The expressions in the body of an open
+   * function frame are the exception: the engine reports them only in its sample of the frame's
+   * call, which is what is read here. In a sampled call, a body expression that did not run has a
+   * `Pending` payload with the reason. While the call is awaited or did not run, the payload is
+   * `Pending` and there is no profiling, but the type and the method call stay (the last ones known,
+   * also a method call that is only in the value's function schema, see {@link getMethodCall}),
+   * since the widgets, the ports and the colour are laid out from them and the node keeps its size
+   * from one call to the next. An engine that does not sample calls sends the values itself.
+   */
   getExpressionInfo(id: AstId | ExternalId | undefined): ExpressionInfo | undefined {
     const externalId = isUuid(id) ? id : this.idToExternal(id)
+    if (!this.anyFrameOpen.value) return this.valuesRegistry.getExpressionInfo(externalId)
+    const astId = isUuid(id) ? this.idFromExternal(id) : id
+    const body = this.frameBodyOf(astId)
+    if (body == null || body.sample.state === 'unsupported')
+      return this.valuesRegistry.getExpressionInfo(externalId)
+    const { sample } = body
+    const known = externalId != null ? sample.infos.get(externalId) : undefined
+    if (sample.state === 'sampled') {
+      if (known != null) return known
+      const reason = externalId != null ? sample.unavailable.get(externalId) : undefined
+      if (reason != null) return this.unavailableInfo(reason, sample.call)
+      // The sample wins for the ids it lists; any other (inside a nested lambda of the line, say)
+      // is what the engine reports by itself.
+      return this.valuesRegistry.getExpressionInfo(externalId)
+    }
+    if (known == null) return PENDING_INFO
+    let hidden = this.withoutValues.get(known)
+    if (hidden == null) {
+      hidden = withoutValue(known)
+      this.withoutValues.set(known, hidden)
+    }
+    return hidden
+  }
+
+  /**
+   * Which call's data a visualization of the node asks for, when the node is in the body of a
+   * function frame: `lambdaId:revision`, the revision being the one the frame's call was selected
+   * at, once the engine has sampled it. `null` while there is no sampled call to read (awaited, not
+   * run, not found): the visualization has no data to ask for. `undefined` for any other node, and
+   * where the engine sends the values itself.
+   */
+  frameSampleKey(id: ExternalId, requireValue = false): string | null | undefined {
+    if (!this.anyFrameOpen.value) return undefined
+    // The expression may be any inside a body line, not the line itself.
+    const nodeId = this.nodeOfExpression(this.idFromExternal(id)) ?? (id as NodeId)
+    const host = this.nodeIdToNode.get(nodeId)?.frameHost
+    const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
+    if (lambdaId == null) return undefined
+    const sample = this.frameSampleOf(lambdaId)
+    if (sample?.state === 'unsupported') return undefined
+    if (sample?.state !== 'sampled') return null
+    // One decision per id, for the payload, the error text and the visualization alike: the sample
+    // decides for the ids it lists, and the engine's own updates for the others (an expression
+    // inside a nested lambda of the line, say). `undefined` is "not the sample's".
+    if (sample.infos.has(id)) return `${lambdaId}:${sample.selectedAt}`
+    if (sample.unavailable.has(id)) {
+      // Listed as unavailable: no value to evaluate a visualization of, which would be pending for
+      // ever, so a node's own visualization (`requireValue`) asks for none.
+      return requireValue ? null : `${lambdaId}:${sample.selectedAt}`
+    }
+    return undefined
+  }
+
+  /**
+   * Why an expression in the body of a sampled frame has no value to show, when the call did not
+   * observe it (it did not run in the call, or left the body by a tail call); undefined for any
+   * other expression. The text is the one its `Pending` payload carries.
+   */
+  getUnobservedReason(id: ExternalId): string | undefined {
+    if (this.frameSampleKey(id) == null) return undefined
+    const payload = this.getExpressionInfo(id)?.payload
+    return payload?.type === 'Pending' ? payload.message : undefined
+  }
+
+  private unavailableInfo(reason: UnavailableReason, call: number): ExpressionInfo {
+    const key = `${reason}:${call}`
+    let info = this.unavailableInfos.get(key)
+    if (info == null) {
+      info = {
+        ...PENDING_INFO,
+        payload: {
+          type: 'Pending',
+          message:
+            reason === 'tailCall' ? 'Value not observed (tail call)' : `Not run in call ${call}`,
+        },
+      }
+      this.unavailableInfos.set(key, info)
+    }
+    return info
+  }
+
+  /**
+   * What is known of the expression, its value included, where {@link getExpressionInfo} may show
+   * none: the last values of a frame's body are kept for the widgets' layout.
+   */
+  private lastKnownInfo(id: AstId): ExpressionInfo | undefined {
+    const externalId = this.idToExternal(id)
+    const body = this.anyFrameOpen.value ? this.frameBodyOf(id) : undefined
+    if (body == null || body.sample.state === 'unsupported')
+      return this.valuesRegistry.getExpressionInfo(externalId)
+    if (externalId == null) return undefined
+    const listed = body.sample.infos.get(externalId)
+    if (
+      listed != null ||
+      body.sample.state !== 'sampled' ||
+      body.sample.unavailable.has(externalId)
+    )
+      return listed
     return this.valuesRegistry.getExpressionInfo(externalId)
   }
 
@@ -271,8 +569,11 @@ export class GraphDb {
     const info = this.getExpressionInfo(id)
     if (info == null) return
     if (info.methodCall) return info.methodCall
-    if (info.payload.type === 'Value' && info.payload.functionSchema) {
-      const translated = translateMethodCall(info.payload.functionSchema, this.projectNames)
+    // The schema is part of how the widgets are laid out, so it is read from what the engine
+    // reported even where the value itself is hidden (the body of a frame).
+    const payload = this.lastKnownInfo(id)?.payload
+    if (payload?.type === 'Value' && payload.functionSchema) {
+      const translated = translateMethodCall(payload.functionSchema, this.projectNames)
       if (translated.ok) return translated.value
       else
         translated.error.log(
@@ -342,6 +643,7 @@ export class GraphDb {
       isInput: boolean,
       isOutput: boolean,
       argIndex: number | undefined,
+      frameHost?: NodeId,
     ) => {
       const oldNode = nonReactiveView(this.nodeSources.get(nodeId)?.data)
       if (oldNode) {
@@ -350,8 +652,9 @@ export class GraphDb {
         if (oldNode.isInput !== isInput) node.isInput = isInput
         if (oldNode.argIndex !== argIndex) node.argIndex = argIndex
         if (oldNode.outerAst.id !== ast.id) node.outerAst = ast
+        if (oldNode.frameHost !== frameHost) node.frameHost = frameHost
       } else {
-        const data = shallowReactive({ isOutput, outerAst: ast, isInput, argIndex })
+        const data = shallowReactive({ isOutput, outerAst: ast, isInput, argIndex, frameHost })
         const stop = watchEffect(() =>
           this.updateNodeStructure(
             nodeId,
@@ -359,6 +662,7 @@ export class GraphDb {
             data.isOutput,
             data.isInput,
             data.argIndex,
+            data.frameHost,
           ),
         )
         this.nodeSources.set(nodeId, { data, stop })
@@ -375,6 +679,13 @@ export class GraphDb {
       if (!nodeId) return
       const isLastInBlock = index === body.length - 1
       update(nodeId, outerAst, false, isLastInBlock, undefined)
+      // The lines of an open frame are nodes too, marked with their host. Reading the host's
+      // `frame` here makes opening and closing it scan the nodes again.
+      const host = this.nodeIdToNode.get(nodeId)
+      const frame = host && this.openFrameOf(nodeId, host)
+      for (const line of frame?.body ?? []) {
+        update(asNodeId(line.externalId), line.outerAst, false, false, undefined, nodeId)
+      }
     })
     for (const [nodeId, info] of this.nodeSources.entries()) {
       if (!currentNodeIds.has(nodeId)) {
@@ -392,23 +703,39 @@ export class GraphDb {
     isOutput: boolean,
     isInput: boolean,
     argIndex?: number,
+    frameHost?: NodeId,
   ) {
     const newNode =
-      isInput ?
-        inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
+      frameHost != null ? frameBodyNodeFromAst(ast, frameHost)
+      : isInput ? inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
       : nodeFromAst(ast as Ast.Statement, isOutput)
     if (!newNode) return
     const oldNode = this.nodeIdToNode.getUntracked(nodeId)
     if (oldNode == null) {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
+      const savedPosition = pos && new Vec2(pos.x, pos.y)
+      // A body node's place is laid out by the graph store: stacked under its host in code order.
+      // A saved position is not read for it (`nodeMetadataToFile` writes (0, 0) for a node with
+      // a visualization and no position); until the layout, it sits on its host, never unplaced
+      // (which would make it place itself).
+      const hostPosition =
+        frameHost != null ? this.nodeIdToNode.getUntracked(frameHost)?.position : undefined
       const metadataFields = {
-        position: new Vec2(pos?.x ?? Infinity, pos?.y ?? Infinity),
+        position:
+          frameHost != null ?
+            hostPosition && !hostPosition.equals(Vec2.Infinity) ?
+              hostPosition
+            : Vec2.Zero
+          : (savedPosition ?? Vec2.Infinity),
         height: pos?.h,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
+        frame: frameHost != null ? undefined : frameOfMetadata(nodeMeta),
+        frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
+        frameLegacyCall: frameHost != null ? undefined : nodeMeta.get('frame')?.call,
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -426,9 +753,19 @@ export class GraphDb {
         prefixes,
         conditionalPorts,
         argIndex,
+        frameHost: newFrameHost,
       } = newNode
       const node = resumeReactivity(oldNode)
       if (oldNode.type !== type) node.type = type
+      if (oldNode.frameHost !== newFrameHost) {
+        node.frameHost = newFrameHost
+        // A line that left its frame is a new node of the method: placed from its saved position,
+        // or by the normal placement, not left where it was stacked under its host.
+        if (newFrameHost == null) {
+          const saved = newNode.rootExpr.nodeMetadata.get('position')
+          node.position = saved ? new Vec2(saved.x, saved.y) : Vec2.Infinity
+        }
+      }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
       const updateAst = (field: NodeAstField) => {
         if (oldNode[field]?.id !== newNode[field]?.id) node[field] = newNode[field] as any
@@ -462,6 +799,7 @@ export class GraphDb {
         prefixes,
         conditionalPorts,
         argIndex,
+        frameHost: newFrameHost,
       } satisfies AllNodeFieldsFromAst
     }
   }
@@ -507,8 +845,21 @@ export class GraphDb {
     const newPos = changes.get('position')
     if (newPos) {
       const newPosVec = new Vec2(newPos.x, newPos.y)
-      if (!newPosVec.equals(node.position)) node.position = newPosVec
+      if (node.frameHost == null && !newPosVec.equals(node.position)) node.position = newPosVec
       if (newPos.h !== node.height) node.height = newPos.h
+    }
+    if ((changes.has('frame') || changes.has('frameCall')) && node.frameHost == null) {
+      // `changes` has the keys that changed: the other half of the frame is what the node has.
+      if (changes.has('frameCall')) node.frameCall = changes.get('frameCall')
+      if (changes.has('frame')) node.frameLegacyCall = changes.get('frame')?.call
+      const open = changes.has('frame') ? changes.get('frame') : node.frame
+      // A removed `frameCall` is the legacy call or 1, as a reload reads it.
+      const newFrame = open && {
+        open: open.open,
+        call: node.frameCall ?? node.frameLegacyCall ?? 1,
+      }
+      if (newFrame?.open !== node.frame?.open || newFrame?.call !== node.frame?.call)
+        node.frame = newFrame
     }
     if (changes.has('visualization')) {
       const newVis = changes.get('visualization')
@@ -596,7 +947,12 @@ export class GraphDb {
     oldMethodPointer: MethodPointer,
     newMethodPointer: MethodPointer,
   ) {
-    for (const value of this.valuesRegistry.db.values()) {
+    // The values of a frame's body are not in the registry.
+    for (const value of iter.chain(
+      this.valuesRegistry.db.values(),
+      // Also what a pending frame keeps of its last sample: it lays out by it meanwhile.
+      iter.chain(...[...this.frameSamples.values()].map((sample) => sample.infos.values())),
+    )) {
       if (
         value.methodCall != null &&
         methodPointerEquals(value.methodCall.methodPointer, oldMethodPointer)
@@ -651,6 +1007,10 @@ export class GraphDb {
       zIndex: this.highestZIndex,
       argIndex: undefined,
       isExpanded: false,
+      frameHost: undefined,
+      frame: undefined,
+      frameCall: undefined,
+      frameLegacyCall: undefined,
     }
     const bindingId = pattern.id
     this.nodeIdToNode.set(id, node)
@@ -659,7 +1019,62 @@ export class GraphDb {
   }
 }
 
+/**
+ * The frame a node's metadata describes: whether it is open, and the call it shows (the first, when
+ * none was chosen). A call saved with the open flag, in the shape it was first saved in, is read
+ * when there is no `frameCall`.
+ */
+function frameOfMetadata(
+  meta: Pick<NodeMetadata, 'get'>,
+): { open: boolean; call: number } | undefined {
+  const frame = meta.get('frame')
+  return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
+}
+
+/** How many times in a row the frame of a node is read again after finding its AST not whole. */
+const FRAME_REREADS = 20
+const NO_FRAME = { frame: undefined, stale: false } as const
+
 /** Source code data of the specific node. */
+const PENDING: ExpressionUpdatePayload = Object.freeze({ type: 'Pending' })
+const NO_PROFILING: ProfilingInfo[] = []
+/** The info of an expression about which nothing is known yet: it has not run. */
+const PENDING_INFO: ExpressionInfo = Object.freeze({
+  typeInfo: undefined,
+  methodCall: undefined,
+  payload: PENDING,
+  profilingInfo: NO_PROFILING,
+  evaluationId: 0,
+})
+/** What the execution context holds for a frame it has not registered yet: nothing is known. */
+const NOT_SAMPLED: FrameSample = Object.freeze({
+  state: 'pending',
+  call: 1,
+  selectedAt: 0,
+  infos: new Map(),
+  unavailable: new Map(),
+})
+
+/**
+ * A view of `info` without its value: the type and method call read through to it (the registry
+ * updates an info in place), the payload is `Pending`.
+ */
+function withoutValue(info: ExpressionInfo): ExpressionInfo {
+  return {
+    get typeInfo() {
+      return info.typeInfo
+    },
+    get methodCall() {
+      return info.methodCall
+    },
+    payload: PENDING,
+    profilingInfo: NO_PROFILING,
+    get evaluationId() {
+      return info.evaluationId
+    },
+  }
+}
+
 interface NodeSource {
   /** The outer AST of the node (see {@link NodeDataFromAst.outerAst}). */
   outerAst: Ast.Ast
@@ -675,6 +1090,8 @@ interface NodeSource {
   isInput: boolean
   /** The index of the argument in the function's argument list, if the node is an input node. */
   argIndex: number | undefined
+  /** The node whose open function frame holds this node, if any. */
+  frameHost: NodeId | undefined
 }
 
 declare const brandNodeId: unique symbol
@@ -740,11 +1157,17 @@ interface AllNodeFieldsFromAst {
   conditionalPorts: Set<Ast.AstId>
   /** The index of the argument in the function's argument list, if the node is an input node. */
   argIndex: number | undefined
+  /**
+   * The node whose open function frame holds this node, if any: the node is a line of a lambda
+   * written as an argument of the host's call (see `functionFrame.ts`).
+   */
+  frameHost: NodeId | undefined
 }
 
 export interface ComponentNodeData extends AllNodeFieldsFromAst {
   type: 'component'
-  outerAst: Ast.Statement
+  /** A statement; for the body node of a one-line lambda in a frame, that body expression. */
+  outerAst: Ast.Statement | Ast.Expression
 }
 
 export interface InputNodeData extends AllNodeFieldsFromAst {
@@ -764,7 +1187,20 @@ export interface OutputNodeData extends AllNodeFieldsFromAst {
 }
 
 export interface NodeDataFromMetadata {
+  /**
+   * Where the node is drawn. For a node in a frame it is laid out by the graph store: stacked under
+   * its host, whatever position the metadata holds.
+   */
   position: Vec2
+  /** The function frame hanging below this node, if it has been opened. */
+  frame: { open: boolean; call: number } | undefined
+  /**
+   * The call saved for the frame, kept when the frame is closed or its flag is undone: the call is
+   * its own metadata key.
+   */
+  frameCall: number | undefined
+  /** The call saved with the open flag in the shape it was first saved in: read without a `frameCall`. */
+  frameLegacyCall: number | undefined
   height: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>

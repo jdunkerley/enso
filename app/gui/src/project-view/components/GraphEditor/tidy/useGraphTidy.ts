@@ -25,9 +25,10 @@ export function buildTidyModel(
   defaultSize: Vec2,
   pickInCodeOrder: (ids: Set<NodeId>) => readonly NodeId[],
 ): LayoutComponent<NodeId>[] {
-  const inScopeUnordered = [...db.nodeIdToNode.keys()].filter(
-    (id) => scope == null || scope.has(id),
-  )
+  // The body nodes of an open function frame are laid out by their frame, not with the graph.
+  const inScopeUnordered = [...db.nodeIdToNode.entries()]
+    .filter(([id, node]) => node.frameHost == null && (scope == null || scope.has(id)))
+    .map(([id]) => id)
   const isInput = (id: NodeId) => db.nodeIdToNode.get(id)!.type === 'input'
   const [inputIds, bodyIds] = [
     inScopeUnordered.filter(isInput),
@@ -57,7 +58,14 @@ export function buildTidyModel(
 
   const inputs = new Map<NodeId, { source: NodeId; argIndex: number }[]>(ids.map((id) => [id, []]))
   const selfSource = new Map<NodeId, NodeId>()
-  for (const { targetExprId, targetNode, nodeWithSource } of db.iterateConnections()) {
+  // The body nodes of an open function frame are part of their host: a name the lambda captures is
+  // a dependency of the host, as it is with the frame closed.
+  const hostOf = (id: NodeId | undefined) =>
+    id != null ? (db.nodeIdToNode.get(id)?.frameHost ?? id) : undefined
+  for (const connection of db.iterateConnections()) {
+    const { targetExprId } = connection
+    const targetNode = hostOf(connection.targetNode)
+    const nodeWithSource = hostOf(connection.nodeWithSource)
     if (targetNode == null || nodeWithSource == null) continue
     if (!inScope.has(targetNode) || !inScope.has(nodeWithSource) || targetNode === nodeWithSource)
       continue
@@ -84,6 +92,24 @@ export function buildTidyModel(
   }))
 }
 
+/**
+ * The size tidy up lays out for a node: its visible area. A host with an open function frame is one
+ * box: the node, the frame attached to it, the host's message under the frame and its
+ * visualization under that. The node reports all of it as its area once drawn; the frame's layout
+ * is counted as well, so the box holds the frame and the message even before. The body nodes are
+ * not laid out.
+ */
+function tidySize(graphStore: GraphStore, id: NodeId): Vec2 | undefined {
+  const area = graphStore.visibleArea(id)
+  const layout = graphStore.openFrames.get(id)?.layout
+  if (!layout) return area?.size
+  const top = area?.top ?? graphStore.db.nodeIdToNode.get(id)?.position.y ?? layout.rect.top
+  return new Vec2(
+    Math.max(area?.width ?? 0, layout.rect.width),
+    Math.max(area?.bottom ?? top, layout.bottom) - top,
+  )
+}
+
 /** Tidy up: lay out the whole graph, or the given selection, and write positions as one undoable edit. */
 export function useGraphTidy(graphStore: GraphStore) {
   const defaultSize = new Vec2(theme.node.height * 4, theme.node.height)
@@ -92,7 +118,7 @@ export function useGraphTidy(graphStore: GraphStore) {
     const model = buildTidyModel(
       graphStore.db,
       scope,
-      (id) => graphStore.visibleArea(id)?.size,
+      (id) => tidySize(graphStore, id),
       defaultSize,
       graphStore.pickInCodeOrder,
     ).filter((c) => Number.isFinite(c.position.x) && Number.isFinite(c.position.y))

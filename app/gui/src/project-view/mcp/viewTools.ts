@@ -109,6 +109,11 @@ export interface GraphImageDeps {
   readonly db: GraphDb
   /** The room the node takes on screen (`graph.visibleArea`); undefined before it is drawn. */
   readonly area: (id: NodeId) => Rect | undefined
+  /**
+   * The rectangle of the open function frame of a host node (below the host, in scene units);
+   * undefined for a node whose frame is closed.
+   */
+  readonly frameArea: (id: NodeId) => Rect | undefined
   /** The graph editor's viewport, in CSS pixels of the window's client area. */
   readonly viewRect: () => Edges
   /**
@@ -233,11 +238,14 @@ export async function prepareGraphImage(
       if (!ids.includes(found.value.id)) ids.push(found.value.id)
     }
   } else {
-    ids.push(...deps.db.nodeIdToNode.keys())
+    for (const [id, node] of deps.db.nodeIdToNode) if (node.frameHost == null) ids.push(id)
   }
   if (ids.length === 0) return toolError(EMPTY_METHOD_ERROR)
   const areas = ids.map((id) => deps.area(id)).filter((area) => area != null)
-  const framing = graphImageFrame(areas, deps.viewRect(), deps.clearRect())
+  // An open frame is attached to its host, whose area holds it once drawn; the frame's own area
+  // is counted too, for a host that has not reported its area since the frame opened.
+  const frames = ids.map((id) => deps.frameArea(id)).filter((area) => area != null)
+  const framing = graphImageFrame([...areas, ...frames], deps.viewRect(), deps.clearRect())
   if (framing == null) return toolError(NOT_DRAWN_ERROR)
   deps.frame(framing.frame, framing.scale)
   const until = deps.deadline - REPLY_MARGIN_MS
