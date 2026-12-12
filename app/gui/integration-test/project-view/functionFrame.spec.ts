@@ -310,17 +310,17 @@ test.describe('Function frames', () => {
     page,
   }) => {
     setMockCallSampleDelay(800)
-    await frameToggle(editorPage.locateNodes('result')).click()
-    const body = bodyNodes(page)
-    await expect(body).toHaveCount(2)
-    const stepper = frameStepper(frame(page))
-    await expect(stepper).toContainText('call 1 of 3')
     // The snapshot has a value for the first line, and none for the second (not run in the call).
     await mockFrameBodyValues(
       page,
       [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
       [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
     )
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const stepper = frameStepper(frame(page))
+    await expect(stepper).toContainText('call 1 of 3')
     const nodeId = (await body.nth(0).getAttribute('data-node-id'))!
     const unavailableId = (await body.nth(1).getAttribute('data-node-id'))!
     await expect.poll(() => visualizationSlotsOf(nodeId).length).toBeGreaterThan(0)
