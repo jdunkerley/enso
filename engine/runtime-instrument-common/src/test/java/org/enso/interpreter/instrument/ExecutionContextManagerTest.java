@@ -51,7 +51,15 @@ public class ExecutionContextManagerTest {
         true,
         Map$.MODULE$.<UUID, Object>empty(),
         Set$.MODULE$.<UUID>empty(),
-        Option.empty());
+        Option.empty(),
+        null);
+  }
+
+  /** Stores samples as a run that started now would. */
+  private static void store(
+      ExecutionContextManager manager, UUID contextId, Map<UUID, StoredSample> samples) {
+    manager.storeSamplesFor(
+        contextId, manager.snapshotCallSamples(contextId), samples, Map$.MODULE$.empty());
   }
 
   /** Applies a set in the order of its revision. */
@@ -106,7 +114,7 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     manager.create(contextId);
     set(manager, contextId, params(1, a, 2));
-    manager.storeSamples(contextId, samples(stored(a, 2)));
+    store(manager, contextId, samples(stored(a, 2)));
     assertTrue(manager.getStoredSamples(contextId).contains(a));
 
     set(manager, contextId, params(2, a, 3));
@@ -122,7 +130,7 @@ public class ExecutionContextManagerTest {
     var b = UUID.randomUUID();
     manager.create(contextId);
     set(manager, contextId, params(1, a, 2));
-    manager.storeSamples(contextId, samples(stored(a, 2)));
+    store(manager, contextId, samples(stored(a, 2)));
 
     set(manager, contextId, params(2, a, 2, b, 1));
 
@@ -137,7 +145,7 @@ public class ExecutionContextManagerTest {
     var b = UUID.randomUUID();
     manager.create(contextId);
     set(manager, contextId, params(1, a, 2, b, 1));
-    manager.storeSamples(contextId, samples(stored(a, 2), stored(b, 1)));
+    store(manager, contextId, samples(stored(a, 2), stored(b, 1)));
 
     set(manager, contextId, params(2, b, 1));
 
@@ -152,9 +160,11 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     manager.create(contextId);
     // a run started with call 2; the selection moved to 3 while it ran
-    set(manager, contextId, params(1, a, 3));
+    set(manager, contextId, params(1, a, 2));
+    var snapshot = manager.snapshotCallSamples(contextId);
+    set(manager, contextId, params(2, a, 3));
 
-    manager.storeSamples(contextId, samples(stored(a, 2)));
+    manager.storeSamplesFor(contextId, snapshot, samples(stored(a, 2)), samples());
 
     assertFalse(manager.getStoredSamples(contextId).contains(a));
   }
@@ -166,13 +176,13 @@ public class ExecutionContextManagerTest {
     var a = UUID.randomUUID();
     manager.create(contextId);
     set(manager, contextId, params(1, a, 2));
-    manager.storeSamples(contextId, samples(stored(a, 2)));
+    store(manager, contextId, samples(stored(a, 2)));
 
     manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
     assertTrue(manager.getStoredSamples(contextId).isEmpty());
     assertEquals(selections(a, 2), manager.getCallSampleParams(contextId).selections());
 
-    manager.storeSamples(contextId, samples(stored(a, 2)));
+    store(manager, contextId, samples(stored(a, 2)));
     manager.pop(contextId);
     assertTrue(manager.getStoredSamples(contextId).isEmpty());
     assertEquals(selections(a, 2), manager.getCallSampleParams(contextId).selections());
@@ -245,7 +255,9 @@ public class ExecutionContextManagerTest {
     var contextId = UUID.randomUUID();
     manager.create(contextId);
     var session = new StubSession();
-    assertTrue(manager.setCallSampleSession(contextId, Option.apply(session)));
+    assertTrue(
+        manager.keepCallSampleSession(
+            contextId, manager.snapshotCallSamples(contextId), Option.apply(session)));
 
     manager.destroy(contextId);
 
@@ -258,7 +270,8 @@ public class ExecutionContextManagerTest {
     var contextId = UUID.randomUUID();
     manager.create(contextId);
     var session = new StubSession();
-    manager.setCallSampleSession(contextId, Option.apply(session));
+    manager.keepCallSampleSession(
+        contextId, manager.snapshotCallSamples(contextId), Option.apply(session));
 
     manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
 
@@ -326,7 +339,7 @@ public class ExecutionContextManagerTest {
     manager.create(contextId);
     set(manager, contextId, params(1, a, 2));
     var entry = stored(a, 2);
-    manager.storeSamples(contextId, samples(entry));
+    store(manager, contextId, samples(entry));
     var snapshot = manager.snapshotCallSamples(contextId);
 
     assertEquals(
@@ -364,12 +377,16 @@ public class ExecutionContextManagerTest {
   }
 
   @Test
-  public void aSessionOfAContextThatIsGoneIsClosed() {
+  public void aSessionOfAContextThatIsGoneStaysWithTheRun() {
     var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    manager.create(contextId);
+    var snapshot = manager.snapshotCallSamples(contextId);
+    manager.destroy(contextId);
     var session = new StubSession();
 
-    assertFalse(manager.setCallSampleSession(UUID.randomUUID(), Option.apply(session)));
-
-    assertEquals(1, session.closed);
+    // not taken: the run closes it once it has stopped it
+    assertFalse(manager.keepCallSampleSession(contextId, snapshot, Option.apply(session)));
+    assertEquals(0, session.closed);
   }
 }

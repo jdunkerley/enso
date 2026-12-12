@@ -333,6 +333,26 @@ class ExecutionContextManager {
       }
     }
 
+  /** Runs a delivery only while the context stores the given entry for a
+    * lambda, under the manager's lock (Note [A Body Visualization Shows The
+    * Stored Entry] in CallSamplesOfRun).
+    *
+    * @return whether it was delivered
+    */
+  def deliverIfStored(
+    contextId: ContextId,
+    lambdaId: ExpressionId,
+    sample: StoredSample
+  )(deliver: => Unit): Boolean =
+    synchronized {
+      val stored = contexts
+        .get(contextId)
+        .flatMap(_.callSampleStore.get(lambdaId))
+        .exists(_ eq sample)
+      if (stored) deliver
+      stored
+    }
+
   /** Keeps a run's session for the context's next runs, closing the one it
     * had, if the context still shows the function and has the selections the
     * run started with.
@@ -423,28 +443,6 @@ class ExecutionContextManager {
       contexts.get(contextId).map(_.callSampleStore.toMap).getOrElse(Map())
     }
 
-  /** Stores what a run found for its selections. An entry is kept only if
-    * its lambda is still selected with the same call: a selection changed
-    * while the run ran is answered by the next run.
-    *
-    * @param contextId the identifier of the execution context
-    * @param samples the samples by lambda
-    */
-  def storeSamples(
-    contextId: ContextId,
-    samples: Map[ExpressionId, StoredSample]
-  ): Unit =
-    synchronized {
-      contexts.get(contextId).foreach { state =>
-        val selections = state.callSampleParams.selections
-        samples.foreach { case (lambdaId, stored) =>
-          if (selections.get(lambdaId).contains(stored.sample.requestedCall)) {
-            state.callSampleStore.update(lambdaId, stored)
-          }
-        }
-      }
-    }
-
   /** @param contextId the identifier of the execution context
     * @return a new snapshot number for a stored sample of the context
     */
@@ -467,32 +465,6 @@ class ExecutionContextManager {
   ): Option[org.enso.polyglot.debugger.IdExecutionService.SamplingSession] =
     synchronized {
       contexts.get(contextId).flatMap(_.callSampleSession)
-    }
-
-  /** Keeps a session for the context's next runs, closing the one it had.
-    *
-    * @param contextId the identifier of the execution context
-    * @param session the session, or `None` to close the current one
-    * @return whether the context exists (else the session is closed)
-    */
-  def setCallSampleSession(
-    contextId: ContextId,
-    session: Option[
-      org.enso.polyglot.debugger.IdExecutionService.SamplingSession
-    ]
-  ): Boolean =
-    synchronized {
-      contexts.get(contextId) match {
-        case Some(state) =>
-          if (state.callSampleSession != session) {
-            state.closeCallSampleSession()
-            state.callSampleSession = session
-          }
-          true
-        case None =>
-          session.foreach(_.close())
-          false
-      }
     }
 
   /** Registers a visualization for a subexpression of a potentially cached expression.

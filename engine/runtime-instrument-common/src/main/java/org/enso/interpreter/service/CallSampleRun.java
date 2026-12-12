@@ -105,6 +105,8 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
 
   // set by enter
   private boolean entered;
+  // the description of what was observed failed as a whole
+  private boolean finishFailed;
   private List<SampledLambda> lambdas = List.of();
   private Module module;
   private Counters counters;
@@ -283,7 +285,7 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
    * @return whether the run entered the shown function
    */
   public boolean entered() {
-    return entered;
+    return entered && !finishFailed;
   }
 
   /**
@@ -432,7 +434,7 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
    *
    * @param e the failure
    */
-  static void rethrowIfInterrupt(Throwable e) {
+  public static void rethrowIfInterrupt(Throwable e) {
     for (var cause = e; cause != null; cause = cause.getCause()) {
       if (cause instanceof ThreadInterruptedException interrupt) {
         throw interrupt;
@@ -457,9 +459,9 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
     } catch (Throwable e) {
       rethrowIfInterrupt(e);
       LOGGER.warn("Cannot describe the call samples of the run", e);
-      if (observed == null) {
-        observed = List.of();
-      }
+      // nothing is known of the run's calls: answered as not evaluated, not looked for
+      finishFailed = true;
+      observed = List.of();
     }
   }
 

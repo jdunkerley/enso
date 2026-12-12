@@ -397,6 +397,9 @@ class UpsertVisualizationJob(
       case Some(CallSamplesOfRun.WaitsForSample)     =>
         // the run that answers the selection evaluates it
         return None
+      case Some(CallSamplesOfRun.Stale) =>
+        // a run answers the selection again and evaluates it
+        None
       case Some(CallSamplesOfRun.NoValue(message)) =>
         CallSamplesOfRun.failNoValue(
           config.executionContextId,

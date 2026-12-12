@@ -49,8 +49,9 @@ writing them back), observes the run through a `service/CallSampleRun`, sends
 one `CallSamplesUpdate` before its `ExecutionComplete`/`ExecutionFailed`, and
 stores and publishes only what the context still selects. Body visualizations
 are served from the stored sample (`UpsertVisualizationJob`,
-`CallSamplesOfRun.sampledBody`). With no selection none of this runs, except the
-guard's lock on cache writes. The Notes in `CallSamplesOfRun`,
-`CallSampleGuard`, `CallSampleRun` and the id-execution instrument say why each
-rule exists; the tests are `RuntimeCallSampleTest`,
+`CallSamplesOfRun.sampledBody`). With no selection none of this runs, except
+that every run's cache writes go through the guard (one uncontended lock per
+write) so that an earlier run cannot write back a protected host. The Notes in
+`CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the id-execution
+instrument say why each rule exists; the tests are `RuntimeCallSampleTest`,
 `ExecutionContextManagerTest`, `CallSampleRunTest` and `CallSampleGuardTest`.

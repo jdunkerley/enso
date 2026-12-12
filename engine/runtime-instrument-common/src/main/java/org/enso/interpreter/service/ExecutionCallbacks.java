@@ -275,21 +275,42 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     onCachedCallback.accept(expressionValue);
   }
 
+  /**
+   * Runs the code of the run that is not the program's own (a one-shot visualization) so that calls
+   * of the sampled lambdas it makes are not counted (Note [Visualization Code Is Not Counted] in
+   * CallSampleRun).
+   *
+   * @param uncounted runs an action uncounted
+   */
+  void runUncountedWith(Consumer<Runnable> uncounted) {
+    this.uncounted = uncounted;
+  }
+
+  private Consumer<Runnable> uncounted = Runnable::run;
+
   private void executeOneshotExpressions(UUID nodeId, Object result, IdExecutionService.Info info) {
     OneshotExpression oneshotExpression = getOneshotExpression(nodeId);
 
     if (oneshotExpression != null) {
-      Object visualizationResult = null;
-      Throwable visualizationError = null;
-      try {
-        visualizationResult = info.eval(oneshotExpression.expression());
-      } catch (Exception exception) {
-        visualizationError = exception;
-      }
+      Object[] visualizationResult = {null};
+      Throwable[] visualizationError = {null};
+      // the evaluation itself is not the program's: its calls are not counted
+      uncounted.accept(
+          () -> {
+            try {
+              visualizationResult[0] = info.eval(oneshotExpression.expression());
+            } catch (Exception exception) {
+              visualizationError[0] = exception;
+            }
+          });
 
       ExecutedVisualization executedVisualization =
           new ExecutedVisualization(
-              visualizationResult, visualizationError, oneshotExpression.id(), nodeId, result);
+              visualizationResult[0],
+              visualizationError[0],
+              oneshotExpression.id(),
+              nodeId,
+              result);
       callOnExecutedVisualizationCallback(executedVisualization);
     }
   }

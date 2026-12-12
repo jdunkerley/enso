@@ -25,17 +25,22 @@ public final class CallSampleGuard {
    * having counted. So every run has a number, taken with its selections when
    * it starts (CallSampleSnapshot.run), and the run that invalidates hosts
    * protects them under its number, in the same critical section as the
-   * invalidation. A write of a run with a smaller number to a protected key is
-   * dropped; every other write goes through, so an earlier run keeps all its
-   * other results. The check and the write are one critical section with the
-   * protection and the invalidation, so a write that passed the check cannot
-   * land after the invalidation. Only the latest protection is kept: once a
-   * later run protects other hosts, the earlier protected ones are of a run
-   * that has itself been superseded, and whatever it computes is not stored.
+   * invalidation. A write of a run with a smaller number to a key a later
+   * run protects is dropped; every other write goes through, so an earlier
+   * run keeps all its other results. The check and the write are one critical
+   * section with the protection and the invalidation, so a write that passed
+   * the check cannot land after the invalidation. Each run's protection lasts
+   * until that run ends (`release`): a later run that replays the selection
+   * of a protected host does not protect it again, so keeping only the latest
+   * protection would let the earliest run write that host back while the run
+   * that invalidated it is still counting (CallSampleGuardTest). Every run's
+   * writes go through the guard, with or without selections (one uncontended
+   * monitor per write, measured as noise), since the earlier run that writes
+   * a protected host back can be one that samples nothing, such as a Live
+   * recompute started before the selection.
    */
 
-  private long protectedBy = Long.MIN_VALUE;
-  private Set<UUID> protectedKeys = Set.of();
+  private final java.util.Map<Long, Set<UUID>> protectedByRun = new java.util.HashMap<>();
 
   /**
    * Writes to the cache unless a later run protects the key.
@@ -47,7 +52,12 @@ public final class CallSampleGuard {
    * @return the result of the write, or of {@code skipped}
    */
   public synchronized <T> T write(UUID key, long run, Supplier<T> write, Supplier<T> skipped) {
-    return run < protectedBy && protectedKeys.contains(key) ? skipped.get() : write.get();
+    for (var protection : protectedByRun.entrySet()) {
+      if (run < protection.getKey() && protection.getValue().contains(key)) {
+        return skipped.get();
+      }
+    }
+    return write.get();
   }
 
   /**
@@ -59,11 +69,24 @@ public final class CallSampleGuard {
    * @param invalidate the invalidation
    */
   public synchronized void protect(long run, Set<UUID> keys, Runnable invalidate) {
-    if (run >= protectedBy) {
-      protectedBy = run;
-      protectedKeys = Set.copyOf(keys);
-    }
+    protectedByRun.merge(
+        run,
+        Set.copyOf(keys),
+        (old, more) -> {
+          var all = new java.util.HashSet<>(old);
+          all.addAll(more);
+          return Set.copyOf(all);
+        });
     invalidate.run();
+  }
+
+  /**
+   * Ends a run's protection: called when the run ends.
+   *
+   * @param run the run's number
+   */
+  public synchronized void release(long run) {
+    protectedByRun.remove(run);
   }
 
   /**

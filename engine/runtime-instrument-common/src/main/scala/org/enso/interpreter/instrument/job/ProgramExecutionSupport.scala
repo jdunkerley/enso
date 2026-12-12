@@ -179,7 +179,10 @@ object ProgramExecutionSupport {
             executionFrame.cache,
             fun,
             (cache, call: ExpressionCall) => {
-              cache.updateEnterable(call.getExpressionId, call.getCall)
+              // through the guard, as every write of the run
+              callSamples.guardCache
+                .apply(cache)
+                .updateEnterable(call.getExpressionId, call.getCall)
               null;
             }
           )
@@ -438,7 +441,9 @@ object ProgramExecutionSupport {
             onExecutionError(stackItem.item, error)
           }
     } yield ()
-    val executionResult = runOnce()
+    val executionResult =
+      try runOnce()
+      finally callSamples.release()
     if (!interrupted) {
       // the shown function was not reached: an entered call that did not
       // run, or a failure in a lower frame (Note [A Run Answers The
@@ -724,23 +729,13 @@ object ProgramExecutionSupport {
             val warningsCount = warnings.length
             val warning =
               if (warningsCount > 0) {
-                Try(
+                previewOrNone(
                   WarningPreview
                     .execute(warnings(0).getValue)
                     .toCompletableFuture
-                    .get()
-                ).toEither
-                  .fold(
-                    error => {
-                      logger.trace(
-                        "Failed to execute warning preview of expression [{}].",
-                        expressionId,
-                        error
-                      )
-                      None
-                    },
-                    Some(_)
-                  )
+                    .get(),
+                  expressionId
+                )
               } else {
                 None
               }
@@ -803,6 +798,35 @@ object ProgramExecutionSupport {
     * @param value the computed value
     * @param ctx the runtime context
     */
+  /** The preview of a warning, or none if it fails; an interrupt goes on
+    * (as in CallSampleRun.describeOne).
+    *
+    * @param preview computes the preview
+    * @param expressionId the expression, for the log
+    */
+  private[job] def previewOrNone(
+    preview: => String,
+    expressionId: UUID
+  ): Option[String] =
+    Try(preview).toEither.fold(
+      error => {
+        CallSampleRun.rethrowIfInterrupt(error)
+        logger.trace(
+          "Failed to execute warning preview of expression [{}].",
+          expressionId,
+          error
+        )
+        None
+      },
+      Some(_)
+    )
+
+  /** For tests: [[previewOrNone]] with a Java supplier. */
+  def previewOrNoneFor(
+    preview: java.util.function.Supplier[String]
+  ): Option[String] =
+    previewOrNone(preview.get(), null)
+
   private def sendVisualizationUpdates(
     contextId: Api.ContextId,
     runtimeCache: RuntimeCache,
@@ -911,7 +935,8 @@ object ProgramExecutionSupport {
     runtimeCache: RuntimeCache,
     syncState: UpdatesSynchronizationState,
     unevaluated: UnevaluatedVisualization,
-    expressionValue: AnyRef
+    expressionValue: AnyRef,
+    deliver: (=> Unit) => Unit = send => send
   )(implicit ctx: RuntimeContext): Unit = {
     logger.trace(
       "Processing unevaluated visualization {} on expression {}",
@@ -1018,7 +1043,8 @@ object ProgramExecutionSupport {
             syncState,
             visualization,
             unevaluated.expressionId,
-            expressionValue
+            expressionValue,
+            deliver
           )
       }
     } catch {
@@ -1281,7 +1307,8 @@ object ProgramExecutionSupport {
     syncState: UpdatesSynchronizationState,
     visualization: Visualization,
     expressionId: UUID,
-    expressionValue: AnyRef
+    expressionValue: AnyRef,
+    deliver: (=> Unit) => Unit = send => send
   )(implicit ctx: RuntimeContext): Unit = {
     val visualizationResult =
       executeVisualization(
@@ -1291,13 +1318,17 @@ object ProgramExecutionSupport {
         expressionId,
         expressionValue
       )
-    sendVisualizationUpdate(
-      visualizationResult,
-      contextId,
-      syncState,
-      visualization.id,
-      expressionId,
-      expressionValue
+    // a sampled body value is sent only while its entry is stored (Note [A
+    // Body Visualization Shows The Stored Entry] in CallSamplesOfRun)
+    deliver(
+      sendVisualizationUpdate(
+        visualizationResult,
+        contextId,
+        syncState,
+        visualization.id,
+        expressionId,
+        expressionValue
+      )
     )
   }
 

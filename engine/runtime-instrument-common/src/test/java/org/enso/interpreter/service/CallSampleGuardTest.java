@@ -42,6 +42,35 @@ public class CallSampleGuardTest {
     assertEquals(Set.of(host, other), cache.keySet());
   }
 
+  // round 3, item 6: run 2 protects X, run 3 replays X's selection and protects only Y; run 1 must
+  // still not write X back while run 2 counts
+  @Test
+  public void aLaterProtectionDoesNotLiftAnEarlierOne() {
+    var guard = new CallSampleGuard();
+    var cache = new ConcurrentHashMap<UUID, String>();
+    var x = UUID.randomUUID();
+    var y = UUID.randomUUID();
+    guard.protect(2, Set.of(x), () -> cache.remove(x));
+    guard.protect(3, Set.of(y), () -> cache.remove(y));
+
+    assertFalse(put(guard, cache, x, 1));
+    assertFalse(put(guard, cache, y, 2));
+    assertTrue(put(guard, cache, x, 2));
+    assertEquals(Set.of(x), cache.keySet());
+  }
+
+  @Test
+  public void aProtectionEndsWithItsRun() {
+    var guard = new CallSampleGuard();
+    var cache = new ConcurrentHashMap<UUID, String>();
+    var x = UUID.randomUUID();
+    guard.protect(2, Set.of(x), () -> cache.remove(x));
+    assertFalse(put(guard, cache, x, 1));
+
+    guard.release(2);
+    assertTrue(put(guard, cache, x, 1));
+  }
+
   @Test
   public void aContextWithoutProtectionWritesEverything() {
     var guard = new CallSampleGuard();

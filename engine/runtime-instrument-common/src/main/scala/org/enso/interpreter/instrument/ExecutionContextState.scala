@@ -111,6 +111,8 @@ object CallSampleParams {
   *                 is unchanged: false only for a run that did not look
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
+  * @param moduleIr the IR of the lambda's module the values are of, if any
+  *                 (every edit gives the module a new IR)
   * @param seenLambda for `notFound`: the IR id of the lambda the id named when
   *                   the run looked, if any
   */
@@ -119,7 +121,8 @@ final case class StoredSample(
   resolved: Boolean,
   values: Map[ExpressionId, AnyRef],
   bodyIds: Set[ExpressionId],
-  seenLambda: Option[java.util.UUID] = None
+  seenLambda: Option[java.util.UUID] = None,
+  moduleIr: AnyRef                   = null
 ) {
 
   /** Whether this sample answers a selection of the given call. */

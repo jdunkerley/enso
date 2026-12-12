@@ -215,6 +215,9 @@ public final class ExecutionService {
                   funCallCallback,
                   onExecutedVisualizationCallback,
                   this.context.isProgressReportEnabled() ? onComputedCallback : null);
+          if (callSampleRunOrNull != null) {
+            callbacks.runUncountedWith(callSampleRunOrNull::runUncounted);
+          }
           // Note [Counting The Calls Of A Sampled Lambda] in IdExecutionInstrument; without a
           // selection nothing changes
           var callTarget = call.getFunction().getCallTarget();

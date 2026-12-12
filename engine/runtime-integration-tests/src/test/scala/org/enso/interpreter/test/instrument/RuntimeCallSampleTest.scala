@@ -3131,7 +3131,9 @@ class RuntimeCallSampleTest
     for (
       secondLine <- Seq(
         "SECOND",
-        "IO.println (SECOND)\n    first"
+        "IO.println (SECOND)\n    first",
+        // round 3, s6: a true alias of the lambda is still followed
+        "g = f\n    (log \"second\" [100, 200]).map g"
       )
     ) {
       val program   = nonBindingHostProgram(secondLine)
@@ -3252,7 +3254,8 @@ class RuntimeCallSampleTest
          |""".stripMargin,
       Seq(
         ("other", "other = helper prices", "helper prices"),
-        ("lambda", "item-> item * 2", "item-> item * 2")
+        ("lambda", "item-> item * 2", "item-> item * 2"),
+        ("body", "item-> item * 2", "item * 2")
       ),
       trailer = "\nhelper xs = xs.map item-> item * 2\n"
     )
@@ -3263,6 +3266,8 @@ class RuntimeCallSampleTest
     briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
       sampled(lambdaId, 2, 3)
     )
+    val (visBody, served) = attachServed(contextId, program.id("body"))
+    visualizationTexts(served, visBody) shouldEqual Seq("16")
 
     // `main` is renamed: the bottom frame fails
     val at = program.position("main =")
@@ -3272,6 +3277,12 @@ class RuntimeCallSampleTest
       case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) =>
     }
     briefs(responses) shouldEqual Seq(notEvaluated(lambdaId, 2))
+    // round 3, item 1a: the body visualization is told there is no value,
+    // when the entry is sent and when one is attached after it
+    val (_, rest) = drainFor(contextId)
+    visualizationFailures(responses ++ rest, visBody) should have size 1
+    val (visLater, later) = attachServed(contextId, program.id("body"))
+    visualizationFailures(later, visLater) should have size 1
   }
 
   /** Whether a visualization was told it failed. */
@@ -3362,6 +3373,316 @@ class RuntimeCallSampleTest
       sampled(program.id("outer"), 2, 2),
       sampled(program.id("inner"), 1, 2)
     )
+  }
+
+  // === Council round 3 =====================================================
+
+  // s6: a name bound to what a call taking the lambda returns is not a name
+  // of the lambda, so a return line using it does not stop the replay
+  it should "replay a stored sample when the return line only uses the hosts' results" in {
+    val program   = twoPlacesProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    val first    = sampleOf(setCallSamples(contextId, lambdaId -> 3), lambdaId)
+    context.out.reset()
+    val again = sampleOf(recompute(contextId), lambdaId)
+    again.snapshot shouldEqual first.snapshot
+    outputCount("first") shouldEqual 0
+    outputCount("second") shouldEqual 0
+  }
+
+  // item 1b: a visualization registered while the answering run goes on, on
+  // an expression the sampled call does not evaluate, is told so
+  it should "fail a body visualization deferred during the run when its expression has no value" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 300\n        r = if item > 10 then item * 2 else item - 1\n        r"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda), ("big", lambda, "item * 2")),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 3)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    // call 2 (8) takes the other branch; the visualization comes while the
+    // run that answers it is in the lambda
+    context.out.reset()
+    sendCallSamples(contextId, lambdaId -> 2)
+    awaitBodyRuns(1)
+    val visualizationId = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.AttachVisualization(
+          visualizationId,
+          program.id("big"),
+          Api.VisualizationConfiguration(
+            contextId,
+            Api.VisualizationExpression
+              .Text(moduleName, "x -> x.to_text", Vector()),
+            moduleName
+          )
+        )
+      )
+    )
+    val received  = receiveUntilVisualized(visualizationId)
+    val (_, rest) = drainFor(contextId)
+    visualizationTexts(received ++ rest, visualizationId) shouldBe empty
+    visualizationFailures(received ++ rest, visualizationId) should have size 1
+  }
+
+  // item 2: a run that publishes an entry the client has stepped away from
+  // does not feed the visualization attached for the new step
+  it should "not send an old entry's value to a visualization attached for the next step" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n",
+      trailer =
+        "\nslow_text x =\n    IO.println \"slow\"\n    Thread.sleep 2000\n    x.to_text\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 2)
+    receiveExecution(contextId)
+    // a slow visualization on the body: the publisher waits in it
+    attachServed(contextId, program.id("gross"), "x -> slow_text x")
+    furtherRuns(contextId)
+
+    // a live run (not aborted) counts call 2 again and starts publishing ...
+    context.out.reset()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          Some(
+            Api.InvalidatedExpressions.Expressions(
+              Vector(program.id("result")),
+              "test"
+            )
+          ),
+          Some(Api.ExecutionEnvironment.Live()),
+          Seq()
+        )
+      )
+    )
+    val deadline = System.currentTimeMillis() + 60000
+    while (outputCount("slow") < 1) {
+      if (System.currentTimeMillis() > deadline) fail("No publication")
+      Thread.sleep(20)
+    }
+    // ... when the client steps to call 3 and attaches a visualization
+    sendCallSamples(contextId, lambdaId -> 3)
+    val visualizationId = UUID.randomUUID()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.AttachVisualization(
+          visualizationId,
+          program.id("gross"),
+          Api.VisualizationConfiguration(
+            contextId,
+            Api.VisualizationExpression
+              .Text(moduleName, "x -> x.to_text", Vector()),
+            moduleName
+          )
+        )
+      )
+    )
+    val received  = receiveUntilVisualized(visualizationId)
+    val (_, rest) = drainFor(contextId)
+    // call 3 is 20: only its value, never call 2's 16
+    visualizationTexts(received ++ rest, visualizationId) shouldEqual Seq("40")
+  }
+
+  // item 3: a one-shot InFrame evaluation is not the program's: a call of the
+  // sampled lambda it makes is not counted
+  it should "not count a call of the sampled lambda made by an InFrame evaluation" in {
+    val program = new Program(
+      s"""    prices = [1, 2, 3]
+         |    b = item-> item * 10
+         |    k = 0
+         |    result = prices.map b
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("lambda", "item-> item * 10", "item-> item * 10"),
+        ("k", "k = 0", "0")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    briefs(setCallSamples(contextId, lambdaId -> 1)) shouldEqual Seq(
+      sampled(lambdaId, 1, 3)
+    )
+    val (_, responses) = attach(
+      contextId,
+      program.id("k"),
+      Api.VisualizationExpression.InFrame("(b 99).to_text")
+    )
+    briefs(responses) shouldEqual Seq(sampled(lambdaId, 1, 3))
+  }
+
+  // item 5: stepping the outer lambda makes the host run again, so the
+  // inner selection is counted again within the new outer call
+  it should "not replay an inner selection when the outer one's step runs the shared host" in {
+    val outer = "row->\n        row.map item-> item * 2"
+    val program = new Program(
+      s"""    rows = [[], [10, 20, 30]]
+         |    result = rows.map $outer
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"rows.map $outer", s"rows.map $outer"),
+        ("outer", outer, outer),
+        ("inner", "item-> item * 2", "item-> item * 2")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val outerId = program.id("outer")
+    val innerId = program.id("inner")
+    briefs(setCallSamples(contextId, outerId -> 2, innerId -> 1)) should
+    contain theSameElementsAs Seq(
+      sampled(outerId, 2, 2),
+      sampled(innerId, 1, 3)
+    )
+    briefs(setCallSamples(contextId, outerId -> 1, innerId -> 1)) should
+    contain theSameElementsAs Seq(
+      sampled(outerId, 1, 2),
+      notReached(innerId, 1, 0)
+    )
+  }
+
+  // s3: a stored value of a module compiled again since is not served; a
+  // run answers the selection again (an edit sent without running it)
+  it should "not serve a body value stored before the module was compiled again" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+    val at     = program.position("rate = 2")
+    val rateAt = program.code.indexOf("rate = 2") + 7
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(
+            model.TextEdit(
+              model.Range(
+                model.Position(at.line, at.character + 7),
+                model.Position(at.line, at.character + 8)
+              ),
+              "3"
+            )
+          ),
+          // compiled with the edit (the id map, as the IDE sends), not run
+          execute = false,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(rateAt, rateAt + 1) -> program.id("rate")
+              )
+            )
+          )
+        )
+      )
+    )
+    furtherRuns(contextId)
+    val (visGross, served) = attachServed(contextId, program.id("gross"))
+    val (_, rest)          = drainFor(contextId)
+    // the old entry is not served: a run answers the selection again
+    (served ++ rest).count {
+      case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
+      case _                                                   => false
+    } shouldEqual 1
+    visualizationTexts(served ++ rest, visGross) should have size 1
+  }
+
+  // a set equal in content to the one in force updates the revision and runs
+  // nothing; the next run answers under the new revision
+  it should "answer an unchanged set sent with a new revision at the next run, replayed" in {
+    val program   = countedMapProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    val first    = sampleOf(setCallSamples(contextId, lambdaId -> 2), lambdaId)
+
+    // (a) accepted, and no run
+    setCallSamplesNoRun(contextId, lambdaId -> 2)
+    val revision = nextRevision
+    // (b), (c) the next run replays the kept entry under the new revision
+    context.out.reset()
+    val responses = recompute(contextId)
+    revisionIn(responses) shouldEqual revision
+    samplesIn(responses) shouldEqual Vector(first)
+    bodyRuns shouldEqual 0
+  }
+
+  it should "answer an unchanged set sent with a new revision after an interrupted run" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        Thread.sleep 100\n        item * rate"
+    val program = new Program(
+      s"""    prices = (1.up_to 21).to_vector
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(("lambda", lambda, lambda)),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.Thread\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    // the run answering the selection is interrupted
+    context.out.reset()
+    sendCallSamples(contextId, lambdaId -> 2)
+    awaitBodyRuns(3)
+    val interrupt = UUID.randomUUID()
+    context.send(
+      Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+    )
+    sampleUpdates(receiveInterrupted(contextId, interrupt)) shouldBe empty
+    furtherRuns(contextId)
+
+    setCallSamplesNoRun(contextId, lambdaId -> 2)
+    val revision  = nextRevision
+    val responses = recompute(contextId)
+    revisionIn(responses) shouldEqual revision
+    briefs(responses) shouldEqual Seq(sampled(lambdaId, 2, 20))
   }
 
   // === Benchmark ===========================================================
