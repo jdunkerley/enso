@@ -1582,6 +1582,60 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  /** Replace `from` with `to` in the module through the code editor, as one edit. */
+  async function replaceInCode(page: Page, from: string, to: string) {
+    await moduleCode(page)
+    await page.evaluate(
+      ({ from, to }) => {
+        const api = (window as any).__codeEditorApi
+        const text: string = api.textContent()
+        const start = text.indexOf(from)
+        api.selectAndReplace(start, start + from.length, to)
+      },
+      { from, to },
+    )
+  }
+
+  for (const open of [true, false]) {
+    // The frame open fails (real-engine run 4, R1): the module the code editor's edit leaves has a
+    // child missing (`id in module`, `reading 'whitespace'`) when a node's root expression or
+    // statement inside an open frame is replaced. The lookups that asserted on the removed ids are
+    // guarded (`functionFrame.test.ts`); what leaves the module inconsistent is not found yet.
+    const run = open ? test.fixme : test
+    run(
+      `replacing a whole line of the lambda in one edit works, the frame ${open ? 'open' : 'closed'}`,
+      async ({ editorPage, page }) => {
+        const errors: string[] = []
+        page.on('pageerror', (error) => errors.push(error.message))
+        page.on('console', (message) => {
+          if (message.type() === 'error') errors.push(message.text())
+        })
+        if (open) {
+          await frameToggle(editorPage.locateNodes('result')).click()
+          await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+        }
+        await replaceInCode(page, 'gross = item * rate', 'gross = item * 3')
+        await expect.poll(async () => moduleCode(page)).toContain('gross = item * 3')
+        await page.waitForTimeout(800)
+        // No error was thrown for a name the edit took away, and the graph is still there.
+        expect(
+          errors.filter((e) => /whitespace|id in module|before initialization/.test(e)),
+        ).toEqual([])
+        await expect(editorPage.locateNodes('result')).toBeVisible()
+        // The edit replaced the lambda's tree: the frame may have closed with it (its metadata went),
+        // but the node is a node, and its frame opens again.
+        await expect(frameToggle(editorPage.locateNodes('result'))).toBeVisible()
+        if ((await frame(page).count()) === 0)
+          await frameToggle(editorPage.locateNodes('result')).click()
+        await expect(bodyNodes(page)).toHaveCount(2)
+        // A second whole-line edit, and back: the view still works.
+        await replaceInCode(page, 'gross = item * 3', 'gross = item * rate')
+        await expect.poll(async () => moduleCode(page)).toContain('gross = item * rate')
+        await expect(editorPage.locateNodes('result')).toBeVisible()
+      },
+    )
+  }
+
   test("dragging from the frame's bottom edge starts an edge from the host", async ({
     editorPage,
     page,

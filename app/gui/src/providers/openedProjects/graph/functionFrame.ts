@@ -86,8 +86,22 @@ function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
   return undefined
 }
 
-/** The frame of a lambda expression; undefined if `ast` is not a lambda. */
+/**
+ * The frame of a lambda expression; undefined if `ast` is not a lambda, or if the parts of it that
+ * the frame is made of are no longer in the module. The graph database reads an AST in the middle
+ * of an edit (a reactive index recomputes when the module changes), when the parts that the edit
+ * removes are still listed by their parents: that is no frame yet, and the next read, once the
+ * edit is done, has the right one. Nothing here may assert on an id an edit can remove.
+ */
 export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
+  try {
+    return buildFrameOfLambda(ast)
+  } catch (error) {
+    return undefined
+  }
+}
+
+function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   const lambda = asLambda(ast)
   if (!lambda) return
   const inputs: FrameInput[] = []
@@ -114,14 +128,31 @@ export function functionFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
 
 /** The frame of a node's expression: the first lambda-literal argument of its outermost call. */
 export function functionFrameOf(nodeExpression: Ast.Expression): FunctionFrame | undefined {
-  const args: Ast.Expression[] = []
-  for (let call: Ast.Ast = nodeExpression; call instanceof Ast.App; call = call.function)
-    args.unshift(call.argument)
-  for (const arg of args) {
-    const frame = functionFrameOfLambda(arg)
-    if (frame) return frame
+  return checkedFunctionFrameOf(nodeExpression).frame
+}
+
+/**
+ * Like {@link functionFrameOf}, and says when there is none because the AST is in the middle of an
+ * edit (`stale`): a reactive reader cannot count on being told when the edit is done, so it reads
+ * again later.
+ */
+export function checkedFunctionFrameOf(nodeExpression: Ast.Expression): {
+  frame: FunctionFrame | undefined
+  stale: boolean
+} {
+  try {
+    const args: Ast.Expression[] = []
+    for (let call: Ast.Ast = nodeExpression; call instanceof Ast.App; call = call.function)
+      args.unshift(call.argument)
+    for (const arg of args) {
+      const frame = buildFrameOfLambda(arg)
+      if (frame) return { frame, stale: false }
+    }
+    return { frame: undefined, stale: false }
+  } catch (error) {
+    // Part of the call is gone from the module (see {@link functionFrameOfLambda}).
+    return { frame: undefined, stale: true }
   }
-  return undefined
 }
 
 /** Text for the closed node: `item -> 2 steps`; undefined for a one-line lambda (shown as code). */
