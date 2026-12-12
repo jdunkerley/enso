@@ -839,3 +839,38 @@ test('an acknowledgment that is lost leaves the held set unknown, and closing th
     ctx.context.setCallSample(LAMBDA, null)
     await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([]), { timeout: 3000 })
   }))
+
+test('a set refused for good is reported as not reported, with the reason, until the set changes', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 1, code: 2008 } })
+    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+    ctx.context.setCallSample(LAMBDA, 2)
+    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
+    // The set changes, and is taken: the frame is reported on again.
+    ctx.context.setCallSample(LAMBDA, 3)
+    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+  }))
+
+test('a request that keeps failing is given up on after a few retries, with one report', () =>
+  withConsoleSilenced(async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const ctx = setup({ failSetCallSamples: { times: 1000 } })
+      ctx.context.setCallSample(LAMBDA, 2)
+      await vi.waitFor(() => expect(ctx.sampleRequests().length).toBeGreaterThan(0))
+      for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(31_000)
+      const sent = ctx.sampleRequests().length
+      expect(sent).toBeLessThanOrEqual(12)
+      expect(ctx.context.callSamplesNotReported).toBeDefined()
+      // No more attempts, however long it waits.
+      for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(31_000)
+      expect(ctx.sampleRequests()).toHaveLength(sent)
+      // A changed set is tried again.
+      ctx.context.setCallSample(LAMBDA, 3)
+      await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(sent + 1))
+    } finally {
+      vi.useRealTimers()
+    }
+  }))

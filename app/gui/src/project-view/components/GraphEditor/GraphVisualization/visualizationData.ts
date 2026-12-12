@@ -91,6 +91,7 @@ export function useVisualizationData({
 
   const defaultVisualizationRaw = projectStore.useVisualizationData(
     configForGettingDefaultVisualization,
+    true,
   ) as ShallowRef<Result<{ library: { name: string } | null; name: string } | undefined>>
 
   const defaultVisualizationForCurrentNodeSource = computed<VisualizationIdentifier | undefined>(
@@ -160,7 +161,7 @@ export function useVisualizationData({
     }),
     true,
   )
-  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig)
+  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig, true)
 
   // When a node visualization switches preprocessors, the old payload can remain visible until the
   // new attachment starts producing updates. Keep the visualization in loading state during that gap.

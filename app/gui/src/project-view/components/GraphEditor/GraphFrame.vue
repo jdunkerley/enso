@@ -49,6 +49,8 @@ const notFound = computed(() => sample.value?.state === 'notFound')
 const failedCalls = computed(() => counts.value?.failedCalls ?? 0)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
+// An engine that refused the selections, or kept failing to take them, does not report them either.
+const notReportedReason = computed(() => project.executionContext.callSamplesNotReported)
 const totalCalls = computed(() => {
   const total = counts.value?.totalCalls
   return total != null && total > 0 ? total : undefined
@@ -127,10 +129,14 @@ onUnmounted(() =>
   >
     <div class="controls" :style="controlsStyle">
       <span
-        v-if="samplingUnsupported"
+        v-if="samplingUnsupported || notReportedReason"
         class="label"
         data-testid="frame-calls-not-reported"
-        title="This engine does not report the calls of a function: the body shows the values it sends."
+        :title="
+          samplingUnsupported ?
+            'This engine does not report the calls of a function: the body shows the values it sends.'
+          : notReportedReason
+        "
         v-text="'calls not reported'"
       />
       <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />

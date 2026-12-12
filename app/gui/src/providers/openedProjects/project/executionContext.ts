@@ -218,6 +218,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   /** What is known of the lambdas in {@link desiredCallSamples}. */
   private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
   private callSampleFailureReported = false
+  private readonly _callSamplesNotReported = ref<string>()
   /**
    * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
    * `setCallSamples` with "method not found"); reset with the context.
@@ -365,6 +366,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   setCallSample(lambdaId: ExternalId, call: number | null) {
     if (this.desiredCallSamples.get(lambdaId) === (call ?? undefined)) return
     this.callSampleRevision++
+    this._callSamplesNotReported.value = undefined
+    this.callSampleFailedSyncs = 0
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
       this._frameSamples.delete(lambdaId)
@@ -401,6 +404,16 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     return this._callSamplingUnsupported.value
   }
 
+  /**
+   * Why the engine does not report the calls of the selections, when it was asked and cannot: it
+   * refused the set (an invalid selection, no right to modify the context), or the request kept
+   * failing until it was given up on. Undefined otherwise; cleared when the set changes, and
+   * when the context is recreated.
+   */
+  get callSamplesNotReported(): string | undefined {
+    return this._callSamplesNotReported.value
+  }
+
   private markCallSamplingUnsupported() {
     if (this._callSamplingUnsupported.value) return
     this._callSamplingUnsupported.value = true
@@ -420,6 +433,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.callSampleRetryTimer = undefined
     this.callSampleFailedSyncs = 0
     this.callSampleFailureReported = false
+    this._callSamplesNotReported.value = undefined
     if (this.desiredCallSamples.size === 0) return
     this.callSampleRevision++
     for (const [id, sample] of this._frameSamples) {
@@ -562,6 +576,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    */
   private scheduleCallSampleRetry() {
     if (this.callSampleRetryTimer != null || this.abort.signal.aborted) return
+    if (this.callSampleFailedSyncs >= CALL_SAMPLE_RETRY_LIMIT) {
+      // Given up on, not retried every 30 s for ever: the frames say so, and a changed set is sent.
+      if (this._callSamplesNotReported.value == null) {
+        console.warn('Giving up on the call sample request: it keeps failing.')
+        this._callSamplesNotReported.value = 'The engine did not answer the request for the calls.'
+      }
+      return
+    }
     const delay = Math.min(
       CALL_SAMPLE_RETRY_FIRST_MS * 2 ** this.callSampleFailedSyncs,
       CALL_SAMPLE_RETRY_MAX_MS,
@@ -712,6 +734,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             state.callSampleRevision = revision
             state.heldSelections = held
             state.refusedSelections = null
+            this._callSamplesNotReported.value = undefined
             // The engine runs when a selection is added or its call changes; a removal runs
             // nothing, nor does a set whose selections it already held. Where it runs nothing (or
             // it is not known what it held), the selections that wait for the new revision ask for
@@ -742,8 +765,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           // `scheduleCallSampleRetry`), or by the next synchronisation. Not when it cannot succeed
           // (an invalid selection, no right to modify the context): the next change of the set sends
           // it again.
-          if (isRefusedForGood(result.error)) state.refusedSelections = selectionsKey
-          else this.scheduleCallSampleRetry()
+          if (isRefusedForGood(result.error)) {
+            state.refusedSelections = selectionsKey
+            this._callSamplesNotReported.value = `The engine refused the selected calls: ${result.error.message()}`
+          } else this.scheduleCallSampleRetry()
           return Ok()
         }
         if (state.recomputePending) {
@@ -875,6 +900,8 @@ export interface FrameSample {
 
 /** The delay before the first retry of a call sample request that failed. */
 const CALL_SAMPLE_RETRY_FIRST_MS = 500
+/** How many times in a row a failing request is retried before it is given up on. */
+const CALL_SAMPLE_RETRY_LIMIT = 8
 /** The longest delay between retries of a call sample request that keeps failing. */
 const CALL_SAMPLE_RETRY_MAX_MS = 30_000
 

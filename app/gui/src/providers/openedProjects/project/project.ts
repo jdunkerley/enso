@@ -214,13 +214,19 @@ export function createProjectStore(
     return keyedConfiguration(configuration, () => (id) => frameSampleKey.value(id, requireValue))
   }
 
+  /**
+   * The data of a visualization. The configuration is keyed here (see {@link keyConfiguration});
+   * a caller that keyed it itself, to know when it changes, says so with `keyed`, and it is not
+   * keyed again.
+   */
   function useVisualizationData(
     unkeyed: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    keyed = false,
   ): Ref<Result<unknown> | null> {
     const visId = ref<Uuid>()
     // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
     // text) is for the sampled call: none while there is none, a new slot for each call.
-    const configuration = keyConfiguration(unkeyed)
+    const configuration = keyed ? unkeyed : keyConfiguration(unkeyed)
 
     watch(
       configuration,
