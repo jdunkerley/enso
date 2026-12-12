@@ -187,3 +187,15 @@ test('height, colour and display mode are not set on a body node', () => {
   assert(hostId != null)
   expect(ctx.mod.get(hostId).nodeMetadata.get('colorOverride')).toBe('#ff0000')
 })
+
+test('reordering for an edge to or from a body node does nothing: it is no line of the method', () => {
+  const { store, nodeId, ast, mod } = setup()
+  const before = ast.code()
+  // `ensureCorrectNodeOrder` would swap the method's last two lines for a node it did not find.
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('grossExpr'), nodeId('rate'))).toBe(false)
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('rate'), nodeId('grossExpr'))).toBe(false)
+  expect(ast.code()).toBe(before)
+  expect(store.isFrameBodyNode(nodeId('grossExpr'))).toBe(true)
+  expect(store.isFrameBodyNode(nodeId('rate'))).toBe(false)
+  expect(store.isFrameBodyNode(undefined)).toBe(false)
+})

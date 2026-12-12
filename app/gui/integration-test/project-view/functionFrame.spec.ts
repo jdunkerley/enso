@@ -15,6 +15,7 @@ import {
   setMockOpenFrames,
   visualizationSlotsOf,
 } from 'integration-test/mock/lsHandler'
+import * as locate from 'integration-test/project-view/locate'
 import {
   anyVisualization,
   frameBodyNodes as bodyNodes,
@@ -1408,6 +1409,59 @@ test.describe('Function frames: the host edge', () => {
     await expect(componentBrowser(page)).toBeHidden()
     await page.mouse.move(5, 5)
     await expect(button).toBeHidden()
+  })
+
+  /** The module's code, read through the code editor (opened first). */
+  async function moduleCode(page: Page): Promise<string> {
+    if (!(await page.locator('.CodeEditor').isVisible())) {
+      await page.keyboard.press('ControlOrMeta+`')
+      await expect(page.locator('.CodeEditor')).toBeVisible()
+    }
+    return page.evaluate(() => (window as any).__codeEditorApi.textContent())
+  }
+
+  test('an edge dropped on a port of a body node changes nothing: the body is read-only', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const before = await moduleCode(page)
+    const port = body.nth(0).getByText('rate', { exact: true })
+    const target = async () => {
+      const box = (await port.boundingBox())!
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    // From an outside node's output port.
+    const total = editorPage.locateNodes('total')
+    await total.hover()
+    const from = await locate.outputPortCoordinates(page, total)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    const to = await target()
+    await page.mouse.move(to.x, to.y, { steps: 8 })
+    // The port does not take the edge: it is not a drop target.
+    await expect(body.nth(0).locator('.WidgetPort.newToConnect')).toHaveCount(0)
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
+
+    // From the host's own frame band.
+    const frameBox = (await frame(page).boundingBox())!
+    await page.mouse.move(5, 5)
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    await page.mouse.down()
+    const to2 = await target()
+    await page.mouse.move(to2.x, to2.y, { steps: 8 })
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
   })
 
   test("dragging from the frame's bottom edge starts an edge from the host", async ({

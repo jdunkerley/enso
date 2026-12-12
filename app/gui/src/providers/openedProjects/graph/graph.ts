@@ -446,9 +446,12 @@ export function createGraphStore(
       ),
   })
 
-  /** Whether the node is a line of a function frame: read-only, and laid out by its frame. */
-  function isFrameBodyNode(nodeId: NodeId): boolean {
-    return db.nodeIdToNode.get(nodeId)?.frameHost != null
+  /**
+   * Whether the node is a line of a function frame: read-only, laid out by its frame, and no edge
+   * connects to or from it.
+   */
+  function isFrameBodyNode(nodeId: NodeId | undefined): boolean {
+    return nodeId != null && db.nodeIdToNode.get(nodeId)?.frameHost != null
   }
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
@@ -818,8 +821,9 @@ export function createGraphStore(
     return getPortPrimaryInstance(id)?.expectedType.value
   }
 
+  // A port of a body node is no drop target: the hover over it highlights nothing.
   function isPortEnabled(id: PortId): boolean {
-    return getPortRelativeRect(id) != null
+    return getPortRelativeRect(id) != null && !isFrameBodyNode(getPortNodeId(id))
   }
 
   /**
@@ -934,8 +938,8 @@ export function createGraphStore(
     const lines = body.lines
     const sourceIdx = lines.findIndex((line) => line.statement?.node.id === sourceExpr)
     const targetIdx = lines.findIndex((line) => line.statement?.node.id === targetExpr)
-    assert(sourceIdx != null)
-    assert(targetIdx != null)
+    // A node that is not a line of the method (a body node of a frame, say) cannot be reordered.
+    if (sourceIdx < 0 || targetIdx < 0) return false
 
     // If source is placed after its new target, the nodes needs to be reordered.
     if (sourceIdx > targetIdx) {
@@ -1045,6 +1049,7 @@ export function createGraphStore(
     getOutputPortNodeId,
     getSourceNodeId,
     isPortEnabled,
+    isFrameBodyNode,
     updatePortValue,
     setEditedNode,
     isConnectedSource,
