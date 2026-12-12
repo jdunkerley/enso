@@ -10,8 +10,12 @@ interface MessageWidthOptions {
   target: WatchSource<HTMLElement | undefined>
   /** The scene's scale, read when the size is reported (a change of scale is no resize). */
   scale: () => number
-  /** Whether the node shows its message. Derived from the AST and the engine's values. */
-  shown: WatchSource<boolean>
+  /**
+   * Whether the node shows its message. Derived from the AST and the engine's values. `undefined`:
+   * not known for now (the values are hidden while a step is awaited), and the width reported last
+   * stays, so that the frame is laid out as it was.
+   */
+  shown: WatchSource<boolean | undefined>
   /** Report the width in scene px, or `undefined` when there is none to reserve. */
   report: (width: number | undefined) => void
 }
@@ -38,7 +42,12 @@ export function useNodeMessageWidth({ target, scale, shown, report }: MessageWid
     immediate: true,
     flush: 'sync',
   })
-  watch([size, shown], ([size, shown]) => report(shown && !size.isZero() ? size.x : undefined), {
-    immediate: true,
-  })
+  watch(
+    [size, shown],
+    ([size, shown]) => {
+      if (shown === undefined) return
+      report(shown && !size.isZero() ? size.x : undefined)
+    },
+    { immediate: true },
+  )
 }

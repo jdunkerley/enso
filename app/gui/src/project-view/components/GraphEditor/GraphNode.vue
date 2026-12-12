@@ -258,7 +258,11 @@ useNodeMessageWidth({
   scale: () => scale.value,
   // Only where the width is laid out around (see the measurement above): an ordinary node reads
   // nothing here.
-  shown: () => (readonly.value || openFrameLayout.value != null) && visibleMessage.value != null,
+  // While the values are hidden (a step is awaited) the width stays: the frame does not narrow.
+  shown: () =>
+    frameValuesHidden.value ? undefined : (
+      (readonly.value || openFrameLayout.value != null) && visibleMessage.value != null
+    ),
   report: (width) => {
     if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
     else graph.nodeMessageWidths.delete(nodeId.value)
