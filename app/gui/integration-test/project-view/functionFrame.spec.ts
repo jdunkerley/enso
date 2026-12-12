@@ -1759,6 +1759,57 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  // Real-engine run 5: a click inside an open frame left the host selected (the click on its arrow
+  // selected it, and a body node stops the pointer from reaching the canvas), so Delete removed the
+  // whole host line. A click inside the frame clears the selection, as a click on the canvas does.
+  const insideTargets: { name: string; target: (page: Page) => Locator }[] = [
+    { name: 'a body node', target: (page) => bodyNodes(page).first() },
+    {
+      name: 'a widget of a body node',
+      target: (page) => bodyNodes(page).first().locator('.WidgetPort').first(),
+    },
+    { name: 'the frame background', target: (page) => frame(page) },
+    { name: 'an input chip', target: (page) => frameInputs(page).first() },
+    { name: 'the return chip', target: (page) => frameReturn(page) },
+    { name: 'the call picker', target: (page) => frameStepper(page) },
+  ]
+  for (const { name, target, host } of insideTargets.flatMap((t) => [
+    { ...t, host: false },
+    { ...t, name: `${t.name} (the host selected before)`, host: true },
+  ])) {
+    test(`a click on ${name} of an open frame, then Delete and Backspace, deletes nothing`, async ({
+      editorPage,
+      page,
+    }) => {
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      if (host) {
+        await locate.graphNodeIcon(editorPage.locateNodes('result')).click()
+        await expect(selectedNodes(page)).toHaveCount(1)
+      }
+      const before = await moduleCode(page)
+      const box = (await target(page).boundingBox())!
+      await page.mouse.click(box.x + 3, box.y + box.height / 2)
+      await expect(selectedNodes(page)).toHaveCount(0)
+      await page.keyboard.press(DELETE_KEY)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(300)
+      expect(await moduleCode(page)).toBe(before)
+    })
+  }
+
+  test('a click on the host node selects it, and Delete deletes it', async ({
+    editorPage,
+    page,
+  }) => {
+    await frameToggle(editorPage.locateNodes('result')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await locate.graphNodeIcon(editorPage.locateNodes('result')).click()
+    await expect(selectedNodes(page)).toHaveCount(1)
+    await page.keyboard.press(DELETE_KEY)
+    await expect(editorPage.locateNodes('result')).toHaveCount(0)
+  })
+
   /** Replace `from` with `to` in the module through the code editor, as one edit. */
   async function replaceInCode(page: Page, from: string, to: string) {
     await moduleCode(page)

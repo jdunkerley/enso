@@ -21,6 +21,12 @@ interface BaseSelectionOptions<T> {
   onSoleSelected?: (element: T) => void
   onDeselected?: (element: T) => void
   toSorted?: (elements: Iterable<T>) => Iterable<T>
+  /**
+   * Whether a click (a brush that has not been dragged: a point) in the element's rectangle hits
+   * it. A brush that is dragged selects by its overlap with the rectangle, as always. For an
+   * element whose rectangle is more than what a click on it means (a node with its frame open).
+   */
+  pointHit?: (element: T) => boolean
 }
 interface SelectionPackingOptions<T, PackedT> {
   /**
@@ -61,6 +67,7 @@ export function useSelection<T, PackedT>(
     onSoleSelected: () => {},
     onDeselected: () => {},
     toSorted: identity,
+    pointHit: () => true,
   }
   const PACKING_DEFAULTS: SelectionPackingOptions<T, T> = {
     pack: (element: T) => element,
@@ -87,6 +94,7 @@ function useSelectionImpl<T, PackedT>(
     onSoleSelected,
     onDeselected,
     toSorted,
+    pointHit,
   }: Required<BaseSelectionOptions<T>>,
   { pack, unpack }: SelectionPackingOptions<T, PackedT>,
 ) {
@@ -191,7 +199,9 @@ function useSelectionImpl<T, PackedT>(
     const top = Math.min(a.y, b.y) - navigatorSpaceMargin
     const bottom = Math.max(a.y, b.y) + navigatorSpaceMargin
     const intersectingElements = new Set<T>()
+    const isPoint = a.equals(b)
     for (const [id, rect] of elementRects) {
+      if (isPoint && !pointHit(id)) continue
       const rectLeft = rect.pos.x
       const rectRight = rectLeft + rect.size.x
       const rectTop = rect.pos.y

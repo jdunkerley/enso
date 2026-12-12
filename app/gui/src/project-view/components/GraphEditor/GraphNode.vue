@@ -725,6 +725,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :data-testid="readonly ? 'frame-body-node' : undefined"
     :title="unobservedReason"
     :data-not-observed="unobservedReason"
+    @pointerdown.capture="readonly && nodeSelection?.deselectAll()"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />

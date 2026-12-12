@@ -5,6 +5,7 @@ import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import { FRAME_PADDING_X, RETURN_LABEL } from '$/providers/openedProjects/graph/frameLayout'
+import { useGraphSelection } from '@/providers/graphSelection'
 import { computed, onUnmounted, watch } from 'vue'
 
 /**
@@ -18,6 +19,7 @@ const props = defineProps<{ openFrame: OpenFrame }>()
 
 const graph = useGraphStore()
 const project = useProjectStore()
+const selection = useGraphSelection(true)
 // Testing hook: an integration test makes the next frame fail to render once, to check that the
 // error boundary's "Try again" brings the graph back.
 if ((window as any)._mockFrameRenderError === true) {
@@ -127,7 +129,9 @@ onUnmounted(() =>
     data-testid="function-frame"
     :data-frame-host="openFrame.hostId"
   >
-    <div class="controls" :style="controlsStyle">
+    <!-- The call picker stops the pointer from reaching the canvas: the click clears the selection
+         as a click on the canvas does, or Delete would act on a node selected before. -->
+    <div class="controls" :style="controlsStyle" @pointerdown.capture="selection?.deselectAll()">
       <span
         v-if="samplingUnsupported || notReportedReason"
         class="label"

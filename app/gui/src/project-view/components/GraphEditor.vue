@@ -229,6 +229,9 @@ const nodeSelection = provideGraphSelection(
     // A node inside a function frame is read-only: it cannot be selected, so not moved or deleted.
     isValid: (id) =>
       graphStore.db.isNodeId(id) && graphStore.db.nodeIdToNode.get(id)?.frameHost == null,
+    // The rectangle of a node with its frame open holds the frame: a click in the frame is no click
+    // on the node (that selects through the node's own events), or Delete would remove the host.
+    pointHit: (id) => !graphStore.openFrames.has(id),
     onSelected: (id) => graphStore.db.moveNodeToTop(id),
     onSoleSelected: (id) => graphStore.db.moveNodeToTop(id),
     toSorted: (ids) => {
