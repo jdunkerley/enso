@@ -744,6 +744,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             break
           }
           const before = state.heldSelections
+          // A request that starts a run is not sent while the environment the engine has is not the
+          // one desired (a switch to Design is queued): the run would execute in the old one. The
+          // queued synchronisation sends the environment first, and then comes back here.
+          const wouldRun =
+            before == null ||
+            engineRuns(before, new Map(selections.map((s) => [s.expressionId, s.call])))
+          if (wouldRun && state.environment !== this._executionEnvironment) return Ok()
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
           const result = await this.lsRpc.setCallSamples(this.id, revision, selections)
@@ -795,6 +802,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (![...this._frameSamples.values()].some((sample) => sample.state === 'pending')) {
             state.recomputePending = false
           } else {
+            // A recompute starts a run as well: see the note at the request above.
+            if (state.environment !== this._executionEnvironment) return Ok()
             const result = await this.lsRpc.recomputeExecutionContext(this.id)
             if (result.ok) state.recomputePending = false
             else {

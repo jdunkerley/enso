@@ -954,3 +954,24 @@ test('the same set reopened before it is sent again is not sent, and keeps its r
     expect(ctx.sampleRequests()).toHaveLength(1)
     expect(ctx.context.callSamplesNotReported).toMatch(/refused/)
   }))
+
+test('a switch to Design while a step is acknowledged goes out before the next run is started', async () => {
+  const ctx = setup()
+  ctx.context.executionEnvironment = 'Live'
+  await vi.waitFor(() => expect(ctx.environmentRequests()).toEqual(['Live']))
+  await answered(ctx, 1)
+  ctx.holdAcks()
+  ctx.context.setCallSample(LAMBDA, 2)
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 2)]))
+  // Stepped on, and switched off Live, while the acknowledgment is held.
+  ctx.context.setCallSample(LAMBDA, 3)
+  ctx.context.executionEnvironment = 'Design'
+  ctx.releaseAck()
+  await vi.waitFor(() => expect(ctx.environmentRequests()).toEqual(['Live', 'Design']))
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
+  // The step that runs the program (a new call) is sent after the downgrade, not before it.
+  const wire = ctx.methods()
+  const design = wire.lastIndexOf('executionContext/setExecutionEnvironment')
+  const stepTo3 = wire.lastIndexOf('executionContext/setCallSamples')
+  expect(design).toBeLessThan(stepTo3)
+})
