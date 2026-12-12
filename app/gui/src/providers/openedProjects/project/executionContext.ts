@@ -789,7 +789,14 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         return Ok()
       }
 
-      const syncVisualizations = async () => {
+      /**
+       * Write the slots of the visualizations that `scope` takes. Ordinary ones first, before the
+       * call samples (they do not wait for a request that can take as long as its timeout); the
+       * ones of a body expression after (the engine evaluates them from the sample it holds).
+       */
+      const syncVisualizations = async (
+        scope: (config: NodeVisualizationConfiguration) => boolean,
+      ) => {
         const state = newState
         if (state.status !== 'created')
           return Err('Cannot sync visualizations when execution context is not created')
@@ -801,12 +808,18 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           return Ok()
         }
 
-        reconcileVisualizationSlots(vis, state, this.visualizationConfigs, (visId, config) => ({
-          visualizationId: visId as VisualizationId,
-          contextId: this.id,
-          nodeExternalId: config.expressionId,
-          request: serializeRequest(config, this.projectNames),
-        }))
+        reconcileVisualizationSlots(
+          vis,
+          state,
+          this.visualizationConfigs,
+          (visId, config) => ({
+            visualizationId: visId as VisualizationId,
+            contextId: this.id,
+            nodeExternalId: config.expressionId,
+            request: serializeRequest(config, this.projectNames),
+          }),
+          scope,
+        )
         return Ok()
       }
 
@@ -838,12 +851,16 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (!syncEnvResult.ok) return handleError(syncEnvResult.error)
         if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
 
+        this.emit('newVisualizationConfiguration', [new Set(this.visualizationConfigs.keys())])
+        const syncOrdinaryVisResult = await syncVisualizations(isOrdinary)
+        if (!syncOrdinaryVisResult.ok) return handleError(syncOrdinaryVisResult.error)
+        if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
+
         const syncCallSamplesResult = await syncCallSamples()
         if (!syncCallSamplesResult.ok) return handleError(syncCallSamplesResult.error)
         if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
 
-        this.emit('newVisualizationConfiguration', [new Set(this.visualizationConfigs.keys())])
-        const syncVisResult = await syncVisualizations()
+        const syncVisResult = await syncVisualizations((config) => !isOrdinary(config))
         this.emit('visualizationsConfigured', [
           new Set(state.status === 'created' ? state.visualizations.keys() : []),
         ])
@@ -861,6 +878,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     }
   }
 }
+
+/** A visualization that is not of a body expression: it keys no sampled call. */
+const isOrdinary = (config: NodeVisualizationConfiguration) => config.sampleKey == null
 
 /** The name of the language server's feature for sampling the calls of a lambda. */
 const CALL_SAMPLES_FEATURE = 'callSamples'
@@ -992,6 +1012,8 @@ export function reconcileVisualizationSlots(
   state: VisualizationSlotState,
   wanted: ReadonlyMap<Uuid, NodeVisualizationConfiguration>,
   slotSpec: (visId: Uuid, config: NodeVisualizationConfiguration) => VisualizationSlotSpec,
+  /** Only the visualizations whose configuration it takes are written or removed; default all. */
+  scope: (config: NodeVisualizationConfiguration) => boolean = () => true,
 ): void {
   const attach = (visId: Uuid, config: NodeVisualizationConfiguration) => {
     const requestId = newVisRequestId()
@@ -1009,6 +1031,7 @@ export function reconcileVisualizationSlots(
 
   vis.doc.transact(() => {
     for (const [id, config] of wanted) {
+      if (!scope(config)) continue
       const previousConfig = state.visualizations.get(id)
       if (previousConfig == null) {
         attach(id, config)
@@ -1017,8 +1040,10 @@ export function reconcileVisualizationSlots(
         attach(id, config)
       }
     }
-    for (const id of Array.from(state.visualizations.keys())) {
-      if (!wanted.get(id)) detach(id)
+    for (const [id, previous] of Array.from(state.visualizations)) {
+      if (!scope(previous)) continue
+      const config = wanted.get(id)
+      if (!config || !scope(config)) detach(id)
     }
   })
 }

@@ -121,6 +121,11 @@ function setup(
   const abort = new AbortScope()
   scopes.push(abort)
   const main = ProjectPath.create(undefined, 'Main' as Identifier)
+  const project = new DistributedProject(new Y.Doc())
+  /** The visualization slots the context wrote, by request id (a subdoc the project gets on demand). */
+  const visDoc = new Y.Doc()
+  project.adoptVisualizationsDoc(visDoc)
+  const slots = () => [...visDoc.getMap('slots').keys()]
   const context = new ExecutionContext(
     ls,
     {
@@ -129,13 +134,13 @@ function setup(
     },
     abort,
     mockProjectNameStore(),
-    new DistributedProject(new Y.Doc()),
+    project,
   )
   const sampleRequests = () =>
     requests.filter((r) => r.method === 'executionContext/setCallSamples').map((r) => r.params)
   const methods = () => requests.map((r) => r.method)
   const creations = () => requests.filter((r) => r.method === 'executionContext/create').length
-  return { ls, context, notify, sampleRequests, creations, methods, releaseAck, holdAcks }
+  return { ls, context, notify, sampleRequests, creations, methods, releaseAck, holdAcks, slots }
 }
 
 /** A body value in the item shape of `expressionUpdates`. */
@@ -874,3 +879,26 @@ test('a request that keeps failing is given up on after a few retries, with one 
       vi.useRealTimers()
     }
   }))
+
+test('an ordinary visualization is attached while the acknowledgment of a set is held; a body one waits for it', async () => {
+  const ctx = setup({ holdAck: true })
+  const config = (expressionId: ExternalId, sampleKey?: string) => ({
+    expressionId,
+    visualizationModule: 'Standard.Visualization.Id',
+    expression: 'x -> x',
+    ...(sampleKey ? { sampleKey } : {}),
+  })
+  // Made together, so that one synchronisation carries the set and both visualizations. (A change
+  // made while it waits queues behind it, as it does behind any other request.)
+  ctx.context.setVisualization(crypto.randomUUID() as Uuid, config(OTHER_LAMBDA))
+  ctx.context.setVisualization(crypto.randomUUID() as Uuid, config(LAMBDA, 'lambda:1'))
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
+  // The set is not acknowledged, and the ordinary one is not held up by it.
+  await vi.waitFor(() => expect(ctx.slots()).toHaveLength(1))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(ctx.slots()).toHaveLength(1)
+  // The body one follows the acknowledgment.
+  ctx.releaseAck()
+  await vi.waitFor(() => expect(ctx.slots()).toHaveLength(2))
+})
