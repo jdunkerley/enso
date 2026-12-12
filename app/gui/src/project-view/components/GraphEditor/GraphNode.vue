@@ -133,7 +133,6 @@ const readonlyBlockers = Object.fromEntries([
   ...EDITING_EVENTS.map((name) => [
     `${name}Capture`,
     (event: Event) => {
-      if (!readonly.value) return
       event.stopPropagation()
       // Without it, the press still focuses the widget under it.
       if (event.type === 'mousedown') event.preventDefault()
@@ -220,7 +219,12 @@ watch(
 )
 // The message may be wider than its node: under an open frame, the host's edges start below it.
 const messageNode = ref<{ $el: HTMLElement }>()
-const messageSizeClientPx = useResizeObserver(() => messageNode.value?.$el, false)
+// Measured only where it matters: under an open frame, and in a frame's body (the layout reserves
+// its width). An ordinary node has no frame to lay out around it.
+const messageSizeClientPx = useResizeObserver(
+  () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
+  false,
+)
 watch(
   [messageSizeClientPx, visibleMessage],
   ([size, message]) => {
@@ -389,7 +393,11 @@ const { isDragged, isPointerDown, pointerEvents } = useClickableDraggable({
     if (!readonly.value) emit('enterNode')
   },
 })
-const contentEvents = { ...readonlyBlockers, ...pointerEvents }
+// The blockers are installed on the nodes of a frame's body only: an ordinary node has 20 fewer
+// listeners to run for every pointer and key event.
+const contentEvents = computed(() =>
+  readonly.value ? { ...readonlyBlockers, ...pointerEvents } : pointerEvents,
+)
 watch(isDragged, () => graph.db.moveNodeToTop(nodeId.value))
 const popOutGhost = computed(() => {
   const ghost = popOutDrag.ghost.value
