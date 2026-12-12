@@ -151,18 +151,24 @@ type ExecutionContextState =
        */
       visualizations: Map<Uuid, NodeVisualizationConfiguration>
       /**
-       * The revision of the call selections the language server last accepted for this context;
-       * null while it has none (a new context has no selections, and an empty set is not sent to it).
+       * The revision of the call selections the language server last acknowledged for this context;
+       * null while it has none.
        */
       callSampleRevision: number | null
       /**
-       * The selections of the request the engine last accepted (the set it holds), and the client
-       * revision up to which the desired set is reconciled with it: they differ when the desired set
-       * went away and came back before a request went out (see `restoreHeldSamples`).
+       * The selections of the request the engine last acknowledged: what it holds. A new context
+       * holds none (an empty map); `null` when the outcome of a request is not known (a timeout),
+       * so that the next request is followed by a `recompute` that tells.
        */
       heldSelections: ReadonlyMap<ExternalId, number> | null
-      settledRevision: number | null
-      /** The set the engine refused for good: it is not sent again unchanged. */
+      /**
+       * The engine runs nothing for a set equal, by content, to the one it holds, and so does not
+       * answer the new revision: an acknowledged request of that kind is followed by one
+       * `recompute`, which replays its stored entries under the new revision. Set until it is
+       * made; a failed one is retried with the backoff of the requests.
+       */
+      recomputePending: boolean
+      /** The set the engine refused for good, normalised: it is not sent again unchanged. */
       refusedSelections: string | null
       stack: StackItem[]
       environment: ExecutionEnvironment
@@ -210,8 +216,6 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   private callSampleRevision = 0
   /** What is known of the lambdas in {@link desiredCallSamples}. */
   private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
-  /** The samples of the lambdas whose selection was cleared, until the engine has heard of it. */
-  private readonly retainedSamples = new Map<ExternalId, FrameSample>()
   private callSampleFailureReported = false
   /**
    * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
@@ -362,14 +366,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.callSampleRevision++
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
-      // Kept in case the frame opens again before the engine hears of it (see `restoreHeldSamples`).
-      const closed = this._frameSamples.get(lambdaId)
-      if (closed) this.retainedSamples.set(lambdaId, closed)
       this._frameSamples.delete(lambdaId)
     } else {
       this.desiredCallSamples.set(lambdaId, call)
-      const known = this._frameSamples.get(lambdaId) ?? this.retainedSamples.get(lambdaId)
-      this.retainedSamples.delete(lambdaId)
+      const known = this._frameSamples.get(lambdaId)
       // The answer to the previous call is not the answer to this one: the frame waits for it, its
       // last counts and values staying meanwhile.
       this._frameSamples.set(lambdaId, {
@@ -412,40 +412,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
    * staying), under a new revision, so that nothing from the context before can answer it. It may be
    * another engine (restarted, updated), which is asked again.
    */
-  /**
-   * The desired set is, by content, the set the engine holds (a call was stepped away from and back
-   * before a request went out, or a frame closed and opened): the engine runs nothing for an
-   * unchanged set, so what it answered is still the answer. The selections take back the entry they
-   * had, and the revision the engine holds. Returns whether some selection has no entry to take
-   * back (its answer never came): the engine is then asked to run again.
-   */
-  private restoreHeldSamples(heldRevision: number): boolean {
-    let missing = false
-    for (const [id, call] of this.desiredCallSamples) {
-      const sample = this._frameSamples.get(id)
-      if (sample == null || sample.state === 'unsupported') continue
-      if (sample.state !== 'pending') {
-        this._frameSamples.set(id, { ...sample, selectedAt: heldRevision })
-        continue
-      }
-      const last = sample.last
-      if (last != null && last.requestedCall === call) {
-        this._frameSamples.set(id, {
-          ...sample,
-          state: last.status,
-          entry: last,
-          selectedAt: heldRevision,
-        })
-      } else {
-        this._frameSamples.set(id, { ...sample, selectedAt: heldRevision })
-        missing = true
-      }
-    }
-    return missing
-  }
-
   private resetCallSamples() {
-    this.retainedSamples.clear()
     this._callSamplingUnsupported.value = false
     // What went wrong with the context before is not known of this one.
     clearTimeout(this.callSampleRetryTimer)
@@ -635,8 +602,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             visualizationSlotByVisId: new Map(),
             visualizations: new Map(),
             callSampleRevision: null,
-            heldSelections: null,
-            settledRevision: null,
+            heldSelections: new Map(),
+            recomputePending: false,
             refusedSelections: null,
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
@@ -702,10 +669,18 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         if (state.status !== 'created')
           return Err('Cannot sync call samples when execution context is not created')
         // The desired set can change while a request is in flight: compare afresh each time.
-        // Nothing to send: the set is unchanged, or empty on a context that has none.
+        // Nothing to send: the revision the engine acknowledged is the desired one, or the set is
+        // empty on a context that has none.
         const nothingToSend = () =>
-          state.settledRevision === this.callSampleRevision ||
-          (state.settledRevision == null && this.desiredCallSamples.size === 0)
+          state.callSampleRevision === this.callSampleRevision ||
+          (state.callSampleRevision == null && this.desiredCallSamples.size === 0)
+        const sentSelections = () => {
+          const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
+            expressionId,
+            call,
+          }))
+          return selections.sort((a, b) => a.expressionId.localeCompare(b.expressionId))
+        }
         while (!this._callSamplingUnsupported.value) {
           if (nothingToSend()) break
           if (!(await this.lsRpc.features).includes(CALL_SAMPLES_FEATURE)) {
@@ -714,37 +689,27 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           }
           // The set can change while the features are awaited (a frame opens): the revision and the
           // selections are taken together, after, so the engine answers the set under the revision it
-          // was made at (a corrected request for the same set would schedule no run).
+          // was made at.
           if (nothingToSend()) break
-          const selections = Array.from(this.desiredCallSamples, ([expressionId, call]) => ({
-            expressionId,
-            call,
-          }))
+          const revision = this.callSampleRevision
+          const selections = sentSelections()
           const selectionsKey = JSON.stringify(selections)
           // Refused for good: not sent again unchanged (an unrelated synchronisation, say).
           if (state.refusedSelections === selectionsKey) break
-          if (
-            state.heldSelections != null &&
-            state.callSampleRevision != null &&
-            sameSelections(state.heldSelections, this.desiredCallSamples)
-          ) {
-            // What the engine holds: it would run nothing for it. The answers it gave stand.
-            const missing = this.restoreHeldSamples(state.callSampleRevision)
-            state.settledRevision = this.callSampleRevision
-            if (missing) await this.lsRpc.recomputeExecutionContext(this.id)
-            continue
-          }
-          const revision = this.callSampleRevision
+          const before = state.heldSelections
           // One attempt, no backoff: an engine without the request answers 'method not found' every
           // time, and the visualizations that follow must not wait for retries.
           const result = await this.lsRpc.setCallSamples(this.id, revision, selections)
           if (result.ok) {
+            // What was sent is what the engine holds, whatever was desired meanwhile.
+            const held = new Map(selections.map(({ expressionId, call }) => [expressionId, call]))
+            const unchanged = before != null && sameSelections(before, held)
             state.callSampleRevision = revision
-            state.settledRevision = revision
-            state.heldSelections = new Map(this.desiredCallSamples)
+            state.heldSelections = held
             state.refusedSelections = null
-            // The engine dropped what it held for the selections that went.
-            this.retainedSamples.clear()
+            // Unchanged content, or unknown what it held: it runs nothing (or may not), so the
+            // selections that wait for the new revision ask for the run that replays its answers.
+            if (before == null || unchanged) state.recomputePending = true
             continue
           }
           // A lost context is for the caller to recreate. Any other failure leaves the selections
@@ -758,6 +723,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             this.callSampleFailureReported = true
             result.error.log('Failed to select the sampled calls')
           }
+          // Not known whether the engine has the set (a timeout, a lost connection): what it holds is
+          // not known either.
+          if (!(
+            result.error.payload instanceof LsRpcError &&
+            result.error.payload.cause instanceof RemoteRpcError
+          ))
+            state.heldSelections = null
           // The request is the whole set and idempotent: it is sent again later (see
           // `scheduleCallSampleRetry`), or by the next synchronisation. Not when it cannot succeed
           // (an invalid selection, no right to modify the context): the next change of the set sends
@@ -765,6 +737,20 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (isRefusedForGood(result.error)) state.refusedSelections = selectionsKey
           else this.scheduleCallSampleRetry()
           return Ok()
+        }
+        if (state.recomputePending) {
+          if (![...this._frameSamples.values()].some((sample) => sample.state === 'pending')) {
+            state.recomputePending = false
+          } else {
+            const result = await this.lsRpc.recomputeExecutionContext(this.id)
+            if (result.ok) state.recomputePending = false
+            else {
+              if (isContextNotFound(result.error)) return result
+              // Retried with the backoff of the requests, never dropped.
+              this.scheduleCallSampleRetry()
+              return Ok()
+            }
+          }
         }
         this.callSampleFailedSyncs = 0
         return Ok()
