@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
-import type { Edge } from '$/providers/openedProjects/graph'
+import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
 import { connectedEdgeEquals } from '$/providers/openedProjects/graph/graph'
 import { junctionPoints, pathElements, toSvgPath } from '@/components/GraphEditor/GraphEdge/layout'
@@ -11,6 +11,7 @@ import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import theme from '@/util/theme'
+import { isDef } from '@vueuse/core'
 import { computed, type CSSProperties, ref, useAttrs } from 'vue'
 import { EDGE_ARROW_MARKER_ID } from './GraphEdges.vue'
 
@@ -23,11 +24,14 @@ const {
   maskSource,
   animateFromSourceHover,
   arrow = true,
+  sourceNodeId,
 } = defineProps<{
   edge: Edge
   maskSource?: boolean
   animateFromSourceHover?: boolean
   arrow?: boolean
+  /** The node the edge starts from, when its source is not one of the node's output ports. */
+  sourceNodeId?: NodeId | undefined
 }>()
 defineOptions({
   inheritAttrs: false,
@@ -37,6 +41,8 @@ defineOptions({
 // is animated together with node's port opening. Required to correctly not draw the edge in space
 // between the port path and node.
 const VISIBLE_PORT_MASK_PADDING = 6
+// The corner radius of a function frame (the node's).
+const FRAME_RADIUS = 16
 // A distance from edge's end target below which click will disconnect it instead of selecting.
 const TARGET_DISCONNECT_THRESHOLD = 10
 
@@ -50,7 +56,21 @@ const hoveredPort = computed(() => (mouseAnchor.value ? selection?.hoveredPort :
 
 const isSuggestion = computed(() => 'suggestion' in edge && edge.suggestion)
 
-const connectedSourceNode = computed(() => edge.source && graph.getSourceNodeId(edge.source))
+const connectedSourceNode = computed(
+  () =>
+    sourceNodeId ??
+    (edge.source && (graph.getSourceNodeId(edge.source) ?? graph.frameInputHosts.get(edge.source))),
+)
+
+/**
+ * An edge from a function frame's input chip or into a node inside a frame: the frame is
+ * read-only, so the edge cannot be clicked to disconnect or edit it.
+ */
+const isReadOnlyFrameEdge = computed(() => {
+  if (edge.source != null && graph.frameInputHosts.has(edge.source)) return true
+  const target = targetNode.value
+  return target != null && graph.db.nodeIdToNode.get(target)?.frameHost != null
+})
 
 const sourceNode = computed(() => {
   if (connectedSourceNode.value) {
@@ -104,7 +124,10 @@ const targetPos = computed<Vec2 | undefined>(() => {
 })
 
 const sourceNodeRect = computed<Rect | undefined>(() => {
-  return sourceNode.value && graph.nodeRects.get(sourceNode.value)
+  // In an open function frame, a parameter's edges start at its input chip and the host's value
+  // leaves from the frame's output port.
+  const frameSource = edge.source != null ? graph.frameSourceRects.get(edge.source) : undefined
+  return frameSource ?? (sourceNode.value && graph.nodeRects.get(sourceNode.value))
 })
 
 const sourceRect = computed<Rect | undefined>(() => {
@@ -140,15 +163,24 @@ type NodeMask = {
 
 const startsInPort = computed(() => currentJunctionPoints.value?.startsInPort)
 const sourceMask = computed<NodeMask | undefined>(() => {
-  if (!maskSource && !startsInPort.value) return
-  const nodeRect = sourceNodeRect.value
+  // An edge from a host's port on its open frame's bottom edge is cut out of the frame, as a node's
+  // is cut out of the node: nothing of it shows inside the frame (it may run along the border).
+  const hostId = edge.source != null ? graph.getSourceNodeId(edge.source) : undefined
+  const hostFrame =
+    edge.source != null && hostId != null && graph.frameHostPortSources.has(edge.source) ?
+      graph.openFrames.get(hostId)?.layout.rect
+    : undefined
+  if (!maskSource && !startsInPort.value && !hostFrame) return
+  const nodeRect = hostFrame ?? sourceNodeRect.value
   if (!nodeRect) return
+  // A host's port on its frame animates (the band) whether or not the edge starts "in" it: the cut
+  // grows with the band, so a sideways run along the border never shows under it.
   const animProgress =
-    startsInPort.value ?
+    startsInPort.value || hostFrame ?
       ((sourceNode.value && graph.nodeOutputAnimations.get(sourceNode.value)) ?? 0)
     : 0
   const padding = animProgress * VISIBLE_PORT_MASK_PADDING
-  if (!maskSource && padding === 0) return
+  if (!maskSource && !hostFrame && padding === 0) return
   const rect = nodeRect.expand(padding)
   const radius = 16 + padding
   return { rect, radius }
@@ -186,10 +218,17 @@ const currentJunctionPoints = computed(() => {
   const origin = sourceOriginPoint.value
   if (target == null || source == null || origin == null) return null
 
-  return junctionPoints({
+  const junctions = junctionPoints({
     sourceSize: source.size,
     targetOffset: target.sub(origin),
   })
+  // A host's port on its frame's bottom edge: the edge leaves that straight border at the port's x,
+  // not bent to follow a node's rounded corner (which starts it inside the frame).
+  if (junctions && edge.source != null && graph.frameHostPortSources.has(edge.source)) {
+    const [first, ...rest] = junctions.points
+    if (first) return { ...junctions, points: [new Vec2(first.x, 0), ...rest] }
+  }
+  return junctions
 })
 
 const pathBoundingBox = computed(() => {
@@ -304,19 +343,42 @@ const colorClasses = computed(() => {
   return { selected: selected.value, pending: pending.value }
 })
 
+/**
+ * The open function frames an edge crosses without belonging to them: it is hidden inside them, as
+ * if it passed behind an opaque panel. It belongs to a frame (and is fully visible in it) when its
+ * source or target is one of the frame's body nodes, parameter chips or `return` chip. The host's
+ * own edges are not cut here: its incoming edge ends at the node on the frame's top edge, and its
+ * outgoing edges are cut out of the frame by {@link sourceMask}.
+ */
+const crossedFrameMasks = computed<NodeMask[]>(() => {
+  const masks: NodeMask[] = []
+  const source = edge.source
+  const sourceId = typeof sourceNode.value === 'string' ? sourceNode.value : undefined
+  const targetId = targetNode.value
+  for (const [hostId, { layout }] of graph.openFrames) {
+    if (hostId === sourceId || hostId === targetId) continue
+    const belongs = (id: NodeId | undefined) =>
+      id != null && graph.db.nodeIdToNode.get(id)?.frameHost === hostId
+    if (belongs(sourceId) || belongs(targetId)) continue
+    if (source != null && graph.frameInputHosts.get(source) === hostId) continue
+    masks.push({ rect: layout.rect, radius: FRAME_RADIUS })
+  }
+  return masks
+})
+
 const clipPath = computed(() => {
-  const mask = sourceMask.value
-  if (!mask) return
+  const masks = [sourceMask.value, ...crossedFrameMasks.value].filter(isDef)
+  if (masks.length === 0) return
   const bounds = pathBoundingBox.value
   const origin = sourceOriginPoint.value
   if (!bounds || !origin) return
 
   // Expand bounding box enough to account for path width and all attached markers.
   const boundsPath = bounds.offsetBy(origin).expand(10).asSvgPath()
-  const maskPath = mask.rect.asSvgPath(mask.radius)
-  // Draw two paths on top of each other using `evenodd` clip rule, so in effect we
-  // end up creating a `maskPath`-shaped hole within the path's bounds.
-  return `path(evenodd, "${boundsPath} ${maskPath}") view-box`
+  const maskPaths = masks.map((mask) => mask.rect.asSvgPath(mask.radius)).join(' ')
+  // Draw the paths on top of each other using `evenodd` clip rule, so in effect we end up creating
+  // a hole shaped like each mask within the path's bounds. (Masks do not overlap.)
+  return `path(evenodd, "${boundsPath} ${maskPaths}") view-box`
 })
 
 const $attrs = useAttrs()
@@ -349,7 +411,7 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
         :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
       />
       <path
-        v-if="isConnected(edge)"
+        v-if="isConnected(edge) && !isReadOnlyFrameEdge"
         :d="basePath"
         class="edge io clickable"
         :data-testid="edgeIsBroken ? 'broken-edge' : null"

@@ -23,13 +23,7 @@ import { Err, Ok, unwrapOr, unwrapOrWithLog } from 'enso-common/src/utilities/da
 import { computed } from 'vue'
 import ContextMenuTrigger from '../ContextMenuTrigger.vue'
 
-const {
-  projectNames: projectNames,
-  store: project,
-  module,
-  graph,
-  suggestionDb,
-} = useCurrentProject()
+const { projectNames: projectNames, module, graph, suggestionDb } = useCurrentProject()
 const selection = useGraphSelection(true)
 const interaction = injectInteractionHandler()
 const connectionToast = useToast.error()
@@ -146,8 +140,7 @@ async function createEdge(source: AstId, target: PortId) {
         projectNames.value.parseProjectPathRaw(graph_.getPortExpectedType(target) ?? ''),
         undefined,
       )
-      const connectionType =
-        project.value.computedValueRegistry.getExpressionInfo(sourceNode)?.typeInfo
+      const connectionType = graph_.db.getExpressionInfo(sourceNode)?.typeInfo
       // Check if type cast to the target type is both possible and necessary.
       const findCompatibleType = (
         list: ProjectPath[] | undefined,
@@ -196,8 +189,16 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
+// A node inside a function frame is read-only and offers no output port to drag a connection from.
+// A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
+// it there).
 const nodeIdsWithOutputPorts = computed(() =>
-  [...graph.value.db.nodeOutputPorts.allForward()].map(([id]) => id),
+  [...graph.value.db.nodeOutputPorts.allForward()]
+    .map(([id]) => id)
+    .filter((id) => {
+      const node = graph.value.db.nodeIdToNode.get(id)
+      return node?.frameHost == null
+    }),
 )
 
 function createNewNodeFromPort(id: AstId) {
@@ -227,6 +228,17 @@ function createNewNodeFromPort(id: AstId) {
         </marker>
 
         <GraphEdge v-for="edge in graph.connectedEdges" :key="edge.target" :edge="edge" />
+        <GraphEdge
+          v-for="edge in graph.frameOutputEdges"
+          :key="`frame-output:${edge.sourceNodeId}`"
+          :edge="{
+            source: edge.source,
+            target: undefined,
+            anchor: { type: 'fixed', scenePos: edge.target },
+          }"
+          :sourceNodeId="edge.sourceNodeId"
+          :arrow="false"
+        />
         <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"

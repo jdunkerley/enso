@@ -32,6 +32,7 @@ import type { Usage } from '@/components/ComponentBrowser/input'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
 import ContextMenuTrigger from '@/components/ContextMenuTrigger.vue'
 import GraphEdges from '@/components/GraphEditor/GraphEdges.vue'
+import GraphFrames from '@/components/GraphEditor/GraphFrames.vue'
 import GraphNodes from '@/components/GraphEditor/GraphNodes.vue'
 import {
   collapseNodes as collapseNodesIntoFunction,
@@ -225,7 +226,9 @@ const nodeSelection = provideGraphSelection(
   graphStore.nodeRects,
   graphStore.isPortEnabled,
   {
-    isValid: (id) => graphStore.db.isNodeId(id),
+    // A node inside a function frame is read-only: it cannot be selected, so not moved or deleted.
+    isValid: (id) =>
+      graphStore.db.isNodeId(id) && graphStore.db.nodeIdToNode.get(id)?.frameHost == null,
     onSelected: (id) => graphStore.db.moveNodeToTop(id),
     onSoleSelected: (id) => graphStore.db.moveNodeToTop(id),
     toSorted: (ids) => {
@@ -980,6 +983,7 @@ const contextMenuActions: DisplayableActionName[] = [
       >
         <GraphMissingView v-if="graphMissing" />
         <template v-else>
+          <GraphFrames />
           <GraphNodes
             @enterNode="(id) => stackNavigator.enterNode(id)"
             @createNodes="createNodesFromSource"

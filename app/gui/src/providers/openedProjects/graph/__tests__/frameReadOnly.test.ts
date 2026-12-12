@@ -1,0 +1,189 @@
+/** @file The body nodes of an open function frame are read-only in the graph store. */
+import {
+  answeredFrameSample,
+  callSampleEntry,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { FRAME_METADATA_SETTLE_MS } from '$/providers/openedProjects/graph/staleFrameMetadata'
+import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
+import { assert } from '@/util/assert'
+import { Rect } from '@/util/data/rect'
+import { Vec2 } from '@/util/data/vec2'
+import { stdPath } from '@/util/projectPath'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+const CODE = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        gross.round
+    result
+`
+
+function rangeOf(text: string, occurrence = 0): SourceRange {
+  let from = -1
+  for (let i = 0; i <= occurrence; i++) from = CODE.indexOf(text, from + 1)
+  assert(from >= 0)
+  return SourceRange.unsafeFromBounds(from, from + text.length)
+}
+
+const spans = {
+  host: rangeOf(`prices.map item->
+        gross = item * rate
+        gross.round`),
+  grossExpr: rangeOf('item * rate'),
+  roundExpr: rangeOf('gross.round'),
+  rate: rangeOf('1.2'),
+  lambda: rangeOf(`item->
+        gross = item * rate
+        gross.round`),
+} satisfies Record<string, SourceRange>
+
+function setup() {
+  return setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+}
+
+test('the store sees the body nodes', () => {
+  const { store, nodeId } = setup()
+  expect(store.db.nodeIdToNode.get(nodeId('grossExpr'))?.frameHost).toBe(nodeId('host'))
+})
+
+/** The saved `position` metadata of a node. */
+function savedPosition(ctx: ReturnType<typeof setup>, name: 'grossExpr' | 'rate') {
+  const id = ctx.store.db.idFromExternal(ctx.nodeId(name))
+  assert(id != null)
+  return ctx.mod.get(id).nodeMetadata.get('position')
+}
+
+test('setNodePositions ignores body nodes', () => {
+  const ctx = setup()
+  ctx.store.setNodePositions([
+    [ctx.nodeId('grossExpr'), new Vec2(500, 600)],
+    [ctx.nodeId('rate'), new Vec2(10, 20)],
+  ])
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+  expect(savedPosition(ctx, 'rate')).toMatchObject({ x: 10, y: 20 })
+})
+
+test('setNodePosition ignores a body node', () => {
+  const ctx = setup()
+  ctx.store.setNodePosition(ctx.nodeId('grossExpr'), new Vec2(500, 600))
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+})
+
+test('deleteNodes does not remove a line of the lambda', async () => {
+  const { store, nodeId, ast } = setup()
+  const before = ast.code()
+  await store.deleteNodes([nodeId('roundExpr')])
+  expect(ast.code()).toBe(before)
+})
+
+test('setNodeContent does not rewrite a line of the lambda', () => {
+  const { store, nodeId, ast } = setup()
+  const before = ast.code()
+  const result = store.setNodeContent(nodeId('grossExpr'), 'item * 100')
+  expect(result.ok).toBe(false)
+  expect(ast.code()).toBe(before)
+})
+
+test('the body nodes of a frame whose body did not run show no value', async () => {
+  const { store, nodeId, registry, executionContext, eid } = setupFrameStore(CODE, spans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const info = () => ({
+    typeInfo: TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Integer')], []),
+    methodCall: undefined,
+    payload: { type: 'Value' as const },
+    profilingInfo: [],
+    evaluationId: 1,
+  })
+  const ids = ['host', 'grossExpr', 'roundExpr'] as const
+  registry.db.set(nodeId('host'), info())
+  // A hidden value reads as pending; the type and method stay (see `frameBodyValues.test.ts`).
+  const read = (name: (typeof ids)[number]) =>
+    store.db.getExpressionInfo(nodeId(name))?.payload.type === 'Value'
+  // The lambda ran: its lines show the values of the sampled call.
+  const lambda = eid('lambda')
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(
+      callSampleEntry(lambda, 1, 2, { status: 'sampled' }),
+      new Map([
+        [eid('grossExpr'), info()],
+        [eid('roundExpr'), info()],
+      ]),
+    ),
+  )
+  await nextTick()
+  expect(ids.map(read)).toEqual([true, true, true])
+  // It did not run (the input is empty): the lines show nothing, the host still has its value.
+  executionContext.frameSamples.set(
+    lambda,
+    answeredFrameSample(callSampleEntry(lambda, 1, 0, { status: 'notReached' })),
+  )
+  await nextTick()
+  expect(ids.map(read)).toEqual([true, false, false])
+})
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
+
+test('the frame metadata of a node that no longer holds a lambda is cleared', async () => {
+  const code = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map 5
+    result
+`
+  const from = code.indexOf('prices.map')
+  const { store, module, mod, nodeId } = setupFrameStore(
+    code,
+    { host: SourceRange.unsafeFromBounds(from, from + 'prices.map 5'.length) },
+    'host',
+    { open: true, call: 3 },
+  )
+  await nextTick()
+  const id = store.db.idFromExternal(nodeId('host'))
+  assert(id != null)
+  // Not at once: the lambda may be typed back.
+  expect(mod.get(id).nodeMetadata.get('frame')).toEqual({ open: true, call: 3 })
+  await vi.advanceTimersByTimeAsync(FRAME_METADATA_SETTLE_MS + 100)
+  expect(mod.get(id).nodeMetadata.get('frame')).toBeUndefined()
+  // Derived: not a step to undo.
+  expect(module.batchEdits).toHaveBeenCalledWith(expect.any(Function), 'local:derivedMetadata')
+})
+
+test('auto-layout does not save a position for a body node', async () => {
+  const ctx = setup()
+  const size = new Vec2(100, 30)
+  // Not placed yet: a node reports an infinite position until it has one.
+  ctx.store.updateNodeRect(ctx.nodeId('grossExpr'), new Rect(Vec2.Infinity, size))
+  ctx.store.updateNodeRect(ctx.nodeId('rate'), new Rect(Vec2.Infinity, size))
+  await nextTick()
+  await nextTick()
+  expect(savedPosition(ctx, 'rate')).toBeDefined()
+  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+})
+
+test('height, colour and display mode are not set on a body node', () => {
+  const ctx = setup()
+  const id = ctx.store.db.idFromExternal(ctx.nodeId('grossExpr'))
+  assert(id != null)
+  const metadata = () => ctx.mod.get(id).nodeMetadata
+  // A saved place in the frame: the node has a position a height could be written into.
+  ctx.mod.get(id).mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  ctx.store.setNodeHeight(ctx.nodeId('grossExpr'), 300)
+  ctx.store.overrideNodeColor(ctx.nodeId('grossExpr'), '#ff0000')
+  ctx.store.setNodeDisplayMode(ctx.nodeId('grossExpr'), 'expanded')
+  expect(metadata().get('position')).toEqual({ x: 10, y: 20 })
+  expect(metadata().get('colorOverride')).toBeUndefined()
+  expect(metadata().get('displayMode')).toBeUndefined()
+  // An ordinary node takes them.
+  ctx.store.overrideNodeColor(ctx.nodeId('host'), '#ff0000')
+  const hostId = ctx.store.db.idFromExternal(ctx.nodeId('host'))
+  assert(hostId != null)
+  expect(ctx.mod.get(hostId).nodeMetadata.get('colorOverride')).toBe('#ff0000')
+})

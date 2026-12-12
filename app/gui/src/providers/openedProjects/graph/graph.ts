@@ -1,9 +1,12 @@
-import { createDisplacement } from '$/providers/openedProjects/graph/displacement'
+import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
+import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
+import { useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
   nodeIdFromOuterAst,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
   type UnconnectedEdge,
@@ -146,6 +149,10 @@ export function createGraphStore(
     nodeDetailedView: useAssociatedFlag({ onCleanup }),
     nodeOutputVisible: useAssociatedFlag({ onCleanup }),
     nodeOutputHovered: useAssociatedFlag({ onCleanup }),
+    /** Nodes with a message (error, panic, warning) below them, reported by `GraphNode`. */
+    nodeHasMessage: useAssociatedFlag({ onCleanup }),
+    /** The measured width of the message of each node that shows one in full, by `GraphNode`. */
+    nodeMessageWidths: useAssociatedValue<NodeId, number>({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
@@ -175,12 +182,14 @@ export function createGraphStore(
     return andThen(currentMethodPointer.value, (ptr) => module.getMethodAst(ptr, edit))
   }
 
-  // The currently visible nodes' areas (including visualization).
+  // The currently visible nodes' areas (including visualization; a host with an open function frame
+  // reports its frame, message and visualization too), and the open function frames.
   const visibleNodeAreas = computed(() => {
     const result: Rect[] = []
     for (const [id, rect] of nodeRects.entries()) {
       if (db.isNodeId(id)) result.push(rect)
     }
+    for (const { layout } of frames.openFrames.value.values()) result.push(layout.rect)
     return result
   })
   function visibleArea(nodeId: NodeId): Rect | undefined {
@@ -194,6 +203,13 @@ export function createGraphStore(
     proj.computedValueRegistry,
     projectNames,
     toRef(suggestionDb, 'loaded'),
+  )
+  const frames = useFrames(
+    db,
+    (id) => nodeState.nodeBareSizes.get(id),
+    (id) => nodeState.nodeHasMessage.get(id),
+    (id) => nodeState.nodeMessageWidths.get(id),
+    (hostId) => frameBodyNotRun(hostId),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -322,6 +338,8 @@ export function createGraphStore(
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
         if (node.type !== 'component') continue
+        // A line of a function frame's lambda: deleting it would change the host's code.
+        if (node.frameHost != null) continue
         const usages = db.getNodeUsages(id)
         for (const usage of usages) {
           const nodeId = getPortPrimaryInstance(usage)?.nodeId
@@ -349,6 +367,8 @@ export function createGraphStore(
   ): Result {
     const node = db.nodeIdToNode.get(id)
     if (!node) return Err(`No node ${id}`)
+    if (node.frameHost != null)
+      return Err(`Node ${id} is a line of a function frame and is read-only`)
     return module.edit((edit) => {
       const editExpr = edit.getVersion(node.innerExpr)
       editExpr.syncToCode(content)
@@ -362,6 +382,9 @@ export function createGraphStore(
   }
 
   function setNodePosition(nodeId: NodeId, position: Vec2, edit?: MutableModule) {
+    // A body node of a function frame is placed by its frame; a position written here would be
+    // read back as relative to the frame.
+    if (db.nodeIdToNode.get(nodeId)?.frameHost != null) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
     if (!metadata) return
     const oldPos = metadata.get('position')
@@ -369,15 +392,27 @@ export function createGraphStore(
       metadata.set('position', normalizePosition({ ...oldPos, ...position.xy() }))
   }
 
+  /** The nodes the user is dragging: no layout moves them under the pointer. */
+  const draggedNodes = shallowReactive(new Set<NodeId>())
+  function setNodesDragged(ids: Iterable<NodeId>) {
+    draggedNodes.clear()
+    for (const id of ids) draggedNodes.add(id)
+  }
+
   const displacement = createDisplacement({
     nodes: function* () {
-      for (const [id, node] of db.nodeIdToNode.entries())
+      for (const [id, node] of db.nodeIdToNode.entries()) {
+        // A node in a frame is laid out by its frame, which is part of its host's box.
+        if (node.frameHost != null) continue
         yield {
           id,
           position: node.position,
           vis: node.vis,
-          fixed: node.type === 'input',
+          // The size the layout last gave the frame: its measured size may have changed since.
+          frame: frameRelayout.laidOutSize(id),
+          fixed: node.type === 'input' || draggedNodes.has(id),
         }
+      }
     },
     bareSize: (id) => nodeState.nodeBareSizes.get(id),
     readDisplaced: (id, edit) =>
@@ -388,7 +423,36 @@ export function createGraphStore(
     },
   })
 
+  /**
+   * Lay out around nodes about to change (see `displacement.afterChange`), recording the frame
+   * sizes the layout was given.
+   */
+  function layOut(changes: ReadonlyMap<NodeId, NodeChange>) {
+    displacement.afterChange(changes, true)
+    for (const [id, change] of changes)
+      if ('frame' in change) frameRelayout.record(id, change.frame)
+  }
+
+  // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
+  // one opened does. The layout follows from the measurements: it is not a step to undo.
+  const frameRelayout = useFrameRelayout({
+    openHosts: () => frames.openFrames.value.keys(),
+    isMeasured: frames.isMeasured,
+    frameSize: (hostId) => frames.frameSize(hostId),
+    layOut: (sizes) =>
+      module.batchEdits(
+        () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
+        'local:derivedMetadata',
+      ),
+  })
+
+  /** Whether the node is a line of a function frame: read-only, and laid out by its frame. */
+  function isFrameBodyNode(nodeId: NodeId): boolean {
+    return db.nodeIdToNode.get(nodeId)?.frameHost != null
+  }
+
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     if (!metadata) return
     const oldPos = metadata.get('position')
@@ -397,6 +461,7 @@ export function createGraphStore(
   }
 
   function setNodeDisplayMode(nodeId: NodeId, mode: 'expanded' | 'collapsed') {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     if (!metadata) return
     const oldMode = metadata.get('displayMode')
@@ -404,6 +469,7 @@ export function createGraphStore(
   }
 
   function overrideNodeColor(nodeId: NodeId, color: string | undefined) {
+    if (isFrameBodyNode(nodeId)) return
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
     metadata?.set('colorOverride', color)
   }
@@ -452,12 +518,38 @@ export function createGraphStore(
         changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
       // Lay out first: until this edit commits, the node database describes the graph as it was.
-      displacement.afterChange(changes, true)
+      layOut(withHostFrames(changes))
       for (const [nodeId, { vis, position }] of changes) {
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('visualization', vis)
         if (position) setNodePosition(nodeId, position)
       }
     })
+  }
+
+  /**
+   * A body node of a function frame is not laid out itself (its frame places it), but its
+   * visualization changes the size of the frame, so the layout takes the frame's new size for its
+   * host. The changes of the body nodes are replaced by that.
+   */
+  function withHostFrames<C extends { vis: VisualizationMetadata | undefined }>(
+    changes: ReadonlyMap<NodeId, C>,
+  ): ReadonlyMap<NodeId, NodeChange> {
+    const overrides = new Map<NodeId, VisualizationMetadata | undefined>()
+    const hosts = new Set<NodeId>()
+    for (const [id, { vis }] of changes) {
+      const host = db.nodeIdToNode.get(id)?.frameHost
+      if (host == null) continue
+      overrides.set(id, vis)
+      hosts.add(host)
+    }
+    if (hosts.size === 0) return changes
+    const laidOut = new Map<NodeId, NodeChange>()
+    for (const [id, change] of changes) if (!overrides.has(id)) laidOut.set(id, change)
+    for (const host of hosts) {
+      if (!db.nodeIdToNode.get(host)?.frame?.open) continue
+      laidOut.set(host, { ...laidOut.get(host), frame: frames.frameSize(host, overrides) })
+    }
+    return laidOut
   }
 
   function setNodeVisualization(
@@ -478,13 +570,150 @@ export function createGraphStore(
    * only when the transaction commits.
    */
   function setNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
-    const positions = new Map(moves)
+    const positions = new Map(
+      [...moves].filter(([id]) => db.nodeIdToNode.get(id)?.frameHost == null),
+    )
     if (positions.size === 0) return
     module.batchEdits(() => {
       displacement.afterMove(positions)
       for (const [id, position] of positions) setNodePosition(id, position)
     })
   }
+
+  /**
+   * Set the function frame of a node: open or closed, and the sampled call. Opening and closing
+   * make room for the frame as a visualization does, in the same edit; a change of the call alone
+   * is view state, kept off the undo stack.
+   */
+  function setNodeFrame(nodeId: NodeId, frame: { open: boolean; call: number }) {
+    const node = db.nodeIdToNode.get(nodeId)
+    if (!node || node.frameHost != null) return
+    const openChanges = (node.frame?.open ?? false) !== frame.open
+    module.batchEdits(
+      () => {
+        if (openChanges) {
+          const size = frame.open ? frames.frameSize(nodeId) : undefined
+          layOut(new Map([[nodeId, { frame: size }]]))
+          // No size yet (the host is not placed): lay the frame out once it can be sized, rather
+          // than take that first size for the layout of a project just loaded.
+          if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
+        }
+        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { ...frame })
+      },
+      openChanges ? undefined : 'local:derivedMetadata',
+    )
+  }
+
+  // The engine samples the chosen call of each open frame's lambda: tell it when a frame opens,
+  // closes or changes its call, whoever changed the metadata (this view, undo, another client).
+  const sampledCalls = computed(() => {
+    const calls = new Map<ExternalId, number>()
+    for (const [id, node] of db.nodeIdToNode.entries()) {
+      if (node.frameHost != null || !node.frame?.open) continue
+      const frame = db.getNodeFrame(id)
+      if (frame) calls.set(frame.lambdaId, node.frame.call)
+    }
+    return calls
+  })
+  watch(
+    sampledCalls,
+    (now, before) => {
+      for (const [id, call] of now)
+        if (before?.get(id) !== call) proj.executionContext.setCallSample(id, call)
+      for (const id of before?.keys() ?? [])
+        if (!now.has(id)) proj.executionContext.setCallSample(id, null)
+    },
+    { immediate: true },
+  )
+  // When the lambda ran fewer times than the call chosen (the input shrank), the frame moves to the
+  // last call that ran. Only the answer to the frame's own call counts: the execution context
+  // keeps any other from deciding anything. Not when the count ends at the first call that failed: a
+  // body that fails (half-typed code, say) stops the call that runs it, so the count is where it
+  // stopped, and the call chosen is still the right one once the code is fixed.
+  watch(
+    () => {
+      const clamped: [NodeId, number][] = []
+      for (const { hostId, frame } of frames.openFrames.value.values()) {
+        const sample = proj.executionContext.frameSamples.get(frame.lambdaId)
+        const call = db.nodeIdToNode.get(hostId)?.frame?.call
+        const entry = sample?.state === 'notReached' ? sample.entry : undefined
+        if (
+          entry != null &&
+          entry.totalCalls > 0 &&
+          sample?.call === call &&
+          entry.firstFailedCall !== entry.totalCalls
+        )
+          clamped.push([hostId, entry.totalCalls])
+      }
+      return clamped
+    },
+    (clamped) => {
+      for (const [hostId, call] of clamped) setNodeFrame(hostId, { open: true, call })
+    },
+  )
+
+  // The `frame` metadata belongs to the lambda it was saved for: drop it once the node has held
+  // none for a while (not on every keystroke), or it would open a frame on a lambda written there
+  // later.
+  useStaleFrameMetadata(db, (stale) => {
+    module.batchEdits(() => {
+      for (const id of stale)
+        module.mutableNodeMetadata(db.idFromExternal(id))?.set('frame', undefined)
+    }, 'local:derivedMetadata')
+  })
+  /**
+   * Whether the values in the body of a host's open frame are not shown: the engine has not
+   * answered the frame's call yet (a new call was chosen and its answer is awaited, or the selection
+   * failed), or it answered that the call did not run. An engine that does not sample calls never
+   * answers: whatever it reports is shown.
+   */
+  function frameBodyValuesHidden(hostId: NodeId): boolean {
+    const frame = db.getNodeFrame(hostId)
+    if (frame == null) return false
+    const state = proj.executionContext.frameSamples.get(frame.lambdaId)?.state ?? 'pending'
+    return state !== 'sampled' && state !== 'unsupported'
+  }
+  /**
+   * Whether the lambda of a host's open frame did not run in the last run (it was not evaluated,
+   * not found, or ran no call): its body nodes draw no visualization, so none has room in the frame.
+   * Not while a call is merely awaited or beyond the last that ran: the frame keeps its size then.
+   */
+  function frameBodyNotRun(hostId: NodeId): boolean {
+    const lambdaId = db.getNodeFrame(hostId)?.lambdaId
+    const sample = lambdaId != null ? proj.executionContext.frameSamples.get(lambdaId) : undefined
+    if (sample == null) return false
+    return (
+      sample.state === 'notEvaluated' ||
+      sample.state === 'notFound' ||
+      (sample.state === 'notReached' && sample.entry?.totalCalls === 0)
+    )
+  }
+  db.useFrameSamples(proj.executionContext.frameSamples)
+  // The data a visualization of a body expression asks for is that of the sampled call: the
+  // project keys every visualization by the frame's call.
+  proj.setFrameSampleKey((id) => db.frameSampleKey(id))
+  db.useDataflowErrorTexts({
+    ordinary: (id) => proj.dataflowErrors.lookup(id)?.value?.message,
+    body: (id) => proj.bodyDataflowErrors.lookup(id)?.value?.message,
+  })
+  // The text of a dataflow error is fetched by a visualization of its expression: ask for it for the
+  // body expressions that failed in the sampled calls (they are not in the value registry, whose
+  // entries the project fetches the text of).
+  const bodyDataflowErrorIds = computed(() => {
+    const ids = new Set<ExternalId>()
+    for (const [id, info] of db.sampledBodyInfos())
+      if (info.payload.type === 'DataflowError') ids.add(id)
+    return ids
+  })
+  watch(
+    bodyDataflowErrorIds,
+    (now, before) => {
+      const tracked = proj.bodyDataflowErrors.db
+      for (const id of now) if (!tracked.has(id)) tracked.set(id, {})
+      for (const id of before ?? []) if (!now.has(id)) tracked.delete(id)
+    },
+    { immediate: true },
+  )
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
@@ -632,31 +861,38 @@ export function createGraphStore(
     })
   }
 
-  // expose testing hook
+  // expose testing hooks
   ;(window as any)._mockExpressionUpdate = mockExpressionUpdate
+  ;(window as any)._mockExpressionIds = mockExpressionIds
+
+  /** The ids of every expression whose code is the located one (a call and its function part may read the same). */
+  function mockExpressionIds(locator: string | { binding: string; expr: string }): ExternalId[] {
+    const { binding, expr } =
+      typeof locator === 'string' ? { binding: locator, expr: undefined } : locator
+    const nodeId = db.getIdentDefiningNode(binding)
+    assert(nodeId != null)
+    if (!expr) return [nodeId]
+    const node = db.nodeIdToNode.get(nodeId)
+    assert(node != null)
+    const ids: ExternalId[] = []
+    Ast.visitRecursive(node.innerExpr, (ast) => {
+      if (ast.code() === expr) ids.push(ast.externalId)
+    })
+    assert(ids.length > 0)
+    return ids
+  }
+
+  function mockExpressionId(locator: string | { binding: string; expr: string }): ExternalId {
+    const ids = mockExpressionIds(locator)
+    assert(ids.length === 1)
+    return ids[0]!
+  }
 
   function mockExpressionUpdate(
     locator: string | { binding: string; expr: string },
     update: Partial<Omit<ExpressionUpdate, 'expressionId'>>,
   ) {
-    const { binding, expr } =
-      typeof locator === 'string' ? { binding: locator, expr: undefined } : locator
-    const nodeId = db.getIdentDefiningNode(binding)
-    assert(nodeId != null)
-    let expressionId: ExternalId | undefined
-    if (expr) {
-      const node = db.nodeIdToNode.get(nodeId)
-      assert(node != null)
-      Ast.visitRecursive(node.innerExpr, (ast) => {
-        if (ast.code() === expr) {
-          assert(expressionId == null)
-          expressionId = ast.externalId
-        }
-      })
-    } else {
-      expressionId = nodeId
-    }
-    assert(expressionId != null)
+    const expressionId = mockExpressionId(locator)
     const update_: ExpressionUpdate = {
       expressionId,
       profilingInfo: [],
@@ -789,6 +1025,15 @@ export function createGraphStore(
     setNodeVisualization,
     setNodesVisualization,
     setNodePositions,
+    setNodeFrame,
+    setFrameInputWidth: frames.setInputWidth,
+    setNodesDragged,
+    frameBodyValuesHidden,
+    openFrames: frames.openFrames,
+    frameSourceRects: frames.sourceRects,
+    frameHostPortSources: frames.hostPortSources,
+    frameInputHosts: frames.inputHosts,
+    frameOutputEdges: frames.outputEdges,
     releasePushedBy,
     updateNodeRect,
     updateNodeOutputAnim,

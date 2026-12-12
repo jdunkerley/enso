@@ -200,3 +200,28 @@ test('loading a file without displaced clears a field the document had', () => {
   )
   expect(ast.nodeMetadata.get('displaced')).toBeUndefined()
 })
+
+test('a function frame survives a save and a load', () => {
+  const saved = expression()
+  saved.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  saved.mutableNodeMetadata().set('frame', { open: true, call: 3 })
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(file?.frame).toEqual({ open: true, call: 3 })
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(JSON.stringify(file)) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('frame')).toEqual({ open: true, call: 3 })
+  // Loading a file without it clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { position: { vector: [1, -2] } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('frame')).toBeUndefined()
+})
+
+test('a malformed frame drops only that field', () => {
+  const ide = parseIde({
+    node: { [NODE_A]: { position: { vector: [1, 2] }, frame: { open: 'yes', call: 0 } } },
+  })
+  expect(ide.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
+})

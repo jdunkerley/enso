@@ -35,7 +35,7 @@ export interface ProblemToolDeps {
     pointer: Result<MethodPointer>
   }
   /**
-   * The text of a dataflow error (`projectStore.dataflowErrors.lookup(id)?.value?.message`):
+   * The text of a dataflow error (`graphDb.getDataflowErrorMessage(id)`):
    * undefined until the data of its small visualization arrives, and a lookup starts that
    * visualization. It must read reactive state, so that the wait is told when the text arrives.
    */
@@ -132,6 +132,8 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
   let pending = 0
   let index = 0
   for (const [id, node] of deps.db.nodeIdToNode) {
+    // A line of a function frame is not a node of get_graph: no tool can take its id.
+    if (node.frameHost != null) continue
     const payload = deps.db.getExpressionInfo(id)?.payload
     const name = node.pattern?.code() ?? null
     switch (payload?.type) {

@@ -41,7 +41,7 @@ export function readHandlers(ctx: ProjectToolContext): Record<string, McpToolHan
       currentMethod: graph.currentMethod,
       // Reads reactive state (the lookup starts the error's small visualization), so that the
       // wait is told when the text arrives.
-      dataflowErrorMessage: (id) => project.dataflowErrors.lookup(id)?.value?.message,
+      dataflowErrorMessage: (id) => graph.db.getDataflowErrorMessage(id),
       diagnostics: () => project.diagnostics,
       methodRange: () => {
         const method = graph.currentMethod.ast

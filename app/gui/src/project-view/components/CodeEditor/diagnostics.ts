@@ -1,4 +1,5 @@
 import type { GraphStore } from '$/providers/openedProjects/graph'
+import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { ProjectStore } from '$/providers/openedProjects/project'
 import type { ComputedValueRegistry } from '$/providers/openedProjects/project/computedValueRegistry'
@@ -18,7 +19,7 @@ import type { ExternalId } from 'ydoc-shared/yjsModel'
  * based on dataflow errors and diagnostics the LS provided in an `executionStatus` message.
  */
 export function useEnsoDiagnostics(
-  projectStore: Ref<Pick<ProjectStore, 'computedValueRegistry' | 'dataflowErrors' | 'diagnostics'>>,
+  projectStore: Ref<Pick<ProjectStore, 'computedValueRegistry' | 'diagnostics'>>,
   moduleStore: Ref<Pick<ModuleStore, 'source'>>,
   graphStore: Ref<Pick<GraphStore, 'db'>>,
   view: EditorView,
@@ -34,8 +35,7 @@ export function useEnsoDiagnostics(
       useExpressionUpdateDiagnostics({
         spanOfExternalId,
         computedValueDb: () => projectStore.value.computedValueRegistry.db,
-        getDataflowError: (externalId: ExternalId) =>
-          projectStore.value.dataflowErrors.lookup(externalId)?.value?.message,
+        db: graphStore.value.db,
       }),
     ),
     reactiveDiagnostics(
@@ -70,22 +70,28 @@ function reactiveDiagnostics(
 
 const expressionUpdateDiagnostics = valueExt<Diagnostic[]>([])
 
-function useExpressionUpdateDiagnostics({
+/**
+ * The diagnostics of the panics and dataflow errors the engine reported. What is reported for an
+ * expression is read through `db`, so that the expressions in the body of a function frame have
+ * those of the sampled call (and none while it is not sampled), not the value registry's.
+ */
+export function useExpressionUpdateDiagnostics({
   spanOfExternalId,
   computedValueDb,
-  getDataflowError,
+  db: graphDb,
 }: {
   spanOfExternalId: (externalId: ExternalId) => SourceRange | undefined
   computedValueDb: ToValue<ComputedValueRegistry['db']>
-  getDataflowError: (externalId: ExternalId) => string | undefined
+  db: Pick<GraphDb, 'getExpressionInfo' | 'sampledBodyInfos' | 'getDataflowErrorMessage'>
 }): ComputedRef<Diagnostic[]> {
   return computed<Diagnostic[]>(() => {
     const db = toValue(computedValueDb)
     const panics = db.type.reverseLookup('Panic')
     const errors = db.type.reverseLookup('DataflowError')
+    const bodies = iter.map(graphDb.sampledBodyInfos(), ([id]) => id)
     const diagnostics: Diagnostic[] = []
-    for (const externalId of iter.chain(panics, errors)) {
-      const update = db.get(externalId)
+    for (const externalId of new Set(iter.chain(panics, errors, bodies))) {
+      const update = graphDb.getExpressionInfo(externalId)
       if (!update) continue
       const span = spanOfExternalId(externalId)
       if (!span) continue
@@ -96,7 +102,7 @@ function useExpressionUpdateDiagnostics({
           break
         }
         case 'DataflowError': {
-          const error = getDataflowError(externalId)
+          const error = graphDb.getDataflowErrorMessage(externalId)
           if (error) diagnostics.push({ from, to, message: error, severity: 'error' })
           break
         }
