@@ -1978,9 +1978,7 @@ class RuntimeCallSampleTest
     sampleUpdates(attached).foreach(_.samples shouldEqual Seq(before))
   }
 
-  // #992: any change of the module's text makes the stored entry stale, so
-  // the edit's run (which runs anyway) counts the selection again
-  it should "count a selection again after an edit of a line below the host" in {
+  it should "send the stored sample again for an edit of a line below the host" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
 
@@ -1990,9 +1988,77 @@ class RuntimeCallSampleTest
       model.Position(at.line, at.character + 9),
       "6"
     )
-    val after = samplesIn(receiveExecution(contextId))
+    samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
+  }
+
+  // #992: an edit above the host moves the lambda whole; the entry stays
+  // current and is sent again, the host taken from the cache. The new line
+  // goes between the imports and `main`: an edit inside `main` borders a
+  // binding there, and the engine invalidates that binding and its dependents
+  // (ChangesetBuilder counts a bordering edit), so the host would not be cached
+  it should "send the stored sample again for an edit above the host that moves it" in {
+    val contextId         = UUID.randomUUID()
+    val (program, before) = sampledHost(contextId)
+    val inserted          = "helper = 7\n"
+    // the empty line between the imports and `main`
+    val offset = program.code.indexOf("\nmain =")
+    val at     = model.Position(1, 0)
+    val newCode =
+      program.code.substring(0, offset) + inserted + program.code.substring(
+        offset
+      )
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    def span(text: String, from: Int = 0): model.Span = {
+      val start = newCode.indexOf(text, from)
+      model.Span(start, start + text.length)
+    }
+    val resultAt = newCode.indexOf(s"prices.map $lambda")
+    // as the IDE does: the edit carries the ids at their new places
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(at, at), inserted)),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                span("prices", resultAt)            -> program.id("pricesRef"),
+                span(s"prices.map $lambda")         -> program.id("result"),
+                span(lambda)                        -> program.id("lambda"),
+                span("item * rate")                 -> program.id("gross"),
+                span("gross + 1")                   -> program.id("last"),
+                span("5", newCode.indexOf("other")) -> program.id("other"),
+                span("result", newCode.indexOf("    result\n") + 4) -> program
+                  .id("mainLast")
+              )
+            )
+          )
+        )
+      )
+    )
+    val responses = receiveExecution(contextId)
+    samplesIn(responses) shouldEqual Seq(before)
+  }
+
+  // #992: an edit inside the lambda makes its entry stale: the selection is
+  // counted again
+  it should "count a selection again after an edit inside the lambda" in {
+    val contextId         = UUID.randomUUID()
+    val (program, before) = sampledHost(contextId)
+    val (visLast, _)      = attachServed(contextId, program.id("last"))
+    val at                = program.position("gross + 1")
+    editFile(
+      model.Position(at.line, at.character + 8),
+      model.Position(at.line, at.character + 9),
+      "5"
+    )
+    val responses = receiveExecution(contextId)
+    val after     = samplesIn(responses)
     after.map(brief) shouldEqual Seq(brief(before))
     after.map(_.snapshot) should not contain before.snapshot
+    // call 2 is 8: 8 * 2 + 5
+    visualizationTexts(responses, visLast) shouldEqual Seq("21")
   }
 
   // n7 (D2): a visualization of an expression inside the host's binding that
@@ -3586,13 +3652,14 @@ class RuntimeCallSampleTest
     )
   }
 
-  // s3: an edit sent with `execute = false` and an id map is applied to the
-  // module's text when the id map is compiled, but (as on develop for
-  // ordinary nodes) it invalidates no cache. The text changed, so the stored
-  // entry is stale: an attach is answered by a run that counts the selection
-  // afresh, not served from the old entry. The value is that run's: the
-  // deferred edit's caching is develop's behaviour
-  it should "answer a body visualization with a fresh run after a deferred edit changed the text" in {
+  // s3: an edit sent with `execute = false` (of `rate`, above the lambda)
+  // invalidates no cache, as on develop for ordinary nodes; its id map
+  // compiles the module again. The lambda's own text and its ids' places are
+  // unchanged and the host is still cached, so the stored entry stays current
+  // and an attach is served from it with no run. This pins develop's
+  // deferred-edit caching; an executed edit of `rate` invalidates the host
+  // and the run counts the selection again
+  it should "serve a body value without a run after a deferred edit above the lambda (pins deferred-edit caching)" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
@@ -3632,14 +3699,14 @@ class RuntimeCallSampleTest
     furtherRuns(contextId)
     val (visGross, served) = attachServed(contextId, program.id("gross"))
     val (_, rest)          = drainFor(contextId)
-    // one run, which counts afresh (a new snapshot) and gives its value
+    // served from the stored entry: call 2's value, no run, no new entry
     (served ++ rest).count {
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
-    } shouldEqual 1
-    val answer = samplesIn(served ++ rest)
-    answer.map(_.snapshot) should not contain first.snapshot
-    visualizationTexts(served ++ rest, visGross) should have size 1
+    } shouldEqual 0
+    visualizationTexts(served ++ rest, visGross) shouldEqual Seq("16")
+    sampleUpdates(served ++ rest) shouldBe empty
+    first.snapshot should be > 0L
   }
 
   // a set equal in content to the one in force updates the revision and runs
@@ -3906,21 +3973,19 @@ class RuntimeCallSampleTest
     }
   }
 
-  // s1: the entry the edit's run stores is current for the new text:
-  // attaching after the edit runs nothing
+  // s1: a replayed entry is current for the present IR: attaching after an
+  // edit runs nothing
   it should "serve body visualizations without a run after an edit that the host survives" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
-    // an edit below the host; its run counts the selection again
+    // an edit below the host; its run replays
     val at = program.position("other = 5")
     editFile(
       model.Position(at.line, at.character + 8),
       model.Position(at.line, at.character + 9),
       "6"
     )
-    samplesIn(receiveExecution(contextId)).map(brief) shouldEqual Seq(
-      brief(before)
-    )
+    samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
     furtherRuns(contextId)
     for (_ <- 1 to 2) {
       val (vis, served) = attachServed(contextId, program.id("gross"))

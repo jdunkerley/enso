@@ -177,21 +177,6 @@ final private[job] class CallSamplesOfRun(
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
 
-  /** Whether an entry was counted against an IR that said of the lambda
-    * what the present one says (BodyMapping).
-    */
-  private def sameMapping(
-    lambdaId: UUID,
-    lambda: IrFunction.Lambda,
-    sample: StoredSample
-  ): Boolean =
-    sample.bodyMapping == null || ctx.executionService.getContext
-      .findModuleByExpressionId(lambdaId)
-      .toScala
-      .exists(module =>
-        bodyMappingOf(module, lambda).sameAs(sample.bodyMapping)
-      )
-
   /** The body mappings of the IR each replay was decided on. */
   private val decidedOn = TrieMap[UUID, BodyMapping]()
 
@@ -252,6 +237,13 @@ final private[job] class CallSamplesOfRun(
             selectedAncestorsOf(ir, lambdaIr, params.selections.keySet)
           }
           .getOrElse(Set())
+        // read once: the replay is checked against it and stamped with it
+        val present = now.flatMap { case (_, lambdaIr) =>
+          ctx.executionService.getContext
+            .findModuleByExpressionId(lambda)
+            .toScala
+            .map(module => bodyMappingOf(module, lambdaIr))
+        }
         val replayed = snapshot.stored.get(lambda).filter { sample =>
           sample.answers(call) && (sample.sample.status match {
             case Api.CallSampleStatus.NotFound() =>
@@ -262,22 +254,18 @@ final private[job] class CallSamplesOfRun(
               // the same calls
               sample.ancestorCalls == ancestorCallsOf(ancestors) &&
               now.exists { case (ir, lambdaIr) =>
-                // the same ids at the same places, the same code
-                sameMapping(lambda, lambdaIr, sample) &&
+                // the same lambda text, its ids at the same places in it
+                (sample.bodyMapping == null || present.contains(
+                  sample.bodyMapping
+                )) &&
                 callersCached(stack, ir, lambdaIr, hosts) &&
                 pin(lambda, stack, bindingHostsOf(ir, hosts))
               }
           })
         }
         if (replayed.isDefined) {
-          // what authorised the replay: the IR the decision was made on
-          now.foreach { case (_, lambdaIr) =>
-            ctx.executionService.getContext
-              .findModuleByExpressionId(lambda)
-              .ifPresent(module =>
-                decidedOn.put(lambda, bodyMappingOf(module, lambdaIr))
-              )
-          }
+          // what authorised the replay: the very reading it was checked on
+          present.foreach(mapping => decidedOn.put(lambda, mapping))
         }
         (lambda, replayed, hosts, ancestors)
       }
@@ -824,19 +812,25 @@ private[job] object CallSamplesOfRun {
     * reports, so the entry is judged stale (an extra run, never an old value).
     */
   def bodyMappingOf(module: Module, lambda: IrFunction.Lambda): BodyMapping = {
-    // the text read with the IR: if it is newer than the IR, the next compile
-    // reports other locations or the entry already holds another text
-    val text = module.getLiteralSource
+    // the text is read with the IR; if it is newer than the IR, the slice at
+    // the IR's location is not the lambda's text, and the entry is judged
+    // stale (an extra run, never an old value)
+    val text  = Option(module.getLiteralSource).map(_.toString)
+    val start = lambda.location.map(_.start).getOrElse(0)
     BodyMapping(
       lambda
         .preorder()
         .flatMap(node =>
           node.getExternalId.toList.flatMap(id =>
-            node.location.map(l => id -> ((l.start, l.length)))
+            node.location.map(l => id -> ((l.start - start, l.length)))
           )
         )
         .toMap,
-      text
+      for {
+        location <- lambda.location
+        source   <- text
+        if location.end <= source.length
+      } yield source.substring(location.start, location.end)
     )
   }
 
@@ -1053,12 +1047,13 @@ private[job] object CallSamplesOfRun {
    * function), the visualization is registered and told at once, with
    * VisualizationEvaluationFailed, as every visualization of the expression,
    * evaluated or still waiting, is again when a later sample has no value
-   * for it. A stored sample is current only while the module's whole text is
-   * the text it was computed from, the present IR puts the lambda and its ids
-   * at the same places, and its binding hosts are still cached
-   * (BodyMapping): compiling the same text with the same ids again keeps it,
-   * any text change in the module or an id map that moves an id does not. A
-   * sample that is not current is not served, nor replayed: a run answers the selection again (`Stale`). When there is no stored sample yet, the
+   * for it. A stored sample is current only while the lambda's own text is
+   * unchanged, its ids sit at the same places relative to the lambda's start
+   * (BodyMapping), and its binding hosts and call sites are still cached:
+   * edits above or below the lambda keep it, an edit of the lambda or an id
+   * map that makes an id name another expression does not, and an executed
+   * edit of anything the host depends on invalidates the host. A sample that
+   * is not current is not served, nor replayed: a run answers the selection again (`Stale`). When there is no stored sample yet, the
    * visualization is only registered: no flyby on the host and no run, since
    * the run that answers the selection evaluates it when it publishes the
    * sample (and a sample sent again evaluates the visualizations it has not
@@ -1249,7 +1244,7 @@ private[job] object CallSamplesOfRun {
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of
-    * the module's same text, with the lambda and its ids at the same places
+    * the same lambda text, with its ids at the same places in it
     * (BodyMapping), its lambda is
     * still there, and every host or dependent that is a binding is still
     * cached.
@@ -1275,8 +1270,9 @@ private[job] object CallSamplesOfRun {
           // the present IR says of the lambda what the IR the entry was
           // counted against said: the same ids at the same places, the same
           // code (compiling the same text with the same ids again keeps it)
-          (sample.bodyMapping == null || sample.bodyMapping.sameAs(
-            bodyMappingOf(module, lambda)
+          (sample.bodyMapping == null || sample.bodyMapping == bodyMappingOf(
+            module,
+            lambda
           )) &&
           sample.ancestorCalls == ancestors &&
           bindingHostsOf(ir, hosts).forall(isCached(stack, _))
