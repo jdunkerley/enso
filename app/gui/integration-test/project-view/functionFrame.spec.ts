@@ -24,7 +24,6 @@ import {
   anyVisualization,
   frameBodyNodes as bodyNodes,
   componentBrowser,
-  containsFocus,
   functionFrame as frame,
   frameCallsNotReportedLabel,
   frameFailedChip,
@@ -866,13 +865,20 @@ test.describe('Function frames: keyboard', () => {
     // The number is an input: its value is not text.
     const number = body.nth(0).getByRole('textbox')
     await expect(number).toHaveValue('2')
-    const insideBody = () => containsFocus(body)
+    const focused = () => number.evaluate((input) => input === document.activeElement)
     let reached = false
     for (let i = 0; i < 60 && !reached; i++) {
       await page.keyboard.press('Tab')
-      reached = await insideBody()
+      reached = await focused()
     }
     expect(reached).toBe(true)
+    // Typed there, it edits the lambda.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type('5')
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(() => codeOf(page))
+      .toContain('    result = prices.map item->\n        double = item * 5\n        double + 1\n')
   })
 })
 

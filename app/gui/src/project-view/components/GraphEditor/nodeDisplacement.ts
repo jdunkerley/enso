@@ -268,6 +268,9 @@ export function relayout(
       }
     }
     s.displaced = { ...s.displaced, by: [...s.displaced.by, { id: pusherId, ...push }] }
+    // Pushed afresh after it went back (a dragged frame releases a node, then lands on it again):
+    // it is where a push puts it, not back home, so no "home taken" step moves it.
+    returned.delete(s.id)
     return recompute(s)
   }
 

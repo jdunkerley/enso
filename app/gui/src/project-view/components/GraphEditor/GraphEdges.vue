@@ -89,7 +89,7 @@ function edgeInteractionClick() {
   // whose name means another binding there) changes nothing, dropped on a port or anywhere else on
   // the node: the ports do not take it, so no such port is hovered.
   const droppedOn = targetNode ?? selection?.hoveredNode
-  if (source != null && droppedOn != null && !inScopeAt(source, droppedOn, target)) {
+  if (source != null && droppedOn != null && !graph.value.canConnect(source, droppedOn, target)) {
     graph.value.mouseEditedEdge = undefined
     return true
   }
@@ -109,11 +109,6 @@ function edgeInteractionClick() {
 }
 
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
-
-/** Whether the value `source` may be used in the node `target`, at `port` if given (see `GraphStore.canConnect`). */
-function inScopeAt(source: AstId, target: NodeId, port?: PortId): boolean {
-  return graph.value.canConnect(source, target, port)
-}
 
 async function disconnectEdge(target: PortId) {
   const result = await module.value.edit(async (edit) => {
@@ -144,7 +139,7 @@ async function createEdge(source: AstId, target: PortId) {
     return console.error(`Failed to connect edge, source or target node not found.`)
   }
   // Also the direct edit below: a value is never connected where it is not in scope.
-  if (!inScopeAt(source, targetNode, target)) return
+  if (!graph.value.canConnect(source, targetNode, target)) return
 
   const result = await module.value.edit(async (edit) => {
     const reorderResult =

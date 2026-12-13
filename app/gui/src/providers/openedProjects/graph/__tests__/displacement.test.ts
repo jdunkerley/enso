@@ -440,3 +440,21 @@ test('a drag with no frame open: a dragged node is not pushed off where it was d
   expect(g.nodes.get('C' as NodeId)!.position).toEqual(new Vec2(300, 20))
   expect(g.displaced.has('C' as NodeId)).toBe(false)
 })
+
+test('a node a dragged host releases and pushes again keeps its home: it returns when the frame closes', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 100 },
+    // An input node: never pushed, so B pushed further down comes to lie over it.
+    { id: 'D', x: 50, y: 300, fixed: true },
+  ])
+  g.change('A', { frame: new Vec2(240, 232) })
+  expect(g.y('B')).toBe(264)
+  // 20 down: the host releases B, which goes home, and its box, landing on B's home again, pushes
+  // it below afresh. B is pushed, not home: no "home taken" step moves it or forgets its home.
+  moveByHand(g, 'A', 0, 20)
+  expect(g.y('B')).toBe(284)
+  expect(g.displaced.get('B' as NodeId)?.home).toEqual({ x: 0, y: 100 })
+  g.change('A', { frame: undefined })
+  expect(g.y('B')).toBe(100)
+})

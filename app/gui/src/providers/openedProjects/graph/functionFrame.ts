@@ -51,7 +51,7 @@ export interface FunctionFrame {
  * What the function returns: the node of its last line when that line is an expression, or
  * nothing (the function returns `Nothing`) when the last line is an assignment.
  */
-export type FrameResult = { kind: 'node'; id: ExternalId } | { kind: 'none' }
+export type FrameResult = { kind: 'node' } | { kind: 'none' }
 
 /**
  * The lambda `ast` is, if it is `param -> body` with a parameter and a body, however deeply it is
@@ -141,7 +141,7 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
     output,
     result:
       output != null && !(output.outerAst instanceof Ast.Assignment) ?
-        { kind: 'node', id: output.externalId }
+        { kind: 'node' }
       : { kind: 'none' },
     isBlock,
     block: body instanceof Ast.BodyBlock ? body : undefined,

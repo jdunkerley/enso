@@ -71,7 +71,7 @@ test('a saved place puts its line there, relative to the frame; (0, 0) is no pla
   expect(round!.y).toBeGreaterThan(gross!.y + 32)
 })
 
-test('a saved position arriving later does not move a line', async () => {
+test('a saved (0, 0) arriving later (the file’s placeholder) does not move a line', async () => {
   const { store, nodeId, id, mod, body } = layoutWith({})
   await nextTick()
   const before = body()
@@ -81,4 +81,18 @@ test('a saved position arriving later does not move a line', async () => {
   await nextTick()
   expect(body()).toEqual(before)
   expect(store.db.nodeIdToNode.get(nodeId('net'))!.position.equals(before[1]!)).toBe(true)
+})
+
+test('a real place arriving later (another client, or a redo) moves the line there', async () => {
+  const { store, nodeId, id, mod, body } = layoutWith({})
+  await nextTick()
+  const before = body()
+  const meta = mod.get(id('net')).mutableNodeMetadata()
+  meta.set('position', { x: 400, y: 300 })
+  store.db.updateMetadata(id('net'), mod.get(id('net')).nodeMetadata)
+  await nextTick()
+  const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin
+  expect(body()[1]).toEqual(origin.add(new Vec2(400, 300)))
+  expect(body()[1]).not.toEqual(before[1])
+  expect(store.db.nodeIdToNode.get(nodeId('net'))!.position).toEqual(origin.add(new Vec2(400, 300)))
 })
