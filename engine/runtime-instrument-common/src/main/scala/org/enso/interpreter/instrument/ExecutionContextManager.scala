@@ -275,18 +275,18 @@ class ExecutionContextManager {
     * @param contextId the identifier of the execution context
     * @param lambdaId the lambda
     * @param sample the replayed entry
-    * @param moduleIr the module's present IR
+    * @param bodyMapping what the IR the replay was decided against says
     */
-  def restampModuleIr(
+  def restampBodyMapping(
     contextId: ContextId,
     lambdaId: ExpressionId,
     sample: StoredSample,
-    moduleIr: AnyRef
+    bodyMapping: BodyMapping
   ): Unit =
     synchronized {
       contexts.get(contextId).foreach { state =>
         if (state.callSampleStore.get(lambdaId).exists(_ eq sample)) {
-          sample.moduleIr = moduleIr
+          sample.bodyMapping = bodyMapping
         }
       }
     }

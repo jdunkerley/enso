@@ -4602,9 +4602,13 @@ class RuntimeCallSampleTest
       sendCallSamples(contextId, lambdaId -> call)
       val received = ListBuffer[Api.Response]()
       receiveUntil(received)(sampleUpdates(received.toList).nonEmpty)
-      // the IDE writes the node metadata (an id map, not executed): the file
-      // is compiled again while the slots are replaced
+      // the IDE writes the node metadata (its whole id map, unchanged, not
+      // executed): the file is compiled again while the slots are replaced
       val lambdaAt = program.code.indexOf(lambda)
+      def span(text: String, from: Int): model.Span = {
+        val at = program.code.indexOf(text, from)
+        model.Span(at, at + text.length)
+      }
       context.send(
         Api.Request(
           Api.EditFileNotification(
@@ -4614,7 +4618,12 @@ class RuntimeCallSampleTest
             idMap = Some(
               model.IdMap(
                 Vector(
-                  model.Span(lambdaAt, lambdaAt + lambda.length) -> lambdaId
+                  span(s"prices.map $lambda", 0) -> program.id("result"),
+                  span(lambda, 0)                -> lambdaId,
+                  span("item * rate", lambdaAt)  -> program.id("gross"),
+                  span("gross", program.code.indexOf("then gross")) ->
+                  program.id("big"),
+                  span("r + 1", lambdaAt) -> program.id("last")
                 )
               )
             )
@@ -4640,6 +4649,45 @@ class RuntimeCallSampleTest
         }
       }
     }
+  }
+
+  // #992 review: an id map compiled without a text change can make an id
+  // name another expression; a stored entry is then not served for it
+  it should "not serve a body value after an id map makes its id name another expression" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+    // `gross` and `last` swap places; the text stays as it is
+    val grossAt = program.code.indexOf("item * rate")
+    val lastAt  = program.code.indexOf("gross + 1")
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = false,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(lastAt, lastAt + "gross + 1".length) -> program.id(
+                  "gross"
+                ),
+                model.Span(grossAt, grossAt + "item * rate".length) -> program
+                  .id("last")
+              )
+            )
+          )
+        )
+      )
+    )
+    furtherRuns(contextId)
+    // the id now names `gross + 1`: call 2's value of it is 17, never the
+    // old 16
+    val (vis, attached) = attachServed(contextId, program.id("gross"))
+    val (_, rest)       = drainFor(contextId)
+    visualizationTexts(attached ++ rest, vis) shouldEqual Seq("17")
   }
 
   // === Benchmark ===========================================================

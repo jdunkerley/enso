@@ -123,6 +123,21 @@ object CallSampleParams {
   val empty: CallSampleParams = CallSampleParams(0L, Map())
 }
 
+/** What a module's IR says of a selected lambda: the source location of the
+  * lambda and of every expression id in it, and the lambda's code. An entry
+  * is current only while the present IR says the same: compiling the same
+  * text with the same ids again keeps it; an edit of the lambda, or an id map
+  * that makes an id name another expression, changes it (Note [A Run Owns One
+  * Snapshot] in CallSamplesOfRun).
+  *
+  * @param locations the start and length of each id's expression
+  * @param code a hash of the lambda's code
+  */
+final case class BodyMapping(
+  locations: Map[ExpressionId, (Int, Int)],
+  code: Int
+)
+
 /** What the last run that reported a selected lambda found.
   *
   * @param sample the entry the run sent
@@ -130,9 +145,9 @@ object CallSampleParams {
   *                 is unchanged: false only for a run that did not look
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
-  * @param moduleIr the text of the lambda's module the values are of, if
-  *                 known (every edit gives the module new text; compiling
-  *                 the same text again keeps it); stamped again,
+  * @param bodyMapping what the IR the entry was counted against said of the
+  *                    lambda: where each of its ids is, and its code; null
+  *                    when unknown. Stamped again,
   *                 under the manager's lock, when a run replays the entry
   * @param ancestorCalls the selected lambdas the lambda is written in, with
   *                      their calls, when the entry was made
@@ -145,7 +160,7 @@ final case class StoredSample(
   values: Map[ExpressionId, AnyRef],
   bodyIds: Set[ExpressionId],
   seenLambda: Option[java.util.UUID]    = None,
-  var moduleIr: AnyRef                  = null,
+  var bodyMapping: BodyMapping          = null,
   ancestorCalls: Map[ExpressionId, Int] = Map()
 ) {
 

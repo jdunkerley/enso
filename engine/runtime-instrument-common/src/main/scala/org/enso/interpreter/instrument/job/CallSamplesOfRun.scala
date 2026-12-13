@@ -4,6 +4,7 @@ import com.oracle.truffle.api.exception.AbstractTruffleException
 import org.enso.compiler.core.IR
 import org.enso.compiler.core.ir.{Expression, Name, Function => IrFunction}
 import org.enso.interpreter.instrument.{
+  BodyMapping,
   CacheInvalidation,
   CallSampleSnapshot,
   InstrumentFrame,
@@ -68,7 +69,7 @@ import scala.util.Try
  * of the body. An entry also records the selected lambdas it was counted
  * within, with their calls; a replay needs the same (removing or changing an
  * outer selection changes what an inner one counts). A replayed entry is
- * stamped with the module text the replay decision proved it current for. A run whose set was
+ * stamped with the body mapping of the IR the replay decision was made on. A run whose set was
  * replaced still sends its whole answer, with its own revision. Likewise its
  * new sampling session is kept for the context only if the context's set is
  * still the run's; otherwise the run closes it once it has stopped it.
@@ -176,12 +177,21 @@ final private[job] class CallSamplesOfRun(
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
 
-  /** The present text of the module holding a lambda, if any. */
-  private def moduleSourceOf(lambda: UUID): Option[AnyRef] =
-    ctx.executionService.getContext
-      .findModuleByExpressionId(lambda)
+  /** Whether an entry was counted against an IR that said of the lambda
+    * what the present one says (BodyMapping).
+    */
+  private def sameMapping(
+    lambdaId: UUID,
+    lambda: IrFunction.Lambda,
+    sample: StoredSample
+  ): Boolean =
+    sample.bodyMapping == null || ctx.executionService.getContext
+      .findModuleByExpressionId(lambdaId)
       .toScala
-      .flatMap(module => Option(module.getLiteralSource))
+      .exists(module => bodyMappingOf(module, lambda) == sample.bodyMapping)
+
+  /** The body mappings of the IR each replay was decided on. */
+  private val decidedOn = TrieMap[UUID, BodyMapping]()
 
   /** Ends the run's protection of the hosts it invalidated. */
   def release(): Unit = {
@@ -250,10 +260,22 @@ final private[job] class CallSamplesOfRun(
               // the same calls
               sample.ancestorCalls == ancestorCallsOf(ancestors) &&
               now.exists { case (ir, lambdaIr) =>
+                // the same ids at the same places, the same code
+                sameMapping(lambda, lambdaIr, sample) &&
                 callersCached(stack, ir, lambdaIr, hosts) &&
                 pin(lambda, stack, bindingHostsOf(ir, hosts))
               }
           })
+        }
+        if (replayed.isDefined) {
+          // what authorised the replay: the IR the decision was made on
+          now.foreach { case (_, lambdaIr) =>
+            ctx.executionService.getContext
+              .findModuleByExpressionId(lambda)
+              .ifPresent(module =>
+                decidedOn.put(lambda, bodyMappingOf(module, lambdaIr))
+              )
+          }
         }
         (lambda, replayed, hosts, ancestors)
       }
@@ -302,11 +324,12 @@ final private[job] class CallSamplesOfRun(
       pinned.keySet.toSet
         .diff(replay.keySet)
         .foreach(lambda => pinned.remove(lambda).foreach(_.release()))
-      // the decision proves each replayed entry current for the present
-      // source
+      // the decision proves each replayed entry current for the IR it was
+      // made on
       replay.foreach { case (lambda, sample) =>
-        moduleSourceOf(lambda).foreach { source =>
-          ctx.contextManager.restampModuleIr(contextId, lambda, sample, source)
+        decidedOn.get(lambda).foreach { mapping =>
+          ctx.contextManager
+            .restampBodyMapping(contextId, lambda, sample, mapping)
         }
       }
       if (invalidated.nonEmpty) {
@@ -423,7 +446,7 @@ final private[job] class CallSamplesOfRun(
               found.put(
                 lambdaId,
                 ResolvedLambda(
-                  module.getLiteralSource,
+                  bodyMappingOf(module, lambda),
                   selectedAncestorsOf(ir, lambda, selected),
                   bodyIdsOf(lambda),
                   lambda.preorder().flatMap(_.getExternalId.toList).toSet
@@ -579,7 +602,7 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 o.rawValues().asScala.toMap,
                 bodyIds,
-                moduleIr = found.get(lambda).map(_.moduleIr).orNull,
+                bodyMapping = found.get(lambda).map(_.bodyMapping).orNull,
                 ancestorCalls = ancestorCallsOf(
                   found.get(lambda).map(_.ancestors).getOrElse(Set())
                 )
@@ -599,7 +622,7 @@ final private[job] class CallSamplesOfRun(
                 resolved = true,
                 Map(),
                 bodyIds,
-                moduleIr = found.get(lambda).map(_.moduleIr).orNull,
+                bodyMapping = found.get(lambda).map(_.bodyMapping).orNull,
                 ancestorCalls = ancestorCallsOf(
                   found.get(lambda).map(_.ancestors).getOrElse(Set())
                 )
@@ -702,14 +725,14 @@ private[job] object CallSamplesOfRun {
 
   /** What the resolution of a selected lambda found.
     *
-    * @param moduleIr the IR of the lambda's module it was found in
+    * @param bodyMapping what the IR it was found in says of the lambda
     * @param ancestors the selected lambdas it is written in
     * @param bodyIds the ids of the lambda's own body expressions
     * @param subtreeIds the ids of every expression inside the lambda, those
     *                   of the lambdas written in it included
     */
   final case class ResolvedLambda(
-    moduleIr: AnyRef,
+    bodyMapping: BodyMapping,
     ancestors: Set[UUID],
     bodyIds: Set[UUID],
     subtreeIds: Set[UUID]
@@ -792,6 +815,30 @@ private[job] object CallSamplesOfRun {
           })
         }
       }
+
+  /** What an IR says of a lambda (BodyMapping): the locations of its ids,
+    * read from the IR, and the text at the lambda's location. If the module's
+    * text is newer than its IR, that text differs from what a fresh compile
+    * reports, so the entry is judged stale (an extra run, never an old value).
+    */
+  def bodyMappingOf(module: Module, lambda: IrFunction.Lambda): BodyMapping = {
+    val text = for {
+      location <- lambda.location
+      source   <- Option(module.getLiteralSource).map(_.toString)
+      if location.end <= source.length
+    } yield source.substring(location.start, location.end)
+    BodyMapping(
+      lambda
+        .preorder()
+        .flatMap(node =>
+          node.getExternalId.toList.flatMap(id =>
+            node.location.map(l => id -> ((l.start, l.length)))
+          )
+        )
+        .toMap,
+      text.map(_.hashCode).getOrElse(0)
+    )
+  }
 
   /** The selected lambdas a lambda is written in. */
   private def selectedAncestorsOf(
@@ -998,15 +1045,20 @@ private[job] object CallSamplesOfRun {
    * lock, never while a compilation rewrites the module. The attach waits for
    * that lock rather than deferring: a deferred visualization schedules a run,
    * and the IDE attaches several body visualizations around every step, so
-   * each step ran the program twice (#991). When the stored sample answers the selection but has
+   * each step ran the program twice (#991). The wait is bounded (the job
+   * holds the context's read lock meanwhile, which a teardown of the context
+   * waits for); after it the attach defers like any other. When the stored sample answers the selection but has
    * no value for the expression (it is `unavailable`, or the call was not
    * reached or the lambda not called, also by a run that never reached the
    * function), the visualization is registered and told at once, with
    * VisualizationEvaluationFailed, as every visualization of the expression,
    * evaluated or still waiting, is again when a later sample has no value
-   * for it. A stored sample of a module edited since (an edit gives it new
-   * text; compiling the same text again, for an id map, does not) or whose
-   * binding hosts are no longer cached is not served: a run answers the selection again (`Stale`). When there is no stored sample yet, the
+   * for it. A stored sample whose lambda the present IR describes otherwise
+   * (BodyMapping: its ids at other places, or other text at its place; an
+   * edit of the lambda or an id map that moves an id does that, compiling
+   * the same text with the same ids again does not; an edit before the lambda
+   * moves its ids too, one after it does not) or whose binding hosts are no
+   * longer cached is not served, nor replayed: a run answers the selection again (`Stale`). When there is no stored sample yet, the
    * visualization is only registered: no flyby on the host and no run, since
    * the run that answers the selection evaluates it when it publishes the
    * sample (and a sample sent again evaluates the visualizations it has not
@@ -1197,7 +1249,7 @@ private[job] object CallSamplesOfRun {
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of
-    * the module's present text (every edit gives new text), its lambda is
+    * a lambda the present IR describes the same way (BodyMapping), its lambda is
     * still there, and every host or dependent that is a binding is still
     * cached.
     */
@@ -1219,9 +1271,13 @@ private[job] object CallSamplesOfRun {
           val ancestors = selectedAncestorsOf(ir, lambda, selections.keySet)
             .flatMap(a => selections.get(a).map(a -> _))
             .toMap
-          // the values are of the module's present text: an edit gives it a
-          // new one; recompiling the same text (an id map, say) does not
-          (sample.moduleIr == null || (sample.moduleIr eq module.getLiteralSource)) &&
+          // the present IR says of the lambda what the IR the entry was
+          // counted against said: the same ids at the same places, the same
+          // code (compiling the same text with the same ids again keeps it)
+          (sample.bodyMapping == null || sample.bodyMapping == bodyMappingOf(
+            module,
+            lambda
+          )) &&
           sample.ancestorCalls == ancestors &&
           bindingHostsOf(ir, hosts).forall(isCached(stack, _))
         }
