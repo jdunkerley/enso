@@ -427,6 +427,12 @@ class ReentrantLocking extends Locking {
   override def tryWithReadCompilationLock(
     where: Class[_],
     action: Runnable
+  ): Boolean = tryWithReadCompilationLock(where, 0L, action)
+
+  override def tryWithReadCompilationLock(
+    where: Class[_],
+    timeoutMillis: Long,
+    action: Runnable
   ): Boolean = {
     try {
       assertNoFileLock(
@@ -446,7 +452,20 @@ class ReentrantLocking extends Locking {
         return false
     }
     val readLock = compilationLock.readLock()
-    if (readLock.tryLock()) {
+    val acquired =
+      if (timeoutMillis <= 0) readLock.tryLock()
+      else
+        try {
+          readLock.tryLock(
+            timeoutMillis,
+            java.util.concurrent.TimeUnit.MILLISECONDS
+          )
+        } catch {
+          case _: InterruptedException =>
+            Thread.currentThread().interrupt()
+            false
+        }
+    if (acquired) {
       try {
         action.run()
         true

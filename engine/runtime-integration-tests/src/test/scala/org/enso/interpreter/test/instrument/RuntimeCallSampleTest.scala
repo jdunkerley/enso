@@ -1991,6 +1991,76 @@ class RuntimeCallSampleTest
     samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
   }
 
+  // #992: an edit above the host moves the lambda whole; the entry stays
+  // current and is sent again, the host taken from the cache. The new line
+  // goes between the imports and `main`: an edit inside `main` borders a
+  // binding there, and the engine invalidates that binding and its dependents
+  // (ChangesetBuilder counts a bordering edit), so the host would not be cached
+  it should "send the stored sample again for an edit above the host that moves it" in {
+    val contextId         = UUID.randomUUID()
+    val (program, before) = sampledHost(contextId)
+    val inserted          = "helper = 7\n"
+    // the empty line between the imports and `main`
+    val offset = program.code.indexOf("\nmain =")
+    val at     = model.Position(1, 0)
+    val newCode =
+      program.code.substring(0, offset) + inserted + program.code.substring(
+        offset
+      )
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    def span(text: String, from: Int = 0): model.Span = {
+      val start = newCode.indexOf(text, from)
+      model.Span(start, start + text.length)
+    }
+    val resultAt = newCode.indexOf(s"prices.map $lambda")
+    // as the IDE does: the edit carries the ids at their new places
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(at, at), inserted)),
+          execute = true,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                span("prices", resultAt)            -> program.id("pricesRef"),
+                span(s"prices.map $lambda")         -> program.id("result"),
+                span(lambda)                        -> program.id("lambda"),
+                span("item * rate")                 -> program.id("gross"),
+                span("gross + 1")                   -> program.id("last"),
+                span("5", newCode.indexOf("other")) -> program.id("other"),
+                span("result", newCode.indexOf("    result\n") + 4) -> program
+                  .id("mainLast")
+              )
+            )
+          )
+        )
+      )
+    )
+    val responses = receiveExecution(contextId)
+    samplesIn(responses) shouldEqual Seq(before)
+  }
+
+  // #992: an edit inside the lambda makes its entry stale: the selection is
+  // counted again
+  it should "count a selection again after an edit inside the lambda" in {
+    val contextId         = UUID.randomUUID()
+    val (program, before) = sampledHost(contextId)
+    val (visLast, _)      = attachServed(contextId, program.id("last"))
+    val at                = program.position("gross + 1")
+    editFile(
+      model.Position(at.line, at.character + 8),
+      model.Position(at.line, at.character + 9),
+      "5"
+    )
+    val responses = receiveExecution(contextId)
+    val after     = samplesIn(responses)
+    after.map(brief) shouldEqual Seq(brief(before))
+    after.map(_.snapshot) should not contain before.snapshot
+    // call 2 is 8: 8 * 2 + 5
+    visualizationTexts(responses, visLast) shouldEqual Seq("21")
+  }
+
   // n7 (D2): a visualization of an expression inside the host's binding that
   // the cache does not hold (the lambda's own expression) re-runs the
   // binding (a flyby): the lambda is created again while the call itself is
@@ -3582,13 +3652,14 @@ class RuntimeCallSampleTest
     )
   }
 
-  // s3: a stored value of a module compiled again since is not served; a
-  // run answers the selection again. The edit is sent with `execute =
-  // false`: as on develop for ordinary nodes, such an edit invalidates no
-  // cache, so that run replays (and re-stamps) the entry computed from the
-  // old code (16, not 24). This pins develop's deferred-edit caching; the
-  // guarantee holds after an edit that is executed
-  it should "answer a body visualization with a run after the module was compiled again (pins deferred-edit caching)" in {
+  // s3: an edit sent with `execute = false` (of `rate`, above the lambda)
+  // invalidates no cache, as on develop for ordinary nodes; its id map
+  // compiles the module again. The lambda's own text and its ids' places are
+  // unchanged and the host is still cached, so the stored entry stays current
+  // and an attach is served from it with no run. This pins develop's
+  // deferred-edit caching; an executed edit of `rate` invalidates the host
+  // and the run counts the selection again
+  it should "serve a body value without a run after a deferred edit above the lambda (pins deferred-edit caching)" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
@@ -3628,15 +3699,14 @@ class RuntimeCallSampleTest
     furtherRuns(contextId)
     val (visGross, served) = attachServed(contextId, program.id("gross"))
     val (_, rest)          = drainFor(contextId)
-    // the old entry is not served: a run answers the selection again
+    // served from the stored entry: call 2's value, no run, no new entry
     (served ++ rest).count {
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
-    } shouldEqual 1
-    // that run proves the entry current again and replays it: call 2's value,
-    // the same snapshot
+    } shouldEqual 0
     visualizationTexts(served ++ rest, visGross) shouldEqual Seq("16")
-    samplesIn(served ++ rest).map(_.snapshot) shouldEqual Vector(first.snapshot)
+    sampleUpdates(served ++ rest) shouldBe empty
+    first.snapshot should be > 0L
   }
 
   // a set equal in content to the one in force updates the revision and runs
@@ -3908,7 +3978,7 @@ class RuntimeCallSampleTest
   it should "serve body visualizations without a run after an edit that the host survives" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
-    // an edit below the host gives the module a new IR; its run replays
+    // an edit below the host; its run replays
     val at = program.position("other = 5")
     editFile(
       model.Position(at.line, at.character + 8),
@@ -4540,6 +4610,154 @@ class RuntimeCallSampleTest
     visualizationTexts(last, vis) shouldEqual Seq("48")
     served shouldNot be(null)
     rest shouldNot be(null)
+  }
+
+  // Real-engine run (#991, D4): each step ran the program twice. The IDE
+  // detaches and attaches the body's visualizations (default and widget
+  // slots, a new id per selection and revision) around every step, several
+  // at once; an attach that found the write compilation lock taken (by
+  // another attach evaluating its own visualization, or the step's
+  // compilation) deferred and scheduled a run of its own
+  it should "run the program once per step when body visualizations are attached around it" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        gross = item * rate\n        r = if item > 10 then gross else 0\n        r + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("big", "then gross", "gross"),
+        ("last", "r + 1", "r + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 1)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+    val bodyIds =
+      Seq(program.id("gross"), program.id("big"), program.id("last"))
+    def attachAll(): Seq[(UUID, UUID)] =
+      bodyIds.flatMap { id =>
+        // a default visualization and a widget query per node, as the IDE
+        Seq(
+          id -> sendAttach(contextId, id, "x -> x.to_text"),
+          id -> sendAttach(contextId, id, "x -> x.to_display_text")
+        )
+      }
+    def detachAll(slots: Seq[(UUID, UUID)]): Unit =
+      slots.foreach { case (expressionId, visualizationId) =>
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.DetachVisualization(contextId, visualizationId, expressionId)
+          )
+        )
+      }
+    var slots = attachAll()
+    furtherRuns(contextId)
+
+    for (call <- Seq(2, 3, 1)) {
+      context.out.reset()
+      // the step; when its answer arrives the IDE replaces the slots
+      sendCallSamples(contextId, lambdaId -> call)
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(sampleUpdates(received.toList).nonEmpty)
+      // the IDE writes the node metadata (its whole id map, unchanged, not
+      // executed): the file is compiled again while the slots are replaced
+      val lambdaAt = program.code.indexOf(lambda)
+      def span(text: String, from: Int): model.Span = {
+        val at = program.code.indexOf(text, from)
+        model.Span(at, at + text.length)
+      }
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            context.pkg.mainFile,
+            Seq(),
+            execute = false,
+            idMap = Some(
+              model.IdMap(
+                Vector(
+                  span(s"prices.map $lambda", 0) -> program.id("result"),
+                  span(lambda, 0)                -> lambdaId,
+                  span("item * rate", lambdaAt)  -> program.id("gross"),
+                  span("gross", program.code.indexOf("then gross")) ->
+                  program.id("big"),
+                  span("r + 1", lambdaAt) -> program.id("last")
+                )
+              )
+            )
+          )
+        )
+      )
+      detachAll(slots)
+      slots = attachAll()
+      val (_, rest) = drainFor(contextId)
+      val all       = received.toList ++ rest
+      withClue(s"call $call: ") {
+        all.count {
+          case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
+          case _                                                   => false
+        } shouldEqual 1
+        sampleUpdates(all) should have size 1
+        // one host evaluation: the body ran once per element
+        bodyRuns shouldEqual 3
+        // every new slot got its outcome
+        slots.foreach { case (_, visualizationId) =>
+          (visualizationTexts(all, visualizationId) ++
+          visualizationFailures(all, visualizationId)) should not be empty
+        }
+      }
+    }
+  }
+
+  // #992 review: an id map compiled without a text change can make an id
+  // name another expression; a stored entry is then not served for it
+  it should "not serve a body value after an id map makes its id name another expression" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+    // `gross` and `last` swap places; the text stays as it is
+    val grossAt = program.code.indexOf("item * rate")
+    val lastAt  = program.code.indexOf("gross + 1")
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = false,
+          idMap = Some(
+            model.IdMap(
+              Vector(
+                model.Span(lastAt, lastAt + "gross + 1".length) -> program.id(
+                  "gross"
+                ),
+                model.Span(grossAt, grossAt + "item * rate".length) -> program
+                  .id("last")
+              )
+            )
+          )
+        )
+      )
+    )
+    furtherRuns(contextId)
+    // the id now names `gross + 1`: call 2's value of it is 17, never the
+    // old 16
+    val (vis, attached) = attachServed(contextId, program.id("gross"))
+    val (_, rest)       = drainFor(contextId)
+    visualizationTexts(attached ++ rest, vis) shouldEqual Seq("17")
   }
 
   // === Benchmark ===========================================================

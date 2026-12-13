@@ -148,13 +148,18 @@ class UpsertVisualizationJob(
                 CallSamplesOfRun.StoredValue(_, _, _) |
                 CallSamplesOfRun.NoValue(_, _, _)
               ) =>
-            // evaluated only under the read compilation lock: never against
-            // a module a compilation is rewriting (Note [A Body
-            // Visualization Is Served From The Stored Sample] in
-            // CallSamplesOfRun); otherwise it waits like any other
+            // evaluated under the read compilation lock, never against a
+            // module a compilation is rewriting; the attach waits a short,
+            // bounded time for the lock (another attach evaluating its own
+            // visualization, or a compilation, holds it briefly) rather than
+            // deferring, since a deferred body visualization schedules a run
+            // of its own (Note [A Body Visualization Is Served From The
+            // Stored Sample] in CallSamplesOfRun). The wait is bounded because
+            // the job holds the context's read lock meanwhile
             var served = false
             ctx.locking.tryWithReadCompilationLock(
               classOf[UpsertVisualizationJob],
+              UpsertVisualizationJob.StoredValueLockWaitMillis,
               () => {
                 val (needsCompilation, maybeResult) =
                   evaluateAndExecuteVisualization(hasWriteLock = false)
@@ -558,6 +563,11 @@ object UpsertVisualizationJob {
 
   /** Base trait for evaluation failures.
     */
+  /** How long an attach served from a stored body value waits for the read
+    * compilation lock before it defers like any other.
+    */
+  val StoredValueLockWaitMillis: Long = 2000
+
   sealed trait EvaluationFailure
 
   /** Signals that a module cannot be found.
