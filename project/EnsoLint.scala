@@ -131,20 +131,41 @@ object EnsoLint {
   }
 
   /** The top-level `prefer-local-libraries` of a project's `package.yaml`,
-    * read as YAML (as `org.enso.pkg.Config` reads it); a missing key, a value
-    * that is not a boolean or a file that cannot be read or parsed is false
-    * (the engine's default).
+    * read as the engine reads it: `org.enso.pkg.Config.yamlDecoder` decodes
+    * the field with `YamlDecoder.booleanDecoderYaml`
+    * (`lib/scala/yaml/.../YamlDecoder.scala`), which takes the node's scalar
+    * text and accepts exactly `true` and `false`, quoted or not (so `"true"`
+    * is true, while `True` or `yes` are errors). This mirrors it on the same
+    * SnakeYAML node tree. A missing key is false (the engine's default), and
+    * so is anything the engine would reject or a file that cannot be read or
+    * parsed: such a project does not load, and its place in the order does
+    * not matter.
     */
   private def prefersLocalLibraries(project: EnsoProjects.Project): Boolean = {
+    import org.yaml.snakeyaml.nodes.{MappingNode, ScalarNode}
+    import scala.jdk.CollectionConverters._
     val config = project.path.resolve("package.yaml").toFile
     scala.util
       .Try(IO.read(config))
+      .flatMap(text =>
+        scala.util.Try(
+          new org.yaml.snakeyaml.Yaml().compose(new java.io.StringReader(text))
+        )
+      )
       .toOption
-      .flatMap(text => _root_.io.circe.yaml.parser.parse(text).toOption)
-      .flatMap(_.asObject)
-      .flatMap(_("prefer-local-libraries"))
-      .flatMap(_.asBoolean)
-      .getOrElse(false)
+      .collect { case mapping: MappingNode => mapping }
+      // the last entry of the key wins, as in `YamlDecoder.mappingKV`
+      .flatMap(
+        _.getValue.asScala.reverseIterator
+          .find(_.getKeyNode match {
+            case key: ScalarNode => key.getValue == "prefer-local-libraries"
+            case _               => false
+          })
+      )
+      .exists(_.getValueNode match {
+        case value: ScalarNode => value.getValue == "true"
+        case _                 => false
+      })
   }
 
   sealed trait LintTarget
