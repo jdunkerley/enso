@@ -396,3 +396,47 @@ test('two open frames: a host dropped onto the other pushes it below its box; cl
   expect([g.y('A'), g.y('N')]).toEqual([0, 400])
   expect(g.displaced.size).toBe(0)
 })
+
+// With no frame open, a node moved by hand ends exactly where it was given, whatever the layout of
+// the nodes around it does: only the keep-clear rule of an open frame overrides a given position.
+
+/** Move every node of `moves` by hand, writing as the store does. */
+function moveAllByHand(g: ReturnType<typeof graph>, moves: Record<string, [number, number]>) {
+  const positions = new Map(
+    Object.entries(moves).map(([id, [x, y]]) => [id as NodeId, new Vec2(x, y)] as const),
+  )
+  const placed = g.displacement.afterMove(positions)
+  for (const [id, position] of positions) if (!placed.has(id)) g.nodes.get(id)!.position = position
+}
+
+test('Align with no frame open: a node given a position is not pushed off it by a push chain', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'C', x: 0, y: 60 },
+    { id: 'B', x: 0, y: 350 },
+  ])
+  g.change('A', { vis: SHOWN })
+  expect(g.y('C')).toBeGreaterThan(202)
+  // Align Bottom of A and B: A moves down to B's bottom, its visualization pushes C, and C's push
+  // reaches B. B is where Align put it all the same.
+  moveAllByHand(g, { A: [0, 350], B: [0, 350] })
+  expect(g.nodes.get('B' as NodeId)!.position).toEqual(new Vec2(0, 350))
+  expect(g.nodes.get('A' as NodeId)!.position).toEqual(new Vec2(0, 350))
+  expect(g.displaced.has('B' as NodeId)).toBe(false)
+  expect(g.displaced.has('A' as NodeId)).toBe(false)
+})
+
+test('a drag with no frame open: a dragged node is not pushed off where it was dropped', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 120, y: 0 },
+    { id: 'C', x: 250, y: 40 },
+  ])
+  g.change('A', { vis: SHOWN })
+  expect(g.x('B')).toBeGreaterThan(210)
+  expect(g.x('C')).toBe(250)
+  // Drag A and C up-right together: A pushes B further right, and B's push reaches C.
+  moveAllByHand(g, { A: [40, -20], C: [300, 20] })
+  expect(g.nodes.get('C' as NodeId)!.position).toEqual(new Vec2(300, 20))
+  expect(g.displaced.has('C' as NodeId)).toBe(false)
+})

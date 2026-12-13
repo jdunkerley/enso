@@ -173,8 +173,9 @@ export function createDisplacement(deps: DisplacementDeps) {
      * is pushed, and every node given forgets its home, moved or not: it is where the user put it.
      * An open function frame is the exception (`keepsClear` in `relayout`): a host moved onto nodes
      * pushes them below its box (what it pushed before is released first), and a node moved onto a
-     * frame is put below it, which is then where the user put it. Returns the nodes it placed: a node
-     * given that it placed must not be written at the position given.
+     * frame is put below it, which is then where the user put it. Every other node given ends where
+     * it was given, whatever the nodes around it push. Returns the nodes given that were put below a
+     * frame: those, and only those, must not be written at the position given.
      */
     afterMove(positions: ReadonlyMap<NodeId, Vec2>, edit?: MutableModule): ReadonlySet<NodeId> {
       const placed = afterChange(
@@ -182,10 +183,13 @@ export function createDisplacement(deps: DisplacementDeps) {
         false,
         edit,
       )
-      for (const [id, position] of positions)
-        if (!placed.has(id) && deps.readDisplaced(id, edit) != null)
+      const keptClear = new Set<NodeId>()
+      for (const [id, position] of positions) {
+        if (placed.get(id)?.keptClear) keptClear.add(id)
+        else if (deps.readDisplaced(id, edit) != null)
           deps.write(id, { position, displaced: undefined }, edit)
-      return new Set(placed.keys() as Iterable<NodeId>)
+      }
+      return keptClear
     },
     /**
      * Where a new node of `size` put at `position` goes to stay off the open function frames: below

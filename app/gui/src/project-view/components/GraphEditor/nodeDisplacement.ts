@@ -59,6 +59,11 @@ export interface Change {
 export interface Placement {
   pos: Point
   displaced: Displaced | undefined
+  /**
+   * A node moved by hand that was put below an open function frame it landed on (`keepClear`):
+   * this place, not the one given, is where the user put it.
+   */
+  keptClear?: true
 }
 
 /** The rectangle of a node at `pos` with `size`. */
@@ -232,6 +237,9 @@ export function relayout(
   /** The field a node had before it went home in this pass. */
   const homes = new Map<string, Displaced>()
 
+  /** The nodes moved by hand that `keepClear` put below a frame they landed on. */
+  const keptClear = new Set<string>()
+
   /** A change being laid out; `byHand` marks a node moved by hand (one of `changes`, not pushed). */
   const queue: (Change & { byHand?: boolean })[] = changes
     .filter((c) => state.has(c.id))
@@ -288,6 +296,7 @@ export function relayout(
       const pos = clearOf(moved.pos, moved.size, areas)
       if (pos.y !== moved.pos.y) {
         moved.pos = pos
+        keptClear.add(id)
         queue.push({ id, old: now, adds: true })
       }
     }
@@ -414,7 +423,13 @@ export function relayout(
     const s = state.get(n.id)!
     const samePos = s.pos.x === n.pos.x && s.pos.y === n.pos.y
     const sameField = JSON.stringify(s.displaced ?? null) === JSON.stringify(n.displaced ?? null)
-    if (!samePos || !sameField) result.set(n.id, { pos: s.pos, displaced: s.displaced })
+    if (!samePos || !sameField) {
+      result.set(n.id, {
+        pos: s.pos,
+        displaced: s.displaced,
+        ...(keptClear.has(n.id) ? { keptClear: true as const } : {}),
+      })
+    }
   }
   return result
 }
