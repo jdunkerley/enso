@@ -664,3 +664,87 @@ test('outside any frame, a value cannot be connected inside a lambda argument th
   expect(store.canConnect(rate, nodeId('plainExpr'))).toBe(true)
   expect(store.canConnect(rate, nodeId('host'))).toBe(true)
 })
+
+// === Emptying a body ===
+
+const HELPER = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        scale n = n * 2
+        scale item
+    result
+`
+
+test('deleting the only node of a body that also defines a local function keeps the function', async () => {
+  const { store, nodeId, ast } = setupFrameStore(
+    HELPER,
+    spansIn(HELPER, {
+      host: `prices.map item->
+        scale n = n * 2
+        scale item`,
+      callExpr: 'scale item',
+    }),
+    'host',
+    { open: true, call: 1 },
+  )
+  expect(store.db.getOpenNodeFrame(nodeId('host'))?.body.map((line) => line.binding)).toEqual([
+    undefined,
+  ])
+  await store.deleteNodes([nodeId('callExpr')])
+  // Only the selected line goes: the helper the user never selected stays, and the function now
+  // ends with a definition.
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        scale n = n * 2
+    result
+`)
+})
+
+const SHADOWED = `main =
+    prices = [12.5, 8, 20]
+    result = prices.fold 0 x-> x->
+        x + 1
+    other = prices.fold 0 _-> item->
+        item + 1
+    blank = prices.fold 0 _-> _->
+        7
+    result
+`
+const shadowedSpans = spansIn(SHADOWED, {
+  host: `prices.fold 0 x-> x->
+        x + 1`,
+  sumExpr: 'x + 1',
+  otherHost: `prices.fold 0 _-> item->
+        item + 1`,
+  otherExpr: 'item + 1',
+  blankHost: `prices.fold 0 _-> _->
+        7`,
+  blankExpr: '7',
+})
+
+function shadowed() {
+  return setupFrameStore(SHADOWED, shadowedSpans, 'host', { open: true, call: 1 }, (mod, id) => {
+    for (const host of ['otherHost', 'blankHost'] as const)
+      mod
+        .getVersion(mod.get(id(host)))
+        .mutableNodeMetadata()
+        .set('frame', { open: true })
+  })
+}
+
+test('an emptied body returns the first parameter its body can name', async () => {
+  const { store, nodeId, ast } = shadowed()
+  // The first `x` is hidden by the second: the body can name only the second.
+  await store.deleteNodes([nodeId('sumExpr')])
+  expect(ast.code()).toContain('result = prices.fold 0 x-> x-> x\n')
+  // A wildcard parameter has no name to return.
+  await store.deleteNodes([nodeId('otherExpr')])
+  expect(ast.code()).toContain('other = prices.fold 0 _-> item-> item\n')
+})
+
+test('an emptied body none of whose parameters can be named returns Nothing', async () => {
+  const { store, nodeId, ast } = shadowed()
+  await store.deleteNodes([nodeId('blankExpr')])
+  expect(ast.code()).toContain('blank = prices.fold 0 _-> _-> Nothing\n')
+})

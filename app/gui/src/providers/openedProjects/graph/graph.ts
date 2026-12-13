@@ -2,7 +2,7 @@ import { createDisplacement, type NodeChange } from '$/providers/openedProjects/
 import { BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import { clampFrameSize, useFrames } from '$/providers/openedProjects/graph/frames'
-import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
+import type { FrameInput, FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import {
   asNodeId,
   bodyPositionFromMetadata,
@@ -70,6 +70,19 @@ const VIS_METADATA_DEFAULTS: VisualizationMetadata = {
   visible: false,
   width: null,
   height: null,
+}
+
+/**
+ * What a function whose body was emptied returns: its first parameter the body can name, one that is
+ * no wildcard and that no later parameter of the same name hides (in `x-> x->` that is the second);
+ * `Nothing` when no parameter can be named.
+ */
+function passThroughResult(inputs: readonly FrameInput[]): string {
+  const nameable = inputs.find(
+    (input, i) =>
+      input.name !== '_' && !inputs.slice(i + 1).some((later) => later.name === input.name),
+  )
+  return nameable?.name ?? 'Nothing'
 }
 
 export type {
@@ -373,18 +386,22 @@ export function createGraphStore(
         deletedNodes.add(id)
         cleanup(id)
       }
-      // A function whose every line was deleted returns its first parameter: the state a new
-      // function starts from.
+      // A function left with no code in its body returns its first parameter: the state a new
+      // function starts from. A line that is no node (a local function's definition) is code too.
       for (const frame of editedFrames.values()) {
-        const gone = frame.body.every((line) => deletedNodes.has(asNodeId(line.externalId)))
-        const first = frame.inputs[0]
+        const block = frame.block && edit.tryGet(frame.block.id)
+        const gone =
+          block instanceof Ast.BodyBlock ?
+            block.statements().next().done === true
+          : frame.body.every((line) => deletedNodes.has(asNodeId(line.externalId)))
         const body = frame.block ?? frame.output?.outerAst
         // The innermost lambda of the chain, whose right-hand side is the body: rewritten as a
         // whole, so that the parameter keeps its ids and the spacing is `item-> item`.
         const innermost = body?.parentId != null ? edit.tryGet(body.parentId) : undefined
-        if (!gone || first == null || !(innermost instanceof Ast.MutableOprApp)) continue
+        if (!gone || frame.inputs.length === 0 || !(innermost instanceof Ast.MutableOprApp))
+          continue
         const lhs = innermost.lhs?.code()
-        if (lhs != null) innermost.syncToCode(`${lhs}-> ${first.name}`)
+        if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
       }
       displacement.afterRemoval(
         [...deletedNodes].filter((id) => db.nodeIdToNode.get(id)?.frameHost == null),

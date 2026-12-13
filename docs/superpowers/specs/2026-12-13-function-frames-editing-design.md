@@ -130,7 +130,12 @@ today.
 If the function has no result (its last line is an assignment, after a
 deletion), `return` shows as unconnected and the host reports whatever the
 engine reports for that code. Deleting every line leaves the function returning
-its first parameter, the state "Creating a function" starts from.
+its first parameter, the state "Creating a function" starts from. "Every line"
+means the body has no code left at all: a line drawn as no node, such as a local
+function's definition (`scale n = n * 2`), stays, and then only the selected
+lines go. The parameter returned is the first one the body can name: not a
+wildcard, and not hidden by a later parameter of the same name (in `x-> x->` it
+is the second `x`). With none, the function returns `Nothing`.
 
 ### Creating a function
 
@@ -204,7 +209,7 @@ from the nodes they are given instead of assuming the method body:
 - **Dependents** include body-to-body uses within a frame (today they are
   deliberately mapped to the host).
 - **Deletion** removes the line from its own block. The result of emptying a
-  body is the pass-through lambda.
+  body (no statement left in the lambda's block) is the pass-through lambda.
 
 `generateLocallyUniqueIdent` already covers every binding in the method, lambdas
 included, so new names do not clash.
