@@ -148,12 +148,15 @@ class UpsertVisualizationJob(
                 CallSamplesOfRun.StoredValue(_, _, _) |
                 CallSamplesOfRun.NoValue(_, _, _)
               ) =>
-            // evaluated only under the read compilation lock: never against
-            // a module a compilation is rewriting (Note [A Body
-            // Visualization Is Served From The Stored Sample] in
-            // CallSamplesOfRun); otherwise it waits like any other
+            // evaluated under the read compilation lock, never against a
+            // module a compilation is rewriting; the attach waits for the
+            // lock (a compilation, or another attach evaluating its own
+            // visualization, holds it briefly) rather than deferring, since a
+            // deferred body visualization would schedule a run of its own
+            // (Note [A Body Visualization Is Served From The Stored Sample]
+            // in CallSamplesOfRun)
             var served = false
-            ctx.locking.tryWithReadCompilationLock(
+            ctx.locking.withReadCompilationLock(
               classOf[UpsertVisualizationJob],
               () => {
                 val (needsCompilation, maybeResult) =

@@ -4542,6 +4542,106 @@ class RuntimeCallSampleTest
     rest shouldNot be(null)
   }
 
+  // Real-engine run (#991, D4): each step ran the program twice. The IDE
+  // detaches and attaches the body's visualizations (default and widget
+  // slots, a new id per selection and revision) around every step, several
+  // at once; an attach that found the write compilation lock taken (by
+  // another attach evaluating its own visualization, or the step's
+  // compilation) deferred and scheduled a run of its own
+  it should "run the program once per step when body visualizations are attached around it" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        IO.println \"call\"\n        gross = item * rate\n        r = if item > 10 then gross else 0\n        r + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    result
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("big", "then gross", "gross"),
+        ("last", "r + 1", "r + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val lambdaId = program.id("lambda")
+    sendCallSamples(contextId, lambdaId -> 1)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+    val bodyIds =
+      Seq(program.id("gross"), program.id("big"), program.id("last"))
+    def attachAll(): Seq[(UUID, UUID)] =
+      bodyIds.flatMap { id =>
+        // a default visualization and a widget query per node, as the IDE
+        Seq(
+          id -> sendAttach(contextId, id, "x -> x.to_text"),
+          id -> sendAttach(contextId, id, "x -> x.to_display_text")
+        )
+      }
+    def detachAll(slots: Seq[(UUID, UUID)]): Unit =
+      slots.foreach { case (expressionId, visualizationId) =>
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.DetachVisualization(contextId, visualizationId, expressionId)
+          )
+        )
+      }
+    var slots = attachAll()
+    furtherRuns(contextId)
+
+    for (call <- Seq(2, 3, 1)) {
+      context.out.reset()
+      // the step; when its answer arrives the IDE replaces the slots
+      sendCallSamples(contextId, lambdaId -> call)
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(sampleUpdates(received.toList).nonEmpty)
+      // the IDE writes the node metadata (an id map, not executed): the file
+      // is compiled again while the slots are replaced
+      val lambdaAt = program.code.indexOf(lambda)
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            context.pkg.mainFile,
+            Seq(),
+            execute = false,
+            idMap = Some(
+              model.IdMap(
+                Vector(
+                  model.Span(lambdaAt, lambdaAt + lambda.length) -> lambdaId
+                )
+              )
+            )
+          )
+        )
+      )
+      detachAll(slots)
+      slots = attachAll()
+      val (_, rest) = drainFor(contextId)
+      val all       = received.toList ++ rest
+      withClue(s"call $call: ") {
+        all.count {
+          case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
+          case _                                                   => false
+        } shouldEqual 1
+        sampleUpdates(all) should have size 1
+        // one host evaluation: the body ran once per element
+        bodyRuns shouldEqual 3
+        // every new slot got its outcome
+        slots.foreach { case (_, visualizationId) =>
+          (visualizationTexts(all, visualizationId) ++
+          visualizationFailures(all, visualizationId)) should not be empty
+        }
+      }
+    }
+  }
+
   // === Benchmark ===========================================================
 
   // Not a test: it runs only with ENSO_CALL_SAMPLE_BENCH set, and prints its

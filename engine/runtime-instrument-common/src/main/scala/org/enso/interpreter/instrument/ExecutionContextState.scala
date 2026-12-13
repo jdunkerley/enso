@@ -130,8 +130,9 @@ object CallSampleParams {
   *                 is unchanged: false only for a run that did not look
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
-  * @param moduleIr the IR of the lambda's module the values are of, if any
-  *                 (every edit gives the module a new IR); stamped again,
+  * @param moduleIr the text of the lambda's module the values are of, if
+  *                 known (every edit gives the module new text; compiling
+  *                 the same text again keeps it); stamped again,
   *                 under the manager's lock, when a run replays the entry
   * @param ancestorCalls the selected lambdas the lambda is written in, with
   *                      their calls, when the entry was made

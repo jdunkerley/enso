@@ -68,7 +68,7 @@ import scala.util.Try
  * of the body. An entry also records the selected lambdas it was counted
  * within, with their calls; a replay needs the same (removing or changing an
  * outer selection changes what an inner one counts). A replayed entry is
- * stamped with the module IR the replay decision proved it current for. A run whose set was
+ * stamped with the module text the replay decision proved it current for. A run whose set was
  * replaced still sends its whole answer, with its own revision. Likewise its
  * new sampling session is kept for the context only if the context's set is
  * still the run's; otherwise the run closes it once it has stopped it.
@@ -175,6 +175,13 @@ final private[job] class CallSamplesOfRun(
   /** The calls of the run's selections of some lambdas. */
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
+
+  /** The present text of the module holding a lambda, if any. */
+  private def moduleSourceOf(lambda: UUID): Option[AnyRef] =
+    ctx.executionService.getContext
+      .findModuleByExpressionId(lambda)
+      .toScala
+      .flatMap(module => Option(module.getLiteralSource))
 
   /** Ends the run's protection of the hosts it invalidated. */
   def release(): Unit = {
@@ -295,10 +302,11 @@ final private[job] class CallSamplesOfRun(
       pinned.keySet.toSet
         .diff(replay.keySet)
         .foreach(lambda => pinned.remove(lambda).foreach(_.release()))
-      // the decision proves each replayed entry current for the present IR
+      // the decision proves each replayed entry current for the present
+      // source
       replay.foreach { case (lambda, sample) =>
-        lambdaNow(lambda).foreach { case (ir, _) =>
-          ctx.contextManager.restampModuleIr(contextId, lambda, sample, ir)
+        moduleSourceOf(lambda).foreach { source =>
+          ctx.contextManager.restampModuleIr(contextId, lambda, sample, source)
         }
       }
       if (invalidated.nonEmpty) {
@@ -415,7 +423,7 @@ final private[job] class CallSamplesOfRun(
               found.put(
                 lambdaId,
                 ResolvedLambda(
-                  ir,
+                  module.getLiteralSource,
                   selectedAncestorsOf(ir, lambda, selected),
                   bodyIdsOf(lambda),
                   lambda.preorder().flatMap(_.getExternalId.toList).toSet
@@ -987,16 +995,18 @@ private[job] object CallSamplesOfRun {
    * attached to (or modified on) a body expression is evaluated from there at
    * once, with no run, also while a run holds the compilation lock for
    * reading; the visualization is evaluated only under the read compilation
-   * lock, never while a compilation rewrites the module (as on develop, it
-   * then waits). When the stored sample answers the selection but has
+   * lock, never while a compilation rewrites the module. The attach waits for
+   * that lock rather than deferring: a deferred visualization schedules a run,
+   * and the IDE attaches several body visualizations around every step, so
+   * each step ran the program twice (#991). When the stored sample answers the selection but has
    * no value for the expression (it is `unavailable`, or the call was not
    * reached or the lambda not called, also by a run that never reached the
    * function), the visualization is registered and told at once, with
    * VisualizationEvaluationFailed, as every visualization of the expression,
    * evaluated or still waiting, is again when a later sample has no value
-   * for it. A stored sample of a module compiled again since (every edit
-   * gives the module a new IR) or whose binding hosts are no longer cached is
-   * not served: a run answers the selection again (`Stale`). When there is no stored sample yet, the
+   * for it. A stored sample of a module edited since (an edit gives it new
+   * text; compiling the same text again, for an id map, does not) or whose
+   * binding hosts are no longer cached is not served: a run answers the selection again (`Stale`). When there is no stored sample yet, the
    * visualization is only registered: no flyby on the host and no run, since
    * the run that answers the selection evaluates it when it publishes the
    * sample (and a sample sent again evaluates the visualizations it has not
@@ -1187,7 +1197,7 @@ private[job] object CallSamplesOfRun {
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of
-    * the module's present IR (every edit gives a new one), its lambda is
+    * the module's present text (every edit gives new text), its lambda is
     * still there, and every host or dependent that is a binding is still
     * cached.
     */
@@ -1200,16 +1210,18 @@ private[job] object CallSamplesOfRun {
     !sample.resolved || ctx.executionService.getContext
       .findModuleByExpressionId(lambdaId)
       .toScala
-      .flatMap(module => Option(module.getIr))
-      .exists { ir =>
-        findLambda(ir, lambdaId).exists { lambda =>
+      .exists { module =>
+        val ir = module.getIr
+        ir != null && findLambda(ir, lambdaId).exists { lambda =>
           val hosts = hostsOf(ir, lambda) ++ dependentsOf(lambdaId)
           // counted in the scope the selections give now: the same selected
           // lambdas around it, with the same calls (as for a replay)
           val ancestors = selectedAncestorsOf(ir, lambda, selections.keySet)
             .flatMap(a => selections.get(a).map(a -> _))
             .toMap
-          (sample.moduleIr == null || (sample.moduleIr eq ir)) &&
+          // the values are of the module's present text: an edit gives it a
+          // new one; recompiling the same text (an id map, say) does not
+          (sample.moduleIr == null || (sample.moduleIr eq module.getLiteralSource)) &&
           sample.ancestorCalls == ancestors &&
           bindingHostsOf(ir, hosts).forall(isCached(stack, _))
         }
