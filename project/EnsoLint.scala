@@ -130,11 +130,21 @@ object EnsoLint {
     local ++ other
   }
 
+  /** The top-level `prefer-local-libraries` of a project's `package.yaml`,
+    * read as YAML (as `org.enso.pkg.Config` reads it); a missing key, a value
+    * that is not a boolean or a file that cannot be read or parsed is false
+    * (the engine's default).
+    */
   private def prefersLocalLibraries(project: EnsoProjects.Project): Boolean = {
     val config = project.path.resolve("package.yaml").toFile
-    config.isFile && IO
-      .readLines(config)
-      .exists(_.trim.replaceAll("\\s+", " ") == "prefer-local-libraries: true")
+    scala.util
+      .Try(IO.read(config))
+      .toOption
+      .flatMap(text => _root_.io.circe.yaml.parser.parse(text).toOption)
+      .flatMap(_.asObject)
+      .flatMap(_("prefer-local-libraries"))
+      .flatMap(_.asBoolean)
+      .getOrElse(false)
   }
 
   sealed trait LintTarget
