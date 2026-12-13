@@ -38,6 +38,11 @@ export interface LayoutNode {
   displaced?: Displaced | undefined
   /** Never moved (input nodes). */
   fixed?: boolean | undefined
+  /**
+   * Its area is kept clear of other nodes when either is moved by hand: an open function frame,
+   * whose lines a node over it would hide and take the clicks of.
+   */
+  keepsClear?: boolean | undefined
 }
 export interface Change {
   id: string
@@ -109,6 +114,7 @@ interface State {
   size: Point
   displaced: Displaced | undefined
   fixed: boolean
+  keepsClear: boolean
   /** Has a position and a measured size. */
   placed: boolean
 }
@@ -133,10 +139,17 @@ export function relayout(
       size: n.size,
       displaced: n.displaced,
       fixed: n.fixed ?? false,
+      keepsClear: n.keepsClear ?? false,
       placed,
     })
   }
   const removed = new Set(changes.filter((c) => !state.has(c.id)).map((c) => c.id))
+  // A node moved by hand is where the user put it, moved or not: it forgets its home, so that only
+  // `keepClear` below moves it.
+  for (const c of changes) {
+    const s = state.get(c.id)
+    if (s && !c.adds) s.displaced = undefined
+  }
   const box = (id: string): Box | undefined => {
     const s = state.get(id)
     return s?.placed ? boxAt(s.pos, s.size) : undefined
@@ -193,7 +206,60 @@ export function relayout(
   /** The field a node had before it went home in this pass. */
   const homes = new Map<string, Displaced>()
 
-  const queue: Change[] = changes.filter((c) => state.has(c.id))
+  /** A change being laid out; `byHand` marks a node moved by hand (one of `changes`, not pushed). */
+  const queue: (Change & { byHand?: boolean })[] = changes
+    .filter((c) => state.has(c.id))
+    .map((c) => ({ ...c, byHand: !c.adds }))
+
+  /** Make `pusherId` push `s` as `push` says, and place `s` by its field. Returns whether it moved. */
+  function pushBy(s: State, pusherId: string, push: Omit<Pusher, 'id'>): boolean {
+    if (!s.displaced) {
+      // A node counts as under the pusher if it overlaps this one's home at its own home or where
+      // it is now (pushed onto it): either way it is no stranger when this one returns.
+      const atHome = homeBox(s)
+      const under = [...state.values()]
+        .filter(
+          (o) =>
+            o.id !== s.id &&
+            o.id !== pusherId &&
+            o.placed &&
+            (overlaps(homeBox(o), atHome) || overlaps(boxAt(o.pos, o.size), atHome)),
+        )
+        .map((o) => o.id)
+      s.displaced = {
+        home: { ...s.pos },
+        at: { ...s.pos },
+        by: [],
+        ...(under.length > 0 ? { under } : {}),
+      }
+    }
+    s.displaced = { ...s.displaced, by: [...s.displaced.by, { id: pusherId, ...push }] }
+    return recompute(s)
+  }
+
+  /**
+   * After the node `id` was moved by hand to `now`: if it keeps its area clear, the nodes it now
+   * overlaps are pushed below it; if it lands on a node that keeps its area clear, it is pushed
+   * below that node. Either way the pushed node keeps its home, and returns when the area goes.
+   */
+  function keepClear(id: string, now: Box) {
+    const moved = state.get(id)!
+    const push = { gap: MAX_GAP, dir: 'down' } as const
+    if (moved.keepsClear) {
+      for (const s of state.values()) {
+        if (s.id === id || s.fixed || !s.placed || pushes(s.id, id)) continue
+        const before = box(s.id)!
+        if (!overlaps(now, before)) continue
+        if (pushBy(s, id, push)) queue.push({ id: s.id, old: before, adds: true })
+      }
+    } else if (!moved.fixed) {
+      const area = [...state.values()].find(
+        (o) => o.id !== id && o.keepsClear && o.placed && overlaps(now, boxAt(o.pos, o.size)),
+      )
+      if (area && !pushes(id, area.id) && pushBy(moved, area.id, push))
+        queue.push({ id, old: now, adds: true })
+    }
+  }
 
   // Check the saved fields. All of them first: a recompute below reads other nodes' homes.
   for (const s of state.values()) {
@@ -265,38 +331,14 @@ export function relayout(
       } else if (item.adds && grew && !pushes(s.id, item.id)) {
         const atHome = homeBox(s)
         const contact = firstContact(oldAtHome, now, homeBox(state.get(item.id)!), atHome)
-        if (contact) {
-          if (!s.displaced) {
-            // A node counts as under this one if it overlaps this one's home at its own home or
-            // where it is now (pushed onto it): either way it is no stranger when this one returns.
-            const under = [...state.values()]
-              .filter(
-                (o) =>
-                  o.id !== s.id &&
-                  o.id !== item.id &&
-                  o.placed &&
-                  (overlaps(homeBox(o), atHome) || overlaps(boxAt(o.pos, o.size), atHome)),
-              )
-              .map((o) => o.id)
-            s.displaced = {
-              home: { ...s.pos },
-              at: { ...s.pos },
-              by: [],
-              ...(under.length > 0 ? { under } : {}),
-            }
-          }
-          s.displaced = {
-            ...s.displaced,
-            by: [...s.displaced.by, { id: item.id, ...contact }],
-          }
-          moved = recompute(s)
-        }
+        if (contact) moved = pushBy(s, item.id, contact)
       }
       // A node pushed further out pushes what it reaches, even when its pusher was moved by hand
       // (which itself adds nothing at its new place).
       const further = s.pos.x > before.left + EPS || s.pos.y > before.top + EPS
       if (moved) queue.push({ id: s.id, old: before, adds: item.adds || further })
     }
+    if (item.byHand) keepClear(item.id, now)
   }
 
   // Home taken: a node that came back onto a node that was not there before steps clear of it and

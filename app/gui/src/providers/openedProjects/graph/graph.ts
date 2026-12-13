@@ -549,37 +549,65 @@ export function createGraphStore(
     return nodeId != null && db.nodeIdToNode.get(nodeId)?.frameHost != null
   }
 
-  function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+  /**
+   * Set a node's metadata. The file keeps a node's metadata only with its position, so a line of a
+   * frame with no place yet is given the place it is laid out at, and the frame's other lines theirs
+   * (see {@link saveFramePlaces}), in the same update as `write`: no client sees the stack between.
+   * (A path of its own because only a frame's lines are drawn without a saved position.) `changes`
+   * says whether `write` would change anything: a write that changes nothing saves no places.
+   */
+  function setNodeMetadata(
+    nodeId: NodeId,
+    changes: (metadata: Ast.MutableNodeMetadata) => boolean,
+    write: (metadata: Ast.MutableNodeMetadata) => void,
+  ) {
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-    if (!metadata) return
+    if (!metadata || !changes(metadata)) return
     const host = db.nodeIdToNode.get(nodeId)?.frameHost
     const saved = metadata.get('position')
-    // A line of a frame with no place yet has its height saved with the place it is laid out at.
-    const unplaced = host != null && bodyPositionFromMetadata(saved) == null
-    const place = unplaced ? frames.bodyPlaces(host).get(nodeId) : undefined
-    const oldPos = place ? { ...saved, ...clampBodyPlace(place).xy() } : saved
-    if (!oldPos) return
-    if (!unplaced) {
-      if (oldPos.h !== height) metadata.set('position', normalizePosition({ ...oldPos, h: height }))
-      return
-    }
-    // The other lines' places and this one's go in one update: no client sees the stack between.
+    const place =
+      host != null && bodyPositionFromMetadata(saved) == null ?
+        frames.bodyPlaces(host).get(nodeId)
+      : undefined
+    if (host == null || place == null) return write(metadata)
     module.batchEdits(() => {
-      if (host != null) saveFramePlaces(host, nodeId)
-      metadata.set('position', normalizePosition({ ...oldPos, h: height }))
+      saveFramePlaces(host, nodeId)
+      metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(place).xy() }))
+      write(metadata)
     })
   }
 
+  function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+    setNodeMetadata(
+      nodeId,
+      (metadata) => {
+        const pos = metadata.get('position')
+        // A node with no position has its height saved once it has one; a line of a frame has one
+        // as it is laid out.
+        return pos != null ? pos.h !== height : isFrameBodyNode(nodeId)
+      },
+      (metadata) => {
+        const pos = metadata.get('position')
+        if (pos && pos.h !== height)
+          metadata.set('position', normalizePosition({ ...pos, h: height }))
+      },
+    )
+  }
+
   function setNodeDisplayMode(nodeId: NodeId, mode: 'expanded' | 'collapsed') {
-    const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-    if (!metadata) return
-    const oldMode = metadata.get('displayMode')
-    if (oldMode !== mode) metadata.set('displayMode', mode)
+    setNodeMetadata(
+      nodeId,
+      (metadata) => metadata.get('displayMode') !== mode,
+      (metadata) => metadata.set('displayMode', mode),
+    )
   }
 
   function overrideNodeColor(nodeId: NodeId, color: string | undefined) {
-    const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-    metadata?.set('colorOverride', color)
+    setNodeMetadata(
+      nodeId,
+      (metadata) => metadata.get('colorOverride') !== color,
+      (metadata) => metadata.set('colorOverride', color),
+    )
   }
 
   function getNodeColorOverride(node: NodeId) {
@@ -684,8 +712,9 @@ export function createGraphStore(
     // that grows is laid out by `frameRelayout`.
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
-      if (outside.size > 0) displacement.afterMove(outside)
-      for (const [id, position] of positions) setNodePosition(id, position)
+      // A node the layout placed is written already (pushed off an open frame, say).
+      const placed = outside.size > 0 ? displacement.afterMove(outside) : new Set()
+      for (const [id, position] of positions) if (!placed.has(id)) setNodePosition(id, position)
     })
   }
 
@@ -969,13 +998,15 @@ export function createGraphStore(
   /**
    * Whether the value `source` may be used in the node `target`: it is in scope there (see
    * {@link inScope}), and its name means it there. A frame's parameter or line of the same name
-   * hides a value of the method inside that frame.
+   * hides a value of the method inside that frame. The host's own value is not defined in its frame:
+   * the call runs the lambda before it returns that value.
    */
   function canConnect(source: AstId, target: NodeId): boolean {
     const from = sourceBlock(source)
     const to = db.blockOf(target)
     if (!inScope(from, to)) return false
     if (from.kind !== 'method' || to.kind !== 'frame') return true
+    if (getSourceNodeId(source) === to.host) return false
     const name = db.getOutputPortIdentifier(source)
     const frame = db.getOpenNodeFrame(to.host)
     if (name == null || frame == null) return true

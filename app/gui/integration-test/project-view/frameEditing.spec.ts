@@ -283,6 +283,83 @@ test.describe('selecting and moving', () => {
   })
 })
 
+test.describe('the frame’s node and the nodes around it', () => {
+  /**
+   * The bindings of the outside nodes drawn over the box of `host` and its open frame, as on
+   * screen.
+   */
+  async function nodesOverFrame(page: Page, host: string) {
+    return page.evaluate((host) => {
+      const binding = (node: Element) => node.querySelector('.binding')?.textContent?.trim()
+      const nodes = [...document.querySelectorAll('.GraphNode')]
+      const hostNode = nodes.find((node) => binding(node) === host)!
+      const frameBox = document.querySelector('[data-testid="function-frame"]')!
+      const a = hostNode.getBoundingClientRect()
+      const b = frameBox.getBoundingClientRect()
+      const box = {
+        left: Math.min(a.left, b.left),
+        top: Math.min(a.top, b.top),
+        right: Math.max(a.right, b.right),
+        bottom: Math.max(a.bottom, b.bottom),
+      }
+      return nodes
+        .filter(
+          (node) => node !== hostNode && node.getAttribute('data-testid') !== 'frame-body-node',
+        )
+        .filter((node) => {
+          const r = node.getBoundingClientRect()
+          return (
+            r.left < box.right && box.left < r.right && r.top < box.bottom && box.top < r.bottom
+          )
+        })
+        .map((node) => binding(node) ?? node.textContent)
+    }, host)
+  }
+
+  test('the host dragged away and back leaves no node over its frame', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const codeBefore = await moduleCode(page)
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeHidden()
+    expect(await nodesOverFrame(page, 'result')).toEqual([])
+    const host = editorPage.locateNodes('result')
+    const start = await boxOf(host)
+    await dragBy(page, host.locator('.grab-handle'), 300, 0)
+    await expect.poll(async () => (await boxOf(host)).x).toBeGreaterThan(start.x + 250)
+    await dragBy(page, host.locator('.grab-handle'), -300, 0)
+    await expect.poll(async () => (await boxOf(host)).x).toBeLessThan(start.x + 50)
+    await expect.poll(() => nodesOverFrame(page, 'result')).toEqual([])
+    // A move changes no code.
+    expect(await moduleCode(page)).toBe(codeBefore)
+  })
+
+  test('a node dropped onto an open frame is moved out of it', async ({ editorPage, page }) => {
+    await editorPage
+    await openFrame(page)
+    const codeBefore = await moduleCode(page)
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeHidden()
+    const late = editorPage.locateNodes('late')
+    const frameBox = await boxOf(frame(page).first())
+    const lateBox = await boxOf(late)
+    // Its grab handle onto the middle of the frame.
+    const handle = await boxOf(late.locator('.grab-handle'))
+    await dragBy(
+      page,
+      late.locator('.grab-handle'),
+      frameBox.x + frameBox.width / 2 - (handle.x + handle.width / 2),
+      frameBox.y + frameBox.height / 2 - (handle.y + handle.height / 2),
+    )
+    await expect.poll(async () => (await boxOf(late)).y).not.toBeCloseTo(lateBox.y, 0)
+    await expect.poll(() => nodesOverFrame(page, 'result')).toEqual([])
+    expect(await moduleCode(page)).toBe(codeBefore)
+  })
+})
+
 test.describe('editing a line', () => {
   test('a widget of a body node edits the lambda', async ({ editorPage, page }) => {
     await editorPage
@@ -489,6 +566,42 @@ test.describe('edges', () => {
     await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
     await page.waitForTimeout(300)
     expect(await moduleCode(page)).toBe(before)
+  })
+  test('the host’s own value is not accepted by a line of its frame, and its drop logs nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const errors: string[] = []
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text())
+    })
+    const before = await moduleCode(page)
+    // The code editor would cover the frame's bottom edge.
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeHidden()
+    // From the host's output port: its band on the frame's bottom edge.
+    const frameBox = await boxOf(frame(page).first())
+    await page.mouse.move(5, 5)
+    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height + 10)
+    const net = bodyNode(page, 'net')
+    await dragEdge(
+      page,
+      { x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height + 10 },
+      net.getByRole('textbox'),
+    )
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached()
+    // The port does not take the edge, as any port that cannot take a connection.
+    await expect(net.locator('.WidgetPort.newToConnect')).toHaveCount(0)
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    // Refused before any edit: no error is shown or logged.
+    await expect(page.getByText(/circular dependency/)).toHaveCount(0)
+    expect(errors.filter((text) => /connect|circular|AST edit/i.test(text))).toEqual([])
   })
 })
 

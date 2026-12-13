@@ -84,9 +84,12 @@ function edgeInteractionClick() {
   }
   const target = graph.value.mouseEditedEdge.target ?? selection?.hoveredPort
   const targetNode = target && graph.value.getPortNodeId(target)
-  // A value of a function frame's body is not in scope outside it (nor in another frame): such a
-  // drop changes nothing.
-  if (source != null && targetNode != null && !inScopeAt(source, targetNode)) {
+  // A value that cannot be used in the node it is dropped on (see `GraphStore.canConnect`: a value
+  // of a function frame's body outside it or in another frame, a host's value in its own frame)
+  // changes nothing, dropped on a port or anywhere else on the node: the node's ports do not take it,
+  // so no port is hovered.
+  const droppedOn = targetNode ?? selection?.hoveredNode
+  if (source != null && droppedOn != null && !inScopeAt(source, droppedOn)) {
     graph.value.mouseEditedEdge = undefined
     return true
   }

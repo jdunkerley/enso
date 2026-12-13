@@ -17,10 +17,16 @@ import {
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
+import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
+import {
+  applyNodeMetadataFromFile,
+  nodeMetadataToFile,
+  tryParseMetadataOrFallback,
+} from 'ydoc-server'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 /** The spans of `texts` in `code`, each the `occurrence`th (default first) match. */
@@ -335,13 +341,19 @@ const moveSpans = spansIn(MOVE, {
 })
 
 /** A live store with the frame open, the host placed and every part measured. */
-async function liveFrame() {
+async function liveFrame(
+  /** Runs on the parsed module after the host is placed: the metadata a file gives the nodes. */
+  prepare?: (mod: Ast.MutableModule, id: (name: keyof typeof moveSpans) => Ast.AstId) => void,
+) {
   const ctx = setupFrameStore(
     MOVE,
     moveSpans,
     'host',
     { open: true, call: 1 },
-    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+    (mod, id) => {
+      mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 })
+      prepare?.(mod, id)
+    },
     true,
   )
   for (const name of ['host', 'grossExpr', 'roundExpr'] as const)
@@ -444,6 +456,87 @@ test('the first height saved in a frame saves the other lines’ places too, in 
   expect(updates).toEqual([2])
 })
 
+/**
+ * The project saved and opened again: every node's metadata written in the file's form (as the
+ * server writes it), read back through the file's parser and applied to the module parsed afresh.
+ */
+async function reopened(ctx: Awaited<ReturnType<typeof liveFrame>>) {
+  const node: Record<string, unknown> = {}
+  const root = ctx.mod.root()
+  assert(root != null)
+  Ast.visitRecursive(root, (ast) => {
+    const entry = nodeMetadataToFile(ast.nodeMetadata)
+    if (entry) node[ast.externalId] = entry
+  })
+  const file = tryParseMetadataOrFallback(JSON.stringify({ ide: { node, widget: {}, import: {} } }))
+  return liveFrame((mod, id) => {
+    for (const name of Object.keys(moveSpans) as (keyof typeof moveSpans)[]) {
+      const entry = file.ide.node[ctx.eid(name)]
+      if (entry) applyNodeMetadataFromFile(mod.get(id(name)).mutableNodeMetadata(), entry)
+    }
+  })
+}
+
+/** Each line's place in its frame, as drawn. */
+function bodyPlaces(ctx: Awaited<ReturnType<typeof liveFrame>>) {
+  return (['grossExpr', 'roundExpr'] as const).map((name) =>
+    ctx.store.db.nodeIdToNode.get(ctx.nodeId(name))!.position.sub(ctx.origin()),
+  )
+}
+
+test('a colour set on a line of a frame no one edited survives saving and opening again', async () => {
+  const ctx = await liveFrame()
+  const places = bodyPlaces(ctx)
+  ctx.store.overrideNodeColor(ctx.nodeId('roundExpr'), '#ff0000')
+  await nextTick()
+  const again = await reopened(ctx)
+  expect(again.store.db.nodeIdToNode.get(again.nodeId('roundExpr'))?.colorOverride).toBe('#ff0000')
+  // Nothing jumps: the lines are where they were drawn.
+  expect(bodyPlaces(again)).toEqual(places)
+})
+
+test('a display mode set on a line of a frame no one edited survives saving and opening again', async () => {
+  const ctx = await liveFrame()
+  const places = bodyPlaces(ctx)
+  ctx.store.setNodeDisplayMode(ctx.nodeId('grossExpr'), 'collapsed')
+  await nextTick()
+  const again = await reopened(ctx)
+  expect(again.metadataOf('grossExpr').get('displayMode')).toBe('collapsed')
+  expect(bodyPlaces(again)).toEqual(places)
+})
+
+test('a visualization shown on a line of a frame no one edited survives saving and opening again', async () => {
+  const ctx = await liveFrame()
+  ctx.store.setNodeVisualization(ctx.nodeId('roundExpr'), { visible: true })
+  await nextTick()
+  const again = await reopened(ctx)
+  expect(again.store.db.nodeIdToNode.get(again.nodeId('roundExpr'))?.vis?.visible).toBe(true)
+})
+
+test('a frame no one edited saves nothing: opening it again stacks its lines as before', async () => {
+  const ctx = await liveFrame()
+  const places = bodyPlaces(ctx)
+  const again = await reopened(ctx)
+  for (const name of ['grossExpr', 'roundExpr'] as const)
+    expect(again.metadataOf(name).get('position')).toBeUndefined()
+  expect(bodyPlaces(again)).toEqual(places)
+})
+
+test('the first colour set in a frame saves the lines’ places with it, in one update', async () => {
+  const { store, nodeId, metadataOf, mod } = await liveFrame()
+  const updates: number[] = []
+  const handle = mod.observe((update) => {
+    if (update.metadataUpdated.length > 0) updates.push(update.metadataUpdated.length)
+  })
+  store.overrideNodeColor(nodeId('roundExpr'), '#ff0000')
+  // The same colour again changes nothing and saves nothing.
+  store.overrideNodeColor(nodeId('roundExpr'), '#ff0000')
+  mod.unobserve(handle)
+  expect(metadataOf('grossExpr').get('position')).toBeDefined()
+  expect(metadataOf('roundExpr').get('position')).toBeDefined()
+  expect(updates).toEqual([2])
+})
+
 const SHADOW = `main =
     prices = [12.5, 8, 20]
     rate = 1.2
@@ -476,4 +569,15 @@ test('an outside value whose name a parameter or a line of the frame takes canno
   expect(store.canConnect(bindingOf('prices'), nodeId('sumExpr'))).toBe(true)
   // Outside the frame the names mean what they say.
   expect(store.canConnect(bindingOf('rate'), nodeId('host'))).toBe(true)
+})
+
+test('the host’s own value cannot be connected in its frame; elsewhere it can', () => {
+  const { store, nodeId } = twoFrames()
+  const host = store.db.nodeIdToNode.get(nodeId('host'))
+  assert(host?.pattern != null)
+  expect(store.canConnect(host.pattern.id, nodeId('grossExpr'))).toBe(false)
+  expect(store.canConnect(host.pattern.id, nodeId('roundExpr'))).toBe(false)
+  // In another frame and on the main graph it is a value like any other.
+  expect(store.canConnect(host.pattern.id, nodeId('sumExpr'))).toBe(true)
+  expect(store.canConnect(host.pattern.id, nodeId('foldHost'))).toBe(true)
 })

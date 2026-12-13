@@ -111,13 +111,16 @@ export function createDisplacement(deps: DisplacementDeps) {
         // `relayout` copies what it changes and never mutates the field it is given.
         displaced: deps.readDisplaced(node.id, edit) as Displaced | undefined,
         fixed: node.fixed,
+        keepsClear: frame != null,
       })
     }
     return { nodes, oldBoxes, present }
   }
 
+  /** Lay out and write the result. Returns the nodes written. */
   function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule) {
-    for (const [id, placement] of relayout(nodes, changes)) {
+    const placements = relayout(nodes, changes)
+    for (const [id, placement] of placements) {
       deps.write(
         id as NodeId,
         {
@@ -127,6 +130,7 @@ export function createDisplacement(deps: DisplacementDeps) {
         edit,
       )
     }
+    return placements
   }
 
   /**
@@ -149,7 +153,7 @@ export function createDisplacement(deps: DisplacementDeps) {
       })
       // Top to bottom, so the result does not depend on the order of a selection.
       .sort((a, b) => a.old.top - b.old.top)
-    apply(nodes, changes, edit)
+    return apply(nodes, changes, edit)
   }
 
   return {
@@ -158,16 +162,21 @@ export function createDisplacement(deps: DisplacementDeps) {
      * Lay out around nodes the user moved by hand to `positions` (a finished drag, Align, Spacing,
      * Tidy up). Call this before writing the positions. What they pushed is released, nothing new
      * is pushed, and every node given forgets its home, moved or not: it is where the user put it.
+     * An open function frame is the exception (`keepsClear` in `relayout`): a host moved onto nodes
+     * pushes them below its box, and a node moved onto a frame is pushed below it, with the place it
+     * was put as its home. Returns the nodes it placed: a node given that it placed must not be
+     * written at the position given.
      */
-    afterMove(positions: ReadonlyMap<NodeId, Vec2>, edit?: MutableModule) {
-      afterChange(
+    afterMove(positions: ReadonlyMap<NodeId, Vec2>, edit?: MutableModule): ReadonlySet<NodeId> {
+      const placed = afterChange(
         new Map(Array.from(positions, ([id, position]) => [id, { position }])),
         false,
         edit,
       )
       for (const [id, position] of positions)
-        if (deps.readDisplaced(id, edit) != null)
+        if (placed.get(id)?.displaced == null && deps.readDisplaced(id, edit) != null)
           deps.write(id, { position, displaced: undefined }, edit)
+      return new Set(placed.keys() as Iterable<NodeId>)
     },
     /** Lay out after the user removed nodes: what they pushed returns. */
     afterRemoval(ids: Iterable<NodeId>, edit?: MutableModule) {

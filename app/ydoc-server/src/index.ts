@@ -13,6 +13,9 @@ import { docName } from './auth'
 import { deserializeIdMap } from './serialization'
 import { setupGatewayClient, WSSharedDoc, YjsConnection, type YjsSocket } from './ydoc'
 
+// The node metadata's file form, as the server writes and reads it back.
+export { applyNodeMetadataFromFile, nodeMetadataToFile } from './edits'
+export { tryParseMetadataOrFallback } from './fileFormat'
 export { documentRefusal, unknownDocument } from './handshake'
 export { InspectManager } from './inspect.js'
 export { NodeYdocHost, type YdocListenRequest } from './nodeHost'

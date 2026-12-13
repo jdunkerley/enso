@@ -41,6 +41,14 @@ step (cut and paste does that).
 A frame that has never been edited looks as it does today: lines stacked top to
 bottom in code order.
 
+An open frame keeps its area clear, because its lines take clicks: the host
+dropped onto other nodes pushes them below its box (the node, its frame, its
+message and its visualization), and a node dropped onto an open frame is pushed
+below it. Both keep their homes and go back when the frame closes. This is the
+one exception to "a node moved by hand pushes nothing new"
+(`2026-11-13-node-displacement-design.md`); found by the first real-engine run
+of PR #997.
+
 ### Selecting
 
 A click selects a body node. A rubber band that starts inside a frame selects
@@ -205,8 +213,10 @@ position.
   consumer of positions (edges, selection, snapping, placement) is unchanged;
   `frames.ts` converts in both directions.
 - A body node with no stored position is placed by the present automatic stack,
-  below the nodes that have one. Nothing is written until the user moves a node
-  or creates one.
+  below the nodes that have one. Nothing is written until the user moves a node,
+  creates one, or sets a line's height, colour or display mode: the file keeps a
+  node's metadata only with its position, so that first write saves the frame's
+  places with it.
 - `layoutFrame` takes the nodes' places as input instead of deciding them, and
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.
