@@ -31,7 +31,10 @@ export function useStaleFrameMetadata(
         // A frame that could not be read is not a node without a lambda: never cleared on that.
         !db.isNodeFrameStale(id) &&
         db.getNodeFrame(id) == null &&
-        !hasSyntaxError(node.outerAst)
+        !hasSyntaxError(node.outerAst) &&
+        // A lambda whose parameter is being renamed passes through `-> body`: the arrow is still
+        // there, and the frame is back once the parameter is.
+        !node.outerAst.code().includes('->')
       )
         stale.push(id)
     }

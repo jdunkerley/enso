@@ -115,6 +115,16 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).toHaveBeenCalledOnce()
   })
 
+  test('keeps it while the lambda has lost only its parameter (a rename), and the frame is back with it', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map -> item * 2', false)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).not.toHaveBeenCalled()
+    await edit('prices.map element-> item * 2', true)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).not.toHaveBeenCalled()
+  })
+
   test('keeps it while the expression has a syntax error, and clears it once that is fixed', async () => {
     const { clear, edit } = setup('prices.map item-> item * 2')
     await edit('prices.map (item', false)

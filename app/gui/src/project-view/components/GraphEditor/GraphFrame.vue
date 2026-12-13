@@ -18,7 +18,8 @@ import {
 import { usePointer } from '@/composables/events'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
-import { computed, onBeforeUnmount } from 'vue'
+import { useEvent } from '@/composables/events'
+import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 
 /**
  * An open function frame, attached to its host node (the node spans the frame and is its header,
@@ -97,6 +98,21 @@ const dockStyle = {
 
 // === Resizing ===
 
+// The grip is faint at rest, and clear while the pointer is over the frame or the grip (the frame
+// takes no pointer events itself, so the pointer is followed here).
+const root = useTemplateRef<HTMLElement>('root')
+const pointerOver = ref(false)
+useEvent(window, 'pointermove', (event) => {
+  const rect = root.value?.getBoundingClientRect()
+  if (!rect) return
+  const reach = FRAME_GRIP_OUTSET
+  pointerOver.value =
+    event.clientX >= rect.left &&
+    event.clientX <= rect.right + reach &&
+    event.clientY >= rect.top &&
+    event.clientY <= rect.bottom + reach
+})
+
 const MIN_DRAG_EPSILON = 0.5
 let dragBase: { width: number; height: number } | undefined
 // A resize is one undo step of its own, apart from the one before and after it (the manager merges
@@ -157,6 +173,7 @@ function resetSize() {
 
 <template>
   <div
+    ref="root"
     class="GraphFrame define-node-colors"
     :class="{ notRun: notRun || notFound }"
     :style="frameStyle"
@@ -202,6 +219,7 @@ function resetSize() {
          pointer does not reach the canvas, and the host is not selected or dragged. -->
     <div
       class="grip"
+      :class="{ over: pointerOver }"
       data-testid="frame-resize-grip"
       :style="{
         width: `${FRAME_GRIP_SIZE}px`,
@@ -212,7 +230,13 @@ function resetSize() {
       @pointerdown.capture="selection?.deselectAll()"
       @dblclick.stop="resetSize"
       v-on="grip.events"
-    />
+    >
+      <!-- Three short diagonal strokes, outside the corner (the part of the grip inside the frame is
+           only the return chip's inset). -->
+      <svg class="gripStrokes" viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M6 17 L17 6 M10 17 L17 10 M14 17 L17 14" />
+      </svg>
+    </div>
   </div>
 </template>
 
@@ -271,16 +295,24 @@ function resetSize() {
   pointer-events: all;
   cursor: nwse-resize;
   z-index: 1;
-  /* Two diagonal strokes, in the frame's own colour. */
-  background: linear-gradient(
-    135deg,
-    transparent 55%,
-    var(--frame-text-color) 55% 62%,
-    transparent 62% 76%,
-    var(--frame-text-color) 76% 83%,
-    transparent 83%
-  );
-  border-bottom-right-radius: var(--node-border-radius);
+  color: var(--frame-text-color);
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+  &.over,
+  &:hover {
+    opacity: 1;
+    color: var(--frame-text-color-active);
+  }
+}
+
+.gripStrokes {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
 }
 
 .notRun .returnChip {

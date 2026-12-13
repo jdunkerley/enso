@@ -153,8 +153,9 @@ test("an input chip's measured place is where its edges start, and the frame is 
   store.setFrameInputPlace(nodeId('host'), 0, { x: 70, width: 400 })
   await settle()
   const layout = store.openFrames.get(nodeId('host'))?.layout
-  expect(layout?.inputs[0]?.width).toBe(400)
-  expect(layout?.inputs[0]?.left).toBe(store.db.nodeIdToNode.get(nodeId('host'))!.position.x + 70)
+  expect(layout?.inputs[0]?.left).toBe(
+    store.db.nodeIdToNode.get(nodeId('host'))!.position.x + 70 + 200,
+  )
   expect(layout?.rect.width).toBe(width)
   expect(frameBottom()).toBeCloseTo(before)
 })

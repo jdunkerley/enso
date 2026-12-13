@@ -45,13 +45,13 @@ test('the parameter chips are in the row: their edges start at the bottom of the
     ],
   })
   const [first, second] = layout.inputs
-  // Each rectangle is the chip's column from the node's top to the bottom of the node's row.
-  expect(first!.left).toBe(HOST.left + 60)
-  expect(first!.width).toBe(48)
-  expect(second!.left).toBe(HOST.left + 120)
-  expect(second!.width).toBe(70)
-  expect(first!.top).toBe(HOST.top)
-  expect(first!.bottom).toBe(HOST.bottom)
+  // Each is a point: the chip's bottom centre, on the bottom edge of the node's row.
+  expect(first!.left).toBe(HOST.left + 60 + 24)
+  expect(first!.width).toBe(0)
+  expect(second!.left).toBe(HOST.left + 120 + 35)
+  expect(second!.width).toBe(0)
+  expect(first!.top).toBe(HOST.bottom)
+  expect(first!.height).toBe(0)
   expect(second!.bottom).toBe(HOST.bottom)
 })
 

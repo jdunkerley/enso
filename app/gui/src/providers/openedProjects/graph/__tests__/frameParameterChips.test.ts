@@ -76,5 +76,5 @@ test("a chip's measured width belongs to its place: two parameters may have the 
   store.setFrameInputPlace(hostId, 0, { x: 40, width: 90 })
   await nextTick()
   const inputs = store.openFrames.get(hostId)?.layout.inputs
-  expect(inputs?.map((chip) => chip.width)).toEqual([90, 300])
+  expect(inputs?.map((chip) => chip.left - host.position.x)).toEqual([40 + 45, 150 + 150])
 })

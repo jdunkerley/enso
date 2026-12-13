@@ -50,8 +50,8 @@ export const FRAME_ARROW_ROOM = 28
  * `FRAME_GRIP_OUTSET` out of the corner, so that the part inside the frame is the `return` chip's
  * inset and the chip never covers it.
  */
-export const FRAME_GRIP_SIZE = 12
-export const FRAME_GRIP_OUTSET = 8
+export const FRAME_GRIP_SIZE = 20
+export const FRAME_GRIP_OUTSET = 16
 /** The largest side of a frame the user can give it: the saved size is read only up to this too. */
 export const MAX_FRAME_SIDE = 20000
 /** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
@@ -147,8 +147,8 @@ export interface FrameLayout {
   /** From the frame's right edge to the right edge of the call picker's place: left of `return`. */
   controlsRight: number
   /**
-   * One rectangle per parameter chip, where its edges start: as wide as the chip, from the node's
-   * top to the bottom of the node's row.
+   * One point (an empty rectangle) per parameter chip, where its edges start: the chip's bottom
+   * centre, on the bottom edge of the node's row.
    */
   inputs: Rect[]
   /** One position (top-left) per body node. */
@@ -196,10 +196,12 @@ export function layoutFrame({
   const rowHeight = hostNode.height
   const inputs = Array.from({ length: inputCount }, (_, index) => {
     const place = inputPlaces?.[index]
-    return new Rect(
-      origin.add(new Vec2(place?.x ?? FRAME_RETURN_INSET, 0)),
-      new Vec2(place?.width ?? chipWidth(''), rowHeight),
-    )
+    // A point at the chip's bottom centre, on the row's bottom edge: an edge leaves from it, in
+    // view under the chip, and is routed from there to the port it feeds, as from an output port.
+    // (A rectangle as wide as the chip would let the edge leave anywhere along it, at the x nearest
+    // its target.)
+    const x = (place?.x ?? FRAME_RETURN_INSET) + (place?.width ?? chipWidth('')) / 2
+    return new Rect(origin.add(new Vec2(x, rowHeight)), Vec2.Zero)
   })
   // Relative to the frame's top edge, which is the node's.
   const bodyTop = rowHeight + BODY_TOP_GAP
