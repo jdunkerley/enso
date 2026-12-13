@@ -40,9 +40,9 @@ class EnsoLint(
     * @return true if all linting passed without errors/warnings
     */
   private def runAll(projectFinder: ProjectFinder): Boolean = {
-    val stdLibs = projectFinder.findStandardLibraries()
-    val (internal, regular) = projectFinder
-      .findTests()
+    val stdLibs = EnsoLint.inCompileOrder(projectFinder.findStandardLibraries())
+    val (internal, regular) = EnsoLint
+      .inCompileOrder(projectFinder.findTests())
       .partition(_.usesPrivateAccess)
 
     val stdLibsSuccess = runCompiler(
@@ -104,6 +104,39 @@ class EnsoLint(
 }
 
 object EnsoLint {
+
+  /* Note [The Lint Compiles A Project That Prefers Local Libraries First]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * `enso --compile a b c` compiles every project in one context whose project
+   * is the first path (`Main.compile`), and library resolution follows that
+   * project's `prefer-local-libraries` alone (`DefaultPackageRepository`).
+   * Without it, `enso_dev.Base_Tests` (a sibling test project, not in the
+   * edition) cannot be resolved, so a test project importing it fails with
+   * "The library `enso_dev.Base_Tests` is not defined within the edition".
+   *
+   * The projects used to be passed in directory listing order, which differs
+   * between file systems: on GitHub's Azure runners `Microsoft_Tests` came
+   * first (it prefers local libraries) and the lint passed; on its AWS
+   * runners `XML_Tests` came first (it does not) and the lint failed at
+   * `Fixed_Width_Tests`, the first project importing `Base_Tests`. So the
+   * projects are sorted by path, and those that prefer local libraries go
+   * first.
+   */
+  def inCompileOrder(
+    projects: Seq[EnsoProjects.Project]
+  ): Seq[EnsoProjects.Project] = {
+    val (local, other) =
+      projects.sortBy(_.path.toString).partition(prefersLocalLibraries)
+    local ++ other
+  }
+
+  private def prefersLocalLibraries(project: EnsoProjects.Project): Boolean = {
+    val config = project.path.resolve("package.yaml").toFile
+    config.isFile && IO
+      .readLines(config)
+      .exists(_.trim.replaceAll("\\s+", " ") == "prefer-local-libraries: true")
+  }
+
   sealed trait LintTarget
   object LintTarget {
     case class FindByName(name: String) extends LintTarget
