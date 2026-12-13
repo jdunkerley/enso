@@ -10,7 +10,6 @@ import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import {
   FRAME_BORDER_WIDTH,
-  FRAME_GRIP_OUTSET,
   FRAME_GRIP_SIZE,
   FRAME_RETURN_INSET,
   RETURN_LABEL,
@@ -88,6 +87,16 @@ const frameStyle = computed(() => ({
   '--node-group-color': hostColor.value,
 }))
 
+// The stems: from each parameter chip's bottom centre (the row's bottom edge) down to where its edge
+// starts, so the connection is in view. Offsets are from the padding edge, inside the border.
+const stems = computed(() =>
+  layout.value.inputs.map((point, index) => ({
+    left: `${point.left - origin.value.x - FRAME_BORDER_WIDTH - STEM_WIDTH / 2}px`,
+    top: `${point.top - layout.value.inputStems[index]! - origin.value.y - FRAME_BORDER_WIDTH}px`,
+    height: `${layout.value.inputStems[index]}px`,
+  })),
+)
+
 // The dock is on the bottom edge at the right end: its bottom edge is the frame's, and its right
 // edge is the node-icon inset from the frame's right edge. Offsets are from the padding edge, inside
 // the border.
@@ -98,6 +107,12 @@ const dockStyle = {
 
 // === Resizing ===
 
+// The grip's hit area is at least `FRAME_GRIP_SIZE` on the screen, whatever the zoom: in scene px it
+// grows as the graph is zoomed out. Only the return chip's inset of it is inside the frame.
+const gripSize = computed(() =>
+  Math.max(FRAME_GRIP_SIZE, FRAME_GRIP_SIZE / (navigator?.scale ?? 1)),
+)
+
 // The grip is faint at rest, and clear while the pointer is over the frame or the grip (the frame
 // takes no pointer events itself, so the pointer is followed here).
 const root = useTemplateRef<HTMLElement>('root')
@@ -105,7 +120,7 @@ const pointerOver = ref(false)
 useEvent(window, 'pointermove', (event) => {
   const rect = root.value?.getBoundingClientRect()
   if (!rect) return
-  const reach = FRAME_GRIP_OUTSET
+  const reach = gripSize.value
   pointerOver.value =
     event.clientX >= rect.left &&
     event.clientX <= rect.right + reach &&
@@ -114,6 +129,8 @@ useEvent(window, 'pointermove', (event) => {
 })
 
 const MIN_DRAG_EPSILON = 0.5
+/** The width of an edge's line. */
+const STEM_WIDTH = 4
 let dragBase: { width: number; height: number } | undefined
 // A resize is one undo step of its own, apart from the one before and after it (the manager merges
 // changes within its capture window): held from the drag's start to its end.
@@ -182,6 +199,7 @@ function resetSize() {
   >
     <!-- The call picker stops the pointer from reaching the canvas: the click clears the selection
          as a click on the canvas does, or Delete would act on a node selected before. -->
+    <div v-for="(stem, index) in stems" :key="index" class="stem" :style="stem" />
     <!-- The bottom edge's dock: the picker (or the labels and the failed chip that take its place),
          then the `return` chip, left to right, from the frame's bottom-right corner. -->
     <div class="dock" :style="dockStyle">
@@ -222,10 +240,10 @@ function resetSize() {
       :class="{ over: pointerOver }"
       data-testid="frame-resize-grip"
       :style="{
-        width: `${FRAME_GRIP_SIZE}px`,
-        height: `${FRAME_GRIP_SIZE}px`,
-        right: `${-(FRAME_GRIP_OUTSET + FRAME_BORDER_WIDTH)}px`,
-        bottom: `${-(FRAME_GRIP_OUTSET + FRAME_BORDER_WIDTH)}px`,
+        width: `${gripSize}px`,
+        height: `${gripSize}px`,
+        right: `${-(gripSize - FRAME_RETURN_INSET + FRAME_BORDER_WIDTH)}px`,
+        bottom: `${-(gripSize - FRAME_RETURN_INSET + FRAME_BORDER_WIDTH)}px`,
       }"
       @pointerdown.capture="selection?.deselectAll()"
       @dblclick.stop="resetSize"
@@ -233,7 +251,12 @@ function resetSize() {
     >
       <!-- Three short diagonal strokes, outside the corner (the part of the grip inside the frame is
            only the return chip's inset). -->
-      <svg class="gripStrokes" viewBox="0 0 20 20" aria-hidden="true">
+      <svg
+        class="gripStrokes"
+        viewBox="0 0 20 20"
+        preserveAspectRatio="xMaxYMax meet"
+        aria-hidden="true"
+      >
         <path d="M6 17 L17 6 M10 17 L17 10 M14 17 L17 14" />
       </svg>
     </div>
@@ -253,6 +276,13 @@ function resetSize() {
   --frame-text-color: color-mix(in oklab, var(--node-group-color) 85%, transparent);
   --frame-text-color-active: color-mix(in oklab, var(--node-group-color) 60%, var(--color-text));
   box-sizing: border-box;
+  pointer-events: none;
+}
+
+.stem {
+  position: absolute;
+  width: 4px;
+  background: var(--color-edge-from-node);
   pointer-events: none;
 }
 

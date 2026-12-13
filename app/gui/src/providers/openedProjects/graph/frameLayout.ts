@@ -28,8 +28,25 @@ const CONTROLS_WIDTH = 210
 /** Between the call picker (and the labels and chip that share its place) and the `return` chip. */
 export const CONTROLS_GAP = 8
 export const CHIP_HEIGHT = 24
-/** Room under the node's row for the edges from the parameter chips into the first body node. */
-const BODY_TOP_GAP = 36
+/**
+ * How far below the node's row a parameter's edge starts: a short stem (drawn by `GraphFrame`) goes
+ * down from the chip's bottom centre to this point, where the ordinary edge routing takes over, so
+ * the edge's whole run (its turn towards the port it feeds) is in view below the row, not behind it.
+ */
+export const FRAME_STEM = 14
+/**
+ * Each further parameter's stem is this much longer than the one before it, so that the edges turn
+ * at different heights: two edges from neighbouring chips running the same way do not share a
+ * horizontal run (which would hide which chip feeds which port).
+ */
+export const FRAME_STEM_STAGGER = 8
+/**
+ * Room under the node's row for the stems and edges from the parameter chips into the first body node:
+ * the edge starts `FRAME_STEM` below the row, and the target's arrow is 9 px above the node, so this
+ * leaves the edge the `min_approach_height` (32) it needs for a single turn (a shorter one makes it
+ * run sideways first, in an S).
+ */
+export const BODY_TOP_GAP = 60
 /** Room between stacked body nodes for the edges between them. */
 const BODY_GAP = 40
 /** Body nodes are indented, so that an edge from a chip bends into them. */
@@ -147,10 +164,12 @@ export interface FrameLayout {
   /** From the frame's right edge to the right edge of the call picker's place: left of `return`. */
   controlsRight: number
   /**
-   * One point (an empty rectangle) per parameter chip, where its edges start: the chip's bottom
-   * centre, on the bottom edge of the node's row.
+   * One point (an empty rectangle) per parameter chip, where its edges start: the end of the chip's
+   * stem, `FRAME_STEM` below the bottom centre of the chip (the bottom edge of the node's row).
    */
   inputs: Rect[]
+  /** The length of each parameter's stem, from the bottom of its chip to where its edge starts. */
+  inputStems: number[]
   /** One position (top-left) per body node. */
   body: Vec2[]
   /**
@@ -194,17 +213,18 @@ export function layoutFrame({
 }: FrameLayoutInput): FrameLayout {
   const origin = hostNode.pos
   const rowHeight = hostNode.height
+  const stemLength = (index: number) => FRAME_STEM + FRAME_STEM_STAGGER * index
   const inputs = Array.from({ length: inputCount }, (_, index) => {
     const place = inputPlaces?.[index]
-    // A point at the chip's bottom centre, on the row's bottom edge: an edge leaves from it, in
-    // view under the chip, and is routed from there to the port it feeds, as from an output port.
+    // A point below the chip's bottom centre, at the end of its stem: an edge leaves from it and is
+    // routed from there to the port it feeds, as from an output port, all in view under the row.
     // (A rectangle as wide as the chip would let the edge leave anywhere along it, at the x nearest
     // its target.)
     const x = (place?.x ?? FRAME_RETURN_INSET) + (place?.width ?? chipWidth('')) / 2
-    return new Rect(origin.add(new Vec2(x, rowHeight)), Vec2.Zero)
+    return new Rect(origin.add(new Vec2(x, rowHeight + stemLength(index))), Vec2.Zero)
   })
   // Relative to the frame's top edge, which is the node's.
-  const bodyTop = rowHeight + BODY_TOP_GAP
+  const bodyTop = rowHeight + BODY_TOP_GAP + FRAME_STEM_STAGGER * Math.max(0, inputCount - 1)
   let stackY = bodyTop
   const relative = body.map(({ size, hasMessage, messageWidth }) => {
     const node = size ?? DEFAULT_BODY_NODE_SIZE
@@ -242,6 +262,7 @@ export function layoutFrame({
     controlsTop: rect.bottom - STEPPER_HEIGHT,
     controlsRight: FRAME_RETURN_INSET + returnWidth + CONTROLS_GAP,
     inputs,
+    inputStems: inputs.map((_, index) => stemLength(index)),
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
     hostMessageTop,

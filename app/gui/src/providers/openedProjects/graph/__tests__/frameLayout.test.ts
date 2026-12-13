@@ -2,6 +2,7 @@ import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import {
+  BODY_TOP_GAP,
   CHIP_HEIGHT,
   CONTROLS_GAP,
   DEFAULT_BODY_NODE_SIZE,
@@ -10,6 +11,8 @@ import {
   FRAME_GRIP_SIZE,
   FRAME_PADDING_X,
   FRAME_RETURN_INSET,
+  FRAME_STEM,
+  FRAME_STEM_STAGGER,
   HOST_MESSAGE_GAP,
   HOST_VISUALIZATION_GAP,
   NODE_MESSAGE_GAP,
@@ -45,14 +48,16 @@ test('the parameter chips are in the row: their edges start at the bottom of the
     ],
   })
   const [first, second] = layout.inputs
-  // Each is a point: the chip's bottom centre, on the bottom edge of the node's row.
+  // Each is a point: the end of the chip's stem, below its bottom centre.
   expect(first!.left).toBe(HOST.left + 60 + 24)
   expect(first!.width).toBe(0)
   expect(second!.left).toBe(HOST.left + 120 + 35)
   expect(second!.width).toBe(0)
-  expect(first!.top).toBe(HOST.bottom)
+  expect(first!.top).toBe(HOST.bottom + FRAME_STEM)
   expect(first!.height).toBe(0)
-  expect(second!.bottom).toBe(HOST.bottom)
+  // Staggered: the later stem is longer, so the edges turn at different heights.
+  expect(second!.bottom).toBe(HOST.bottom + FRAME_STEM + FRAME_STEM_STAGGER)
+  expect(layout.inputStems).toEqual([FRAME_STEM, FRAME_STEM + FRAME_STEM_STAGGER])
 })
 
 test('the return chip is docked on the frame bottom edge at the right end, inset as the icon is', () => {
@@ -85,7 +90,12 @@ test('the body starts below the node row, a gap down for the chip edges, stacked
   const layout = frameOf({ body: sizes.map((size) => ({ size })) })
   const [top, bottom] = layout.body
   expect(top!.y).toBeGreaterThan(HOST.bottom)
-  expect(top!.y - HOST.bottom).toBe(36)
+  expect(top!.y - HOST.bottom).toBe(BODY_TOP_GAP)
+  expect(
+    frameOf({ inputCount: 3, body: [{ size: new Vec2(150, 32) }] }).body[0]!.y - HOST.bottom,
+  ).toBe(BODY_TOP_GAP + 2 * FRAME_STEM_STAGGER)
+  // Room for the stem and a turn of the edge below it.
+  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(FRAME_STEM + 30)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
   // The frame is tall enough for the body and the return chip, which is below the last node.

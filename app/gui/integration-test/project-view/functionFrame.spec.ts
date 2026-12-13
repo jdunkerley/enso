@@ -2274,36 +2274,71 @@ test.describe('Function frames: the node is the frame header', () => {
     const nodeBox = await box(node)
     const hostId = await node.getAttribute('data-node-id')
     const bodyId = await bodyNodes(page).first().getAttribute('data-node-id')
-    const starts: { x: number; y: number }[] = await page
+    const paths: { x: number; y: number }[][] = await page
       .locator(`.GraphEdge[data-source-node-id="${hostId}"][data-target-node-id="${bodyId}"]`)
       .evaluateAll((groups) =>
         groups.map((group) => {
           const path = group.querySelector('path')!
-          const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()!)
-          return { x: p.x, y: p.y }
+          const matrix = path.getScreenCTM()!
+          const length = path.getTotalLength()
+          const points: { x: number; y: number }[] = []
+          for (let i = 0; i <= 400; i++) {
+            const p = path.getPointAtLength((length * i) / 400).matrixTransform(matrix)
+            points.push({ x: p.x, y: p.y })
+          }
+          return points
         }),
       )
-    starts.sort((a, b) => a.x - b.x)
+    paths.sort((a, b) => a[0]!.x - b[0]!.x)
     const chips = await Promise.all((await frameInputs(node).all()).map(box))
     chips.sort((a, b) => a.x - b.x)
-    return { starts, chips, rowBottom: nodeBox.y + nodeBox.height }
+    return { paths, chips, rowBottom: nodeBox.y + nodeBox.height }
   }
 
-  /** Every edge from a parameter starts at the bottom of its own chip, whatever the body's widgets. */
+  /**
+   * Every edge from a parameter is seen to come from its own chip: it leaves the chip's bottom
+   * centre, goes down in view for a clear distance, and only then turns towards its port. Nothing
+   * of it runs sideways behind the node's row.
+   */
   async function expectEdgesAtChips(page: Page, node: Locator, count: number) {
-    await expect.poll(async () => (await parameterEdges(page, node)).starts.length).toBe(count)
-    const { starts, chips, rowBottom } = await parameterEdges(page, node)
+    await expect.poll(async () => (await parameterEdges(page, node)).paths.length).toBe(count)
+    const { paths, chips, rowBottom } = await parameterEdges(page, node)
     expect(chips).toHaveLength(count)
-    starts.forEach((start, index) => {
+    for (const [index, path] of paths.entries()) {
       const chip = chips[index]!
-      expect(start.x, 'start x within its chip').toBeGreaterThanOrEqual(chip.x - 1)
-      expect(start.x, 'start x within its chip').toBeLessThanOrEqual(chip.x + chip.width + 1)
+      const inChip = (x: number) => x >= chip.x - 2 && x <= chip.x + chip.width + 2
+      const start = path[0]!
       expect(
         Math.abs(start.x - (chip.x + chip.width / 2)),
         'at the chip centre',
       ).toBeLessThanOrEqual(2)
-      expect(Math.abs(start.y - rowBottom), 'at the row bottom').toBeLessThanOrEqual(1.5)
-    })
+      for (const p of path) {
+        // (a) in the first 10 px below the row the edge is under its chip.
+        if (p.y >= rowBottom && p.y <= rowBottom + 10)
+          expect(inChip(p.x), 'down under the chip').toBe(true)
+        // (b) nothing outside the chip's column is at or above the row's bottom: no sideways run
+        // behind the row.
+        if (!inChip(p.x)) expect(p.y, 'no run behind the row').toBeGreaterThan(rowBottom + 10)
+      }
+    }
+    // The connection is seen: just below each chip there is its stem, and no node covers the point
+    // (elements that take no pointer are not in `elementsFromPoint`, so the boxes are compared).
+    for (const chip of chips) {
+      const seen = await page.evaluate(
+        ({ x, y }) => {
+          const covers = (el: Element) => {
+            const r = el.getBoundingClientRect()
+            return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+          }
+          return {
+            stem: [...document.querySelectorAll('.stem')].some(covers),
+            node: [...document.querySelectorAll('.GraphNode')].some(covers),
+          }
+        },
+        { x: chip.x + chip.width / 2, y: rowBottom + 6 },
+      )
+      expect(seen).toEqual({ stem: true, node: false })
+    }
   }
 
   for (const [name, count] of [
@@ -2622,6 +2657,27 @@ test.describe('Function frames: the node is the frame header', () => {
     await expect.poll(opacity).toBeLessThan(0.6)
     await page.mouse.move(gripBox.x + gripBox.width - 3, gripBox.y + gripBox.height - 3)
     await expect.poll(opacity).toBe(1)
+    // Zoomed out, the hit area is still 20 px on the screen (the box is the element's: no padding).
+    const frameBefore = await box(frame(page))
+    await page.keyboard.down('Control')
+    await page.mouse.move(1400, 500)
+    await page.mouse.wheel(0, 400)
+    await page.keyboard.up('Control')
+    await expect
+      .poll(async () => (await box(frame(page))).width)
+      .toBeLessThan(frameBefore.width - 20)
+    await page.waitForTimeout(300)
+    const zoomed = await box(grip)
+    expect(zoomed.width).toBeGreaterThanOrEqual(19.5)
+    expect(zoomed.height).toBeGreaterThanOrEqual(19.5)
+    await page.keyboard.down('Control')
+    await page.mouse.move(1400, 500)
+    await page.mouse.wheel(0, -400)
+    await page.keyboard.up('Control')
+    await expect
+      .poll(async () => (await box(frame(page))).width)
+      .toBeGreaterThan(frameBefore.width - 5)
+    await page.waitForTimeout(300)
     // Anywhere in the hit area resizes: a press at its far corner grows the frame.
     const fit = await box(frame(page))
     await drag(
