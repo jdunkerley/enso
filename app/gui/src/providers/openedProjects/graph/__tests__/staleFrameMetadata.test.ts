@@ -125,6 +125,13 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).not.toHaveBeenCalled()
   })
 
+  test('a lambda deeper in a different argument is no lambda argument: the frame metadata is cleared', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map (others.map (x -> x))', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
   test('a "->" inside a text literal is no lambda: the frame metadata is cleared', async () => {
     const { clear, edit } = setup('prices.map item-> item * 2')
     await edit('prices.map "->"', false)
