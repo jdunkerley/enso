@@ -274,12 +274,15 @@ real IDE against the real engine that counts runs per edit:
   selected call; one run per edit; an edit that makes the lambda fail; restart
   with moved nodes.
 
-## To confirm while planning
+## Confirmed while planning
 
-- What the compiler and engine do with a lambda whose block ends in an
-  assignment, which decides how `return` shows "no result".
-- That comments on body lines go through the normal path once insertion knows
-  the block.
+- A lambda whose block ends in an assignment compiles with an "unused variable"
+  warning and returns `Nothing` (run on the engine, 2026-12-13). `return` then
+  shows no edge into it and needs no error of its own.
+- Still to confirm in the first PR: comments on body lines go through the normal
+  path once insertion knows the block.
+
+The plan is `docs/superpowers/plans/2026-12-13-function-frames-editing.md`.
 
 ## Out of scope
 
