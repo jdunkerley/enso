@@ -73,6 +73,12 @@ export const FRAME_GRIP_OUTSET = 16
 export const MAX_FRAME_SIDE = 20000
 /** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
 export const FRAME_BORDER_WIDTH = 2
+/**
+ * The least `x` of a body node's place the GUI saves (relative to the frame's content origin): its
+ * left edge is clear of the frame's border. Never zero, so that a saved `(0, 0)` always means the
+ * file's placeholder for a node with no position (see `bodyPositionFromMetadata`).
+ */
+export const BODY_MIN_X = FRAME_BORDER_WIDTH
 /** The `return` chip's label. */
 export const RETURN_LABEL = 'return'
 /** A body node's size until it is measured. */
@@ -142,6 +148,11 @@ export interface FrameLayoutInput {
 export interface FrameLayoutBodyNode {
   size: Vec2 | undefined
   /**
+   * The node's saved place, relative to the frame's content origin (the top-left of the area under
+   * the node's row). A negative coordinate counts as zero. A node without one is stacked.
+   */
+  position?: Vec2 | undefined
+  /**
    * Whether the node has a message below it. The frame reserves its height and, when `messageWidth`
    * is known, its width, so the message is never drawn across the frame's border or the edge below.
    */
@@ -173,6 +184,11 @@ export interface FrameLayout {
   /** One position (top-left) per body node. */
   body: Vec2[]
   /**
+   * The frame's content origin: the top-left of the area under the node's row, which the saved
+   * places of the body nodes are relative to.
+   */
+  contentOrigin: Vec2
+  /**
    * The `return` chip, docked on the frame's bottom edge at its right end: its bottom edge is the
    * frame's, and its right edge is the node-icon inset from the frame's right edge. The edge from
    * the lambda's result ends in the middle of its top edge.
@@ -192,10 +208,10 @@ export interface FrameLayout {
 /**
  * Lay out an open frame attached to its host: the host node spans the frame, flush with its top,
  * left and right edges, and is its header; its row holds the parameter chips, so they are not laid
- * out here, only reported by where they are measured. Below the row come the body nodes, stacked
- * in code order from the row's bottom edge plus a gap for the chips' edges. A body node with a saved
- * position is put there, relative to the frame's top-left corner, but never left of the padding nor
- * above the body's area (a saved position may come from when the line was an ordinary node). The
+ * out here, only reported by where they are measured. Below the row come the body nodes: a node
+ * with a saved place is put there, relative to the content origin (the left end of the row's bottom
+ * edge), never left of it or above it; the others are stacked in code order below them, or from the
+ * row's bottom edge plus a gap for the chips' edges when none has a place. The
  * `return` chip and the call picker are docked on the frame's bottom edge, `return` at the right
  * end. The frame is at least as wide as the node's natural content with the collapse arrow, as its
  * body nodes and as the bottom row, and at least as tall as the body with `return`; the user's size
@@ -225,18 +241,35 @@ export function layoutFrame({
   })
   // Relative to the frame's top edge, which is the node's.
   const bodyTop = rowHeight + BODY_TOP_GAP + FRAME_STEM_STAGGER * Math.max(0, inputCount - 1)
-  let stackY = bodyTop
-  const relative = body.map(({ size, hasMessage, messageWidth }) => {
+  const boxSize = ({ size, hasMessage, messageWidth }: FrameLayoutBodyNode) => {
     const node = size ?? DEFAULT_BODY_NODE_SIZE
-    const nodeSize = new Vec2(
+    return new Vec2(
       hasMessage && messageWidth ? Math.max(node.x, messageWidth) : node.x,
       hasMessage ? node.y + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT : node.y,
     )
+  }
+  const placed = body.map((node) =>
+    node.position ?
+      new Rect(
+        new Vec2(Math.max(0, node.position.x), rowHeight + Math.max(0, node.position.y)),
+        boxSize(node),
+      )
+    : undefined,
+  )
+  // The nodes without a place are stacked below those with one.
+  let stackY = Math.max(bodyTop, ...placed.map((rect) => (rect ? rect.bottom + BODY_GAP : 0)))
+  const relative = body.map((node, index) => {
+    const known = placed[index]
+    if (known) return { rect: known }
+    const nodeSize = boxSize(node)
     const pos = new Vec2(BODY_LEFT, stackY)
     stackY += nodeSize.y + BODY_GAP
-    return { rect: new Rect(pos, nodeSize), node }
+    return { rect: new Rect(pos, nodeSize) }
   })
-  const bodyBottom = Math.max(stackY - BODY_GAP, ...relative.map(({ rect }) => rect.bottom))
+  const bodyBottom = Math.max(
+    relative.length > 0 ? 0 : bodyTop - BODY_GAP,
+    ...relative.map(({ rect }) => rect.bottom),
+  )
   const bodyRight = Math.max(0, ...relative.map(({ rect }) => rect.right))
   const returnWidth = chipWidth(RETURN_LABEL)
   const bottomRow =
@@ -264,6 +297,7 @@ export function layoutFrame({
     inputs,
     inputStems: inputs.map((_, index) => stemLength(index)),
     body: relative.map(({ rect }) => origin.add(rect.pos)),
+    contentOrigin: origin.add(new Vec2(0, rowHeight)),
     returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
     hostMessageTop,
     hostVisualizationTop: bottom + HOST_VISUALIZATION_GAP,

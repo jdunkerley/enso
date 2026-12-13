@@ -1,4 +1,4 @@
-/** @file The body lines of a frame are stacked in code order; a saved position never places them. */
+/** @file The body lines of a frame are stacked in code order, unless they have a saved place. */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
@@ -58,11 +58,17 @@ test('lines with a saved position of (0, 0) are stacked, not piled on one spot',
   expect(third!.y).toBeGreaterThan(second!.y + 32)
 })
 
-test('a saved position changes nothing about where the lines are', async () => {
+test('a saved place puts its line there, relative to the frame; (0, 0) is no place', async () => {
   const none = layoutWith({})
   const saved = layoutWith({ net: { x: 400, y: 300 }, round: { x: 0, y: 0 } })
   await nextTick()
-  expect(saved.body()).toEqual(none.body())
+  const origin = saved.store.openFrames.get(saved.nodeId('host'))!.layout.contentOrigin
+  const [gross, net, round] = saved.body()
+  expect(net).toEqual(origin.add(new Vec2(400, 300)))
+  // The lines with no place (and the file's (0, 0)) are stacked, below the placed one.
+  expect(gross!.x).toBe(none.body()[0]!.x)
+  expect(gross!.y).toBeGreaterThan(net!.y + 32)
+  expect(round!.y).toBeGreaterThan(gross!.y + 32)
 })
 
 test('a saved position arriving later does not move a line', async () => {

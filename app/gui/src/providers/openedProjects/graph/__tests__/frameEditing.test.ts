@@ -1,0 +1,421 @@
+/**
+ * @file Editing the lines of an open function frame in the graph store: the block a node is in,
+ * code order and reordering per block, deletion, and the places of body nodes.
+ */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  BODY_MIN_X,
+  CHIP_HEIGHT,
+  FRAME_PADDING_X,
+  layoutFrame,
+} from '$/providers/openedProjects/graph/frameLayout'
+import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
+import {
+  bodyPositionFromMetadata,
+  inScope,
+  type NodeBlock,
+  type NodeId,
+} from '$/providers/openedProjects/graph/graphDatabase'
+import { assert } from '@/util/assert'
+import { Rect } from '@/util/data/rect'
+import { Vec2 } from '@/util/data/vec2'
+import { expect, test } from 'vitest'
+import { nextTick } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+/** The spans of `texts` in `code`, each the `occurrence`th (default first) match. */
+function spansIn<T extends Record<string, string | [string, number]>>(code: string, texts: T) {
+  const spans = {} as Record<keyof T, SourceRange>
+  for (const [name, text] of Object.entries(texts)) {
+    const [search, occurrence] = typeof text === 'string' ? [text, 0] : text
+    let from = -1
+    for (let i = 0; i <= occurrence; i++) from = code.indexOf(search, from + 1)
+    assert(from >= 0, `${search} in the code`)
+    spans[name as keyof T] = SourceRange.unsafeFromBounds(from, from + search.length)
+  }
+  return spans
+}
+
+const TWO_FRAMES = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        scaled = gross * 2
+        scaled.round
+    total = prices.fold 0 acc-> item->
+        acc + item
+    result
+`
+const twoFramesSpans = spansIn(TWO_FRAMES, {
+  host: `prices.map item->
+        gross = item * rate
+        scaled = gross * 2
+        scaled.round`,
+  grossExpr: 'item * rate',
+  scaledExpr: 'gross * 2',
+  roundExpr: 'scaled.round',
+  rate: '1.2',
+  foldHost: `prices.fold 0 acc-> item->
+        acc + item`,
+  sumExpr: 'acc + item',
+})
+
+function twoFrames() {
+  return setupFrameStore(TWO_FRAMES, twoFramesSpans, 'host', { open: true, call: 1 }, (mod, id) =>
+    mod
+      .getVersion(mod.get(id('foldHost')))
+      .mutableNodeMetadata()
+      .set('frame', { open: true }),
+  )
+}
+
+// === Task 1.1: the block of a node ===
+
+test('a node is in the method, or in the body of the open frame that holds it', () => {
+  const { store, nodeId } = twoFrames()
+  expect(store.db.blockOf(nodeId('rate'))).toEqual({ kind: 'method' })
+  expect(store.db.blockOf(nodeId('host'))).toEqual({ kind: 'method' })
+  expect(store.db.blockOf(nodeId('grossExpr'))).toEqual({ kind: 'frame', host: nodeId('host') })
+  expect(store.db.blockOf(nodeId('roundExpr'))).toEqual({ kind: 'frame', host: nodeId('host') })
+  expect(store.db.blockOf(nodeId('sumExpr'))).toEqual({ kind: 'frame', host: nodeId('foldHost') })
+})
+
+test('a value of the method is in scope everywhere, a value of a body only in that body', () => {
+  const method: NodeBlock = { kind: 'method' }
+  const a: NodeBlock = { kind: 'frame', host: 'a' as NodeId }
+  const a2: NodeBlock = { kind: 'frame', host: 'a' as NodeId }
+  const b: NodeBlock = { kind: 'frame', host: 'b' as NodeId }
+  expect(inScope(method, method)).toBe(true)
+  expect(inScope(method, a)).toBe(true)
+  expect(inScope(a, a2)).toBe(true)
+  expect(inScope(a, method)).toBe(false)
+  expect(inScope(a, b)).toBe(false)
+})
+
+// === Task 1.2: order, dependents and deletion per block ===
+
+test('code order lists the lines of an open frame after their host, in the body’s order', () => {
+  const { store, nodeId } = twoFrames()
+  const ids = new Set(
+    (['sumExpr', 'roundExpr', 'host', 'grossExpr', 'rate'] as const).map((name) => nodeId(name)),
+  )
+  expect(store.pickInCodeOrder(ids)).toEqual(
+    (['rate', 'host', 'grossExpr', 'roundExpr', 'sumExpr'] as const).map((name) => nodeId(name)),
+  )
+})
+
+const REORDER = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        a = item * 2
+        b = item + 1
+        a + b
+    rate = 1.2
+    result
+`
+const reorderSpans = spansIn(REORDER, {
+  host: `prices.map item->
+        a = item * 2
+        b = item + 1
+        a + b`,
+  aExpr: 'item * 2',
+  bExpr: 'item + 1',
+  sumExpr: 'a + b',
+  rate: '1.2',
+  result: ['result', 1],
+})
+
+test('connecting a later line of a body to an earlier one reorders the lines in the body', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(REORDER, reorderSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('bExpr'), nodeId('aExpr'))).not.toBe('circular')
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        b = item + 1
+        a = item * 2
+        a + b
+    rate = 1.2
+    result
+`)
+})
+
+test('connecting an outside value to a body line moves the host after the value', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(REORDER, reorderSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('rate'), nodeId('aExpr'))).not.toBe('circular')
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        a = item * 2
+        b = item + 1
+        a + b
+    result
+`)
+})
+
+test('a body value used outside reorders nothing: no line moves between blocks', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(REORDER, reorderSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const before = ast.code()
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('sumExpr'), nodeId('rate'))).toBe(false)
+  expect(ast.code()).toBe(before)
+})
+
+test('the host’s own value used in its body is a cycle', () => {
+  const { store, nodeId, mod } = setupFrameStore(REORDER, reorderSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('host'), nodeId('aExpr'))).toBe('circular')
+})
+
+test('dependents: body to body within a frame, and an outside value used in a body is the host’s', () => {
+  const { store, nodeId } = twoFrames()
+  expect([...store.db.nodeDependents.lookup(nodeId('grossExpr'))]).toEqual([nodeId('scaledExpr')])
+  expect([...store.db.nodeDependents.lookup(nodeId('scaledExpr'))]).toEqual([nodeId('roundExpr')])
+  expect([...store.db.nodeDependents.lookup(nodeId('rate'))]).toEqual([nodeId('host')])
+})
+
+test('deleting a body line removes it from the lambda and blanks its uses', async () => {
+  const { store, nodeId, ast } = twoFrames()
+  const result = await store.deleteNodes([nodeId('grossExpr')])
+  expect(result.ok).toBe(true)
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        scaled = _ * 2
+        scaled.round
+    total = prices.fold 0 acc-> item->
+        acc + item
+    result
+`)
+})
+
+test('deleting the returned line leaves a function that returns nothing', async () => {
+  const { store, nodeId, ast, mod, id } = twoFrames()
+  await store.deleteNodes([nodeId('roundExpr')])
+  expect(ast.code()).toContain(`result = prices.map item->
+        gross = item * rate
+        scaled = gross * 2
+    total`)
+  const host = mod.get(id('host'))
+  assert(host.isExpression())
+  expect(functionFrameOf(host)?.result).toEqual({ kind: 'none' })
+})
+
+test('deleting every line of a body leaves the function returning its first parameter', async () => {
+  const { store, nodeId, ast } = twoFrames()
+  await store.deleteNodes([nodeId('grossExpr'), nodeId('scaledExpr'), nodeId('roundExpr')])
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item-> item
+    total = prices.fold 0 acc-> item->
+        acc + item
+    result
+`)
+})
+
+test('the first parameter of a curried lambda is returned when its body is emptied', async () => {
+  const { store, nodeId, ast } = twoFrames()
+  await store.deleteNodes([nodeId('sumExpr')])
+  expect(ast.code()).toContain('total = prices.fold 0 acc-> item-> acc\n')
+})
+
+test('a body left with one line stays a block', async () => {
+  const { store, nodeId, ast } = twoFrames()
+  await store.deleteNodes([nodeId('grossExpr'), nodeId('scaledExpr')])
+  expect(ast.code()).toContain(`result = prices.map item->
+        _.round
+    total`)
+})
+
+test('every write entry point takes a body node: content, the edited node, a port', async () => {
+  const { store, nodeId, ast } = twoFrames()
+  expect(store.setNodeContent(nodeId('grossExpr'), 'item * 100').ok).toBe(true)
+  expect(ast.code()).toContain('gross = item * 100')
+  store.setEditedNode(nodeId('grossExpr'), 0)
+  expect(store.editedNodeInfo?.id).toBe(nodeId('grossExpr'))
+})
+
+test('colour, display mode and the cached appearance are set on a body node', () => {
+  const { store, nodeId, mod } = twoFrames()
+  const metadata = () => mod.get(store.db.idFromExternal(nodeId('grossExpr'))!).nodeMetadata
+  store.overrideNodeColor(nodeId('grossExpr'), '#ff0000')
+  store.setNodeDisplayMode(nodeId('grossExpr'), 'collapsed')
+  expect(metadata().get('colorOverride')).toBe('#ff0000')
+  expect(metadata().get('displayMode')).toBe('collapsed')
+})
+
+// === Task 1.3: places in the frame ===
+
+const HOST_RECT = new Rect(new Vec2(100, 50), new Vec2(180, 32))
+const NODE = new Vec2(160, 32)
+
+test('a frame with placed nodes fits their bounding box, the paddings and the bottom row', () => {
+  const layout = layoutFrame({
+    hostNode: HOST_RECT,
+    inputCount: 1,
+    body: [
+      { size: NODE, position: new Vec2(300, 40) },
+      { size: NODE, position: new Vec2(20, 200) },
+    ],
+  })
+  const origin = HOST_RECT.pos.add(new Vec2(0, HOST_RECT.height))
+  expect(layout.contentOrigin).toEqual(origin)
+  expect(layout.body).toEqual([origin.add(new Vec2(300, 40)), origin.add(new Vec2(20, 200))])
+  // Right: the right-most node and the padding; bottom: the lowest node, room for the edge into
+  // `return`, and the chip.
+  expect(layout.contentSize.x).toBe(300 + NODE.x + FRAME_PADDING_X)
+  const fitted = layoutFrame({ hostNode: HOST_RECT, inputCount: 1, body: [] })
+  const returnRoom = fitted.contentSize.y - CHIP_HEIGHT
+  expect(layout.contentSize.y).toBeGreaterThan(HOST_RECT.height + 200 + NODE.y)
+  expect(layout.contentSize.y).toBeGreaterThan(returnRoom)
+  const lowest = HOST_RECT.height + 200 + NODE.y
+  const tall = layoutFrame({
+    hostNode: HOST_RECT,
+    inputCount: 1,
+    body: [{ size: NODE, position: new Vec2(20, 300) }],
+  })
+  // 100px lower, 100px taller.
+  expect(tall.contentSize.y - layout.contentSize.y).toBe(100)
+  expect(layout.rect.bottom).toBeGreaterThan(HOST_RECT.top + lowest)
+})
+
+test('nodes without a place are stacked below those with one', () => {
+  const layout = layoutFrame({
+    hostNode: HOST_RECT,
+    inputCount: 1,
+    body: [{ size: NODE }, { size: NODE, position: new Vec2(30, 300) }, { size: NODE }],
+  })
+  const placedBottom = layout.contentOrigin.y + 300 + NODE.y
+  expect(layout.body[0]!.y).toBeGreaterThan(placedBottom)
+  expect(layout.body[2]!.y).toBeGreaterThan(layout.body[0]!.y + NODE.y)
+  // With no place anywhere, the stack starts under the row as it always has.
+  const stacked = layoutFrame({ hostNode: HOST_RECT, inputCount: 1, body: [{ size: NODE }] })
+  expect(stacked.body[0]!.y).toBeLessThan(placedBottom)
+})
+
+test('a negative place is clamped to zero, a saved (0, 0) is no place', () => {
+  const layout = layoutFrame({
+    hostNode: HOST_RECT,
+    inputCount: 1,
+    body: [{ size: NODE, position: new Vec2(-40, -10) }],
+  })
+  expect(layout.body[0]).toEqual(layout.contentOrigin)
+  expect(bodyPositionFromMetadata({ x: -5, y: 7 })).toEqual(new Vec2(0, 7))
+  expect(bodyPositionFromMetadata({ x: 0, y: 0 })).toBeUndefined()
+  expect(bodyPositionFromMetadata(undefined)).toBeUndefined()
+})
+
+const MOVE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        gross.round
+    result
+`
+const moveSpans = spansIn(MOVE, {
+  host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+  grossExpr: 'item * 2',
+  roundExpr: 'gross.round',
+  prices: '[12.5, 8, 20]',
+})
+
+/** A live store with the frame open, the host placed and every part measured. */
+async function liveFrame() {
+  const ctx = setupFrameStore(
+    MOVE,
+    moveSpans,
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+    true,
+  )
+  for (const name of ['host', 'grossExpr', 'roundExpr'] as const)
+    ctx.store.nodeBareSizes.set(ctx.nodeId(name), new Vec2(160, 32))
+  await nextTick()
+  const metadataOf = (name: keyof typeof moveSpans) => {
+    const astId = ctx.store.db.idFromExternal(ctx.nodeId(name))
+    assert(astId != null)
+    return ctx.mod.get(astId).nodeMetadata
+  }
+  const origin = () => ctx.store.openFrames.get(ctx.nodeId('host'))!.layout.contentOrigin
+  return { ...ctx, metadataOf, origin }
+}
+
+test('a body node’s place is saved relative to the frame, and follows the host when it moves', async () => {
+  const ctx = await liveFrame()
+  const { store, nodeId, metadataOf, origin } = ctx
+  const target = origin().add(new Vec2(250, 120))
+  store.setNodePositions([[nodeId('grossExpr'), target]])
+  await nextTick()
+  expect(metadataOf('grossExpr').get('position')).toMatchObject({ x: 250, y: 120 })
+  expect(store.db.nodeIdToNode.get(nodeId('grossExpr'))?.position).toEqual(target)
+  // The other line keeps the place it had: saved as laid out, it does not jump below the moved one.
+  const roundBefore = store.db.nodeIdToNode.get(nodeId('roundExpr'))!.position.sub(origin())
+  expect(metadataOf('roundExpr').get('position')).toMatchObject(roundBefore.xy())
+  // The host moves: nothing is rewritten, the body node goes with it.
+  store.setNodePositions([[nodeId('host'), new Vec2(400, 300)]])
+  await nextTick()
+  expect(metadataOf('grossExpr').get('position')).toMatchObject({ x: 250, y: 120 })
+  expect(store.db.nodeIdToNode.get(nodeId('grossExpr'))?.position).toEqual(
+    origin().add(new Vec2(250, 120)),
+  )
+  expect(origin().x).toBe(400)
+})
+
+test('a body node is never placed left of the frame or into the row', async () => {
+  const { store, nodeId, metadataOf, origin } = await liveFrame()
+  expect(store.nodePositionFloor(nodeId('grossExpr'))).toEqual(
+    origin().add(new Vec2(BODY_MIN_X, 0)),
+  )
+  expect(store.nodePositionFloor(nodeId('prices'))).toBeUndefined()
+  store.setNodePositions([[nodeId('grossExpr'), origin().add(new Vec2(-100, -100))]])
+  await nextTick()
+  expect(metadataOf('grossExpr').get('position')).toMatchObject({ x: BODY_MIN_X, y: 0 })
+})
+
+test('a frame that is opened and closed without an edit writes nothing but its open flag', async () => {
+  const { store, nodeId, metadataOf, module } = await liveFrame()
+  const before = module.batchEdits.mock.calls.length
+  store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
+  await nextTick()
+  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
+  await nextTick()
+  expect(metadataOf('host').get('frame')).toEqual({ open: true })
+  for (const name of ['grossExpr', 'roundExpr'] as const) {
+    const metadata = metadataOf(name)
+    expect(metadata.get('position')).toBeUndefined()
+    expect(metadata.get('displaced')).toBeUndefined()
+  }
+  // Two edits: the closing and the opening.
+  expect(module.batchEdits.mock.calls.length - before).toBeLessThanOrEqual(2)
+})
+
+test('the height of a body node with no place is saved with the place it is laid out at', async () => {
+  const { store, nodeId, metadataOf, origin } = await liveFrame()
+  const laidOut = store.db.nodeIdToNode.get(nodeId('roundExpr'))!.position.sub(origin())
+  store.setNodeHeight(nodeId('roundExpr'), 90)
+  expect(metadataOf('roundExpr').get('position')).toEqual({ ...laidOut.xy(), h: 90 })
+})
+
+test('deleting a body line works on the live module, as the app edits it', async () => {
+  const { store, nodeId, mod } = await liveFrame()
+  const result = await store.deleteNodes([nodeId('grossExpr')])
+  expect(result.ok).toBe(true)
+  expect(mod.root()?.code()).toContain(`result = prices.map item->
+        _.round`)
+})

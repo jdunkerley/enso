@@ -1,4 +1,7 @@
-/** @file The body nodes of an open function frame are read-only in the graph store. */
+/**
+ * @file The graph store's write entry points take the body nodes of an open function frame, as
+ * they take any node (they were refused while the frame was read-only).
+ */
 import {
   answeredFrameSample,
   callSampleEntry,
@@ -58,35 +61,45 @@ function savedPosition(ctx: ReturnType<typeof setup>, name: 'grossExpr' | 'rate'
   return ctx.mod.get(id).nodeMetadata.get('position')
 }
 
-test('setNodePositions ignores body nodes', () => {
+/** The store of {@link setup} with the host placed and measured: its frame is laid out. */
+function setupLaidOut() {
   const ctx = setup()
+  ctx.store.nodeBareSizes.set(ctx.nodeId('host'), new Vec2(160, 32))
+  ctx.store.db.nodeIdToNode.get(ctx.nodeId('host'))!.position = new Vec2(0, 100)
+  return ctx
+}
+
+test('setNodePositions saves a body node’s place relative to its frame, and any node’s position', () => {
+  const ctx = setupLaidOut()
+  const origin = ctx.store.openFrames.get(ctx.nodeId('host'))!.layout.contentOrigin
   ctx.store.setNodePositions([
-    [ctx.nodeId('grossExpr'), new Vec2(500, 600)],
+    [ctx.nodeId('grossExpr'), origin.add(new Vec2(50, 60))],
     [ctx.nodeId('rate'), new Vec2(10, 20)],
   ])
-  expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
+  expect(savedPosition(ctx, 'grossExpr')).toMatchObject({ x: 50, y: 60 })
   expect(savedPosition(ctx, 'rate')).toMatchObject({ x: 10, y: 20 })
 })
 
-test('setNodePosition ignores a body node', () => {
+test('a body node has no place to save while its frame cannot be laid out', () => {
   const ctx = setup()
+  // The host is not placed yet: there is no frame for a place to be relative to.
   ctx.store.setNodePosition(ctx.nodeId('grossExpr'), new Vec2(500, 600))
   expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })
 
-test('deleteNodes does not remove a line of the lambda', async () => {
+test('deleteNodes removes a line of the lambda', async () => {
   const { store, nodeId, ast } = setup()
-  const before = ast.code()
   await store.deleteNodes([nodeId('roundExpr')])
-  expect(ast.code()).toBe(before)
+  expect(ast.code()).toContain(`result = prices.map item->
+        gross = item * rate
+    result`)
 })
 
-test('setNodeContent does not rewrite a line of the lambda', () => {
+test('setNodeContent rewrites a line of the lambda', () => {
   const { store, nodeId, ast } = setup()
-  const before = ast.code()
   const result = store.setNodeContent(nodeId('grossExpr'), 'item * 100')
-  expect(result.ok).toBe(false)
-  expect(ast.code()).toBe(before)
+  expect(result.ok).toBe(true)
+  expect(ast.code()).toContain('gross = item * 100')
 })
 
 test('the body nodes of a frame whose body did not run show no value', async () => {
@@ -168,30 +181,30 @@ test('auto-layout does not save a position for a body node', async () => {
   expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })
 
-test('height, colour and display mode are not set on a body node', () => {
+test('height, colour and display mode are set on a body node', () => {
   const ctx = setup()
   const id = ctx.store.db.idFromExternal(ctx.nodeId('grossExpr'))
   assert(id != null)
   const metadata = () => ctx.mod.get(id).nodeMetadata
-  // A saved place in the frame: the node has a position a height could be written into.
+  // A saved place in the frame: the height is saved with it.
   ctx.mod.get(id).mutableNodeMetadata().set('position', { x: 10, y: 20 })
   ctx.store.setNodeHeight(ctx.nodeId('grossExpr'), 300)
   ctx.store.overrideNodeColor(ctx.nodeId('grossExpr'), '#ff0000')
   ctx.store.setNodeDisplayMode(ctx.nodeId('grossExpr'), 'expanded')
-  expect(metadata().get('position')).toEqual({ x: 10, y: 20 })
-  expect(metadata().get('colorOverride')).toBeUndefined()
-  expect(metadata().get('displayMode')).toBeUndefined()
-  // An ordinary node takes them.
+  expect(metadata().get('position')).toEqual({ x: 10, y: 20, h: 300 })
+  expect(metadata().get('colorOverride')).toBe('#ff0000')
+  expect(metadata().get('displayMode')).toBe('expanded')
+  // An ordinary node takes them too.
   ctx.store.overrideNodeColor(ctx.nodeId('host'), '#ff0000')
   const hostId = ctx.store.db.idFromExternal(ctx.nodeId('host'))
   assert(hostId != null)
   expect(ctx.mod.get(hostId).nodeMetadata.get('colorOverride')).toBe('#ff0000')
 })
 
-test('reordering for an edge to or from a body node does nothing: it is no line of the method', () => {
+test('reordering for an edge from a body node out of its frame does nothing; from outside, the host is in order', () => {
   const { store, nodeId, ast, mod } = setup()
   const before = ast.code()
-  // `ensureCorrectNodeOrder` would swap the method's last two lines for a node it did not find.
+  // A body value is not in scope outside: no line moves. `rate` is before the host already.
   expect(store.ensureCorrectNodeOrder(mod, nodeId('grossExpr'), nodeId('rate'))).toBe(false)
   expect(store.ensureCorrectNodeOrder(mod, nodeId('rate'), nodeId('grossExpr'))).toBe(false)
   expect(ast.code()).toBe(before)
@@ -271,7 +284,7 @@ test('a body line that uses the line before it depends on it: the message de-dup
   ])
 })
 
-test('the write entry point of every widget edit refuses a body node, whether or not it has a port', async () => {
+test('the write entry point of every widget edit goes to the port, for a body node as for any', async () => {
   const { store, nodeId, ast, db } = (() => {
     const ctx = setup()
     return { ...ctx, db: ctx.store.db }
@@ -279,13 +292,14 @@ test('the write entry point of every widget edit refuses a body node, whether or
   const before = ast.code()
   const portOfBody = db.idFromExternal(nodeId('grossExpr'))
   assert(portOfBody != null)
+  // No widget is drawn here: the port is not registered, and nothing refuses it for being in a frame.
   const result = await store.updatePortValue(portOfBody, undefined)
   expect(result.ok).toBe(false)
-  if (!result.ok) expect(result.error.message()).toContain('read-only')
+  if (!result.ok) expect(result.error.message()).toContain('Port not registered')
   expect(ast.code()).toBe(before)
 })
 
-test('a body node gets no cached appearance and is never the edited node', () => {
+test('a body node gets a cached appearance and can be the edited node', () => {
   const ctx = setup()
   const appearance = { icon: 'x' } as never
   ctx.store.setNodeCachedAppearances(
@@ -296,10 +310,10 @@ test('a body node gets no cached appearance and is never the edited node', () =>
   )
   const metadataOf = (name: 'grossExpr' | 'rate') =>
     ctx.mod.get(ctx.store.db.idFromExternal(ctx.nodeId(name))!).nodeMetadata.get('cachedAppearance')
-  expect(metadataOf('grossExpr')).toBeUndefined()
+  expect(metadataOf('grossExpr')).toBeDefined()
   expect(metadataOf('rate')).toBeDefined()
   ctx.store.setEditedNode(ctx.nodeId('grossExpr'), 0)
-  expect(ctx.store.editedNodeInfo).toBeUndefined()
+  expect(ctx.store.editedNodeInfo?.id).toBe(ctx.nodeId('grossExpr'))
   ctx.store.setEditedNode(ctx.nodeId('rate'), 0)
   expect(ctx.store.editedNodeInfo?.id).toBe(ctx.nodeId('rate'))
 })

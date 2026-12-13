@@ -42,7 +42,9 @@ export interface FrameOutputEdge {
 
 /**
  * The open function frames of the graph, laid out below their hosts. Keeps the positions of the
- * body nodes in the graph database (not their metadata) on their laid-out places.
+ * body nodes in the graph database on their laid-out places: their saved places in the frame
+ * (relative to its content origin, `Node.framePosition`) made absolute, and the stack for the
+ * others.
  */
 export function useFrames(
   db: GraphDb,
@@ -127,6 +129,7 @@ export function useFrames(
         const id = asNodeId(line.externalId)
         return {
           size: nodeSize(id, overrides),
+          position: db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
         }
@@ -242,7 +245,8 @@ export function useFrames(
   const outputEdges = computed(() => {
     const edges: FrameOutputEdge[] = []
     for (const { frame, layout } of openFrames.value.values()) {
-      if (!frame.output) continue
+      // A body ending in an assignment returns nothing: no edge into `return`.
+      if (!frame.output || frame.result.kind !== 'node') continue
       edges.push({
         sourceNodeId: asNodeId(frame.output.externalId),
         source: frame.output.expression.id,
@@ -268,8 +272,24 @@ export function useFrames(
     return new Vec2(Math.max(layout.rect.width, message), layout.bottom - host.position.y)
   }
 
+  /**
+   * The place in its frame of each body node of the host's open frame, relative to the frame's
+   * content origin, as laid out now: the saved ones, and where the stack puts the others.
+   */
+  function bodyPlaces(hostId: NodeId): Map<NodeId, Vec2> {
+    const places = new Map<NodeId, Vec2>()
+    const open = openFrames.value.get(hostId)
+    if (!open) return places
+    open.frame.body.forEach((line, index) => {
+      const position = open.layout.body[index]
+      if (position) places.set(asNodeId(line.externalId), position.sub(open.layout.contentOrigin))
+    })
+    return places
+  }
+
   return {
     openFrames,
+    bodyPlaces,
     sourceRects,
     hostPortSources,
     inputHosts,

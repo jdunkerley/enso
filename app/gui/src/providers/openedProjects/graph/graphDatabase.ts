@@ -195,6 +195,18 @@ export class GraphDb {
     return this.nodeFrameReads.lookup(id)?.stale ?? false
   }
 
+  /** The block the node's line is in. A node that is not known is in the method's. */
+  blockOf(id: NodeId): NodeBlock {
+    const host = this.nodeIdToNode.get(id)?.frameHost
+    return host != null ? { kind: 'frame', host } : METHOD_BLOCK
+  }
+
+  /** The frame of the node if it is open: its body lines are then nodes. */
+  getOpenNodeFrame(id: NodeId): FunctionFrame | undefined {
+    const node = this.nodeIdToNode.get(id)
+    return node && this.openFrameOf(id, node)
+  }
+
   /** The node's frame if it is open: its body lines are then nodes. */
   private openFrameOf(id: NodeId, node: Node): FunctionFrame | undefined {
     if (node.frameHost != null || !node.frame?.open) return undefined
@@ -716,10 +728,9 @@ export class GraphDb {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
       const savedPosition = pos && new Vec2(pos.x, pos.y)
-      // A body node's place is laid out by the graph store: stacked under its host in code order.
-      // A saved position is not read for it (`nodeMetadataToFile` writes (0, 0) for a node with
-      // a visualization and no position); until the layout, it sits on its host, never unplaced
-      // (which would make it place itself).
+      // A body node's place is laid out by the graph store from its saved place in the frame
+      // (`framePosition`); until the layout, it sits on its host, never unplaced (which would make
+      // it place itself).
       const hostPosition =
         frameHost != null ? this.nodeIdToNode.getUntracked(frameHost)?.position : undefined
       const metadataFields = {
@@ -738,6 +749,7 @@ export class GraphDb {
         frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
         frameSize: frameHost != null ? undefined : copyFrameSize(nodeMeta.get('frameSize')),
         frameLegacyCall: frameHost != null ? undefined : nodeMeta.get('frame')?.call,
+        framePosition: frameHost != null ? bodyPositionFromMetadata(pos) : undefined,
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -761,11 +773,15 @@ export class GraphDb {
       if (oldNode.type !== type) node.type = type
       if (oldNode.frameHost !== newFrameHost) {
         node.frameHost = newFrameHost
+        const saved = newNode.rootExpr.nodeMetadata.get('position')
         // A line that left its frame is a new node of the method: placed from its saved position,
-        // or by the normal placement, not left where it was stacked under its host.
+        // or by the normal placement, not left where it was stacked under its host. A line that
+        // entered one is placed by its frame.
         if (newFrameHost == null) {
-          const saved = newNode.rootExpr.nodeMetadata.get('position')
           node.position = saved ? new Vec2(saved.x, saved.y) : Vec2.Infinity
+          node.framePosition = undefined
+        } else {
+          node.framePosition = bodyPositionFromMetadata(saved)
         }
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
@@ -844,11 +860,18 @@ export class GraphDb {
   updateMetadata(astId: Ast.AstId, changes: NodeMetadata) {
     const node = this.nodeByRootAstId(astId)
     if (!node) return
-    const newPos = changes.get('position')
-    if (newPos) {
-      const newPosVec = new Vec2(newPos.x, newPos.y)
-      if (node.frameHost == null && !newPosVec.equals(node.position)) node.position = newPosVec
-      if (newPos.h !== node.height) node.height = newPos.h
+    if (changes.has('position')) {
+      const newPos = changes.get('position')
+      if (node.frameHost != null) {
+        // A place in the frame, or none (an undo of the first move): the frame lays it out.
+        const place = bodyPositionFromMetadata(newPos)
+        if (place?.x !== node.framePosition?.x || place?.y !== node.framePosition?.y)
+          node.framePosition = place
+      } else if (newPos) {
+        const newPosVec = new Vec2(newPos.x, newPos.y)
+        if (!newPosVec.equals(node.position)) node.position = newPosVec
+      }
+      if (newPos && newPos.h !== node.height) node.height = newPos.h
     }
     if (changes.has('frameSize') && node.frameHost == null) {
       const size = copyFrameSize(changes.get('frameSize'))
@@ -1019,12 +1042,43 @@ export class GraphDb {
       frameCall: undefined,
       frameSize: undefined,
       frameLegacyCall: undefined,
+      framePosition: undefined,
     }
     const bindingId = pattern.id
     this.nodeIdToNode.set(id, node)
     this.bindings.set(bindingId, { identifier: binding, usages: new Set() })
     return node
   }
+}
+
+/**
+ * The saved place of a node in a frame, from its `position` metadata: relative to the frame's
+ * content origin, clamped to be never negative. `undefined` for none, and for `(0, 0)`, which is what
+ * the file holds for a node with a visualization and no position (`nodeMetadataToFile`): the GUI
+ * never saves that place (see `BODY_MIN_X` in `frameLayout.ts`).
+ */
+export function bodyPositionFromMetadata(
+  pos: { readonly x: number; readonly y: number } | undefined,
+): Vec2 | undefined {
+  if (pos == null || (pos.x === 0 && pos.y === 0)) return undefined
+  return new Vec2(Math.max(0, pos.x), Math.max(0, pos.y))
+}
+
+/** The block a node's line is in: the method's body, or the body of one open frame's lambda. */
+export type NodeBlock = { kind: 'method' } | { kind: 'frame'; host: NodeId }
+const METHOD_BLOCK: NodeBlock = Object.freeze({ kind: 'method' })
+
+/** Whether two blocks are the same. */
+export function sameBlock(a: NodeBlock, b: NodeBlock): boolean {
+  return a.kind === 'method' ? b.kind === 'method' : b.kind === 'frame' && a.host === b.host
+}
+
+/**
+ * True when a value defined in `source` may be used in `target`: a value of the method may be used
+ * anywhere (in a frame it is a capture), a value of a frame's body only in that body.
+ */
+export function inScope(source: NodeBlock, target: NodeBlock): boolean {
+  return source.kind === 'method' || sameBlock(source, target)
 }
 
 function copyFrameSize(
@@ -1205,8 +1259,8 @@ export interface OutputNodeData extends AllNodeFieldsFromAst {
 
 export interface NodeDataFromMetadata {
   /**
-   * Where the node is drawn. For a node in a frame it is laid out by the graph store: stacked under
-   * its host, whatever position the metadata holds.
+   * Where the node is drawn, in scene coordinates. For a node in a frame it is laid out by the graph
+   * store from its saved place in the frame ({@link framePosition}) and the frame's position.
    */
   position: Vec2
   /** The function frame hanging below this node, if it has been opened. */
@@ -1220,6 +1274,12 @@ export interface NodeDataFromMetadata {
   frameSize: { width: number; height: number } | undefined
   /** The call saved with the open flag in the shape it was first saved in: read without a `frameCall`. */
   frameLegacyCall: number | undefined
+  /**
+   * For a node in a frame, its saved place: relative to the frame's content origin (the top-left of
+   * the area under the host's row), never negative. `undefined` when the line has no place of its
+   * own: the frame stacks it (see {@link bodyPositionFromMetadata}).
+   */
+  framePosition: Vec2 | undefined
   height: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>

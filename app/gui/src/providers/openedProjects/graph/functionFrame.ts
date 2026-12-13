@@ -39,9 +39,19 @@ export interface FunctionFrame {
   body: FrameBodyNode[]
   /** The last body line: the frame's output. */
   output: FrameBodyNode | undefined
+  /** What feeds the frame's `return`. */
+  result: FrameResult
   /** Whether the body is an indented block (rather than one expression on the call's line). */
   isBlock: boolean
+  /** The body when it is an indented block: the block its lines are in. */
+  block: Ast.BodyBlock | undefined
 }
+
+/**
+ * What the function returns: the node of its last line when that line is an expression, or
+ * nothing (the function returns `Nothing`) when the last line is an assignment.
+ */
+export type FrameResult = { kind: 'node'; id: ExternalId } | { kind: 'none' }
 
 /**
  * The lambda `ast` is, if it is `param -> body` with a parameter and a body, however deeply it is
@@ -122,13 +132,19 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
     body instanceof Ast.BodyBlock ?
       [...body.statements()].flatMap((statement) => bodyNode(statement) ?? [])
     : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
+  const output = nodes[nodes.length - 1]
   return {
     lambda,
     lambdaId: lambda.externalId,
     inputs,
     body: nodes,
-    output: nodes[nodes.length - 1],
+    output,
+    result:
+      output != null && !(output.outerAst instanceof Ast.Assignment) ?
+        { kind: 'node', id: output.externalId }
+      : { kind: 'none' },
     isBlock,
+    block: body instanceof Ast.BodyBlock ? body : undefined,
   }
 }
 
