@@ -91,7 +91,7 @@ test('the body node is never moved by the layout', () => {
 test("the host's own visualization hangs below its open frame, and the node below is pushed clear of both", async () => {
   const { store, nodeId, savedY } = setup()
   // Every part measured: the frame open at load is taken as laid out.
-  store.setFrameInputWidth(nodeId('host'), 0, 48)
+  store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
   await nextTick()
   const layout = () => store.openFrames.get(nodeId('host'))!.layout
   const frameBottom = layout().rect.bottom

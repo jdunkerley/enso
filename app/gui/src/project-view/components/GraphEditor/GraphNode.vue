@@ -101,6 +101,9 @@ const primaryApplication = computed(() => props.node.primaryApplication)
  * which leaves the frame through its output port.
  */
 const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
+function closeFrame() {
+  graph.setNodeFrame(nodeId.value, { open: false, call: props.node.frame?.call ?? 1 })
+}
 /**
  * A node inside a function frame is read-only: it cannot be edited, dragged, selected (so not
  * deleted) or connected. Hover and its visualization work as for any node.
@@ -211,6 +214,49 @@ watch(
 )
 
 providePopoverRoot(rootNode)
+
+// The parameter chips of an open frame are in this node's row: where each is (from the node's left,
+// and how wide) is where the edges into the body start, and is read off the DOM when the row's
+// content changes. Nothing here is read by a synchronous watcher.
+const frameInputCount = computed(() => graph.openFrames.get(nodeId.value)?.frame.inputs.length ?? 0)
+// The parameters' names, in order: a rename or a reorder moves the chips with the count unchanged.
+const frameInputNames = computed(
+  () =>
+    graph.openFrames
+      .get(nodeId.value)
+      ?.frame.inputs.map((input) => input.name)
+      .join('|') ?? '',
+)
+let measuredChips = 0
+function measureFrameChips() {
+  const count = frameInputCount.value
+  // A node without an open frame (nearly every node) has nothing to measure, and reads no DOM.
+  if (count === 0 && measuredChips === 0) return
+  const root = rootNode.value
+  const left = root?.getBoundingClientRect().left ?? 0
+  for (let index = 0; index < Math.max(count, measuredChips); index++) {
+    const chip = index < count ? root?.querySelector(`[data-input-index="${index}"]`) : null
+    if (chip == null) {
+      graph.setFrameInputPlace(nodeId.value, index, undefined)
+      continue
+    }
+    const rect = chip.getBoundingClientRect()
+    graph.setFrameInputPlace(nodeId.value, index, {
+      x: (rect.left - left) / scale.value,
+      width: rect.width / scale.value,
+    })
+  }
+  measuredChips = count
+}
+watch(
+  [() => openFrameLayout.value != null, frameInputCount, frameInputNames, widgetsDomSize],
+  () => measureFrameChips(),
+  { flush: 'post', immediate: true },
+)
+onUnmounted(() => {
+  for (let index = 0; index < measuredChips; index++)
+    graph.setFrameInputPlace(nodeId.value, index, undefined)
+})
 
 // Declared before the node's message: whether a message is shown depends on them (`expand`), and
 // the watchers below read the message while the component is set up. Declared after, they were
@@ -532,7 +578,11 @@ const nodeHeightOverridden = computed(() => props.node.height != null)
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
-    minWidth: `${visualizationWidth.value ?? 200}px`,
+    // Open, the visualization hangs below the frame and sizes itself: the node is the frame's width.
+    minWidth: openFrameLayout.value ? undefined : `${visualizationWidth.value ?? 200}px`,
+    // With its frame open the node spans the frame: its left, top and right edges are the frame's.
+    // Its natural width is measured from its widgets, which keep theirs (see `nodeDomSize`).
+    width: openFrameLayout.value ? `${openFrameLayout.value.rect.width}px` : undefined,
     height: nodeHeightOverride.value ? `${nodeHeightOverride.value}px` : undefined,
     '--node-group-color': baseColor.value,
     ...(props.node.zIndex ? { 'z-index': props.node.zIndex } : {}),
@@ -793,7 +843,22 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :showDetails="detailedView"
           :expanded="expanded"
         />
-        <ResizeHandles v-if="isExpanded && !readonly" bottom v-on="resizeHandles.events" />
+        <ResizeHandles
+          v-if="isExpanded && !readonly && !openFrameLayout"
+          bottom
+          v-on="resizeHandles.events"
+        />
+        <button
+          v-if="openFrameLayout"
+          class="frameToggle"
+          data-testid="frame-toggle"
+          aria-label="Close the function"
+          aria-expanded="true"
+          @pointerdown.stop
+          @click.stop="closeFrame"
+        >
+          <SvgIcon name="chevron_right" class="frameToggleArrow" />
+        </button>
         <div
           v-if="popOutGhost"
           class="popOutGhost"
@@ -844,6 +909,24 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
 
 .ComponentWidgetTree {
   height: 100%;
+}
+
+/* The collapse arrow of an open frame, at the far right end of the node's row. */
+.frameToggle {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  color: inherit;
+  opacity: 0.8;
+  &:hover {
+    opacity: 1;
+  }
+}
+.frameToggleArrow {
+  transform: rotate(90deg);
 }
 
 .frameNoValues {

@@ -1,4 +1,5 @@
 /** @file Drops the `frame` metadata of a node that no longer holds a lambda. */
+import { hasLambdaOrIncompleteLambdaArgument } from '$/providers/openedProjects/graph/functionFrame'
 import type { GraphDb, NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { hasSyntaxError } from '@/util/ast/syntax'
 import { onScopeDispose, watch } from 'vue'
@@ -27,11 +28,15 @@ export function useStaleFrameMetadata(
     for (const [id, node] of db.nodeIdToNode.entries()) {
       if (
         node.frameHost == null &&
-        (node.frame != null || node.frameCall != null) &&
+        (node.frame != null || node.frameCall != null || node.frameSize != null) &&
         // A frame that could not be read is not a node without a lambda: never cleared on that.
         !db.isNodeFrameStale(id) &&
         db.getNodeFrame(id) == null &&
-        !hasSyntaxError(node.outerAst)
+        !hasSyntaxError(node.outerAst) &&
+        // A lambda whose parameter is being renamed passes through `-> body`: the function argument
+        // is still (an incomplete) lambda, and the frame is back with the parameter. Decided from the
+        // tree, of the function argument only: not a `->` in a text literal or a nested expression.
+        !hasLambdaOrIncompleteLambdaArgument(node.innerExpr ?? node.outerAst)
       )
         stale.push(id)
     }

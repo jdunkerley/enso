@@ -11,7 +11,11 @@ const HOST = 'host' as NodeId
 /** A graph database of one node, `HOST`, whose lambda (and so its frame) the test adds and removes. */
 function setup(
   code: string,
-  meta: { frame?: { open: boolean; call: number }; frameCall?: number } = {
+  meta: {
+    frame?: { open: boolean; call: number }
+    frameCall?: number
+    frameSize?: { width: number; height: number }
+  } = {
     frame: { open: true, call: 3 },
   },
 ) {
@@ -19,6 +23,7 @@ function setup(
   const node = shallowReactive({
     frame: meta.frame as { open: boolean; call: number } | undefined,
     frameCall: meta.frameCall as number | undefined,
+    frameSize: meta.frameSize,
     frameHost: undefined,
     outerAst,
   })
@@ -81,6 +86,15 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
   })
 
+  test('clears the size the user gave a frame with the lambda it was given for', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2', {
+      frameSize: { width: 400, height: 300 },
+    })
+    await edit('prices.map item', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
   test('keeps it when the lambda is removed and typed back within the delay', async () => {
     const { clear, edit } = setup('prices.map item-> item * 2')
     await edit('prices.map item', false)
@@ -99,6 +113,30 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
     expect(clear).toHaveBeenCalledOnce()
+  })
+
+  test('keeps it while the lambda has lost only its parameter (a rename), and the frame is back with it', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map -> item * 2', false)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).not.toHaveBeenCalled()
+    await edit('prices.map element-> item * 2', true)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).not.toHaveBeenCalled()
+  })
+
+  test('a lambda deeper in a different argument is no lambda argument: the frame metadata is cleared', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map (others.map (x -> x))', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
+  test('a "->" inside a text literal is no lambda: the frame metadata is cleared', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map "->"', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
   })
 
   test('keeps it while the expression has a syntax error, and clears it once that is fixed', async () => {

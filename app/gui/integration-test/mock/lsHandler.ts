@@ -145,17 +145,24 @@ export function setMockLibraryLoadFailures(
  * the frame has selected: a project reopened with frames open. The mock reads no metadata from the
  * file, so the open state is set on the node after the code is read.
  */
-let mockOpenFrames: { binding: string; call: number }[] = []
+let mockOpenFrames: {
+  binding: string
+  call: number
+  /** The size the user gave the frame, as a saved project has it. */
+  size?: { width: number; height: number }
+  /** A visible visualization of the host, as a saved project has it. */
+  visualization?: { width: number; height: number }
+}[] = []
 
 /** Have the frames of the nodes `frames` open when the mock project loads, until restored. */
-export function setMockOpenFrames(frames: { binding: string; call: number }[]) {
+export function setMockOpenFrames(frames: typeof mockOpenFrames) {
   mockOpenFrames = frames
 }
 
 function applyMockOpenFrames(mod: Ast.MutableModule) {
   const root = mod.root()
   if (!root) return
-  for (const { binding, call } of mockOpenFrames) {
+  for (const { binding, call, size, visualization } of mockOpenFrames) {
     let expression: Ast.AstId | undefined
     Ast.visitRecursive(root, (ast) => {
       if (ast instanceof Ast.Assignment && ast.pattern.code() === binding)
@@ -165,6 +172,9 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
       const metadata = mod.get(expression).mutableNodeMetadata()
       metadata.set('frame', { open: true })
       metadata.set('frameCall', call)
+      if (size) metadata.set('frameSize', size)
+      if (visualization)
+        metadata.set('visualization', { identifier: null, visible: true, ...visualization })
     }
   }
 }

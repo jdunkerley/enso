@@ -55,6 +55,26 @@ function asLambda(ast: Ast.Ast | undefined): Ast.OprApp | undefined {
 }
 
 /**
+ * Whether the expression's function argument (a lambda written as an argument of its outermost
+ * call, however it is wrapped in parentheses) is a lambda or an incomplete one: its root is the
+ * lambda operator, with or without a left-hand side or a body (`-> body` while the parameter's name
+ * is being retyped). The expression itself being one counts (`prices.map -> body` may parse so). A
+ * lambda operator deeper inside another expression does not count.
+ */
+export function hasLambdaOrIncompleteLambdaArgument(expression: Ast.Ast): boolean {
+  const isLambdaRoot = (ast: Ast.Ast | undefined) => {
+    ast = Ast.unwrapGroups(ast)
+    if (!(ast instanceof Ast.OprApp)) return false
+    const opr = ast.operator
+    return opr.ok && opr.value.code() === LAMBDA_OPERATOR
+  }
+  let call: Ast.Ast | undefined = Ast.unwrapGroups(expression)
+  if (isLambdaRoot(call)) return true
+  for (; call instanceof Ast.App; call = call.function) if (isLambdaRoot(call.argument)) return true
+  return false
+}
+
+/**
  * The parameter a lambda's left-hand side binds: `item` for `item`, `(item)` and
  * `(item : Integer)`. It is the identifier the binding analysis binds, so the edges from the
  * parameter start at it.

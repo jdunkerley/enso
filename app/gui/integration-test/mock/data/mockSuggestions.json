@@ -1757,5 +1757,113 @@
     "isStatic": false,
     "documentation": " ---\nprivate: true\n---",
     "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
+    "name": "map",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "function",
+        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "on_problems",
+        "reprType": "Standard.Base.Errors.Problem_Behavior.Problem_Behavior",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Report_Warning",
+        "tagValues": ["..Ignore", "..Report_Warning", "..Report_Error"]
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\n---",
+    "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
+    "name": "map_with_index",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "function",
+        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "on_problems",
+        "reprType": "Standard.Base.Errors.Problem_Behavior.Problem_Behavior",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Report_Warning",
+        "tagValues": ["..Ignore", "..Report_Warning", "..Report_Error"]
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\n---",
+    "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
+    "name": "fold",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "init",
+        "reprType": "Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "function",
+        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\n---",
+    "annotations": []
   }
 ]

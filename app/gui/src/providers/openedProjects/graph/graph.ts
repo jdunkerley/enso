@@ -1,6 +1,6 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
-import { useFrames } from '$/providers/openedProjects/graph/frames'
+import { clampFrameSize, useFrames } from '$/providers/openedProjects/graph/frames'
 import {
   GraphDb,
   nodeIdFromOuterAst,
@@ -635,6 +635,21 @@ export function createGraphStore(
     }
   }
 
+  /**
+   * Save the size the user gave a frame (`undefined`: automatic). It is a step of the undo stack,
+   * like the open flag: the frame laid out by its size is what an undo goes back to.
+   */
+  function setNodeFrameSize(nodeId: NodeId, size: { width: number; height: number } | undefined) {
+    const node = db.nodeIdToNode.get(nodeId)
+    if (!node || node.frameHost != null) return
+    frames.setDraftSize(nodeId, undefined)
+    if (node.frameSize?.width === size?.width && node.frameSize?.height === size?.height) return
+    const saved = size && clampFrameSize(size)
+    module.batchEdits(() => {
+      module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameSize', saved)
+    })
+  }
+
   // The engine samples the chosen call of each open frame's lambda: tell it when a frame opens,
   // closes or changes its call, whoever changed the metadata (this view, undo, another client).
   const sampledCalls = computed(() => {
@@ -689,7 +704,7 @@ export function createGraphStore(
   useStaleFrameMetadata(db, (stale) => {
     module.batchEdits(() => {
       for (const id of stale)
-        for (const key of ['frame', 'frameCall'] as const)
+        for (const key of ['frame', 'frameCall', 'frameSize'] as const)
           module.mutableNodeMetadata(db.idFromExternal(id))?.set(key, undefined)
     }, 'local:derivedMetadata')
   })
@@ -1063,7 +1078,9 @@ export function createGraphStore(
     setNodesVisualization,
     setNodePositions,
     setNodeFrame,
-    setFrameInputWidth: frames.setInputWidth,
+    setFrameInputPlace: frames.setInputPlace,
+    setFrameDraftSize: frames.setDraftSize,
+    setNodeFrameSize,
     setNodesDragged,
     frameBodyValuesHidden,
     frameSize: (hostId: NodeId) => frames.frameSize(hostId),

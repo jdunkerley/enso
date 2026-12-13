@@ -1,46 +1,49 @@
 <script setup lang="ts">
-import { useResizeObserver } from '@/composables/events'
-import { injectGraphNavigator } from '@/providers/graphNavigator'
-import { ref, watch } from 'vue'
+import { useGraphSelection } from '@/providers/graphSelection'
 
 /**
- * An input chip of a function frame: one of the lambda's parameters (or the `return` chip, which
- * is styled like them). It is as wide as its name, and reports its width (in scene px) so the
- * frame is laid out around it.
+ * A chip of a function frame: one of the lambda's parameters, in the host node's row (the
+ * parameters are the body's inputs), or the `return` chip docked on the frame's bottom edge, which
+ * is styled like them. It is as wide as its name; where it sits is up to its container. A parameter
+ * is the function's input, not the node: a click on a chip is not a click on the node (it does not
+ * select it, nor start dragging it), and clears the selection, as a click in the frame does.
  */
-withDefaults(defineProps<{ name: string; testId?: string }>(), { testId: 'frame-input' })
-const emit = defineEmits<{ measured: [width: number] }>()
-
-const navigator = injectGraphNavigator(true)
-const root = ref<HTMLElement>()
-const sizeClientPx = useResizeObserver(root, false)
-// The observer reports client px; a change of scale alone does not resize the element, so the scale
-// is sampled when a resize is observed (as `GraphNode` does).
-watch(
-  sizeClientPx,
-  (size) => {
-    if (!size.isZero()) emit('measured', size.x / (navigator?.scale ?? 1))
-  },
-  { immediate: true },
-)
+const selection = useGraphSelection(true)
+withDefaults(defineProps<{ name: string; testId?: string; index?: number | undefined }>(), {
+  testId: 'frame-input',
+  index: undefined,
+})
 </script>
 
 <template>
-  <div ref="root" class="FrameInputChip" :data-testid="testId" v-text="name" />
+  <div
+    class="FrameInputChip"
+    :data-testid="testId"
+    :data-input-index="index"
+    @pointerdown.stop="selection?.deselectAll()"
+    @mousedown.stop
+    @click.stop
+    v-text="name"
+  />
 </template>
 
 <style scoped>
 .FrameInputChip {
-  position: absolute;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   min-width: 48px;
+  height: 24px;
   padding: 0 10px;
   border-radius: 12px;
-  background: color-mix(in oklab, var(--node-group-color) 30%, rgb(16, 24, 32));
-  border: 1px solid var(--node-group-color);
+  background: color-mix(
+    in oklab,
+    var(--node-group-color, var(--color-node-primary)) 30%,
+    rgb(16, 24, 32)
+  );
+  border: 1px solid var(--node-group-color, var(--color-node-primary));
   color: white;
   font-family: var(--font-code);
   font-size: 12px;

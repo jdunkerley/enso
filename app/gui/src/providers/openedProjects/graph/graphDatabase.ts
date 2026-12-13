@@ -1,3 +1,4 @@
+import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
 import {
   ComputedValueRegistry,
   translateMethodCall,
@@ -735,6 +736,7 @@ export class GraphDb {
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
         frame: frameHost != null ? undefined : frameOfMetadata(nodeMeta),
         frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
+        frameSize: frameHost != null ? undefined : copyFrameSize(nodeMeta.get('frameSize')),
         frameLegacyCall: frameHost != null ? undefined : nodeMeta.get('frame')?.call,
       }
       this.nodeIdToNode.set(nodeId, {
@@ -847,6 +849,11 @@ export class GraphDb {
       const newPosVec = new Vec2(newPos.x, newPos.y)
       if (node.frameHost == null && !newPosVec.equals(node.position)) node.position = newPosVec
       if (newPos.h !== node.height) node.height = newPos.h
+    }
+    if (changes.has('frameSize') && node.frameHost == null) {
+      const size = copyFrameSize(changes.get('frameSize'))
+      if (size?.width !== node.frameSize?.width || size?.height !== node.frameSize?.height)
+        node.frameSize = size
     }
     if ((changes.has('frame') || changes.has('frameCall')) && node.frameHost == null) {
       // `changes` has the keys that changed: the other half of the frame is what the node has.
@@ -1010,6 +1017,7 @@ export class GraphDb {
       frameHost: undefined,
       frame: undefined,
       frameCall: undefined,
+      frameSize: undefined,
       frameLegacyCall: undefined,
     }
     const bindingId = pattern.id
@@ -1017,6 +1025,15 @@ export class GraphDb {
     this.bindings.set(bindingId, { identifier: binding, usages: new Set() })
     return node
   }
+}
+
+function copyFrameSize(
+  size: Readonly<{ width: number; height: number }> | undefined,
+): { width: number; height: number } | undefined {
+  const sane = (side: number) => Number.isFinite(side) && side > 0 && side <= MAX_FRAME_SIDE
+  return size && sane(size.width) && sane(size.height) ?
+      { width: size.width, height: size.height }
+    : undefined
 }
 
 /**
@@ -1199,6 +1216,8 @@ export interface NodeDataFromMetadata {
    * its own metadata key.
    */
   frameCall: number | undefined
+  /** The size the user gave the open frame: it is at least as large as what fits its content. */
+  frameSize: { width: number; height: number } | undefined
   /** The call saved with the open flag in the shape it was first saved in: read without a `frameCall`. */
   frameLegacyCall: number | undefined
   height: number | undefined

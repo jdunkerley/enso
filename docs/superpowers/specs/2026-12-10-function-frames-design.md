@@ -43,26 +43,25 @@ result = prices.map item->
 ```
  [ [12.5, 8, 20] ]            [ 1.2 ]          prices, rate
         |                        |
- [ prices . map  v ]             |             result (the host node)
- +-------------------------------|-----+
- |  < call 2 of 3 >              |     |
- |  (item) 8     (+ index)       |     |
- |      \                        |     |
- |       [ item * rate ] <-------+     |       gross    9.6
- |              |                      |
- |       [ gross . round ]             |       rounded  10
- |              |                      |
- +--------------o----------------------+       output
-                |
-         [ result . sum ]                      total    49
+ [ map  function (item)        v ]             result (the host node, as wide as its frame)
+ +--|-----|----------------------+
+ |     |                         |
+ |     |    [ item * rate ] <----+              gross    9.6
+ |            |                    |
+ |     [ gross . round ]            |              rounded  10
+ |            |                     |
+ +-o--------------- < call 2 of 3 > [return]
+  |
+ [ result . sum ]                                total    49
 ```
 
 - The frame **is** the lambda. Its parameters are the frame's inputs, each line
   of its body is a node, and the last line feeds the output port.
 - `rate` is defined outside and connects straight in. That is an ordinary
   capture.
-- Each node inside runs once per item, so the frame has a **stepper** that picks
-  one call of the body. Every node inside shows its value for that call.
+- Each node inside runs once per item, so the frame has a **stepper**, docked on
+  its bottom edge left of `return`, that picks one call of the body. Every node
+  inside shows its value for that call.
 - Closed, the host node is one node as today. A block lambda shows its
   parameters and a step count (`item -> 2 steps`) with an arrow to open it. A
   one-line lambda stays as code on the node, with the same arrow.
@@ -280,27 +279,50 @@ sampling binding does not touch it. This has its own test.
 
 This is the frame as built in step 3 and approved by the owner.
 
-- A frame belongs to its host node. Its top edge is the host node's top and its
-  left edge the node's, so the node sits in the frame's top-left corner. The
-  frame is at least as wide as the node plus a margin, so the node does not hang
-  off its right side.
-- Lambda parameters are input chips, and each body line is a node (widgets,
-  visualisation, hover). Body nodes are read-only for now: they cannot be
-  dragged or edited.
-- The call picker (`‹ call 2 of 3 ›`, or `not run` / `calls not reported`) is
-  quiet text at the top right of the frame. The failed-calls chip sits to its
-  left.
-- A display-only `return` chip takes the last body line; that line's edge ends
-  in it. Nothing inside the frame is linked to the frame's output.
-- There is no port dot. The host's edge starts on the frame's bottom border, and
-  hovering the bottom shows the node-style port band and the `+` button.
+- A frame belongs to its host node, and **the open node spans the frame**: the
+  node's left, top and right edges are the frame's, and the frame's top corners
+  take the node's radius. The frame is at least as wide as the node's natural
+  content (measured apart from its stretched width, so the two cannot feed back
+  into each other), the room for the collapse arrow, its body nodes and the
+  bottom row. Closed, the node is exactly as it was.
+- **The node's row** reads left to right in argument order: icon and method
+  name, the node's own arguments before the function argument (`fold`'s `0`),
+  the function argument (its name as a quiet label, then the lambda's parameters
+  as the dark chips), the arguments after it (`map`'s `on_problems`), and at the
+  far right the collapse arrow. The step summary is not shown while open. A long
+  row makes the frame wider; it does not wrap.
+- **The parameter chips are the body's inputs**: the edges into the body start
+  at the bottom of a chip, which is the bottom of the node's row. Each body line
+  is a node (widgets, visualisation, hover), stacked below the row with a gap
+  for those edges. Body nodes are read-only for now: they cannot be dragged or
+  edited.
+- **`return` and the call picker are docked on the frame's bottom edge.**
+  `return` is at the right end, its bottom edge on the frame's bottom border (a
+  flat bottom, rounded top corners), as far from the frame's right edge as the
+  node's icon is from the node's left edge. The call picker (`‹ call 2 of 3 ›`,
+  or `not run` / `not found` / `calls not reported`) is quiet text immediately
+  left of it, centred on it, and the failed-calls chip left of that. The last
+  body line's edge ends in the top of `return`. Nothing inside the frame is
+  linked to the frame's output.
+- There is no port dot. The host's edge starts on the frame's bottom border,
+  under the node's icon at the bottom left, and hovering the bottom shows the
+  node-style port band and the `+` button; `return` and the picker are at the
+  opposite end and nothing links them to it.
+- **A grip in the bottom-right corner resizes the frame.** The frame is the
+  larger of its content-fit size and the size the user gave it; dragging the
+  grip sets that size (width and height independently, never below the
+  content-fit size) and a double-click clears it. With a larger frame the row
+  spans the new width, `return` and the picker stay docked bottom right, and
+  other nodes are displaced as for any frame growth.
 - Edges of other nodes that cross an open frame are hidden inside it.
 - The host's error message and its visualisation hang below the frame. The node,
   its frame, its message and its visualisation count as one box for
   displacement, tidy up and selection.
-- The open state is node metadata, `frame: { open }`, and is undoable. The
-  sampled call number is node metadata too, `frameCall`, and is not on the undo
-  stack. Body nodes have no metadata of their own: they are always stacked top
+- The open state is node metadata, `frame: { open }`, and is undoable. The size
+  the user gave the frame is node metadata too, `frameSize: { width, height }`,
+  undoable like the open flag. The sampled call number is `frameCall`, and is
+  not on the undo stack. All three go when the node has held no lambda for a
+  second. Body nodes have no metadata of their own: they are always stacked top
   to bottom in code order.
 - Opening pushes neighbouring nodes aside with the existing displacement
   behaviour (`2026-11-13-node-displacement-design.md`); closing lets them

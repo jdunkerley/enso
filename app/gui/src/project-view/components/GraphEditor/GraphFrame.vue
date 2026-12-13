@@ -1,25 +1,39 @@
 <script setup lang="ts">
-import { useGraphStore, useProjectStore } from '$/components/WithCurrentProject.vue'
+import {
+  useCurrentProject,
+  useGraphStore,
+  useProjectStore,
+} from '$/components/WithCurrentProject.vue'
 import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
-import { FRAME_PADDING_X, RETURN_LABEL } from '$/providers/openedProjects/graph/frameLayout'
+import {
+  FRAME_BORDER_WIDTH,
+  FRAME_GRIP_SIZE,
+  FRAME_RETURN_INSET,
+  RETURN_LABEL,
+} from '$/providers/openedProjects/graph/frameLayout'
+import { usePointer } from '@/composables/events'
+import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
-import { computed, onUnmounted, watch } from 'vue'
+import { useEvent } from '@/composables/events'
+import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 
 /**
- * An open function frame, attached to its host node (the node sits in its top-left corner): its
- * border, the quiet call picker on the node's row at the right, the lambda's parameters as input
- * chips and the `return` chip under the body. The body nodes are ordinary graph nodes, drawn by the
- * node layer on the places this frame's layout gives them. The host's value leaves from the host
- * node's own output port, as when the frame is closed.
+ * An open function frame, attached to its host node (the node spans the frame and is its header,
+ * with the lambda's parameters as chips in its row): the frame's border, and docked on its bottom
+ * edge the quiet call picker and, at the right end, the `return` chip; a grip in the bottom-right
+ * corner resizes it. The body nodes are ordinary graph nodes, drawn by the node layer on the places
+ * this frame's layout gives them. The host's value leaves from the host node's own output port, at
+ * the bottom left, as when the frame is closed.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 
 const graph = useGraphStore()
 const project = useProjectStore()
 const selection = useGraphSelection(true)
+const navigator = injectGraphNavigator(true)
 // Testing hook: an integration test makes the next frame fail to render once, to check that the
 // error boundary's "Try again" brings the graph back.
 if ((window as any)._mockFrameRenderError === true) {
@@ -73,56 +87,110 @@ const frameStyle = computed(() => ({
   '--node-group-color': hostColor.value,
 }))
 
-function relative(pos: { x: number; y: number }) {
-  return { left: `${pos.x - origin.value.x}px`, top: `${pos.y - origin.value.y}px` }
+// The stems: from each parameter chip's bottom centre (the row's bottom edge) down to where its edge
+// starts, so the connection is in view. Offsets are from the padding edge, inside the border.
+const stems = computed(() =>
+  layout.value.inputs.map((point, index) => ({
+    left: `${point.left - origin.value.x - FRAME_BORDER_WIDTH - STEM_WIDTH / 2}px`,
+    top: `${point.top - layout.value.inputStems[index]! - origin.value.y - FRAME_BORDER_WIDTH}px`,
+    height: `${layout.value.inputStems[index]}px`,
+  })),
+)
+
+// The dock is on the bottom edge at the right end: its bottom edge is the frame's, and its right
+// edge is the node-icon inset from the frame's right edge. Offsets are from the padding edge, inside
+// the border.
+const dockStyle = {
+  right: `${FRAME_RETURN_INSET - FRAME_BORDER_WIDTH}px`,
+  bottom: `${-FRAME_BORDER_WIDTH}px`,
 }
 
-// The picker row is centred on the host node and right-aligned to the frame's inner padding.
-const controlsStyle = computed(() => ({
-  top: `${layout.value.controlsTop - origin.value.y}px`,
-  right: `${FRAME_PADDING_X}px`,
-}))
-// The `return` chip is centred on the place the edge from the body ends.
-const returnStyle = computed(() => {
-  const chip = layout.value.returnChip
-  return {
-    ...relative({ x: chip.center().x, y: chip.top }),
-    height: `${chip.height}px`,
-    transform: 'translateX(-50%)',
-  }
+// === Resizing ===
+
+// The grip's hit area is at least `FRAME_GRIP_SIZE` on the screen, whatever the zoom: in scene px it
+// grows as the graph is zoomed out. Only the return chip's inset of it is inside the frame.
+const gripSize = computed(() =>
+  Math.max(FRAME_GRIP_SIZE, FRAME_GRIP_SIZE / (navigator?.scale ?? 1)),
+)
+
+// The grip is faint at rest, and clear while the pointer is over the frame or the grip (the frame
+// takes no pointer events itself, so the pointer is followed here).
+const root = useTemplateRef<HTMLElement>('root')
+const pointerOver = ref(false)
+useEvent(window, 'pointermove', (event) => {
+  const rect = root.value?.getBoundingClientRect()
+  if (!rect) return
+  const reach = gripSize.value
+  pointerOver.value =
+    event.clientX >= rect.left &&
+    event.clientX <= rect.right + reach &&
+    event.clientY >= rect.top &&
+    event.clientY <= rect.bottom + reach
 })
 
-const inputs = computed(() =>
-  props.openFrame.frame.inputs.map((input, index) => {
-    const rect = layout.value.inputs[index]
-    // The chip is as wide as its name: it is measured, and the layout places the next one after it.
-    return {
-      index,
-      name: input.name,
-      style: rect && { ...relative(rect.pos), height: `${rect.height}px` },
-    }
-  }),
-)
-
-function setInputWidth(index: number, width: number | undefined) {
-  graph.setFrameInputWidth(props.openFrame.hostId, index, width)
+const MIN_DRAG_EPSILON = 0.5
+/** The width of an edge's line. */
+const STEM_WIDTH = 4
+let dragBase: { width: number; height: number } | undefined
+// A resize is one undo step of its own, apart from the one before and after it (the manager merges
+// changes within its capture window): held from the drag's start to its end.
+const { module } = useCurrentProject()
+let releaseUndoStep: (() => void) | undefined
+function endResize() {
+  dragBase = undefined
+  releaseUndoStep?.()
+  releaseUndoStep = undefined
 }
-// A parameter that is gone leaves its place's width behind: forgotten. (A renamed one is measured
-// afresh by its chip.)
-watch(
-  () => props.openFrame.frame.inputs.length,
-  (count, before) => {
-    for (let index = count; index < (before ?? 0); index++) setInputWidth(index, undefined)
-  },
-)
-// Reopened, the chips are measured afresh.
-onUnmounted(() =>
-  props.openFrame.frame.inputs.forEach((_, index) => setInputWidth(index, undefined)),
-)
+// A frame closed mid-drag (another client, an undo) removes the grip without a pointer event: the
+// draft and the held step go with it.
+onBeforeUnmount(() => {
+  if (dragBase) graph.setFrameDraftSize(props.openFrame.hostId, undefined)
+  endResize()
+})
+const grip = usePointer((pos, _event, type) => {
+  const host = props.openFrame.hostId
+  const scale = navigator?.scale ?? 1
+  switch (type) {
+    case 'start':
+      releaseUndoStep = module.value.undoManager.holdStep()
+      dragBase = { width: layout.value.rect.width, height: layout.value.rect.height }
+      return
+    case 'move': {
+      if (!dragBase) return
+      const content = layout.value.contentSize
+      graph.setFrameDraftSize(host, {
+        width: Math.max(content.x, dragBase.width + pos.relative.x / scale),
+        height: Math.max(content.y, dragBase.height + pos.relative.y / scale),
+      })
+      return
+    }
+    case 'stop': {
+      const content = layout.value.contentSize
+      const size = layout.value.rect
+      // Back at the content-fit size: automatic again, rather than a user size equal to it.
+      const automatic =
+        Math.abs(size.width - content.x) < MIN_DRAG_EPSILON &&
+        Math.abs(size.height - content.y) < MIN_DRAG_EPSILON
+      graph.setNodeFrameSize(
+        host,
+        automatic ? undefined : { width: size.width, height: size.height },
+      )
+      endResize()
+      return
+    }
+    case 'cancel':
+      graph.setFrameDraftSize(host, undefined)
+      endResize()
+  }
+})
+function resetSize() {
+  graph.setNodeFrameSize(props.openFrame.hostId, undefined)
+}
 </script>
 
 <template>
   <div
+    ref="root"
     class="GraphFrame define-node-colors"
     :class="{ notRun: notRun || notFound }"
     :style="frameStyle"
@@ -131,43 +199,67 @@ onUnmounted(() =>
   >
     <!-- The call picker stops the pointer from reaching the canvas: the click clears the selection
          as a click on the canvas does, or Delete would act on a node selected before. -->
-    <div class="controls" :style="controlsStyle" @pointerdown.capture="selection?.deselectAll()">
-      <span
-        v-if="samplingUnsupported || notReportedReason"
-        class="label"
-        data-testid="frame-calls-not-reported"
-        :title="
-          samplingUnsupported ?
-            'This engine does not report the calls of a function: the body shows the values it sends.'
-          : notReportedReason
-        "
-        v-text="'calls not reported'"
-      />
-      <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
-      <span v-else-if="notFound" class="label" data-testid="frame-not-found" v-text="'not found'" />
-      <template v-else>
-        <FrameFailedChip
-          v-if="failedCalls > 0"
-          :count="failedCalls"
-          :pending="sample?.state !== 'sampled'"
+    <div v-for="(stem, index) in stems" :key="index" class="stem" :style="stem" />
+    <!-- The bottom edge's dock: the picker (or the labels and the failed chip that take its place),
+         then the `return` chip, left to right, from the frame's bottom-right corner. -->
+    <div class="dock" :style="dockStyle">
+      <div class="controls" @pointerdown.capture="selection?.deselectAll()">
+        <span
+          v-if="samplingUnsupported || notReportedReason"
+          class="label"
+          data-testid="frame-calls-not-reported"
+          :title="
+            samplingUnsupported ?
+              'This engine does not report the calls of a function: the body shows the values it sends.'
+            : notReportedReason
+          "
+          v-text="'calls not reported'"
         />
-        <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
-      </template>
+        <span v-else-if="notRun" class="label" data-testid="frame-not-run" v-text="'not run'" />
+        <span
+          v-else-if="notFound"
+          class="label"
+          data-testid="frame-not-found"
+          v-text="'not found'"
+        />
+        <template v-else>
+          <FrameFailedChip
+            v-if="failedCalls > 0"
+            :count="failedCalls"
+            :pending="sample?.state !== 'sampled'"
+          />
+          <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
+        </template>
+      </div>
+      <FrameInputChip class="returnChip" :name="RETURN_LABEL" testId="frame-return" />
     </div>
-    <FrameInputChip
-      v-for="input in inputs"
-      :key="input.index"
-      :name="input.name"
-      :style="input.style"
-      @measured="setInputWidth(input.index, $event)"
-    />
-    <FrameInputChip
-      class="returnChip"
-      :name="RETURN_LABEL"
-      :style="returnStyle"
-      testId="frame-return"
-      @measured="() => {}"
-    />
+    <!-- The grip is in the corner, outside the `return` chip's inset. It is not the host's: the
+         pointer does not reach the canvas, and the host is not selected or dragged. -->
+    <div
+      class="grip"
+      :class="{ over: pointerOver }"
+      data-testid="frame-resize-grip"
+      :style="{
+        width: `${gripSize}px`,
+        height: `${gripSize}px`,
+        right: `${-(gripSize - FRAME_RETURN_INSET + FRAME_BORDER_WIDTH)}px`,
+        bottom: `${-(gripSize - FRAME_RETURN_INSET + FRAME_BORDER_WIDTH)}px`,
+      }"
+      @pointerdown.capture="selection?.deselectAll()"
+      @dblclick.stop="resetSize"
+      v-on="grip.events"
+    >
+      <!-- Three short diagonal strokes, outside the corner (the part of the grip inside the frame is
+           only the return chip's inset). -->
+      <svg
+        class="gripStrokes"
+        viewBox="0 0 20 20"
+        preserveAspectRatio="xMaxYMax meet"
+        aria-hidden="true"
+      >
+        <path d="M6 17 L17 6 M10 17 L17 10 M14 17 L17 14" />
+      </svg>
+    </div>
   </div>
 </template>
 
@@ -187,8 +279,23 @@ onUnmounted(() =>
   pointer-events: none;
 }
 
-.controls {
+.stem {
   position: absolute;
+  width: 4px;
+  background: var(--color-edge-from-node);
+  pointer-events: none;
+}
+
+.dock {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  pointer-events: none;
+}
+
+.controls {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -206,9 +313,36 @@ onUnmounted(() =>
   white-space: nowrap;
 }
 
-/* The chip is display only. */
+/* The chip is display only, docked on the frame's bottom edge: flat bottom, rounded top. */
 .returnChip {
   pointer-events: none;
+  border-radius: 12px 12px 0 0;
+  border-bottom: none;
+}
+
+.grip {
+  position: absolute;
+  pointer-events: all;
+  cursor: nwse-resize;
+  z-index: 1;
+  color: var(--frame-text-color);
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+  &.over,
+  &:hover {
+    opacity: 1;
+    color: var(--frame-text-color-active);
+  }
+}
+
+.gripStrokes {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
 }
 
 .notRun .returnChip {
