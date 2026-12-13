@@ -26,7 +26,7 @@ import type { UpdateHandler, UpdateResult } from '$/providers/openedProjects/wid
 import { useCallbackRegistry } from '$/utils/data/callbacks'
 import { proxyRefs, useWatchContext } from '$/utils/reactivity'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
-import type { PortId } from '@/providers/portInfo'
+import { portAstId, type PortId } from '@/providers/portInfo'
 import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import type { AstId, Identifier, MutableModule } from '@/util/ast/abstract'
@@ -1033,8 +1033,10 @@ export function createGraphStore(
     const name = db.getOutputPortIdentifier(source)
     const sourceAst = module.ast?.tryGet(source)
     const targetNode = db.nodeIdToNode.get(target)
+    // A missing argument's port (a placeholder) is where its call is.
+    const portAst = port != null ? portAstId(port) : undefined
     const at =
-      (port != null && isAstId(port) ? module.ast?.tryGet(port) : undefined) ??
+      (portAst != null ? module.ast?.tryGet(portAst) : undefined) ??
       (targetNode && module.ast?.tryGet(targetNode.outerAst.id))
     if (name == null || sourceAst == null || at == null) return true
     const sameName = [...db.bindingsOf(name)].flatMap((id) => module.ast?.tryGet(id) ?? [])

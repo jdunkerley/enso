@@ -17,6 +17,7 @@ import {
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { analyzeConnectAround } from '@/components/GraphEditor/detaching'
+import { syntheticPortId } from '@/providers/portInfo'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
@@ -1021,4 +1022,55 @@ test('a line re-indented into a frame is stacked by it, not placed at its scene 
   store.setNodeHeight(rate, 50)
   await nextTick()
   expect(metadata()).toEqual({ ...stacked.sub(origin).xy(), h: 50 })
+})
+
+// === Placeholder ports ===
+
+const PLACEHOLDER = `main =
+    prices = [12.5, 8, 20]
+    item = 7
+    result = prices.map item->
+        rounded = prices.map item-> item.round
+        rounded
+    plain = prices.map item-> item.round
+    result
+`
+const placeholderSpans = spansIn(PLACEHOLDER, {
+  host: `prices.map item->
+        rounded = prices.map item-> item.round
+        rounded`,
+  item: '7',
+  roundedExpr: 'prices.map item-> item.round',
+  innerRound: ['item.round', 0],
+  plainExpr: ['prices.map item-> item.round', 1],
+  plainRound: ['item.round', 1],
+})
+
+test('a missing argument’s port inside a nested lambda is checked where its call is', () => {
+  const { store, nodeId, id } = setupFrameStore(PLACEHOLDER, placeholderSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const item = store.db.getOpenNodeFrame(nodeId('host'))?.inputs[0]
+  assert(item?.name === 'item')
+  // The placeholder of `.round`'s `decimal_places`: the name there is the nested lambda's own.
+  expect(
+    store.canConnect(item.pattern.id, nodeId('roundedExpr'), syntheticPortId(id('innerRound'), 1)),
+  ).toBe(false)
+  // A placeholder of the outer call is outside the nested lambda.
+  expect(
+    store.canConnect(item.pattern.id, nodeId('roundedExpr'), syntheticPortId(id('roundedExpr'), 2)),
+  ).toBe(true)
+})
+
+test('on the main graph, a missing argument’s port inside a lambda is checked where its call is', () => {
+  const { store, nodeId, id } = setupFrameStore(PLACEHOLDER, placeholderSpans, 'host', undefined)
+  const item = store.db.nodeIdToNode.get(nodeId('item'))?.pattern
+  assert(item != null)
+  expect(store.canConnect(item.id, nodeId('plainExpr'), syntheticPortId(id('plainRound'), 1))).toBe(
+    false,
+  )
+  expect(store.canConnect(item.id, nodeId('plainExpr'), syntheticPortId(id('plainExpr'), 2))).toBe(
+    true,
+  )
 })

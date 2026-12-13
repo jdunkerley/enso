@@ -1,5 +1,5 @@
 import { createContextStore } from '@/providers'
-import type { AstId, TokenId } from '@/util/ast/abstract'
+import { isAstId, type AstId, type TokenId } from '@/util/ast/abstract'
 import { identity } from '@vueuse/core'
 
 declare const portIdBrand: unique symbol
@@ -15,6 +15,17 @@ export type PortId = AstId | TokenId | (string & { [portIdBrand]: never })
  */
 export function syntheticPortId(base: PortId, key: string | number): PortId {
   return `:${base}[${key}]` as PortId
+}
+
+/**
+ * The AST id a port stands at: the port's own id, or for a synthetic port (see
+ * {@link syntheticPortId}), that of the port it is derived from, a placeholder's call. `undefined` for
+ * a port that is not derived from an AST id.
+ */
+export function portAstId(port: PortId): AstId | undefined {
+  let id: string = port
+  while (id.startsWith(':') && id.endsWith(']')) id = id.slice(1, id.lastIndexOf('['))
+  return isAstId(id) ? id : undefined
 }
 
 interface PortInfo {
