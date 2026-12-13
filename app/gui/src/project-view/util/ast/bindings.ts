@@ -97,9 +97,9 @@ const LAMBDA_OPERATOR = '->'
 
 /**
  * The AST a binding's name is visible in: the block of the assignment it is (in) the pattern of,
- * the lambda it is (in) the parameter of, or the method it is an argument of. A binding the
- * pattern of a block's line is visible in the whole block, before its line too. Undefined for a
- * binding in none of these.
+ * the lambda it is (in) the parameter of, the function it is an argument of, or the block a
+ * function it names is defined in. A binding the pattern of a block's line is visible in the whole
+ * block, before its line too. Undefined for a binding in none of these.
  */
 export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
   let child = binding
@@ -109,7 +109,9 @@ export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
       const opr = parent.operator
       if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return parent
     }
-    if (parent instanceof Ast.FunctionDef) return parent
+    // A function's name is a binding of the block it is defined in; its arguments, of the function.
+    if (parent instanceof Ast.FunctionDef)
+      return parent.name.id === child.id ? parent.parent() : parent
   }
   return undefined
 }

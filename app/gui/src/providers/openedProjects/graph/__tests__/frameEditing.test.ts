@@ -748,3 +748,57 @@ test('an emptied body none of whose parameters can be named returns Nothing', as
   await store.deleteNodes([nodeId('blankExpr')])
   expect(ast.code()).toContain('blank = prices.fold 0 _-> _-> Nothing\n')
 })
+
+// === A local function's name ===
+
+const LOCAL_FUNCTION = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        rate n = n * 2
+        bump = item + 1
+        bump
+    plain = prices.map item->
+        rate n = n * 3
+        item + 4
+    result
+`
+const localFunctionSpans = spansIn(LOCAL_FUNCTION, {
+  host: `prices.map item->
+        rate n = n * 2
+        bump = item + 1
+        bump`,
+  rate: '1.2',
+  bumpExpr: 'item + 1',
+  plainExpr: `prices.map item->
+        rate n = n * 3
+        item + 4`,
+  in1: ['1', 2],
+  in4: '4',
+})
+
+test('an outside value cannot be connected in a frame whose body defines a local function of its name', () => {
+  const { store, nodeId, id } = setupFrameStore(LOCAL_FUNCTION, localFunctionSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const rate = store.db.nodeIdToNode.get(nodeId('rate'))?.pattern
+  assert(rate != null)
+  // In the body `rate` is the helper, before its definition as after it.
+  expect(store.canConnect(rate.id, nodeId('bumpExpr'))).toBe(false)
+  expect(store.canConnect(rate.id, nodeId('bumpExpr'), id('in1'))).toBe(false)
+  expect(store.canConnect(rate.id, nodeId('host'))).toBe(true)
+})
+
+test('on the main graph, a value cannot be connected inside a lambda whose block defines a local function of its name', () => {
+  const { store, nodeId, id } = setupFrameStore(
+    LOCAL_FUNCTION,
+    localFunctionSpans,
+    'host',
+    undefined,
+  )
+  const rate = store.db.nodeIdToNode.get(nodeId('rate'))?.pattern
+  assert(rate != null)
+  expect(store.canConnect(rate.id, nodeId('plainExpr'), id('in4'))).toBe(false)
+  expect(store.canConnect(rate.id, nodeId('plainExpr'))).toBe(true)
+})
