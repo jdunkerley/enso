@@ -1978,7 +1978,9 @@ class RuntimeCallSampleTest
     sampleUpdates(attached).foreach(_.samples shouldEqual Seq(before))
   }
 
-  it should "send the stored sample again for an edit of a line below the host" in {
+  // #992: any change of the module's text makes the stored entry stale, so
+  // the edit's run (which runs anyway) counts the selection again
+  it should "count a selection again after an edit of a line below the host" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
 
@@ -1988,7 +1990,9 @@ class RuntimeCallSampleTest
       model.Position(at.line, at.character + 9),
       "6"
     )
-    samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
+    val after = samplesIn(receiveExecution(contextId))
+    after.map(brief) shouldEqual Seq(brief(before))
+    after.map(_.snapshot) should not contain before.snapshot
   }
 
   // n7 (D2): a visualization of an expression inside the host's binding that
@@ -3582,13 +3586,13 @@ class RuntimeCallSampleTest
     )
   }
 
-  // s3: an edit sent with `execute = false` is only queued (as on develop
-  // for ordinary nodes, it invalidates no cache) and its id map recompiles
-  // the module's present text; the IR still describes the lambda the same
-  // way, so the stored entry stays current and an attach is served from it,
-  // with no run. This pins develop's deferred-edit caching; after an edit
-  // that is executed, the run answers again
-  it should "serve a body value without a run after an id map recompiles the same lambda (pins deferred-edit caching)" in {
+  // s3: an edit sent with `execute = false` and an id map is applied to the
+  // module's text when the id map is compiled, but (as on develop for
+  // ordinary nodes) it invalidates no cache. The text changed, so the stored
+  // entry is stale: an attach is answered by a run that counts the selection
+  // afresh, not served from the old entry. The value is that run's: the
+  // deferred edit's caching is develop's behaviour
+  it should "answer a body visualization with a fresh run after a deferred edit changed the text" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
@@ -3628,14 +3632,14 @@ class RuntimeCallSampleTest
     furtherRuns(contextId)
     val (visGross, served) = attachServed(contextId, program.id("gross"))
     val (_, rest)          = drainFor(contextId)
-    // served from the stored entry: call 2's value, no run, no new entry
+    // one run, which counts afresh (a new snapshot) and gives its value
     (served ++ rest).count {
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
-    } shouldEqual 0
-    visualizationTexts(served ++ rest, visGross) shouldEqual Seq("16")
-    sampleUpdates(served ++ rest) shouldBe empty
-    first.snapshot should be > 0L
+    } shouldEqual 1
+    val answer = samplesIn(served ++ rest)
+    answer.map(_.snapshot) should not contain first.snapshot
+    visualizationTexts(served ++ rest, visGross) should have size 1
   }
 
   // a set equal in content to the one in force updates the revision and runs
@@ -3902,19 +3906,21 @@ class RuntimeCallSampleTest
     }
   }
 
-  // s1: a replayed entry is current for the present IR: attaching after an
-  // edit runs nothing
+  // s1: the entry the edit's run stores is current for the new text:
+  // attaching after the edit runs nothing
   it should "serve body visualizations without a run after an edit that the host survives" in {
     val contextId         = UUID.randomUUID()
     val (program, before) = sampledHost(contextId)
-    // an edit below the host gives the module a new IR; its run replays
+    // an edit below the host; its run counts the selection again
     val at = program.position("other = 5")
     editFile(
       model.Position(at.line, at.character + 8),
       model.Position(at.line, at.character + 9),
       "6"
     )
-    samplesIn(receiveExecution(contextId)) shouldEqual Seq(before)
+    samplesIn(receiveExecution(contextId)).map(brief) shouldEqual Seq(
+      brief(before)
+    )
     furtherRuns(contextId)
     for (_ <- 1 to 2) {
       val (vis, served) = attachServed(contextId, program.id("gross"))

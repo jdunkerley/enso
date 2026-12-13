@@ -123,20 +123,32 @@ object CallSampleParams {
   val empty: CallSampleParams = CallSampleParams(0L, Map())
 }
 
-/** What a module's IR says of a selected lambda: the source location of the
-  * lambda and of every expression id in it, and the lambda's code. An entry
-  * is current only while the present IR says the same: compiling the same
-  * text with the same ids again keeps it; an edit of the lambda, or an id map
-  * that makes an id name another expression, changes it (Note [A Run Owns One
-  * Snapshot] in CallSamplesOfRun).
+/** What a module said of a selected lambda when an entry was computed: the
+  * module's whole text, and the source location the IR gave the lambda and
+  * every expression id in it, read together. An entry is current only while
+  * the module says the same: compiling the same text with the same ids again
+  * keeps it; any change of the text, or an id map that makes an id name
+  * another expression, does not (Note [A Run Owns One Snapshot] in
+  * CallSamplesOfRun).
   *
   * @param locations the start and length of each id's expression
-  * @param code the text at the lambda's location, if it could be read
+  * @param source the module's text (an immutable rope), or null if unknown
   */
 final case class BodyMapping(
   locations: Map[ExpressionId, (Int, Int)],
-  code: Option[String]
-)
+  source: AnyRef
+) {
+
+  /** Whether another reading says the same: the same locations, and the same
+    * text (the very rope, or an equal text; never a hash).
+    */
+  def sameAs(other: BodyMapping): Boolean =
+    locations == other.locations && (
+      (source eq other.source) ||
+      (source != null && other.source != null &&
+      source.toString == other.source.toString)
+    )
+}
 
 /** What the last run that reported a selected lambda found.
   *

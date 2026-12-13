@@ -188,7 +188,9 @@ final private[job] class CallSamplesOfRun(
     sample.bodyMapping == null || ctx.executionService.getContext
       .findModuleByExpressionId(lambdaId)
       .toScala
-      .exists(module => bodyMappingOf(module, lambda) == sample.bodyMapping)
+      .exists(module =>
+        bodyMappingOf(module, lambda).sameAs(sample.bodyMapping)
+      )
 
   /** The body mappings of the IR each replay was decided on. */
   private val decidedOn = TrieMap[UUID, BodyMapping]()
@@ -822,11 +824,9 @@ private[job] object CallSamplesOfRun {
     * reports, so the entry is judged stale (an extra run, never an old value).
     */
   def bodyMappingOf(module: Module, lambda: IrFunction.Lambda): BodyMapping = {
-    val text = for {
-      location <- lambda.location
-      source   <- Option(module.getLiteralSource).map(_.toString)
-      if location.end <= source.length
-    } yield source.substring(location.start, location.end)
+    // the text read with the IR: if it is newer than the IR, the next compile
+    // reports other locations or the entry already holds another text
+    val text = module.getLiteralSource
     BodyMapping(
       lambda
         .preorder()
@@ -836,7 +836,6 @@ private[job] object CallSamplesOfRun {
           )
         )
         .toMap,
-      // the text itself, not a hash: two texts can share a hash
       text
     )
   }
@@ -1054,12 +1053,12 @@ private[job] object CallSamplesOfRun {
    * function), the visualization is registered and told at once, with
    * VisualizationEvaluationFailed, as every visualization of the expression,
    * evaluated or still waiting, is again when a later sample has no value
-   * for it. A stored sample whose lambda the present IR describes otherwise
-   * (BodyMapping: its ids at other places, or other text at its place; an
-   * edit of the lambda or an id map that moves an id does that, compiling
-   * the same text with the same ids again does not; an edit before the lambda
-   * moves its ids too, one after it does not) or whose binding hosts are no
-   * longer cached is not served, nor replayed: a run answers the selection again (`Stale`). When there is no stored sample yet, the
+   * for it. A stored sample is current only while the module's whole text is
+   * the text it was computed from, the present IR puts the lambda and its ids
+   * at the same places, and its binding hosts are still cached
+   * (BodyMapping): compiling the same text with the same ids again keeps it,
+   * any text change in the module or an id map that moves an id does not. A
+   * sample that is not current is not served, nor replayed: a run answers the selection again (`Stale`). When there is no stored sample yet, the
    * visualization is only registered: no flyby on the host and no run, since
    * the run that answers the selection evaluates it when it publishes the
    * sample (and a sample sent again evaluates the visualizations it has not
@@ -1250,7 +1249,8 @@ private[job] object CallSamplesOfRun {
    */
 
   /** Whether a stored entry may still be served as the code is now: it is of
-    * a lambda the present IR describes the same way (BodyMapping), its lambda is
+    * the module's same text, with the lambda and its ids at the same places
+    * (BodyMapping), its lambda is
     * still there, and every host or dependent that is a binding is still
     * cached.
     */
@@ -1275,9 +1275,8 @@ private[job] object CallSamplesOfRun {
           // the present IR says of the lambda what the IR the entry was
           // counted against said: the same ids at the same places, the same
           // code (compiling the same text with the same ids again keeps it)
-          (sample.bodyMapping == null || sample.bodyMapping == bodyMappingOf(
-            module,
-            lambda
+          (sample.bodyMapping == null || sample.bodyMapping.sameAs(
+            bodyMappingOf(module, lambda)
           )) &&
           sample.ancestorCalls == ancestors &&
           bindingHostsOf(ir, hosts).forall(isCached(stack, _))
