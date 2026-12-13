@@ -123,6 +123,26 @@ object CallSampleParams {
   val empty: CallSampleParams = CallSampleParams(0L, Map())
 }
 
+/** What a module says of a selected lambda, read from its IR and the text
+  * the IR was built from in one step: the lambda's own text, and where each
+  * expression id in it sits relative to the lambda's start. An entry is
+  * current only while the module says the same (with its binding hosts
+  * still cached): compiling the same text with the same ids again keeps it,
+  * and so do edits above or below the lambda, which move it whole; an edit
+  * of the lambda, or an id map that makes an id name another expression,
+  * does not. Code outside the lambda that its result depends on is covered by
+  * the host's cache: the engine invalidates the host when it changes (Note
+  * [A Run Owns One Snapshot] in CallSamplesOfRun).
+  *
+  * @param locations the start (relative to the lambda's) and length of each
+  *                  id's expression
+  * @param code the lambda's own text, if it could be read
+  */
+final case class BodyMapping(
+  locations: Map[ExpressionId, (Int, Int)],
+  code: Option[String]
+)
+
 /** What the last run that reported a selected lambda found.
   *
   * @param sample the entry the run sent
@@ -130,8 +150,9 @@ object CallSampleParams {
   *                 is unchanged: false only for a run that did not look
   * @param values the sampled call's guest values, kept for visualizations
   * @param bodyIds the ids of the lambda's own body expressions
-  * @param moduleIr the IR of the lambda's module the values are of, if any
-  *                 (every edit gives the module a new IR); stamped again,
+  * @param bodyMapping what the IR the entry was counted against said of the
+  *                    lambda: where each of its ids is, and its code; null
+  *                    when unknown. Stamped again,
   *                 under the manager's lock, when a run replays the entry
   * @param ancestorCalls the selected lambdas the lambda is written in, with
   *                      their calls, when the entry was made
@@ -144,7 +165,7 @@ final case class StoredSample(
   values: Map[ExpressionId, AnyRef],
   bodyIds: Set[ExpressionId],
   seenLambda: Option[java.util.UUID]    = None,
-  var moduleIr: AnyRef                  = null,
+  var bodyMapping: BodyMapping          = null,
   ancestorCalls: Map[ExpressionId, Int] = Map()
 ) {
 
