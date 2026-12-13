@@ -836,7 +836,8 @@ private[job] object CallSamplesOfRun {
           )
         )
         .toMap,
-      text.map(_.hashCode).getOrElse(0)
+      // the text itself, not a hash: two texts can share a hash
+      text
     )
   }
 

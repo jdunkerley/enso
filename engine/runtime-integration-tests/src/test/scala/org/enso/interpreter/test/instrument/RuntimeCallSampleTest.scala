@@ -3582,13 +3582,13 @@ class RuntimeCallSampleTest
     )
   }
 
-  // s3: a stored value of a module compiled again since is not served; a
-  // run answers the selection again. The edit is sent with `execute =
-  // false`: as on develop for ordinary nodes, such an edit invalidates no
-  // cache, so that run replays (and re-stamps) the entry computed from the
-  // old code (16, not 24). This pins develop's deferred-edit caching; the
-  // guarantee holds after an edit that is executed
-  it should "answer a body visualization with a run after the module was compiled again (pins deferred-edit caching)" in {
+  // s3: an edit sent with `execute = false` is only queued (as on develop
+  // for ordinary nodes, it invalidates no cache) and its id map recompiles
+  // the module's present text; the IR still describes the lambda the same
+  // way, so the stored entry stays current and an attach is served from it,
+  // with no run. This pins develop's deferred-edit caching; after an edit
+  // that is executed, the run answers again
+  it should "serve a body value without a run after an id map recompiles the same lambda (pins deferred-edit caching)" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
@@ -3628,15 +3628,14 @@ class RuntimeCallSampleTest
     furtherRuns(contextId)
     val (visGross, served) = attachServed(contextId, program.id("gross"))
     val (_, rest)          = drainFor(contextId)
-    // the old entry is not served: a run answers the selection again
+    // served from the stored entry: call 2's value, no run, no new entry
     (served ++ rest).count {
       case Api.Response(_, Api.ExecutionComplete(`contextId`)) => true
       case _                                                   => false
-    } shouldEqual 1
-    // that run proves the entry current again and replays it: call 2's value,
-    // the same snapshot
+    } shouldEqual 0
     visualizationTexts(served ++ rest, visGross) shouldEqual Seq("16")
-    samplesIn(served ++ rest).map(_.snapshot) shouldEqual Vector(first.snapshot)
+    sampleUpdates(served ++ rest) shouldBe empty
+    first.snapshot should be > 0L
   }
 
   // a set equal in content to the one in force updates the revision and runs

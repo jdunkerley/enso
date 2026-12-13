@@ -131,11 +131,11 @@ object CallSampleParams {
   * Snapshot] in CallSamplesOfRun).
   *
   * @param locations the start and length of each id's expression
-  * @param code a hash of the lambda's code
+  * @param code the text at the lambda's location, if it could be read
   */
 final case class BodyMapping(
   locations: Map[ExpressionId, (Int, Int)],
-  code: Int
+  code: Option[String]
 )
 
 /** What the last run that reported a selected lambda found.
