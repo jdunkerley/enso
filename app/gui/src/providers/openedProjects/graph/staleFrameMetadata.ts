@@ -1,5 +1,6 @@
 /** @file Drops the `frame` metadata of a node that no longer holds a lambda. */
 import type { GraphDb, NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { Ast } from '@/util/ast'
 import { hasSyntaxError } from '@/util/ast/syntax'
 import { onScopeDispose, watch } from 'vue'
 
@@ -17,6 +18,17 @@ export const FRAME_METADATA_SETTLE_MS = 1000
  * after the last change, and never clears while the node's code has a syntax error: the lambda may
  * be half-typed. Must be called in an effect scope.
  */
+/** Whether the tree has the lambda operator, with or without both of its sides. */
+function hasLambdaOperator(ast: Ast.Ast): boolean {
+  let found = false
+  Ast.visitRecursive(ast, (node) => {
+    if (found || !(node instanceof Ast.OprApp)) return
+    const operator = node.operator
+    if (operator.ok && operator.value.code() === '->') found = true
+  })
+  return found
+}
+
 export function useStaleFrameMetadata(
   db: Pick<GraphDb, 'nodeIdToNode' | 'getNodeFrame' | 'isNodeFrameStale'>,
   clear: (ids: NodeId[]) => void,
@@ -32,9 +44,9 @@ export function useStaleFrameMetadata(
         !db.isNodeFrameStale(id) &&
         db.getNodeFrame(id) == null &&
         !hasSyntaxError(node.outerAst) &&
-        // A lambda whose parameter is being renamed passes through `-> body`: the arrow is still
-        // there, and the frame is back once the parameter is.
-        !node.outerAst.code().includes('->')
+        // A lambda whose parameter is being renamed passes through `-> body`: the arrow operator is
+        // still in the tree (not a `->` in a text literal), and the frame is back with the parameter.
+        !hasLambdaOperator(node.outerAst)
       )
         stale.push(id)
     }

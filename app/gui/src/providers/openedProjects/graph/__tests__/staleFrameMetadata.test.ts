@@ -125,6 +125,13 @@ describe('useStaleFrameMetadata', () => {
     expect(clear).not.toHaveBeenCalled()
   })
 
+  test('a "->" inside a text literal is no lambda: the frame metadata is cleared', async () => {
+    const { clear, edit } = setup('prices.map item-> item * 2')
+    await edit('prices.map "->"', false)
+    await vi.advanceTimersByTimeAsync(2 * FRAME_METADATA_SETTLE_MS)
+    expect(clear).toHaveBeenCalledExactlyOnceWith([HOST])
+  })
+
   test('keeps it while the expression has a syntax error, and clears it once that is fixed', async () => {
     const { clear, edit } = setup('prices.map item-> item * 2')
     await edit('prices.map (item', false)
