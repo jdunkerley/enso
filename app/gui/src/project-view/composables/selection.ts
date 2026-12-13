@@ -301,6 +301,13 @@ function useSelectionImpl<T, PackedT>(
     selectAll: () => {
       const first = set.first(selected.value)
       const scope = first !== undefined ? scopeOf(first) : undefined
+      // What is held of another scope, or of no element now (a line of a frame closed since, which
+      // would come back with the frame), goes.
+      for (const packed of [...rawSelected]) {
+        const id = unpack(packed)
+        if (id === undefined || !elementRects.has(id) || scopeOf(id) !== scope)
+          rawSelected.delete(packed)
+      }
       for (const id of elementRects.keys()) {
         if (scopeOf(id) !== scope) continue
         const packed = pack(id)

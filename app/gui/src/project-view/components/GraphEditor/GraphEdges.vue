@@ -6,7 +6,6 @@ export const EDGE_ARROW_PATH =
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import type { NodeId } from '$/providers/openedProjects/graph'
-import { inScope } from '$/providers/openedProjects/graph/graphDatabase'
 import { requiredImports } from '$/providers/openedProjects/module/imports'
 import GraphEdge from '@/components/GraphEditor/GraphEdge.vue'
 import GraphNodeOutputPorts from '@/components/GraphEditor/GraphNodeOutputPorts.vue'
@@ -108,9 +107,9 @@ function edgeInteractionClick() {
 
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
 
-/** Whether the value `source` may be used in the node `target` (see `inScope`). */
+/** Whether the value `source` may be used in the node `target` (see `GraphStore.canConnect`). */
 function inScopeAt(source: AstId, target: NodeId): boolean {
-  return inScope(graph.value.sourceBlock(source), graph.value.db.blockOf(target))
+  return graph.value.canConnect(source, target)
 }
 
 async function disconnectEdge(target: PortId) {

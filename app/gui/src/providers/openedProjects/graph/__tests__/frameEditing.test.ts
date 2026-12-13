@@ -419,3 +419,53 @@ test('deleting a body line works on the live module, as the app edits it', async
   expect(mod.root()?.code()).toContain(`result = prices.map item->
         _.round`)
 })
+
+test('a body node put where it is laid out (a click) writes nothing', async () => {
+  const { store, nodeId, metadataOf } = await liveFrame()
+  const laidOut = store.db.nodeIdToNode.get(nodeId('grossExpr'))!.position
+  store.setNodePosition(nodeId('grossExpr'), laidOut)
+  await nextTick()
+  expect(metadataOf('grossExpr').get('position')).toBeUndefined()
+  expect(metadataOf('roundExpr').get('position')).toBeUndefined()
+})
+
+test('the first height saved in a frame saves the other lines’ places too', async () => {
+  const { store, nodeId, metadataOf, origin } = await liveFrame()
+  const grossPlace = store.db.nodeIdToNode.get(nodeId('grossExpr'))!.position.sub(origin())
+  store.setNodeHeight(nodeId('roundExpr'), 90)
+  expect(metadataOf('grossExpr').get('position')).toMatchObject(grossPlace.xy())
+})
+
+const SHADOW = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    item = 7
+    result = prices.map item->
+        rate = item * 2
+        rate + 1
+    result
+`
+const shadowSpans = spansIn(SHADOW, {
+  host: `prices.map item->
+        rate = item * 2
+        rate + 1`,
+  rate: '1.2',
+  item: '7',
+  prices: '[12.5, 8, 20]',
+  bodyRate: 'item * 2',
+  sumExpr: 'rate + 1',
+})
+
+test('an outside value whose name a parameter or a line of the frame takes cannot be connected in it', () => {
+  const { store, nodeId } = setupFrameStore(SHADOW, shadowSpans, 'host', { open: true, call: 1 })
+  const bindingOf = (name: 'rate' | 'item' | 'prices') => {
+    const node = store.db.nodeIdToNode.get(nodeId(name))
+    assert(node?.pattern != null)
+    return node.pattern.id
+  }
+  expect(store.canConnect(bindingOf('rate'), nodeId('sumExpr'))).toBe(false)
+  expect(store.canConnect(bindingOf('item'), nodeId('sumExpr'))).toBe(false)
+  expect(store.canConnect(bindingOf('prices'), nodeId('sumExpr'))).toBe(true)
+  // Outside the frame the names mean what they say.
+  expect(store.canConnect(bindingOf('rate'), nodeId('host'))).toBe(true)
+})

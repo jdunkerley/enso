@@ -450,22 +450,35 @@ export function createGraphStore(
   function setBodyNodePosition(nodeId: NodeId, host: NodeId, position: Vec2, edit?: MutableModule) {
     const origin = frames.openFrames.value.get(host)?.layout.contentOrigin
     if (!origin) return
-    for (const [id, current] of frames.bodyPlaces(host)) {
-      if (id === nodeId) continue
-      const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
-      const saved = metadata?.get('position')
-      if (metadata && bodyPositionFromMetadata(saved) == null)
-        metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(current).xy() }))
-    }
+    const place = clampBodyPlace(position.sub(origin))
+    // A node put where it is laid out (a click is a drag that goes nowhere) writes nothing: the
+    // frame stays as no one edited it.
+    const current = frames.bodyPlaces(host).get(nodeId)
+    if (current && clampBodyPlace(current).equals(place)) return
+    saveFramePlaces(host, nodeId, edit)
     const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
     if (!metadata) return
-    const place = clampBodyPlace(position.sub(origin))
     const oldPos = metadata.get('position')
     if (oldPos?.x !== place.x || oldPos?.y !== place.y)
       metadata.set('position', normalizePosition({ ...oldPos, ...place.xy() }))
     const node = db.nodeIdToNode.get(nodeId)
     const absolute = origin.add(place)
     if (node && !node.position.equals(absolute)) node.position = absolute
+  }
+
+  /**
+   * Save the places of the lines of a host's frame that have none, as they are laid out now, except
+   * `except`'s: once one line has a place, the lines without one are stacked below it, and would
+   * jump.
+   */
+  function saveFramePlaces(host: NodeId, except: NodeId, edit?: MutableModule) {
+    for (const [id, current] of frames.bodyPlaces(host)) {
+      if (id === except) continue
+      const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
+      const saved = metadata?.get('position')
+      if (metadata && bodyPositionFromMetadata(saved) == null)
+        metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(current).xy() }))
+    }
   }
 
   /** The nodes the user is dragging: no layout moves them under the pointer. */
@@ -546,6 +559,7 @@ export function createGraphStore(
     const place = unplaced ? frames.bodyPlaces(host).get(nodeId) : undefined
     const oldPos = place ? { ...saved, ...clampBodyPlace(place).xy() } : saved
     if (!oldPos) return
+    if (unplaced && host != null) saveFramePlaces(host, nodeId)
     if (unplaced || oldPos.h !== height)
       metadata.set('position', normalizePosition({ ...oldPos, h: height }))
   }
@@ -943,7 +957,26 @@ export function createGraphStore(
     if (getPortRelativeRect(id) == null) return false
     const source = unconnectedEdges.mouseEditedEdge.value?.source
     const target = getPortNodeId(id)
-    return source == null || target == null || inScope(sourceBlock(source), db.blockOf(target))
+    return source == null || target == null || canConnect(source, target)
+  }
+
+  /**
+   * Whether the value `source` may be used in the node `target`: it is in scope there (see
+   * {@link inScope}), and its name means it there. A frame's parameter or line of the same name
+   * hides a value of the method inside that frame.
+   */
+  function canConnect(source: AstId, target: NodeId): boolean {
+    const from = sourceBlock(source)
+    const to = db.blockOf(target)
+    if (!inScope(from, to)) return false
+    if (from.kind !== 'method' || to.kind !== 'frame') return true
+    const name = db.getOutputPortIdentifier(source)
+    const frame = db.getOpenNodeFrame(to.host)
+    if (name == null || frame == null) return true
+    return (
+      !frame.inputs.some((input) => input.name === name) &&
+      !frame.body.some((line) => line.binding === name)
+    )
   }
 
   /**
@@ -1221,6 +1254,7 @@ export function createGraphStore(
     getOutputPortNodeId,
     getSourceNodeId,
     isPortEnabled,
+    canConnect,
     isFrameBodyNode,
     sourceBlock,
     blockAt,
