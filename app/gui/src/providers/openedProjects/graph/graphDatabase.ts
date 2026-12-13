@@ -876,7 +876,9 @@ export class GraphDb {
         const newPosVec = new Vec2(newPos.x, newPos.y)
         if (!newPosVec.equals(node.position)) node.position = newPosVec
       }
-      if (newPos && newPos.h !== node.height) node.height = newPos.h
+      // The height is saved in the position: with no position (an undo of the first resize, which
+      // saved both), there is no saved height either.
+      if (newPos?.h !== node.height) node.height = newPos?.h
     }
     if (changes.has('frameSize') && node.frameHost == null) {
       const size = copyFrameSize(changes.get('frameSize'))

@@ -29,6 +29,8 @@ import {
   tryParseMetadataOrFallback,
 } from 'ydoc-server'
 import { SourceRange } from 'ydoc-shared/util/data/text'
+import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
+import * as Y from 'yjs'
 
 /** The spans of `texts` in `code`, each the `occurrence`th (default first) match. */
 function spansIn<T extends Record<string, string | [string, number]>>(code: string, texts: T) {
@@ -884,4 +886,43 @@ test('Delete and Connect Around in a frame substitutes the input where its name 
   for (const { port, ident } of analyzed.value) mod.replace(port, Ast.Ident.new(mod, ident))
   expect(ast.code()).toContain('again = prices.map other-> other + item\n')
   expect(ast.code()).toContain('plain = item + 1\n')
+})
+
+// === Undo of a height ===
+
+test('undoing the first resize of a line in a frame no one edited drops its height', async () => {
+  const { store, nodeId, metadataOf, module } = await liveFrame()
+  assert('doc' in module)
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+    captureTimeout: 0,
+    trackedOrigins: new Set(localUserActionOrigins),
+  })
+  const height = () => store.db.nodeIdToNode.get(nodeId('grossExpr'))!.height
+  const frameHeight = () => store.openFrames.get(nodeId('host'))!.layout.rect.height
+  const before = frameHeight()
+  store.setNodeHeight(nodeId('grossExpr'), 200)
+  await nextTick()
+  expect(height()).toBe(200)
+  undo.undo()
+  await nextTick()
+  // The place and the height were saved together; undone, the line is as before: unplaced, at its
+  // own height, and the frame back to its size.
+  expect(metadataOf('grossExpr').get('position')).toBeUndefined()
+  expect(height()).toBeUndefined()
+  expect(frameHeight()).toBe(before)
+  undo.redo()
+  await nextTick()
+  expect(height()).toBe(200)
+})
+
+test('a node of the method whose saved position is removed drops its saved height too', async () => {
+  const { store, nodeId, mod } = await liveFrame((mod, id) =>
+    mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50, h: 120 }),
+  )
+  expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBe(120)
+  // Another client, or the code editor, removes the position.
+  const astId = store.db.idFromExternal(nodeId('host'))!
+  mod.transact(() => mod.getVersion(mod.get(astId)).mutableNodeMetadata().delete('position'))
+  await nextTick()
+  expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBeUndefined()
 })
