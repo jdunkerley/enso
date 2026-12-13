@@ -330,29 +330,14 @@ This is the frame as built in step 3 and approved by the owner.
 - A frame cannot contain a node that has its own frame yet (#977: body nodes
   host no frames). Nesting is a later step.
 
-### Connections
+### Connections and editing
 
-Design for step 4; not built. In step 3 edges into the frame end at the body
+Step 4; designed in `2026-12-13-function-frames-editing-design.md`, not built.
+In step 3 the body nodes are read-only, edges into the frame end at the body
 nodes and the chips, and the host's edge leaves from the frame's bottom border.
-
-- Outside to inside is allowed: a capture.
-- Inside to outside is not: a body value exists only per call. The only way out
-  is the output port.
-- Dragging the output port's connection to another body node makes that node the
-  last line.
-
-### Editing
-
-Design for step 4; not built.
-
-- Adding a node inside opens the component browser scoped to the frame, offering
-  the inputs and outer values.
-- Choosing a function-taking method such as `map` in the component browser
-  creates the lambda with the library's parameter names and opens the frame.
-- A one-line lambda opens as a single node. Adding a second node rewrites it to
-  block form.
-- Dragging nodes across the frame edge is left out at first. Moving a step in or
-  out is cut and paste.
+In short: editing inside a frame is ordinary editing; an outside value may feed
+a body node and a body value may not leave; `return` is a drop target; an empty
+function argument shows a `+` that creates the lambda.
 
 ### Frame controls
 

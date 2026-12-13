@@ -1,0 +1,290 @@
+# Function frames: editing inside a frame
+
+Delivery step 4 of `2026-12-10-function-frames-design.md`. Steps 1 to 3 are
+merged: a node whose argument is a lambda opens in place into a frame, the
+lambda's body lines are shown as nodes, and a call picker chooses which call's
+values they show. Those body nodes are read-only. This step makes them editable.
+
+The owner approved the mock-ups of the five states described under "What the
+user sees" on 2026-12-13.
+
+## The rule
+
+**Editing inside a frame is editing.** A body node is selected, dragged, edited,
+connected, deleted, copied and created with the same gestures, the same
+component browser and the same code paths as a node on the main graph. The
+closest existing case is the graph of an entered function, and where this
+document has to choose, it chooses what an entered function does.
+
+Only four things are specific to a frame, because a frame has them and the main
+graph does not:
+
+1. creating the lambda in the first place;
+2. `return`, which stands where an entered function has its output node;
+3. the frame's edge: what may cross it;
+4. the frame's size, which now follows where its nodes are.
+
+No gesture exists only inside a frame.
+
+## What the user sees
+
+### Moving nodes
+
+Body nodes drag and keep their position, like any node. The frame is the larger
+of the size its content needs and the size the user gave it with the grip, so
+dragging a node right or down makes the frame grow, and other nodes are pushed
+aside as for any frame growth. A node cannot be dragged out through the frame's
+left or top edge or into the node's row: the drag stops there. Dragging a node
+across the frame's edge to move it in or out of the function is not part of this
+step (cut and paste does that).
+
+A frame that has never been edited looks as it does today: lines stacked top to
+bottom in code order.
+
+### Selecting
+
+A click selects a body node. A rubber band that starts inside a frame selects
+that frame's body nodes only; one that starts outside selects outside nodes
+only, and the host node counts as outside. A selection therefore never mixes the
+two, and every action on a selection (delete, drag, copy, colour) has one
+meaning. Clicking the frame's empty area clears the selection, as clicking the
+canvas does.
+
+### Editing a node
+
+Widgets, the code of a node (double-click / the edit action), its comment, its
+colour and its visualization work as on the main graph. Deleting a body node
+removes its line and blanks its uses with `_`, as on the main graph.
+
+### Adding a node
+
+The same gestures as on the main graph: the `+` under a selected node, Enter,
+double-clicking or dragging out of an output port, and dropping an edge on empty
+space. When the gesture starts from a body node or a parameter chip, or the
+pointer is inside the frame and nothing is selected, the normal component
+browser opens inside the frame and the new line is written into the function.
+The browser offers what is in scope there: the parameters, the body's own
+values, and outside values.
+
+Where the line goes follows the entered-function rule, "the result stays the
+result":
+
+- Started from the node that feeds `return`: the new node continues the chain
+  and becomes the result. `item * rate` becomes `scaled = item * rate` and the
+  new last line is `scaled.round`.
+- Started from anything else, or from nothing: the line is inserted before the
+  returned line, and `return` is unchanged.
+
+A one-line lambda (`item-> item * rate`) is rewritten to block form the first
+time it needs a second line.
+
+### Choosing what the function returns
+
+`return` is a drop target. Dropping a body node's output, or a parameter chip's
+edge, on it makes that value the function's result. The node that was the result
+stays in the function as an unused line, exactly as an unused node stays on the
+main graph. `return` stays docked at the bottom right.
+
+In code, the last line becomes the bare name of the chosen value. A last line
+that is a bare name is not drawn as a node: it is drawn as the edge from that
+value into `return`. So:
+
+```
+item->
+    scaled = item * rate
+    rounded = scaled.round
+    scaled
+```
+
+shows two nodes, with `scaled` wired to `return` and `rounded` unused. A last
+line that is any other expression is a node whose output feeds `return`, as
+today.
+
+If the function has no result (its last line is an assignment, after a
+deletion), `return` shows as unconnected and the host reports whatever the
+engine reports for that code. Deleting every line leaves the function returning
+its first parameter, the state "Creating a function" starts from.
+
+### Creating a function
+
+An empty argument whose type is a function shows a `+` in the node's row, where
+the parameter chips will be. Pressing it writes a lambda that returns its first
+parameter (`item-> item`, or `acc-> item-> acc`), using the parameter names from
+the library's named function type (step 1) and `x`, `y` when there are none, and
+opens the frame, in one undo step. The parameter is wired straight to `return`,
+so the function passes values through until nodes are added.
+
+Creating the lambda when a function-taking method is picked in the component
+browser is left for later.
+
+### Edges across the frame's edge
+
+- **Outside value into a body node: allowed.** It is a capture and valid code.
+  The edge crosses the frame's border. The host line is moved after the source's
+  line if it is before it, which is the normal reordering applied to the host.
+- **Body value or parameter out to an outside node: refused.** The value exists
+  once per call. While such an edge is being dragged, outside ports do not
+  accept it, in the way any port that cannot take a connection behaves.
+- **Between two frames: refused**, for the same reason.
+- **Within a frame:** as on the main graph, with lines reordered inside the body
+  when the source is defined after the target.
+
+Disconnecting writes `_`, as on the main graph.
+
+### Copy and paste
+
+Copying body nodes and pasting inside a frame (the pointer is in it, or a body
+node is selected) writes the lines into that function. Pasting on the main graph
+writes them there. Names that are not in scope at the destination are left as
+they are and show as unresolved, as for any pasted code. This is how a step is
+moved into or out of a function.
+
+### What stays as it is
+
+- The node's row, the parameter chips, the call picker, the grip, the hidden
+  crossing edges and the host's connection from the frame's bottom border.
+- Every edit inside the function is an edit of the host's code, so the engine
+  runs the host again and answers the selected call again: one run per edit, as
+  for an edit to any node. The selected call does not change.
+- A body node cannot hold a frame of its own (no nesting yet), cannot be entered
+  by double-click, and is left out of "collapse into a function". Tidy up treats
+  the node and its frame as one box and does not move body nodes.
+- The MCP graph tools keep reporting and editing the host, not body lines.
+
+## Design
+
+File names are under `app/gui/src/`: the graph store in
+`providers/openedProjects/graph/`, components in
+`project-view/components/GraphEditor/`.
+
+### A node's block
+
+Today the store has one block of lines, the current method's body, and
+`insertNodeStatements`, `pickInCodeOrder`, `ensureCorrectNodeOrder`,
+`deleteNodes` and `nodeDependents` assume it. Body lines are already in the same
+`nodeIdToNode` map as ordinary nodes, marked with `frameHost`.
+
+Add one concept: **the block a node's line is in**. It is either the method's
+body or the body of the lambda of one open frame. A function `blockOf(nodeId)`
+in the graph database answers it, and the five functions above take the block
+from the nodes they are given instead of assuming the method body:
+
+- **Insertion** (`createNodes` → `insertNodeStatements`) takes a target block.
+  For a frame it first makes the lambda's body a block if it is a single
+  expression, then applies the placement rule under "Adding a node".
+- **Code order and reordering** work within a block. For an edge from outside
+  into a body node, the node that is ordered is the host.
+- **Dependents** include body-to-body uses within a frame (today they are
+  deliberately mapped to the host).
+- **Deletion** removes the line from its own block. The result of emptying a
+  body is the pass-through lambda.
+
+`generateLocallyUniqueIdent` already covers every binding in the method, lambdas
+included, so new names do not clash.
+
+### Read-only becomes the exception
+
+`nodeReadonly.ts` and the store's refusals of body targets stay as the
+mechanism, but a body node is no longer read-only. The remaining refusals are
+listed by action, not by node kind: entering, collapsing, holding a frame, the
+record toggle, and the MCP tools. Each guard added in step 3 is either removed
+or narrowed to one of those; the plan lists them one by one from the survey of
+2026-12-13 (`GraphNode.vue`, `ComponentWidgetTree.vue`, `GraphEditor.vue`,
+`GraphEdges.vue`, `GraphEdge.vue`, the store's write entry points).
+
+### Positions
+
+A body line has ordinary node metadata, keyed by its root expression like any
+node; step 3 already reads its visualization and colour and only ignores its
+position.
+
+- The stored position of a body node is **relative to its frame's content
+  origin** (the top-left of the area below the node's row). Moving the host then
+  rewrites nothing, and two clients cannot disagree about a frame they see at
+  different places. In memory, `node.position` stays absolute so that every
+  consumer of positions (edges, selection, snapping, placement) is unchanged;
+  `frames.ts` converts in both directions.
+- A body node with no stored position is placed by the present automatic stack,
+  below the nodes that have one. Nothing is written until the user moves a node
+  or creates one.
+- `layoutFrame` takes the nodes' places as input instead of deciding them, and
+  the content-fit size is their bounding box plus the present paddings and the
+  bottom row. A relative position is never less than zero in either direction.
+- New nodes are placed by the existing placement code (below their source, or at
+  the pointer), in the frame's coordinates.
+
+### `return`
+
+`return` stays a drawn part of the frame, not a graph node: it has no code of
+its own to edit and it must stay docked. It gains a port so that it can be an
+edge target. The frame's description (`functionFrame.ts`) says what feeds it:
+the last line's node, or, when the last line is a bare name, the node or
+parameter that name belongs to and no node for that line. A drop on `return`
+rewrites the last line as described under "Choosing what the function returns".
+The edge into `return` can be dragged off like any edge; that is the same as
+dropping another value on it, and dropping it on nothing leaves it as it was.
+
+### Scope
+
+Connecting has no scope check today; step 3 prevents wrong edges only by
+refusing body nodes altogether. Add the check where a drop is validated
+(`GraphEdges.vue`, `isPortEnabled`): the source's block must be the target's
+block or enclose it. The component browser's lookup of the source's type
+(`getIdentDefiningNode`) gains the body-bound names, whose values and types
+already come from the call sample through `getExpressionInfo`.
+
+### Creating the lambda
+
+A widget for an argument whose type is a function and whose value is missing
+draws the `+`. The suggestion database gives the parameter names of a named
+function type. The edit that writes the lambda also sets `frame: { open }`, so
+one undo removes both.
+
+### Protocol and engine
+
+No change. An edit inside the lambda changes the lambda's own text, so the
+engine's stored sample is not current and the next run answers the selection
+again (#992). New body expressions get values through the same `callSamples`
+message.
+
+## Delivery
+
+Three pull requests, each with mock-up-matching screenshots and a run in the
+real IDE against the real engine that counts runs per edit:
+
+1. **Edit what is there.** Blocks in the store; body nodes selectable, movable
+   (stored positions, frame grows), editable, deletable; edges within a frame
+   and from outside; the scope check; copy.
+2. **Add and return.** Node creation inside a frame with the component browser,
+   one-line to block form, the `return` drop target and the bare-name last line,
+   paste.
+3. **Create a function.** The `+` on an empty function argument.
+
+## Testing
+
+- **Unit:** `blockOf`; insertion placement (from the returned node, from
+  another, from nothing; one-line to block); reordering within a body and of the
+  host; deletion including the last line and the whole body; the `return`
+  rewrite in each starting shape; relative positions in both directions; the
+  scope check.
+- **Playwright (mock language server):** each state in "What the user sees",
+  asserting the module's code after the gesture and what is visibly drawn, and
+  undo/redo of each; that the same gestures outside a frame are unchanged.
+- **Real IDE:** `map`, `fold` and `map_with_index`; values of new nodes for the
+  selected call; one run per edit; an edit that makes the lambda fail; restart
+  with moved nodes.
+
+## To confirm while planning
+
+- What the compiler and engine do with a lambda whose block ends in an
+  assignment, which decides how `return` shows "no result".
+- That comments on body lines go through the normal path once insertion knows
+  the block.
+
+## Out of scope
+
+- Dragging a node across the frame's edge.
+- Nested frames, entering a method from a body node, collapsing body nodes.
+- Creating the lambda from the component browser.
+- A tidy-up of the nodes inside a frame.
+- Body lines in the MCP graph tools.
