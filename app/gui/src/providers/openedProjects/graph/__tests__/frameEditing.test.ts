@@ -429,11 +429,19 @@ test('a body node put where it is laid out (a click) writes nothing', async () =
   expect(metadataOf('roundExpr').get('position')).toBeUndefined()
 })
 
-test('the first height saved in a frame saves the other lines’ places too', async () => {
-  const { store, nodeId, metadataOf, origin } = await liveFrame()
+test('the first height saved in a frame saves the other lines’ places too, in one update', async () => {
+  const { store, nodeId, metadataOf, origin, mod } = await liveFrame()
   const grossPlace = store.db.nodeIdToNode.get(nodeId('grossExpr'))!.position.sub(origin())
+  // The metadata changed by each update (`observe` first reports the current state, unchanged).
+  const updates: number[] = []
+  const handle = mod.observe((update) => {
+    if (update.metadataUpdated.length > 0) updates.push(update.metadataUpdated.length)
+  })
   store.setNodeHeight(nodeId('roundExpr'), 90)
+  mod.unobserve(handle)
   expect(metadataOf('grossExpr').get('position')).toMatchObject(grossPlace.xy())
+  expect(metadataOf('roundExpr').get('position')).toMatchObject({ h: 90 })
+  expect(updates).toEqual([2])
 })
 
 const SHADOW = `main =

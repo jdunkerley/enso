@@ -559,9 +559,15 @@ export function createGraphStore(
     const place = unplaced ? frames.bodyPlaces(host).get(nodeId) : undefined
     const oldPos = place ? { ...saved, ...clampBodyPlace(place).xy() } : saved
     if (!oldPos) return
-    if (unplaced && host != null) saveFramePlaces(host, nodeId)
-    if (unplaced || oldPos.h !== height)
+    if (!unplaced) {
+      if (oldPos.h !== height) metadata.set('position', normalizePosition({ ...oldPos, h: height }))
+      return
+    }
+    // The other lines' places and this one's go in one update: no client sees the stack between.
+    module.batchEdits(() => {
+      if (host != null) saveFramePlaces(host, nodeId)
       metadata.set('position', normalizePosition({ ...oldPos, h: height }))
+    })
   }
 
   function setNodeDisplayMode(nodeId: NodeId, mode: 'expanded' | 'collapsed') {
