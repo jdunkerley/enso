@@ -75,7 +75,10 @@ that frame's body nodes only; one that starts outside selects outside nodes
 only, and the host node counts as outside. A selection therefore never mixes the
 two, and every action on a selection (delete, drag, copy, colour) has one
 meaning. Clicking the frame's empty area clears the selection, as clicking the
-canvas does.
+canvas does. A selected line that changes block while it is selected
+(re-indented into or out of a lambda by another client or in the code editor,
+keeping its id) would make a mixed selection: the selection keeps the nodes of
+its first node's scope and drops the rest.
 
 ### Editing a node
 
@@ -241,6 +244,12 @@ position.
   creates one, or sets a line's height, colour or display mode: the file keeps a
   node's metadata only with its position, so that first write saves the frame's
   places with it.
+- A line that changes block keeping its id (re-indented into or out of a lambda)
+  has a saved position with the meaning of the block it left. It counts as
+  unplaced, and nothing is written merely because it moved: a line that enters a
+  frame is stacked (its first metadata write saves the stacked place over the
+  old one), and a line that leaves one is placed by the normal placement of new
+  nodes.
 - `layoutFrame` takes the nodes' places as input instead of deciding them, and
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.

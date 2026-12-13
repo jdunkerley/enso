@@ -240,3 +240,41 @@ test('an element gone since it was selected is dropped when a click extends the 
   })
   app.unmount()
 })
+
+test.each`
+  moved | expected
+  ${2}  | ${[1]}
+  ${1}  | ${[1]}
+`(
+  'an element that changes scope while selected: the selection keeps the scope of its first element ($moved moves)',
+  async ({ moved, expected }) => {
+    const [, app] = await appWithSetup(() => {
+      const rects = new Map([
+        [1, Rect.FromBounds(1, 1, 10, 10)],
+        [2, Rect.FromBounds(20, 1, 30, 10)],
+        [3, Rect.FromBounds(40, 1, 50, 10)],
+      ])
+      const mockDom = document.createElement('div')
+      vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+      const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+      // A line re-indented into a frame's lambda (by another client, or in the code editor)
+      // keeps its id and changes scope.
+      const inFrame = shallowReactive(new Set<number>())
+      const selection = useSelection(navigator, rects, {
+        scopeOf: (id) => (inFrame.has(id) ? 'frame' : 'method'),
+      })
+      selection.setSelection(new Set([1, 2]))
+      inFrame.add(moved)
+      expect([...selection.selected.value]).toEqual(expected)
+      expect(selection.isSelected(moved === 2 ? 2 : 1)).toBe(moved !== 2)
+      // Another element of the first one's scope still joins it.
+      if (moved === 1) inFrame.add(3)
+      selection.handleSelectionOf(
+        mockPointerEvent('click', Vec2.Zero, bindingAdd, mockDom),
+        new Set([3]),
+      )
+      expect([...selection.selected.value]).toEqual([...expected, 3])
+    })
+    app.unmount()
+  },
+)

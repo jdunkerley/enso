@@ -5,7 +5,6 @@ import { clampFrameSize, useFrames } from '$/providers/openedProjects/graph/fram
 import type { FrameInput, FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import {
   asNodeId,
-  bodyPositionFromMetadata,
   GraphDb,
   inScope,
   nodeIdFromOuterAst,
@@ -493,9 +492,12 @@ export function createGraphStore(
     for (const [id, current] of frames.bodyPlaces(host)) {
       if (id === except) continue
       const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
-      const saved = metadata?.get('position')
-      if (metadata && bodyPositionFromMetadata(saved) == null)
+      // Whether it has a place is the node's: a saved position of a line re-indented into the
+      // frame is no place in it (see `GraphDb.updateNodes`), and is overwritten.
+      if (metadata && db.nodeIdToNode.get(id)?.framePosition == null) {
+        const saved = metadata.get('position')
         metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(current).xy() }))
+      }
     }
   }
 
@@ -584,7 +586,7 @@ export function createGraphStore(
     const host = db.nodeIdToNode.get(nodeId)?.frameHost
     const saved = metadata.get('position')
     const place =
-      host != null && bodyPositionFromMetadata(saved) == null ?
+      host != null && db.nodeIdToNode.get(nodeId)?.framePosition == null ?
         frames.bodyPlaces(host).get(nodeId)
       : undefined
     if (host == null || place == null) return write(metadata)
@@ -941,7 +943,9 @@ export function createGraphStore(
           if (!rect) continue
           const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
           if (!metadata) continue
-          if (metadata.get('position') != null) continue
+          // Placed meanwhile (a saved position arrived). A saved position does not count while the
+          // node is unplaced: it is a place in the frame the line was re-indented out of.
+          if (!db.nodeIdToNode.get(nodeId)?.position.equals(Vec2.Infinity)) continue
           let position
           if (nodeType === 'input') {
             const allNodes = [...db.nodeIdToNode.entries()]

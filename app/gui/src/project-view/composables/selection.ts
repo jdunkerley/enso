@@ -124,9 +124,13 @@ function useSelectionImpl<T, PackedT>(
   const unpackedRawSelected = computed(() =>
     set.from(iter.filterDefined(iter.map(rawSelected, unpack))),
   )
-  const selected = computed(() =>
-    set.from(toSorted(iter.filter(unpackedRawSelected.value, isValid))),
-  )
+  const selected = computed(() => {
+    const valid = [...iter.filter(unpackedRawSelected.value, isValid)]
+    // An element can change scope while selected (a line re-indented into or out of a frame's
+    // lambda keeps its id): the selection keeps to the scope of its first element.
+    const scope = valid.length > 0 ? scopeOf(valid[0]!) : undefined
+    return set.from(toSorted(valid.filter((id) => scopeOf(id) === scope)))
+  })
   const isChanging = computed(() => anchor.value != null)
   const committedSelection = computed(() =>
     isChanging.value ? set.from(iter.filter(initiallySelected, isValid)) : selected.value,
@@ -323,7 +327,12 @@ function useSelectionImpl<T, PackedT>(
     deselectAll: () => rawSelected.clear(),
     isSelected: (element: T) => {
       const packed = pack(element)
-      return packed != null && rawSelected.has(packed)
+      // A valid element held of another scope than the selection's is not selected (see `selected`).
+      return (
+        packed != null &&
+        rawSelected.has(packed) &&
+        (!isValid(element) || selected.value.has(element))
+      )
     },
     isSoleSelection: (element: T) =>
       committedSelection.value.has(element) && committedSelection.value.size === 1,

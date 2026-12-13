@@ -926,3 +926,99 @@ test('a node of the method whose saved position is removed drops its saved heigh
   await nextTick()
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBeUndefined()
 })
+
+// === A line that changes block ===
+
+const MOVED_OUT = `main =
+    prices = [12.5, 8, 20]
+    gross = prices.length * 2
+    result = prices.map item->
+        gross.round
+    result
+`
+
+test('a line re-indented out of a frame is placed by the normal placement, not at its place in the frame', async () => {
+  const { store, nodeId, mod, metadataOf } = await liveFrame((mod, id) =>
+    mod.get(id('grossExpr')).mutableNodeMetadata().set('position', { x: 250, y: 120 }),
+  )
+  const gross = nodeId('grossExpr')
+  expect(store.db.nodeIdToNode.get(gross)?.frameHost).toBe(nodeId('host'))
+  // Another client, or the code editor, moves the line out of the lambda, keeping its id.
+  mod.transact(() => {
+    const line = mod.get(store.db.idFromExternal(gross)!)
+    line.syncToCode('prices.length * 2')
+    ;(mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_OUT)
+  })
+  await nextTick()
+  const node = store.db.nodeIdToNode.get(gross)
+  assert(node != null, 'the line keeps its id')
+  expect(node.frameHost).toBeUndefined()
+  // Its place in the frame is no position in the scene: it waits for the normal placement, and
+  // nothing is written merely because it moved.
+  expect(node.position).toEqual(Vec2.Infinity)
+  expect(metadataOf('grossExpr').get('position')).toEqual({ x: 250, y: 120 })
+  // The node, drawn unplaced, asks for a place: the normal placement gives it a scene position.
+  store.updateNodeRect(gross, new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  const placed = store.db.nodeIdToNode.get(gross)!.position
+  expect(placed.equals(Vec2.Infinity)).toBe(false)
+  expect(placed.equals(new Vec2(250, 120))).toBe(false)
+  expect(metadataOf('grossExpr').get('position')).toMatchObject(placed.xy())
+})
+
+const MOVED_IN = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        rate = 3
+        gross.round
+    result
+`
+
+test('a line re-indented into a frame is stacked by it, not placed at its scene position read as a place', async () => {
+  const code = MOVE.replace('    result = prices.map', '    rate = 3\n    result = prices.map')
+  const { store, nodeId, mod } = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+      grossExpr: 'item * 2',
+      roundExpr: 'gross.round',
+      rateExpr: '3',
+    }),
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 })
+      mod.get(id('rateExpr')).mutableNodeMetadata().set('position', { x: 900, y: 700 })
+    },
+    true,
+  )
+  for (const name of ['host', 'grossExpr', 'roundExpr', 'rateExpr'] as const)
+    store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
+  await nextTick()
+  const rate = nodeId('rateExpr')
+  const metadata = () => mod.get(store.db.idFromExternal(rate)!).nodeMetadata.get('position')
+  const frameSize = () => store.openFrames.get(nodeId('host'))!.layout.rect.size
+  const before = frameSize()
+  mod.transact(() => (mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_IN))
+  await nextTick()
+  await nextTick()
+  const node = store.db.nodeIdToNode.get(rate)
+  assert(node != null, 'the line keeps its id')
+  expect(node.frameHost).toBe(nodeId('host'))
+  // No place in the frame: it is stacked with the other lines, and the frame grows by one line,
+  // not out to (900, 700). Nothing is written merely because it moved.
+  expect(node.framePosition).toBeUndefined()
+  expect(frameSize().x).toBe(before.x)
+  expect(frameSize().y).toBeLessThan(before.y + 200)
+  expect(metadata()).toEqual({ x: 900, y: 700 })
+  // The first edit of its metadata saves the place it is stacked at, over the scene position.
+  const stacked = store.db.nodeIdToNode.get(rate)!.position
+  const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin
+  store.setNodeHeight(rate, 50)
+  await nextTick()
+  expect(metadata()).toEqual({ ...stacked.sub(origin).xy(), h: 50 })
+})

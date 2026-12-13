@@ -778,15 +778,16 @@ export class GraphDb {
       if (oldNode.type !== type) node.type = type
       if (oldNode.frameHost !== newFrameHost) {
         node.frameHost = newFrameHost
-        const saved = newNode.rootExpr.nodeMetadata.get('position')
-        // A line that left its frame is a new node of the method: placed from its saved position,
-        // or by the normal placement, not left where it was stacked under its host. A line that
-        // entered one is placed by its frame.
+        // The line was re-indented into or out of a lambda, keeping its id. Its saved position
+        // means a place in the block it left (a scene position, or a place in its frame), never one
+        // in its new block, so it is unplaced until its new block places it: a line that left its
+        // frame by the normal placement (rather than left where it was stacked under its host), a
+        // line that entered one stacked by its frame. Nothing is written for it here.
         if (newFrameHost == null) {
-          node.position = saved ? new Vec2(saved.x, saved.y) : Vec2.Infinity
+          node.position = Vec2.Infinity
           node.framePosition = undefined
         } else {
-          node.framePosition = bodyPositionFromMetadata(saved)
+          node.framePosition = undefined
         }
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
