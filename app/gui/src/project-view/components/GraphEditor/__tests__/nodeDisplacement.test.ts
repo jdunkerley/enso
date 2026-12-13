@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { boxAt, relayout, type Displaced, type LayoutNode } from '../nodeDisplacement'
+import { boxAt, clearOf, relayout, type Displaced, type LayoutNode } from '../nodeDisplacement'
 
 function node(
   id: string,
@@ -411,7 +411,8 @@ test('a node dropped where two areas kept clear meet is pushed clear of both', (
   expect(overlapsArea(after, 'N', 'A')).toBe(false)
   expect(overlapsArea(after, 'N', 'B')).toBe(false)
   expect(pos(after, 'N')).toEqual({ x: 580, y: 632 })
-  expect(field(after, 'N')?.home).toEqual({ x: 580, y: 100 })
+  // Where it was put clear of them is where the user put it: it has no home inside them.
+  expect(field(after, 'N')).toBeUndefined()
 })
 
 test('a node dropped on an area kept clear that was itself pushed aside is pushed clear of it', () => {
@@ -428,9 +429,110 @@ test('a node dropped on an area kept clear that was itself pushed aside is pushe
   expect(pos(dropped, 'N')).toEqual({ x: 1280, y: 332 })
   // The frame keeps its own home.
   expect(field(dropped, 'F')?.home).toEqual({ x: 132, y: 0 })
-  // The visualization closes: the frame goes home, and the node, no longer under it, returns.
+  // The visualization closes: the frame goes home; the node stays where it was put clear of it.
   const narrow = resize(dropped, 'V', { x: 100, y: 32 })
   expect(pos(narrow, 'F')).toEqual({ x: 132, y: 0 })
-  expect(pos(narrow, 'N')).toEqual({ x: 1280, y: 100 })
+  expect(pos(narrow, 'N')).toEqual({ x: 1280, y: 332 })
   expect(field(narrow, 'N')).toBeUndefined()
+})
+
+/** Close the frame of `id`: its area shrinks to `size` and stops being kept clear. */
+function closeFrame(nodes: LayoutNode[], id: string, size: { x: number; y: number }) {
+  const target = nodes.find((n) => n.id === id)!
+  const old = boxAt(target.pos, target.size)
+  const next = nodes.map((n) => (n.id === id ? { ...n, size, keepsClear: false } : n))
+  return apply(next, relayout(next, [{ id, old, adds: true, stopsKeepingClear: true }]))
+}
+
+test('a frame that grows and closes lets every node it pushed back home', () => {
+  const graph = [
+    node('H', 0, 0, 100, 32, { keepsClear: true }),
+    node('B', 0, 52),
+    node('C', 0, 116),
+  ]
+  const open = resize(graph, 'H', { x: 300, y: 250 })
+  expect(pos(open, 'B')).toEqual({ x: 0, y: 270 })
+  const closed = closeFrame(open, 'H', CLOSED)
+  expect(pos(closed, 'B')).toEqual({ x: 0, y: 52 })
+  expect(pos(closed, 'C')).toEqual({ x: 0, y: 116 })
+  expect(closed.every((n) => n.displaced == null)).toBe(true)
+})
+
+test('a host with an open frame moved down past the nodes it pushed lets them home at the drop', () => {
+  const graph = [
+    node('H', 0, 0, 100, 32, { keepsClear: true }),
+    node('B', 0, 52),
+    node('C', 0, 116),
+    node('D', 0, 600),
+  ]
+  // The frame opens: B and C are pushed below it, D is clear of it.
+  const open = resize(graph, 'H', { x: 300, y: 250 })
+  expect(pos(open, 'C')).toEqual({ x: 0, y: 334 })
+  // The host goes 400 down: B's and C's homes are free of it, D's home is under it.
+  const dropped = moveByHand(open, 'H', { x: 0, y: 400 })
+  expect(pos(dropped, 'B')).toEqual({ x: 0, y: 52 })
+  expect(pos(dropped, 'C')).toEqual({ x: 0, y: 116 })
+  expect(field(dropped, 'B')).toBeUndefined()
+  expect(field(dropped, 'C')).toBeUndefined()
+  expect(pos(dropped, 'D')).toEqual({ x: 0, y: 682 })
+  expect(field(dropped, 'D')?.home).toEqual({ x: 0, y: 600 })
+  // The frame closes: D's home is not under the closed host, so D goes home too.
+  const closed = closeFrame(dropped, 'H', CLOSED)
+  expect(pos(closed, 'D')).toEqual({ x: 0, y: 600 })
+  expect(closed.every((n) => n.displaced == null)).toBe(true)
+})
+
+test('when a frame closes only a node whose home the closed host covers stays pushed by it', () => {
+  const graph = [
+    node('H', 0, 1000, 100, 32, { keepsClear: true }),
+    node('A', 0, 405),
+    node('B', 0, 440),
+    node('C', 200, 460),
+  ]
+  // The host lands at (0, 400) with its frame: all three are under its box.
+  const open = closeFrame(graph, 'H', { x: 300, y: 250 }).map((n) =>
+    n.id === 'H' ? { ...n, keepsClear: true } : n,
+  )
+  const dropped = moveByHand(open, 'H', { x: 0, y: 400 })
+  for (const id of ['A', 'B', 'C']) expect(pos(dropped, id).y).toBeGreaterThanOrEqual(682)
+  // Closed, the host is 400 to 432 and 100 wide: it covers A's home only. B's home, 8px below
+  // it, and C's, beside it, are free of it: the host pushes neither, not even by the gap.
+  const closed = closeFrame(dropped, 'H', CLOSED)
+  expect(pos(closed, 'A')).toEqual({ x: 0, y: 464 })
+  expect(field(closed, 'A')?.by.map((e) => e.id)).toEqual(['H'])
+  expect(pos(closed, 'C')).toEqual({ x: 200, y: 460 })
+  expect(field(closed, 'C')).toBeUndefined()
+  // B, 3px below A at home, is still pushed by A, which is still pushed, and by nothing else.
+  expect(field(closed, 'B')?.by.map((e) => e.id)).toEqual(['A'])
+  expect(pos(closed, 'B')).toEqual({ x: 0, y: 464 + 32 + 3 })
+  expect(overlapsArea(closed, 'A', 'B')).toBe(false)
+})
+
+test('clearOf: below each area overlapped, until none is', () => {
+  const size = { x: 100, y: 32 }
+  const areas = [
+    { left: 0, top: 0, right: 300, bottom: 200 },
+    { left: 50, top: 220, right: 400, bottom: 500 },
+  ]
+  expect(clearOf({ x: 10, y: 10 }, size, areas)).toEqual({ x: 10, y: 532 })
+  expect(clearOf({ x: 500, y: 10 }, size, areas)).toEqual({ x: 500, y: 10 })
+  expect(clearOf({ x: 10, y: 10 }, size, [])).toEqual({ x: 10, y: 10 })
+})
+
+test('without an area kept clear, a pusher moved down past a node’s home keeps it below itself', () => {
+  // The rule without open frames is unchanged by the frame's release on a move.
+  const B = node('B', 0, 300, 100, 32, {
+    displaced: {
+      home: { x: 0, y: 100 },
+      at: { x: 0, y: 300 },
+      by: [{ id: 'A', gap: 32, dir: 'down' }],
+    },
+  })
+  const A = node('A', 0, 400, 100, 236)
+  const after = apply(
+    [A, B],
+    relayout([A, B], [{ id: 'A', old: boxAt({ x: 0, y: 0 }, A.size), adds: false }]),
+  )
+  expect(pos(after, 'B')).toEqual({ x: 0, y: 668 })
+  expect(field(after, 'B')?.home).toEqual({ x: 0, y: 100 })
 })

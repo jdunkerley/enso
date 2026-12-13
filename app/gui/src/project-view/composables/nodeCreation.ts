@@ -91,6 +91,8 @@ export function useNodeCreation(
 
   function placeNodes(nodesOptions: Iterable<NodeCreationOptions>): NodeCreationOptions[] {
     const rects = new Array<Rect>()
+    /** The nodes of this batch placed so far, at the size a new node is assumed to have. */
+    const placed = new Array<Rect>()
     const { place } = usePlacement(rects, viewport)
     const [independentNodesOptions, dependentNodesOptions] = partition(nodesOptions, (options) =>
       isIndependent(options.placement),
@@ -98,8 +100,14 @@ export function useNodeCreation(
     const doPlace =
       (adjust: (pos: Vec2) => Vec2 = identity) =>
       (options: NodeCreationOptions) => {
-        const position = adjust(placeNode(options.placement, place))
+        // Whatever the placement, a new node is never put over an open function frame.
+        const position = toValue(graphStore).clearOfOpenFrames(
+          adjust(placeNode(options.placement, place)),
+          DEFAULT_NODE_SIZE,
+          placed,
+        )
         rects.push(new Rect(position, Vec2.Zero))
+        placed.push(new Rect(position, DEFAULT_NODE_SIZE))
         return {
           ...options,
           metadata: { ...options.metadata, position: position.xy() },

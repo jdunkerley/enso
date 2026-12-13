@@ -50,6 +50,11 @@ export interface Change {
   old: Box
   /** Whether nodes newly reached are pushed. False for a node moved by hand. */
   adds: boolean
+  /**
+   * The node stopped keeping its area clear (its function frame closed). A node it pushes stays
+   * pushed by it only if the node's home is under what is left of it.
+   */
+  stopsKeepingClear?: boolean | undefined
 }
 export interface Placement {
   pos: Point
@@ -77,6 +82,22 @@ function overlapsY(a: Box, b: Box): boolean {
 }
 function overlaps(a: Box, b: Box): boolean {
   return overlapsX(a, b) && overlapsY(a, b)
+}
+
+/**
+ * Where a node of `size` put at `pos` goes to stay off `areas` (open function frames): below each
+ * area it overlaps, by the largest gap, until it overlaps none. Each area is tried once, so this ends
+ * after as many rounds as there are areas.
+ */
+export function clearOf(pos: Point, size: Point, areas: readonly Box[]): Point {
+  const tried = new Set<Box>()
+  let at = { ...pos }
+  for (;;) {
+    const area = areas.find((a) => !tried.has(a) && overlaps(boxAt(at, size), a))
+    if (!area) return at
+    tried.add(area)
+    at = { x: at.x, y: Math.max(at.y, area.bottom + MAX_GAP) }
+  }
 }
 
 /**
@@ -244,9 +265,10 @@ export function relayout(
 
   /**
    * After the node `id` was moved by hand to `now`: if it keeps its area clear, the nodes it now
-   * overlaps are pushed below it; if it lands on nodes that keep their areas clear, it is pushed
-   * below each it overlaps, until it overlaps none. Either way the pushed node keeps its home, and
-   * returns when the area goes.
+   * overlaps are pushed below it, keep their homes and return when the area goes. If it lands on
+   * nodes that keep their areas clear, it is put below each it overlaps, until it overlaps none
+   * ({@link clearOf}), and that is where the user put it: it has no home to return to when the
+   * area goes, so closing a frame does not reshuffle the nodes arranged while it was open.
    */
   function keepClear(id: string, now: Box) {
     const moved = state.get(id)!
@@ -259,27 +281,15 @@ export function relayout(
         if (pushBy(s, id, push)) queue.push({ id: s.id, old: before, adds: true })
       }
     } else if (!moved.fixed) {
-      // Each area is tried once, so this ends after as many rounds as there are areas. A node that
-      // still overlaps an area then (one it pushes itself, so that it cannot be pushed by it) stays
-      // where the last push put it.
-      const tried = new Set<string>()
-      let pushed = false
-      for (;;) {
-        const at = box(id)!
-        const area = [...state.values()].find(
-          (o) =>
-            o.id !== id &&
-            o.keepsClear &&
-            o.placed &&
-            !tried.has(o.id) &&
-            overlaps(at, boxAt(o.pos, o.size)),
-        )
-        if (!area) break
-        tried.add(area.id)
-        if (moved.displaced?.by.some((e) => e.id === area.id) || pushes(id, area.id)) continue
-        if (pushBy(moved, area.id, push)) pushed = true
+      // An area it pushes, directly or through other nodes, cannot push it: it stays over that one.
+      const areas = [...state.values()]
+        .filter((o) => o.id !== id && o.keepsClear && o.placed && !pushes(id, o.id))
+        .map((o) => boxAt(o.pos, o.size))
+      const pos = clearOf(moved.pos, moved.size, areas)
+      if (pos.y !== moved.pos.y) {
+        moved.pos = pos
+        queue.push({ id, old: now, adds: true })
       }
-      if (pushed) queue.push({ id, old: now, adds: true })
     }
   }
 
@@ -325,6 +335,17 @@ export function relayout(
     return false
   }
 
+  /**
+   * Whether the push of `item` on a node with `home` ends, whatever the gap. An area kept clear and
+   * moved by hand releases what it pushed, and then pushes what it lands on afresh (`keepClear`):
+   * moved down past a node's home, it would otherwise keep that node below it. An area that stops
+   * keeping clear (a frame closing) still pushes a node only if what is left of it covers the home.
+   */
+  function releases(item: Change & { byHand?: boolean }, home: Point, size: Point, now: Box) {
+    if (item.stopsKeepingClear) return !overlaps(now, boxAt(home, size))
+    return item.byHand === true && state.get(item.id)!.keepsClear
+  }
+
   const cap = (state.size + 1) * (state.size + 1) * 4
   let steps = 0
   while (queue.length > 0) {
@@ -349,6 +370,9 @@ export function relayout(
       const before = boxAt(s.pos, s.size)
       let moved = false
       if (s.displaced?.by.some((e) => e.id === item.id)) {
+        if (releases(item, s.displaced.home, s.size, now)) {
+          s.displaced = { ...s.displaced, by: s.displaced.by.filter((e) => e.id !== item.id) }
+        }
         moved = recompute(s)
       } else if (item.adds && grew && !pushes(s.id, item.id)) {
         const atHome = homeBox(s)

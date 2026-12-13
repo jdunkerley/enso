@@ -1272,6 +1272,7 @@ export function createGraphStore(
     setNodeVisualization,
     setNodesVisualization,
     setNodePositions,
+    clearOfOpenFrames: displacement.clearOfFrames,
     setNodeFrame,
     setFrameInputPlace: frames.setInputPlace,
     setFrameDraftSize: frames.setDraftSize,

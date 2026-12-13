@@ -41,13 +41,32 @@ step (cut and paste does that).
 A frame that has never been edited looks as it does today: lines stacked top to
 bottom in code order.
 
-An open frame keeps its area clear, because its lines take clicks: the host
-dropped onto other nodes pushes them below its box (the node, its frame, its
-message and its visualization), and a node dropped onto an open frame is pushed
-below it. Both keep their homes and go back when the frame closes. This is the
+An open frame keeps its area clear, because its lines take clicks. This is the
 one exception to "a node moved by hand pushes nothing new"
 (`2026-11-13-node-displacement-design.md`); found by the first real-engine run
-of PR #997.
+of PR #997, and made precise after the second:
+
+- **The host moved by hand** releases what it pushed, then pushes the nodes its
+  box (the node, its frame, its message and its visualization) lands on below
+  that box. Those keep their homes. A host moved down past a node it had pushed
+  therefore lets that node home at once, as a host moved sideways does.
+- **The frame closing**: the host's box is then its closed node (with its
+  visualization). A node its push holds stays pushed only if that closed box
+  covers the node's home; every other one goes home. A node still pushed keeps
+  pushing what it reaches, by the ordinary rules. This is also what a frame that
+  only grew and closed does: the nodes it pushed return.
+- **A node dropped onto an open frame** is put below each frame it overlaps,
+  until it overlaps none, and that place is where the user put it: it gets no
+  home inside the frame. Closing the frame then moves it nowhere, so it never
+  takes back a spot another node returns to, and the nodes arranged while the
+  frame was open keep their order. Undo is still one step per drop.
+- **A new node** (the component browser's commit, an edge dropped on empty
+  space, a paste, a pop out) whose place falls on an open frame is put below it
+  the same way, and so are nodes created together, clear of each other. It
+  pushes nothing. Creating a node inside a frame is the next step.
+
+With no frame open, none of this applies, and displacement, placement and paste
+are unchanged.
 
 ### Selecting
 

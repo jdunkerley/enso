@@ -158,6 +158,8 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
     }),
   )
   return {
+    /** The module's document: the app's undo manager tracks its `nodes` map. */
+    doc,
     get root() {
       return mod.root() as Ast.MutableBodyBlock
     },

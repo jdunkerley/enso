@@ -4,6 +4,7 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import {
   boxAt,
+  clearOf,
   relayout,
   type Box,
   type Change,
@@ -89,10 +90,17 @@ export function createDisplacement(deps: DisplacementDeps) {
     updates: ReadonlyMap<NodeId, NodeChange>,
     without: ReadonlySet<NodeId>,
     edit?: MutableModule,
-  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box>; present: Set<NodeId> } {
+  ): {
+    nodes: LayoutNode[]
+    oldBoxes: Map<NodeId, Box>
+    present: Set<NodeId>
+    /** The nodes whose open frame `updates` closes. */
+    closing: Set<NodeId>
+  } {
     const nodes: LayoutNode[] = []
     const oldBoxes = new Map<NodeId, Box>()
     const present = new Set<NodeId>()
+    const closing = new Set<NodeId>()
     for (const node of deps.nodes()) {
       present.add(node.id)
       const bare = deps.bareSize(node.id)
@@ -103,6 +111,7 @@ export function createDisplacement(deps: DisplacementDeps) {
       const position = update?.position ?? node.position
       const vis = update && 'vis' in update ? update.vis : node.vis
       const frame = update && 'frame' in update ? update.frame : node.frame
+      if (node.frame != null && frame == null) closing.add(node.id)
       const box = measured ? nodeBox(position, bare, vis, frame) : undefined
       nodes.push({
         id: node.id,
@@ -114,7 +123,7 @@ export function createDisplacement(deps: DisplacementDeps) {
         keepsClear: frame != null,
       })
     }
-    return { nodes, oldBoxes, present }
+    return { nodes, oldBoxes, present, closing }
   }
 
   /** Lay out and write the result. Returns the nodes written. */
@@ -144,12 +153,12 @@ export function createDisplacement(deps: DisplacementDeps) {
     adds: boolean,
     edit?: MutableModule,
   ) {
-    const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
+    const { nodes, oldBoxes, present, closing } = layoutNodes(updates, new Set(), edit)
     const changes = [...updates.keys()]
       .flatMap((id): Change[] => {
         if (!present.has(id)) return [{ id, old: NO_BOX, adds: false }]
         const old = oldBoxes.get(id)
-        return old ? [{ id, old, adds }] : []
+        return old ? [{ id, old, adds, stopsKeepingClear: closing.has(id) }] : []
       })
       // Top to bottom, so the result does not depend on the order of a selection.
       .sort((a, b) => a.old.top - b.old.top)
@@ -163,9 +172,9 @@ export function createDisplacement(deps: DisplacementDeps) {
      * Tidy up). Call this before writing the positions. What they pushed is released, nothing new
      * is pushed, and every node given forgets its home, moved or not: it is where the user put it.
      * An open function frame is the exception (`keepsClear` in `relayout`): a host moved onto nodes
-     * pushes them below its box, and a node moved onto a frame is pushed below it, with the place it
-     * was put as its home. Returns the nodes it placed: a node given that it placed must not be
-     * written at the position given.
+     * pushes them below its box (what it pushed before is released first), and a node moved onto a
+     * frame is put below it, which is then where the user put it. Returns the nodes it placed: a node
+     * given that it placed must not be written at the position given.
      */
     afterMove(positions: ReadonlyMap<NodeId, Vec2>, edit?: MutableModule): ReadonlySet<NodeId> {
       const placed = afterChange(
@@ -174,9 +183,25 @@ export function createDisplacement(deps: DisplacementDeps) {
         edit,
       )
       for (const [id, position] of positions)
-        if (placed.get(id)?.displaced == null && deps.readDisplaced(id, edit) != null)
+        if (!placed.has(id) && deps.readDisplaced(id, edit) != null)
           deps.write(id, { position, displaced: undefined }, edit)
       return new Set(placed.keys() as Iterable<NodeId>)
+    },
+    /**
+     * Where a new node of `size` put at `position` goes to stay off the open function frames: below
+     * each frame it overlaps, as a node dropped there is ({@link clearOf}), and then clear of
+     * `alsoAvoid` too (the nodes created with it). Unchanged where it is clear of every frame.
+     */
+    clearOfFrames: (position: Vec2, size: Vec2, alsoAvoid: Iterable<Box> = []): Vec2 => {
+      const frames: Box[] = []
+      for (const node of deps.nodes()) {
+        const bare = node.frame && deps.bareSize(node.id)
+        if (bare && bare.x > 0 && bare.y > 0)
+          frames.push(nodeBox(node.position, bare, node.vis, node.frame))
+      }
+      if (clearOf(position, size, frames).y === position.y) return position
+      const at = clearOf(position, size, [...frames, ...alsoAvoid])
+      return new Vec2(at.x, at.y)
     },
     /** Lay out after the user removed nodes: what they pushed returns. */
     afterRemoval(ids: Iterable<NodeId>, edit?: MutableModule) {

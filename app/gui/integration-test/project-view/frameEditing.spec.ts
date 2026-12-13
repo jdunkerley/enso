@@ -358,6 +358,81 @@ test.describe('the frame’s node and the nodes around it', () => {
     await expect.poll(() => nodesOverFrame(page, 'result')).toEqual([])
     expect(await moduleCode(page)).toBe(codeBefore)
   })
+
+  /** Whether two page boxes overlap. */
+  function overlap(a: Box, b: Box) {
+    return (
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    )
+  }
+  type Box = Awaited<ReturnType<typeof boxOf>>
+
+  test('the host dropped down onto nodes: closing its frame lets home every node it does not cover', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const names = ['total', 'late', 'folded']
+    const nodes = names.map((name) => editorPage.locateNodes(name))
+    const boxes = () => Promise.all(nodes.map(boxOf))
+    // Where the user left them: the frame opened by hand pushes them, as their homes.
+    const homes = await boxes()
+    await openFrame(page)
+    const host = editorPage.locateNodes('result')
+    const start = await boxOf(host)
+    await dragBy(page, host.locator('.grab-handle'), 0, 420)
+    await expect.poll(async () => (await boxOf(host)).y).toBeGreaterThan(start.y + 400)
+    await expect.poll(() => nodesOverFrame(page, 'result')).toEqual([])
+    const dropped = await boxes()
+    await locate.frameToggle(host).click()
+    await expect(bodyNodes(page)).toHaveCount(0)
+    const closedHost = await boxOf(host)
+    // Every node whose home the closed host does not cover is back home; none is under the host.
+    const free = homes.map((home) => !overlap(home, closedHost))
+    expect(free.filter(Boolean).length).toBeGreaterThan(0)
+    await expect
+      .poll(async () =>
+        (await boxes()).flatMap((box, i) =>
+          free[i] ? [Math.round(box.x - homes[i]!.x), Math.round(box.y - homes[i]!.y)] : [],
+        ),
+      )
+      .toEqual(free.flatMap((isFree) => (isFree ? [0, 0] : [])))
+    for (const box of await boxes()) expect(overlap(box, closedHost)).toBe(false)
+    // Undo takes back the closing alone: the frame and the nodes below it are as after the drop.
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(bodyNodes(page)).toHaveCount(4)
+    await expect
+      .poll(async () => (await boxes()).map((box, i) => Math.round(box.y - dropped[i]!.y)))
+      .toEqual(names.map(() => 0))
+  })
+
+  test('a node created from the host’s output on its frame’s empty area is put below the frame', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const nodeCount = await locate.graphNode(page).count()
+    // From the host's output port, its band on the frame's bottom edge, to the frame's empty area.
+    const frameBox = await boxOf(frame(page).first())
+    const port = { x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height + 10 }
+    const empty = await frameEmptyPoint(page)
+    await page.mouse.move(5, 5)
+    await page.mouse.move(port.x, port.y)
+    await page.mouse.down()
+    await page.mouse.move(empty.x, empty.y, { steps: 10 })
+    await page.mouse.up()
+    const input = locate.componentBrowserInput(page)
+    await expect(input).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+a')
+    // The source, `result.`, is kept in front of what is typed.
+    await page.keyboard.insertText('length')
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+    // A main-graph node: drawn below the frame, not over it.
+    await expect.poll(() => nodesOverFrame(page, 'result')).toEqual([])
+    expect(await moduleCode(page)).toMatch(/\n {4}\w+ = result\.length\n/)
+  })
 })
 
 test.describe('editing a line', () => {
