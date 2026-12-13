@@ -27,8 +27,8 @@ interface PartialVec2 {
 }
 
 /**
- * The ids of the nodes dragged nodes snap to: the others, except the lines of a function frame,
- * which only their frame places.
+ * The ids of the nodes dragged nodes snap to: the others of their block, the lines of the frame of
+ * `frameHost` or, when it is `undefined`, the nodes of the main graph.
  */
 export function snapTargets(
   nodes: {
@@ -36,8 +36,12 @@ export function snapTargets(
     get(id: NodeId): { frameHost: NodeId | undefined } | undefined
   },
   dragged: { has(id: NodeId): boolean },
+  frameHost: NodeId | undefined,
 ): Iterable<NodeId> {
-  return iter.filter(nodes.keys(), (id) => !dragged.has(id) && nodes.get(id)?.frameHost == null)
+  return iter.filter(
+    nodes.keys(),
+    (id) => !dragged.has(id) && nodes.get(id)?.frameHost === frameHost,
+  )
 }
 
 /**
@@ -151,6 +155,8 @@ export function useNodesDragging() {
   interface DraggedNode {
     initialPos: Vec2
     currentPos: Vec2
+    /** The least position the node may be moved to (the edges of its frame), if any. */
+    floor: Vec2 | undefined
   }
   class CurrentDrag {
     draggedNodes: Map<NodeId, DraggedNode>
@@ -170,7 +176,15 @@ export function useNodesDragging() {
         const ids = selection?.isSelected(movedId) ? selection.selected : [movedId]
         for (const id of ids) {
           const node = graph.value.db.nodeIdToNode.get(id)
-          if (node != null) yield [id, { initialPos: node.position, currentPos: node.position }]
+          if (node != null)
+            yield [
+              id,
+              {
+                initialPos: node.position,
+                currentPos: node.position,
+                floor: graph.value.nodePositionFloor(id),
+              },
+            ]
         }
       }
       this.draggedNodes = new Map(draggedNodes())
@@ -253,9 +267,26 @@ export function useNodesDragging() {
       this.releaseUndoStep()
     }
 
+    /**
+     * The offset the nodes are moved by: the pointer's, held back where a node in a frame would
+     * leave it through its left or top edge (the drag stops there, for every dragged node alike).
+     */
+    private clampedOffset(offset: Vec2): Vec2 {
+      let { x, y } = offset
+      for (const { initialPos, floor } of this.draggedNodes.values()) {
+        if (floor == null) continue
+        x = Math.max(x, floor.x - initialPos.x)
+        y = Math.max(y, floor.y - initialPos.y)
+      }
+      return new Vec2(x, y)
+    }
+
     private createSnapGrid() {
+      const [first] = this.draggedNodes.keys()
+      const frameHost =
+        first != null ? graph.value.db.nodeIdToNode.get(first)?.frameHost : undefined
       const nonDraggedRects = computed(() => {
-        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes)
+        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes, frameHost)
         return Array.from(targets, (id) => graph.value.nodeRects.get(id)!)
       })
       return new SnapGrid(nonDraggedRects)
@@ -270,7 +301,7 @@ export function useNodesDragging() {
           if (node.position.distanceSquared(dragged.currentPos) > 1.0) {
             this.draggedNodes.delete(id)
           } else {
-            dragged.currentPos = dragged.initialPos.add(snappedOffset.value)
+            dragged.currentPos = dragged.initialPos.add(this.clampedOffset(snappedOffset.value))
             graph.value.setNodePosition(id, dragged.currentPos)
           }
         }

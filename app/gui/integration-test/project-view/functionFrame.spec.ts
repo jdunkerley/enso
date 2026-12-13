@@ -48,9 +48,19 @@ const RETURN_GAP = 36
 /** The height of an input chip (`FrameInputChip.vue`, 24px with its border) in scene px. */
 const CHIP_HEIGHT = 24
 
+/** The module's code, read from the code editor (opened if needed). */
+async function codeOf(page: Page): Promise<string> {
+  if (!(await page.locator('.CodeEditor').isVisible())) {
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeVisible()
+  }
+  return page.evaluate(() => (window as any).__codeEditorApi.textContent())
+}
+
 /**
- * A lambda written as an argument opens into a read-only frame of nodes below its node (spec:
- * `docs/superpowers/specs/2026-12-10-function-frames-design.md`, delivery step 3).
+ * A lambda written as an argument opens into a frame of nodes below its node (spec:
+ * `docs/superpowers/specs/2026-12-10-function-frames-design.md`, delivery step 3). Editing inside
+ * it is in `frameEditing.spec.ts`.
  */
 test.describe('Function frames', () => {
   test.afterEach(restoreMockMainFile)
@@ -120,9 +130,10 @@ test.describe('Function frames', () => {
     await expect.poll(() => mockCallSampleCall()).toBe(3)
     await expect(stepper.getByRole('button', { name: 'Next call' })).toBeDisabled()
 
-    // The body nodes are read-only: a click selects nothing and opens no editor.
+    // A click on a body node selects it, as on any node, and opens no editor.
     await bodyNodes(page).nth(0).click()
-    await expect(selectedNodes(page)).toHaveCount(0)
+    await expect(selectedNodes(page)).toHaveCount(1)
+    await expect(componentBrowser(page)).toBeHidden()
 
     await frameToggle(result).click()
     await expect(bodyNodes(page)).toHaveCount(0)
@@ -631,7 +642,7 @@ test.describe('Function frames', () => {
     await expect(frameFailedChip(frame(page))).toHaveCount(0)
   })
 
-  test('hover works in a body node, editing does not', async ({ editorPage, page }) => {
+  test('hover works in a body node, and a click selects it', async ({ editorPage, page }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     const node = bodyNodes(page).nth(0)
     await expect(node).toContainText(ITEM_RATE)
@@ -639,18 +650,12 @@ test.describe('Function frames', () => {
     // Hover reaches the widgets: ports highlight, tooltips show.
     await port.hover({ timeout: 3000 })
     await expect.poll(() => port.evaluate((el) => el.matches(':hover'))).toBe(true)
-
-    // But nothing edits the lambda, drags the node or selects it.
-    const before = await node.boundingBox()
-    await port.click()
-    await port.dblclick()
-    await page.keyboard.type('x')
-    await page.mouse.down()
-    await page.mouse.move((before?.x ?? 0) + 150, (before?.y ?? 0) + 80, { steps: 5 })
-    await page.mouse.up()
-    await expect(node).toContainText(ITEM_RATE)
-    await expect(selectedNodes(page)).toHaveCount(0)
-    expect(await node.boundingBox()).toEqual(before)
+    // A click selects the node, as on the main graph, and changes no code.
+    const before = await codeOf(page)
+    await node.locator('.grab-handle').click()
+    await expect(selectedNodes(page)).toHaveCount(1)
+    await expect(node).toBeSelected()
+    expect(await codeOf(page)).toBe(before)
     await expect(bodyNodes(page)).toHaveCount(2)
   })
 })
@@ -712,19 +717,19 @@ test.describe('Function frames: editing widgets', () => {
     },
   })
 
-  test('the widgets of a body node take no editing input', async ({ editorPage, page }) => {
+  test('a text widget of a body node edits the lambda', async ({ editorPage, page }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     const node = bodyNodes(page).nth(0)
     await expect(node).toContainText('abc')
     const text = node.getByText('abc')
     await text.click()
-    await text.dblclick()
+    await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.type('xyz')
     await page.keyboard.press('Enter')
-    await expect(node).toContainText('abc')
-    await expect(node).not.toContainText('xyz')
-    expect(await containsFocus(bodyNodes(page))).toBe(false)
-    await expect(selectedNodes(page)).toHaveCount(0)
+    await expect(node).toContainText('xyz')
+    await expect.poll(() => codeOf(page)).toContain('        label = "xyz"')
+    // The node the widget belongs to is selected, as on the main graph.
+    await expect(node).toBeSelected()
   })
 })
 
@@ -749,25 +754,26 @@ test.describe('Function frames: comments and overrides of a body line', () => {
     },
   })
 
-  test('the comment of a body line is shown and cannot be edited', async ({ editorPage, page }) => {
+  test('the comment of a body line is shown and edited in the lambda', async ({
+    editorPage,
+    page,
+  }) => {
     await frameToggle(editorPage.locateNodes('result')).click()
     const body = bodyNodes(page)
     await expect(body).toHaveCount(2)
     const comment = body.nth(0).getByTestId('graph-node-comment-content')
     await expect(comment).toContainText('a comment on the line')
     await comment.click()
-    await page.keyboard.type('XYZ')
-    await page.keyboard.press('Backspace')
-    await expect(comment).toContainText('a comment on the line')
-    await expect(comment).not.toContainText('XYZ')
-    await page.keyboard.press('ControlOrMeta+`')
-    await expect(page.locator('.CodeEditor')).toBeVisible()
-    const text: string = await page.evaluate(() => (window as any).__codeEditorApi.textContent())
-    expect(text).toContain('## a comment on the line')
-    expect(text).not.toContain('XYZ')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' XYZ')
+    await page.keyboard.press('Enter')
+    await expect(comment).toContainText('a comment on the line XYZ')
+    await expect
+      .poll(() => codeOf(page))
+      .toContain('        ## a comment on the line XYZ\n        gross = item * 2')
   })
 
-  test('the comment editor of a body line takes no input, even when focused by a script', async ({
+  test('the comment editor of a body line takes input when focused by a script', async ({
     editorPage,
     page,
   }) => {
@@ -777,20 +783,13 @@ test.describe('Function frames: comments and overrides of a body line', () => {
     const comment = body.nth(0).getByTestId('graph-node-comment-content')
     await expect(comment).toContainText('a comment on the line')
     await comment.evaluate((el) => (el as HTMLElement).focus())
+    expect(await comment.getAttribute('contenteditable')).toBe('true')
+    await page.keyboard.press('End')
     await page.keyboard.type('XYZ')
-    await page.evaluate(async () => {
-      const target = document.activeElement
-      const data = new DataTransfer()
-      data.setData('text/plain', 'PASTED')
-      target?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
-    })
-    await page.keyboard.press('Backspace')
-    await page.waitForTimeout(300)
-    await expect(comment).toHaveText('a comment on the line')
-    expect(await comment.getAttribute('contenteditable')).not.toBe('true')
+    await expect(comment).toHaveText('a comment on the lineXYZ')
   })
 
-  test('the Fix Import action is not offered on the message of a body line', async ({
+  test('the Fix Import action is offered on the message of a body line', async ({
     editorPage,
     page,
   }) => {
@@ -811,11 +810,10 @@ test.describe('Function frames: comments and overrides of a body line', () => {
     ])
     const message = body.nth(0).locator('.GraphNodeMessage')
     await expect(message).toContainText('references a library')
-    await expect(message.locator('.fixImportButton')).toHaveCount(0)
-    await expect(message.locator('.copyButton')).toHaveCount(1)
+    await expect(message.locator('.fixImportButton')).toHaveCount(1)
   })
 
-  test('a context menu over a table inside a body node never reaches the table', async ({
+  test('a context menu over a table inside a body node reaches the table', async ({
     editorPage,
     page,
   }) => {
@@ -834,7 +832,7 @@ test.describe('Function frames: comments and overrides of a body line', () => {
       grid.remove()
       return seen
     })
-    expect(reached).toBe(false)
+    expect(reached).toBe(true)
   })
 })
 
@@ -858,7 +856,7 @@ test.describe('Function frames: keyboard', () => {
     },
   })
 
-  test('Tab does not reach an editing widget of a body node, and typing changes nothing', async ({
+  test('Tab reaches an editing widget of a body node, as of any node', async ({
     editorPage,
     page,
   }) => {
@@ -869,19 +867,12 @@ test.describe('Function frames: keyboard', () => {
     const number = body.nth(0).getByRole('textbox')
     await expect(number).toHaveValue('2')
     const insideBody = () => containsFocus(body)
-    // Walk the whole tab order twice, typing at every stop.
-    for (let i = 0; i < 40; i++) {
+    let reached = false
+    for (let i = 0; i < 60 && !reached; i++) {
       await page.keyboard.press('Tab')
-      expect(await insideBody()).toBe(false)
-      await page.keyboard.type('7')
-      await page.keyboard.press('ArrowUp')
-      await page.keyboard.press('Backspace')
+      reached = await insideBody()
     }
-    await page.keyboard.press('Enter')
-    await expect(number).toHaveValue('2')
-    await expect(body.nth(1).getByRole('textbox')).toHaveValue('1')
-    await expect(body.nth(0)).toContainText('item')
-    await expect(body).toHaveCount(2)
+    expect(reached).toBe(true)
   })
 })
 
@@ -1670,7 +1661,7 @@ test.describe('Function frames: the host edge', () => {
     return page.evaluate(() => (window as any).__codeEditorApi.textContent())
   }
 
-  test('an edge dropped on a port of a body node changes nothing: the body is read-only', async ({
+  test('an edge into a body node from a node that uses the host, or from the host, is a cycle and is refused', async ({
     editorPage,
     page,
   }) => {
@@ -1692,8 +1683,7 @@ test.describe('Function frames: the host edge', () => {
     await page.mouse.down()
     const to = await target()
     await page.mouse.move(to.x, to.y, { steps: 8 })
-    // The port does not take the edge: it is not a drop target.
-    await expect(body.nth(0).locator('.WidgetPort.newToConnect')).toHaveCount(0)
+    // `total` takes the host's result: used in the host's own lambda, it would need itself.
     await page.mouse.up()
     await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
     await page.waitForTimeout(300)
@@ -1750,7 +1740,9 @@ test.describe('Function frames: the host edge', () => {
       // The node is gone, and the use of its name is a blank, as for any use of a deleted node.
       expect(after).not.toContain('rate = 1.2')
       expect(after).not.toContain('item * rate')
-      expect(after).toContain('gross = item *')
+      // With the frame open, the use is removed through the line's widget, as a use on the main
+      // graph is (the operand goes); closed, the lambda has no widget and the use is blanked.
+      expect(after).toMatch(open ? /\n {8}gross = item\n/ : /\n {8}gross = item \* _\n/)
     })
   }
 
@@ -1758,11 +1750,6 @@ test.describe('Function frames: the host edge', () => {
   // selected it, and a body node stops the pointer from reaching the canvas), so Delete removed the
   // whole host line. A click inside the frame clears the selection, as a click on the canvas does.
   const insideTargets: { name: string; target: (page: Page) => Locator }[] = [
-    { name: 'a body node', target: (page) => bodyNodes(page).first() },
-    {
-      name: 'a widget of a body node',
-      target: (page) => bodyNodes(page).first().locator('.WidgetPort').first(),
-    },
     { name: 'the frame background', target: (page) => frame(page) },
     { name: 'the return chip', target: (page) => frameReturn(page) },
     { name: 'the call picker', target: (page) => frameStepper(page) },
@@ -1789,6 +1776,41 @@ test.describe('Function frames: the host edge', () => {
       await page.keyboard.press('Backspace')
       await page.waitForTimeout(300)
       expect(await moduleCode(page)).toBe(before)
+    })
+  }
+
+  // A click on a line of the body selects that line, as a click on a node does: Delete then deletes
+  // it, never the host.
+  const lineTargets: { name: string; target: (page: Page) => Locator }[] = [
+    { name: 'a body node', target: (page) => bodyNodes(page).first().locator('.grab-handle') },
+    {
+      name: 'a widget of a body node',
+      target: (page) => bodyNodes(page).first().locator('.WidgetToken').first(),
+    },
+  ]
+  for (const { name, target, host } of lineTargets.flatMap((t) => [
+    { ...t, host: false },
+    { ...t, name: `${t.name} (the host selected before)`, host: true },
+  ])) {
+    test(`a click on ${name} of an open frame selects that line, and Delete deletes only it`, async ({
+      editorPage,
+      page,
+    }) => {
+      await frameToggle(editorPage.locateNodes('result')).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      if (host) {
+        await locate.graphNodeIcon(locate.graphNodeByBinding(page, 'result')).click()
+        await expect(selectedNodes(page)).toHaveCount(1)
+      }
+      await target(page).click()
+      await expect(selectedNodes(page)).toHaveCount(1)
+      await expect(bodyNodes(page).first()).toBeSelected()
+      await page.keyboard.press(DELETE_KEY)
+      await expect(bodyNodes(page)).toHaveCount(1)
+      const after = await moduleCode(page)
+      expect(after).not.toContain('gross = item * rate')
+      expect(after).toContain('result = prices.map item->')
+      await expect(editorPage.locateNodes('result')).toHaveCount(1)
     })
   }
 

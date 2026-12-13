@@ -106,12 +106,20 @@ test.each`
   },
 )
 
-test('nodes to snap to: not the dragged ones, nor the lines of a function frame', () => {
+test('nodes to snap to: the others of the dragged nodes’ block, not the dragged ones', () => {
   const nodes = new Map<NodeId, { frameHost: NodeId | undefined }>([
     [id('a'), { frameHost: undefined }],
     [id('dragged'), { frameHost: undefined }],
     [id('host'), { frameHost: undefined }],
     [id('line'), { frameHost: id('host') }],
+    [id('draggedLine'), { frameHost: id('host') }],
+    [id('otherFrame'), { frameHost: id('a') }],
   ])
-  expect([...snapTargets(nodes, new Set([id('dragged')]))]).toEqual([id('a'), id('host')])
+  // On the main graph: its nodes, the host among them, not the lines of a frame.
+  expect([...snapTargets(nodes, new Set([id('dragged')]), undefined)]).toEqual([
+    id('a'),
+    id('host'),
+  ])
+  // In a frame: the other lines of that frame only.
+  expect([...snapTargets(nodes, new Set([id('draggedLine')]), id('host'))]).toEqual([id('line')])
 })

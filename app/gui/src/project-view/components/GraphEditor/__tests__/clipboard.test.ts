@@ -1,4 +1,4 @@
-import type { Node } from '$/providers/openedProjects/graph'
+import type { Node, NodeId } from '$/providers/openedProjects/graph'
 import testCases from '@/components/GraphEditor/__tests__/clipboardTestCases.json' with { type: 'json' }
 import {
   copiedNodeMetadata,
@@ -8,6 +8,7 @@ import {
 } from '@/components/GraphEditor/graphClipboard'
 import { Ast } from '@/util/ast'
 import { nodeDocumentationText, nodeFromAst } from '@/util/ast/node'
+import { Vec2 } from '@/util/data/vec2'
 import { Blob } from 'node:buffer'
 import { expect, test } from 'vitest'
 import { assertDefined } from 'ydoc-shared/util/assert'
@@ -128,4 +129,26 @@ test('a copied node does not carry the place it was pushed from', () => {
     colorOverride: '#ff0000',
   })
   expect(metadata.displaced).toBeDefined()
+})
+
+test('a copied line of a function frame carries where it is drawn, not its place in the frame', async () => {
+  const lines = ['a = item * 2', 'a + 1'].map((code, index) => {
+    const root = [...Ast.parseBlock(code).statements()][0]!
+    // Saved relative to the frame; the second line has no place of its own (it is stacked).
+    if (index === 0) root.setNodeMetadata({ position: { x: 10, y: 20 } })
+    const node = nodeFromAst(root, false)
+    assertDefined(node)
+    return {
+      ...node,
+      frameHost: 'host' as NodeId,
+      position: new Vec2(300 + index * 50, 400 + index * 80),
+    } as Node
+  })
+  const clipboardItem = clipboardItemFromTypes(nodesToClipboardData(lines))
+  const pasted = await nodesFromClipboardContent([clipboardItem])
+  expect(pasted.map((node) => node.expression)).toEqual(['item * 2', 'a + 1'])
+  expect(pasted.map((node) => node.metadata?.position)).toEqual([
+    { x: 300, y: 400 },
+    { x: 350, y: 480 },
+  ])
 })

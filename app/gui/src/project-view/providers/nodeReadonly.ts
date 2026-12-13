@@ -4,10 +4,10 @@ const NODE_READONLY: InjectionKey<Readonly<Ref<boolean>>> = Symbol('node read-on
 const NEVER = ref(false)
 
 /**
- * A node inside a function frame is read-only. `GraphNode` provides whether it is, and everything
- * under it that can edit consumes it at its edit entry point (the comment's editor, the message's
- * actions, the table's menus). The graph store also refuses to write for a body node's id
- * (`isFrameBodyNode`), so a control that forgets to ask cannot write.
+ * Whether a node is read-only: provided under a `GraphNode` that must not be edited, and consumed
+ * by everything under it that can edit, at its edit entry point (the comment's editor, the message's
+ * actions). No node is read-only at present (the lines of a function frame are edited as any node),
+ * so nothing provides it and it is false everywhere.
  */
 export function provideNodeReadonly(readonly: Readonly<Ref<boolean>>) {
   provide(NODE_READONLY, readonly)

@@ -1,4 +1,4 @@
-/** @file The widget updates of a node's widget tree: a body node of a function frame is read-only. */
+/** @file The widget updates of a node's widget tree: a body node of a function frame takes them as any node. */
 import type { NodeId } from '$/providers/openedProjects/graph'
 import type { WidgetUpdate } from '$/providers/openedProjects/widgetRegistry'
 import ComponentWidgetTree from '@/components/GraphEditor/ComponentWidgetTree.vue'
@@ -80,11 +80,11 @@ test('a direct interaction selects an ordinary node', () => {
   expect(mocks.setSelection).toHaveBeenCalledExactlyOnceWith(new Set([HOST]))
 })
 
-test('an update of a body node of a function frame selects nothing, with or without a code change', () => {
+test('an update of a body node of a function frame is applied and selects it, as for any node', () => {
   const update = updateCallbackOf(BODY)
   expect(update({ directInteraction: true }).ok).toBe(true)
   expect(
     update({ directInteraction: true, portUpdate: { origin: 'p' as never, value: '1' } }).ok,
-  ).toBe(false)
-  expect(mocks.setSelection).not.toHaveBeenCalled()
+  ).toBe(true)
+  expect(mocks.setSelection).toHaveBeenCalledWith(new Set([BODY]))
 })

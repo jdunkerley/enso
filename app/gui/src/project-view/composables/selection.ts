@@ -28,6 +28,15 @@ interface BaseSelectionOptions<T> {
    * node with its frame open).
    */
   pointHit?: (element: T) => boolean
+  /**
+   * The scope an element is in. A selection holds elements of one scope: a brush selects only the
+   * elements of the scope at its starting point (`scopeAt`), and a selection extended by a click or
+   * a brush drops what it held of another scope. Scopes are compared with `===`; by default every
+   * element is in the same one.
+   */
+  scopeOf?: (element: T) => unknown
+  /** The scope of the area at a point of the scene, where a brush starts: see `scopeOf`. */
+  scopeAt?: (point: Vec2) => unknown
 }
 /** How far, in screen pixels, a press may move and still be a click for `pointHit`. */
 const CLICK_SLOP_PX = 4
@@ -72,6 +81,8 @@ export function useSelection<T, PackedT>(
     onDeselected: () => {},
     toSorted: identity,
     pointHit: () => true,
+    scopeOf: () => undefined,
+    scopeAt: () => undefined,
   }
   const PACKING_DEFAULTS: SelectionPackingOptions<T, T> = {
     pack: (element: T) => element,
@@ -99,6 +110,8 @@ function useSelectionImpl<T, PackedT>(
     onDeselected,
     toSorted,
     pointHit,
+    scopeOf,
+    scopeAt,
   }: Required<BaseSelectionOptions<T>>,
   { pack, unpack }: SelectionPackingOptions<T, PackedT>,
 ) {
@@ -144,12 +157,32 @@ function useSelectionImpl<T, PackedT>(
     }
   }
 
+  /**
+   * The scope of the change being made: the clicked elements', or the area's where the brush
+   * started. `null` while it is not known (a brush that has not moved yet).
+   */
+  const changeScope = computed<{ scope: unknown } | null>(() => {
+    const clicked = overrideElemsToSelect.value
+    if (clicked != null) {
+      const first = set.first(clicked)
+      return first !== undefined ? { scope: scopeOf(first) } : null
+    }
+    return anchor.value != null ? { scope: scopeAt(anchor.value) } : null
+  })
+
+  /** The selection the change starts from, without what it holds of another scope. */
+  function initialInScope(): Set<T> {
+    const change = changeScope.value
+    if (change == null) return initiallySelected
+    return set.from(iter.filter(initiallySelected, (id) => scopeOf(id) === change.scope))
+  }
+
   function execAdd() {
-    setSelection(new Set([...initiallySelected, ...elementsToSelect.value]))
+    setSelection(new Set([...initialInScope(), ...elementsToSelect.value]))
   }
 
   function execRemove() {
-    const newSelection = new Set([...initiallySelected])
+    const newSelection = new Set([...initialInScope()])
     for (const t of elementsToSelect.value) newSelection.delete(t)
     setSelection(newSelection)
   }
@@ -172,15 +205,16 @@ function useSelectionImpl<T, PackedT>(
     add: execAdd,
     remove: execRemove,
     toggle() {
-      const numCommon = intersectionSize(initiallySelected, elementsToSelect.value)
+      const numCommon = intersectionSize(initialInScope(), elementsToSelect.value)
       const adding = numCommon * 2 <= elementsToSelect.value.size
       if (adding) execAdd()
       else execRemove()
     },
     invert() {
-      const newSelection = new Set(initiallySelected)
+      const initial = initialInScope()
+      const newSelection = new Set(initial)
       for (const id of elementsToSelect.value) {
-        if (initiallySelected.has(id)) newSelection.delete(id)
+        if (initial.has(id)) newSelection.delete(id)
         else newSelection.add(id)
       }
       setSelection(newSelection)
@@ -206,8 +240,10 @@ function useSelectionImpl<T, PackedT>(
     // A click is a brush that has hardly moved: a press that slips by a pixel or two (a trackpad)
     // is still a click, not a drag over whatever is under it.
     const isPoint = Math.hypot(a.x - b.x, a.y - b.y) * navigator.scale < CLICK_SLOP_PX
+    const scope = scopeAt(b)
     for (const [id, rect] of elementRects) {
       if (isPoint && !pointHit(id)) continue
+      if (scopeOf(id) !== scope) continue
       const rectLeft = rect.pos.x
       const rectRight = rectLeft + rect.size.x
       const rectTop = rect.pos.y
@@ -258,8 +294,15 @@ function useSelectionImpl<T, PackedT>(
     // === Selected nodes ===
     /** The valid currently-selected elements, in the order defined by `toSorted`, if provided. */
     selected,
+    /**
+     * Select every element of the scope of the current selection (with nothing selected, those whose
+     * scope is `undefined`).
+     */
     selectAll: () => {
+      const first = set.first(selected.value)
+      const scope = first !== undefined ? scopeOf(first) : undefined
       for (const id of elementRects.keys()) {
+        if (scopeOf(id) !== scope) continue
         const packed = pack(id)
         if (packed) rawSelected.add(packed)
       }

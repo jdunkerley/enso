@@ -125,8 +125,8 @@ The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
 A lambda written as an argument (`prices.map item-> …`) opens into a frame
 attached to its node (spec
-`docs/superpowers/specs/2026-12-10-function-frames-design.md`). Read-only for
-now (#977):
+`docs/superpowers/specs/2026-12-10-function-frames-design.md`; editing inside
+it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
 
 - **The model** is `$/providers/openedProjects/graph/functionFrame.ts`
   (`functionFrameOf`: the first lambda-literal argument of the node's outermost
@@ -134,35 +134,45 @@ now (#977):
   (`{ open, call }`) is saved in the file and is the only state.
 - **Body nodes are real graph-database nodes** (`frameHost` set), created by
   `GraphDb.updateNodes` while the frame is open, so values, hover and
-  visualizations work unchanged. Their `position` is not metadata: the graph
-  store lays them out (`frameLayout.ts`, `frames.ts`) and writes it in memory. A
-  saved position is never read for them: the lines are always stacked top to
-  bottom in code order (they cannot be dragged, and the file records
-  `position: [0, 0]` for a node with a visualization and no position, which once
-  piled every line on the first slot). `layoutFrame` can still place a line at a
-  given position, clamped into the body's area, but the store passes none; the
-  frame is the union of its parts. They are read-only: anything that iterates
-  `nodeIdToNode` for editing or for layout must skip them
-  (`node.frameHost != null`). Selection (`isValid`), displacement, tidy up, the
-  snap grid, the appearance cache, collapsing (a body node counts as its host),
-  the MCP tools (the lambda is part of the host's code) and the store's
-  `deleteNodes`, `setNodeContent`, `setNodePosition(s)`, `setNodeHeight`,
-  `overrideNodeColor` and `setNodeDisplayMode` do. `getIdentDefiningNode` finds
-  the nodes of the graph only. A frame's body reads its values from the engine's
-  snapshot of the frame's call (`GraphDb.getExpressionInfo` reads
-  `executionContext.frameSamples`, never the value registry, for a body
-  expression that the sample lists; an id it does not list (inside a nested
-  lambda of a line, say) is what the engine reports by itself, in the registry;
-  so does the node message; both roots of a line with a Write prefix, outer and
-  inner, are resolved through the sample). Expressions that did not run in the
-  sampled call are `Pending` with the reason; while the call is awaited, or the
-  lambda did not run (not evaluated, not found, no calls), they are `Pending`
-  and the body nodes are dimmed with no message or visualization
-  (`graph.frameBodyValuesHidden`). The type and method call stay (the last ones
-  known): widgets, ports and colour are laid out from them, so a body node keeps
-  its size while a step is awaited and stepping lays out nothing. Only when the
-  lambda did not run is a body visualization's room given up
-  (`graph.frameBodyNotRun`). A node that has held no lambda for a second
+  visualizations work unchanged. **Editing inside a frame is editing**: a body
+  node is selected, moved, edited, connected, deleted and copied through the
+  same functions as any node. A node's line is in a _block_ (`GraphDb.blockOf`:
+  the method's body, or one open frame's lambda); `pickInCodeOrder`,
+  `ensureCorrectNodeOrder` (an outside value used in a body orders the host),
+  `deleteNodes` (emptying a body leaves `item-> item`) and `nodeDependents` work
+  per block, and `inScope` (a body's values do not leave it) is checked where a
+  connection is validated (`isPortEnabled`, `GraphEdges`). A selection holds one
+  block (`scopeOf`/`scopeAt` in `useSelection`). What a body node does not do is
+  refused by action: entered, collapsed, its Write toggle, holding a frame, tidy
+  up, the MCP tools, and creating a node from it (the next step). A body node's
+  place is node metadata like any node's, but **relative to the frame's content
+  origin** (the left end of the row's bottom edge, `layout.contentOrigin`),
+  never negative; `position` in memory is absolute (`frames.ts` lays it out from
+  `Node.framePosition`, and `setNodePosition` converts back and puts the node
+  there at once). `layoutFrame` takes the places as input and stacks the lines
+  without one below them; the first place saved in a frame saves its other
+  lines' places too, so nothing jumps. A frame no one edited saves nothing and
+  is stacked in code order. A saved `(0, 0)` is no place (the file's placeholder
+  for a node with a visualization and no position, `nodeMetadataToFile`): the
+  GUI never saves an `x` below `BODY_MIN_X`. Anything that iterates
+  `nodeIdToNode` for layout must still skip body nodes
+  (`node.frameHost != null`): displacement, tidy up, the appearance cache,
+  collapsing (a body node counts as its host) and the MCP tools do.
+  `getIdentDefiningNode` finds the nodes of the graph only. A frame's body reads
+  its values from the engine's snapshot of the frame's call
+  (`GraphDb.getExpressionInfo` reads `executionContext.frameSamples`, never the
+  value registry, for a body expression that the sample lists; an id it does not
+  list (inside a nested lambda of a line, say) is what the engine reports by
+  itself, in the registry; so does the node message; both roots of a line with a
+  Write prefix, outer and inner, are resolved through the sample). Expressions
+  that did not run in the sampled call are `Pending` with the reason; while the
+  call is awaited, or the lambda did not run (not evaluated, not found, no
+  calls), they are `Pending` and the body nodes are dimmed with no message or
+  visualization (`graph.frameBodyValuesHidden`). The type and method call stay
+  (the last ones known): widgets, ports and colour are laid out from them, so a
+  body node keeps its size while a step is awaited and stepping lays out
+  nothing. Only when the lambda did not run is a body visualization's room given
+  up (`graph.frameBodyNotRun`). A node that has held no lambda for a second
   (`staleFrameMetadata.ts`, counted from the last change; never while its code
   has a syntax error) loses its `frame` metadata. Editing the lambda in the code
   editor passes through states without one, and the frame survives those.
@@ -188,10 +198,11 @@ now (#977):
   display-only `return` chip (`graph.frameOutputEdges`, a fixed target); nothing
   inside the frame is linked to the port. When the host's message (shown in
   full) or visualization hangs below the frame, the rectangle reaches down past
-  them, so the host's edges never run through them. Edges in a frame are not
-  clickable. Other nodes' edges are not routed around a frame: one that runs
-  down the same column (`prices` to a node below the host) passes behind it, as
-  behind any node, and is not the host's edge.
+  them, so the host's edges never run through them. A parameter chip is its
+  value's output port: pressing it starts an edge (`FrameInputChip`). Other
+  nodes' edges are not routed around a frame: one that runs down the same column
+  (`prices` to a node below the host) passes behind it, as behind any node, and
+  is not the host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every

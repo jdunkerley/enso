@@ -10,7 +10,7 @@ import {
 import { panelEquals, useContainerData } from '$/providers/container'
 import { useOpenedProjects } from '$/providers/openedProjects'
 import type { Node, NodeId } from '$/providers/openedProjects/graph'
-import { isInputNode, nodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { isInputNode, nodeId, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   requiredImportsForTypeName,
   type RequiredImport,
@@ -226,12 +226,14 @@ const nodeSelection = provideGraphSelection(
   graphStore.nodeRects,
   graphStore.isPortEnabled,
   {
-    // A node inside a function frame is read-only: it cannot be selected, so not moved or deleted.
-    isValid: (id) =>
-      graphStore.db.isNodeId(id) && graphStore.db.nodeIdToNode.get(id)?.frameHost == null,
+    isValid: (id) => graphStore.db.isNodeId(id),
     // The rectangle of a node with its frame open holds the frame: a click in the frame is no click
     // on the node (that selects through the node's own events), or Delete would remove the host.
     pointHit: (id) => !graphStore.openFrames.has(id),
+    // One scope per selection: the method's nodes (the host of a frame among them), or the lines of
+    // one open frame. Every action on a selection then has one meaning.
+    scopeOf: (id) => frameScope(graphStore.db.blockOf(id)),
+    scopeAt: (point) => frameScope(graphStore.blockAt(point)),
     onSelected: (id) => graphStore.db.moveNodeToTop(id),
     onSoleSelected: (id) => graphStore.db.moveNodeToTop(id),
     toSorted: (ids) => {
@@ -250,6 +252,17 @@ const nodeSelection = provideGraphSelection(
     },
   },
 )
+
+/** A selection's scope: the host of the frame whose lines are selected, `undefined` for the method. */
+function frameScope(block: NodeBlock): NodeId | undefined {
+  return block.kind === 'frame' ? block.host : undefined
+}
+
+/** Whether the selection is of lines of a function frame. */
+function selectionInFrame(): boolean {
+  const first = set.first(nodeSelection.selected)
+  return first != null && graphStore.isFrameBodyNode(first)
+}
 
 // Clear selection whenever the graph view is switched.
 watch(
@@ -442,7 +455,8 @@ const actionHandlers = registerHandlers({
     // TODO: Unify with handler in GraphNode.
     action: () => {
       const selectedNode = set.first(nodeSelection.selected)
-      if (selectedNode) {
+      // A line of a function frame is part of its host's code: there is no method call to enter.
+      if (selectedNode && !graphStore.isFrameBodyNode(selectedNode)) {
         stackNavigator.enterNode(selectedNode)
       }
     },
@@ -450,7 +464,9 @@ const actionHandlers = registerHandlers({
   'graph.startProfiling': { action: () => void projectStore.lsRpcConnection.profilingStart(true) },
   'graph.stopProfiling': { action: () => void projectStore.lsRpcConnection.profilingStop() },
   'graph.openComponentBrowser': {
-    enabled: () => graphNavigator.sceneMousePos != null && !componentBrowserOpened.value,
+    // A node is not yet created in a function frame: with its lines selected, nothing opens.
+    enabled: () =>
+      graphNavigator.sceneMousePos != null && !componentBrowserOpened.value && !selectionInFrame(),
     action: () => createWithComponentBrowser(fromSelection() ?? { placement: { type: 'mouse' } }),
   },
   'graph.selectAll': { action: () => nodeSelection.selectAll() },
@@ -814,6 +830,9 @@ function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[
 }
 
 function createNodeFromPort(id: Ast.AstId) {
+  // A node is not yet created in a function frame, and the value of one of its lines (or of its
+  // parameters) means nothing outside it.
+  if (graphStore.sourceBlock(id).kind === 'frame') return
   const srcNode = graphStore.db.getPatternExpressionNodeId(id)
   if (srcNode == null) {
     console.error('Impossible happened: Double click on port not belonging to any node: ', id)
@@ -823,6 +842,8 @@ function createNodeFromPort(id: Ast.AstId) {
 }
 
 function handleEdgeDrop(source: Ast.AstId, position: Vec2) {
+  // As `createNodeFromPort`: no node is created from a value of a function frame.
+  if (graphStore.sourceBlock(source).kind === 'frame') return
   createWithComponentBrowser({ placement: { type: 'fixed', position }, sourcePort: source })
 }
 
@@ -842,6 +863,8 @@ function collapseDeps(): CollapseDeps {
 }
 
 function collapseNodes(nodes: Node[]) {
+  // The lines of a function frame are part of their host's code: they are not collapsed.
+  if (nodes.some((node) => node.frameHost != null)) return
   const selected = nodes.filter(({ type }) => type === 'component').map(nodeId)
   if (selected.length == 0) return
   try {

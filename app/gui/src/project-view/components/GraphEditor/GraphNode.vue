@@ -5,7 +5,6 @@ const MENU_CLOSE_TIMEOUT_MS = 300
 </script>
 
 <script setup lang="ts">
-import { provideNodeReadonly } from '@/providers/nodeReadonly'
 import { hostBoxSize } from '$/providers/openedProjects/graph/frameLayout'
 import {
   useCurrentProject,
@@ -105,64 +104,12 @@ function closeFrame() {
   graph.setNodeFrame(nodeId.value, { open: false, call: props.node.frame?.call ?? 1 })
 }
 /**
- * A node inside a function frame is read-only: it cannot be edited, dragged, selected (so not
- * deleted) or connected. Hover and its visualization work as for any node.
+ * The node is a line of a function frame's lambda. It is edited, moved, selected and connected as
+ * any node; what it cannot do is listed where it is refused (entered, collapsed, recorded, and, for
+ * now, a node created from it).
  */
-const readonly = computed(() => props.node.frameHost != null)
-provideNodeReadonly(readonly)
+const inFrame = computed(() => props.node.frameHost != null)
 
-/**
- * The events that edit, drag, drop on or start a connection from a widget. A read-only node stops
- * them before they reach its widgets, which still get the pointer's enter, leave, move and hover.
- */
-const EDITING_EVENTS = [
-  'pointerdown',
-  'pointerup',
-  'mousedown',
-  'mouseup',
-  'click',
-  'dblclick',
-  'auxclick',
-  'keydown',
-  'keyup',
-  'keypress',
-  'beforeinput',
-  'input',
-  'change',
-  'cut',
-  'paste',
-  'dragstart',
-  'dragenter',
-  'dragover',
-  'drop',
-] as const
-const readonlyBlockers = Object.fromEntries([
-  ...EDITING_EVENTS.map((name) => [
-    `${name}Capture`,
-    (event: Event) => {
-      event.stopPropagation()
-      // Without it, the press still focuses the widget under it.
-      if (event.type === 'mousedown') event.preventDefault()
-    },
-  ]),
-  // A table's own menu (cut, paste, remove row) is an edit.
-  [
-    'contextmenuCapture',
-    (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('.ag-root-wrapper')) {
-        event.preventDefault()
-        event.stopPropagation()
-      }
-    },
-  ],
-  // A widget cannot keep the focus a keyboard or script gave it.
-  [
-    'focusinCapture',
-    (event: FocusEvent) => {
-      if (readonly.value && event.target instanceof HTMLElement) event.target.blur()
-    },
-  ],
-])
 /**
  * The node is inside a function frame that has no values to show: the engine has not answered the
  * frame's call yet (pending), or the body never ran. It is dimmed and shows no value, message or
@@ -286,7 +233,7 @@ watch(
   // stays, so a step lays out nothing.
   () =>
     frameValuesHidden.value ? undefined : (
-      (readonly.value || openFrameLayout.value != null) &&
+      (inFrame.value || openFrameLayout.value != null) &&
       (visibleMessage.value != null || hiddenMessage.value != null)
     ),
   (hasMessage) => {
@@ -300,14 +247,14 @@ const messageNode = ref<{ $el: HTMLElement }>()
 // its width). An ordinary node has no frame to lay out around it.
 // Not a synchronous watcher of the message: see `useNodeMessageWidth`.
 useNodeMessageWidth({
-  target: () => (readonly.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
+  target: () => (inFrame.value || openFrameLayout.value ? messageNode.value?.$el : undefined),
   scale: () => scale.value,
   // Only where the width is laid out around (see the measurement above): an ordinary node reads
   // nothing here.
   // While the values are hidden (a step is awaited) the width stays: the frame does not narrow.
   shown: () =>
     frameValuesHidden.value ? undefined : (
-      (readonly.value || openFrameLayout.value != null) && visibleMessage.value != null
+      (inFrame.value || openFrameLayout.value != null) && visibleMessage.value != null
     ),
   report: (width) => {
     if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
@@ -451,31 +398,23 @@ const popOutDrag = usePopOutDrag({
 })
 const { isDragged, isPointerDown, pointerEvents } = useClickableDraggable({
   dragMove: (fullOffset) => {
-    if (readonly.value) return
     if (!popOutDrag.dragMove(fullOffset)) emit('dragging', fullOffset)
   },
   dragCommit: () => {
-    if (readonly.value) return
     if (!popOutDrag.dragCommit()) emit('draggingCommited')
   },
   dragCancel: () => {
-    if (readonly.value) return
     if (!popOutDrag.dragCancel()) emit('draggingCancelled')
   },
   click: (e: MouseEvent) => {
-    if (readonly.value) return
     nodeSelection?.handleSelectionOf(e, new Set([nodeId.value]))
     nodeEditHandler(e)
   },
   doubleClick: () => {
-    if (!readonly.value) emit('enterNode')
+    // A line of a function frame is part of its host's code: there is no method call to enter.
+    if (!inFrame.value) emit('enterNode')
   },
 })
-// The blockers are installed on the nodes of a frame's body only: an ordinary node has 20 fewer
-// listeners to run for every pointer and key event.
-const contentEvents = computed(() =>
-  readonly.value ? { ...readonlyBlockers, ...pointerEvents } : pointerEvents,
-)
 watch(isDragged, () => graph.db.moveNodeToTop(nodeId.value))
 const popOutGhost = computed(() => {
   const ghost = popOutDrag.ghost.value
@@ -498,7 +437,8 @@ const isRecordingOverridden = computed({
     return props.node.prefixes.enableRecording != null
   },
   set(shouldOverride) {
-    if (readonly.value) return
+    // A line of a function frame runs as part of its host: its own Write toggle would mean nothing.
+    if (inFrame.value) return
     module.value.edit((edit) => {
       // The prefix takes no arguments of its own. A legacy three-argument prefix is always dropped:
       // when Write is turned on it is replaced by the current form.
@@ -615,7 +555,6 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     menuFull: menuFull.value,
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
-    readonly: readonly.value,
     frameNoValues: frameValuesHidden.value,
   }
 })
@@ -671,7 +610,7 @@ const isExpanded = computed({
 const actionHandlers = registerHandlers(
   selectBeforeAction({
     'component.enterNode': {
-      available: computed(() => graph.nodeCanBeEntered(nodeId.value)),
+      available: computed(() => !inFrame.value && graph.nodeCanBeEntered(nodeId.value)),
       action: () => emit('enterNode'),
     },
     'component.startEditing': {
@@ -745,15 +684,25 @@ const spacingMenuActions: DisplayableActionName[] = [
 const selectionSize = computed(() => nodeSelection?.selected.size ?? 0)
 const hasMultiSelection = computed(() => selectionSize.value > 1)
 
-const readonlyMenuActions: DisplayableActionName[] = ['component.toggleVisualization']
+/**
+ * What a line of a function frame does not offer: it is not entered or collapsed (it is part of its
+ * host's code), tidy up leaves the lines of a frame as they are, and no node is created from it yet.
+ */
+const NOT_IN_FRAME = new Set<DisplayableActionName>([
+  'component.enterNode',
+  'component.createNewNode',
+  'components.collapse',
+  'components.tidyUp',
+])
+const offered = (actions: DisplayableActionName[]) =>
+  inFrame.value ? actions.filter((action) => !NOT_IN_FRAME.has(action)) : actions
 
-const menuActions = computed(() => (readonly.value ? readonlyMenuActions : nodeMenuActions))
+const menuActions = computed(() => offered(nodeMenuActions))
 
 const contextMenuActions = computed<DisplayableActionName[]>(() =>
-  readonly.value ? readonlyMenuActions
-  : hasMultiSelection.value ? multiSelectionMenuActions
-  : nodeMenuActions,
+  offered(hasMultiSelection.value ? multiSelectionMenuActions : nodeMenuActions),
 )
+const alignmentActions = computed(() => offered(alignmentMenuActions))
 
 onWindowBlur(() => {
   graph.nodeHovered.delete(nodeId.value)
@@ -778,15 +727,14 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     :style="nodeStyle"
     :class="nodeClass"
     :data-node-id="nodeId"
-    :data-testid="readonly ? 'frame-body-node' : undefined"
+    :data-testid="inFrame ? 'frame-body-node' : undefined"
     :title="unobservedReason"
     :data-not-observed="unobservedReason"
-    @pointerdown.capture="readonly && nodeSelection?.deselectAll()"
     @pointerdown.stop
   >
     <div class="binding" v-text="nodeName" />
     <button
-      v-if="!menuVisible && isRecordingOverridden && !readonly"
+      v-if="!menuVisible && isRecordingOverridden && !inFrame"
       class="overrideRecordButton clickable"
       data-testid="recordingOverriddenButton"
       @click="((isRecordingOverridden = false), setSoleSelected())"
@@ -807,7 +755,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <GraphVisualization
       v-bind="visualization"
       :panelTop="visualizationPanelTop"
-      @createNodes="!readonly && emit('createNodes', $event)"
+      @createNodes="!inFrame && emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
     <GraphNodeComment
@@ -819,15 +767,15 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <ContextMenuTrigger :actions="contextMenuActions" @contextmenu="ensureSelected">
       <template #menuElements>
         <div v-if="hasMultiSelection">
-          <GraphNodeSubmenu label="Align" icon="align_left" :actions="alignmentMenuActions" />
+          <GraphNodeSubmenu label="Align" icon="align_left" :actions="alignmentActions" />
           <GraphNodeSubmenu label="Spacing" icon="space_default" :actions="spacingMenuActions" />
         </div>
       </template>
       <div
         :class="{ content: true, dragged: isDragged }"
         :style="contentNodeStyle"
-        @pointerdown.capture="!readonly && popOutDrag.pointerdown($event)"
-        v-on="contentEvents"
+        @pointerdown.capture="!inFrame && popOutDrag.pointerdown($event)"
+        v-on="pointerEvents"
         @pointerenter="((nodeHovered = true), updateNodeHover($event))"
         @pointerleave="((nodeHovered = false), updateNodeHover(undefined))"
         @pointermove="updateNodeHover"
@@ -843,11 +791,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :showDetails="detailedView"
           :expanded="expanded"
         />
-        <ResizeHandles
-          v-if="isExpanded && !readonly && !openFrameLayout"
-          bottom
-          v-on="resizeHandles.events"
-        />
+        <ResizeHandles v-if="isExpanded && !openFrameLayout" bottom v-on="resizeHandles.events" />
         <button
           v-if="openFrameLayout"
           class="frameToggle"

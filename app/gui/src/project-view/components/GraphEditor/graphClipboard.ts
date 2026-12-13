@@ -175,9 +175,22 @@ function nodeStructuredData(node: Node): CopiedNode | undefined {
     : {
         expression: node.innerExpr.code(),
         documentation: nodeDocumentationText(node) || undefined,
-        metadata: copiedNodeMetadata(node.rootExpr.serializeMetadata()),
+        metadata: copiedNodeMetadata(withDrawnPosition(node, node.rootExpr.serializeMetadata())),
         ...(node.pattern ? { binding: node.pattern.code() } : {}),
       }
+}
+
+/**
+ * The metadata of a line of a function frame, with the position it is drawn at: its saved place is
+ * relative to its frame (or it has none, being stacked), while a copy is placed by where the copied
+ * nodes are drawn, as any node's is. Any other node's metadata is returned as it is.
+ */
+function withDrawnPosition<T extends { position?: { x: number; y: number } | undefined }>(
+  node: Pick<Node, 'frameHost' | 'position'>,
+  metadata: T,
+): T {
+  if (node.frameHost == null || !node.position.isFinite()) return metadata
+  return { ...metadata, position: { ...metadata.position, x: node.position.x, y: node.position.y } }
 }
 
 /**
