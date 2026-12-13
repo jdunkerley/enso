@@ -32,6 +32,7 @@ import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import type { AstId, Identifier, MutableModule } from '@/util/ast/abstract'
 import { isAstId, isIdentifier } from '@/util/ast/abstract'
+import { nameResolvesTo } from '@/util/ast/bindings'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
@@ -986,34 +987,37 @@ export function createGraphStore(
 
   /**
    * Whether the port takes a connection: it is drawn, and while an edge is dragged from a value, the
-   * value is in scope at the port (see {@link inScope}): a value of a frame's body does not leave it.
+   * value may be used there (see {@link canConnect}).
    */
   function isPortEnabled(id: PortId): boolean {
     if (getPortRelativeRect(id) == null) return false
     const source = unconnectedEdges.mouseEditedEdge.value?.source
     const target = getPortNodeId(id)
-    return source == null || target == null || canConnect(source, target)
+    return source == null || target == null || canConnect(source, target, id)
   }
 
   /**
-   * Whether the value `source` may be used in the node `target`: it is in scope there (see
-   * {@link inScope}), and its name means it there. A frame's parameter or line of the same name
-   * hides a value of the method inside that frame. The host's own value is not defined in its frame:
-   * the call runs the lambda before it returns that value.
+   * Whether the value `source` may be used in the node `target`, at its port `port` if given: it is
+   * in scope there (see {@link inScope}), and its name, written there, means it (see
+   * {@link nameResolvesTo}): a frame's parameter or line, or a lambda's parameter, of the same
+   * name hides it. The host's own value is not defined in its frame: the call runs the lambda
+   * before it returns that value.
    */
-  function canConnect(source: AstId, target: NodeId): boolean {
+  function canConnect(source: AstId, target: NodeId, port?: PortId): boolean {
     const from = sourceBlock(source)
     const to = db.blockOf(target)
     if (!inScope(from, to)) return false
-    if (from.kind !== 'method' || to.kind !== 'frame') return true
-    if (getSourceNodeId(source) === to.host) return false
+    if (from.kind === 'method' && to.kind === 'frame' && getSourceNodeId(source) === to.host)
+      return false
     const name = db.getOutputPortIdentifier(source)
-    const frame = db.getOpenNodeFrame(to.host)
-    if (name == null || frame == null) return true
-    return (
-      !frame.inputs.some((input) => input.name === name) &&
-      !frame.body.some((line) => line.binding === name)
-    )
+    const sourceAst = module.ast?.tryGet(source)
+    const targetNode = db.nodeIdToNode.get(target)
+    const at =
+      (port != null && isAstId(port) ? module.ast?.tryGet(port) : undefined) ??
+      (targetNode && module.ast?.tryGet(targetNode.outerAst.id))
+    if (name == null || sourceAst == null || at == null) return true
+    const sameName = [...db.bindingsOf(name)].flatMap((id) => module.ast?.tryGet(id) ?? [])
+    return nameResolvesTo(at, sourceAst, sameName)
   }
 
   /**

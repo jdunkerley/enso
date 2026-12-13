@@ -170,11 +170,17 @@ function useSelectionImpl<T, PackedT>(
     return anchor.value != null ? { scope: scopeAt(anchor.value) } : null
   })
 
-  /** The selection the change starts from, without what it holds of another scope. */
+  /**
+   * The selection the change starts from, without what it holds of another scope or of no valid
+   * element (a line of a frame closed since: its scope is not known, and it would come back with
+   * the frame).
+   */
   function initialInScope(): Set<T> {
     const change = changeScope.value
     if (change == null) return initiallySelected
-    return set.from(iter.filter(initiallySelected, (id) => scopeOf(id) === change.scope))
+    return set.from(
+      iter.filter(initiallySelected, (id) => isValid(id) && scopeOf(id) === change.scope),
+    )
   }
 
   function execAdd() {

@@ -110,10 +110,13 @@ saved in its metadata (`displaced`). Things to keep:
 - **An open function frame keeps its area clear** (`keepsClear` in
   `nodeDisplacement.ts`): its lines take clicks. Moved by hand, a host with an
   open frame pushes the nodes it lands on below its box, and a node moved onto
-  an open frame is pushed below it. Both keep their homes and return when the
-  frame closes. Without an open frame, a move by hand still pushes nothing new.
-  `afterMove` returns the nodes it placed; the caller does not write those at
-  the position it was given.
+  open frames is pushed below each it overlaps, until it overlaps none. Both
+  keep their homes and return when the frame closes. A push by an area kept
+  clear holds while the area is in line with the node's home either at the
+  area's home or where it is now (a frame pushed aside by a visualization still
+  keeps clear where it is drawn). Without an open frame, a move by hand still
+  pushes nothing new. `afterMove` returns the nodes it placed; the caller does
+  not write those at the position it was given.
 - **A Ctrl-hover preview floats over the graph**: it is in neither the computed
   rectangles nor `graph.nodeRects` (`GraphNode.vue`), so it moves no node and
   the node's edges and output port stay on the bare node. Only a pinned
@@ -147,29 +150,35 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   the method's body, or one open frame's lambda); `pickInCodeOrder`,
   `ensureCorrectNodeOrder` (an outside value used in a body orders the host),
   `deleteNodes` (emptying a body leaves `item-> item`) and `nodeDependents` work
-  per block, and `inScope` (a body's values do not leave it) is checked where a
-  connection is validated (`isPortEnabled`, `GraphEdges`). A selection holds one
-  block (`scopeOf`/`scopeAt` in `useSelection`). What a body node does not do is
-  refused by action: entered, collapsed, its Write toggle, holding a frame, tidy
-  up, the MCP tools, and creating a node from it (the next step). A body node's
-  place is node metadata like any node's, but **relative to the frame's content
-  origin** (the left end of the row's bottom edge, `layout.contentOrigin`),
-  never negative; `position` in memory is absolute (`frames.ts` lays it out from
-  `Node.framePosition`, and `setNodePosition` converts back and puts the node
-  there at once). `layoutFrame` takes the places as input and stacks the lines
-  without one below them; the first place saved in a frame saves its other
-  lines' places too, so nothing jumps. The file keeps a node's metadata only
-  with its position (`nodeMetadataToFile`), so any other metadata set on a line
-  with no place (height, colour, display mode: `graph.setNodeMetadata`) saves
-  the places first, in the same update; a visualization is kept by the file's
-  `(0, 0)` placeholder. A frame no one edited saves nothing and is stacked in
-  code order. A saved `(0, 0)` is no place (the file's placeholder for a node
-  with a visualization and no position, `nodeMetadataToFile`): the GUI never
-  saves an `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for
-  layout must still skip body nodes (`node.frameHost != null`): displacement,
-  tidy up, the appearance cache, collapsing (a body node counts as its host) and
-  the MCP tools do. `getIdentDefiningNode` finds the nodes of the graph only. A
-  frame's body reads its values from the engine's snapshot of the frame's call
+  per block, and `canConnect` is checked where a connection is validated
+  (`isPortEnabled`, `GraphEdges`): `inScope` (a body's values do not leave it),
+  and the source's name, written at the target port, must mean the source
+  (`nameResolvesTo` in `util/ast/bindings.ts`, from the alias analysis'
+  bindings): a frame's parameter or line, or the parameter of any lambda around
+  the port, of the same name refuses it, on the main graph too. A selection
+  holds one block (`scopeOf`/`scopeAt` in `useSelection`; an element gone from
+  the database is dropped before scopes are compared). What a body node does not
+  do is refused by action: entered, collapsed, its Write toggle, holding a
+  frame, tidy up, the MCP tools, and creating a node from it (the next step). A
+  body node's place is node metadata like any node's, but **relative to the
+  frame's content origin** (the left end of the row's bottom edge,
+  `layout.contentOrigin`), never negative; `position` in memory is absolute
+  (`frames.ts` lays it out from `Node.framePosition`, and `setNodePosition`
+  converts back and puts the node there at once). `layoutFrame` takes the places
+  as input and stacks the lines without one below them; the first place saved in
+  a frame saves its other lines' places too, so nothing jumps. The file keeps a
+  node's metadata only with its position (`nodeMetadataToFile`), so any other
+  metadata set on a line with no place (height, colour, display mode:
+  `graph.setNodeMetadata`) saves the places first, in the same update; a
+  visualization is kept by the file's `(0, 0)` placeholder. A frame no one
+  edited saves nothing and is stacked in code order. A saved `(0, 0)` is no
+  place (the file's placeholder for a node with a visualization and no position,
+  `nodeMetadataToFile`): the GUI never saves an `x` below `BODY_MIN_X`. Anything
+  that iterates `nodeIdToNode` for layout must still skip body nodes
+  (`node.frameHost != null`): displacement, tidy up, the appearance cache,
+  collapsing (a body node counts as its host) and the MCP tools do.
+  `getIdentDefiningNode` finds the nodes of the graph only. A frame's body reads
+  its values from the engine's snapshot of the frame's call
   (`GraphDb.getExpressionInfo` reads `executionContext.frameSamples`, never the
   value registry, for a body expression that the sample lists; an id it does not
   list (inside a nested lambda of a line, say) is what the engine reports by

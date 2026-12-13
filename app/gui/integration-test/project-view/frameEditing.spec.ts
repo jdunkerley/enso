@@ -605,6 +605,58 @@ test.describe('edges', () => {
   })
 })
 
+test.describe('a lambda inside a body line', () => {
+  const NESTED_CODE = [
+    'from Standard.Base import all',
+    '',
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    result = prices.map item->',
+    '        again = prices.map item-> item + 11',
+    '        again.sum',
+    '',
+  ].join('\n')
+  test.use({ setupApi: { local: () => setMockMainFile(NESTED_CODE) } })
+
+  /** Drag from `from` to the centre of `to`, in steps, without releasing. */
+  async function dragEdge(page: Page, from: { x: number; y: number }, to: Locator) {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    const box = await boxOf(to)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 })
+  }
+
+  test('a parameter is not accepted inside a lambda that takes its name; another value is', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await locate.frameToggle(locate.graphNodeByBinding(page, 'result')).click()
+    await frameReady(page, 2)
+    const again = bodyNode(page, 'again')
+    const port = again.getByRole('textbox')
+    const before = await moduleCode(page)
+    const chip = await boxOf(frameInputs(editorPage.locateNodes('result')).first())
+    await dragEdge(page, { x: chip.x + chip.width / 2, y: chip.y + chip.height / 2 }, port)
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached()
+    // `item` written there would mean the inner lambda's own parameter: the port does not take it.
+    await expect(again.locator('.WidgetPort.newToConnect')).toHaveCount(0)
+    await page.mouse.up()
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    expect(await moduleCode(page)).toBe(before)
+    // A value whose name nothing there takes is connected to the same port.
+    const prices = editorPage.locateNodes('prices')
+    await prices.hover()
+    const from = await locate.outputPortCoordinates(page, prices)
+    await dragEdge(page, from, port)
+    await page.mouse.up()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('        again = prices.map item-> item + prices')
+  })
+})
+
 test.describe('copying', () => {
   test('copied body lines paste on the main graph, the frame unchanged', async ({
     editorPage,

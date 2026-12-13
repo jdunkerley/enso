@@ -392,3 +392,45 @@ test('random layouts: growing nodes and shrinking them back restores every posit
     expect(nodes, `seed ${seed}`).toEqual(start)
   }
 })
+
+function overlapsArea(nodes: LayoutNode[], a: string, b: string): boolean {
+  const [p, q] = [a, b].map((id) => {
+    const n = nodes.find((n) => n.id === id)!
+    return boxAt(n.pos, n.size)
+  })
+  return p!.left < q!.right && q!.left < p!.right && p!.top < q!.bottom && q!.top < p!.bottom
+}
+
+test('a node dropped where two areas kept clear meet is pushed clear of both', () => {
+  const graph = [
+    node('A', 0, 0, 600, 300, { keepsClear: true }),
+    node('B', 610, 0, 600, 600, { keepsClear: true }),
+    node('N', 0, 1000),
+  ]
+  const after = moveByHand(graph, 'N', { x: 580, y: 100 })
+  expect(overlapsArea(after, 'N', 'A')).toBe(false)
+  expect(overlapsArea(after, 'N', 'B')).toBe(false)
+  expect(pos(after, 'N')).toEqual({ x: 580, y: 632 })
+  expect(field(after, 'N')?.home).toEqual({ x: 580, y: 100 })
+})
+
+test('a node dropped on an area kept clear that was itself pushed aside is pushed clear of it', () => {
+  const graph = [
+    node('V', 0, 0),
+    node('F', 132, 0, 600, 300, { keepsClear: true }),
+    node('N', 0, 1000),
+  ]
+  // A visualization opening on V pushes the frame F to the right.
+  const wide = resize(graph, 'V', { x: 1200, y: 32 })
+  expect(pos(wide, 'F')).toEqual({ x: 1232, y: 0 })
+  const dropped = moveByHand(wide, 'N', { x: 1280, y: 100 })
+  expect(overlapsArea(dropped, 'N', 'F')).toBe(false)
+  expect(pos(dropped, 'N')).toEqual({ x: 1280, y: 332 })
+  // The frame keeps its own home.
+  expect(field(dropped, 'F')?.home).toEqual({ x: 132, y: 0 })
+  // The visualization closes: the frame goes home, and the node, no longer under it, returns.
+  const narrow = resize(dropped, 'V', { x: 100, y: 32 })
+  expect(pos(narrow, 'F')).toEqual({ x: 132, y: 0 })
+  expect(pos(narrow, 'N')).toEqual({ x: 1280, y: 100 })
+  expect(field(narrow, 'N')).toBeUndefined()
+})

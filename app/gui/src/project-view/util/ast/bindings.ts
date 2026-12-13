@@ -92,3 +92,47 @@ function rangeMappings(
   })
   return bindingRangeToTree
 }
+
+const LAMBDA_OPERATOR = '->'
+
+/**
+ * The AST a binding's name is visible in: the block of the assignment it is (in) the pattern of,
+ * the lambda it is (in) the parameter of, or the method it is an argument of. A binding the
+ * pattern of a block's line is visible in the whole block, before its line too. Undefined for a
+ * binding in none of these.
+ */
+export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
+  let child = binding
+  for (let parent = binding.parent(); parent; child = parent, parent = parent.parent()) {
+    if (parent instanceof Ast.Assignment && parent.pattern.id === child.id) return parent.parent()
+    if (parent instanceof Ast.OprApp && parent.lhs?.id === child.id) {
+      const opr = parent.operator
+      if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return parent
+    }
+    if (parent instanceof Ast.FunctionDef) return parent
+  }
+  return undefined
+}
+
+/**
+ * Whether the name of the binding `source`, written at `at`, means that binding: none of the
+ * `sameName` bindings (others of its name) is visible at `at` in a scope (see {@link bindingScope})
+ * inside the source's or the source's own. When the source's scope does not hold `at` at all, the
+ * name is not resolved here and `true` is returned.
+ */
+export function nameResolvesTo(at: Ast.Ast, source: Ast.Ast, sameName: Iterable<Ast.Ast>): boolean {
+  const enclosing: Ast.AstId[] = []
+  for (let ast: Ast.Ast | undefined = at; ast; ast = ast.parent()) enclosing.push(ast.id)
+  const depth = (binding: Ast.Ast) => {
+    const scope = bindingScope(binding)
+    return scope ? enclosing.indexOf(scope.id) : -1
+  }
+  const sourceDepth = depth(source)
+  if (sourceDepth < 0) return true
+  for (const other of sameName) {
+    if (other.id === source.id) continue
+    const otherDepth = depth(other)
+    if (otherDepth >= 0 && otherDepth <= sourceDepth) return false
+  }
+  return true
+}

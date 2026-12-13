@@ -84,12 +84,12 @@ function edgeInteractionClick() {
   }
   const target = graph.value.mouseEditedEdge.target ?? selection?.hoveredPort
   const targetNode = target && graph.value.getPortNodeId(target)
-  // A value that cannot be used in the node it is dropped on (see `GraphStore.canConnect`: a value
-  // of a function frame's body outside it or in another frame, a host's value in its own frame)
-  // changes nothing, dropped on a port or anywhere else on the node: the node's ports do not take it,
-  // so no port is hovered.
+  // A value that cannot be used where it is dropped (see `GraphStore.canConnect`: a value of a
+  // function frame's body outside it or in another frame, a host's value in its own frame, a value
+  // whose name means another binding there) changes nothing, dropped on a port or anywhere else on
+  // the node: the ports do not take it, so no such port is hovered.
   const droppedOn = targetNode ?? selection?.hoveredNode
-  if (source != null && droppedOn != null && !inScopeAt(source, droppedOn)) {
+  if (source != null && droppedOn != null && !inScopeAt(source, droppedOn, target)) {
     graph.value.mouseEditedEdge = undefined
     return true
   }
@@ -110,9 +110,9 @@ function edgeInteractionClick() {
 
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
 
-/** Whether the value `source` may be used in the node `target` (see `GraphStore.canConnect`). */
-function inScopeAt(source: AstId, target: NodeId): boolean {
-  return graph.value.canConnect(source, target)
+/** Whether the value `source` may be used in the node `target`, at `port` if given (see `GraphStore.canConnect`). */
+function inScopeAt(source: AstId, target: NodeId, port?: PortId): boolean {
+  return graph.value.canConnect(source, target, port)
 }
 
 async function disconnectEdge(target: PortId) {
@@ -144,7 +144,7 @@ async function createEdge(source: AstId, target: PortId) {
     return console.error(`Failed to connect edge, source or target node not found.`)
   }
   // Also the direct edit below: a value is never connected where it is not in scope.
-  if (!inScopeAt(source, targetNode)) return
+  if (!inScopeAt(source, targetNode, target)) return
 
   const result = await module.value.edit(async (edit) => {
     const reorderResult =

@@ -171,14 +171,19 @@ export function relayout(
     let dy = 0
     const kept: Pusher[] = []
     // How far a pusher reaches is read from where it is now. Whether it is in line with this node
-    // is read from where both were at home, so two nodes pushed together stay in line.
+    // is read from where both were at home, so two nodes pushed together stay in line. An area kept
+    // clear is also in line where it is now: it was pushed aside onto the node's home, and a node
+    // over it would hide it.
     const home = boxAt(d.home, s.size)
-    const pusherAtHome = (id: string) => homeBox(state.get(id)!)
+    const inLine = (id: string, overlap: (a: Box, b: Box) => boolean) => {
+      const pusher = state.get(id)!
+      return overlap(homeBox(pusher), home) || (pusher.keepsClear && overlap(box(id)!, home))
+    }
     for (const e of d.by) {
       if (e.dir !== 'right') continue
       const pusher = box(e.id)!
       const need = pusher.right + e.gap - home.left
-      if (need > EPS && overlapsY(pusherAtHome(e.id), home)) {
+      if (need > EPS && inLine(e.id, overlapsY)) {
         dx = Math.max(dx, need)
         kept.push(e)
       }
@@ -187,7 +192,7 @@ export function relayout(
       if (e.dir !== 'down') continue
       const pusher = box(e.id)!
       const need = pusher.bottom + e.gap - home.top
-      if (need > EPS && overlapsX(pusherAtHome(e.id), home)) {
+      if (need > EPS && inLine(e.id, overlapsX)) {
         dy = Math.max(dy, need)
         kept.push(e)
       }
@@ -239,8 +244,9 @@ export function relayout(
 
   /**
    * After the node `id` was moved by hand to `now`: if it keeps its area clear, the nodes it now
-   * overlaps are pushed below it; if it lands on a node that keeps its area clear, it is pushed
-   * below that node. Either way the pushed node keeps its home, and returns when the area goes.
+   * overlaps are pushed below it; if it lands on nodes that keep their areas clear, it is pushed
+   * below each it overlaps, until it overlaps none. Either way the pushed node keeps its home, and
+   * returns when the area goes.
    */
   function keepClear(id: string, now: Box) {
     const moved = state.get(id)!
@@ -253,11 +259,27 @@ export function relayout(
         if (pushBy(s, id, push)) queue.push({ id: s.id, old: before, adds: true })
       }
     } else if (!moved.fixed) {
-      const area = [...state.values()].find(
-        (o) => o.id !== id && o.keepsClear && o.placed && overlaps(now, boxAt(o.pos, o.size)),
-      )
-      if (area && !pushes(id, area.id) && pushBy(moved, area.id, push))
-        queue.push({ id, old: now, adds: true })
+      // Each area is tried once, so this ends after as many rounds as there are areas. A node that
+      // still overlaps an area then (one it pushes itself, so that it cannot be pushed by it) stays
+      // where the last push put it.
+      const tried = new Set<string>()
+      let pushed = false
+      for (;;) {
+        const at = box(id)!
+        const area = [...state.values()].find(
+          (o) =>
+            o.id !== id &&
+            o.keepsClear &&
+            o.placed &&
+            !tried.has(o.id) &&
+            overlaps(at, boxAt(o.pos, o.size)),
+        )
+        if (!area) break
+        tried.add(area.id)
+        if (moved.displaced?.by.some((e) => e.id === area.id) || pushes(id, area.id)) continue
+        if (pushBy(moved, area.id, push)) pushed = true
+      }
+      if (pushed) queue.push({ id, old: now, adds: true })
     }
   }
 

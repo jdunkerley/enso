@@ -557,6 +557,11 @@ export class GraphDb {
     return source ? this.bindings.get(source)?.identifier : undefined
   }
 
+  /** The bindings of the method that bind the identifier, wherever they are in it. */
+  bindingsOf(ident: string): Iterable<AstId> {
+    return this.identifierToBindingId.lookup(ident)
+  }
+
   /** TODO: Add docs */
   identifierUsed(ident: string): boolean {
     return this.identifierToBindingId.hasKey(ident)

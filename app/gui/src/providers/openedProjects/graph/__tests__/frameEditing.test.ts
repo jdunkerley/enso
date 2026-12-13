@@ -581,3 +581,86 @@ test('the host’s own value cannot be connected in its frame; elsewhere it can'
   expect(store.canConnect(host.pattern.id, nodeId('sumExpr'))).toBe(true)
   expect(store.canConnect(host.pattern.id, nodeId('foldHost'))).toBe(true)
 })
+
+const NESTED = `main =
+    prices = [12.5, 8, 20]
+    rate = 1.2
+    result = prices.map item->
+        gross = item * rate
+        again = prices.map item-> item + 11
+        twice = prices.map gross-> gross + 22
+        scaled = prices.map rate-> rate * 33
+        scaled
+    plain = prices.map rate-> rate + 44
+    result
+`
+const nestedSpans = spansIn(NESTED, {
+  host: `prices.map item->
+        gross = item * rate
+        again = prices.map item-> item + 11
+        twice = prices.map gross-> gross + 22
+        scaled = prices.map rate-> rate * 33
+        scaled`,
+  rate: '1.2',
+  grossExpr: 'item * rate',
+  againExpr: 'prices.map item-> item + 11',
+  twiceExpr: 'prices.map gross-> gross + 22',
+  scaledExpr: 'prices.map rate-> rate * 33',
+  plainExpr: 'prices.map rate-> rate + 44',
+  in11: '11',
+  in22: '22',
+  in33: '33',
+  in44: '44',
+  againPrices: ['prices', 2],
+  twicePrices: ['prices', 3],
+  scaledPrices: ['prices', 4],
+  plainPrices: ['prices', 5],
+})
+
+function nested(frame: { open: boolean; call: number } | undefined) {
+  const harness = setupFrameStore(NESTED, nestedSpans, 'host', frame)
+  const { store, nodeId } = harness
+  const patternOf = (name: 'rate' | 'grossExpr') => {
+    const node = store.db.nodeIdToNode.get(nodeId(name))
+    assert(node?.pattern != null)
+    return node.pattern.id
+  }
+  return { ...harness, patternOf }
+}
+
+test('a frame’s parameter cannot be connected inside a lambda of its body that takes its name', () => {
+  const { store, nodeId, id } = nested({ open: true, call: 1 })
+  const item = store.db.getOpenNodeFrame(nodeId('host'))?.inputs[0]
+  assert(item?.name === 'item')
+  const source = item.pattern.id
+  expect(store.canConnect(source, nodeId('againExpr'), id('in11'))).toBe(false)
+  // Outside the nested lambda the name still means the frame's parameter.
+  expect(store.canConnect(source, nodeId('againExpr'), id('againPrices'))).toBe(true)
+  expect(store.canConnect(source, nodeId('againExpr'))).toBe(true)
+  expect(store.canConnect(source, nodeId('twiceExpr'), id('in22'))).toBe(true)
+})
+
+test('a line of a frame cannot be connected inside a lambda of the body that takes its name', () => {
+  const { store, nodeId, id, patternOf } = nested({ open: true, call: 1 })
+  const gross = patternOf('grossExpr')
+  expect(store.canConnect(gross, nodeId('twiceExpr'), id('in22'))).toBe(false)
+  expect(store.canConnect(gross, nodeId('twiceExpr'), id('twicePrices'))).toBe(true)
+  expect(store.canConnect(gross, nodeId('againExpr'), id('in11'))).toBe(true)
+})
+
+test('a value of the method cannot be connected inside a lambda of a frame’s line that takes its name', () => {
+  const { store, nodeId, id, patternOf } = nested({ open: true, call: 1 })
+  const rate = patternOf('rate')
+  expect(store.canConnect(rate, nodeId('scaledExpr'), id('in33'))).toBe(false)
+  expect(store.canConnect(rate, nodeId('scaledExpr'), id('scaledPrices'))).toBe(true)
+  expect(store.canConnect(rate, nodeId('againExpr'), id('in11'))).toBe(true)
+})
+
+test('outside any frame, a value cannot be connected inside a lambda argument that takes its name', () => {
+  const { store, nodeId, id, patternOf } = nested(undefined)
+  const rate = patternOf('rate')
+  expect(store.canConnect(rate, nodeId('plainExpr'), id('in44'))).toBe(false)
+  expect(store.canConnect(rate, nodeId('plainExpr'), id('plainPrices'))).toBe(true)
+  expect(store.canConnect(rate, nodeId('plainExpr'))).toBe(true)
+  expect(store.canConnect(rate, nodeId('host'))).toBe(true)
+})

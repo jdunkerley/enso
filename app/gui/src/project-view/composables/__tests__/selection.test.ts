@@ -7,7 +7,7 @@ import { Vec2 } from '@/util/data/vec2'
 import { isPointer, pointerButtonToEventInfo, type BindingInfo } from '@/util/shortcuts'
 import { appWithSetup } from '@/util/testing'
 import { beforeAll, expect, test, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, shallowReactive } from 'vue'
 import { modKeyProp } from '../events'
 import { useGlobalKeyboard } from '../keyboard'
 import { useNavigator } from '../navigator'
@@ -209,4 +209,34 @@ test('a click in the rectangle of an element that is not hit by a point selects 
   expect(await run(new Vec2(5, 5), new Vec2(7, 7))).toEqual([])
   expect(await run(new Vec2(25, 5), new Vec2(25, 5))).toEqual([2])
   expect(await run(new Vec2(0, 0), new Vec2(12, 12))).toEqual([1])
+})
+
+test('an element gone since it was selected is dropped when a click extends the selection', async () => {
+  const [, app] = await appWithSetup(() => {
+    const rects = new Map([
+      [1, Rect.FromBounds(1, 1, 10, 10)],
+      [2, Rect.FromBounds(20, 1, 30, 10)],
+    ])
+    const mockDom = document.createElement('div')
+    vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+    const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+    // 1 is a line of a frame; 2 a node of the method. As in the graph, an element that is gone is
+    // in the method's scope.
+    const present = shallowReactive(new Set([1, 2]))
+    const selection = useSelection(navigator, rects, {
+      isValid: (id) => present.has(id),
+      scopeOf: (id) => (id === 1 && present.has(id) ? 'frame' : 'method'),
+    })
+    selection.setSelection(new Set([1]))
+    // The frame is closed: its line is gone.
+    present.delete(1)
+    selection.handleSelectionOf(
+      mockPointerEvent('click', Vec2.Zero, bindingAdd, mockDom),
+      new Set([2]),
+    )
+    // The frame is opened again: its line comes back, not selected beside the other scope's node.
+    present.add(1)
+    expect([...selection.selected.value]).toEqual([2])
+  })
+  app.unmount()
 })
