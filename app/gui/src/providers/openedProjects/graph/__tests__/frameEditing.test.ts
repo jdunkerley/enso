@@ -1074,3 +1074,34 @@ test('on the main graph, a missing argument’s port inside a lambda is checked 
     true,
   )
 })
+
+// === A case arm's binding ===
+
+const CASE_ARM = `main rate =
+    picked = case rate of
+        rate -> rate + 1
+    target = 2 + 3
+    listed = [7].map x-> x
+    target
+`
+
+test('a case arm binding a name hides it only in its arm', () => {
+  const { store, nodeId, id } = setupFrameStore(
+    CASE_ARM,
+    spansIn(CASE_ARM, {
+      host: '[7].map x-> x',
+      caseExpr: 'case rate of\n        rate -> rate + 1',
+      targetExpr: '2 + 3',
+      armOne: '1',
+    }),
+    'host',
+    undefined,
+  )
+  const argument = [...store.db.nodeIdToNode.values()].find((node) => node.type === 'input')
+  assert(argument != null)
+  const source = argument.outerAst.id
+  expect(store.db.getOutputPortIdentifier(source)).toBe('rate')
+  expect(store.canConnect(source, nodeId('targetExpr'))).toBe(true)
+  // In the arm, the name is the arm's own.
+  expect(store.canConnect(source, nodeId('caseExpr'), id('armOne'))).toBe(false)
+})

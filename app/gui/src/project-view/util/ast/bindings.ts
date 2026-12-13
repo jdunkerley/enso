@@ -99,7 +99,9 @@ const LAMBDA_OPERATOR = '->'
  * The AST a binding's name is visible in: the block of the assignment it is (in) the pattern of,
  * the lambda it is (in) the parameter of, the function it is an argument of, or the block a
  * function it names is defined in. A binding the pattern of a block's line is visible in the whole
- * block, before its line too. Undefined for a binding in none of these.
+ * block, before its line too. A binding in a construct the AST does not break down (`Ast.Generic`:
+ * a `case` expression, whose arms have no node of their own) is given the whole construct: wider
+ * than its arm, so a name is refused rather than rebound. Undefined for a binding in none of these.
  */
 export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
   let child = binding
@@ -109,6 +111,7 @@ export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
       const opr = parent.operator
       if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return parent
     }
+    if (parent instanceof Ast.Generic) return parent
     // A function's name is a binding of the block it is defined in; its arguments, of the function.
     if (parent instanceof Ast.FunctionDef)
       return parent.name.id === child.id ? parent.parent() : parent
