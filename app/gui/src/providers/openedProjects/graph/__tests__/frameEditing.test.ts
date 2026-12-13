@@ -16,6 +16,7 @@ import {
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { analyzeConnectAround } from '@/components/GraphEditor/detaching'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
@@ -801,4 +802,86 @@ test('on the main graph, a value cannot be connected inside a lambda whose block
   assert(rate != null)
   expect(store.canConnect(rate.id, nodeId('plainExpr'), id('in4'))).toBe(false)
   expect(store.canConnect(rate.id, nodeId('plainExpr'))).toBe(true)
+})
+
+// === Delete and Connect Around ===
+
+const AROUND = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        step = item.abs
+        again = prices.map item-> item + step
+        plain = step + 1
+        plain
+    a = prices.first
+    b = a.abs
+    c = prices.map a-> a + b
+    d = b + 2
+    result
+`
+const aroundSpans = spansIn(AROUND, {
+  host: `prices.map item->
+        step = item.abs
+        again = prices.map item-> item + step
+        plain = step + 1
+        plain`,
+  stepExpr: 'item.abs',
+  againExpr: 'prices.map item-> item + step',
+  plainExpr: 'step + 1',
+  bExpr: 'a.abs',
+  cExpr: 'prices.map a-> a + b',
+  dExpr: 'b + 2',
+})
+
+/** The code after connecting around `selected`, or the error if the action is refused. */
+function connectAround(
+  harness: ReturnType<typeof setupFrameStore<typeof aroundSpans>>,
+  selected: (keyof typeof aroundSpans)[],
+) {
+  const { store, nodeId, mod, ast } = harness
+  const analyzed = analyzeConnectAround(new Set(selected.map(nodeId)), store)
+  if (!analyzed.ok) return analyzed
+  for (const { port, ident } of analyzed.value) mod.replace(port, Ast.Ident.new(mod, ident))
+  return ast.code()
+}
+
+test('Delete and Connect Around is refused where the input’s name would mean a nested lambda’s parameter', () => {
+  const harness = setupFrameStore(AROUND, aroundSpans, 'host', { open: true, call: 1 })
+  // `step`'s input is the frame's `item`, but in `again` that name is the nested lambda's own.
+  const result = connectAround(harness, ['stepExpr'])
+  assert(typeof result !== 'string')
+  expect(result.ok).toBe(false)
+  expect(harness.ast.code()).toBe(AROUND)
+})
+
+test('on the main graph too, Delete and Connect Around is refused where the input’s name would be rebound', () => {
+  const harness = setupFrameStore(AROUND, aroundSpans, 'host', undefined)
+  const result = connectAround(harness, ['bExpr'])
+  assert(typeof result !== 'string')
+  expect(result.ok).toBe(false)
+  expect(harness.ast.code()).toBe(AROUND)
+})
+
+test('Delete and Connect Around in a frame substitutes the input where its name means it', () => {
+  const harness = setupFrameStore(
+    AROUND.replace('item-> item + step', 'other-> other + step'),
+    {
+      ...spansIn(AROUND.replace('item-> item + step', 'other-> other + step'), {
+        host: `prices.map item->
+        step = item.abs
+        again = prices.map other-> other + step
+        plain = step + 1
+        plain`,
+        stepExpr: 'item.abs',
+      }),
+    },
+    'host',
+    { open: true, call: 1 },
+  )
+  const { store, nodeId, mod, ast } = harness
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  assert(analyzed.ok)
+  for (const { port, ident } of analyzed.value) mod.replace(port, Ast.Ident.new(mod, ident))
+  expect(ast.code()).toContain('again = prices.map other-> other + item\n')
+  expect(ast.code()).toContain('plain = item + 1\n')
 })

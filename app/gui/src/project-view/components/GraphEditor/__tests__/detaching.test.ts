@@ -117,6 +117,7 @@ test.each(cases)(
     const selected = new Set(nodeIds.slice(selectedNodesRange.start, selectedNodesRange.end))
     const analyzed = analyzeConnectAround(selected, {
       db: graphDb,
+      canConnect: () => true,
       pickInCodeOrder: (set) => {
         expect([...set.values()]).toEqual([...selected.values()])
         return [...set.values()]
