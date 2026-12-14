@@ -138,9 +138,11 @@ the function returning its first parameter, the state "Creating a function"
 starts from. "Every line" means the body has no code left at all: a line drawn
 as no node, such as a local function's definition (`scale n = n * 2`), stays,
 and then only the selected lines go. The parameter returned is the first one the
-body can name: not a wildcard, and not hidden by a later parameter of the same
-name (in `x-> x->` it is the second `x`). With none, the function returns
-`Nothing`.
+body can name, written as its name: its pattern is a plain name (`item`, a
+suspended `~item` returns `item`, `(item : Integer)` returns `item`), not a
+wildcard nor a pattern such as `Just item`, and no later parameter binds that
+name again (in `x-> x->` it is the second `x`; in `acc-> (Just acc)->` neither).
+With none, the function returns `Nothing`.
 
 ### Creating a function
 

@@ -1220,3 +1220,37 @@ test('Delete and Connect Around changes nothing when a port refuses its new valu
   expect(result.ok).toBe(false)
   expect(module.root.code()).toBe(before)
 })
+
+// === The parameter an emptied body returns ===
+
+test.each([
+  ['a suspended parameter', 'prices.map (~item)->', 'prices.map (~item)-> item'],
+  [
+    'a parameter with a type',
+    'prices.map (item : Integer)->',
+    'prices.map (item : Integer)-> item',
+  ],
+  [
+    'a pattern that is not a plain name, skipped',
+    'prices.fold 0 (Just acc)-> item->',
+    'prices.fold 0 (Just acc)-> item-> item',
+  ],
+  [
+    'a name a later pattern binds again',
+    'prices.fold 0 acc-> (Just acc)->',
+    'prices.fold 0 acc-> (Just acc)-> Nothing',
+  ],
+  ['a suspended wildcard, skipped', 'prices.fold 0 ~_-> item->', 'prices.fold 0 ~_-> item-> item'],
+])('an emptied body returns a parameter by its name: %s', async (_, lambda, expected) => {
+  const code = `main =\n    prices = [12.5, 8, 20]\n    result = ${lambda}\n        7\n    result\n`
+  const { store, nodeId, ast } = setupFrameStore(
+    code,
+    spansIn(code, { host: `${lambda}\n        7`, line: '7' }),
+    'host',
+    { open: true, call: 1 },
+  )
+  await store.deleteNodes([nodeId('line')])
+  expect(ast.code()).toBe(
+    `main =\n    prices = [12.5, 8, 20]\n    result = ${expected}\n    result\n`,
+  )
+})

@@ -72,16 +72,40 @@ const VIS_METADATA_DEFAULTS: VisualizationMetadata = {
 }
 
 /**
- * What a function whose body was emptied returns: its first parameter the body can name, one that is
- * no wildcard and that no later parameter of the same name hides (in `x-> x->` that is the second);
- * `Nothing` when no parameter can be named.
+ * What a function whose body was emptied returns: its first parameter the body can name, one whose
+ * pattern is a plain name (`item`, `~item`, `item : Integer`; not a wildcard, nor a pattern such as
+ * `Just item`) that no later parameter binds again (in `x-> x->` that is the second `x`); `Nothing`
+ * when no parameter can be named.
  */
 function passThroughResult(inputs: readonly FrameInput[]): string {
-  const nameable = inputs.find(
-    (input, i) =>
-      input.name !== '_' && !inputs.slice(i + 1).some((later) => later.name === input.name),
-  )
-  return nameable?.name ?? 'Nothing'
+  for (const [i, input] of inputs.entries()) {
+    const name = parameterName(input.pattern)
+    if (name != null && !inputs.slice(i + 1).some((later) => bindsName(later.pattern, name)))
+      return name
+  }
+  return 'Nothing'
+}
+
+/**
+ * The name a parameter's pattern binds when it is a plain name, suspended (`~item`) or not. A
+ * capitalised name is a constructor to match, which binds nothing.
+ */
+function parameterName(pattern: Ast.Ast): string | undefined {
+  const named =
+    pattern instanceof Ast.UnaryOprApp && pattern.operator.code() === '~' ?
+      pattern.argument
+    : pattern
+  return named instanceof Ast.Ident && !/^[A-Z]/.test(named.code()) ? named.code() : undefined
+}
+
+/** Whether a parameter's pattern binds the (lowercase) `name`: it holds that name anywhere. */
+function bindsName(pattern: Ast.Ast, name: string): boolean {
+  let found = false
+  Ast.visitRecursive(pattern, (ast) => {
+    if (ast instanceof Ast.Ident && ast.code() === name) found = true
+    return !found
+  })
+  return found
 }
 
 export type {
