@@ -252,6 +252,100 @@ test.describe('selecting and moving', () => {
     expect(await boxOf(frame(page).first())).toEqual(frameBox)
   })
 
+  test('Align Right on three lines of a frame no one edited puts each at the right edge', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const lines = [bodyNode(page, 'gross'), bodyNode(page, 'net'), bodyNode(page, 'bonus')]
+    await lines[0]!.locator('.grab-handle').click()
+    for (const line of lines.slice(1))
+      await line.locator('.grab-handle').click({ modifiers: ['Shift'] })
+    await expect(selectedNodes(page)).toHaveCount(3)
+    const before = await Promise.all(lines.map(boxOf))
+    const right = Math.max(...before.map((box) => box.x + box.width))
+    // Lines of different widths: more than one of them moves.
+    expect(before.filter((box) => box.x + box.width < right - 1).length).toBeGreaterThan(1)
+    const roundBefore = await boxOf(bodyNodes(page).nth(3))
+    const selectionMenu = page.locator('.SelectionMenu')
+    await selectionMenu.getByRole('button', { name: 'Align' }).click()
+    await page.getByRole('button', { name: 'Align Right', exact: true }).click()
+    for (const [index, line] of lines.entries()) {
+      await expect
+        .poll(async () => {
+          const box = await boxOf(line)
+          return Math.round(box.x + box.width)
+        })
+        .toBeCloseTo(right, 0)
+      expect((await boxOf(line)).y).toBeCloseTo(before[index]!.y, 0)
+    }
+    // The line not aligned stays where it was drawn.
+    expect(await boxOf(bodyNodes(page).nth(3))).toEqual(roundBefore)
+  })
+
+  test('two lines of a frame dragged together both move with the pointer', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const before = await bodyPositions(page)
+    await bodyNode(page, 'net').locator('.grab-handle').click()
+    await bodyNode(page, 'bonus')
+      .locator('.grab-handle')
+      .click({ modifiers: ['Shift'] })
+    await expect(selectedNodes(page)).toHaveCount(2)
+    await dragBy(page, bodyNode(page, 'net').locator('.grab-handle'), 260, 300)
+    await expect
+      .poll(async () => (await bodyPositions(page))[1]!.x - before[1]!.x)
+      .toBeGreaterThan(230)
+    const after = await bodyPositions(page)
+    // Both by the same offset (snapping moves them together); the others stay.
+    const offset = { x: after[1]!.x - before[1]!.x, y: after[1]!.y - before[1]!.y }
+    expect(offset.y).toBeGreaterThan(270)
+    expect(after[2]!.x - before[2]!.x).toBeCloseTo(offset.x, 0)
+    expect(after[2]!.y - before[2]!.y).toBeCloseTo(offset.y, 0)
+    expect(after[0]).toEqual(before[0])
+    expect(after[3]).toEqual(before[3])
+  })
+
+  for (const { ending, cancel } of [
+    { ending: 'brought back to its start', cancel: false },
+    { ending: 'cancelled (the pointer is lost)', cancel: true },
+  ]) {
+    test(`a drag ${ending} leaves a frame no one edited so: its lines stack again`, async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page)
+      const before = await bodyPositions(page)
+      const handle = bodyNode(page, 'net').locator('.grab-handle')
+      const box = await boxOf(handle)
+      const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await page.mouse.move(start.x, start.y)
+      await page.mouse.down()
+      await page.mouse.move(start.x + 200, start.y + 150, { steps: 10 })
+      await expect.poll(async () => (await bodyPositions(page))[1]!.x).toBeGreaterThan(before[1]!.x)
+      if (cancel) {
+        // The browser takes the pointer away (a touch interrupted, a system dialog).
+        await handle.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true })
+      } else {
+        await page.mouse.move(start.x, start.y, { steps: 10 })
+      }
+      await page.mouse.up()
+      await expect.poll(() => bodyPositions(page)).toEqual(before)
+      // No place was kept: with the first line deleted, the others close up in code order.
+      await bodyNode(page, 'gross').locator('.grab-handle').click()
+      await page.keyboard.press(DELETE_KEY)
+      await expect(bodyNodes(page)).toHaveCount(3)
+      await expect
+        .poll(async () => (await boxOf(bodyNode(page, 'net'))).y)
+        .toBeCloseTo(before[0]!.y, 0)
+    })
+  }
+
   test('a moved body node keeps its place in the frame when the host moves and when the session is replaced', async ({
     editorPage,
     page,
@@ -640,6 +734,90 @@ test.describe('a suspended parameter', () => {
     })
     await page.mouse.up()
     await expect.poll(() => moduleCode(page)).toContain('        gross = item * item')
+  })
+})
+
+test.describe('a port that refuses a value, on the main graph with no frame open', () => {
+  const REFUSING_CODE = [
+    'from Standard.Base import all',
+    '',
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    rate = 1.2',
+    '    doubled = rate * 2',
+    '    result = prices.map rate-> rate + 44',
+    '',
+  ].join('\n')
+  test.use({ setupApi: { local: () => setMockMainFile(REFUSING_CODE) } })
+
+  /** The `44` port of `result`: inside the lambda that takes `rate`. */
+  const refusingPort = (page: Page) =>
+    locate.graphNodeByBinding(page, 'result').getByRole('textbox')
+
+  /** After a drop: no edge dragged, no component browser, the code unchanged. */
+  async function expectNothingChanged(page: Page, before: string) {
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
+    await page.waitForTimeout(300)
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    expect(await moduleCode(page)).toBe(before)
+  }
+
+  test('a new edge from `rate` dropped on the `44` changes nothing and opens nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const before = await moduleCode(page)
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeHidden()
+    const rate = locate.graphNodeByBinding(page, 'rate')
+    await rate.hover()
+    const from = await locate.outputPortCoordinates(page, rate)
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    const port = await boxOf(refusingPort(page))
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2, { steps: 10 })
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached()
+    // `rate` written there would mean the lambda's parameter: the port does not take it.
+    await expect(
+      locate.graphNodeByBinding(page, 'result').locator('.WidgetPort.newToConnect'),
+    ).toHaveCount(0)
+    await page.mouse.up()
+    await expectNothingChanged(page, before)
+  })
+
+  test('the moved end of a connection dropped on the `44` keeps its connection and opens nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const before = await moduleCode(page)
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeHidden()
+    // Away from `rate`, so that the edge is long enough to press near its end.
+    await editorPage.dragNode('doubled', { x: 300, y: 0 })
+    const doubled = locate.graphNodeByBinding(page, 'doubled')
+    const edge = (await locate.edgesToNode(page, doubled)).locator('.edge.io')
+    await expect(edge).toHaveCount(1)
+    // A point of the edge just above its arrow, where a press takes the edge's end.
+    const end = await edge.evaluate((path: SVGPathElement) => {
+      for (let back = 4; back < 10; back++) {
+        const p = path
+          .getPointAtLength(path.getTotalLength() - back)
+          .matrixTransform(path.getScreenCTM()!)
+        if (document.elementFromPoint(p.x, p.y) === path) return { x: p.x, y: p.y }
+      }
+      return undefined
+    })
+    expect(end).toBeDefined()
+    await page.mouse.move(end!.x, end!.y)
+    await page.mouse.down()
+    const port = await boxOf(refusingPort(page))
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2, { steps: 10 })
+    await expect(page.getByTestId('mouse-edited-edge')).toBeAttached()
+    await page.mouse.up()
+    await expectNothingChanged(page, before)
+    await expect(await locate.edgesToNode(page, doubled)).toHaveCount(1)
   })
 })
 

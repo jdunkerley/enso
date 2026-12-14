@@ -557,6 +557,11 @@ export class GraphDb {
     return source ? this.bindings.get(source)?.identifier : undefined
   }
 
+  /** Every binding of the method (a pattern's identifier), with the expressions that use it. */
+  *bindingUsages(): Generator<[AstId, ReadonlySet<AstId>]> {
+    for (const [id, info] of this.bindings.entries()) yield [id, info.usages]
+  }
+
   /** The bindings of the method that bind the identifier, wherever they are in it. */
   bindingsOf(ident: string): Iterable<AstId> {
     return this.identifierToBindingId.lookup(ident)
@@ -732,7 +737,7 @@ export class GraphDb {
     if (oldNode == null) {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
-      const savedPosition = pos && new Vec2(pos.x, pos.y)
+      const savedPosition = scenePositionFromMetadata(pos)
       // A body node's place is laid out by the graph store from its saved place in the frame
       // (`framePosition`); until the layout, it sits on its host, never unplaced (which would make
       // it place itself).
@@ -778,16 +783,17 @@ export class GraphDb {
       if (oldNode.type !== type) node.type = type
       if (oldNode.frameHost !== newFrameHost) {
         node.frameHost = newFrameHost
-        // The line was re-indented into or out of a lambda, keeping its id. Its saved position
-        // means a place in the block it left (a scene position, or a place in its frame), never one
-        // in its new block, so it is unplaced until its new block places it: a line that left its
-        // frame by the normal placement (rather than left where it was stacked under its host), a
-        // line that entered one stacked by its frame. Nothing is written for it here.
+        // The line was re-indented into or out of a lambda, keeping its id. Its saved position is
+        // read again for its new block, as for a node new to the database (the frame closed): a
+        // position saved for the other kind of block is none, so a line that left its frame waits
+        // for the normal placement (rather than stays where it was stacked under its host), and a
+        // line that entered one is stacked by its frame. Nothing is written for it here.
+        const pos = rootExpr.nodeMetadata.get('position')
         if (newFrameHost == null) {
-          node.position = Vec2.Infinity
+          node.position = scenePositionFromMetadata(pos) ?? Vec2.Infinity
           node.framePosition = undefined
         } else {
-          node.framePosition = undefined
+          node.framePosition = bodyPositionFromMetadata(pos)
         }
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
@@ -873,9 +879,11 @@ export class GraphDb {
         const place = bodyPositionFromMetadata(newPos)
         if (place?.x !== node.framePosition?.x || place?.y !== node.framePosition?.y)
           node.framePosition = place
-      } else if (newPos) {
-        const newPosVec = new Vec2(newPos.x, newPos.y)
-        if (!newPosVec.equals(node.position)) node.position = newPosVec
+      } else {
+        // A place in a frame (of a line re-indented out of it, written by another client) is no
+        // scene position: it changes nothing.
+        const newPosVec = scenePositionFromMetadata(newPos)
+        if (newPosVec && !newPosVec.equals(node.position)) node.position = newPosVec
       }
       // The height is saved in the position: with no position (an undo of the first resize, which
       // saved both), there is no saved height either.
@@ -1061,15 +1069,26 @@ export class GraphDb {
 
 /**
  * The saved place of a node in a frame, from its `position` metadata: relative to the frame's
- * content origin, clamped to be never negative. `undefined` for none, and for `(0, 0)`, which is what
- * the file holds for a node with a visualization and no position (`nodeMetadataToFile`): the GUI
- * never saves that place (see `BODY_MIN_X` in `frameLayout.ts`).
+ * content origin, clamped to be never negative. `undefined` for none: no position, a scene position
+ * (not marked `inFrame`: saved for the line while it was a node of the method), and `(0, 0)`, which
+ * is what the file holds for a node with a visualization and no position (`nodeMetadataToFile`):
+ * the GUI never saves that place (see `BODY_MIN_X` in `frameLayout.ts`).
  */
 export function bodyPositionFromMetadata(
-  pos: { readonly x: number; readonly y: number } | undefined,
+  pos: { readonly x: number; readonly y: number; readonly inFrame?: true } | undefined,
 ): Vec2 | undefined {
-  if (pos == null || (pos.x === 0 && pos.y === 0)) return undefined
+  if (pos == null || !pos.inFrame || (pos.x === 0 && pos.y === 0)) return undefined
   return new Vec2(Math.max(0, pos.x), Math.max(0, pos.y))
+}
+
+/**
+ * The saved scene position of a node of a method, from its `position` metadata. `undefined` for
+ * none, and for a place in a frame (marked `inFrame`: saved for the line while it was in a lambda).
+ */
+export function scenePositionFromMetadata(
+  pos: { readonly x: number; readonly y: number; readonly inFrame?: true } | undefined,
+): Vec2 | undefined {
+  return pos != null && !pos.inFrame ? new Vec2(pos.x, pos.y) : undefined
 }
 
 /** The block a node's line is in: the method's body, or the body of one open frame's lambda. */

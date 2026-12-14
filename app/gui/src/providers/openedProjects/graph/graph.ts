@@ -55,7 +55,12 @@ import {
   type ShallowReactive,
   type ShallowRef,
 } from 'vue'
-import { normalizePosition, type CachedAppearance } from 'ydoc-shared/ast'
+import {
+  normalizePosition,
+  positionEquals,
+  type CachedAppearance,
+  type NodePositionMetadata,
+} from 'ydoc-shared/ast'
 import type { ExpressionUpdate } from 'ydoc-shared/languageServerTypes'
 import { reachable } from 'ydoc-shared/util/data/graph'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
@@ -489,13 +494,39 @@ export function createGraphStore(
   }
 
   function setNodePosition(nodeId: NodeId, position: Vec2, edit?: MutableModule) {
-    const host = db.nodeIdToNode.get(nodeId)?.frameHost
-    if (host != null) return setBodyNodePosition(nodeId, host, position, edit)
-    const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
-    if (!metadata) return
-    const oldPos = metadata.get('position')
-    if (oldPos?.x !== position.x || oldPos?.y !== position.y)
-      metadata.set('position', normalizePosition({ ...oldPos, ...position.xy() }))
+    writeNodePositions([[nodeId, position]], edit)
+  }
+
+  /**
+   * Set nodes' positions, displacing nothing (see {@link setNodePositions} for a move by hand). The
+   * lines of a frame given together are one move of that frame (see {@link setBodyNodePlaces}).
+   * Call it at most once per frame per transaction, for the same reason as `setNodePositions`.
+   */
+  function writeNodePositions(moves: Iterable<readonly [NodeId, Vec2]>, edit?: MutableModule) {
+    const byFrame = new Map<NodeId, Map<NodeId, Vec2>>()
+    for (const [nodeId, position] of moves) {
+      const host = db.nodeIdToNode.get(nodeId)?.frameHost
+      if (host != null) {
+        map.setIfUndefined(byFrame, host, () => new Map()).set(nodeId, position)
+        continue
+      }
+      const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
+      if (!metadata) continue
+      const oldPos = metadata.get('position')
+      const newPos = scenePosition(position, oldPos)
+      if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
+    }
+    for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
+  }
+
+  /** A saved position in the scene, with the saved height of `saved`. */
+  function scenePosition(position: Vec2, saved: NodePositionMetadata | undefined) {
+    return normalizePosition({ ...position.xy(), h: saved?.h })
+  }
+
+  /** A saved place in a frame (marked as one), with the saved height of `saved`. */
+  function framePlace(place: Vec2, saved: NodePositionMetadata | undefined) {
+    return normalizePosition({ ...place.xy(), h: saved?.h, inFrame: true })
   }
 
   /** A place in a frame as the GUI saves it: clear of the frame's left border and of the row. */
@@ -516,45 +547,95 @@ export function createGraphStore(
   }
 
   /**
-   * A node in a frame saves its place relative to the frame's content origin, so moving the host
-   * rewrites nothing. (Every place being relative is the reason for a path of its own; what the user
-   * sees is the same as for any node.) The first place saved in a frame saves those of the frame's
-   * other lines too, as they are laid out now: a line without one is stacked below the placed lines,
-   * and would jump. The node is put on its place at once, as `updateMetadata` puts any other node.
+   * Move lines of a host's frame to `positions` (scene coordinates). A line in a frame saves its
+   * place relative to the frame's content origin, so moving the host rewrites nothing. (Every place
+   * being relative is the reason for a path of its own; what the user sees is the same as for any
+   * node.) The first place saved in a frame saves those of the frame's other lines too, as they are
+   * laid out now: a line without one is stacked below the placed lines, and would jump. Every line
+   * given takes its new place, so the lines given are moved as one: none of them is saved where it
+   * was. A line put where it is laid out (a click is a drag that goes nowhere) is no move: if no
+   * line moves, nothing is written, and a frame no one edited stays so. The lines are put on their
+   * places at once, as `updateMetadata` puts any other node.
    */
-  function setBodyNodePosition(nodeId: NodeId, host: NodeId, position: Vec2, edit?: MutableModule) {
+  function setBodyNodePlaces(
+    host: NodeId,
+    positions: ReadonlyMap<NodeId, Vec2>,
+    edit?: MutableModule,
+  ) {
     const origin = frames.openFrames.value.get(host)?.layout.contentOrigin
     if (!origin) return
-    const place = clampBodyPlace(position.sub(origin))
-    // A node put where it is laid out (a click is a drag that goes nowhere) writes nothing: the
-    // frame stays as no one edited it.
-    const current = frames.bodyPlaces(host).get(nodeId)
-    if (current && clampBodyPlace(current).equals(place)) return
-    saveFramePlaces(host, nodeId, edit)
-    const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
-    if (!metadata) return
-    const oldPos = metadata.get('position')
-    if (oldPos?.x !== place.x || oldPos?.y !== place.y)
-      metadata.set('position', normalizePosition({ ...oldPos, ...place.xy() }))
-    const node = db.nodeIdToNode.get(nodeId)
-    const absolute = origin.add(place)
-    if (node && !node.position.equals(absolute)) node.position = absolute
+    const laidOut = frames.bodyPlaces(host)
+    const places = new Map<NodeId, Vec2>()
+    for (const [nodeId, position] of positions) {
+      const place = clampBodyPlace(position.sub(origin))
+      const current = laidOut.get(nodeId)
+      if (!current || !clampBodyPlace(current).equals(place)) places.set(nodeId, place)
+    }
+    if (places.size === 0) return
+    saveFramePlaces(host, places, edit)
+    for (const [nodeId, place] of places) {
+      const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
+      if (!metadata) continue
+      const oldPos = metadata.get('position')
+      const newPos = framePlace(place, oldPos)
+      if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
+      const node = db.nodeIdToNode.get(nodeId)
+      const absolute = origin.add(place)
+      if (node && !node.position.equals(absolute)) node.position = absolute
+    }
   }
 
   /**
    * Save the places of the lines of a host's frame that have none, as they are laid out now, except
-   * `except`'s: once one line has a place, the lines without one are stacked below it, and would
-   * jump.
+   * those of `except` (the lines being given a place in the same update): once one line has a
+   * place, the lines without one are stacked below it, and would jump.
    */
-  function saveFramePlaces(host: NodeId, except: NodeId, edit?: MutableModule) {
+  function saveFramePlaces(
+    host: NodeId,
+    except: ReadonlyMap<NodeId, unknown>,
+    edit?: MutableModule,
+  ) {
     for (const [id, current] of frames.bodyPlaces(host)) {
-      if (id === except) continue
+      if (except.has(id)) continue
       const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
-      // Whether it has a place is the node's: a saved position of a line re-indented into the
-      // frame is no place in it (see `GraphDb.updateNodes`), and is overwritten.
-      if (metadata && db.nodeIdToNode.get(id)?.framePosition == null) {
-        const saved = metadata.get('position')
-        metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(current).xy() }))
+      // Whether it has a place is the node's: a saved scene position (of a line re-indented into
+      // the frame) is no place in it (see `GraphDb.updateNodes`), and is overwritten.
+      if (metadata && db.nodeIdToNode.get(id)?.framePosition == null)
+        metadata.set('position', framePlace(clampBodyPlace(current), metadata.get('position')))
+    }
+  }
+
+  /**
+   * For a move that may come to nothing (a drag, which writes places as it goes): the saved
+   * positions of the lines of each frame of `nodeIds` that no one has edited (no line has a place),
+   * and a function that writes them back for each such frame none of whose lines is in `moved`. A
+   * drag that is cancelled, or ends where it started, then leaves such a frame as no one edited it:
+   * its lines are stacked in code order again.
+   */
+  function keepUntouchedFrames(nodeIds: Iterable<NodeId>) {
+    const frameLines = new Map<NodeId, Map<NodeId, NodePositionMetadata | undefined>>()
+    for (const nodeId of nodeIds) {
+      const host = db.nodeIdToNode.get(nodeId)?.frameHost
+      if (host == null || frameLines.has(host)) continue
+      const lines = [...frames.bodyPlaces(host).keys()]
+      if (lines.some((id) => db.nodeIdToNode.get(id)?.framePosition != null)) continue
+      const saved = new Map<NodeId, NodePositionMetadata | undefined>()
+      for (const id of lines) {
+        const position = module.mutableNodeMetadata(db.idFromExternal(id))?.get('position')
+        saved.set(id, position && { ...position })
+      }
+      frameLines.set(host, saved)
+    }
+    return (moved: ReadonlySet<NodeId>) => {
+      for (const lines of frameLines.values()) {
+        if ([...lines.keys()].some((id) => moved.has(id))) continue
+        for (const [id, position] of lines) {
+          const metadata = module.mutableNodeMetadata(db.idFromExternal(id))
+          if (!metadata) continue
+          const now = metadata.get('position')
+          if (positionEquals(now, position)) continue
+          metadata.set('position', position)
+        }
       }
     }
   }
@@ -649,8 +730,8 @@ export function createGraphStore(
       : undefined
     if (host == null || place == null) return write(metadata)
     module.batchEdits(() => {
-      saveFramePlaces(host, nodeId)
-      metadata.set('position', normalizePosition({ ...saved, ...clampBodyPlace(place).xy() }))
+      saveFramePlaces(host, new Map([[nodeId, place]]))
+      metadata.set('position', framePlace(clampBodyPlace(place), saved))
       write(metadata)
     })
   }
@@ -791,7 +872,7 @@ export function createGraphStore(
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
       if (outside.size > 0) displacement.afterMove(outside)
-      for (const [id, position] of positions) setNodePosition(id, position)
+      writeNodePositions(positions)
     })
   }
 
@@ -1069,15 +1150,23 @@ export function createGraphStore(
     return getPortPrimaryInstance(id)?.expectedType.value
   }
 
+  /** Whether the port is drawn: it can be hovered and connected to (see {@link isPortEnabled}). */
+  function isPortDrawn(id: PortId): boolean {
+    return getPortRelativeRect(id) != null
+  }
+
   /**
    * Whether the port takes a connection: it is drawn, and while an edge is dragged from a value, the
-   * value may be used there (see {@link canConnect}).
+   * value has a name to write there (a line with no binding, such as a frame's returned line, has
+   * none) and may be used there (see {@link canConnect}).
    */
   function isPortEnabled(id: PortId): boolean {
-    if (getPortRelativeRect(id) == null) return false
+    if (!isPortDrawn(id)) return false
     const source = unconnectedEdges.mouseEditedEdge.value?.source
+    if (source == null) return true
+    if (db.getOutputPortIdentifier(source) == null) return false
     const target = getPortNodeId(id)
-    return source == null || target == null || canConnect(source, target, id)
+    return target == null || canConnect(source, target, id)
   }
 
   /**
@@ -1254,8 +1343,11 @@ export function createGraphStore(
    * Reorders nodes so the `targetNodeId` node is placed after `sourceNodeId`. Does nothing if the
    * relative order is already correct.
    *
-   * Additionally, all nodes dependent on the `targetNodeId` that end up being before its new line
-   * are also moved after it, keeping their relative order.
+   * Additionally, every statement of the block that depends on the target's line, transitively,
+   * and would end up before its new place is also moved after it, keeping the relative order: node
+   * lines and statements that are not nodes (a local function's definition, a bare expression)
+   * alike, so that no name comes to mean another binding. If the source itself depends on the
+   * target, the edge is a cycle (`'circular'`) and nothing moves.
    *
    * Lines are reordered within their block (the method's body, or a frame's lambda's). For a value
    * of the method used in a frame's body, it is the host's line that is placed after the source. A
@@ -1282,37 +1374,50 @@ export function createGraphStore(
     if (sourceIdx < 0 || targetIdx < 0) return false
 
     // If source is placed after its new target, the nodes needs to be reordered.
-    if (sourceIdx > targetIdx) {
-      // Find all transitive dependencies of the moved target node.
-      const deps = reachable([targetNodeId], (node) => db.nodeDependents.lookup(node))
+    if (sourceIdx <= targetIdx) return false
+    // Every statement of the block that depends on the target's line, transitively: node lines and
+    // statements that are not nodes (a local function's definition reads a binding as a node does).
+    const dependents = statementDependents(edit, body)
+    const after = reachable([targetExpr], (id) => dependents.get(id) ?? [])
+    after.add(targetExpr)
+    // The source depends on the target: the edge would make a circular dependency, and no reordering
+    // can help.
+    if (after.has(sourceExpr)) return 'circular'
+    body.updateLines((lines) => {
+      // Pick subset of lines to reorder, i.e. lines between and including target and source.
+      const linesToSort = lines.splice(targetIdx, sourceIdx - targetIdx + 1)
+      // Split those lines into two buckets, whether or not they depend on the target.
+      const [linesAfter, linesBefore] = partition(
+        linesToSort,
+        (line) => line.statement != null && after.has(line.statement.node.id),
+      )
+      // Recombine all lines after splitting, keeping existing dependants below the target.
+      lines.splice(targetIdx, 0, ...linesBefore, ...linesAfter)
+      return lines
+    })
+  }
 
-      const dependantLines = new Set(Array.from(deps, (id) => db.nodeIdToNode.get(id)?.outerAst.id))
-      // Include the new target itself in the set of lines that must be placed after source node.
-      dependantLines.add(targetExpr)
-
-      // Check if the source depends on target. If that's the case, the edge we are trying to make
-      // creates a circular dependency. Reordering doesn't make any sense in that case.
-      if (dependantLines.has(sourceExpr)) {
-        return 'circular'
-      }
-
-      body.updateLines((lines) => {
-        // Pick subset of lines to reorder, i.e. lines between and including target and source.
-        const linesToSort = lines.splice(targetIdx, sourceIdx - targetIdx + 1)
-
-        // Split those lines into two buckets, whether or not they depend on the target.
-        const [linesAfter, linesBefore] = partition(linesToSort, (line) =>
-          dependantLines.has(line.statement?.node.id),
-        )
-
-        // Recombine all lines after splitting, keeping existing dependants below the target.
-        lines.splice(targetIdx, 0, ...linesBefore, ...linesAfter)
-
-        return lines
-      })
-    } else {
-      return false
+  /**
+   * The dependents of each statement of `block`, by the statement's id: the statements that use a
+   * binding made in it (at any depth: a local function's definition uses what its body reads).
+   */
+  function statementDependents(edit: MutableModule, block: Ast.BodyBlock) {
+    const statementOf = (id: AstId): AstId | undefined => {
+      let ast: Ast.Ast | undefined = edit.tryGet(id)
+      while (ast != null && ast.parentId !== block.id) ast = ast.parent()
+      return ast?.id
     }
+    const dependents = new Map<AstId, Set<AstId>>()
+    for (const [binding, usages] of db.bindingUsages()) {
+      const definedIn = statementOf(binding)
+      if (definedIn == null) continue
+      for (const usage of usages) {
+        const usedIn = statementOf(usage)
+        if (usedIn != null && usedIn !== definedIn)
+          map.setIfUndefined(dependents, definedIn, () => new Set()).add(usedIn)
+      }
+    }
+    return dependents
   }
 
   function isConnectedSource(portId: AstId): boolean {
@@ -1365,6 +1470,8 @@ export function createGraphStore(
     setNodeCachedAppearances,
     setNodeContent,
     setNodePosition,
+    writeNodePositions,
+    keepUntouchedFrames,
     nodePositionFloor,
     setNodeHeight,
     setNodeDisplayMode,
@@ -1393,6 +1500,7 @@ export function createGraphStore(
     getPortNodeId,
     getOutputPortNodeId,
     getSourceNodeId,
+    isPortDrawn,
     isPortEnabled,
     canConnect,
     isFrameBodyNode,

@@ -32,7 +32,9 @@ const spans = {
 
 const LINES = ['gross', 'net', 'round'] as const
 
-function layoutWith(saved: Partial<Record<(typeof LINES)[number], { x: number; y: number }>>) {
+function layoutWith(
+  saved: Partial<Record<(typeof LINES)[number], { x: number; y: number; inFrame?: true }>>,
+) {
   const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 }, (mod, id) => {
     for (const name of LINES) {
       const meta = mod.get(id(name)).mutableNodeMetadata()
@@ -60,7 +62,12 @@ test('lines with a saved position of (0, 0) are stacked, not piled on one spot',
 
 test('a saved place puts its line there, relative to the frame; (0, 0) is no place', async () => {
   const none = layoutWith({})
-  const saved = layoutWith({ net: { x: 400, y: 300 }, round: { x: 0, y: 0 } })
+  const saved = layoutWith({
+    net: { x: 400, y: 300, inFrame: true },
+    round: { x: 0, y: 0 },
+    // A scene position (saved while the line was a node of the method) is no place either.
+    gross: { x: 900, y: 700 },
+  })
   await nextTick()
   const origin = saved.store.openFrames.get(saved.nodeId('host'))!.layout.contentOrigin
   const [gross, net, round] = saved.body()
@@ -88,7 +95,7 @@ test('a real place arriving later (another client, or a redo) moves the line the
   await nextTick()
   const before = body()
   const meta = mod.get(id('net')).mutableNodeMetadata()
-  meta.set('position', { x: 400, y: 300 })
+  meta.set('position', { x: 400, y: 300, inFrame: true })
   store.db.updateMetadata(id('net'), mod.get(id('net')).nodeMetadata)
   await nextTick()
   const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin

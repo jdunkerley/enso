@@ -152,13 +152,17 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   frame, tidy up, the MCP tools, and creating a node from it (the next step). A
   body node's place is node metadata like any node's, but **relative to the
   frame's content origin** (the left end of the row's bottom edge,
-  `layout.contentOrigin`), never negative; `position` in memory is absolute
-  (`frames.ts` lays it out from `Node.framePosition`, and `setNodePosition`
-  converts back and puts the node there at once). `layoutFrame` takes the places
-  as input and stacks the lines without one below them; the first place saved in
-  a frame saves its other lines' places too, so nothing jumps. The file keeps a
-  node's metadata only with its position (`nodeMetadataToFile`), so any other
-  metadata set on a line with no place (height, colour, display mode:
+  `layout.contentOrigin`), never negative, and marked `inFrame: true` (also in
+  the file); every reader ignores a position whose marker does not match the
+  node's block (`bodyPositionFromMetadata`, `scenePositionFromMetadata`), so
+  write a body place only through `framePlace` and a scene position only through
+  `scenePosition` in `graph.ts`; `position` in memory is absolute (`frames.ts`
+  lays it out from `Node.framePosition`, and `setNodePosition` converts back and
+  puts the node there at once). `layoutFrame` takes the places as input and
+  stacks the lines without one below them; the first place saved in a frame
+  saves its other lines' places too, so nothing jumps. The file keeps a node's
+  metadata only with its position (`nodeMetadataToFile`), so any other metadata
+  set on a line with no place (height, colour, display mode:
   `graph.setNodeMetadata`) saves the places first, in the same update; a
   visualization is kept by the file's `(0, 0)` placeholder. A frame no one
   edited saves nothing and is stacked in code order. A saved `(0, 0)` is no

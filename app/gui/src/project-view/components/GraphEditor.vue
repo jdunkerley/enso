@@ -224,6 +224,7 @@ useImportsAddedOnOpenToast(module, projectNames)
 const nodeSelection = provideGraphSelection(
   graphNavigator,
   graphStore.nodeRects,
+  graphStore.isPortDrawn,
   graphStore.isPortEnabled,
   {
     isValid: (id) => graphStore.db.isNodeId(id),

@@ -353,24 +353,36 @@ function useSelectionImpl<T, PackedT>(
   }
 }
 
-/** Hover tracking for nodes and ports */
-export function useGraphHover(isPortEnabled: (port: PortId) => boolean) {
+/**
+ * Hover tracking for nodes and ports. The port under the pointer is the innermost one that is drawn
+ * (`isPortDrawn`); it is `hoveredPort` if it takes the value being dragged (`isPortEnabled`), and
+ * `refusedPort` if it does not. A refusing port is never passed over for a port around it: the value
+ * would land somewhere else than where it is dropped.
+ */
+export function useGraphHover(
+  isPortDrawn: (port: PortId) => boolean,
+  isPortEnabled: (port: PortId) => boolean,
+) {
   const hoveredElement = shallowRef<Element>()
 
   useEvent(document, 'pointerover', (event) => {
     hoveredElement.value = event.target instanceof Element ? event.target : undefined
   })
 
-  const hoveredPort = computed<PortId | undefined>(() => {
+  const portUnderPointer = computed<{ port: PortId; enabled: boolean } | undefined>(() => {
     if (!hoveredElement.value) return undefined
     for (const element of selectorHierarchy(hoveredElement.value, '[data-port]')) {
-      const portId = dataAttribute<PortId>(element, 'port')
-      if (portId && isPortEnabled(portId)) {
-        return portId
-      }
+      const port = dataAttribute<PortId>(element, 'port')
+      if (port && isPortDrawn(port)) return { port, enabled: isPortEnabled(port) }
     }
     return undefined
   })
+  const hoveredPort = computed(() =>
+    portUnderPointer.value?.enabled ? portUnderPointer.value.port : undefined,
+  )
+  const refusedPort = computed(() =>
+    portUnderPointer.value?.enabled === false ? portUnderPointer.value.port : undefined,
+  )
 
   const hoveredNode = computed<NodeId | undefined>(() => {
     const element = hoveredElement.value?.closest('.GraphNode')
@@ -378,5 +390,5 @@ export function useGraphHover(isPortEnabled: (port: PortId) => boolean) {
     return dataAttribute<NodeId>(element, 'nodeId')
   })
 
-  return { hoveredNode, hoveredPort }
+  return { hoveredNode, hoveredPort, refusedPort }
 }

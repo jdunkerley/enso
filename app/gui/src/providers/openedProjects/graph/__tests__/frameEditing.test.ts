@@ -325,8 +325,10 @@ test('a negative place is clamped to zero, a saved (0, 0) is no place', () => {
     body: [{ size: NODE, position: new Vec2(-40, -10) }],
   })
   expect(layout.body[0]).toEqual(layout.contentOrigin)
-  expect(bodyPositionFromMetadata({ x: -5, y: 7 })).toEqual(new Vec2(0, 7))
-  expect(bodyPositionFromMetadata({ x: 0, y: 0 })).toBeUndefined()
+  expect(bodyPositionFromMetadata({ x: -5, y: 7, inFrame: true })).toEqual(new Vec2(0, 7))
+  expect(bodyPositionFromMetadata({ x: 0, y: 0, inFrame: true })).toBeUndefined()
+  // Not marked as a place in a frame: a scene position, no place.
+  expect(bodyPositionFromMetadata({ x: 40, y: 7 })).toBeUndefined()
   expect(bodyPositionFromMetadata(undefined)).toBeUndefined()
 })
 
@@ -427,7 +429,7 @@ test('the height of a body node with no place is saved with the place it is laid
   const { store, nodeId, metadataOf, origin } = await liveFrame()
   const laidOut = store.db.nodeIdToNode.get(nodeId('roundExpr'))!.position.sub(origin())
   store.setNodeHeight(nodeId('roundExpr'), 90)
-  expect(metadataOf('roundExpr').get('position')).toEqual({ ...laidOut.xy(), h: 90 })
+  expect(metadataOf('roundExpr').get('position')).toEqual({ ...laidOut.xy(), h: 90, inFrame: true })
 })
 
 test('deleting a body line works on the live module, as the app edits it', async () => {
@@ -942,7 +944,10 @@ const MOVED_OUT = `main =
 
 test('a line re-indented out of a frame is placed by the normal placement, not at its place in the frame', async () => {
   const { store, nodeId, mod, metadataOf } = await liveFrame((mod, id) =>
-    mod.get(id('grossExpr')).mutableNodeMetadata().set('position', { x: 250, y: 120 }),
+    mod
+      .get(id('grossExpr'))
+      .mutableNodeMetadata()
+      .set('position', { x: 250, y: 120, inFrame: true }),
   )
   const gross = nodeId('grossExpr')
   expect(store.db.nodeIdToNode.get(gross)?.frameHost).toBe(nodeId('host'))
@@ -959,7 +964,7 @@ test('a line re-indented out of a frame is placed by the normal placement, not a
   // Its place in the frame is no position in the scene: it waits for the normal placement, and
   // nothing is written merely because it moved.
   expect(node.position).toEqual(Vec2.Infinity)
-  expect(metadataOf('grossExpr').get('position')).toEqual({ x: 250, y: 120 })
+  expect(metadataOf('grossExpr').get('position')).toEqual({ x: 250, y: 120, inFrame: true })
   // The node, drawn unplaced, asks for a place: the normal placement gives it a scene position.
   store.updateNodeRect(gross, new Rect(Vec2.Infinity, new Vec2(160, 32)))
   await nextTick()
@@ -1023,7 +1028,7 @@ test('a line re-indented into a frame is stacked by it, not placed at its scene 
   const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin
   store.setNodeHeight(rate, 50)
   await nextTick()
-  expect(metadata()).toEqual({ ...stacked.sub(origin).xy(), h: 50 })
+  expect(metadata()).toEqual({ ...stacked.sub(origin).xy(), h: 50, inFrame: true })
 })
 
 // === Placeholder ports ===
@@ -1270,7 +1275,10 @@ test.each([
 
 test('a resized line re-indented out of a frame keeps its height when the normal placement places it', async () => {
   const { store, nodeId, mod, metadataOf } = await liveFrame((mod, id) =>
-    mod.get(id('grossExpr')).mutableNodeMetadata().set('position', { x: 250, y: 120, h: 70 }),
+    mod
+      .get(id('grossExpr'))
+      .mutableNodeMetadata()
+      .set('position', { x: 250, y: 120, h: 70, inFrame: true }),
   )
   const gross = nodeId('grossExpr')
   expect(store.db.nodeIdToNode.get(gross)?.height).toBe(70)
@@ -1432,4 +1440,362 @@ test('a port in a local function of an open frame is in the frame: the host’s 
   expect(store.canConnect(x, nodeId('host'), id('in5'))).toBe(false)
   // The host's own port outside its body is in the method, where the parameter is not.
   expect(store.canConnect(item, nodeId('host'))).toBe(false)
+})
+
+// === Several lines moved at once ===
+
+const THREE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        first = item * 2
+        second = first + 1
+        second.round
+    result
+`
+const threeSpans = spansIn(THREE, {
+  host: `prices.map item->
+        first = item * 2
+        second = first + 1
+        second.round`,
+  firstExpr: 'item * 2',
+  secondExpr: 'first + 1',
+  thirdExpr: 'second.round',
+})
+const THREE_LINES = ['firstExpr', 'secondExpr', 'thirdExpr'] as const
+
+/** A live store over {@link THREE}, the frame open and measured, with an undo manager. */
+async function liveThree() {
+  const ctx = setupFrameStore(
+    THREE,
+    threeSpans,
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+    true,
+  )
+  for (const name of ['host', ...THREE_LINES] as const)
+    ctx.store.nodeBareSizes.set(ctx.nodeId(name), new Vec2(160, 32))
+  await nextTick()
+  const { module } = ctx
+  assert('doc' in module)
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+    captureTimeout: 0,
+    trackedOrigins: new Set(localUserActionOrigins),
+  })
+  const saved = (name: (typeof THREE_LINES)[number]) =>
+    ctx.mod.get(ctx.store.db.idFromExternal(ctx.nodeId(name))!).nodeMetadata.get('position')
+  const origin = () => ctx.store.openFrames.get(ctx.nodeId('host'))!.layout.contentOrigin
+  /** Each line's place in the frame, as drawn. */
+  const drawn = () =>
+    THREE_LINES.map((name) =>
+      ctx.store.db.nodeIdToNode.get(ctx.nodeId(name))!.position.sub(origin()),
+    )
+  return { ...ctx, undo, saved, origin, drawn }
+}
+
+test.each(['setNodePositions', 'writeNodePositions'] as const)(
+  'two lines of a frame no one edited moved together (%s) both keep their places, the third its drawn one; one undo restores the stack',
+  async (entry) => {
+    const { store, module, nodeId, undo, saved, origin, drawn } = await liveThree()
+    const stacked = drawn()
+    const moves = [
+      [nodeId('secondExpr'), origin().add(new Vec2(300, 40))],
+      [nodeId('thirdExpr'), origin().add(new Vec2(320, 200))],
+    ] as const
+    if (entry === 'setNodePositions') store.setNodePositions(moves)
+    else module.batchEdits(() => store.writeNodePositions(moves))
+    await nextTick()
+    expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
+    expect(saved('thirdExpr')).toEqual({ x: 320, y: 200, inFrame: true })
+    // The line not moved is saved where it was drawn, so that it does not jump.
+    expect(saved('firstExpr')).toEqual({ ...stacked[0]!.xy(), inFrame: true })
+    expect(drawn()).toEqual([stacked[0], new Vec2(300, 40), new Vec2(320, 200)])
+    undo.undo()
+    await nextTick()
+    for (const name of THREE_LINES) expect(saved(name)).toBeUndefined()
+    expect(drawn()).toEqual(stacked)
+  },
+)
+
+test('a drag that comes to nothing in a frame no one edited leaves it so: no place stays saved, the lines are stacked again', async () => {
+  const { store, module, nodeId, saved, origin, drawn } = await liveThree()
+  const stacked = drawn()
+  const second = nodeId('secondExpr')
+  // The drag starts: it writes places as it goes.
+  const restore = store.keepUntouchedFrames([second])
+  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  await nextTick()
+  expect(saved('firstExpr')).toBeDefined()
+  // Cancelled (Escape) or back where it started: the line goes back, and nothing stays written.
+  module.batchEdits(() => store.writeNodePositions([[second, origin().add(stacked[1]!)]]))
+  module.batchEdits(() => restore(new Set()))
+  await nextTick()
+  for (const name of THREE_LINES) expect(saved(name)).toBeUndefined()
+  expect(drawn()).toEqual(stacked)
+})
+
+test('a drag that moves a line of a frame no one edited keeps its places; a frame already edited is never taken back', async () => {
+  const { store, module, nodeId, saved, origin } = await liveThree()
+  const second = nodeId('secondExpr')
+  const restore = store.keepUntouchedFrames([second])
+  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  // The line ended away from its start: it is among the moved lines.
+  module.batchEdits(() => restore(new Set([second])))
+  await nextTick()
+  expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
+  // Now that the frame has places, a later drag that comes to nothing takes none of them back.
+  const again = store.keepUntouchedFrames([second])
+  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(310, 50))]]))
+  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  module.batchEdits(() => again(new Set()))
+  await nextTick()
+  expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
+  expect(saved('firstExpr')).toBeDefined()
+})
+
+// === Which block a saved position belongs to ===
+
+/** Re-indent `gross` of {@link MOVE} out of the lambda into the method, keeping its id. */
+function moveGrossOut(ctx: Awaited<ReturnType<typeof liveFrame>>) {
+  const gross = ctx.nodeId('grossExpr')
+  ctx.mod.transact(() => {
+    const line = ctx.mod.get(ctx.store.db.idFromExternal(gross)!)
+    line.syncToCode('prices.length * 2')
+    ;(ctx.mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_OUT)
+  })
+}
+
+/** A live store over {@link MOVE} with `rate = 3` before the host, at the scene position (900, 700). */
+async function liveWithRate(frame: { open: boolean; call: number }) {
+  const code = MOVE.replace('    result = prices.map', '    rate = 3\n    result = prices.map')
+  const ctx = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+      grossExpr: 'item * 2',
+      roundExpr: 'gross.round',
+      rateExpr: '3',
+    }),
+    'host',
+    frame,
+    (mod, id) => {
+      mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 })
+      mod.get(id('rateExpr')).mutableNodeMetadata().set('position', { x: 900, y: 700 })
+    },
+    true,
+  )
+  for (const name of ['host', 'grossExpr', 'roundExpr', 'rateExpr'] as const)
+    ctx.store.nodeBareSizes.set(ctx.nodeId(name), new Vec2(160, 32))
+  await nextTick()
+  return ctx
+}
+
+test.each([{ open: true }, { open: false }])(
+  'a line with a place in its frame re-indented out of it (frame open: $open) waits for the normal placement',
+  async ({ open }) => {
+    const ctx = await liveFrame()
+    const { store, nodeId, origin } = ctx
+    const gross = nodeId('grossExpr')
+    store.setNodePositions([[gross, origin().add(new Vec2(250, 120))]])
+    await nextTick()
+    expect(store.db.nodeIdToNode.get(gross)?.framePosition).toEqual(new Vec2(250, 120))
+    if (!open) {
+      store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
+      await nextTick()
+      expect(store.db.nodeIdToNode.get(gross)).toBeUndefined()
+    }
+    moveGrossOut(ctx)
+    await nextTick()
+    const node = store.db.nodeIdToNode.get(gross)
+    assert(node != null)
+    expect(node.frameHost).toBeUndefined()
+    // Its place in the frame is no scene position.
+    expect(node.position).toEqual(Vec2.Infinity)
+  },
+)
+
+test.each([{ open: true }, { open: false }])(
+  'a node of the method re-indented into a lambda (frame open: $open) is stacked in its frame, not placed at its scene position',
+  async ({ open }) => {
+    const ctx = await liveWithRate({ open, call: 1 })
+    const { store, nodeId, mod } = ctx
+    const host = nodeId('host')
+    const rate = nodeId('rateExpr')
+    mod.transact(() => (mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_IN))
+    await nextTick()
+    if (!open) {
+      expect(store.db.nodeIdToNode.get(rate)).toBeUndefined()
+      store.setNodeFrame(host, { open: true, call: 1 })
+      await nextTick()
+    }
+    await nextTick()
+    const node = store.db.nodeIdToNode.get(rate)
+    assert(node != null)
+    expect(node.frameHost).toBe(host)
+    expect(node.framePosition).toBeUndefined()
+    // Stacked below the line before it, not 900 px to the right.
+    const origin = store.openFrames.get(host)!.layout.contentOrigin
+    expect(node.position.sub(origin).x).toBeLessThan(100)
+    expect(store.openFrames.get(host)!.layout.rect.width).toBeLessThan(400)
+  },
+)
+
+test('a place in a frame survives saving and opening again, and still means nothing once its line leaves the closed frame', async () => {
+  const ctx = await liveFrame()
+  const gross = ctx.nodeId('grossExpr')
+  ctx.store.setNodePositions([[gross, ctx.origin().add(new Vec2(250, 120))]])
+  await nextTick()
+  // The file form of the host (a node of the method) is as it always was.
+  expect(JSON.stringify(nodeMetadataToFile(ctx.metadataOf('host'))?.position)).toBe(
+    '{"vector":[100,-50]}',
+  )
+  expect(nodeMetadataToFile(ctx.metadataOf('grossExpr'))?.position).toEqual({
+    vector: [250, -120],
+    inFrame: true,
+  })
+  const again = await reopened(ctx)
+  const node = () => again.store.db.nodeIdToNode.get(gross)
+  expect(node()?.framePosition).toEqual(new Vec2(250, 120))
+  again.store.setNodeFrame(again.nodeId('host'), { open: false, call: 1 })
+  await nextTick()
+  moveGrossOut(again)
+  await nextTick()
+  expect(node()?.frameHost).toBeUndefined()
+  expect(node()?.position).toEqual(Vec2.Infinity)
+})
+
+// === Reordering and statements that are not nodes ===
+
+const HELPER_IN_FRAME = `main =
+    prices = [12.5, 8, 20]
+    n = 100
+    result = prices.map item->
+        n = item + 1
+        helper x = n * x
+        factor = 7
+        helper 10
+    result
+`
+const helperInFrameSpans = spansIn(HELPER_IN_FRAME, {
+  host: `prices.map item->
+        n = item + 1
+        helper x = n * x
+        factor = 7
+        helper 10`,
+  nExpr: 'item + 1',
+  factorExpr: '7',
+  callExpr: 'helper 10',
+})
+
+test('a body line moved after another takes the local function that uses it along, in order', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(HELPER_IN_FRAME, helperInFrameSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('factorExpr'), nodeId('nExpr'))).not.toBe(
+    'circular',
+  )
+  // `helper` still reads the body's `n`, not the method's.
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    n = 100
+    result = prices.map item->
+        factor = 7
+        n = item + 1
+        helper x = n * x
+        helper 10
+    result
+`)
+})
+
+const HELPER_IN_METHOD = `main =
+    prices = [12.5, 8, 20]
+    n = prices.length
+    helper x = n * x
+    factor = 7
+    shown = helper 10
+    shown
+`
+const helperInMethodSpans = spansIn(HELPER_IN_METHOD, {
+  host: 'helper 10',
+  nExpr: 'prices.length',
+  factorExpr: '7',
+})
+
+test('on the main graph too, a line moved after another takes the local function that uses it along', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(
+    HELPER_IN_METHOD,
+    helperInMethodSpans,
+    'host',
+    undefined,
+  )
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('factorExpr'), nodeId('nExpr'))).not.toBe(
+    'circular',
+  )
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    factor = 7
+    n = prices.length
+    helper x = n * x
+    shown = helper 10
+    shown
+`)
+})
+
+const HELPER_CYCLE = `main =
+    prices = [12.5, 8, 20]
+    n = prices.length
+    helper x = n * x
+    factor = helper 2
+    factor
+`
+test('a line that a local function using the moved line feeds is a cycle', () => {
+  const { store, nodeId, ast, mod } = setupFrameStore(
+    HELPER_CYCLE,
+    spansIn(HELPER_CYCLE, {
+      host: 'helper 2',
+      nExpr: 'prices.length',
+      factorExpr: 'helper 2',
+    }),
+    'host',
+    undefined,
+  )
+  const before = ast.code()
+  // `factor` reads `helper`, which reads `n`: `n` cannot come after `factor`.
+  expect(store.ensureCorrectNodeOrder(mod, nodeId('factorExpr'), nodeId('nExpr'))).toBe('circular')
+  expect(ast.code()).toBe(before)
+})
+
+test('a port does not light for a dragged value with no name to write (a returned line); a named one does', () => {
+  const { store, nodeId, id } = twoFrames()
+  // A port of a line of the same body, so that only the name decides.
+  const port = id('scaledExpr')
+  store.addPortInstance(
+    port,
+    new PortViewInstance(
+      shallowRef(Rect.FromBounds(0, 0, 10, 10)),
+      ref(undefined),
+      nodeId('scaledExpr'),
+      () => Err('unused'),
+    ),
+  )
+  expect(store.isPortEnabled(port)).toBe(true)
+  const edge = (source: Ast.AstId) => ({
+    source,
+    target: undefined,
+    anchor: { type: 'mouse' as const },
+    createdFrom: 'edge' as const,
+    startPosition: Vec2.Zero,
+  })
+  // `scaled.round` is the body's returned line: it binds no name.
+  store.mouseEditedEdge = edge(store.db.nodeIdToNode.get(nodeId('roundExpr'))!.outerAst.id)
+  expect(store.isPortEnabled(port)).toBe(false)
+  const pricesNode = [...store.db.nodeIdToNode.entries()].find(
+    ([, node]) => node.pattern?.code() === 'prices',
+  )
+  assert(pricesNode != null)
+  store.mouseEditedEdge = edge(pricesNode[1].pattern!.id)
+  expect(store.isPortEnabled(port)).toBe(true)
 })

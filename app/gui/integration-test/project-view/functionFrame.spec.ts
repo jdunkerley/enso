@@ -810,6 +810,7 @@ test.describe('Function frames: comments and overrides of a body line', () => {
     const message = body.nth(0).locator('.GraphNodeMessage')
     await expect(message).toContainText('references a library')
     await expect(message.locator('.fixImportButton')).toHaveCount(1)
+    await expect(message.locator('.copyButton')).toHaveCount(1)
   })
 
   test('a context menu over a table inside a body node reaches the table', async ({

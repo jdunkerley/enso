@@ -1,12 +1,12 @@
 import { selectionMouseBindings } from '@/bindings'
-import { useSelection } from '@/composables/selection'
+import { useGraphHover, useSelection } from '@/composables/selection'
 import { provideGlobalEventRegistry } from '@/providers/globalEventRegistry'
 import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { isPointer, pointerButtonToEventInfo, type BindingInfo } from '@/util/shortcuts'
 import { appWithSetup } from '@/util/testing'
-import { beforeAll, expect, test, vi } from 'vitest'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { nextTick, ref, shallowReactive } from 'vue'
 import { modKeyProp } from '../events'
 import { useGlobalKeyboard } from '../keyboard'
@@ -311,4 +311,46 @@ test('while a brush is dragged, the committed selection keeps to the scope of it
   })
   await test
   app.unmount()
+})
+
+describe('hover tracking with an edge dragged', () => {
+  /** `<div data-port="outer"><div data-port="inner"><span/></div></div>` in the document. */
+  function portsInDocument() {
+    const outer = document.createElement('div')
+    outer.dataset.port = 'outer'
+    const inner = document.createElement('div')
+    inner.dataset.port = 'inner'
+    const leaf = document.createElement('span')
+    inner.appendChild(leaf)
+    outer.appendChild(inner)
+    document.body.appendChild(outer)
+    return { leaf, remove: () => outer.remove() }
+  }
+
+  test.each`
+    drawn                 | accepting             | hovered      | refused
+    ${['outer', 'inner']} | ${['outer', 'inner']} | ${'inner'}   | ${undefined}
+    ${['outer', 'inner']} | ${['outer']}          | ${undefined} | ${'inner'}
+    ${['outer']}          | ${['outer']}          | ${'outer'}   | ${undefined}
+    ${['outer']}          | ${[]}                 | ${undefined} | ${'outer'}
+    ${[]}                 | ${[]}                 | ${undefined} | ${undefined}
+  `(
+    'drawn $drawn, accepting $accepting: hovered $hovered, refused $refused',
+    ({ drawn, accepting, hovered, refused }) => {
+      const { leaf, remove } = portsInDocument()
+      const [hover, app] = appWithSetup(() =>
+        useGraphHover(
+          (port) => drawn.includes(port),
+          (port) => drawn.includes(port) && accepting.includes(port),
+        ),
+      )
+      leaf.dispatchEvent(new Event('pointerover', { bubbles: true }))
+      // The innermost drawn port decides: one that refuses the value is not passed over for a port
+      // around it (that would put the value somewhere else than where it is dropped).
+      expect(hover.hoveredPort.value).toBe(hovered)
+      expect(hover.refusedPort.value).toBe(refused)
+      app.unmount()
+      remove()
+    },
+  )
 })

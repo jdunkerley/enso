@@ -167,6 +167,8 @@ export function useNodesDragging() {
      * the release must not split it into two undo steps.
      */
     releaseUndoStep: () => void
+    /** Puts a frame no one had edited back as it was, if the drag comes to nothing there. */
+    restoreUntouchedFrames: (moved: ReadonlySet<NodeId>) => void
 
     /** Start dragging: initialize all properties and animations above */
     constructor(movedId: NodeId) {
@@ -188,6 +190,7 @@ export function useNodesDragging() {
         }
       }
       this.draggedNodes = new Map(draggedNodes())
+      this.restoreUntouchedFrames = graph.value.keepUntouchedFrames(this.draggedNodes.keys())
       // A frame growing meanwhile must not push them from under the pointer.
       graph.value.setNodesDragged(this.draggedNodes.keys())
       this.grid = this.createSnapGrid()
@@ -234,11 +237,13 @@ export function useNodesDragging() {
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
         // nowhere) was not moved by hand, and keeps its home.
-        graph.value.setNodePositions(
-          Array.from(this.draggedNodes)
-            .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
-            .map(([id, dragged]) => [id, dragged.currentPos] as const),
-        )
+        const moved = Array.from(this.draggedNodes)
+          .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
+          .map(([id, dragged]) => [id, dragged.currentPos] as const)
+        graph.value.setNodePositions(moved)
+        // A frame no one had edited, whose lines went out and came back, is as it was.
+        const movedIds = new Set(moved.map(([id]) => id))
+        module.value.batchEdits(() => this.restoreUntouchedFrames(movedIds))
       } finally {
         this.releaseUndoStep()
       }
@@ -254,6 +259,8 @@ export function useNodesDragging() {
       snapY.skip()
       try {
         this.updateNodesPosition()
+        // A frame no one had edited is as it was: the places written on the way are taken back.
+        module.value.batchEdits(() => this.restoreUntouchedFrames(new Set()))
       } finally {
         graph.value.setNodesDragged([])
         this.releaseUndoStep()
@@ -294,6 +301,7 @@ export function useNodesDragging() {
 
     private updateNodesPosition() {
       module.value.batchEdits(() => {
+        const moves: [NodeId, Vec2][] = []
         for (const [id, dragged] of this.draggedNodes) {
           const node = graph.value.db.nodeIdToNode.get(id)
           if (node == null) continue
@@ -302,9 +310,11 @@ export function useNodesDragging() {
             this.draggedNodes.delete(id)
           } else {
             dragged.currentPos = dragged.initialPos.add(this.clampedOffset(snappedOffset.value))
-            graph.value.setNodePosition(id, dragged.currentPos)
+            moves.push([id, dragged.currentPos])
           }
         }
+        // In one call: the lines of a frame moved together are one move of the frame.
+        graph.value.writeNodePositions(moves)
       })
     }
   }

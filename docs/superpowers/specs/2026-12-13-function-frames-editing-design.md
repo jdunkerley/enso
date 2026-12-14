@@ -229,12 +229,19 @@ position.
   creates one, or sets a line's height, colour or display mode: the file keeps a
   node's metadata only with its position, so that first write saves the frame's
   places with it.
-- A line that changes block keeping its id (re-indented into or out of a lambda)
-  has a saved position with the meaning of the block it left. It counts as
-  unplaced, and nothing is written merely because it moved: a line that enters a
-  frame is stacked (its first metadata write saves the stacked place over the
-  old one), and a line that leaves one is placed by the normal placement of new
-  nodes.
+- A saved place in a frame is marked as one (`inFrame: true` beside `x` and `y`,
+  and `"inFrame": true` in the file's `position`, after `vector`); a scene
+  position has no marker, so a main-graph file keeps its bytes. Every reader
+  goes by the marker, not by where the line is now: a position whose marker does
+  not match the node's block is no position for it. So a line that changes block
+  keeping its id (re-indented into or out of a lambda, with its frame open or
+  closed, before or after a save and reload) counts as unplaced in its new
+  block, and nothing is written merely because it moved: a line that enters a
+  frame is stacked (its first metadata write saves the stacked place, marked,
+  over the old one), and a line that leaves one is placed by the normal
+  placement of new nodes. A line that goes back to the block its unmarked scene
+  position was saved in (out of a lambda it entered without being given a place)
+  is drawn at that position again.
 - `layoutFrame` takes the nodes' places as input instead of deciding them, and
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.

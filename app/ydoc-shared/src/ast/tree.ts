@@ -113,19 +113,38 @@ export interface NodePositionMetadata {
   x: number
   y: number
   h?: number
+  /**
+   * The position is a place in a function frame, relative to the frame's content origin (a line of
+   * a lambda's body); absent, it is a position in the scene (a node of a method). A position read
+   * for a node of the other kind (a line re-indented into or out of a lambda keeping its id) is no
+   * position for it.
+   */
+  inFrame?: true
 }
-/**
- *
- */
+/** A position with an absent height and frame marker left out, not written as keys. */
 export function normalizePosition(
-  position: NodePositionMetadata | (Omit<NodePositionMetadata, 'h'> & { h: undefined }),
+  position:
+    | NodePositionMetadata
+    | (Omit<NodePositionMetadata, 'h' | 'inFrame'> & {
+        h?: number | undefined
+        inFrame?: true | undefined
+      }),
 ): NodePositionMetadata {
-  const { x, y, h } = position
+  const { x, y, h, inFrame } = position
   return {
     x,
     y,
     ...(h ? { h } : {}),
+    ...(inFrame ? { inFrame } : {}),
   }
+}
+
+/** Whether two saved positions are the same: place, height and frame marker. */
+export function positionEquals(
+  a: DeepReadonly<NodePositionMetadata> | undefined,
+  b: DeepReadonly<NodePositionMetadata> | undefined,
+): boolean {
+  return a?.x === b?.x && a?.y === b?.y && a?.h === b?.h && a?.inFrame === b?.inFrame
 }
 /** @internal */
 export interface MetadataFields {
@@ -670,7 +689,8 @@ function syncYText(target: Y.Text, source: Y.Text) {
 export function syncNodeMetadata(target: MutableNodeMetadata, source: NodeMetadata) {
   const oldPos = target.get('position')
   const newPos = source.get('position')
-  if (oldPos?.x !== newPos?.x || oldPos?.y !== newPos?.y) target.set('position', newPos)
+  if (oldPos?.x !== newPos?.x || oldPos?.y !== newPos?.y || oldPos?.inFrame !== newPos?.inFrame)
+    target.set('position', newPos)
   const newVis = source.get('visualization')
   if (!visMetadataEquals(target.get('visualization'), newVis)) target.set('visualization', newVis)
 }

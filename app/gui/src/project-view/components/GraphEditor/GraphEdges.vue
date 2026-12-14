@@ -86,10 +86,15 @@ function edgeInteractionClick() {
   const targetNode = target && graph.value.getPortNodeId(target)
   // A value that cannot be used where it is dropped (see `GraphStore.canConnect`: a value of a
   // function frame's body outside it or in another frame, a host's value in its own frame, a value
-  // whose name means another binding there) changes nothing, dropped on a port or anywhere else on
-  // the node: the ports do not take it, so no such port is hovered.
+  // whose name means another binding there) changes nothing, dropped on a port that refuses it or
+  // anywhere else on a node that cannot take it. Such a drop is never one on the empty graph: it
+  // ends the drag, and an edge whose end was being moved keeps its connection.
+  const refused = graph.value.mouseEditedEdge.target == null ? selection?.refusedPort : undefined
   const droppedOn = targetNode ?? selection?.hoveredNode
-  if (source != null && droppedOn != null && !graph.value.canConnect(source, droppedOn, target)) {
+  if (
+    source != null &&
+    (refused != null || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
+  ) {
     graph.value.mouseEditedEdge = undefined
     return true
   }

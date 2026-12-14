@@ -9,6 +9,7 @@ import { nodeDocumentationText } from '@/util/ast/node'
 import { Vec2 } from '@/util/data/vec2'
 import { useToast } from '@/util/toast'
 import * as iter from 'enso-common/src/utilities/data/iter'
+import { normalizePosition } from 'ydoc-shared/ast'
 
 // MIME type in *vendor tree*; see https://www.rfc-editor.org/rfc/rfc6838#section-3.2
 // The `web ` prefix is required by Chromium:
@@ -185,12 +186,13 @@ function nodeStructuredData(node: Node): CopiedNode | undefined {
  * relative to its frame (or it has none, being stacked), while a copy is placed by where the copied
  * nodes are drawn, as any node's is. Any other node's metadata is returned as it is.
  */
-function withDrawnPosition<T extends { position?: { x: number; y: number } | undefined }>(
-  node: Pick<Node, 'frameHost' | 'position'>,
-  metadata: T,
-): T {
+function withDrawnPosition<
+  T extends { position?: { x: number; y: number; h?: number | undefined } | undefined },
+>(node: Pick<Node, 'frameHost' | 'position'>, metadata: T): T {
   if (node.frameHost == null || !node.position.isFinite()) return metadata
-  return { ...metadata, position: { ...metadata.position, x: node.position.x, y: node.position.y } }
+  // A scene position: not marked as a place in a frame.
+  const position = normalizePosition({ ...node.position.xy(), h: metadata.position?.h })
+  return { ...metadata, position }
 }
 
 /**
