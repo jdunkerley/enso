@@ -79,7 +79,7 @@ const VIS_METADATA_DEFAULTS: VisualizationMetadata = {
  */
 function passThroughResult(inputs: readonly FrameInput[]): string {
   for (const [i, input] of inputs.entries()) {
-    const name = parameterName(input.pattern)
+    const name = parameterName(input)
     if (name != null && !inputs.slice(i + 1).some((later) => bindsName(later.pattern, name)))
       return name
   }
@@ -87,15 +87,12 @@ function passThroughResult(inputs: readonly FrameInput[]): string {
 }
 
 /**
- * The name a parameter's pattern binds when it is a plain name, suspended (`~item`) or not. A
- * capitalised name is a constructor to match, which binds nothing.
+ * The name a parameter binds when its pattern is a plain name, suspended (`~item`) or not. A type
+ * or constructor identifier (`Just`, `État`) is a constructor to match, which binds nothing.
  */
-function parameterName(pattern: Ast.Ast): string | undefined {
-  const named =
-    pattern instanceof Ast.UnaryOprApp && pattern.operator.code() === '~' ?
-      pattern.argument
-    : pattern
-  return named instanceof Ast.Ident && !/^[A-Z]/.test(named.code()) ? named.code() : undefined
+function parameterName(input: FrameInput): string | undefined {
+  const name = input.source instanceof Ast.Ident ? input.source.code() : undefined
+  return name != null && !Ast.isTypeOrConsIdentifier(name) ? name : undefined
 }
 
 /** Whether a parameter's pattern binds the (lowercase) `name`: it holds that name anywhere. */
@@ -1088,22 +1085,22 @@ export function createGraphStore(
    * in scope there (see {@link inScope}), and its name, written there, means it (see
    * {@link nameResolvesTo}): a frame's parameter or line, or a lambda's parameter, of the same
    * name hides it. The host's own value is not defined in its frame: the call runs the lambda
-   * before it returns that value.
+   * before it returns that value. Both are judged where the port is: a port of a host that lies in
+   * its open frame's body (in a local function's definition, which is no node) is in the frame.
    */
   function canConnect(source: AstId, target: NodeId, port?: PortId): boolean {
+    const targetNode = db.nodeIdToNode.get(target)
+    // A missing argument's port (a placeholder) is where its call is.
+    const portAst = port != null ? portAstId(port) : undefined
+    const atPort = portAst != null ? module.ast?.tryGet(portAst) : undefined
+    const at = atPort ?? (targetNode && module.ast?.tryGet(targetNode.outerAst.id))
     const from = sourceBlock(source)
-    const to = db.blockOf(target)
+    const to = atPort != null ? blockOfPort(target, atPort) : db.blockOf(target)
     if (!inScope(from, to)) return false
     if (from.kind === 'method' && to.kind === 'frame' && getSourceNodeId(source) === to.host)
       return false
     const name = db.getOutputPortIdentifier(source)
     const sourceAst = module.ast?.tryGet(source)
-    const targetNode = db.nodeIdToNode.get(target)
-    // A missing argument's port (a placeholder) is where its call is.
-    const portAst = port != null ? portAstId(port) : undefined
-    const at =
-      (portAst != null ? module.ast?.tryGet(portAst) : undefined) ??
-      (targetNode && module.ast?.tryGet(targetNode.outerAst.id))
     if (name == null || sourceAst == null || at == null) return true
     const sameName = [...db.bindingsOf(name)].flatMap((id) => module.ast?.tryGet(id) ?? [])
     return nameResolvesTo(at, sourceAst, sameName)
@@ -1118,6 +1115,18 @@ export function createGraphStore(
     if (chipHost != null) return { kind: 'frame', host: chipHost }
     const node = getSourceNodeId(source)
     return node != null ? db.blockOf(node) : { kind: 'method' }
+  }
+
+  /**
+   * The block a port of the node `target` is in: the node's own block, except for a port of a host
+   * inside its open frame's block, which no line's node holds (a local function's definition).
+   */
+  function blockOfPort(target: NodeId, port: Ast.Ast): NodeBlock {
+    const block = db.getOpenNodeFrame(target)?.block
+    if (block != null)
+      for (let ast: Ast.Ast | undefined = port; ast != null; ast = ast.parent())
+        if (ast.id === block.id) return { kind: 'frame', host: target }
+    return db.blockOf(target)
   }
 
   /** The block whose area holds a point of the scene: an open frame's body, or the method. */

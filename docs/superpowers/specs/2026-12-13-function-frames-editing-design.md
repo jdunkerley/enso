@@ -113,9 +113,10 @@ as no node, such as a local function's definition (`scale n = n * 2`), stays,
 and then only the selected lines go. The parameter returned is the first one the
 body can name, written as its name: its pattern is a plain name (`item`, a
 suspended `~item` returns `item`, `(item : Integer)` returns `item`), not a
-wildcard nor a pattern such as `Just item`, and no later parameter binds that
-name again (in `x-> x->` it is the second `x`; in `acc-> (Just acc)->` neither).
-With none, the function returns `Nothing`.
+wildcard nor a pattern such as `Just item` or a constructor (`Just`, `État`: any
+type or constructor identifier), and no later parameter binds that name again
+(in `x-> x->` it is the second `x`; in `acc-> (Just acc)->` neither). With none,
+the function returns `Nothing`.
 
 ### Creating a function
 
@@ -256,9 +257,12 @@ dropping another value on it, and dropping it on nothing leaves it as it was.
 Connecting has no scope check today; step 3 prevents wrong edges only by
 refusing body nodes altogether. Add the check where a drop is validated
 (`GraphEdges.vue`, `isPortEnabled`): the source's block must be the target's
-block or enclose it. The component browser's lookup of the source's type
-(`getIdentDefiningNode`) gains the body-bound names, whose values and types
-already come from the call sample through `getExpressionInfo`.
+block or enclose it. The target's block is that of the port: a port of the host
+inside its open body, in a line drawn as no node (a local function's
+definition), is in the frame. A parameter's edges start at the name it binds
+(`item` in `~item` or `(~item : Integer)`). The component browser's lookup of
+the source's type (`getIdentDefiningNode`) gains the body-bound names, whose
+values and types already come from the call sample through `getExpressionInfo`.
 
 ### Creating the lambda
 

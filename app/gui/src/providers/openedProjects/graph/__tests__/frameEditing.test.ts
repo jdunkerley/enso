@@ -1241,6 +1241,17 @@ test.each([
     'prices.fold 0 acc-> (Just acc)-> Nothing',
   ],
   ['a suspended wildcard, skipped', 'prices.fold 0 ~_-> item->', 'prices.fold 0 ~_-> item-> item'],
+  [
+    'a constructor with a non-ASCII capital, skipped',
+    'prices.fold 0 État-> item->',
+    'prices.fold 0 État-> item-> item',
+  ],
+  [
+    'a suspended constructor with a non-ASCII capital, skipped',
+    'prices.fold 0 ~Ñu-> item->',
+    'prices.fold 0 ~Ñu-> item-> item',
+  ],
+  ['a name with a non-ASCII lower-case initial', 'prices.map émile->', 'prices.map émile-> émile'],
 ])('an emptied body returns a parameter by its name: %s', async (_, lambda, expected) => {
   const code = `main =\n    prices = [12.5, 8, 20]\n    result = ${lambda}\n        7\n    result\n`
   const { store, nodeId, ast } = setupFrameStore(
@@ -1317,4 +1328,108 @@ test('a resized line re-indented into a frame keeps its height, also when the fr
   expect(metadata()).toMatchObject({ h: 70 })
   expect(metadata()).not.toMatchObject({ x: 900, y: 700 })
   expect(store.db.nodeIdToNode.get(rate)?.height).toBe(70)
+})
+
+// === A parameter that is not a bare name ===
+
+test.each([
+  ['a suspended parameter', 'prices.map (~item)->'],
+  ['a suspended parameter with a type', 'prices.map (~item : Integer)->'],
+  ['a parameter with a type', 'prices.map (item : Integer)->'],
+])('the chip of %s is the source of its edges into the body', (_, lambda) => {
+  const code = `main =\n    prices = [12.5, 8, 20]\n    rate = 1.2\n    result = ${lambda}\n        gross = item * rate\n        gross\n    result\n`
+  const { store, nodeId, id } = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `${lambda}\n        gross = item * rate\n        gross`,
+      grossExpr: 'item * rate',
+      use: ['item', 1],
+      rate: '1.2',
+    }),
+    'host',
+    { open: true, call: 1 },
+    // A frame is laid out, and so has chips, once its host has a place.
+    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+  )
+  const input = store.db.getOpenNodeFrame(nodeId('host'))?.inputs[0]
+  assert(input != null)
+  const source = input.source.id
+  expect(store.db.getOutputPortIdentifier(source)).toBe('item')
+  expect(store.db.connections.lookup(source)).toContain(id('use'))
+  expect(store.frameInputHosts.get(source)).toBe(nodeId('host'))
+  expect(store.frameSourceRects.get(source)).toBeDefined()
+  // The parameter is defined in the body: it may be used there, not in the method.
+  expect(store.canConnect(source, nodeId('grossExpr'))).toBe(true)
+  expect(store.canConnect(source, nodeId('rate'))).toBe(false)
+})
+
+// === Delete and Connect Around into a local function ===
+
+test.each([
+  [
+    'a use inside a local function of the body is substituted',
+    'helper n = step + n',
+    'helper n = item + n',
+  ],
+  [
+    'a use where a local function’s parameter rebinds the name is refused',
+    'helper item = step + item',
+    undefined,
+  ],
+])('Delete and Connect Around in a frame: %s', (_, helper, expected) => {
+  const code = `main =\n    prices = [12.5, 8, 20]\n    result = prices.map item->\n        step = item.abs\n        ${helper}\n        helper 1\n    result\n`
+  const { store, nodeId, mod, ast } = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->\n        step = item.abs\n        ${helper}\n        helper 1`,
+      stepExpr: 'item.abs',
+    }),
+    'host',
+    { open: true, call: 1 },
+    // Laid out, the frame has its chips: the input is known as the frame's parameter.
+    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+  )
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  if (expected == null) {
+    expect(analyzed.ok).toBe(false)
+    return
+  }
+  assert(analyzed.ok, `refused: ${analyzed.ok ? '' : String(analyzed.error.payload)}`)
+  for (const { port, ident } of analyzed.value) mod.replace(port, Ast.Ident.new(mod, ident))
+  expect(ast.code()).toContain(`        ${expected}\n`)
+})
+
+test('a port in a local function of an open frame is in the frame: the host’s own value and the method’s other frames stay out', () => {
+  const code = `main =\n    prices = [12.5, 8, 20]\n    result = prices.map item->\n        helper n = n + 5\n        helper item\n    other = prices.map x->\n        x + 6\n    result\n`
+  const { store, nodeId, id } = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->\n        helper n = n + 5\n        helper item`,
+      in5: ['5', 1],
+      otherHost: `prices.map x->\n        x + 6`,
+      prices: '[12.5, 8, 20]',
+    }),
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 })
+      const other = mod.get(id('otherHost')).mutableNodeMetadata()
+      other.set('position', { x: 100, y: 400 })
+      other.set('frame', { open: true, call: 1 })
+    },
+  )
+  const patternOf = (name: 'host' | 'prices') => {
+    const pattern = store.db.nodeIdToNode.get(nodeId(name))?.pattern
+    assert(pattern != null)
+    return pattern.id
+  }
+  const item = store.db.getOpenNodeFrame(nodeId('host'))?.inputs[0]?.source.id
+  const x = store.db.getOpenNodeFrame(nodeId('otherHost'))?.inputs[0]?.source.id
+  assert(item != null && x != null)
+  expect(store.canConnect(item, nodeId('host'), id('in5'))).toBe(true)
+  expect(store.canConnect(patternOf('prices'), nodeId('host'), id('in5'))).toBe(true)
+  expect(store.canConnect(patternOf('host'), nodeId('host'), id('in5'))).toBe(false)
+  expect(store.canConnect(x, nodeId('host'), id('in5'))).toBe(false)
+  // The host's own port outside its body is in the method, where the parameter is not.
+  expect(store.canConnect(item, nodeId('host'))).toBe(false)
 })

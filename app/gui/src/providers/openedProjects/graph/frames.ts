@@ -211,7 +211,7 @@ export function useFrames(
     for (const { hostId, frame, layout } of openFrames.value.values()) {
       frame.inputs.forEach((input, index) => {
         const chip = layout.inputs[index]
-        if (chip) rects.set(input.pattern.id, chip)
+        if (chip) rects.set(input.source.id, chip)
       })
       const host = db.nodeIdToNode.get(hostId)
       if (!host) continue
@@ -238,7 +238,7 @@ export function useFrames(
   const inputHosts = computed(() => {
     const hosts = new Map<AstId, NodeId>()
     for (const { hostId, frame } of openFrames.value.values())
-      for (const input of frame.inputs) hosts.set(input.pattern.id, hostId)
+      for (const input of frame.inputs) hosts.set(input.source.id, hostId)
     return hosts
   })
 

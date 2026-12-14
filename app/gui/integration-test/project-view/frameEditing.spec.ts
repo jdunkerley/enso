@@ -580,6 +580,69 @@ test.describe('a lambda inside a body line', () => {
   })
 })
 
+test.describe('a suspended parameter', () => {
+  const SUSPENDED_CODE = [
+    'from Standard.Base import all',
+    '',
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    rate = 1.2',
+    '    result = prices.map (~item)->',
+    '        gross = item * rate',
+    '        gross.round',
+    '',
+  ].join('\n')
+  test.use({ setupApi: { local: () => setMockMainFile(SUSPENDED_CODE) } })
+
+  test('the chip of `~item` draws its edge into the body and connects to a port', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const host = editorPage.locateNodes('result')
+    await locate.frameToggle(host).click()
+    await frameReady(page, 2)
+    const gross = bodyNode(page, 'gross')
+    const hostId = await host.getAttribute('data-node-id')
+    const grossId = await gross.getAttribute('data-node-id')
+    // The edge from the parameter into `gross` comes out under the chip, not from the host.
+    const edge = page.locator(
+      `.GraphEdge[data-source-node-id="${hostId}"][data-target-node-id="${grossId}"] path`,
+    )
+    await expect(edge.first()).toBeAttached()
+    await expect
+      .poll(async () => {
+        const chipBox = await boxOf(frameInputs(host).first())
+        const ends = await edge.first().evaluate((path: SVGPathElement) =>
+          [0, path.getTotalLength()].map((at) => {
+            const p = path.getPointAtLength(at).matrixTransform(path.getScreenCTM()!)
+            return { x: p.x, y: p.y }
+          }),
+        )
+        return ends.some(
+          (end) =>
+            end.x >= chipBox.x &&
+            end.x <= chipBox.x + chipBox.width &&
+            // It leaves the row's bottom edge, just below the chip.
+            end.y >= chipBox.y + chipBox.height &&
+            end.y - (chipBox.y + chipBox.height) < 30,
+        )
+      })
+      .toBe(true)
+    const chip = await boxOf(frameInputs(host).first())
+    // Dragged from the chip, the parameter's name is written at the port.
+    const port = gross.locator('.WidgetToken').filter({ hasText: /^rate$/ })
+    await page.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2)
+    await page.mouse.down()
+    const portBox = await boxOf(port)
+    await page.mouse.move(portBox.x + portBox.width / 2, portBox.y + portBox.height / 2, {
+      steps: 10,
+    })
+    await page.mouse.up()
+    await expect.poll(() => moduleCode(page)).toContain('        gross = item * item')
+  })
+})
+
 test.describe('Delete and Connect Around a value a case reads', () => {
   const caseCode = (main: string[]) =>
     ['from Standard.Base import all', '', 'main =', '    prices = [12.5, 8, 20]', ...main, ''].join(

@@ -95,7 +95,7 @@ export const widgetDefinition = defineWidget(
         :key="index"
         :name="input.name"
         :index="index"
-        :source="input.pattern.id"
+        :source="input.source.id"
       />
     </span>
   </div>

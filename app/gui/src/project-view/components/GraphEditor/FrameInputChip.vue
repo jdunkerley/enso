@@ -19,7 +19,7 @@ const props = withDefaults(
     name: string
     testId?: string
     index?: number | undefined
-    /** The parameter's pattern: the source of the edges from it. */
+    /** What the edges from the parameter start at (see `FrameInput.source`). */
     source?: AstId | undefined
   }>(),
   { testId: 'frame-input', index: undefined, source: undefined },
