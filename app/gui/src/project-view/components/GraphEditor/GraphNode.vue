@@ -870,7 +870,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
   }
 }
 .frameToggleArrow {
-  transform: rotate(90deg);
+  transform: rotate(-90deg);
 }
 
 .frameNoValues {
