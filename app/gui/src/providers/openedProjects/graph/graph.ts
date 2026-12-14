@@ -793,9 +793,8 @@ export function createGraphStore(
     // that grows is laid out by `frameRelayout`.
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
-      // A node put below an open frame it was moved onto is written already, where it went.
-      const keptClear = outside.size > 0 ? displacement.afterMove(outside) : new Set()
-      for (const [id, position] of positions) if (!keptClear.has(id)) setNodePosition(id, position)
+      if (outside.size > 0) displacement.afterMove(outside)
+      for (const [id, position] of positions) setNodePosition(id, position)
     })
   }
 
@@ -1363,7 +1362,6 @@ export function createGraphStore(
     setNodeVisualization,
     setNodesVisualization,
     setNodePositions,
-    clearOfOpenFrames: displacement.clearOfFrames,
     setNodeFrame,
     setFrameInputPlace: frames.setInputPlace,
     setFrameDraftSize: frames.setDraftSize,

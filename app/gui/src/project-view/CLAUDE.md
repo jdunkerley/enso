@@ -89,7 +89,7 @@ Showing, hiding or resizing a node's visualization moves the nodes in its way
 and puts them back afterwards. The rule is the pure function
 `components/GraphEditor/nodeDisplacement.ts`; the graph store's side is
 `$/providers/openedProjects/graph/displacement.ts`. A pushed node's home is
-saved in its metadata (`displaced`). Things to keep:
+saved in its metadata (`displaced`). Four things to keep:
 
 - **Change a node's visualization or position through the store's setters**
   (`setNodeVisualization`, `setNodesVisualization`, `setNodePositions` for a
@@ -107,21 +107,6 @@ saved in its metadata (`displaced`). Things to keep:
   `graph.nodeBareSizes`. `graph.nodeRects` lags by a frame. A change to how a
   visualization sizes itself goes in `visualizationSize`, which the store shares
   with the component.
-- **An open function frame keeps its area clear** (`keepsClear` in
-  `nodeDisplacement.ts`): its lines take clicks. Moved by hand, a host with an
-  open frame releases what it pushed and then pushes the nodes its box lands on
-  below it; they keep their homes. When its frame closes
-  (`Change.stopsKeepingClear`), a push by it holds only where its closed box
-  covers the node's home. A node moved onto open frames is put below each it
-  overlaps, until it overlaps none (`clearOf`), with no home: that is where the
-  user put it, so a closing frame reshuffles nothing. A new node is placed the
-  same way (`graph.clearOfOpenFrames`, called by `useNodeCreation.placeNodes`,
-  which every creation path goes through). A push by an area kept clear holds
-  while the area is in line with the node's home either at the area's home or
-  where it is now (a frame pushed aside by a visualization still keeps clear
-  where it is drawn). Without an open frame, a move by hand still pushes nothing
-  new and new nodes are placed as before. `afterMove` returns the nodes it
-  placed; the caller does not write those at the position it was given.
 - **A Ctrl-hover preview floats over the graph**: it is in neither the computed
   rectangles nor `graph.nodeRects` (`GraphNode.vue`), so it moves no node and
   the node's edges and output port stay on the bare node. Only a pinned

@@ -264,149 +264,16 @@ test("a host's visualization opening under an open frame pushes the node below t
   expect(g.y('B')).toBe(300)
 })
 
-// An open function frame's lines take clicks: a node over the frame would hide them and take their
-// clicks, so the host's box is kept clear when either is moved by hand.
-
-/** Move `id` by hand to (`x`, `y`), as a finished drag does. */
-function moveByHand(g: ReturnType<typeof graph>, id: string, x: number, y: number) {
-  const placed = g.displacement.afterMove(new Map([[id as NodeId, new Vec2(x, y)]]))
-  if (!placed.has(id as NodeId)) g.nodes.get(id as NodeId)!.position = new Vec2(x, y)
-}
-
-test('a host with an open frame dragged away and back pushes the nodes it lands on below its box', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 0, frame: new Vec2(240, 232) },
-    { id: 'B', x: 0, y: 300 },
-    { id: 'C', x: 120, y: 372 },
-  ])
-  g.change('A', { frame: new Vec2(240, 532) })
-  expect(g.y('B')).toBe(564)
-  // Away: what it pushed returns home.
-  moveByHand(g, 'A', 300, 0)
-  expect(g.y('B')).toBe(300)
-  expect(g.y('C')).toBe(372)
-  // Back: the box lands on them. They go below it, as when the frame grew.
-  moveByHand(g, 'A', 0, 0)
-  expect(g.y('B')).toBe(532 + 32)
-  expect(g.y('C')).toBeGreaterThanOrEqual(532 + 32)
-  // They keep their homes: the frame closing lets them back.
-  g.change('A', { frame: undefined })
-  expect(g.y('B')).toBe(300)
-  expect(g.y('C')).toBe(372)
-  expect(g.displaced.size).toBe(0)
-})
-
-test('a node pushed below a moved host pushes what it reaches in turn', () => {
-  const g = graph([
-    { id: 'A', x: 500, y: 0, frame: new Vec2(240, 232) },
-    { id: 'B', x: 0, y: 100 },
-    { id: 'C', x: 0, y: 290 },
-  ])
-  moveByHand(g, 'A', 0, 0)
-  expect(g.y('B')).toBe(264)
-  // B now reaches C, 26px below where B was: C keeps the gap it had to B.
-  expect(g.y('C')).toBeGreaterThanOrEqual(264 + 32)
-})
-
-test('a node dropped onto an open frame is put below the host’s box, and stays there when it closes', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 0, frame: new Vec2(240, 232) },
-    { id: 'N', x: 600, y: 0 },
-  ])
-  moveByHand(g, 'N', 50, 100)
-  expect(g.y('N')).toBe(264)
-  expect(g.x('N')).toBe(50)
-  // Where it was put clear of the frame is where the user put it.
-  expect(g.displaced.size).toBe(0)
-  g.change('A', { frame: undefined })
-  expect(g.nodes.get('N' as NodeId)!.position).toEqual(new Vec2(50, 264))
-  expect(g.displaced.size).toBe(0)
-})
-
-test('a host dropped down onto nodes: closing its frame lets home every node the closed host does not cover', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 0 },
-    { id: 'total', x: 0, y: 100 },
-    { id: 'indexed', x: 0, y: 164 },
-    { id: 'plain', x: 0, y: 500 },
-    { id: 'out', x: 0, y: 610 },
-  ])
-  g.change('A', { frame: new Vec2(240, 232) })
-  expect(g.y('total')).toBe(264)
-  // 400 down: `total` and `indexed` are left behind, free; `plain` and `out` are under the box.
-  moveByHand(g, 'A', 0, 400)
-  expect(g.y('total')).toBe(100)
-  expect(g.y('indexed')).toBe(164)
-  expect(g.y('plain')).toBe(664)
-  expect(g.y('out')).toBeGreaterThanOrEqual(664 + 32 + 32)
-  g.change('A', { frame: undefined })
-  // The closed host (400 to 432) covers no home: every node is home, with no field left.
-  expect([g.y('total'), g.y('indexed'), g.y('plain'), g.y('out')]).toEqual([100, 164, 500, 610])
-  expect(g.displaced.size).toBe(0)
-})
-
-test('closing a frame keeps pushed only what the closed host, its visualization included, covers', () => {
-  const vis = { ...SHOWN, height: 150 }
-  const g = graph([
-    { id: 'A', x: 0, y: 1000, vis },
-    { id: 'under', x: 0, y: 450 },
-    { id: 'free', x: 0, y: 900 },
-  ])
-  g.change('A', { frame: new Vec2(240, 300) })
-  moveByHand(g, 'A', 0, 400)
-  const open = nodeBox(new Vec2(0, 400), new Vec2(100, 32), vis, new Vec2(240, 300))
-  expect(g.y('under')).toBe(open.bottom + 32)
-  g.change('A', { frame: undefined })
-  // Closed, the host and its visualization reach down past `under`'s home, not to `free`'s.
-  const closed = nodeBox(new Vec2(0, 400), new Vec2(100, 32), vis)
-  expect(closed.bottom).toBeGreaterThan(450)
-  expect(closed.bottom).toBeLessThan(900)
-  expect(g.y('under')).toBe(closed.bottom + 32)
-  expect(g.y('free')).toBe(900)
-})
-
-test('a host’s message is part of its open frame’s box only: closing lets the nodes under it home', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 1000 },
-    { id: 'N', x: 0, y: 470 },
-  ])
-  // The frame's extent includes the message under it (here the last 60px).
-  g.change('A', { frame: new Vec2(240, 292) })
-  moveByHand(g, 'A', 0, 400)
-  expect(g.y('N')).toBe(400 + 292 + 32)
-  g.change('A', { frame: undefined })
-  expect(g.y('N')).toBe(470)
-  expect(g.displaced.size).toBe(0)
-})
-
-test('two open frames: a host dropped onto the other pushes it below its box; closing both puts it back', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 0, frame: new Vec2(240, 232) },
-    { id: 'B', x: 600, y: 0, frame: new Vec2(240, 232) },
-    { id: 'N', x: 0, y: 400 },
-  ])
-  moveByHand(g, 'B', 100, 100)
-  expect(g.nodes.get('B' as NodeId)!.position).toEqual(new Vec2(100, 100))
-  // A (its frame included) goes below B's box, and pushes N in turn.
-  expect(g.y('A')).toBe(100 + 232 + 32)
-  expect(g.y('N')).toBeGreaterThanOrEqual(364 + 232 + 32)
-  g.change('A', { frame: undefined })
-  // Closed, B is 100 to 132 and from x 100: it does not cover A's home (0 to 32, x 0 to 100).
-  g.change('B', { frame: undefined })
-  expect([g.y('A'), g.y('N')]).toEqual([0, 400])
-  expect(g.displaced.size).toBe(0)
-})
-
-// With no frame open, a node moved by hand ends exactly where it was given, whatever the layout of
-// the nodes around it does: only the keep-clear rule of an open frame overrides a given position.
+// A node moved by hand ends exactly where it was given, whatever the layout of the nodes around it
+// does.
 
 /** Move every node of `moves` by hand, writing as the store does. */
 function moveAllByHand(g: ReturnType<typeof graph>, moves: Record<string, [number, number]>) {
   const positions = new Map(
     Object.entries(moves).map(([id, [x, y]]) => [id as NodeId, new Vec2(x, y)] as const),
   )
-  const placed = g.displacement.afterMove(positions)
-  for (const [id, position] of positions) if (!placed.has(id)) g.nodes.get(id)!.position = position
+  g.displacement.afterMove(positions)
+  for (const [id, position] of positions) g.nodes.get(id)!.position = position
 }
 
 test('Align with no frame open: a node given a position is not pushed off it by a push chain', () => {
@@ -439,22 +306,4 @@ test('a drag with no frame open: a dragged node is not pushed off where it was d
   moveAllByHand(g, { A: [40, -20], C: [300, 20] })
   expect(g.nodes.get('C' as NodeId)!.position).toEqual(new Vec2(300, 20))
   expect(g.displaced.has('C' as NodeId)).toBe(false)
-})
-
-test('a node a dragged host releases and pushes again keeps its home: it returns when the frame closes', () => {
-  const g = graph([
-    { id: 'A', x: 0, y: 0 },
-    { id: 'B', x: 0, y: 100 },
-    // An input node: never pushed, so B pushed further down comes to lie over it.
-    { id: 'D', x: 50, y: 300, fixed: true },
-  ])
-  g.change('A', { frame: new Vec2(240, 232) })
-  expect(g.y('B')).toBe(264)
-  // 20 down: the host releases B, which goes home, and its box, landing on B's home again, pushes
-  // it below afresh. B is pushed, not home: no "home taken" step moves it or forgets its home.
-  moveByHand(g, 'A', 0, 20)
-  expect(g.y('B')).toBe(284)
-  expect(g.displaced.get('B' as NodeId)?.home).toEqual({ x: 0, y: 100 })
-  g.change('A', { frame: undefined })
-  expect(g.y('B')).toBe(100)
 })
