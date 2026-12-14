@@ -653,6 +653,12 @@ export function createGraphStore(
   /**
    * The dragged nodes are at `moves` (scene coordinates): a node of the method is written there, a
    * line of a frame is drawn there (its draft, see {@link startNodesDrag}).
+   *
+   * A line's position is left to its frame's layout, which draws it at its draft (`useFrames`): the
+   * layout is its only writer. The drag watches where its nodes are; were the position also set
+   * here, as the content origin plus the place, it could differ from the layout's (the host's
+   * position plus the row height plus the place) by a rounding, with a row of fractional height
+   * (measured at a zoom other than 100%), and the two would rewrite it in turn forever.
    */
   function dragNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
     const written: (readonly [NodeId, Vec2])[] = []
@@ -666,10 +672,7 @@ export function createGraphStore(
       }
       const origin = frames.openFrames.value.get(node.frameHost)?.layout.contentOrigin
       if (!origin) continue
-      const place = clampBodyPlace(position.sub(origin))
-      drafts.set(id, place)
-      const absolute = origin.add(place)
-      if (!node.position.equals(absolute)) node.position = absolute
+      drafts.set(id, clampBodyPlace(position.sub(origin)))
     }
     frames.moveDraftPlaces(drafts)
     if (written.length > 0) writeNodePositions(written)

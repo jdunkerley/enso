@@ -8,7 +8,7 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, watchEffect } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -258,4 +258,43 @@ test('two lines dragged together are saved where both are dropped', async () => 
     { ...stacked[2]!.add(new Vec2(200, 10)).xy(), inFrame: true },
   ])
   expect(ctx.undo.undoStack.length).toBe(1)
+})
+
+test('a line dragged in a frame whose row has a fractional height settles (no endless re-layout)', async () => {
+  const ctx = await setup(false)
+  const { store, nodeId, module } = ctx
+  // A row measured at a zoom other than 100% (the height seen in the IDE at 90%), and a host above
+  // the scene origin, as there: the place below is not found for a host at y = 50.
+  const rowHeight = 32.00001313951282
+  store.nodeBareSizes.set(nodeId('host'), new Vec2(160, rowHeight))
+  store.setNodePositions([[nodeId('host'), new Vec2(374, -128)]])
+  await nextTick()
+  const layout = store.openFrames.get(nodeId('host'))!.layout
+  const host = layout.rect.pos
+  const origin = layout.contentOrigin
+  // A place (in fractions of a pixel, as a drag at 90% gives) whose position rounds differently
+  // with the row height added before it (the content origin plus the place) and after it (the host
+  // plus the row height and the place, as the layout adds them): the drag and the layout must still
+  // agree on where the line is.
+  const place = Array.from({ length: 2000 }, (_, k) => new Vec2(64 + k / 90, 60 + k / 90)).find(
+    (p) => origin.add(p).y !== host.y + (rowHeight + p.y),
+  )
+  assert(place != null)
+  const id = nodeId('first')
+  const target = origin.add(place)
+  store.startNodesDrag([id])
+  // As `useNodesDragging` does: an effect that reads where the node is (it drops a node something
+  // else has moved) and writes it where the pointer is.
+  let runs = 0
+  const stop = watchEffect(() => {
+    runs += 1
+    if (runs > 50) return
+    void store.db.nodeIdToNode.get(id)!.position
+    module.batchEdits(() => store.dragNodePositions([[id, target]]))
+  })
+  for (let i = 0; i < 5; i++) await nextTick()
+  stop()
+  expect(runs).toBeLessThan(10)
+  store.endNodesDrag([[id, target]])
+  await nextTick()
 })
