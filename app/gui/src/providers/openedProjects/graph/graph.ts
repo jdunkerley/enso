@@ -923,8 +923,11 @@ export function createGraphStore(
     nextTick(() => {
       if (nodeIds.length === 0) return
       const [inputNodes, nonInputNodes] = partition(
+        // A node can be queued more than once (its rect reported twice before this runs); it is
+        // placed once. Within the batch below the database does not yet see a position written
+        // earlier in it, so a second entry would be placed again, elsewhere.
         // A line of a frame is placed by its frame, never by the placement of new nodes.
-        nodeIds.filter((id) => !isFrameBodyNode(id)),
+        [...new Set(nodeIds)].filter((id) => !isFrameBodyNode(id)),
         (id) => db.nodeIdToNode.get(id)?.type === 'input',
       )
       const nonInputNodesSortedByLines = pickInCodeOrder(new Set(nonInputNodes))
