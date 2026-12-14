@@ -732,6 +732,77 @@ test.describe('a lambda inside a body line', () => {
   })
 })
 
+test.describe('Delete and Connect Around a value a case reads', () => {
+  const caseCode = (main: string[]) =>
+    ['from Standard.Base import all', '', 'main =', '    prices = [12.5, 8, 20]', ...main, ''].join(
+      '\n',
+    )
+
+  test.describe('in a frame', () => {
+    test.use({
+      setupApi: {
+        local: () =>
+          setMockMainFile(
+            caseCode([
+              '    result = prices.map item->',
+              '        step = item.abs',
+              '        picked = case step of',
+              '            item -> item + 1',
+              '        picked',
+            ]),
+          ),
+      },
+    })
+
+    test('the scrutinee takes the frame’s parameter, and the line goes', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await locate.frameToggle(locate.graphNodeByBinding(page, 'result')).click()
+      await frameReady(page, 3)
+      const step = bodyNode(page, 'step')
+      await step.locator('.grab-handle').click()
+      await step.locator('.grab-handle').click({ button: 'right' })
+      await page.getByTestId('contextMenu').getByText('Delete and Connect Around').click()
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain(
+          '    result = prices.map item->\n        picked = case item of\n            item -> item + 1\n        picked\n',
+        )
+      await expect(bodyNodes(page)).toHaveCount(2)
+    })
+  })
+
+  test.describe('on the main graph', () => {
+    test.use({
+      setupApi: {
+        local: () =>
+          setMockMainFile(
+            caseCode([
+              '    step = prices.length',
+              '    picked = case step of',
+              '        x -> x + 1',
+              '    picked',
+            ]),
+          ),
+      },
+    })
+
+    test('the scrutinee takes the input, and the node goes', async ({ editorPage, page }) => {
+      await editorPage
+      const step = locate.graphNodeByBinding(page, 'step')
+      await locate.graphNodeIcon(step).click()
+      await locate.graphNodeIcon(step).click({ button: 'right' })
+      await page.getByTestId('contextMenu').getByText('Delete and Connect Around').click()
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain('    prices = [12.5, 8, 20]\n    picked = case prices of\n        x -> x + 1\n')
+      await expect(locate.graphNodeByBinding(page, 'step')).toHaveCount(0)
+    })
+  })
+})
+
 test.describe('copying', () => {
   test('copied body lines paste on the main graph, the frame unchanged', async ({
     editorPage,
