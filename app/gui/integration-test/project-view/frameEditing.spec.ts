@@ -333,6 +333,8 @@ test.describe('selecting and moving', () => {
         await handle.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true })
       } else {
         await page.mouse.move(start.x, start.y, { steps: 10 })
+        // Released once it is back at its start (the snap animation has settled).
+        await expect.poll(() => bodyPositions(page)).toEqual(before)
       }
       await page.mouse.up()
       await expect.poll(() => bodyPositions(page)).toEqual(before)
