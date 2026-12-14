@@ -1019,7 +1019,10 @@ export function createGraphStore(
           } else {
             position = placeNode([], rect.size)
           }
-          metadata.set('position', position.xy())
+          // A saved height stays (a line re-indented out of a frame keeps it): only the place is
+          // not carried across blocks.
+          const height = metadata.get('position')?.h
+          metadata.set('position', height != null ? { ...position.xy(), h: height } : position.xy())
           nodeRects.set(nodeId, new Rect(position, rect.size))
         }
       }, 'local:autoLayout')

@@ -1254,3 +1254,67 @@ test.each([
     `main =\n    prices = [12.5, 8, 20]\n    result = ${expected}\n    result\n`,
   )
 })
+
+// === A height carried across blocks ===
+
+test('a resized line re-indented out of a frame keeps its height when the normal placement places it', async () => {
+  const { store, nodeId, mod, metadataOf } = await liveFrame((mod, id) =>
+    mod.get(id('grossExpr')).mutableNodeMetadata().set('position', { x: 250, y: 120, h: 70 }),
+  )
+  const gross = nodeId('grossExpr')
+  expect(store.db.nodeIdToNode.get(gross)?.height).toBe(70)
+  mod.transact(() => {
+    const line = mod.get(store.db.idFromExternal(gross)!)
+    line.syncToCode('prices.length * 2')
+    ;(mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_OUT)
+  })
+  await nextTick()
+  expect(store.db.nodeIdToNode.get(gross)?.height).toBe(70)
+  store.updateNodeRect(gross, new Rect(Vec2.Infinity, new Vec2(160, 70)))
+  await nextTick()
+  await nextTick()
+  const node = store.db.nodeIdToNode.get(gross)!
+  expect(node.position.equals(Vec2.Infinity)).toBe(false)
+  // Only the place is not carried across blocks: the height stays.
+  expect(metadataOf('grossExpr').get('position')).toEqual({ ...node.position.xy(), h: 70 })
+  expect(node.height).toBe(70)
+})
+
+test('a resized line re-indented into a frame keeps its height, also when the frame saves its places', async () => {
+  const code = MOVE.replace('    result = prices.map', '    rate = 3\n    result = prices.map')
+  const { store, nodeId, mod } = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+      grossExpr: 'item * 2',
+      roundExpr: 'gross.round',
+      rateExpr: '3',
+    }),
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 })
+      mod.get(id('rateExpr')).mutableNodeMetadata().set('position', { x: 900, y: 700, h: 70 })
+    },
+    true,
+  )
+  for (const name of ['host', 'grossExpr', 'roundExpr', 'rateExpr'] as const)
+    store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
+  await nextTick()
+  const rate = nodeId('rateExpr')
+  const metadata = () => mod.get(store.db.idFromExternal(rate)!).nodeMetadata.get('position')
+  mod.transact(() => (mod.root() as Ast.MutableBodyBlock).syncToCode(MOVED_IN))
+  await nextTick()
+  await nextTick()
+  expect(store.db.nodeIdToNode.get(rate)?.frameHost).toBe(nodeId('host'))
+  expect(store.db.nodeIdToNode.get(rate)?.height).toBe(70)
+  // Another line is moved: the frame saves every line's place, this one's with its height.
+  const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin
+  store.setNodePositions([[nodeId('grossExpr'), origin.add(new Vec2(300, 10))]])
+  await nextTick()
+  expect(metadata()).toMatchObject({ h: 70 })
+  expect(metadata()).not.toMatchObject({ x: 900, y: 700 })
+  expect(store.db.nodeIdToNode.get(rate)?.height).toBe(70)
+})
