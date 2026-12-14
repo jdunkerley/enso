@@ -43,8 +43,8 @@ export interface FrameOutputEdge {
 /**
  * The open function frames of the graph, laid out below their hosts. Keeps the positions of the
  * body nodes in the graph database on their laid-out places: their saved places in the frame
- * (relative to its content origin, `Node.framePosition`) made absolute, and the stack for the
- * others.
+ * (relative to its content origin, `Node.framePosition`) made absolute, moved down where a line
+ * above has grown into them, and the stack for the others.
  */
 export function useFrames(
   db: GraphDb,
@@ -56,6 +56,8 @@ export function useFrames(
    * show no value): nothing is reserved for one.
    */
   bodyNotRun: (hostId: NodeId) => boolean = () => false,
+  /** Whether the user is dragging the node: a dragged line pushes no other and is not pushed. */
+  isDragged: (id: NodeId) => boolean = () => false,
 ) {
   /**
    * The measured place of each frame's parameter chips in the host's row (left edge from the node's
@@ -132,6 +134,7 @@ export function useFrames(
           position: db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
+          dragged: isDragged(id),
         }
       }),
     })
@@ -274,7 +277,8 @@ export function useFrames(
 
   /**
    * The place in its frame of each body node of the host's open frame, relative to the frame's
-   * content origin, as laid out now: the saved ones, and where the stack puts the others.
+   * content origin, as drawn now: the saved ones (moved down where a line above has grown into
+   * them), and where the stack puts the others.
    */
   function bodyPlaces(hostId: NodeId): Map<NodeId, Vec2> {
     const places = new Map<NodeId, Vec2>()

@@ -38,6 +38,13 @@ left or top edge or into the node's row: the drag stops there. Dragging a node
 across the frame's edge to move it in or out of the function is not part of this
 step (cut and paste does that).
 
+A body node that grows pushes the lines below it, as a node on the graph pushes
+its neighbours: resizing it, opening its visualization or a message appearing
+under it draws the lines it reaches lower, and they come back when it shrinks.
+Only growth pushes: a line dropped onto another simply overlaps it, as on the
+graph. A line being dragged is never moved by this, and pushes nothing until it
+is dropped (see "Positions").
+
 A frame that has never been edited looks as it does today: lines stacked top to
 bottom in code order.
 
@@ -247,6 +254,33 @@ position.
   bottom row. A relative position is never less than zero in either direction.
 - New nodes are placed by the existing placement code (below their source, or at
   the pointer), in the frame's coordinates.
+- A line's **saved place** is where the user put it; where it is **drawn** may
+  be lower, as a displaced node is drawn away from its home
+  (`2026-11-13-node-displacement-design.md`). `layoutFrame` draws a placed line
+  `B` below a placed line `A` when `B`'s saved top is at least the base node
+  height (32 px, `BODY_ROW_HEIGHT`) below `A`'s, their boxes share some width,
+  and `A`'s box as drawn (node, visualization and message, as `boxSize` measures
+  it) reaches `B` with the gap `B` had below `A`'s row, capped at 32 px as on
+  the graph. `B` is then drawn just that gap below `A`'s box, and a line drawn
+  lower pushes in turn; the lines are visited from the top. Nothing is written:
+  when `A` shrinks, `B` is drawn at its saved place again. The frame's content
+  size, the stack of unplaced lines, the edges and the `return` edge all follow
+  the drawn places, and a frame grown by a push pushes the nodes around it as
+  any frame growth does.
+  - **Why the row decides.** The layout knows only places and current sizes. A
+    line put _onto_ `A`'s row (its top within `A`'s first 32 px) is a drop on
+    `A` and overlaps it, as a node dropped on a node does on the graph; a line
+    put below `A`'s row was placed below `A`, so whatever of `A` reaches it
+    later (a resized height beyond the base, a visualization, a message) is
+    growth. A line dropped onto `A`'s visualization or message, below its row,
+    is drawn below them: that part of `A` is growth by this rule.
+  - **Dragging.** A dragged line neither pushes nor is pushed until it is
+    dropped: it stays under the pointer, and the other lines do not move while
+    it travels over them. The lines it was pushing are drawn at their saved
+    places from the start of the drag, and are pushed again at the drop if the
+    dropped line still reaches them.
+  - Lines with no saved place are stacked as before, below the placed lines as
+    drawn.
 
 ### `return`
 

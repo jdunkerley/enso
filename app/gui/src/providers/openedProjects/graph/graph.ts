@@ -251,12 +251,15 @@ export function createGraphStore(
     projectNames,
     toRef(suggestionDb, 'loaded'),
   )
+  /** The nodes the user is dragging: no layout moves them under the pointer. */
+  const draggedNodes = shallowReactive(new Set<NodeId>())
   const frames = useFrames(
     db,
     (id) => nodeState.nodeBareSizes.get(id),
     (id) => nodeState.nodeHasMessage.get(id),
     (id) => nodeState.nodeMessageWidths.get(id),
     (hostId) => frameBodyNotRun(hostId),
+    (id) => draggedNodes.has(id),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -640,8 +643,6 @@ export function createGraphStore(
     }
   }
 
-  /** The nodes the user is dragging: no layout moves them under the pointer. */
-  const draggedNodes = shallowReactive(new Set<NodeId>())
   /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
   let openingFrame = false
   function setNodesDragged(ids: Iterable<NodeId>) {

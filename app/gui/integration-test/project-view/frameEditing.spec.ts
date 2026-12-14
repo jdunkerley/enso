@@ -7,13 +7,16 @@ import { expect, test, type Locator, type Page } from 'integration-test/base'
 import { restoreMockMainFile, setMockMainFile } from 'integration-test/mock/lsHandler'
 import * as locate from 'integration-test/project-view/locate'
 import {
+  anyVisualization,
   frameBodyNodes as bodyNodes,
   functionFrame as frame,
   frameInputs,
   frameStepper,
   selectedNodes,
+  toggleVisualizationButton,
 } from 'integration-test/project-view/locate'
 import { TEXT } from '../actions'
+import { mockFrameBodyValues } from './expressionUpdates'
 import { DELETE_KEY } from './keyboard'
 
 const CODE = [
@@ -916,5 +919,127 @@ test.describe('copying', () => {
     expect(code).toContain(
       '    result = prices.map item->\n        gross = item * rate\n        net = gross - 1',
     )
+  })
+})
+
+test.describe('a line that grows pushes the lines below it, as a node does on the graph', () => {
+  interface Box {
+    x: number
+    y: number
+    width: number
+    height: number
+  }
+  const intersects = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+  /** What a body node draws on screen: the node, its visualization and its message. */
+  async function drawnBoxes(node: Locator): Promise<Box[]> {
+    const parts = [node, anyVisualization(node), node.locator('.GraphNodeMessage')]
+    const boxes: Box[] = []
+    for (const part of parts)
+      for (const one of await part.all()) {
+        const box = await one.boundingBox()
+        if (box) boxes.push(box)
+      }
+    return boxes
+  }
+
+  /** Whether anything `upper` draws covers the node `lower`. */
+  async function covers(upper: Locator, lower: Locator) {
+    const target = await boxOf(lower)
+    return (await drawnBoxes(upper)).some((box) => intersects(box, target))
+  }
+
+  /** Give the lines places: a drag of the first one to the right saves the places of all. */
+  async function placeLines(page: Page) {
+    await dragBy(page, bodyNode(page, 'gross').locator('.grab-handle'), 60, 0)
+    await expect.poll(async () => (await bodyPositions(page))[0]!.x).toBeGreaterThan(0)
+  }
+
+  test('a resized line of an untouched frame pushes the line below, which returns on undo', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    // A pause, as a user makes: the opening is an undo step of its own (edits within the undo
+    // manager's capture time of each other are one).
+    await page.waitForTimeout(700)
+    const before = await bodyPositions(page)
+    const gross = bodyNode(page, 'gross')
+    const net = bodyNode(page, 'net')
+    await gross.hover()
+    const handle = gross.locator('.ResizeHandle.bottom').first()
+    const handleBox = await boxOf(handle)
+    const x = handleBox.x + handleBox.width / 2
+    const y = handleBox.y + handleBox.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + 60, { steps: 5 })
+    await page.mouse.move(x, y + 120, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => (await boxOf(gross)).height).toBeGreaterThan(100)
+    // `net` is drawn below the grown node, and every line below it is clear of the one above.
+    await expect.poll(() => covers(gross, net)).toBe(false)
+    expect(await covers(net, bodyNode(page, 'bonus'))).toBe(false)
+    expect(await covers(bodyNode(page, 'bonus'), bodyNodes(page).nth(3))).toBe(false)
+    expect((await bodyPositions(page))[1]!.y).toBeGreaterThan(before[1]!.y + 60)
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => (await boxOf(gross)).height).toBeLessThan(60)
+    // Back at their places: the frame is as no one had touched it.
+    await expect.poll(() => bodyPositions(page)).toEqual(before)
+  })
+
+  test("a middle line's visualization pushes the line below in a frame with saved places; closed, it returns", async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    await placeLines(page)
+    const placed = await bodyPositions(page)
+    const net = bodyNode(page, 'net')
+    const bonus = bodyNode(page, 'bonus')
+    await net.hover()
+    await toggleVisualizationButton(net).click()
+    await expect(anyVisualization(net)).toBeVisible()
+    await expect.poll(() => covers(net, bonus)).toBe(false)
+    expect(await covers(bonus, bodyNodes(page).nth(3))).toBe(false)
+    expect((await bodyPositions(page))[2]!.y).toBeGreaterThan(placed[2]!.y)
+    await net.hover()
+    await toggleVisualizationButton(net).click()
+    await expect(anyVisualization(net)).toHaveCount(0)
+    await expect.poll(() => bodyPositions(page)).toEqual(placed)
+  })
+
+  test('an error message under a line pushes the line below; gone, the line returns', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    await placeLines(page)
+    const placed = await bodyPositions(page)
+    const gross = bodyNode(page, 'gross')
+    const net = bodyNode(page, 'net')
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item * rate' },
+        update: {
+          payload: { type: 'Panic', message: 'Type error in the sampled call', trace: [] },
+        },
+      },
+    ])
+    await frameStepper(frame(page)).first().getByRole('button', { name: 'Next call' }).click()
+    await expect(gross.locator('.GraphNodeMessage')).toContainText('Type error')
+    await expect.poll(() => covers(gross, net)).toBe(false)
+    expect((await bodyPositions(page))[1]!.y).toBeGreaterThan(placed[1]!.y)
+    await mockFrameBodyValues(page, [
+      { expression: { binding: 'result', expr: 'item * rate' }, update: {} },
+    ])
+    await frameStepper(frame(page)).first().getByRole('button', { name: 'Previous call' }).click()
+    await expect(gross.locator('.GraphNodeMessage')).toHaveCount(0)
+    await expect.poll(() => bodyPositions(page)).toEqual(placed)
   })
 })

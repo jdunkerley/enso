@@ -1,7 +1,9 @@
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import {
+  BODY_PUSH_GAP,
+  BODY_ROW_HEIGHT,
   BODY_TOP_GAP,
   CHIP_HEIGHT,
   CONTROLS_GAP,
@@ -221,4 +223,123 @@ test("a host's box includes a message wider than its frame, with the frame open 
   expect(hostBoxSize({ ...base, messageWidth: 520 })).toEqual(new Vec2(520, 240))
   // Closed, the message is the node's own business (it hangs under the node).
   expect(hostBoxSize({ ...base, frame: undefined, messageWidth: 520 })).toEqual(new Vec2(160, 32))
+})
+
+describe('a line that grows pushes the placed lines below it, and they return when it shrinks', () => {
+  const NODE = new Vec2(160, 32)
+  /** A frame with `lines` at their saved places (relative to the content origin). */
+  const framed = (...lines: { at: [number, number]; size?: Vec2; [key: string]: unknown }[]) =>
+    frameOf({
+      body: lines.map(({ at, size, ...rest }) => ({
+        position: new Vec2(...at),
+        size: size ?? NODE,
+        ...rest,
+      })),
+    })
+  /** Where each line is drawn, relative to the content origin. */
+  const drawn = (layout: ReturnType<typeof frameOf>) =>
+    layout.body.map((pos) => pos.sub(layout.contentOrigin))
+
+  test('the row height is the base height of a node: a bare line pushes nothing', () => {
+    expect(BODY_ROW_HEIGHT).toBe(DEFAULT_BODY_NODE_SIZE.y)
+    // Even 8px under a line, a line keeps its place while nothing grows.
+    expect(drawn(framed({ at: [10, 0] }, { at: [10, 40] }))).toEqual([
+      new Vec2(10, 0),
+      new Vec2(10, 40),
+    ])
+  })
+
+  test('a resized line pushes the line below just clear of it, keeping the gap it had', () => {
+    const tall = new Vec2(160, 120)
+    // 8px below the row: kept 8px below the grown node.
+    expect(drawn(framed({ at: [10, 0], size: tall }, { at: [10, 40] }))[1]).toEqual(
+      new Vec2(10, 128),
+    )
+    // Far below: the gap kept is at most BODY_PUSH_GAP, and a line not reached is not moved.
+    expect(drawn(framed({ at: [10, 0], size: tall }, { at: [10, 200] }))[1]).toEqual(
+      new Vec2(10, 200),
+    )
+    expect(drawn(framed({ at: [10, 0], size: tall }, { at: [10, 100] }))[1]).toEqual(
+      new Vec2(10, 120 + BODY_PUSH_GAP),
+    )
+    // Shrunk again: drawn at its place.
+    expect(drawn(framed({ at: [10, 0] }, { at: [10, 40] }))[1]).toEqual(new Vec2(10, 40))
+  })
+
+  test("a line's visualization or message pushes the line below", () => {
+    // A visualization is part of the measured size given (`nodeBox`).
+    const withVis = new Vec2(200, 32 + 180)
+    expect(drawn(framed({ at: [0, 0], size: withVis }, { at: [0, 50] }))[1]).toEqual(
+      new Vec2(0, 212 + 18),
+    )
+    const message = framed({ at: [0, 0], hasMessage: true }, { at: [0, 40] })
+    expect(drawn(message)[1]).toEqual(new Vec2(0, 32 + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT + 8))
+  })
+
+  test('a line put onto the row of another simply overlaps it, grown or not', () => {
+    expect(drawn(framed({ at: [0, 0] }, { at: [20, 10] }))[1]).toEqual(new Vec2(20, 10))
+    // Its top is within the row of a line whose visualization is open: still an overlap.
+    const withVis = new Vec2(200, 212)
+    expect(drawn(framed({ at: [0, 0], size: withVis }, { at: [20, 31] }))[1]).toEqual(
+      new Vec2(20, 31),
+    )
+    // Nor does the lower line push the upper one.
+    expect(drawn(framed({ at: [0, 0] }, { at: [20, 10], size: withVis }))[0]).toEqual(
+      new Vec2(0, 0),
+    )
+  })
+
+  test('lines side by side do not push each other', () => {
+    const tall = new Vec2(160, 300)
+    expect(drawn(framed({ at: [0, 0], size: tall }, { at: [200, 40] }))[1]).toEqual(
+      new Vec2(200, 40),
+    )
+    // A line that grows wider reaches the line below its new width.
+    const wide = new Vec2(400, 100)
+    expect(drawn(framed({ at: [0, 0], size: wide }, { at: [200, 40] }))[1]).toEqual(
+      new Vec2(200, 108),
+    )
+  })
+
+  test('a pushed line pushes the line below it in turn', () => {
+    const tall = new Vec2(160, 100)
+    const layout = framed({ at: [0, 0], size: tall }, { at: [0, 40] }, { at: [0, 80] })
+    expect(drawn(layout)).toEqual([new Vec2(0, 0), new Vec2(0, 108), new Vec2(0, 148)])
+    // Whatever the code order.
+    const reversed = framed({ at: [0, 80] }, { at: [0, 40] }, { at: [0, 0], size: tall })
+    expect(drawn(reversed)).toEqual([new Vec2(0, 148), new Vec2(0, 108), new Vec2(0, 0)])
+  })
+
+  test('a dragged line neither pushes nor is pushed', () => {
+    const tall = new Vec2(160, 100)
+    expect(drawn(framed({ at: [0, 0], size: tall, dragged: true }, { at: [0, 40] }))[1]).toEqual(
+      new Vec2(0, 40),
+    )
+    expect(drawn(framed({ at: [0, 0], size: tall }, { at: [0, 40], dragged: true }))[1]).toEqual(
+      new Vec2(0, 40),
+    )
+  })
+
+  test('the frame fits the lines as drawn, and the stack starts below them', () => {
+    const tall = new Vec2(160, 100)
+    const before = framed({ at: [0, 0] }, { at: [0, 40] })
+    const after = framed({ at: [0, 0], size: tall }, { at: [0, 40] })
+    // The lower line is drawn 68px lower: the frame is that much taller.
+    expect(after.contentSize.y - before.contentSize.y).toBe(68)
+    expect(after.returnChip.top).toBeGreaterThan(after.body[1]!.y + 32)
+    const stacked = frameOf({
+      body: [
+        { position: new Vec2(0, 0), size: tall },
+        { position: new Vec2(0, 40), size: NODE },
+        { size: NODE },
+      ],
+    })
+    expect(stacked.body[2]!.y).toBeGreaterThan(stacked.body[1]!.y + 32)
+  })
+
+  test('lines with no saved place are stacked as ever', () => {
+    const tall = new Vec2(160, 100)
+    const layout = frameOf({ body: [{ size: tall }, { size: NODE }] })
+    expect(layout.body[1]!.y - layout.body[0]!.y).toBe(100 + 40)
+  })
 })
