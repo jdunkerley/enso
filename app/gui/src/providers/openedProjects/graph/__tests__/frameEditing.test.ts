@@ -10,6 +10,7 @@ import {
   layoutFrame,
 } from '$/providers/openedProjects/graph/frameLayout'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
+import { PortViewInstance } from '$/providers/openedProjects/graph/graph'
 import {
   bodyPositionFromMetadata,
   inScope,
@@ -22,8 +23,9 @@ import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
+import { Err } from 'enso-common/src/utilities/data/result'
 import { expect, test } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, ref, shallowRef } from 'vue'
 import {
   applyNodeMetadataFromFile,
   nodeMetadataToFile,
@@ -1104,4 +1106,117 @@ test('a case arm binding a name hides it only in its arm', () => {
   expect(store.canConnect(source, nodeId('targetExpr'))).toBe(true)
   // In the arm, the name is the arm's own.
   expect(store.canConnect(source, nodeId('caseExpr'), id('armOne'))).toBe(false)
+})
+
+// === Connect Around a value a `case` reads ===
+
+const CASE_FRAME = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        step = item.abs
+        picked = case step of
+            item -> item + 1
+        picked
+    result
+`
+const caseFrameSpans = spansIn(CASE_FRAME, {
+  host: `prices.map item->
+        step = item.abs
+        picked = case step of
+            item -> item + 1
+        picked`,
+  stepExpr: 'item.abs',
+  pickedExpr: 'case step of\n            item -> item + 1',
+})
+
+const CASE_MAIN = `main x =
+    step = x.max 0
+    picked = case step of
+        x -> x + 1
+    picked
+`
+const caseMainSpans = spansIn(CASE_MAIN, {
+  host: 'x.max 0',
+  stepExpr: 'x.max 0',
+  pickedExpr: 'case step of\n        x -> x + 1',
+})
+
+test('a case arm’s binding does not reach its scrutinee: the frame’s parameter can be connected there', () => {
+  const { store, nodeId } = setupFrameStore(CASE_FRAME, caseFrameSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  assert(analyzed.ok, 'Connect Around is available')
+  expect(analyzed.value.map(({ ident }) => ident)).toEqual(['item'])
+})
+
+test('Delete and Connect Around writes the input into a case scrutinee, which has no widget, in a frame', async () => {
+  const { store, nodeId, module } = setupFrameStore(
+    CASE_FRAME,
+    caseFrameSpans,
+    'host',
+    { open: true, call: 1 },
+    undefined,
+    true,
+  )
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  assert(analyzed.ok)
+  const result = await store.connectAroundAndDelete([nodeId('stepExpr')], analyzed.value)
+  expect(result.ok).toBe(true)
+  const code = module.root.code()
+  expect(code).not.toContain('step = item.abs')
+  expect(code).toContain('        picked = case item of\n            item -> item + 1\n')
+})
+
+test('on the main graph too, Delete and Connect Around writes the input into a case scrutinee', async () => {
+  const { store, nodeId, module } = setupFrameStore(
+    CASE_MAIN,
+    caseMainSpans,
+    'host',
+    undefined,
+    undefined,
+    true,
+  )
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  assert(analyzed.ok)
+  const result = await store.connectAroundAndDelete([nodeId('stepExpr')], analyzed.value)
+  expect(result.ok).toBe(true)
+  expect(module.root.code()).toBe(`main x =
+    picked = case x of
+        x -> x + 1
+    picked
+`)
+})
+
+test('Delete and Connect Around changes nothing when a port refuses its new value', async () => {
+  const { store, nodeId, module } = setupFrameStore(
+    AROUND.replace('item-> item + step', 'other-> other + step'),
+    spansIn(AROUND.replace('item-> item + step', 'other-> other + step'), {
+      host: `prices.map item->
+        step = item.abs
+        again = prices.map other-> other + step
+        plain = step + 1
+        plain`,
+      stepExpr: 'item.abs',
+    }),
+    'host',
+    { open: true, call: 1 },
+    undefined,
+    true,
+  )
+  const before = module.root.code()
+  const analyzed = analyzeConnectAround(new Set([nodeId('stepExpr')]), store)
+  assert(analyzed.ok && analyzed.value.length === 2)
+  // The second use has a widget, and the widget refuses the update.
+  const refusing = analyzed.value[1]!
+  store.addPortInstance(
+    refusing.port,
+    new PortViewInstance(shallowRef(undefined), ref(undefined), nodeId('stepExpr'), () =>
+      Err('refused'),
+    ),
+  )
+  const result = await store.connectAroundAndDelete([nodeId('stepExpr')], analyzed.value)
+  expect(result.ok).toBe(false)
+  expect(module.root.code()).toBe(before)
 })

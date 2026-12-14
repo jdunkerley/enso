@@ -515,41 +515,18 @@ const actionHandlers = registerHandlers({
       copyNodesToClipboard,
       ...createSelectionAlignmentHandlers(graphStore),
       deleteNodes: (nodes) => graphStore.deleteNodes(nodes.map(nodeId)),
-      deleteAndConnectAround: (nodes) => {
-        return module.value.edit(async (edit) => {
-          if (!detachInfo.value.ok) return detachInfo.value
-          const reconnectResults = await Promise.all(
-            detachInfo.value.value.map(async ({ port, ident }) => {
-              const result = await graphStore.updatePortValue(
-                port,
-                Ast.Ident.new(edit, ident),
-                edit,
-              )
-              if (!result.ok) {
-                result.error.log('Failed to connect around')
-              }
-              return result
-            }),
+      deleteAndConnectAround: async (nodes) => {
+        if (!detachInfo.value.ok) return detachInfo.value
+        const result = await graphStore.connectAroundAndDelete(
+          nodes.map(nodeId),
+          detachInfo.value.value,
+        )
+        if (!result.ok) {
+          toasts.userActionFailed.show(
+            'Errors occurred while connecting around removed components.',
           )
-          if (reconnectResults.some((result) => !result.ok)) {
-            toasts.userActionFailed.show(
-              'Errors occurred while connecting around removed components.',
-            )
-          }
-          const deleted: NodeId[] = []
-          for (const node of nodes) {
-            // We cannot call graphStore.deleteNodes, because it bases on the graphDb
-            // which is not updated with reconnections above.
-            const outerAst = edit.getVersion(node.outerAst)
-            if (outerAst.isStatement()) {
-              Ast.deleteFromParentBlock(outerAst)
-              deleted.push(nodeId(node))
-            }
-          }
-          // Only the deleted nodes leave: what they were pushing returns.
-          graphStore.releasePushedBy(deleted, edit)
-          return Ok()
-        })
+        }
+        return result
       },
     },
   ),

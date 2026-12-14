@@ -410,6 +410,43 @@ export function createGraphStore(
     })
   }
 
+  /**
+   * Delete and Connect Around: write each name at its port (the plan of `analyzeConnectAround`),
+   * then delete the nodes `ids`, in one edit. If any port does not take its name, nothing changes
+   * and the error is returned: no line is deleted while a use of its name is left.
+   */
+  function connectAroundAndDelete(
+    ids: Iterable<NodeId>,
+    reconnections: readonly { port: AstId; ident: Identifier }[],
+  ) {
+    return module.edit(async (edit) => {
+      for (const { port, ident } of reconnections) {
+        // A use with no editing widget (a `case` scrutinee, or inside a closed function frame's
+        // lambda) takes the name directly, as a widget would.
+        if (getPortPrimaryInstance(port) == null) {
+          edit.replaceValue(port, Ast.Ident.new(edit, ident))
+          continue
+        }
+        const result = await updatePortValue(port, Ast.Ident.new(edit, ident), edit)
+        if (!result.ok) return result
+      }
+      const deleted: NodeId[] = []
+      for (const id of ids) {
+        const node = db.nodeIdToNode.get(id)
+        if (!node) continue
+        // Read from the edit: the database is not updated with the reconnections above.
+        const outerAst = edit.getVersion(node.outerAst)
+        if (outerAst.isStatement()) {
+          Ast.deleteFromParentBlock(outerAst)
+          deleted.push(id)
+        }
+      }
+      // Only the deleted nodes leave: what they were pushing returns.
+      releasePushedBy(deleted, edit)
+      return Ok()
+    })
+  }
+
   /** Replace a node's expression, adding the imports it needs, in one edit; Err when nothing changed. */
   function setNodeContent(
     id: NodeId,
@@ -1285,6 +1322,7 @@ export function createGraphStore(
     unregisterNodeRect,
     generateLocallyUniqueIdent,
     deleteNodes,
+    connectAroundAndDelete,
     pickInCodeOrder,
     ensureCorrectNodeOrder,
     overrideNodeColor,

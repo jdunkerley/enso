@@ -96,27 +96,64 @@ function rangeMappings(
 const LAMBDA_OPERATOR = '->'
 
 /**
- * The AST a binding's name is visible in: the block of the assignment it is (in) the pattern of,
- * the lambda it is (in) the parameter of, the function it is an argument of, or the block a
- * function it names is defined in. A binding the pattern of a block's line is visible in the whole
- * block, before its line too. A binding in a construct the AST does not break down (`Ast.Generic`:
- * a `case` expression, whose arms have no node of their own) is given the whole construct: wider
- * than its arm, so a name is refused rather than rebound. Undefined for a binding in none of these.
+ * Where a binding's name is visible: the whole of `ast`, or, for a binding in a `case` arm, only the
+ * arm: `arm` holds the children of the `case` expression (`ast`) that make it up, its pattern and
+ * its expression. The AST gives an arm no node of its own.
  */
-export function bindingScope(binding: Ast.Ast): Ast.Ast | undefined {
+export interface BindingScope {
+  ast: Ast.Ast
+  arm?: ReadonlySet<Ast.AstId>
+}
+
+/**
+ * Where a binding's name is visible (see {@link BindingScope}): the block of the assignment it is
+ * (in) the pattern of, the lambda it is (in) the parameter of, the function it is an argument of,
+ * the block a function it names is defined in, or the `case` arm whose pattern it is in. A binding
+ * the pattern of a block's line is visible in the whole block, before its line too. Undefined for a
+ * binding in none of these.
+ */
+export function bindingScope(binding: Ast.Ast): BindingScope | undefined {
   let child = binding
   for (let parent = binding.parent(); parent; child = parent, parent = parent.parent()) {
-    if (parent instanceof Ast.Assignment && parent.pattern.id === child.id) return parent.parent()
+    if (parent instanceof Ast.Assignment && parent.pattern.id === child.id) {
+      const block = parent.parent()
+      return block && { ast: block }
+    }
     if (parent instanceof Ast.OprApp && parent.lhs?.id === child.id) {
       const opr = parent.operator
-      if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return parent
+      if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return { ast: parent }
     }
-    if (parent instanceof Ast.Generic) return parent
+    if (parent instanceof Ast.Generic) return { ast: parent, arm: caseArmOf(parent, child) }
     // A function's name is a binding of the block it is defined in; its arguments, of the function.
-    if (parent instanceof Ast.FunctionDef)
-      return parent.name.id === child.id ? parent.parent() : parent
+    if (parent instanceof Ast.FunctionDef) {
+      const scope = parent.name.id === child.id ? parent.parent() : parent
+      return scope && { ast: scope }
+    }
   }
   return undefined
+}
+
+/**
+ * The children of a `case` expression that make up the arm `child` is in: those between the
+ * newlines around it, as the alias analysis scopes an arm (its pattern to its expression).
+ * Undefined when no newline precedes `child`: it is in the head of the construct (the scrutinee of a
+ * `case`, or a construct that is no `case`), and the whole construct is given, wider than any arm,
+ * so a name is refused rather than rebound.
+ */
+function caseArmOf(construct: Ast.Ast, child: Ast.Ast): Set<Ast.AstId> | undefined {
+  let arm: Set<Ast.AstId> | undefined
+  let found = false
+  for (const part of construct.children()) {
+    if (Ast.isToken(part)) {
+      if (part.typeName !== 'Newline') continue
+      if (found) break
+      arm = new Set()
+    } else {
+      arm?.add(part.id)
+      if (part.id === child.id) found = true
+    }
+  }
+  return found ? arm : undefined
 }
 
 /**
@@ -130,7 +167,10 @@ export function nameResolvesTo(at: Ast.Ast, source: Ast.Ast, sameName: Iterable<
   for (let ast: Ast.Ast | undefined = at; ast; ast = ast.parent()) enclosing.push(ast.id)
   const depth = (binding: Ast.Ast) => {
     const scope = bindingScope(binding)
-    return scope ? enclosing.indexOf(scope.id) : -1
+    const index = scope ? enclosing.indexOf(scope.ast.id) : -1
+    // A `case` arm is reached only through one of its children.
+    if (index < 0 || scope?.arm == null) return index
+    return index > 0 && scope.arm.has(enclosing[index - 1]!) ? index : -1
   }
   const sourceDepth = depth(source)
   if (sourceDepth < 0) return true

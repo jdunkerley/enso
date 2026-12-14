@@ -169,14 +169,20 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
       observers.add(f)
       return () => observers.delete(f)
     },
-    /** As `ModuleStore.edit`: on a fork, applied in one update when `f` succeeds. */
+    /**
+     * As `ModuleStore.edit`: on a fork, applied in one update when `f` succeeds (once its promise
+     * resolves, for an async `f`).
+     */
     edit: vi.fn((f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
       const edit = mod.edit()
+      const apply = (result: unknown) => {
+        const failed =
+          result != null && typeof result === 'object' && 'ok' in result && result.ok === false
+        if (!failed) mod.applyEdit(edit, options?.origin)
+        return result
+      }
       const result = edit.transact(() => f(edit))
-      const failed =
-        result != null && typeof result === 'object' && 'ok' in result && result.ok === false
-      if (!failed) mod.applyEdit(edit, options?.origin)
-      return result
+      return result instanceof Promise ? result.then(apply) : apply(result)
     }),
     batchEdits: vi.fn((f: () => void, origin?: Origin) => mod.transact(f, origin)),
     mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
