@@ -278,3 +278,37 @@ test.each`
     app.unmount()
   },
 )
+
+test('while a brush is dragged, the committed selection keeps to the scope of its first element', async () => {
+  const [test, app] = await appWithSetup(async () => {
+    const rects = new Map([
+      [1, Rect.FromBounds(1, 1, 10, 10)],
+      [2, Rect.FromBounds(20, 1, 30, 10)],
+    ])
+    const mockDom = document.createElement('div')
+    vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+    const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+    const inFrame = shallowReactive(new Set<number>())
+    const selection = useSelection(navigator, rects, {
+      scopeOf: (id) => (inFrame.has(id) ? 'frame' : 'method'),
+      // The brush below starts in the method.
+      scopeAt: () => 'method',
+    })
+    selection.setSelection(new Set([1, 2]))
+    // 2 is re-indented into a frame's lambda, keeping its id: only 1 is selected.
+    inFrame.add(2)
+    expect(selection.isSoleSelection(1)).toBe(true)
+    await nextTick()
+    const binding = bindingAdd
+    mockDom.dispatchEvent(mockPointerEvent('pointerdown', new Vec2(100, 100), binding, mockDom))
+    mockDom.dispatchEvent(mockPointerEvent('pointermove', new Vec2(100, 100), binding, mockDom))
+    mockDom.dispatchEvent(mockPointerEvent('pointermove', new Vec2(120, 120), binding, mockDom))
+    expect(selection.isChanging.value).toBe(true)
+    expect([...selection.committedSelection.value]).toEqual([1])
+    expect(selection.isSoleSelection(1)).toBe(true)
+    mockDom.dispatchEvent(mockPointerEvent('pointerup', new Vec2(120, 120), binding, mockDom))
+    expect([...selection.selected.value]).toEqual([1])
+  })
+  await test
+  app.unmount()
+})

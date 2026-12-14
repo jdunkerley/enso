@@ -124,16 +124,21 @@ function useSelectionImpl<T, PackedT>(
   const unpackedRawSelected = computed(() =>
     set.from(iter.filterDefined(iter.map(rawSelected, unpack))),
   )
-  const selected = computed(() => {
-    const valid = [...iter.filter(unpackedRawSelected.value, isValid)]
-    // An element can change scope while selected (a line re-indented into or out of a frame's
-    // lambda keeps its id): the selection keeps to the scope of its first element.
+  /**
+   * The valid elements of `elements` in the scope of the first valid one. An element can change
+   * scope while selected (a line re-indented into or out of a frame's lambda keeps its id): a
+   * selection keeps to the scope of its first element.
+   */
+  function validInOneScope(elements: Iterable<T>): T[] {
+    const valid = [...iter.filter(elements, isValid)]
     const scope = valid.length > 0 ? scopeOf(valid[0]!) : undefined
-    return set.from(toSorted(valid.filter((id) => scopeOf(id) === scope)))
-  })
+    return valid.filter((id) => scopeOf(id) === scope)
+  }
+
+  const selected = computed(() => set.from(toSorted(validInOneScope(unpackedRawSelected.value))))
   const isChanging = computed(() => anchor.value != null)
   const committedSelection = computed(() =>
-    isChanging.value ? set.from(iter.filter(initiallySelected, isValid)) : selected.value,
+    isChanging.value ? set.from(validInOneScope(initiallySelected)) : selected.value,
   )
 
   function readInitiallySelected() {
