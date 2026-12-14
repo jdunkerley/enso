@@ -49,7 +49,8 @@ export interface FunctionFrame {
 
 /**
  * What the function returns: the node of its last line when that line is an expression, or
- * nothing (the function returns `Nothing`) when the last line is an assignment.
+ * nothing (the function returns `Nothing`) when the last line is an assignment or a local
+ * function's definition.
  */
 export type FrameResult = { kind: 'node' } | { kind: 'none' }
 
@@ -128,11 +129,15 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
     body = inner.rhs!
   }
   const isBlock = body instanceof Ast.BodyBlock
+  const statements = body instanceof Ast.BodyBlock ? [...body.statements()] : undefined
   const nodes: FrameBodyNode[] =
-    body instanceof Ast.BodyBlock ?
-      [...body.statements()].flatMap((statement) => bodyNode(statement) ?? [])
+    statements ?
+      statements.flatMap((statement) => bodyNode(statement) ?? [])
     : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
   const output = nodes[nodes.length - 1]
+  // The block returns the value of its last statement: an assignment, or a local function's
+  // definition (which is no node), returns `Nothing`.
+  const last = statements ? statements[statements.length - 1] : body
   return {
     lambda,
     lambdaId: lambda.externalId,
@@ -140,7 +145,12 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
     body: nodes,
     output,
     result:
-      output != null && !(output.outerAst instanceof Ast.Assignment) ?
+      (
+        output != null &&
+        last != null &&
+        output.outerAst.id === last.id &&
+        !(last instanceof Ast.Assignment)
+      ) ?
         { kind: 'node' }
       : { kind: 'none' },
     isBlock,

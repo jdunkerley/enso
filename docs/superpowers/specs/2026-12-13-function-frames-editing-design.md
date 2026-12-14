@@ -130,15 +130,17 @@ shows two nodes, with `scaled` wired to `return` and `rounded` unused. A last
 line that is any other expression is a node whose output feeds `return`, as
 today.
 
-If the function has no result (its last line is an assignment, after a
-deletion), `return` shows as unconnected and the host reports whatever the
-engine reports for that code. Deleting every line leaves the function returning
-its first parameter, the state "Creating a function" starts from. "Every line"
-means the body has no code left at all: a line drawn as no node, such as a local
-function's definition (`scale n = n * 2`), stays, and then only the selected
-lines go. The parameter returned is the first one the body can name: not a
-wildcard, and not hidden by a later parameter of the same name (in `x-> x->` it
-is the second `x`). With none, the function returns `Nothing`.
+If the function has no result (its last line is an assignment, after a deletion,
+or a local function's definition: both return `Nothing`), `return` shows as
+unconnected, even when an expression comes before that line, and the host
+reports whatever the engine reports for that code. Deleting every line leaves
+the function returning its first parameter, the state "Creating a function"
+starts from. "Every line" means the body has no code left at all: a line drawn
+as no node, such as a local function's definition (`scale n = n * 2`), stays,
+and then only the selected lines go. The parameter returned is the first one the
+body can name: not a wildcard, and not hidden by a later parameter of the same
+name (in `x-> x->` it is the second `x`). With none, the function returns
+`Nothing`.
 
 ### Creating a function
 
