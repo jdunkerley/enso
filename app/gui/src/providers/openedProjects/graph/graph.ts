@@ -562,12 +562,13 @@ export function createGraphStore(
    * Move lines of a host's frame to `positions` (scene coordinates). A line in a frame saves its
    * place relative to the frame's content origin, so moving the host rewrites nothing. (Every place
    * being relative is the reason for a path of its own; what the user sees is the same as for any
-   * node.) The first place saved in a frame saves those of the frame's other lines too, as they are
-   * laid out now: a line without one is stacked below the placed lines, and would jump. Every line
-   * given takes its new place, so the lines given are moved as one: none of them is saved where it
-   * was. A line put where it is laid out (a click is a drag that goes nowhere) is no move: if no
-   * line moves, nothing is written, and a frame no one edited stays so. The lines are put on their
-   * places at once, as `updateMetadata` puts any other node.
+   * node.) The first place saved in a frame saves those of the frame's other lines too, at their
+   * places in the stack (see `useFrames`' `bodyHomes`): a line without one is stacked below the
+   * placed lines, and would jump. Every line given takes its new place, so the lines given are
+   * moved as one: none of them is saved where it was. A line put where it is laid out (a click is a
+   * drag that goes nowhere) is no move: if no line moves, nothing is written, and a frame no one
+   * edited stays so. The lines are put on their places at once, as `updateMetadata` puts any other
+   * node.
    */
   function setBodyNodePlaces(
     host: NodeId,
@@ -598,16 +599,18 @@ export function createGraphStore(
   }
 
   /**
-   * Save the places of the lines of a host's frame that have none, as they are laid out now, except
-   * those of `except` (the lines being given a place in the same update): once one line has a
-   * place, the lines without one are stacked below it, and would jump.
+   * Save the places of the lines of a host's frame that have none, except those of `except` (the
+   * lines being given a place in the same update): once one line has a place, the lines without one
+   * are stacked below it, and would jump. Each is saved at its place in the stack laid out at bare
+   * sizes, from which the layout draws it where it is drawn now: growth stays draw-only, and a line
+   * pushed by another's visualization comes back when it closes.
    */
   function saveFramePlaces(
     host: NodeId,
     except: ReadonlyMap<NodeId, unknown>,
     edit?: MutableModule,
   ) {
-    for (const [id, current] of frames.bodyPlaces(host)) {
+    for (const [id, current] of frames.bodyHomes(host)) {
       if (except.has(id)) continue
       const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
       // Whether it has a place is the node's: a saved scene position (of a line re-indented into
@@ -623,7 +626,8 @@ export function createGraphStore(
    * places of its frame are drafts (`useFrames`), and nothing of the frame is saved. The drag starts
    * from where each line is drawn: a line drawn below its saved place, pushed by a line that grew,
    * is taken from there, and does not jump under the pointer. The frame's lines with no saved place
-   * keep the places they are drawn at, as the first saved move would keep them.
+   * keep their places in the stack, as the first saved move will save them (see
+   * {@link saveFramePlaces}): they are drawn as lines with saved places are.
    */
   function startNodesDrag(ids: Iterable<NodeId>) {
     const dragged = new Set(ids)
@@ -633,9 +637,14 @@ export function createGraphStore(
       const host = db.nodeIdToNode.get(id)?.frameHost
       if (host == null || hosts.has(host)) continue
       hosts.add(host)
-      for (const [line, place] of frames.bodyPlaces(host))
-        if (dragged.has(line) || db.nodeIdToNode.get(line)?.framePosition == null)
-          drafts.set(line, place)
+      const homes = frames.bodyHomes(host)
+      for (const [line, place] of frames.bodyPlaces(host)) {
+        if (dragged.has(line)) drafts.set(line, place)
+        else if (db.nodeIdToNode.get(line)?.framePosition == null) {
+          const home = homes.get(line)
+          if (home) drafts.set(line, home)
+        }
+      }
     }
     frames.setDraftPlaces(drafts)
     setNodesDragged(dragged)
@@ -746,7 +755,7 @@ export function createGraphStore(
 
   /**
    * Set a node's metadata. The file keeps a node's metadata only with its position, so a line of a
-   * frame with no place yet is given the place it is laid out at, and the frame's other lines theirs
+   * frame with no place yet is given its place in the stack, and the frame's other lines theirs
    * (see {@link saveFramePlaces}), in the same update as `write`: no client sees the stack between.
    * (A path of its own because only a frame's lines are drawn without a saved position.) `changes`
    * says whether `write` would change anything: a write that changes nothing saves no places.
@@ -762,7 +771,7 @@ export function createGraphStore(
     const saved = metadata.get('position')
     const place =
       host != null && db.nodeIdToNode.get(nodeId)?.framePosition == null ?
-        frames.bodyPlaces(host).get(nodeId)
+        frames.bodyHomes(host).get(nodeId)
       : undefined
     if (host == null || place == null) return write(metadata)
     module.batchEdits(() => {

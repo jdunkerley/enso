@@ -257,7 +257,12 @@ position.
   below the nodes that have one. Nothing is written until the user moves a node,
   creates one, or sets a line's height, colour or display mode: the file keeps a
   node's metadata only with its position, so that first write saves the frame's
-  places with it.
+  places with it. A saved place is where the line belongs when nothing has
+  grown, and growth is always draw-only: each unplaced line is saved at its
+  place in the stack laid out at bare sizes (no visualization, no message, the
+  height the user gave the line), from which the make-room pass draws it where
+  it is drawn now, so the save moves nothing and a pushed line comes back when
+  the line that grew shrinks.
 - A saved place in a frame is marked as one (`inFrame: true` beside `x` and `y`,
   and `"inFrame": true` in the file's `position`, after `vector`); a scene
   position has no marker, so a main-graph file keeps its bytes. Every reader
@@ -282,13 +287,13 @@ position.
   `B` below a placed line `A` when `B`'s saved top is at least the base node
   height (32 px, `BODY_ROW_HEIGHT`) below `A`'s, their boxes share some width,
   and `A`'s box as drawn (node, visualization and message, as `boxSize` measures
-  it) reaches `B` with the gap `B` had below `A`'s row, capped at 32 px as on
-  the graph. `B` is then drawn just that gap below `A`'s box, and a line drawn
-  lower pushes in turn; the lines are visited from the top. Nothing is written:
-  when `A` shrinks, `B` is drawn at its saved place again. The frame's content
-  size, the stack of unplaced lines, the edges and the `return` edge all follow
-  the drawn places, and a frame grown by a push pushes the nodes around it as
-  any frame growth does.
+  it) reaches `B` with the gap `B` had below `A`'s row, capped at 40 px (the
+  stack's gap between lines). `B` is then drawn just that gap below `A`'s box,
+  and a line drawn lower pushes in turn; the lines are visited from the top.
+  Nothing is written: when `A` shrinks, `B` is drawn at its saved place again.
+  The frame's content size, the stack of unplaced lines, the edges and the
+  `return` edge all follow the drawn places, and a frame grown by a push pushes
+  the nodes around it as any frame growth does.
   - **Why the row decides.** The layout knows only places and current sizes. A
     line put _onto_ `A`'s row (its top within `A`'s first 32 px) is a drop on
     `A` and overlaps it, as a node dropped on a node does on the graph; a line
@@ -306,15 +311,17 @@ position.
     jump under the pointer. While it moves, nothing of the frame is saved: the
     dragged lines and the frame's lines with no saved place have draft places
     (`useFrames`), which the layout uses instead of the saved ones (a line with
-    no place keeps the place it was drawn at, as the first saved move would keep
-    it). At the drop, a line that ended away from where it started is saved
-    where it was dropped (drawn place at the start plus the pointer's offset),
-    with the places of the frame's unplaced lines, in one undo step. A drag with
-    no net movement (a click) or a cancelled one writes nothing and leaves no
-    undo step: every line keeps the saved place, or the absence of one, it had,
-    and a pushed line is drawn pushed again.
-  - Lines with no saved place are stacked as before, below the placed lines as
-    drawn.
+    no place has its place in the stack, which the drop will save, and is drawn
+    as a placed line is). At the drop, a line that ended away from where it
+    started is saved where it was dropped (drawn place at the start plus the
+    pointer's offset), with the places of the frame's unplaced lines, in one
+    undo step. A drag with no net movement (a click) or a cancelled one writes
+    nothing and leaves no undo step: every line keeps the saved place, or the
+    absence of one, it had, and a pushed line is drawn pushed again.
+  - Lines with no saved place are stacked as before, below the placed lines, at
+    their bare sizes; the make-room pass draws the stack, so a line's growth
+    pushes the stacked lines below it by the same rule (40 px below it, as the
+    stack's gap).
 
 ### `return`
 

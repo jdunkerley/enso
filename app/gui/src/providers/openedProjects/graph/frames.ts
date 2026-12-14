@@ -91,8 +91,8 @@ export function useFrames(
   /**
    * The places of a frame's lines while some are dragged, before anything is saved (relative to the
    * content origin, as saved places are): they stand for the saved places meanwhile. A dragged line
-   * is drawn at its draft, under the pointer; a line with no saved place keeps the place it was
-   * drawn at when the drag started, as the first saved move would keep it.
+   * is drawn at its draft, under the pointer; a line with no saved place keeps its place in the
+   * stack (see {@link bodyHomes}), as the first saved move will save it.
    */
   const draftPlaces = shallowReactive(new Map<NodeId, Vec2>())
   function setDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
@@ -148,6 +148,7 @@ export function useFrames(
         const id = asNodeId(line.externalId)
         return {
           size: nodeSize(id, overrides),
+          bareSize: bareSize(id),
           position: draftPlaces.get(id) ?? db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
@@ -308,9 +309,28 @@ export function useFrames(
     return places
   }
 
+  /**
+   * The place in its frame of each body node of the host's open frame, relative to the frame's
+   * content origin, as it is when nothing has grown: the saved ones, and for the others their place
+   * in the stack laid out at their bare sizes. From these places the layout draws every line where
+   * it is drawn now, so saving them moves nothing, and the lines a grown line pushes come back when
+   * it shrinks.
+   */
+  function bodyHomes(hostId: NodeId): Map<NodeId, Vec2> {
+    const places = new Map<NodeId, Vec2>()
+    const open = openFrames.value.get(hostId)
+    if (!open) return places
+    open.frame.body.forEach((line, index) => {
+      const place = open.layout.places[index]
+      if (place) places.set(asNodeId(line.externalId), place)
+    })
+    return places
+  }
+
   return {
     openFrames,
     bodyPlaces,
+    bodyHomes,
     sourceRects,
     hostPortSources,
     inputHosts,

@@ -1038,6 +1038,40 @@ test.describe('a line that grows pushes the lines below it, as a node does on th
     await expect.poll(() => bodyPositions(page)).toEqual(placed)
   })
 
+  test('dropping a line of an untouched frame while its visualization pushes the lines below saves their places: closed, they come back', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    const untouched = await bodyPositions(page)
+    const gross = bodyNode(page, 'gross')
+    await gross.hover()
+    await toggleVisualizationButton(gross).click()
+    await expect(anyVisualization(gross)).toBeVisible()
+    await expect
+      .poll(async () => (await bodyPositions(page))[1]!.y)
+      .toBeGreaterThan(untouched[1]!.y)
+    const pushed = await bodyPositions(page)
+    /** How far each line below is from the bottom of the visualization above. */
+    const belowVisualization = async () => {
+      const visualization = await boxOf(anyVisualization(gross))
+      const bottom = visualization.y + visualization.height
+      return (await bodyPositions(page)).slice(1).map(({ y }) => y - bottom)
+    }
+    const gaps = await belowVisualization()
+    // The first saved place in the frame: the lines below are saved where they are when nothing
+    // has grown, and are drawn as before, the same distance under the visualization (the drop
+    // snaps the dragged line, which takes the lines it pushes with it).
+    await dragBy(page, gross.locator('.grab-handle'), 60, 0)
+    await expect.poll(async () => (await bodyPositions(page))[0]!.x).toBeGreaterThan(pushed[0]!.x)
+    await expect.poll(belowVisualization).toEqual(gaps)
+    await gross.hover()
+    await toggleVisualizationButton(gross).click()
+    await expect(anyVisualization(gross)).toHaveCount(0)
+    await expect.poll(async () => (await bodyPositions(page)).slice(1)).toEqual(untouched.slice(1))
+  })
+
   test('an error message under a line pushes the line below; gone, the line returns', async ({
     editorPage,
     page,
