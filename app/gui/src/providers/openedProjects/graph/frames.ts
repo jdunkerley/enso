@@ -89,6 +89,23 @@ export function useFrames(
   }
 
   /**
+   * The places of a frame's lines while some are dragged, before anything is saved (relative to the
+   * content origin, as saved places are): they stand for the saved places meanwhile. A dragged line
+   * is drawn at its draft, under the pointer; a line with no saved place keeps the place it was
+   * drawn at when the drag started, as the first saved move would keep it.
+   */
+  const draftPlaces = shallowReactive(new Map<NodeId, Vec2>())
+  function setDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
+    draftPlaces.clear()
+    for (const [id, place] of places) draftPlaces.set(id, place)
+  }
+  /** Change the drafts of some lines (see {@link setDraftPlaces}). */
+  function moveDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
+    for (const [id, place] of places)
+      if (!draftPlaces.get(id)?.equals(place)) draftPlaces.set(id, place)
+  }
+
+  /**
    * Whether every part of the host's frame that has a size of its own has been measured: the host,
    * each body node and each input chip. Until then the layout uses estimates for the rest.
    */
@@ -131,7 +148,7 @@ export function useFrames(
         const id = asNodeId(line.externalId)
         return {
           size: nodeSize(id, overrides),
-          position: db.nodeIdToNode.get(id)?.framePosition,
+          position: draftPlaces.get(id) ?? db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
           dragged: isDragged(id),
@@ -302,6 +319,8 @@ export function useFrames(
     isMeasured,
     setInputPlace,
     setDraftSize,
+    setDraftPlaces,
+    moveDraftPlaces,
   }
 }
 

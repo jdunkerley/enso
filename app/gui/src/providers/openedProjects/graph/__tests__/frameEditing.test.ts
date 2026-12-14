@@ -1521,14 +1521,14 @@ test('a drag that comes to nothing in a frame no one edited leaves it so: no pla
   const { store, module, nodeId, saved, origin, drawn } = await liveThree()
   const stacked = drawn()
   const second = nodeId('secondExpr')
-  // The drag starts: it writes places as it goes.
-  const restore = store.keepUntouchedFrames([second])
-  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  // The drag starts and goes away.
+  store.startNodesDrag([second])
+  module.batchEdits(() => store.dragNodePositions([[second, origin().add(new Vec2(300, 40))]]))
   await nextTick()
-  expect(saved('firstExpr')).toBeDefined()
+  expect(drawn()[1]).toEqual(new Vec2(300, 40))
   // Cancelled (Escape) or back where it started: the line goes back, and nothing stays written.
-  module.batchEdits(() => store.writeNodePositions([[second, origin().add(stacked[1]!)]]))
-  module.batchEdits(() => restore(new Set()))
+  module.batchEdits(() => store.dragNodePositions([[second, origin().add(stacked[1]!)]]))
+  store.endNodesDrag([])
   await nextTick()
   for (const name of THREE_LINES) expect(saved(name)).toBeUndefined()
   expect(drawn()).toEqual(stacked)
@@ -1537,17 +1537,17 @@ test('a drag that comes to nothing in a frame no one edited leaves it so: no pla
 test('a drag that moves a line of a frame no one edited keeps its places; a frame already edited is never taken back', async () => {
   const { store, module, nodeId, saved, origin } = await liveThree()
   const second = nodeId('secondExpr')
-  const restore = store.keepUntouchedFrames([second])
-  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  store.startNodesDrag([second])
+  module.batchEdits(() => store.dragNodePositions([[second, origin().add(new Vec2(300, 40))]]))
   // The line ended away from its start: it is among the moved lines.
-  module.batchEdits(() => restore(new Set([second])))
+  store.endNodesDrag([[second, origin().add(new Vec2(300, 40))]])
   await nextTick()
   expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
   // Now that the frame has places, a later drag that comes to nothing takes none of them back.
-  const again = store.keepUntouchedFrames([second])
-  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(310, 50))]]))
-  module.batchEdits(() => store.writeNodePositions([[second, origin().add(new Vec2(300, 40))]]))
-  module.batchEdits(() => again(new Set()))
+  store.startNodesDrag([second])
+  module.batchEdits(() => store.dragNodePositions([[second, origin().add(new Vec2(310, 50))]]))
+  module.batchEdits(() => store.dragNodePositions([[second, origin().add(new Vec2(300, 40))]]))
+  store.endNodesDrag([])
   await nextTick()
   expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
   expect(saved('firstExpr')).toBeDefined()
@@ -1798,4 +1798,231 @@ test('a port does not light for a dragged value with no name to write (a returne
   assert(pricesNode != null)
   store.mouseEditedEdge = edge(pricesNode[1].pattern!.id)
   expect(store.isPortEnabled(port)).toBe(true)
+})
+
+// === Delete and Connect Around emptying a body ===
+
+const ONE_LINE = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        item * 2
+    result
+`
+const oneLineSpans = spansIn(ONE_LINE, {
+  host: `prices.map item->
+        item * 2`,
+  lineExpr: 'item * 2',
+})
+
+const TWO_LINES = `main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        step = item.abs
+        picked = step + 1
+    result
+`
+const twoLinesSpans = spansIn(TWO_LINES, {
+  host: `prices.map item->
+        step = item.abs
+        picked = step + 1`,
+  stepExpr: 'item.abs',
+  pickedExpr: 'step + 1',
+})
+
+test('Delete and Connect Around on the only line of a body leaves the function returning its parameter', async () => {
+  const { store, nodeId, ast } = setupFrameStore(ONE_LINE, oneLineSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const selected = new Set([nodeId('lineExpr')])
+  const analyzed = analyzeConnectAround(selected, store)
+  assert(analyzed.ok)
+  expect((await store.connectAroundAndDelete(selected, analyzed.value)).ok).toBe(true)
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    result = prices.map item-> item
+    result
+`)
+})
+
+test('Delete Selected and Connect Around on every line of a body leaves the function returning its parameter', async () => {
+  const { store, nodeId, ast } = setupFrameStore(TWO_LINES, twoLinesSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  const selected = new Set([nodeId('stepExpr'), nodeId('pickedExpr')])
+  const analyzed = analyzeConnectAround(selected, store)
+  assert(analyzed.ok)
+  expect((await store.connectAroundAndDelete(selected, analyzed.value)).ok).toBe(true)
+  expect(ast.code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    result = prices.map item-> item
+    result
+`)
+})
+
+// === Undo of a first metadata change ===
+
+/** {@link liveFrame} with the app's undo manager over the module's nodes. */
+async function liveFrameWithUndo() {
+  const ctx = await liveFrame()
+  const { module } = ctx
+  assert('doc' in module)
+  // As the app's (`module.ts`): a change with no origin is the user's too.
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+    captureTimeout: 0,
+    trackedOrigins: new Set<unknown>([null, ...localUserActionOrigins]),
+  })
+  return { ...ctx, undo }
+}
+
+test.each(['grossExpr', 'prices'] as const)(
+  'undoing the first collapse of a node expands it again (%s)',
+  async (name) => {
+    const { store, nodeId, undo } = await liveFrameWithUndo()
+    const expanded = () => store.db.nodeIdToNode.get(nodeId(name))!.isExpanded
+    expect(expanded()).toBe(true)
+    store.setNodeDisplayMode(nodeId(name), 'collapsed')
+    await nextTick()
+    expect(expanded()).toBe(false)
+    undo.undo()
+    await nextTick()
+    expect(expanded()).toBe(true)
+    undo.redo()
+    await nextTick()
+    expect(expanded()).toBe(false)
+  },
+)
+
+test.each(['grossExpr', 'prices'] as const)(
+  'undoing the first colour or visualization of a node takes it away again (%s)',
+  async (name) => {
+    const { store, nodeId, undo } = await liveFrameWithUndo()
+    const node = () => store.db.nodeIdToNode.get(nodeId(name))!
+    store.overrideNodeColor(nodeId(name), '#ff0000')
+    await nextTick()
+    store.setNodeVisualization(nodeId(name), { visible: true })
+    await nextTick()
+    expect(node().colorOverride).toBe('#ff0000')
+    expect(node().vis?.visible).toBe(true)
+    undo.undo()
+    await nextTick()
+    expect(node().vis).toBeUndefined()
+    undo.undo()
+    await nextTick()
+    expect(node().colorOverride).toBeUndefined()
+  },
+)
+
+// === A reorder that would change what a name or the block means ===
+
+const REBIND_FRAME = `main =
+    rate = 10
+    result = [1, 2].map item->
+        step = item + 1
+        helper n = step + rate + n
+        rate = 100
+        late = 7
+        helper 0
+    result
+`
+const rebindFrameSpans = spansIn(REBIND_FRAME, {
+  host: `[1, 2].map item->
+        step = item + 1
+        helper n = step + rate + n
+        rate = 100
+        late = 7
+        helper 0`,
+  stepExpr: 'item + 1',
+  lateExpr: '7',
+})
+
+test('a reorder in a frame that would move a line below a binding of a name it uses is refused', () => {
+  const { store, nodeId, ast } = setupFrameStore(REBIND_FRAME, rebindFrameSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  // `step` and `helper`, which uses it, would go after `late`, below `rate = 100`: `helper`'s
+  // `rate` would be the body's 100 instead of the method's 10.
+  expect(store.ensureCorrectNodeOrder(ast.module, nodeId('lateExpr'), nodeId('stepExpr'))).toBe(
+    'rebinds',
+  )
+  expect(ast.code()).toBe(REBIND_FRAME)
+})
+
+const REBIND_METHOD = `main =
+    step = 1 + 1
+    helper n = step + rate + n
+    rate = 100
+    late = 7
+    helper 0
+`
+const rebindMethodSpans = spansIn(REBIND_METHOD, {
+  host: 'helper 0',
+  stepExpr: '1 + 1',
+  lateExpr: '7',
+})
+
+test('on the main graph too, a reorder that would move a line below a binding of a name it uses is refused', () => {
+  const { store, nodeId, ast } = setupFrameStore(
+    REBIND_METHOD,
+    rebindMethodSpans,
+    'host',
+    undefined,
+  )
+  expect(store.ensureCorrectNodeOrder(ast.module, nodeId('lateExpr'), nodeId('stepExpr'))).toBe(
+    'rebinds',
+  )
+  expect(ast.code()).toBe(REBIND_METHOD)
+})
+
+const RESULT_FRAME = `main =
+    result = [1, 2].map item->
+        item * 2
+        late = 7
+    result
+`
+const resultFrameSpans = spansIn(RESULT_FRAME, {
+  host: `[1, 2].map item->
+        item * 2
+        late = 7`,
+  bareExpr: 'item * 2',
+  lateExpr: '7',
+})
+
+test('a reorder in a frame that would change the line the function returns is refused', () => {
+  const { store, nodeId, ast } = setupFrameStore(RESULT_FRAME, resultFrameSpans, 'host', {
+    open: true,
+    call: 1,
+  })
+  // `item * 2` would become the last line: the function would return it instead of `Nothing`.
+  expect(store.ensureCorrectNodeOrder(ast.module, nodeId('lateExpr'), nodeId('bareExpr'))).toBe(
+    'changesResult',
+  )
+  expect(ast.code()).toBe(RESULT_FRAME)
+})
+
+const RESULT_METHOD = `main =
+    prices = [1, 2]
+    first = prices.at 0
+    prices.length * 2
+    late = 7
+`
+const resultMethodSpans = spansIn(RESULT_METHOD, {
+  host: 'prices.at 0',
+  bareExpr: 'prices.length * 2',
+  lateExpr: '7',
+})
+
+test('on the main graph too, a reorder that would change the line the method returns is refused', () => {
+  const { store, nodeId, ast } = setupFrameStore(
+    RESULT_METHOD,
+    resultMethodSpans,
+    'host',
+    undefined,
+  )
+  expect(store.ensureCorrectNodeOrder(ast.module, nodeId('lateExpr'), nodeId('bareExpr'))).toBe(
+    'changesResult',
+  )
+  expect(ast.code()).toBe(RESULT_METHOD)
 })

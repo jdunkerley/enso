@@ -1013,6 +1013,31 @@ test.describe('a line that grows pushes the lines below it, as a node does on th
     await expect.poll(() => bodyPositions(page)).toEqual(placed)
   })
 
+  test('a click on a pushed line saves nothing: closed, the visualization above lets it back to its place', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page)
+    await placeLines(page)
+    const placed = await bodyPositions(page)
+    const gross = bodyNode(page, 'gross')
+    const net = bodyNode(page, 'net')
+    await gross.hover()
+    await toggleVisualizationButton(gross).click()
+    await expect(anyVisualization(gross)).toBeVisible()
+    await expect.poll(async () => (await bodyPositions(page))[1]!.y).toBeGreaterThan(placed[1]!.y)
+    // A click selects the pushed line; it does not move it.
+    const pushed = await bodyPositions(page)
+    await net.locator('.grab-handle').click()
+    await expect(selectedNodes(page)).toHaveCount(1)
+    expect(await bodyPositions(page)).toEqual(pushed)
+    await gross.hover()
+    await toggleVisualizationButton(gross).click()
+    await expect(anyVisualization(gross)).toHaveCount(0)
+    await expect.poll(() => bodyPositions(page)).toEqual(placed)
+  })
+
   test('an error message under a line pushes the line below; gone, the line returns', async ({
     editorPage,
     page,

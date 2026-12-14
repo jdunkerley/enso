@@ -31,7 +31,7 @@ import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import type { AstId, Identifier, MutableModule } from '@/util/ast/abstract'
 import { isAstId, isIdentifier } from '@/util/ast/abstract'
-import { nameResolvesTo } from '@/util/ast/bindings'
+import { analyzeBindings, nameResolvesTo } from '@/util/ast/bindings'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
@@ -61,6 +61,7 @@ import {
   type CachedAppearance,
   type NodePositionMetadata,
 } from 'ydoc-shared/ast'
+import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 import type { ExpressionUpdate } from 'ydoc-shared/languageServerTypes'
 import { reachable } from 'ydoc-shared/util/data/graph'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
@@ -384,8 +385,6 @@ export function createGraphStore(
   function deleteNodes(ids: Iterable<NodeId>) {
     return module.edit(async (edit) => {
       const deletedNodes = new Set<NodeId>()
-      /** The frames lines were deleted from, with their lambdas as they were before the edit. */
-      const editedFrames = new Map<NodeId, FunctionFrame>()
       for (const id of ids) {
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
@@ -407,36 +406,47 @@ export function createGraphStore(
         }
         const outerAst = edit.getVersion(node.outerAst)
         if (outerAst.isStatement()) Ast.deleteFromParentBlock(outerAst)
-        if (node.frameHost != null) {
-          const frame = db.getOpenNodeFrame(node.frameHost)
-          if (frame) editedFrames.set(node.frameHost, frame)
-        }
         deletedNodes.add(id)
         cleanup(id)
       }
-      // A function left with no code in its body returns its first parameter: the state a new
-      // function starts from. A line that is no node (a local function's definition) is code too.
-      for (const frame of editedFrames.values()) {
-        const block = frame.block && edit.tryGet(frame.block.id)
-        const gone =
-          block instanceof Ast.BodyBlock ?
-            block.statements().next().done === true
-          : frame.body.every((line) => deletedNodes.has(asNodeId(line.externalId)))
-        const body = frame.block ?? frame.output?.outerAst
-        // The innermost lambda of the chain, whose right-hand side is the body: rewritten as a
-        // whole, so that the parameter keeps its ids and the spacing is `item-> item`.
-        const innermost = body?.parentId != null ? edit.tryGet(body.parentId) : undefined
-        if (!gone || frame.inputs.length === 0 || !(innermost instanceof Ast.MutableOprApp))
-          continue
-        const lhs = innermost.lhs?.code()
-        if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
-      }
-      displacement.afterRemoval(
-        [...deletedNodes].filter((id) => db.nodeIdToNode.get(id)?.frameHost == null),
-        edit,
-      )
+      afterDeletingNodes(deletedNodes, edit)
       return Ok()
     })
+  }
+
+  /**
+   * What follows the deletion of the nodes `deleted` in `edit`, however they were deleted: a
+   * function left with no code in its body returns its first parameter (the state a new function
+   * starts from; a line that is no node, a local function's definition, is code too), and the nodes
+   * the deleted ones were pushing return.
+   */
+  function afterDeletingNodes(deleted: ReadonlySet<NodeId>, edit: MutableModule) {
+    // The frames lines were deleted from, with their lambdas as they were before the edit.
+    const editedFrames = new Map<NodeId, FunctionFrame>()
+    for (const id of deleted) {
+      const host = db.nodeIdToNode.get(id)?.frameHost
+      const frame = host != null ? db.getOpenNodeFrame(host) : undefined
+      if (host != null && frame) editedFrames.set(host, frame)
+    }
+    for (const frame of editedFrames.values()) {
+      const block = frame.block && edit.tryGet(frame.block.id)
+      const gone =
+        block instanceof Ast.BodyBlock ?
+          block.statements().next().done === true
+        : frame.body.every((line) => deleted.has(asNodeId(line.externalId)))
+      const body = frame.block ?? frame.output?.outerAst
+      // The innermost lambda of the chain, whose right-hand side is the body: rewritten as a
+      // whole, so that the parameter keeps its ids and the spacing is `item-> item`.
+      const innermost = body?.parentId != null ? edit.tryGet(body.parentId) : undefined
+      if (!gone || frame.inputs.length === 0 || !(innermost instanceof Ast.MutableOprApp)) continue
+      const lhs = innermost.lhs?.code()
+      if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
+    }
+    // A line of a frame pushes nothing outside it: its frame lays it out.
+    releasePushedBy(
+      [...deleted].filter((id) => db.nodeIdToNode.get(id)?.frameHost == null),
+      edit,
+    )
   }
 
   /**
@@ -459,7 +469,7 @@ export function createGraphStore(
         const result = await updatePortValue(port, Ast.Ident.new(edit, ident), edit)
         if (!result.ok) return result
       }
-      const deleted: NodeId[] = []
+      const deleted = new Set<NodeId>()
       for (const id of ids) {
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
@@ -467,11 +477,10 @@ export function createGraphStore(
         const outerAst = edit.getVersion(node.outerAst)
         if (outerAst.isStatement()) {
           Ast.deleteFromParentBlock(outerAst)
-          deleted.push(id)
+          deleted.add(id)
         }
       }
-      // Only the deleted nodes leave: what they were pushing returns.
-      releasePushedBy(deleted, edit)
+      afterDeletingNodes(deleted, edit)
       return Ok()
     })
   }
@@ -609,38 +618,64 @@ export function createGraphStore(
   }
 
   /**
-   * For a move that may come to nothing (a drag, which writes places as it goes): the saved
-   * positions of the lines of each frame of `nodeIds` that no one has edited (no line has a place),
-   * and a function that writes them back for each such frame none of whose lines is in `moved`. A
-   * drag that is cancelled, or ends where it started, then leaves such a frame as no one edited it:
-   * its lines are stacked in code order again.
+   * Start a move of the nodes `ids` by hand (a drag). A node of the method is written where it is
+   * dragged (see {@link dragNodePositions}); a line of a frame is not: until the drag ends, the
+   * places of its frame are drafts (`useFrames`), and nothing of the frame is saved. The drag starts
+   * from where each line is drawn: a line drawn below its saved place, pushed by a line that grew,
+   * is taken from there, and does not jump under the pointer. The frame's lines with no saved place
+   * keep the places they are drawn at, as the first saved move would keep them.
    */
-  function keepUntouchedFrames(nodeIds: Iterable<NodeId>) {
-    const frameLines = new Map<NodeId, Map<NodeId, NodePositionMetadata | undefined>>()
-    for (const nodeId of nodeIds) {
-      const host = db.nodeIdToNode.get(nodeId)?.frameHost
-      if (host == null || frameLines.has(host)) continue
-      const lines = [...frames.bodyPlaces(host).keys()]
-      if (lines.some((id) => db.nodeIdToNode.get(id)?.framePosition != null)) continue
-      const saved = new Map<NodeId, NodePositionMetadata | undefined>()
-      for (const id of lines) {
-        const position = module.mutableNodeMetadata(db.idFromExternal(id))?.get('position')
-        saved.set(id, position && { ...position })
-      }
-      frameLines.set(host, saved)
+  function startNodesDrag(ids: Iterable<NodeId>) {
+    const dragged = new Set(ids)
+    const drafts = new Map<NodeId, Vec2>()
+    const hosts = new Set<NodeId>()
+    for (const id of dragged) {
+      const host = db.nodeIdToNode.get(id)?.frameHost
+      if (host == null || hosts.has(host)) continue
+      hosts.add(host)
+      for (const [line, place] of frames.bodyPlaces(host))
+        if (dragged.has(line) || db.nodeIdToNode.get(line)?.framePosition == null)
+          drafts.set(line, place)
     }
-    return (moved: ReadonlySet<NodeId>) => {
-      for (const lines of frameLines.values()) {
-        if ([...lines.keys()].some((id) => moved.has(id))) continue
-        for (const [id, position] of lines) {
-          const metadata = module.mutableNodeMetadata(db.idFromExternal(id))
-          if (!metadata) continue
-          const now = metadata.get('position')
-          if (positionEquals(now, position)) continue
-          metadata.set('position', position)
-        }
+    frames.setDraftPlaces(drafts)
+    setNodesDragged(dragged)
+  }
+
+  /**
+   * The dragged nodes are at `moves` (scene coordinates): a node of the method is written there, a
+   * line of a frame is drawn there (its draft, see {@link startNodesDrag}).
+   */
+  function dragNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
+    const written: (readonly [NodeId, Vec2])[] = []
+    const drafts = new Map<NodeId, Vec2>()
+    for (const move of moves) {
+      const [id, position] = move
+      const node = db.nodeIdToNode.get(id)
+      if (node?.frameHost == null) {
+        written.push(move)
+        continue
       }
+      const origin = frames.openFrames.value.get(node.frameHost)?.layout.contentOrigin
+      if (!origin) continue
+      const place = clampBodyPlace(position.sub(origin))
+      drafts.set(id, place)
+      const absolute = origin.add(place)
+      if (!node.position.equals(absolute)) node.position = absolute
     }
+    frames.moveDraftPlaces(drafts)
+    if (written.length > 0) writeNodePositions(written)
+  }
+
+  /**
+   * End the drag: the drafts are dropped, and the nodes `moved` (those that ended away from where
+   * they started) are moved by hand there (see {@link setNodePositions}). A line of a frame that
+   * did not move writes nothing: its saved place, or its lack of one, is as before the drag, and so
+   * is where it is drawn.
+   */
+  function endNodesDrag(moved: Iterable<readonly [NodeId, Vec2]>) {
+    frames.setDraftPlaces(new Map())
+    setNodesDragged([])
+    setNodePositions(moved)
   }
 
   /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
@@ -1350,6 +1385,12 @@ export function createGraphStore(
    * alike, so that no name comes to mean another binding. If the source itself depends on the
    * target, the edge is a cycle (`'circular'`) and nothing moves.
    *
+   * Nor does anything move when the new order would change what the code means: when a name used
+   * anywhere in the method would refer to another binding (`'rebinds'`: a line moved below a line
+   * of its block that binds a name it reads, or a line left above a binding it read), or the block
+   * would return another line's value (`'changesResult'`: another line would become its last
+   * expression, or its last line would no longer be).
+   *
    * Lines are reordered within their block (the method's body, or a frame's lambda's). For a value
    * of the method used in a frame's body, it is the host's line that is placed after the source. A
    * value used where it is not in scope (see {@link inScope}) reorders nothing.
@@ -1384,7 +1425,11 @@ export function createGraphStore(
     // The source depends on the target: the edge would make a circular dependency, and no reordering
     // can help.
     if (after.has(sourceExpr)) return 'circular'
-    body.updateLines((lines) => {
+    // Reordered on a fork, kept only if the lines still mean what they meant.
+    const reordered = edit.edit()
+    const reorderedBody = blockAst(reordered, sourceBlock)
+    assert(reorderedBody != null)
+    reorderedBody.updateLines((lines) => {
       // Pick subset of lines to reorder, i.e. lines between and including target and source.
       const linesToSort = lines.splice(targetIdx, sourceIdx - targetIdx + 1)
       // Split those lines into two buckets, whether or not they depend on the target.
@@ -1396,6 +1441,36 @@ export function createGraphStore(
       lines.splice(targetIdx, 0, ...linesBefore, ...linesAfter)
       return lines
     })
+    if (returnedStatement(reorderedBody) !== returnedStatement(body)) return 'changesResult'
+    if (!usageBindingsEqual(usageBindings(edit), usageBindings(reordered))) return 'rebinds'
+    edit.applyEdit(reordered)
+  }
+
+  /** The statement whose value a block returns: its last, if that is an expression. */
+  function returnedStatement(block: Ast.BodyBlock): AstId | undefined {
+    let last: Ast.Statement | undefined
+    for (const statement of block.statements()) last = statement
+    return last instanceof Ast.ExpressionStatement ? last.id : undefined
+  }
+
+  /** The binding each use of a name in the executed method refers to, by the use's id. */
+  function usageBindings(edit: MutableModule): Map<AstId, AstId> {
+    const root = edit.root()
+    const func = getExecutedMethodAst(edit)
+    const result = new Map<AstId, AstId>()
+    if (!root || !func.ok) return result
+    const { code, info } = Ast.printWithSpans(root)
+    const bindings = analyzeBindings(func.value, {
+      text: code,
+      getSpan: spanMapToSpanGetter(info.nodes),
+    })
+    for (const [binding, { usages }] of bindings)
+      for (const usage of usages) result.set(usage, binding)
+    return result
+  }
+
+  function usageBindingsEqual(a: ReadonlyMap<AstId, AstId>, b: ReadonlyMap<AstId, AstId>) {
+    return a.size === b.size && [...a].every(([usage, binding]) => b.get(usage) === binding)
   }
 
   /**
@@ -1472,7 +1547,9 @@ export function createGraphStore(
     setNodeContent,
     setNodePosition,
     writeNodePositions,
-    keepUntouchedFrames,
+    startNodesDrag,
+    dragNodePositions,
+    endNodesDrag,
     nodePositionFloor,
     setNodeHeight,
     setNodeDisplayMode,

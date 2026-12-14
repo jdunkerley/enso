@@ -200,7 +200,12 @@ from the nodes they are given instead of assuming the method body:
   For a frame it first makes the lambda's body a block if it is a single
   expression, then applies the placement rule under "Adding a node".
 - **Code order and reordering** work within a block. For an edge from outside
-  into a body node, the node that is ordered is the host.
+  into a body node, the node that is ordered is the host. A reorder that would
+  change what the code means is refused, with nothing changed and a message, as
+  a cycle is: when any name of the method would refer to another binding (a line
+  moved below a line of its block that binds a name it reads), or the block
+  would return another line's value (another line would become its last
+  expression). This holds for a method's body too.
 - **Dependents** include body-to-body uses within a frame (today they are
   deliberately mapped to the host).
 - **Deletion** removes the line from its own block. The result of emptying a
@@ -211,13 +216,30 @@ included, so new names do not clash.
 
 ### Read-only becomes the exception
 
-`nodeReadonly.ts` and the store's refusals of body targets stay as the
-mechanism, but a body node is no longer read-only. The remaining refusals are
-listed by action, not by node kind: entering, collapsing, holding a frame, the
-record toggle, and the MCP tools. Each guard added in step 3 is either removed
-or narrowed to one of those; the plan lists them one by one from the survey of
-2026-12-13 (`GraphNode.vue`, `ComponentWidgetTree.vue`, `GraphEditor.vue`,
-`GraphEdges.vue`, `GraphEdge.vue`, the store's write entry points).
+A body node is not read-only, and there is no read-only flag: `nodeReadonly.ts`
+is deleted, and widget, code, comment, colour, visualization, move, delete and
+connect go through the same paths as on the main graph. What a body node does
+not offer is switched off per action, where that action is:
+
+- **Entering** the node: `GraphNode.vue` (double-click; `component.enterNode`
+  unavailable) and the global enter action in `GraphEditor.vue`.
+- **The node menu** (`NOT_IN_FRAME` in `GraphNode.vue`): no enter, create node,
+  collapse or tidy up.
+- **Tidy up** by the keyboard shortcut: `useGraphTidy.ts` does nothing when a
+  frame line is selected (`buildTidyModel` also never lays out a frame line).
+- **Collapsing**: the menu above; `collapsing.ts` counts a frame line as its
+  host.
+- **The record toggle**: `GraphNode.vue`.
+- **Creating a node from a body node** (step E2): `GraphNode.vue`
+  (`createNodes`, the pop-out drag), `GraphEditor.vue` (`createNodesFromSource`,
+  `createNodeFromPort`, a drop of a frame value on empty space,
+  `openComponentBrowser` with frame lines selected) and the `+` under the output
+  port (`GraphNodeOutputPorts.vue`).
+- **A frame of a body line** (nested frames): `setNodeFrame` and
+  `setNodeFrameSize` in the store ignore a body node.
+- **Placement and displacement**: the automatic placement and the displacement
+  never see a body node; its frame lays it out.
+- **The MCP tools** see only the host (`mcp/*Tools.ts`).
 
 ### Positions
 
@@ -279,6 +301,18 @@ position.
     it travels over them. The lines it was pushing are drawn at their saved
     places from the start of the drag, and are pushed again at the drop if the
     dropped line still reaches them.
+  - **What a drag saves.** A drag starts from where the line is _drawn_: a line
+    drawn below its saved place (pushed) is taken from there, so it does not
+    jump under the pointer. While it moves, nothing of the frame is saved: the
+    dragged lines and the frame's lines with no saved place have draft places
+    (`useFrames`), which the layout uses instead of the saved ones (a line with
+    no place keeps the place it was drawn at, as the first saved move would keep
+    it). At the drop, a line that ended away from where it started is saved
+    where it was dropped (drawn place at the start plus the pointer's offset),
+    with the places of the frame's unplaced lines, in one undo step. A drag with
+    no net movement (a click) or a cancelled one writes nothing and leaves no
+    undo step: every line keeps the saved place, or the absence of one, it had,
+    and a pushed line is drawn pushed again.
   - Lines with no saved place are stacked as before, below the placed lines as
     drawn.
 

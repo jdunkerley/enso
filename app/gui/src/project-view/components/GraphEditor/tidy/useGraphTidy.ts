@@ -114,6 +114,9 @@ function tidySize(graphStore: GraphStore, id: NodeId): Vec2 | undefined {
 export function useGraphTidy(graphStore: GraphStore) {
   const defaultSize = new Vec2(theme.node.height * 4, theme.node.height)
   function tidy(selection?: readonly NodeId[]) {
+    // A frame lays out its own lines: with any of them selected there is nothing to tidy (the menu
+    // does not offer it; this is the keyboard shortcut).
+    if (selection?.some((id) => graphStore.db.nodeIdToNode.get(id)?.frameHost != null)) return
     const scope = selection != null && selection.length > 1 ? new Set(selection) : undefined
     const model = buildTidyModel(
       graphStore.db,

@@ -149,9 +149,17 @@ async function createEdge(source: AstId, target: PortId) {
   const result = await module.value.edit(async (edit) => {
     const reorderResult =
       sourceNode != null ? graph_.ensureCorrectNodeOrder(edit, sourceNode, targetNode) : false
-    if (reorderResult === 'circular') {
-      // Creating this edge would create a circular dependency. Prevent that and display error.
-      const err = Err('Could not connect due to circular dependency')
+    const refusal =
+      reorderResult === 'circular' ? 'Could not connect due to circular dependency'
+      : reorderResult === 'rebinds' ?
+        'Could not connect: the lines it needs moved would read a different value of a name'
+      : reorderResult === 'changesResult' ?
+        'Could not connect: the lines it needs moved would change what the function returns'
+      : undefined
+    if (refusal != null) {
+      // No order of the lines makes this edge without changing what the code means. Prevent that
+      // and display error.
+      const err = Err(refusal)
       connectionToast.show(err.error.payload)
       return err
     } else {

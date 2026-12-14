@@ -917,9 +917,10 @@ export class GraphDb {
     if (changes.has('cachedAppearance')) {
       node.cachedAppearance = sanitizeCachedAppearance(changes.get('cachedAppearance'))
     }
-    const newDisplayMode = changes.get('displayMode')
-    if (newDisplayMode) {
-      node.isExpanded = newDisplayMode === 'expanded'
+    if (changes.has('displayMode')) {
+      // A removed display mode (an undo of the first collapse) is the default, as a reload reads it.
+      const expanded = (changes.get('displayMode') ?? 'expanded') === 'expanded'
+      if (node.isExpanded !== expanded) node.isExpanded = expanded
     }
   }
 
