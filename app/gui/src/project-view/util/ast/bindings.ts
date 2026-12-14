@@ -102,7 +102,7 @@ const LAMBDA_OPERATOR = '->'
  */
 export interface BindingScope {
   ast: Ast.Ast
-  arm?: ReadonlySet<Ast.AstId>
+  arm?: ReadonlySet<Ast.AstId> | undefined
 }
 
 /**
