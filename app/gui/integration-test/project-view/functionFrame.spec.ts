@@ -2224,7 +2224,7 @@ test.describe('Function frames: the node is the frame header', () => {
 
   const rows: [string, string[]][] = [
     ['mapped', ['icon', 'map', 'function', 'item', 'arrow']],
-    ['problems', ['icon', 'map', 'function', 'item', 'on_problems', 'arrow']],
+    ['problems', ['icon', 'map', 'function', 'item', 'arrow', 'on_problems']],
     ['folded', ['icon', 'fold', 'init', 'function', 'acc', 'item', 'arrow']],
     ['indexed', ['icon', 'map_with_index', 'function', 'index', 'item', 'arrow']],
   ]
@@ -2253,13 +2253,15 @@ test.describe('Function frames: the node is the frame header', () => {
         expect(c.x + c.width).toBeLessThanOrEqual(open.x + open.width)
       }
       // Point 2: icon and name, the arguments before the function, the function's name and its
-      // parameters as chips, the arguments after it, and the collapse arrow.
+      // parameters as chips, the collapse arrow, and the arguments after it.
       expect(await rowParts(node)).toEqual(expected)
       // The lambda's steps summary is not shown while open.
       await expect(frameSummary(node)).toHaveCount(0)
-      // The arrow is at the far right end of the row, and closes the frame.
+      // The arrow belongs to the function argument: it follows its last chip, and closes the frame.
       const arrow = await box(frameToggle(node))
-      expect(open.x + open.width - (arrow.x + arrow.width)).toBeLessThanOrEqual(16)
+      const lastChip = await box(frameInputs(node).last())
+      expect(arrow.x - (lastChip.x + lastChip.width)).toBeGreaterThanOrEqual(0)
+      expect(arrow.x - (lastChip.x + lastChip.width)).toBeLessThanOrEqual(16)
       // Closed again, the node is exactly as it was.
       await frameToggle(node).click()
       await expect(frame(page)).toHaveCount(0)
@@ -2640,9 +2642,11 @@ test.describe('Function frames: the node is the frame header', () => {
     expect(Math.abs(grown.y + grown.height - (ret.y + ret.height))).toBeLessThanOrEqual(1)
     const picker = await box(frameStepper(frame(page)))
     expect(ret.x - (picker.x + picker.width)).toBeLessThanOrEqual(12)
-    // The arrow is at the new far right end of the row.
+    // The arrow stays with the function argument, after its last chip.
     const arrow = await box(frameToggle(node))
-    expect(nodeBox.x + nodeBox.width - (arrow.x + arrow.width)).toBeLessThanOrEqual(16)
+    const lastChip = await box(frameInputs(node).last())
+    expect(arrow.x - (lastChip.x + lastChip.width)).toBeGreaterThanOrEqual(0)
+    expect(arrow.x - (lastChip.x + lastChip.width)).toBeLessThanOrEqual(16)
     // Dragging the grip back past the content-fit size stops at it, width and height alone.
     const gripNow = await box(grip)
     await drag(
@@ -2878,9 +2882,9 @@ test.describe('Function frames: one toggle, whatever the widgets are doing', () 
       }
       w.__visibleTimer = setInterval(() => {
         for (const node of document.querySelectorAll('.GraphNode')) {
-          const arrows = [
-            ...node.querySelectorAll('.WidgetFunctionFrame .toggle, .frameToggle'),
-          ].filter(visible).length
+          const arrows = [...node.querySelectorAll('.WidgetFunctionFrame .toggle')].filter(
+            visible,
+          ).length
           const chips = [...node.querySelectorAll('.FrameInputChip')].filter(visible).length
           w.__visibleMax.arrows = Math.max(w.__visibleMax.arrows, arrows)
           w.__visibleMax.chips = Math.max(w.__visibleMax.chips, chips)

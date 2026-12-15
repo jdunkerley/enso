@@ -8,7 +8,6 @@ import {
   CHIP_HEIGHT,
   CONTROLS_GAP,
   DEFAULT_BODY_NODE_SIZE,
-  FRAME_ARROW_ROOM,
   FRAME_GRIP_OUTSET,
   FRAME_GRIP_SIZE,
   FRAME_PADDING_X,
@@ -35,10 +34,10 @@ test("the frame spans the node's natural width with the arrow, from the node's t
   // at least as wide as the node's natural content, with room for the collapse arrow.
   expect(layout.rect.top).toBe(HOST.top)
   expect(layout.rect.left).toBe(HOST.left)
-  expect(layout.rect.width).toBeGreaterThanOrEqual(HOST.width + FRAME_ARROW_ROOM)
+  expect(layout.rect.width).toBeGreaterThanOrEqual(HOST.width)
   // A wide node makes it wider, whatever the bottom row needs.
   const wide = new Rect(new Vec2(100, 50), new Vec2(600, 32))
-  expect(frameOf({ hostNode: wide }).rect.width).toBe(600 + FRAME_ARROW_ROOM)
+  expect(frameOf({ hostNode: wide }).rect.width).toBe(600)
 })
 
 test('the parameter chips are in the row: their edges start at the bottom of the node row', () => {

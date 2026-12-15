@@ -61,8 +61,6 @@ const RETURN_GAP = 36
  * `return` chip keeps the same gap from the frame's right edge.
  */
 export const FRAME_RETURN_INSET = 4
-/** Room at the right end of the node's row for the frame's collapse arrow (16px, with its gaps). */
-export const FRAME_ARROW_ROOM = 28
 /**
  * The resize grip in the frame's bottom-right corner: a square of this side, hanging
  * `FRAME_GRIP_OUTSET` out of the corner, so that the part inside the frame is the `return` chip's
@@ -261,7 +259,7 @@ export interface FrameLayout {
  * same pass, from their places in the stack, so that a frame drawn from saved places equal to the
  * stack's is drawn exactly as the stack is. The `return` chip and the call picker are docked on
  * the frame's bottom edge, `return` at the right end. The frame is at least as wide as the node's
- * natural content with the collapse arrow, as its body nodes and as the bottom row, and at least as
+ * natural content, as its body nodes and as the bottom row, and at least as
  * tall as the body with `return`; the user's size can only make it larger. The host's output port
  * is on the frame's bottom edge, under the node's own port's x; nothing inside the frame is linked
  * to it. The host's message and visualization hang below the frame, in that order: they describe
@@ -336,7 +334,7 @@ export function layoutFrame({
   const bottomRow =
     FRAME_PADDING_X + CONTROLS_WIDTH + CONTROLS_GAP + returnWidth + FRAME_RETURN_INSET
   const contentSize = new Vec2(
-    Math.max(hostNode.width + FRAME_ARROW_ROOM, bodyRight + FRAME_PADDING_X, bottomRow),
+    Math.max(hostNode.width, bodyRight + FRAME_PADDING_X, bottomRow),
     bodyBottom + RETURN_GAP + CHIP_HEIGHT,
   )
   const size = new Vec2(

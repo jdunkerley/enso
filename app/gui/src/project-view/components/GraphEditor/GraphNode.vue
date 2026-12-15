@@ -100,9 +100,6 @@ const primaryApplication = computed(() => props.node.primaryApplication)
  * which leaves the frame through its output port.
  */
 const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
-function closeFrame() {
-  graph.setNodeFrame(nodeId.value, { open: false, call: props.node.frame?.call ?? 1 })
-}
 /**
  * The node is a line of a function frame's lambda. It is edited, moved, selected and connected as
  * any node; what it cannot do is listed where it is refused (entered, collapsed, recorded, and, for
@@ -792,17 +789,6 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :expanded="expanded"
         />
         <ResizeHandles v-if="isExpanded && !openFrameLayout" bottom v-on="resizeHandles.events" />
-        <button
-          v-if="openFrameLayout"
-          class="frameToggle"
-          data-testid="frame-toggle"
-          aria-label="Close the function"
-          aria-expanded="true"
-          @pointerdown.stop
-          @click.stop="closeFrame"
-        >
-          <SvgIcon name="chevron_right" class="frameToggleArrow" />
-        </button>
         <div
           v-if="popOutGhost"
           class="popOutGhost"
@@ -853,24 +839,6 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
 
 .ComponentWidgetTree {
   height: 100%;
-}
-
-/* The collapse arrow of an open frame, at the far right end of the node's row. */
-.frameToggle {
-  position: absolute;
-  top: 0;
-  right: 6px;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  color: inherit;
-  opacity: 0.8;
-  &:hover {
-    opacity: 1;
-  }
-}
-.frameToggleArrow {
-  transform: rotate(-90deg);
 }
 
 .frameNoValues {
