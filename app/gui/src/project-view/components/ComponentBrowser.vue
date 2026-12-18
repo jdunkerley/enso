@@ -241,7 +241,12 @@ function sourceOf(ident: string | undefined): AstId | undefined {
     if (name === ident) return usage.sourcePort
   }
   const block = usage.type === 'newNode' ? usage.block : graphStore.db.blockOf(usage.node)
-  const resolved = graphStore.db.resolveIdentifier(ident, block)
+  // An edited node reads the name where its line is: see `GraphDb.resolveIdentifier`.
+  const resolved = graphStore.db.resolveIdentifier(
+    ident,
+    block,
+    usage.type === 'editNode' ? usage.node : undefined,
+  )
   if (resolved == null) return undefined
   return 'node' in resolved ?
       graphStore.db.getNodeFirstOutputPort(resolved.node)

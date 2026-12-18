@@ -944,3 +944,28 @@ test('the block of a one-line lambda is indented under a call that is itself ind
     'main =\n    if x then y else\n        result = xs.map a->\n            extra = 1\n            a + 1\n        result\n',
   )
 })
+
+// --- A name read where the edited line is ---
+
+test('a name is resolved where the line that reads it is, not to a later line of the frame that binds it', async () => {
+  const { store, nodeId, hostId } = await frameOf(
+    `prices.map item->
+        early = rate.abs
+        rate = "late"
+        early`,
+    { early: 'rate.abs', late: '"late"', rate: '222' },
+    '    rate = 222\n',
+  )
+  const block = { kind: 'frame', host: hostId } as const
+  // Among the frame's lines alone, `rate` is the line below `early`...
+  expect(store.db.resolveIdentifier('rate', block)).toEqual({ node: nodeId('late') })
+  // ... but `early` reads the method's `rate`: the component browser editing `early` filters by
+  // the type of that one.
+  expect(store.db.resolveIdentifier('rate', block, nodeId('early'))).toEqual({
+    node: nodeId('rate'),
+  })
+  // A line below the binding reads the frame's.
+  expect(store.db.resolveIdentifier('item', block, nodeId('early'))).toMatchObject({
+    parameter: expect.anything(),
+  })
+})

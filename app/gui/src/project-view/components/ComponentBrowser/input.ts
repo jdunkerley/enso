@@ -111,6 +111,14 @@ export function useComponentBrowserInput(
     return usage?.type === 'editNode' ? toValue(graphDb).blockOf(usage.node) : undefined
   })
   /**
+   * The node being edited, when one is: a name its code reads means what it means there (a later
+   * line of a function frame may bind the same name).
+   */
+  const editedNode = computed<NodeId | undefined>(() => {
+    const usage = cbUsage.value
+    return usage?.type === 'editNode' ? usage.node : undefined
+  })
+  /**
    * The suggestion the user just accepted, if any. Surfaced through {@link interpretation} so the
    * editor can show the suggestion's icon while the user is fine-tuning its arguments.
    * Cleared on `reset`, on `setSelectedMode` away from `codeEditing`, and on
@@ -205,13 +213,14 @@ export function useComponentBrowserInput(
       : undefined
     if (
       unnamedSource == null &&
-      graphDbValue.resolveIdentifier(sourceNodeIdentifier.value, block.value) == null
+      graphDbValue.resolveIdentifier(sourceNodeIdentifier.value, block.value, editedNode.value) ==
+        null
     )
       return null
     const typeInfo =
       unnamedSource != null ?
         graphDbValue.getExpressionInfo(unnamedSource)?.typeInfo
-      : graphDbValue.getTypeOfIdentifier(sourceNodeIdentifier.value, block.value)
+      : graphDbValue.getTypeOfIdentifier(sourceNodeIdentifier.value, block.value, editedNode.value)
     if (typeInfo == null) return { type: 'unknown' }
     const ancestors = [...typeInfo.ancestors(toValue(suggestionDb))]
     return { type: 'known', typeInfo, ancestors }
