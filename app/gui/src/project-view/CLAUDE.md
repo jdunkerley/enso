@@ -205,10 +205,13 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   widget update every argument value goes through, and marks the frame open in
   the same edit (`graph.createNodeFrame`), so one undo removes both. Writing an
   argument usually **replaces the node's root expression**, whose metadata is a
-  copy made during the edit: the flag is set on the root the line has after the
-  write, and `GraphDb.updateNodeStructure` reads the frame's flag again when a
-  node's root is replaced, since no metadata update reports what an edit wrote
-  into a new root. Anything else written into a node's metadata in the same edit
+  copy made during the edit, and no metadata update reports what an edit wrote
+  into a new root. So the flag is set on the old root before the write (copied
+  with it) and on the root the line has afterwards, and
+  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root; it
+  never clears one there (a line retyped in the code editor gets a root with no
+  flag, and its frame stays), and the undo clears it through the old root's
+  metadata update. Anything else written into a node's metadata in the same edit
   as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a

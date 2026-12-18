@@ -1031,10 +1031,13 @@ export function createGraphStore(
    * The frame cannot be sized before the lambda is in the graph: its first measured size is laid
    * out as an opening, pushing the nodes in its way.
    *
-   * The mark is set after `write` has run, on the root the node's line has then: writing an
-   * argument usually replaces the root expression (the call becomes the function of a new
-   * application). The node holds the lambda from the moment it holds the mark, so the
-   * stale-metadata clearing never sees one without the other.
+   * Writing an argument usually replaces the node's root expression (the call becomes the
+   * function of a new application, which takes a copy of the root's metadata). So the mark is set
+   * on the root before `write` runs, to be copied with it, and on the root the line has afterwards:
+   * the new root shows the frame (`GraphDb.updateNodeStructure` reads it), and the undo, which
+   * brings the old root back, reports the mark's removal from it as any metadata update. The node
+   * holds the lambda from the moment it holds the mark, so the stale-metadata clearing never sees
+   * one without the other.
    */
   function createNodeFrame(
     nodeId: NodeId,
@@ -1045,6 +1048,7 @@ export function createGraphStore(
     if (!node || node.frameHost != null) return Err('This node cannot hold a function frame.')
     const line = node.outerAst
     const result = module.edit((edit) => {
+      module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)?.set('frame', { open: true })
       const mark = (result: UpdateResult): UpdateResult => {
         if (!result.ok) return result
         const root = nodeRootExpr(edit.getVersion(line)).root
