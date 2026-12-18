@@ -13,7 +13,7 @@ import {
 import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ComponentBrowserMode } from '@/components/ComponentBrowser/input'
-import type { Ast } from '@/util/ast'
+import { Ast } from '@/util/ast'
 import type { Identifier } from '@/util/ast/abstract'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
@@ -34,8 +34,8 @@ export interface CarriedComponentBrowserInput {
  * An external id is kept over the replacement only for an AST that has node metadata (a node with
  * a saved place, a host with a frame: `module/carryOver.ts`); any other AST of the new session's
  * tree has a new one, unless the file brought its own. A function, an identifier and a line with
- * no saved place are therefore carried by their external id and by what they read as: found again
- * by the id when the new tree has it, else by the code or the name.
+ * no saved place are therefore carried by their external id and by what they are: found again by
+ * the id when the new tree has it, else by their code ({@link comparableCode}) or their place.
  */
 export interface CarriedCreationTarget {
   /**
@@ -52,13 +52,16 @@ export interface CarriedCreationTarget {
   /**
    * The value the node is made from (`CreationSource`): the name the draft reads it by, and the
    * identifier that binds the name. `named` is false for a value with no name yet (the line a
-   * function frame returns, `continues`).
+   * function frame returns, `continues`). `at` says what binds the name, for a tree in which the
+   * identifier has a new id: a name alone does not (a line of a function may bind the name of its
+   * parameter, and a name may be given to another line while the connection is restarted).
    */
   readonly source?:
     | {
         readonly name: Identifier
         readonly named: boolean
         readonly binding: ExternalId | undefined
+        readonly at?: CarriedBinding | undefined
       }
     | undefined
   /**
@@ -74,9 +77,32 @@ export interface CarriedCreationTarget {
     | undefined
 }
 
-/** Code compared by what it says: its spacing and line breaks are not part of it. */
-function normalized(code: string): string {
-  return code.replace(/\s+/g, ' ').trim()
+/**
+ * What binds a carried source's name: a parameter of the frame's function, by its place among the
+ * parameters (`parameter`), or a node of the block, by the code of its expression (`line`).
+ */
+export type CarriedBinding = { readonly parameter: number } | { readonly line: string }
+
+/**
+ * The code of `ast` as it is compared over a session: its tokens in order, whatever the spacing
+ * and the line breaks between them, with every text literal as it is written. Spacing between
+ * tokens is not part of what code says; inside a literal it is (`"a  b"` is another text than
+ * `"a b"`).
+ */
+export function comparableCode(ast: Ast.Ast): string {
+  const parts: string[] = []
+  const collect = (ast: Ast.Ast) => {
+    if (ast instanceof Ast.TextLiteral) {
+      parts.push(ast.code())
+      return
+    }
+    for (const child of ast.children()) {
+      if (!Ast.isToken(child)) collect(child)
+      else if (child.code().trim() !== '') parts.push(child.code())
+    }
+  }
+  collect(ast)
+  return parts.join(' ')
 }
 
 /**
@@ -85,7 +111,10 @@ function normalized(code: string): string {
  */
 export function carryCreationTarget(
   target: CreationTarget,
-  db: Pick<GraphDb, 'idToExternal' | 'getNodeFrame'>,
+  db: Pick<
+    GraphDb,
+    'idToExternal' | 'getNodeFrame' | 'getPatternExpressionNodeId' | 'nodeIdToNode'
+  >,
 ): CarriedCreationTarget | undefined {
   const { block, insertion, source } = target
   if (block.kind !== 'frame' && source == null) return undefined
@@ -102,9 +131,7 @@ export function carryCreationTarget(
           host: block.host,
           lambda: lambda != null ? db.idToExternal(lambda) : undefined,
           code:
-            frame != null && frame.lambda.id === lambda ?
-              normalized(frame.lambda.code())
-            : undefined,
+            frame != null && frame.lambda.id === lambda ? comparableCode(frame.lambda) : undefined,
         }
       : undefined,
     source:
@@ -113,6 +140,7 @@ export function carryCreationTarget(
           name: source.name,
           named: source.binding != null,
           binding: source.binding != null ? db.idToExternal(source.binding) : undefined,
+          at: source.binding != null ? carriedBinding(source.binding, frame, db) : undefined,
         }
       : undefined,
     continues:
@@ -120,10 +148,23 @@ export function carryCreationTarget(
         {
           binding: continued.binding,
           returned: db.idToExternal(continued.returned),
-          code: returned?.id === continued.returned ? normalized(returned.code()) : undefined,
+          code: returned?.id === continued.returned ? comparableCode(returned) : undefined,
         }
       : undefined,
   }
+}
+
+/** What the identifier `binding` is: see {@link CarriedBinding}. */
+function carriedBinding(
+  binding: Ast.AstId,
+  frame: FunctionFrame | undefined,
+  db: Pick<GraphDb, 'getPatternExpressionNodeId' | 'nodeIdToNode'>,
+): CarriedBinding | undefined {
+  const parameter = frame?.inputs.findIndex((input) => input.source.id === binding) ?? -1
+  if (parameter >= 0) return { parameter }
+  const node = db.getPatternExpressionNodeId(binding)
+  const expression = node != null ? db.nodeIdToNode.get(node)?.innerExpr : undefined
+  return expression != null ? { line: comparableCode(expression) } : undefined
 }
 
 /**
@@ -134,12 +175,15 @@ export function carryCreationTarget(
  *   session's changes may have taken the host, replaced its function, or closed the frame): the
  *   method is not where the user was writing the node, and a new function is not the one whose
  *   values the draft reads. The function is the same when it has the id it had, or, in a tree
- *   whose ids are new, when it reads as the same code;
+ *   whose ids are new, when it is the same code ({@link comparableCode});
  * - the value it is made from is gone, or its identifier no longer binds the name the draft reads
- *   it by. In a tree whose ids are new, the value is the one the name means where the lines of the
- *   block read it;
+ *   it by. In a tree whose ids are new, the value is found by what it was (`CarriedBinding`), not
+ *   by its name alone: a parameter is the one in the same place of the function, if it still has
+ *   the name; a node is the one of the block that binds the name with the same code, if there is
+ *   exactly one. A line of the same name with other code is another value (the name was given to
+ *   it meanwhile), and two that read the same cannot be told apart;
  * - the result it continues is gone: the expression with the id it had, or, in a tree whose ids
- *   are new, the expression the function returns now when it reads as the same code.
+ *   are new, the expression the function returns now when it is the same code.
  *
  * Whether a result that is found is still the result, and whether the draft's name still means the
  * source where the node is written, is checked when the node is created (`settleInsertion`,
@@ -152,8 +196,8 @@ export function restoreCreationTarget(
     | 'getOpenNodeFrame'
     | 'idFromExternal'
     | 'getOutputPortIdentifier'
-    | 'resolveIdentifier'
-    | 'getNodeFirstOutputPort'
+    | 'bindingsIn'
+    | 'nodeIdToNode'
   >,
 ): CreationTarget | undefined {
   if (carried == null) return METHOD_TARGET
@@ -165,21 +209,15 @@ export function restoreCreationTarget(
     const { lambda, code } = carried.frame
     const sameFunction =
       (lambda != null && frame.lambdaId === lambda) ||
-      (code != null && normalized(frame.lambda.code()) === code)
+      (code != null && comparableCode(frame.lambda) === code)
     if (!sameFunction) return undefined
     block = { kind: 'frame', host: carried.frame.host }
   }
   let source: CreationSource | undefined
   if (carried.source != null) {
-    const { name, named } = carried.source
+    const { name, named, at } = carried.source
     let binding = carried.source.binding && db.idFromExternal(carried.source.binding)
-    if (named && binding == null) {
-      const meant = db.resolveIdentifier(name, block)
-      binding =
-        meant == null ? undefined
-        : 'node' in meant ? db.getNodeFirstOutputPort(meant.node)
-        : meant.parameter
-    }
+    if (named && binding == null) binding = bindingAt(at, name, block, frame, db)
     if (named && (binding == null || db.getOutputPortIdentifier(binding) !== name)) return undefined
     source = { name, binding: named ? binding : undefined }
   }
@@ -188,7 +226,7 @@ export function restoreCreationTarget(
   let returned = carried.continues.returned && db.idFromExternal(carried.continues.returned)
   if (returned == null && carried.continues.code != null) {
     const now = returnedExpression(frame)
-    if (now != null && normalized(now.code()) === carried.continues.code) returned = now.id
+    if (now != null && comparableCode(now) === carried.continues.code) returned = now.id
   }
   if (returned == null) return undefined
   return {
@@ -201,6 +239,26 @@ export function restoreCreationTarget(
     },
     source,
   }
+}
+
+/** The identifier that binds `name` in `block` as `at` says, in a tree whose ids are new. */
+function bindingAt(
+  at: CarriedBinding | undefined,
+  name: Identifier,
+  block: CreationTarget['block'],
+  frame: FunctionFrame | undefined,
+  db: Pick<GraphDb, 'bindingsIn' | 'nodeIdToNode'>,
+): Ast.AstId | undefined {
+  if (at == null) return undefined
+  if ('parameter' in at) {
+    const input = frame?.inputs[at.parameter]
+    return input != null && input.source.code() === name ? input.source.id : undefined
+  }
+  const same = db.bindingsIn(name, block).filter(({ node }) => {
+    const expression = db.nodeIdToNode.get(node)?.innerExpr
+    return expression != null && comparableCode(expression) === at.line
+  })
+  return same.length === 1 ? same[0]!.binding : undefined
 }
 
 /**

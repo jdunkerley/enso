@@ -1,5 +1,4 @@
 import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
-import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
   freeReads,
   insertFrameStatements,
@@ -26,7 +25,7 @@ import {
 } from '@/components/ComponentBrowser/placement'
 import type { GraphNavigator } from '@/providers/graphNavigator'
 import { Ast } from '@/util/ast'
-import { isIdentifier, substituteIdentifier, type Identifier } from '@/util/ast/abstract'
+import { isIdentifier, type Identifier } from '@/util/ast/abstract'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
@@ -197,8 +196,11 @@ export function useNodeCreation(
         )
       }
       let down = 0
-      // Each pass moves the nodes below at least one more line.
-      for (let pass = 0; pass <= lines.length; pass++) {
+      // Each pass that moves the nodes puts at least one of them below one more line, and a node
+      // never comes back above a line it is below: there are at most nodes × lines such moves,
+      // and the pass after the last finds every node clear of every line.
+      const passes = arranged.length * lines.length + 1
+      for (let pass = 0; pass < passes; pass++) {
         const needed = Math.max(
           0,
           ...arranged.map((place) => {
@@ -331,132 +333,139 @@ export function useNodeCreation(
     const created = new Set<NodeId>()
     const createdIdentifiers = new Set<Identifier>()
     const identifiersRenameMap = new Map<Identifier, Identifier>()
-    const result = toValue(moduleStore).edit((edit) => {
-      const statements = new Array<Ast.Owned<Ast.MutableStatement>>()
-      const identifiers: Ast.Identifier[] = []
-      const parsed = placedNodes.flatMap((options) => {
-        const rhs = Ast.parseExpression(options.expression, edit)
-        if (!rhs) console.error('Cannot create node: invalid expression', options.expression)
-        return rhs ? [{ options, rhs }] : []
-      })
-      // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
-      // returned line is not named, for lines that are not written).
-      if (parsed.length === 0) return Err(NOTHING_PARSED)
-      // The function as the module has it now, and where its new lines go in it: the graph
-      // database's frame may be a tick behind (two creations in one handler), and the target was
-      // decided when the gesture started.
-      const hostNode = host != null ? graph.db.nodeIdToNode.get(host) : undefined
-      const hostExpression = hostNode && edit.tryGet(hostNode.innerExpr.id)
-      const frame =
-        host != null && graph.db.getOpenNodeFrame(host) && hostExpression?.isExpression() ?
-          functionFrameOf(hostExpression)
-        : undefined
-      if (host != null && (!frame || !hostExpression?.isExpression()))
-        return Err('The function frame is not open.')
-      const drafts = parsed.map(({ rhs }) => rhs)
-      // Where the new lines read the value they are made from: see `CreationSource`.
-      const source = target.source
-      const reads = drafts.map((draft) => (source ? (freeReads(draft).get(source.name) ?? []) : []))
-      const allReads = reads.flat()
-      // A new line of a frame is given no name its function may read from outside (a line named
-      // as a value of the module would take its place there), nor one the new lines write.
-      const inMethod = frame ? graph.namesInMethod(edit) : undefined
-      const reserved =
-        inMethod && new Set([...inMethod, ...drafts.flatMap((draft) => [...namesWrittenIn(draft)])])
-      const unavailable = () =>
-        reserved ? new Set([...reserved, ...createdIdentifiers]) : createdIdentifiers
-      // A name the returned line is to be given is not a new node's, whether it is given or not:
-      // the new lines' code is written with it.
-      if (target.insertion?.kind === 'continueResult' && target.insertion.binding != null)
-        createdIdentifiers.add(target.insertion.binding)
-      const settling =
-        frame &&
-        settleInsertion(
-          edit,
-          frame,
-          target,
-          { any: allReads.length > 0, last: (reads[reads.length - 1]?.length ?? 0) > 0 },
-          (name) => inMethod?.has(name) === true,
-          () =>
-            graph.generateLocallyUniqueIdent(
-              existingNameToPrefix(source?.name ?? ''),
-              unavailable(),
-            ),
+    const result = attempt(() =>
+      toValue(moduleStore).edit((edit) => {
+        const statements = new Array<Ast.Owned<Ast.MutableStatement>>()
+        const identifiers: Ast.Identifier[] = []
+        const parsed = placedNodes.flatMap((options) => {
+          const rhs = Ast.parseExpression(options.expression, edit)
+          if (!rhs) console.error('Cannot create node: invalid expression', options.expression)
+          return rhs ? [{ options, rhs }] : []
+        })
+        // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
+        // returned line is not named, for lines that are not written).
+        if (parsed.length === 0) return Err(NOTHING_PARSED)
+        // The function as the module has it now, and where its new lines go in it: the graph
+        // database's frame may be a tick behind (two creations in one handler), and the target was
+        // decided when the gesture started.
+        const hostNode = host != null ? graph.db.nodeIdToNode.get(host) : undefined
+        const hostExpression = hostNode && edit.tryGet(hostNode.innerExpr.id)
+        const frame =
+          host != null && graph.db.getOpenNodeFrame(host) && hostExpression?.isExpression() ?
+            functionFrameOf(hostExpression)
+          : undefined
+        if (host != null && (!frame || !hostExpression?.isExpression()))
+          return Err('The function frame is not open.')
+        const drafts = parsed.map(({ rhs }) => rhs)
+        // Where the new lines read the value they are made from: see `CreationSource`.
+        const source = target.source
+        const reads = drafts.map((draft) =>
+          source ? (freeReads(draft).get(source.name) ?? []) : [],
         )
-      if (settling?.ok === false) return settling
-      const settled = settling?.value
-      if (settled?.rename) {
-        // Only where the lines read the source: an identifier spelled the same that the line binds
-        // itself (a function's parameter) is another name.
-        for (const id of allReads) {
-          const read = edit.tryGet(id)
-          if (read instanceof Ast.MutableIdent) read.setToken(settled.rename.to)
-        }
-        createdIdentifiers.add(settled.rename.to)
-      }
-      // In a frame a node's place is saved relative to the frame, as a dragged line's is.
-      const places =
-        host != null ?
-          graph.newBodyNodePlaces(
-            host,
-            parsed.map(({ options }) => Vec2.FromXY(options.metadata!.position!)),
+        const allReads = reads.flat()
+        // A new line of a frame is given no name its function may read from outside (a line named
+        // as a value of the module would take its place there), nor one the new lines write.
+        const inMethod = frame ? graph.namesInMethod(edit) : undefined
+        const reserved =
+          inMethod &&
+          new Set([...inMethod, ...drafts.flatMap((draft) => [...namesWrittenIn(draft)])])
+        const unavailable = () =>
+          reserved ? new Set([...reserved, ...createdIdentifiers]) : createdIdentifiers
+        // A name the returned line is to be given is not a new node's, whether it is given or not:
+        // the new lines' code is written with it.
+        if (target.insertion?.kind === 'continueResult' && target.insertion.binding != null)
+          createdIdentifiers.add(target.insertion.binding)
+        const settling =
+          frame &&
+          settleInsertion(
             edit,
+            frame,
+            target,
+            { any: allReads.length > 0, last: (reads[reads.length - 1]?.length ?? 0) > 0 },
+            (name) => inMethod?.has(name) === true,
+            () =>
+              graph.generateLocallyUniqueIdent(
+                existingNameToPrefix(source?.name ?? ''),
+                unavailable(),
+              ),
           )
-        : undefined
-      if (host != null && places == null) return Err('The function frame is not open.')
-      parsed.forEach(({ options: placed, rhs }, index) => {
-        const place = places?.[index]
-        const options =
-          place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
-        assert(placed.metadata?.position != null, 'Node should already be placed')
-        const id = asNodeId(rhs.externalId)
-        // The node that continues what a function returns is its returned line: it has no name.
-        const returned = settled?.insertion.kind === 'continueResult' && index === parsed.length - 1
-        if (returned) {
-          rhs.setNodeMetadata(options.metadata ?? {})
-          const statement = Ast.ExpressionStatement.new(rhs, {
+        if (settling?.ok === false) return settling
+        const settled = settling?.value
+        if (settled?.rename) {
+          // Only where the lines read the source: an identifier spelled the same that the line binds
+          // itself (a function's parameter) is another name.
+          for (const id of allReads) {
+            const read = edit.tryGet(id)
+            if (read instanceof Ast.MutableIdent) read.setToken(settled.rename.to)
+          }
+          createdIdentifiers.add(settled.rename.to)
+        }
+        // In a frame a node's place is saved relative to the frame, as a dragged line's is.
+        const places =
+          host != null ?
+            graph.newBodyNodePlaces(
+              host,
+              parsed.map(({ options }) => Vec2.FromXY(options.metadata!.position!)),
+              edit,
+            )
+          : undefined
+        if (host != null && places == null) return Err('The function frame is not open.')
+        parsed.forEach(({ options: placed, rhs }, index) => {
+          const place = places?.[index]
+          const options =
+            place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
+          assert(placed.metadata?.position != null, 'Node should already be placed')
+          const id = asNodeId(rhs.externalId)
+          // The node that continues what a function returns is its returned line: it has no name.
+          const returned =
+            settled?.insertion.kind === 'continueResult' && index === parsed.length - 1
+          if (returned) {
+            rhs.setNodeMetadata(options.metadata ?? {})
+            const statement = Ast.ExpressionStatement.new(rhs, {
+              edit,
+              documentation: options.documentation,
+            })
+            afterCreation(edit, statement, undefined, options, identifiersRenameMap)
+            statements.push(statement)
+          } else {
+            const ident = getIdentifier(rhs, options, unavailable())
+            createdIdentifiers.add(ident)
+            identifiers.push(ident)
+            statements.push(
+              newAssignmentNode(edit, ident, rhs, options, identifiersRenameMap).rootExpression,
+            )
+          }
+          created.add(id)
+          graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
+        })
+        // What must bind the name the new lines read their source by, once they are written.
+        let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined
+        if (frame && settled && hostExpression?.isExpression()) {
+          const inserted = insertFrameStatements(
             edit,
-            documentation: options.documentation,
-          })
-          afterCreation(edit, statement, undefined, options, identifiersRenameMap)
-          statements.push(statement)
+            frame,
+            hostExpression,
+            statements,
+            settled.insertion,
+            // Asked only for a function that is to become a block: see `frameBodyAsBlock`.
+            frame.block ? undefined : graph.frameParameterFilled(hostExpression, frame.lambda.id),
+          )
+          if (!inserted.ok) return inserted
+          readsBinding = settled.readsBinding === 'named' ? inserted.value : settled.readsBinding
+          if (settled.readsBinding === 'named' && readsBinding == null)
+            return Err(SOURCE_UNREADABLE)
         } else {
-          const ident = getIdentifier(rhs, options, unavailable())
-          createdIdentifiers.add(ident)
-          identifiers.push(ident)
-          statements.push(
-            newAssignmentNode(edit, ident, rhs, options, identifiersRenameMap).rootExpression,
-          )
+          insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
         }
-        created.add(id)
-        graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
-      })
-      // What must bind the name the new lines read their source by, once they are written.
-      let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined
-      if (frame && settled && hostExpression?.isExpression()) {
-        const inserted = insertFrameStatements(
-          edit,
-          frame,
-          hostExpression,
-          statements,
-          settled.insertion,
-          // Asked only for a function that is to become a block: see `frameBodyAsBlock`.
-          frame.block ? undefined : parameterFilledBy(hostExpression, frame.lambda.id, graph.db),
-        )
-        if (!inserted.ok) return inserted
-        readsBinding = settled.readsBinding === 'named' ? inserted.value : settled.readsBinding
-        if (settled.readsBinding === 'named' && readsBinding == null) return Err(SOURCE_UNREADABLE)
-      } else {
-        insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
-      }
-      // Written where they are, the lines must read the value they were made from: the name may
-      // mean another value there (a line that binds it again stands between), or none.
-      if (readsBinding != null && !readsMean(edit, allReads, readsBinding))
-        return Err(SOURCE_UNREADABLE)
-      inSameEdit?.(edit, identifiers)
-      return Ok()
-      // A refusal is told to the user (`onRefused`): it is no error of the program.
-    }, CREATION_EDIT)
+        // Written where they are, the lines must read the value they were made from: the name may
+        // mean another value there (a line that binds it again stands between), or none.
+        if (readsBinding != null && !readsMean(edit, allReads, readsBinding))
+          return Err(SOURCE_UNREADABLE)
+        inSameEdit?.(edit, identifiers)
+        return Ok()
+        // A refusal is told to the user (`onRefused`): it is no error of the program.
+      }, CREATION_EDIT),
+    )
     if (result?.ok === false) {
       for (const id of created) graph.nodeRects.delete(id)
       // Expressions that do not parse are reported where they are read.
@@ -464,6 +473,21 @@ export function useNodeCreation(
       return new Set()
     }
     graph.doAfterUpdate(() => onCreated(created))
+  }
+
+  /**
+   * Run the edit that creates nodes. An exception in it (a state of the module this code did not
+   * foresee) leaves the module as it was, since an edit is applied only when it returns: it is
+   * logged as the error it is, and the user is told as for any refusal, rather than left with a
+   * gesture that did nothing.
+   */
+  function attempt<T>(edit: () => T): T | ReturnType<typeof Err<string>> {
+    try {
+      return edit()
+    } catch (error) {
+      console.error('The components were not created.', error)
+      return Err(UNEXPECTED)
+    }
   }
 
   /**
@@ -494,8 +518,16 @@ export function useNodeCreation(
       if (isIdentifier(options.binding) && options.binding !== ident)
         identifiersRenameMap.set(options.binding, ident)
     }
-    for (const [old, replacement] of identifiersRenameMap.entries()) {
-      substituteIdentifier(assignment, old, replacement)
+    // Every name of the new node's code is one it was copied with: it is renamed once, to what
+    // the node copied under that name is called now. Renaming name by name would rename a name
+    // twice when one node's new name is another's old one (`x` pasted as `x1` beside a node copied
+    // as `x1`, itself pasted as `x2`: `x + 1` must become `x1 + 1`, not `x2 + 1`).
+    if (identifiersRenameMap.size > 0) {
+      Ast.visitRecursive(assignment.expression, (ast) => {
+        if (!(ast instanceof Ast.MutableIdent)) return
+        const renamed = identifiersRenameMap.get(ast.code() as Ast.Identifier)
+        if (renamed != null) ast.setToken(renamed)
+      })
     }
 
     // Resolve import conflicts.
@@ -509,13 +541,23 @@ export function useNodeCreation(
     toValue(moduleStore).addDetectedImports(edit, assignment)
   }
 
-  let delayedNodesToCreate: { options: NodeCreationOptions; target: CreationTarget }[] = []
+  let delayedNodesToCreate: {
+    options: NodeCreationOptions
+    target: CreationTarget
+    inSameEdit?: ((edit: Ast.MutableModule) => void) | undefined
+  }[] = []
 
+  /**
+   * Create a node on the next tick, with the others asked for until then. `inSameEdit` runs in the
+   * edit that creates the node, after it is inserted (see {@link createNodes}): it is not run, and
+   * nothing it would change is changed, when the creation is refused.
+   */
   function scheduleCreateNode(
     options: NodeCreationOptions,
     target: CreationTarget = METHOD_TARGET,
+    inSameEdit?: (edit: Ast.MutableModule) => void,
   ) {
-    delayedNodesToCreate.push({ options, target })
+    delayedNodesToCreate.push({ options, target, inSameEdit })
     // Delay node creation to next tick, batch multiple synchronous createNode calls together
     // to avoid node name collisions.
     if (delayedNodesToCreate.length === 1) {
@@ -526,12 +568,15 @@ export function useNodeCreation(
         const targets: CreationTarget[] = []
         for (const { target } of toCreate)
           if (!targets.some((known) => sameTarget(known, target))) targets.push(target)
-        for (const target of targets)
+        for (const target of targets) {
+          const nodes = toCreate.filter((node) => sameTarget(node.target, target))
+          const also = nodes.flatMap((node) => (node.inSameEdit ? [node.inSameEdit] : []))
           createNodes(
-            toCreate.filter((node) => sameTarget(node.target, target)).map((node) => node.options),
-            undefined,
+            nodes.map((node) => node.options),
+            also.length > 0 ? (edit) => also.forEach((run) => run(edit)) : undefined,
             target,
           )
+        }
       })
     }
   }
@@ -569,6 +614,7 @@ export function useNodeCreation(
 }
 
 const CREATION_EDIT = { logLevel: 'warn', logPreamble: 'The components were not created.' } as const
+const UNEXPECTED = 'Something unexpected happened; nothing was changed.'
 const NOTHING_PARSED = 'No expression to create a component from.'
 const SOURCE_UNREADABLE =
   'The value it was made from can no longer be read by its name where the component would be written.'

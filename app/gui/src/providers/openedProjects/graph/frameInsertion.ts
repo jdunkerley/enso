@@ -155,7 +155,10 @@ function isSingleOperand(ast: Ast.Ast): boolean {
 
 /** Why a function cannot be a call's last argument, behind other arguments. */
 type FunctionLastRefusal =
-  { kind: 'positional' } | { kind: 'callUnknown' } | { kind: 'sameName'; parameter: string }
+  | { kind: 'positional' }
+  | { kind: 'callUnknown' }
+  | { kind: 'sameName'; parameter: string }
+  | { kind: 'ownName'; parameter: string }
 
 /**
  * Whether a call's function argument may be written last, behind the arguments named `before`
@@ -170,7 +173,11 @@ function functionLastRefusal(
   filledParameter: string | undefined,
 ): FunctionLastRefusal | undefined {
   if (before.some((name) => name == null)) return { kind: 'positional' }
-  if (functionName != null) return undefined
+  // Given by name, the function is the first parameter of that name the call chain still has open;
+  // a later argument of the same name is the next one's. Exchanged, each would be given to the
+  // other's function.
+  if (functionName != null)
+    return before.includes(functionName) ? { kind: 'ownName', parameter: functionName } : undefined
   if (filledParameter == null) return { kind: 'callUnknown' }
   if (before.includes(filledParameter)) return { kind: 'sameName', parameter: filledParameter }
   return undefined
@@ -265,8 +272,11 @@ function readsBackAs(edit: MutableModule, call: Ast.Ast, intended: CallShape): b
  * and `f=10` to what `wrap` returns, and `wrap f=10 x-> x + 1` gives `10` to `wrap`. So a function
  * given by position is moved only behind arguments that are not named as the parameter it fills,
  * `filledParameter`; when that is not known (`undefined`: the engine has not said what the node
- * calls), it cannot be shown that the move is safe, and it is refused. A function given by name
- * (`function=(x-> x)`) is its parameter's wherever it stands.
+ * calls and nothing else says, see `parameterFilledBy`), it cannot be shown that the move is safe,
+ * and it is refused. A function given by name (`function=(x-> x)`) is its parameter's wherever it
+ * stands among arguments of other names, and needs no call information; it is not moved behind an
+ * argument of its own name, for the same reason (`wrap f=(x-> x + 1) f=10` gives the function to
+ * `wrap`; `wrap f=10 f=x-> …` gives it `10`).
  */
 function makeLastArgument(
   edit: MutableModule,
@@ -299,9 +309,13 @@ function makeLastArgument(
   )
   if (refusal?.kind === 'positional')
     return Err('A function followed by another argument cannot be given more lines.')
+  if (refusal?.kind === 'ownName')
+    return Err(
+      `A function followed by an argument that has its own name (${refusal.parameter}) cannot be given more lines.`,
+    )
   if (refusal?.kind === 'callUnknown')
     return Err(
-      'What the component calls is not known yet, so its function cannot be moved behind the named arguments after it.',
+      'What the component calls is not known, so its function cannot be moved behind the named arguments after it. Run the component first, or move the function to the end of the call yourself.',
     )
   if (refusal?.kind === 'sameName')
     return Err(
@@ -383,19 +397,35 @@ function lineHolding(
   | { kind: 'unnamed'; statement: Ast.AstId }
   | { kind: 'named'; name: Identifier; pattern: Ast.AstId }
   | undefined {
-  const held = edit.tryGet(expression)
-  if (held == null) return undefined
   const isResult = frame.result.kind === 'node' && returnedExpression(frame)?.id === expression
   if (!frame.block) return isResult ? { kind: 'returned' } : undefined
-  const statement = held.parent()
-  if (statement == null || statement.parent()?.id !== frame.block.id) return undefined
+  const statement = statementHolding(edit.getVersion(frame.block), expression)
+  if (statement == null) return undefined
   if (statement instanceof Ast.ExpressionStatement)
     return isResult ? { kind: 'returned' } : { kind: 'unnamed', statement: statement.id }
-  if (statement instanceof Ast.Assignment && statement.expression.id === expression) {
-    const pattern = statement.pattern
-    return pattern instanceof Ast.Ident ?
-        { kind: 'named', name: pattern.code() as Identifier, pattern: pattern.id }
-      : undefined
+  const pattern = statement.pattern
+  return pattern instanceof Ast.Ident ?
+      { kind: 'named', name: pattern.code() as Identifier, pattern: pattern.id }
+    : undefined
+}
+
+/**
+ * The statement of `block` whose whole value is the expression `expression`, read off the block's
+ * own lines. An expression that an edit replaced can stay in the module with the parent it had (the
+ * code editor's change of a line with no name gives the line a new expression, and may leave the
+ * old one behind): asked for its parent, it names a line it is no longer on, and one that may not
+ * be in the block either. Only what the block holds is a line of it.
+ */
+function statementHolding(
+  block: Ast.BodyBlock,
+  expression: Ast.AstId,
+): Ast.ExpressionStatement | Ast.Assignment | undefined {
+  for (const statement of block.statements()) {
+    if (
+      (statement instanceof Ast.ExpressionStatement || statement instanceof Ast.Assignment) &&
+      statement.expression.id === expression
+    )
+      return statement
   }
   return undefined
 }
@@ -546,9 +576,11 @@ export function insertFrameStatements(
     statement.replace(assignment)
   }
   if (insertion.kind === 'beforeResult' && insertion.named != null) {
-    const line = edit.tryGet(insertion.named.line)
-    if (!(line instanceof Ast.MutableExpressionStatement) || line.parent()?.id !== block.id)
-      return Err(SOURCE_GONE)
+    // Among the block's own lines: a statement an edit replaced may still say the block is its
+    // parent (see `statementHolding`).
+    const wanted = insertion.named.line
+    const line = [...block.statements()].find((statement) => statement.id === wanted)
+    if (!(line instanceof Ast.MutableExpressionStatement)) return Err(SOURCE_GONE)
     name(line, insertion.named.binding)
   }
   const lines = block.lines

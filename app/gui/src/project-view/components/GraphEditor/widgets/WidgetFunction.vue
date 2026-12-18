@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
-import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import { requiredImportsForTypeName } from '$/providers/openedProjects/module/imports'
 import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import {
@@ -226,7 +225,7 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
           // The parameter a function of this call fills, by the engine's word on what is called:
           // asked only when the argument must be written before a function of several lines.
           const filledParameter = (lambda: Ast.AstId) =>
-            parameterFilledBy(props.input.value, lambda, graph.value.db)
+            graph.value.frameParameterFilled(props.input.value, lambda)
           const inserted = insertPrefixArgument(
             edit,
             argApp.appTree,

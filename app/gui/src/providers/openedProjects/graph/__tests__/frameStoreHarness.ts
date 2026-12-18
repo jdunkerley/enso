@@ -98,6 +98,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const trackedBodyErrors = () => bodyErrorDb.keys()
   return {
     store,
+    suggestions: suggestionDb.entries,
     module,
     mod,
     ast,

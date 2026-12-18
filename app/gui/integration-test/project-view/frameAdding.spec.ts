@@ -664,11 +664,19 @@ test.describe('adding a node to a block-form function', () => {
     expect(await moduleCode(page)).toBe(moved)
     expect(moved).toContain(LAMBDA)
     await hideCodeEditor(page)
-    // Dropped on empty space of its frame, it is disconnected and the browser opens, as on the
-    // graph.
+    // Dropped on empty space of its frame, the browser opens, as on the graph, and the edge is
+    // disconnected in the edit that creates the node: one undo takes both back.
     await dragEdgeEndTo(page, net, await frameEmptyPoint(page))
     await expectBrowserFrom(page, 'gross')
-    await expect.poll(() => moduleCode(page)).toContain('        net = _ - 1\n')
+    await expect(await locate.edgesToNode(page, net)).toHaveCount(0)
+    await acceptCode(page, 'abs')
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toMatch(/ {8}net = _ - 1\n(.*\n)* {8}node1 = gross\.abs\n/)
+    await page.waitForTimeout(600)
+    await locate.graphEditor(page).press('ControlOrMeta+z')
+    await expect.poll(() => moduleCode(page)).toBe(moved)
   })
 
   test('a value of the frame dropped on the canvas outside it creates nothing', async ({
@@ -727,31 +735,116 @@ test.describe('adding a node to a one-line function', () => {
   })
 })
 
-test.describe('adding a node to a one-line function whose call is not known', () => {
-  test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
+test.describe('a creation that is refused after the end of an edge was lifted', () => {
+  // A function followed by an argument given by position has no block form: a second line is
+  // refused.
+  const POSITIONAL = ONE_LINE.replace(
+    '(item-> item * rate) on_problems=..Ignore',
+    '(item-> item + 1) 0',
+  )
+  test.use({ setupApi: { local: () => void setMockMainFile(POSITIONAL) } })
 
-  test('the function is not moved behind its named argument: the user is told, and nothing changes', async ({
+  test('the edge keeps its connection: the disconnect is part of the creation', async ({
     editorPage,
     page,
   }) => {
     await editorPage
-    // The engine has not said what `result` calls: `on_problems` may be the parameter the function
-    // fills, for all the editor knows.
     await openFrame(page, 1)
-    const empty = await frameEmptyPoint(page)
-    await page.mouse.click(empty.x, empty.y)
-    await locate.graphEditor(page).press('Enter')
-    await expectBrowserFrom(page, undefined)
-    await acceptCode(page, 'item + 5')
+    const line = bodyNodes(page).first()
+    const before = await moduleCode(page)
+    expect(before).toContain('    result = prices.map (item-> item + 1) 0\n')
+    await hideCodeEditor(page)
+    // The end of the edge from `item` into the line, dropped on empty space of the frame: the
+    // browser opens from `item`, and the edge is drawn into it, no longer into the line.
+    await dragEdgeEndTo(page, line, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    await expect(await locate.edgesToNode(page, line)).toHaveCount(0)
+    await acceptCode(page, 'abs')
     await expect(
-      page
-        .getByTestId('toast-host')
-        .getByText(/Could not add the component: What the component calls is not known yet/),
+      page.getByTestId('toast-host').getByText(/Could not add the component: A function followed/),
     ).toBeVisible()
     await expect(bodyNodes(page)).toHaveCount(1)
-    expect(await moduleCode(page)).toContain(
-      '    result = prices.map (item-> item * rate) on_problems=..Ignore',
-    )
+    expect(await moduleCode(page)).toBe(before)
+    await hideCodeEditor(page)
+    await expect(await locate.edgesToNode(page, line)).toHaveCount(1)
+  })
+
+  test('a browser that is cancelled leaves the edge disconnected, as on the graph', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 1)
+    const line = bodyNodes(page).first()
+    await dragEdgeEndTo(page, line, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    result = prices.map (item-> _ + 1) 0\n')
+  })
+})
+
+test.describe('adding a node to a one-line function whose call the engine has not reported', () => {
+  test.describe('a method the suggestion database knows by its name', () => {
+    test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
+
+    test('the function is moved behind its named argument by what the method’s name says', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      // The engine has not said what `result` calls (it never does for a call that fails), but
+      // every method named `map` takes its function as `function`: `on_problems` is another
+      // parameter.
+      await openFrame(page, 1)
+      const empty = await frameEmptyPoint(page)
+      await page.mouse.click(empty.x, empty.y)
+      await locate.graphEditor(page).press('Enter')
+      await expectBrowserFrom(page, undefined)
+      await acceptCode(page, 'item + 5')
+      await expect(bodyNodes(page)).toHaveCount(2)
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain(
+          lines(
+            '    result = prices.map on_problems=..Ignore item->',
+            '        sum1 = item + 5',
+            '        item * rate',
+          ),
+        )
+      await expect(page.getByTestId('toast-host').getByText(/Could not add/)).toHaveCount(0)
+    })
+  })
+
+  test.describe('a call nothing is known of', () => {
+    const UNKNOWN = ONE_LINE.replace('prices.map', 'prices.no_such_method')
+    test.use({ setupApi: { local: () => void setMockMainFile(UNKNOWN) } })
+
+    test('the function is not moved: the user is told what to do, and nothing changes', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page, 1)
+      const empty = await frameEmptyPoint(page)
+      await page.mouse.click(empty.x, empty.y)
+      await locate.graphEditor(page).press('Enter')
+      await expectBrowserFrom(page, undefined)
+      await acceptCode(page, 'item + 5')
+      await expect(
+        page
+          .getByTestId('toast-host')
+          .getByText(
+            /Could not add the component: What the component calls is not known, so .* Run the component first, or move the function to the end of the call yourself/,
+          ),
+      ).toBeVisible()
+      await expect(bodyNodes(page)).toHaveCount(1)
+      expect(await moduleCode(page)).toContain(
+        '    result = prices.no_such_method (item-> item * rate) on_problems=..Ignore',
+      )
+    })
   })
 })
 
@@ -946,6 +1039,46 @@ test.describe('where a new node lands in a frame', () => {
         expect(covered).toBe(false)
       }
     })
+
+    // Real-engine run 2, defect 4. Two presses on the port: the first starts an edge, and the
+    // second, when it comes too late to count as a double click, drops that edge on its own port.
+    for (const [gesture, pause] of [
+      ['a double click', 0],
+      ['two clicks', 350],
+    ] as const) {
+      test(`a node made by ${gesture} on a line’s output port is the next line down, as with Enter`, async ({
+        editorPage,
+        page,
+      }) => {
+        await editorPage
+        await openFrame(page, 4)
+        const column = (await boxOf(bodyNode(page, 'gross'))).x
+        const scale = await sceneScale(page)
+        const round = bodyNodeWithText(page, 'round')
+        // Below `bonus` stands the returned line.
+        const port = await locate.outputPortCoordinates(page, bodyNode(page, 'bonus'))
+        await page.mouse.click(port.x, port.y)
+        if (pause > 0) await page.waitForTimeout(pause)
+        await page.mouse.click(port.x, port.y)
+        await expectBrowserFrom(page, 'bonus')
+        await acceptCode(page, 'abs')
+        await expect(bodyNodes(page)).toHaveCount(5)
+        await expect
+          .poll(() => moduleCode(page))
+          .toContain(
+            lines('        bonus = item + 2', '        node1 = bonus.abs', '        net.round'),
+          )
+        await hideCodeEditor(page)
+        const added = bodyNode(page, 'node1')
+        await expectLinesApart(page, column)
+        await expect
+          .poll(async () => {
+            const [a, b] = [await boxOf(added), await boxOf(round)]
+            return { dx: Math.round(a.x - b.x), gap: Math.round((a.y - (b.y + b.height)) / scale) }
+          })
+          .toEqual({ dx: 0, gap: 40 })
+      })
+    }
 
     test('a new result goes below the frame’s lines, so that no line stands over `return`', async ({
       editorPage,

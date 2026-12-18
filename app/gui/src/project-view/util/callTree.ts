@@ -1,9 +1,5 @@
-import { WidgetInput } from '$/providers/openedProjects/widgetRegistry'
-import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
-import * as widgetCfg from '$/providers/openedProjects/widgetRegistry/configuration'
-import { syntheticPortId, type PortId } from '@/providers/portInfo'
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import type { GraphDb, MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
+import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import type { GroupInfo, SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import type { ArgumentDisplay } from '$/providers/openedProjects/suggestionDatabase/documentation'
 import {
@@ -14,6 +10,10 @@ import {
   type SuggestionEntryArgument,
 } from '$/providers/openedProjects/suggestionDatabase/entry'
 import { MethodSuggestionEntryImpl } from '$/providers/openedProjects/suggestionDatabase/lsUpdate'
+import { WidgetInput } from '$/providers/openedProjects/widgetRegistry'
+import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
+import * as widgetCfg from '$/providers/openedProjects/widgetRegistry/configuration'
+import { syntheticPortId, type PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 import type { AstId } from '@/util/ast/abstract'
 import { findLastIndex, tryGetIndex } from '@/util/data/array'
@@ -23,6 +23,7 @@ import type { ExternalId } from 'ydoc-shared/yjsModel'
 import type { ToValue } from '../../utils/reactivity'
 import { assert } from './assert'
 import type { MethodPointer } from './methodPointer'
+import type { ProjectPath } from './projectPath'
 import {
   isIdentifierOrOperatorIdentifier,
   type IdentifierOrOperatorIdentifier,
@@ -617,6 +618,94 @@ export function getMethodCallInfoRecursively(
     // No info, continue recursion to the next sub-application AST.
     if (ast instanceof Ast.App) ast = ast.function
     else break
+  }
+}
+
+/**
+ * How the arguments written in a prefix call are matched to the parameters of the method `info`
+ * says it calls: whether the subject of `subject.method` is the method's `self`, and which
+ * parameters the bare function (the call without its arguments) leaves open, when the engine has
+ * said. The node's widgets and a function frame (`frameCall.ts`) both read a call through this, so
+ * that an argument is the same parameter to both.
+ *
+ * The subject is `self` unless it is the method's own type (a static call, `Type.method`): there
+ * the engine reports nothing open for the bare function once every argument is given, which says
+ * nothing of the order the written arguments fill the parameters in, so the declared parameters
+ * are matched instead (`notAppliedArguments` undefined).
+ */
+export function callArgumentMatching(
+  interpreted: InterpretedCall,
+  info: MethodCallInfo | undefined,
+  graphDb: Pick<GraphDb, 'getMethodCallInfo' | 'getExpressionInfo'>,
+): { subjectAsSelf: boolean; notAppliedArguments: number[] | undefined } {
+  const func = interpreted.kind === 'prefix' ? interpreted.func : undefined
+  const subject = getAccessOprSubject(func)
+  const subjectType = graphDb.getExpressionInfo(subject?.id)?.typeInfo?.primaryType
+  const funcType = info?.methodCall.methodPointer.definedOnType
+  const subjectIsMethodType =
+    funcType != null && subjectType?.equals(funcType.append('type' as Ast.Identifier)) === true
+  const bare = func != null ? graphDb.getMethodCallInfo(func.id) : undefined
+  return {
+    subjectAsSelf: funcType != null && !subjectIsMethodType,
+    notAppliedArguments:
+      bare != null && (!subjectIsMethodType || bare.methodCall.notAppliedArguments.length > 0) ?
+        bare.methodCall.notAppliedArguments
+      : undefined,
+  }
+}
+
+/**
+ * Check if given AST potentially represents an expression that would always evaluate to local module.
+ *
+ * e.g. `Main`, `local.ThisProjectName.Main`
+ */
+export function isModuleExpression(
+  expr: Ast.Expression,
+  projectPath: ProjectPath,
+  projectNames: ToValue<Pick<ProjectNameStore, 'serializeProjectPathForBackend'>>,
+) {
+  if (expr instanceof Ast.Ident) return expr.token.code() === projectPath.path
+  if (
+    expr instanceof Ast.PropertyAccess &&
+    expr.lhs instanceof Ast.PropertyAccess &&
+    expr.lhs.lhs instanceof Ast.Ident
+  ) {
+    return expr.code() === toValue(projectNames).serializeProjectPathForBackend(projectPath)
+  }
+  return false
+}
+
+/**
+ * Check if given AST potentially represents a locally defined method call.
+ * Returns a method pointer that might potentially not represent a real method.
+ */
+export function getPotentialModuleFunctionPointer(
+  expr: Ast.Expression,
+  modulePath: ProjectPath,
+  projectNames: ToValue<Pick<ProjectNameStore, 'serializeProjectPathForBackend'>>,
+  graphDb: ToValue<Pick<GraphDb, 'getIdentDefiningNode'>>,
+): MethodPointer | undefined {
+  let candidateFunctionName: IdentifierOrOperatorIdentifier | null = null
+  while (expr instanceof Ast.App) expr = expr.function
+  if (expr instanceof Ast.Ident) {
+    const db = toValue(graphDb)
+    const definition = db.getIdentDefiningNode(expr.id)
+    // Reject idents that have local definitions, as they might shadow the module method.
+    if (!definition) candidateFunctionName = expr.token.code()
+  } else if (
+    expr instanceof Ast.PropertyAccess &&
+    expr.lhs &&
+    isModuleExpression(expr.lhs, modulePath, projectNames)
+  ) {
+    candidateFunctionName = expr.rhs.code()
+  }
+
+  if (candidateFunctionName) {
+    return {
+      module: modulePath,
+      definedOnType: modulePath,
+      name: candidateFunctionName,
+    }
   }
 }
 

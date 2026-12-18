@@ -22,6 +22,7 @@ import {
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import {
   carryCreationTarget,
+  comparableCode,
   restoreCreationTarget,
   restoredSourcePort,
 } from '@/components/GraphEditor/viewCarryOver'
@@ -164,6 +165,8 @@ async function frameOf<T extends Record<string, string>>(
   }
   return {
     ...ctx,
+    /** The suggestion database the store reads: empty unless a test fills it. */
+    suggestions: ctx.suggestions,
     hostId,
     creation,
     inFrame,
@@ -1066,7 +1069,7 @@ test('the target of a creation is carried over a session by external ids, and fo
     gross: 'item * 2',
   })
   const lambda = store.db.getOpenNodeFrame(hostId)!.lambdaId
-  const code = 'item-> gross = item * 2 gross.round'
+  const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
   const returnedPort = store.db.getNodeFirstOutputPort(returned)!
   const continuing = creation.targetFrom(returnedPort, returned)
@@ -1075,7 +1078,7 @@ test('the target of a creation is carried over a session by external ids, and fo
   expect(carried).toEqual({
     frame: { host: hostId, lambda, code },
     source: { name: 'node1', named: false, binding: undefined },
-    continues: { binding: 'node1', returned, code: 'gross.round' },
+    continues: { binding: 'node1', returned, code: 'gross . round' },
   })
   const restored = restoreCreationTarget(carried, store.db)
   expect(restored).toEqual(continuing)
@@ -1092,7 +1095,12 @@ test('the target of a creation is carried over a session by external ids, and fo
   const carriedFromLine = carryCreationTarget(fromLine, store.db)
   expect(carriedFromLine).toEqual({
     frame: { host: hostId, lambda, code },
-    source: { name: 'gross', named: true, binding: store.db.idToExternal(grossPort) },
+    source: {
+      name: 'gross',
+      named: true,
+      binding: store.db.idToExternal(grossPort),
+      at: { line: 'item * 2' },
+    },
   })
   expect(restoreCreationTarget(carriedFromLine, store.db)).toEqual(fromLine)
   expect(restoredSourcePort(fromLine)).toBe(grossPort)
@@ -1116,7 +1124,7 @@ test('a carried target is found again in a tree whose ids are new: the function 
     gross: 'item * 2',
   })
   const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
-  const code = 'item-> gross = item * 2 gross.round'
+  const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
   const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   expect(
@@ -1124,7 +1132,11 @@ test('a carried target is found again in a tree whose ids are new: the function 
       {
         frame: { host: hostId, lambda: lost(1), code },
         source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
-        continues: { binding: 'node1' as Ast.Identifier, returned: lost(2), code: 'gross.round' },
+        continues: {
+          binding: 'node1' as Ast.Identifier,
+          returned: lost(2),
+          code: 'gross . round',
+        },
       },
       store.db,
     ),
@@ -1138,7 +1150,12 @@ test('a carried target is found again in a tree whose ids are new: the function 
     restoreCreationTarget(
       {
         frame: { host: hostId, lambda: lost(1), code },
-        source: { name: 'gross' as Ast.Identifier, named: true, binding: lost(3) },
+        source: {
+          name: 'gross' as Ast.Identifier,
+          named: true,
+          binding: lost(3),
+          at: { line: 'item * 2' },
+        },
       },
       store.db,
     ),
@@ -1148,7 +1165,12 @@ test('a carried target is found again in a tree whose ids are new: the function 
     restoreCreationTarget(
       {
         frame: { host: hostId, lambda: lost(1), code },
-        source: { name: 'item' as Ast.Identifier, named: true, binding: lost(4) },
+        source: {
+          name: 'item' as Ast.Identifier,
+          named: true,
+          binding: lost(4),
+          at: { parameter: 0 },
+        },
       },
       store.db,
     ),
@@ -1172,7 +1194,7 @@ test('a carried target whose frame holds another function now is no target: the 
     'prices.map item-> item * 2',
   )
   const carried = carryCreationTarget(inFrame, store.db)
-  expect(carried?.frame?.code).toBe('item-> item * 2')
+  expect(carried?.frame?.code).toBe('item -> item * 2')
   expect(restoreCreationTarget(carried, store.db)).toEqual(inFrame)
   // The session's changes replace the host's function by another.
   await otherEdit((edit) =>
@@ -1686,4 +1708,358 @@ test('a node is made from a value of a frame only in its frame; from a value of 
   expect(store.canCreateFrom(item, outside)).toBe(false)
   expect(store.canCreateFrom(prices, outside)).toBe(true)
   expect(store.canCreateFrom(prices, inside)).toBe(true)
+})
+
+// === Real-engine run 2 and review round 3 ===
+
+// --- R3. A returned line changed in the code editor while the browser is open ---
+
+test('a draft made from the returned line that the code editor changed since is refused with the message, not by an exception', async () => {
+  const { creation, at, code, nodeId, store, otherEdit, created, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  // The code editor changes the line: the whole module is synchronized to the new text, and the
+  // line, which binds no name, is a new statement with a new expression. The old ones stay in the
+  // module, still saying the block is their parent.
+  await otherEdit((edit) => edit.syncToCode(code().replace('gross.round', 'gross.floor')))
+  const before = code()
+  expect(before).toContain('gross.floor')
+  expect(() =>
+    creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target),
+  ).not.toThrow()
+  await nextTick()
+  expect(code()).toBe(before)
+  expect(created).toEqual([])
+  expect(refused).toEqual([
+    'The value it was made from is no longer there: the function changed while the component was being written.',
+  ])
+})
+
+test('a creation that fails with an exception writes nothing and tells the user', async () => {
+  const { creation, at, code, inFrame, created, refused, store } = await frameOf(BLOCK)
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(store, 'newBodyNodePlaces').mockImplementation(() => {
+    throw new Error('Assertion failed: Expected 1, got 0.')
+  })
+  const before = code()
+  expect(() =>
+    creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame),
+  ).not.toThrow()
+  await nextTick()
+  expect(code()).toBe(before)
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
+  expect(error).toHaveBeenCalled()
+  error.mockRestore()
+})
+
+// --- R5. A call that has not run, or failed, is read by its name ---
+
+const UNKNOWN_CALL_TOLD =
+  'What the component calls is not known, so its function cannot be moved behind the named arguments after it. Run the component first, or move the function to the end of the call yourself.'
+
+test('a function of a call that failed is moved when the suggestion database says which parameter it fills', async () => {
+  // `nope` is no name: the engine never says what the line calls.
+  const { creation, inFrame, at, code, refused, suggestions } = await frameOf(
+    'nope.map (item-> item * 2) on_problems=..Ignore',
+    {},
+    { parameters: null },
+  )
+  suggestions.set(
+    1,
+    makeMethod('Standard.Base.Data.Vector.Vector.map', {
+      args: ['self', 'function', 'on_problems'].map((name) => makeArgument(name)),
+    }),
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(`nope.map on_problems=..Ignore item->
+        sum1 = item + 1
+        item * 2`),
+  )
+})
+
+test('with nothing known of the call the refusal says what to do', async () => {
+  const host = 'nope.map (item-> item * 2) on_problems=..Ignore'
+  const { creation, inFrame, at, code, refused } = await frameOf(host, {}, { parameters: null })
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toEqual([UNKNOWN_CALL_TOLD])
+})
+
+// --- S1. A function given by name ---
+
+test('a function given by name is not moved behind a later argument of the same name: nothing changes', async () => {
+  // `wrap f = add (f 1)`, `add n f = n + f`: the first `f` is `wrap`'s, the second is `add`'s.
+  // Behind `f=10`, the function would be `add`'s and `10` would be `wrap`'s.
+  const host = 'prices.wrap f=(x-> x + 1) f=10'
+  const { creation, inFrame, at, code, refused, created } = await frameOf(
+    host,
+    {},
+    { parameters: ['f'] },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toEqual([
+    'A function followed by an argument that has its own name (f) cannot be given more lines.',
+  ])
+})
+
+test('a function given by name is moved behind arguments of other names, whatever is known of the call', async () => {
+  const { creation, inFrame, at, code, refused } = await frameOf(
+    'prices.wrap f=(x-> x + 1) g=10',
+    {},
+    { parameters: null },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(`prices.wrap g=10 f=x->
+        sum1 = x + 2
+        x + 1`),
+  )
+})
+
+// --- S3. What is changed with a creation is discarded with it ---
+
+test('a change made in the edit of a scheduled creation is not made when the creation is refused, on the graph as in a frame', async () => {
+  const { creation, code, nodeId, store, refused } = await frameOf(
+    BLOCK,
+    { first: '111', second: '222' },
+    '    a = 111\n    b = a + 1\n    a = 222\n',
+  )
+  const first = nodeId('first')
+  const fromFirst = creation.targetFrom(store.db.getNodeFirstOutputPort(first), first)
+  const before = code()
+  // As a node made from an edge whose end was lifted off `b`: the edge is disconnected in the
+  // edit that creates the node.
+  const disconnect = (edit: Ast.MutableModule) => {
+    const root = edit.root()!
+    root.syncToCode(root.code().replace('b = a + 1', 'b = _ + 1'))
+  }
+  // Written where new nodes go, `a.abs` would read the second `a`: refused.
+  creation.scheduleCreateNode(
+    { placement: { type: 'source', node: first }, expression: 'a.abs' },
+    fromFirst,
+    disconnect,
+  )
+  await nextTick()
+  expect(refused).toHaveLength(1)
+  expect(code()).toBe(before)
+  // A creation that is written takes the change with it, in one edit.
+  creation.scheduleCreateNode(
+    { placement: { type: 'source', node: first }, expression: '5' },
+    fromFirst,
+    disconnect,
+  )
+  await nextTick()
+  expect(refused).toHaveLength(1)
+  expect(code()).toContain('    b = _ + 1\n')
+  expect(code()).toContain('    integer1 = 5\n')
+})
+
+// --- S4. A pasted reference is renamed once, from the name it was copied with ---
+
+const COPIED: NodeCreationOptions[] = [
+  { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression: '1', binding: 'x' },
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 600) },
+    expression: 'x + 1',
+    binding: 'x1',
+  },
+  // Reads both: each by the name it had when copied.
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 700) },
+    expression: 'x + x1',
+    binding: 'y',
+  },
+]
+
+test('nodes pasted on the graph where the first must be renamed read each other as they did when copied', async () => {
+  const { creation, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  // `x` is taken: the first is `x1`, so the second, copied as `x1`, is `x2`.
+  creation.createNodes(COPIED)
+  expect(code()).toContain('    x1 = 1\n    x2 = x1 + 1\n    y1 = x1 + x2\n')
+})
+
+test('nodes pasted into a frame where the first must be renamed read each other as they did when copied', async () => {
+  const { creation, inFrame, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED, undefined, inFrame)
+  // A frame line gets no name the new lines write, so `x1` is not taken for the first either.
+  expect(code()).toContain('        x2 = 1\n        x3 = x2 + 1\n        y1 = x2 + x3\n')
+})
+
+// --- S5. Nodes pasted together are moved until every one of them is clear of every line ---
+
+test('nodes pasted one above the other onto a line go down until the highest of them is clear too', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf, store, layout } =
+    await measuredBlock()
+  const x = placeOf('gross').x
+  // One line in the way, at 400; the nodes are pasted at 390, 260 and 130. Each move down for one
+  // of them puts the next one onto the line.
+  vi.spyOn(store, 'frameBodyAreas').mockReturnValue([
+    new Rect(layout().contentOrigin.add(new Vec2(x, 400)), new Vec2(160, 32)),
+  ])
+  creation.createNodes(
+    [
+      { placement: at(x, 390), expression: 'item + 1' },
+      { placement: at(x, 260), expression: 'item + 2' },
+      { placement: at(x, 130), expression: 'item + 3' },
+    ],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  const ys = created.map((id) => positionOf(id)!.y)
+  // As they were arranged, 130 apart, and the highest a gap (40) below the line (400 + 32).
+  expect(ys).toEqual([732, 602, 472])
+})
+
+// --- S2. A carried source is found again by what it was, not by its name alone ---
+
+/** `carried` as a session whose tree has new ids finds it: no id of it is in the tree. */
+function withLostIds(carried: ReturnType<typeof carryCreationTarget>) {
+  assert(carried != null)
+  const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
+  return {
+    frame: carried.frame && { ...carried.frame, lambda: lost(1) },
+    source: carried.source && {
+      ...carried.source,
+      binding: carried.source.binding && lost(2),
+    },
+    continues: carried.continues && { ...carried.continues, returned: lost(3) },
+  }
+}
+
+const SHADOWED = `prices.map item->
+        item = 10
+        item`
+
+test('a draft made from a parameter is found again as the parameter, though a line of the function binds its name', async () => {
+  const { creation, store, frame, nodeId } = await frameOf(SHADOWED, { ten: '10' })
+  const chip = frame().inputs[0]!.source.id
+  const fromChip = creation.targetFrom(chip)
+  expect(fromChip.source).toEqual({ name: 'item', binding: chip })
+  const carried = carryCreationTarget(fromChip, store.db)
+  expect(carried?.source?.at).toEqual({ parameter: 0 })
+  const restored = restoreCreationTarget(withLostIds(carried), store.db)
+  expect(restored).toEqual(fromChip)
+  expect(restoredSourcePort(restored!)).toBe(chip)
+  // And a draft made from the line is found again as the line.
+  const line = nodeId('ten')
+  const fromLine = creation.targetFrom(store.db.getNodeFirstOutputPort(line), line)
+  const carriedLine = carryCreationTarget(fromLine, store.db)
+  expect(carriedLine?.source?.at).toEqual({ line: '10' })
+  expect(restoreCreationTarget(withLostIds(carriedLine), store.db)?.source).toEqual(fromLine.source)
+})
+
+test('a parameter that no longer has the name in its place is not found again: the draft is dropped', async () => {
+  const { creation, store, frame, otherEdit } = await frameOf(
+    'prices.fold 0 acc-> item-> acc + item',
+  )
+  const item = frame().inputs[1]!.source.id
+  const carried = carryCreationTarget(creation.targetFrom(item), store.db)
+  expect(carried?.source?.at).toEqual({ parameter: 1 })
+  // The parameters change places: the function is another one, and by its id alone it would not
+  // be seen (the host kept its frame).
+  await otherEdit((edit) =>
+    edit.getVersion(frame().lambda).replace(Ast.parseExpression('item-> acc-> acc + item', edit)!),
+  )
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+const WITH_BONUS = `prices.map item->
+        gross = item * 2
+        bonus = item + 2
+        gross.round`
+
+test('a draft whose source was renamed while another line took its name is dropped, not made from the other line', async () => {
+  const { creation, store, nodeId, otherEdit, frame, hostId } = await frameOf(WITH_BONUS, {
+    bonus: 'item + 2',
+  })
+  const bonus = nodeId('bonus')
+  const fromBonus = creation.targetFrom(store.db.getNodeFirstOutputPort(bonus), bonus)
+  const carried = carryCreationTarget(fromBonus, store.db)
+  expect(carried?.source).toMatchObject({ name: 'bonus', at: { line: 'item + 2' } })
+  // Unchanged, the line is found again in a tree whose ids are new.
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toEqual(fromBonus)
+  // During the restart `bonus` is renamed, and another line takes the name.
+  await otherEdit((edit) => {
+    const pattern = edit.getVersion(store.db.nodeIdToNode.get(bonus)!.pattern!)
+    assert(pattern instanceof Ast.MutableIdent)
+    pattern.setToken('extra' as Ast.Identifier)
+    edit.getVersion(frame().block!).insert(
+      2,
+      Ast.Assignment.new('bonus' as Ast.Identifier, Ast.parseExpression('item * 100', edit)!, {
+        edit,
+      }),
+    )
+  })
+  await nextTick()
+  expect(store.db.bindingsIn('bonus', { kind: 'frame', host: hostId })).toHaveLength(1)
+  // The function is found by its host's frame (its code changed, as its id): the draft's `bonus`
+  // is not the line that has the name now.
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+test('two lines that bind the name with the same code cannot be told apart: the draft is dropped', async () => {
+  const { creation, store, nodeId, otherEdit, frame } = await frameOf(WITH_BONUS, {
+    bonus: 'item + 2',
+  })
+  const bonus = nodeId('bonus')
+  const carried = carryCreationTarget(
+    creation.targetFrom(store.db.getNodeFirstOutputPort(bonus), bonus),
+    store.db,
+  )
+  await otherEdit((edit) =>
+    edit.getVersion(frame().block!).insert(
+      2,
+      Ast.Assignment.new('bonus' as Ast.Identifier, Ast.parseExpression('item + 2', edit)!, {
+        edit,
+      }),
+    ),
+  )
+  await nextTick()
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+test('a function is the same code whatever its spacing, but not whatever the spacing in its text', async () => {
+  const parse = (code: string) => Ast.parseExpression(code)!
+  expect(comparableCode(parse('item->  item  +  1'))).toBe(comparableCode(parse('item-> item + 1')))
+  expect(comparableCode(parse('item-> item + "a  b"'))).not.toBe(
+    comparableCode(parse('item-> item + "a b"')),
+  )
+  expect(comparableCode(parse("item-> item + 'a  b'"))).not.toBe(
+    comparableCode(parse("item-> item + 'a b'")),
+  )
+  // A carried draft of a function whose text changed by a space is not written into it.
+  const { store, inFrame, otherEdit, frame } = await frameOf('prices.map item-> item + "a  b"')
+  const carried = carryCreationTarget(inFrame, store.db)
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toEqual(inFrame)
+  await otherEdit((edit) =>
+    edit.getVersion(frame().lambda).replace(parse('item-> item + "a b"') as never),
+  )
+  await nextTick()
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toBeUndefined()
 })

@@ -300,40 +300,69 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   set says whether a chosen name is taken, so another method's locals do not
   count. `inSameEdit` gets one name fewer than there are nodes when the last one
   continues the result (it has none). Nothing is written when no expression
-  parses. The target of an open browser is carried over a session replacement
-  (`viewCarryOver.ts`): the frame's function, the source and the continued
-  result, each by its external id and by what it reads as, because **an external
-  id survives a replacement only for an AST with node metadata**
-  (`module/carryOver.ts`): a lambda, an identifier and a line with no saved
-  place get new ids. The function is the same when it has the id it had or reads
-  as the same code; the source is found by its id, else by its name in the
-  block. A frame that is gone, closed or holds another function, and a source
-  that is gone or renamed, drop the draft with a toast; the restored browser
+  parses. **A line is looked up among its block's own statements, never by
+  `parent()`** (`statementHolding`): the code editor's change of a line with no
+  name makes a new statement with a new expression and leaves the old ones in
+  the module, still naming the block as their parent, so a draft made from that
+  line is refused (the value is gone), not written onto a statement the block no
+  longer holds. An exception inside the creating edit writes nothing
+  (`ModuleStore.edit` applies an edit only when it returns), is logged, and is
+  told through `onRefused` like any refusal. The target of an open browser is
+  carried over a session replacement (`viewCarryOver.ts`): the frame's function,
+  the source and the continued result, each by its external id and by what it
+  is, because **an external id survives a replacement only for an AST with node
+  metadata** (`module/carryOver.ts`): a lambda, an identifier and a line with no
+  saved place get new ids. The function is the same when it has the id it had or
+  is the same code (`comparableCode`: token by token, text literals verbatim, so
+  spacing counts only inside a text). The source is found by its id, else by
+  what it was (`CarriedBinding`), never by its name alone: a parameter by its
+  place in the function, a node by its name and its expression's code when
+  exactly one node of the block has both (`GraphDb.bindingsIn`). A frame that is
+  gone, closed or holds another function, and a source that is gone, renamed or
+  not to be told from another, drop the draft with a toast; the restored browser
   gets its port back (`restoredSourcePort`), so its edge and type filter return.
   A one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot be in
   parentheses nor before another argument, so the lambda is moved to the end of
   the call. That is only right when the arguments after it are named and none of
   them is named as the parameter the lambda fills (`wrap (x-> x + 1) f=10` and
   `wrap f=10 x-> …` differ when `wrap`'s parameter is `f`): the parameter comes
-  from the call's information (`frameCall.ts`'s `parameterFilledBy`, matched as
-  the widgets match arguments), and **while the call is not known the move is
-  refused** (a browser test that moves a lambda must mock the call:
-  `mockMethodCallInfo`). A lambda given by name, or already last, needs none. A
-  moved named value that is not one operand goes in parentheses
-  (`(on_problems = f 0)` becomes `on_problems=(f 0)`). Otherwise the edit is
-  refused with a toast: also a body continued on the next line (`item-> item`
-  with `. round` below), and whenever what was written does not read back as
-  meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
-  names and values with the function last, and the same lines in the same
-  order). A one-line function continued on its line (`item-> item` becoming
-  `item-> item.round`) is checked the same way and written one space after the
-  arrow (`setRhsSpaced`): `x->x + 1` is `(x->x) + 1`. A new line is indented as
-  its neighbours (`MutableBodyBlock.insert`); indentation is compared in the
-  lexer's columns, a tab being four (`indentColumns` in `ydoc-shared`). A new
-  line's place is saved as a dragged line's is (`graph.newBodyNodePlaces`):
-  never set its absolute position. Paste uses the same target (`pasteTarget` in
-  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
-  pointer).
+  from `graph.frameParameterFilled` (`frameCall.ts`'s `parameterFilledBy`). It
+  reads the call as the widgets do, through the same function
+  (`callArgumentMatching` in `util/callTree.ts`: a function of the module first,
+  then what the engine reports), and, for a call the engine said nothing of (not
+  run, or its receiver failed), by the methods of its name in the suggestion
+  database: the receiver's type's method when the type is known, else every
+  method of the name when all give the same parameter; never for a receiver
+  written as a type. **With nothing known the move is refused**, and the toast
+  says what to do. A lambda given by name needs none, but is not moved behind an
+  argument of its own name; one already last needs none. A moved named value
+  that is not one operand goes in parentheses (`(on_problems = f 0)` becomes
+  `on_problems=(f 0)`). Otherwise the edit is refused with a toast: also a body
+  continued on the next line (`item-> item` with `. round` below), and whenever
+  what was written does not read back as meant (`checkFrameBlock`: a block
+  lambda, the same call by callee, argument names and values with the function
+  last, and the same lines in the same order). A one-line function continued on
+  its line (`item-> item` becoming `item-> item.round`) is checked the same way
+  and written one space after the arrow (`setRhsSpaced`): `x->x + 1` is
+  `(x->x) + 1`. A new line is indented as its neighbours
+  (`MutableBodyBlock.insert`); indentation is compared in the lexer's columns, a
+  tab being four (`indentColumns` in `ydoc-shared`). A new line's place is saved
+  as a dragged line's is (`graph.newBodyNodePlaces`): never set its absolute
+  position. Paste uses the same target (`pasteTarget` in `GraphEditor.vue`: the
+  frame whose lines are selected, else the one under the pointer); where the
+  pointer is not in that frame the nodes are placed from one `anchor` (where a
+  node made from the selected line goes) plus their copied offsets. Nodes placed
+  together go down until each is clear of every line (at most nodes × lines
+  passes). Pasted nodes' references to each other are renamed in one pass, from
+  the names they were copied with (`afterCreation`). **A second press on the
+  port an edge was started from** (`GraphEdges`'s `pressedAgainOnPort`: a double
+  click never reaches the port's own handler, the edge interaction takes the
+  press) asks for a node from the port, placed as with Enter, not at the
+  pointer. **An edge whose end is lifted and dropped on empty space is
+  disconnected in the creating edit**, not at the drop (`graph.liftedEdgeTarget`
+  hides it meanwhile; `scheduleCreateNode`'s `inSameEdit` runs
+  `graph.disconnectPortIn`): a refused creation leaves the connection, a
+  cancelled browser disconnects (`disconnectLiftedEdge`).
 - **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it
