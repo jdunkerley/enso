@@ -42,6 +42,11 @@ export interface MouseEditedEdge {
   createdFrom: 'edge' | 'port' | 'newNodeButton'
   /** Position where the edge interaction started (not necessarily the source position). */
   startPosition: Vec2
+  /**
+   * The same place in the scene, for an edge started by a press on a node's output port: the
+   * place of the port, wherever the graph is panned or zoomed to since.
+   */
+  startScenePosition?: Vec2 | undefined
 }
 
 /** TODO: Add docs */
@@ -60,12 +65,13 @@ export function useUnconnectedEdges() {
 
   // === Mouse-edited edges ===
 
-  function createEdgeFromOutput(source: AstId, event: PointerEvent) {
+  function createEdgeFromOutput(source: AstId, event: PointerEvent, scenePosition?: Vec2) {
     mouseEditedEdge.value = {
       source,
       target: undefined,
       createdFrom: 'port',
       startPosition: new Vec2(event.screenX, event.screenY),
+      startScenePosition: scenePosition,
       anchor: { type: 'mouse' },
     }
   }

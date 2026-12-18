@@ -88,6 +88,63 @@ test('Different ways of opening Component Browser', async ({ editorPage, page })
   await expectAndCancelBrowser(page, '', 'Table', 'selected')
 })
 
+/** How far the wheel pans the graph in the test below, in px. */
+const PANNED = 240
+
+test('A second press makes a node from the port only on the port, not where the port was before the graph was panned', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = locate.graphNodeByBinding(page, 'selected')
+  const top = async () => (await node.boundingBox())!.y
+  const port = await locate.outputPortCoordinates(page, node)
+  // The first press starts an edge from the port.
+  await page.mouse.click(port.x, port.y)
+  await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+  const before = await top()
+  await page.mouse.wheel(0, PANNED)
+  await expect.poll(async () => Math.abs((await top()) - before)).toBeGreaterThan(PANNED / 2)
+  // A press on the same place of the screen: the port is no longer there. It is a drop of the
+  // edge on the empty graph, so the node is asked for at the pointer, not below its source.
+  await page.mouse.click(port.x, port.y)
+  await expect(locate.componentBrowser(page)).toHaveAttribute('data-self-argument', 'selected')
+  const browser = (await locate.componentBrowser(page).boundingBox())!
+  expect(Math.abs(browser.y - port.y)).toBeLessThan(PANNED / 4)
+  /** Where a browser opened by a drop stands from the pointer. */
+  const droppedAt = browser.x - port.x
+  await page.keyboard.press('Escape')
+  await expect(locate.componentBrowser(page)).toBeHidden()
+
+  // Where the browser opened with Enter stands from its source.
+  await node.locator('.grab-handle').click()
+  await locate.graphEditor(page).press('Enter')
+  await expect(locate.componentBrowser(page)).toHaveAttribute('data-self-argument', 'selected')
+  const withEnter = (await locate.componentBrowser(page).boundingBox())!
+  const sourceThen = (await node.boundingBox())!
+  await page.keyboard.press('Escape')
+  await expect(locate.componentBrowser(page)).toBeHidden()
+
+  // On the port, where it is now, the second press is one: the node is asked for below its
+  // source, as with Enter.
+  await page.waitForTimeout(600)
+  const again = await locate.outputPortCoordinates(page, node)
+  await page.mouse.click(again.x, again.y)
+  await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+  const start = await top()
+  await page.mouse.wheel(0, -PANNED / 2)
+  await expect.poll(async () => Math.abs((await top()) - start)).toBeGreaterThan(PANNED / 4)
+  const moved = (await top()) - start
+  await page.mouse.click(again.x, again.y + moved)
+  await expect(locate.componentBrowser(page)).toHaveAttribute('data-self-argument', 'selected')
+  const below = (await locate.componentBrowser(page).boundingBox())!
+  const source = (await node.boundingBox())!
+  expect(Math.round(below.x - source.x)).toBe(Math.round(withEnter.x - sourceThen.x))
+  expect(Math.round(below.y - source.y)).toBe(Math.round(withEnter.y - sourceThen.y))
+  // A drop at the pointer would have put it elsewhere.
+  expect(Math.abs(below.x - (again.x + droppedAt))).toBeGreaterThan(10)
+})
+
 test.describe('Typing straight after opening Component Browser', () => {
   // These deliberately do not wait for the input to be focused: a user typing quickly after
   // opening the browser must not lose the first keys (#139).
