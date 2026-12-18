@@ -183,3 +183,66 @@ test('insert into a block with no line prints the new line four spaces in from t
   lambda.rhs.insert(0, newLine(root.module))
   expect(root.code()).toBe('main =\n    r = xs.map item->\n        y = 2\n')
 })
+
+// === Indentation is compared in the columns the lexer counts (a tab is four) ===
+
+/** A line `f = <lambda with a block body>`, parsed by itself as a pasted node's code is. */
+const lambdaLine = (module: Ast.MutableModule, lambda: string) =>
+  Ast.Assignment.new('f' as Ast.Identifier, Ast.parseExpression(lambda, module)!, { edit: module })
+
+/** The lines of the block of the lambda bound to `f` in the method of `code`. */
+function lambdaBodyOf(code: string): string[] {
+  const { body } = methodBlock(code)
+  const line = [...body.statements()].find(
+    (statement) => statement instanceof Ast.Assignment && statement.pattern.code() === 'f',
+  )
+  assert(line instanceof Ast.Assignment)
+  const lambda = line.expression
+  assert(lambda instanceof Ast.OprApp && lambda.rhs instanceof Ast.BodyBlock)
+  return [...lambda.rhs.statements()].map((statement) => statement.code())
+}
+
+test.each([
+  // The body's own indentation has more characters than the method's, and is no deeper in columns:
+  // four spaces under a tab (four columns), five under six columns.
+  ['a tab', '\t', '    ', '\t    '],
+  ['a tab and two spaces', '\t  ', '     ', '\t      '],
+  ['two spaces and a tab', '  \t', '     ', '  \t    '],
+])(
+  'a block nested in a line inserted into a method indented by %s is printed deeper than the line',
+  (_, indent, own, nested) => {
+    const { root, body } = methodBlock(`main =\n${indent}0\n`)
+    body.insert(0, lambdaLine(root.module, `x ->\n${own}x + 1`))
+    expect(root.code()).toBe(`main =\n${indent}f = x ->\n${nested}x + 1\n${indent}0\n`)
+    expect(lambdaBodyOf(root.code())).toEqual(['x + 1'])
+    expect([...methodBlock(root.code()).body.statements()]).toHaveLength(2)
+  },
+)
+
+test('a block nested in a line inserted into a tab-indented method keeps an indentation that is deeper in columns', () => {
+  const { root, body } = methodBlock('main =\n\t0\n')
+  body.insert(0, lambdaLine(root.module, 'x ->\n      x + 1'))
+  expect(root.code()).toBe('main =\n\tf = x ->\n      x + 1\n\t0\n')
+  expect(lambdaBodyOf(root.code())).toEqual(['x + 1'])
+})
+
+test.each([
+  ['four spaces', '    ', 'x ->\n    x + 1', '        '],
+  ['four spaces, a deeper body', '    ', 'x ->\n      x + 1', '      '],
+  ['two spaces', '  ', 'x ->\n    x + 1', '    '],
+])(
+  'a block nested in a line inserted into a method indented by %s is printed as before',
+  (_, indent, lambda, nested) => {
+    const { root, body } = methodBlock(`main =\n${indent}0\n`)
+    body.insert(0, lambdaLine(root.module, lambda))
+    expect(root.code()).toBe(`main =\n${indent}f = x ->\n${nested}x + 1\n${indent}0\n`)
+    expect(lambdaBodyOf(root.code())).toEqual(['x + 1'])
+  },
+)
+
+test('a text block in a tab-indented line is printed deeper than the line', () => {
+  const { root, body } = methodBlock('main =\n\t0\n')
+  const text = Ast.parseExpression("'''\n    abc", root.module)!
+  body.insert(0, Ast.Assignment.new('t' as Ast.Identifier, text, { edit: root.module }))
+  expect(root.code()).toBe("main =\n\tt = '''\n\t    abc\n\t0\n")
+})
