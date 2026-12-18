@@ -3118,7 +3118,7 @@ export class MutableBodyBlock extends BodyBlock implements MutableExpression {
     const before = this.fields.get('lines').slice(0, index)
     const after = this.fields.get('lines').slice(index)
     const sibling =
-      before.findLast((line) => line.statement != null) ??
+      [...before].reverse().find((line) => line.statement != null) ??
       after.find((line) => line.statement != null)
     const whitespace = sibling?.statement?.whitespace ?? ''
     const insertions = statements.map((statement) => ({
