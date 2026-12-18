@@ -163,5 +163,12 @@ export const ArgumentNameShownKey: unique symbol = Symbol.for('WidgetInput:Argum
     background-color: var(--color-missing-value);
     color: var(--color-node-text-missing-value);
   }
+  /* An empty function argument is not flagged as missing: its `+` says what it takes
+     (`WidgetFunctionCreate`), and the name stays quiet beside it. */
+  .missing:has(> .WidgetFunctionCreate) & {
+    opacity: 0.6;
+    background-color: transparent;
+    color: inherit;
+  }
 }
 </style>
