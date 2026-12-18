@@ -43,7 +43,7 @@ import { DELETE_KEY } from './keyboard'
 /** The gap between two parameter chips in the node's row (`WidgetFunctionFrame.vue`), in px at scale 1. */
 const CHIP_GAP = 6
 /** The gap above the `return` chip (`frameLayout.ts`): it is docked on the frame's bottom edge. */
-const RETURN_GAP = 36
+const RETURN_GAP = 80
 /** The height of an input chip (`FrameInputChip.vue`, 24px with its border) in scene px. */
 const CHIP_HEIGHT = 24
 
