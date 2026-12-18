@@ -246,11 +246,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   when the edit keeps its assignment, or, failing that, when the new assignment
   binds the pattern the old one bound ("line matching" in
   `calculateCorrespondence`): a selection holding the `=` replaced in the code
-  editor would otherwise make a new node. Every line's identity and state are
-  read before any line is changed (`linesBeforeSync`), since one edit may
-  exchange two lines' expressions. A line that binds no name is not covered.
-  Anything else written into a node's metadata in the same edit as an argument
-  needs the same care.
+  editor would otherwise make a new node. A name alone decides only where
+  nothing else could be meant: the two lines are in the same block (the one
+  block of the matched owner, a method or a function), they are the only
+  unmatched lines of it that bind the name, and the old line's expression was
+  not matched into another line (it takes its identity and state there, as
+  before line matching: `x = call` typed again as `total = call` and `x = 0`).
+  Every line's identity and state are read before any line is changed
+  (`linesBeforeSync`), since one edit may exchange two lines' expressions. A
+  line that binds no name is not covered. Anything else written into a node's
+  metadata in the same edit as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

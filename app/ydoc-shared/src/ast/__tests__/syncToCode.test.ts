@@ -2,7 +2,15 @@ import { expect, test } from 'vitest'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
 import { parseModule } from '../parse'
-import { type Ast, Assignment, BodyBlock, FunctionDef, Group, TextLiteral } from '../tree'
+import {
+  type Ast,
+  Assignment,
+  BodyBlock,
+  FunctionDef,
+  Group,
+  TextLiteral,
+  visitRecursive,
+} from '../tree'
 
 test.each([
   {
@@ -326,4 +334,152 @@ test('Every field of a node’s state follows the line to its new root expressio
   expect(back.code()).toBe('foo')
   expect(back.nodeMetadata.get('colorOverride')).toBeUndefined()
   expect(back.nodeMetadata.get('displayMode')).toBe('collapsed')
+})
+
+// Line matching is for a line that stays where it is with the name it had. It gives no identity
+// to a line of another block, to a line whose old expression went elsewhere, or where there is
+// more than one line it could mean.
+function methodLine(root: Ast | undefined, method: string, name: string, nth = 0) {
+  assert(root instanceof BodyBlock)
+  for (const def of root.statements()) {
+    if (!(def instanceof FunctionDef) || def.name.code() !== method) continue
+    const body = def.body
+    assert(body instanceof BodyBlock)
+    const lines = [...body.statements()].filter(
+      (stmt): stmt is Assignment => stmt instanceof Assignment && stmt.pattern.code() === name,
+    )
+    const line = lines[nth]
+    assert(line != null)
+    return line.expression
+  }
+  throw new Error(`no method ${method}`)
+}
+
+test('A new line of another method does not take the identity of a replaced line that bound its name', () => {
+  const before = 'main =\n    x = 111\n    7\n\nother =\n    a = 1\n    a\n'
+  const root = parseModule(before)
+  const edit = root.module.edit()
+  const old = edit.getVersion(methodLine(root, 'main', 'x'))
+  old.mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  old.mutableNodeMetadata().set('frame', { open: true })
+  old.mutableNodeMetadata().set('visualization', { identifier: null, visible: true })
+  const idBefore = old.externalId
+  const replaced = before.indexOf('x = 111')
+  const added = before.indexOf('a = 1') + 'a = 1'.length
+  const commit = edit.edit()
+  commit
+    .getVersion(commit.root()!)
+    .applyTextEdits(
+      [
+        SourceRangeEdit.replace(SourceRange.unsafeFromBounds(replaced, replaced + 7), 'y = 222'),
+        SourceRangeEdit.replace(SourceRange.unsafeFromBounds(added, added), '\n    x = 333'),
+      ],
+      edit,
+    )
+  const after = commit.root()!
+  expect(after.code()).toBe(
+    'main =\n    y = 222\n    7\n\nother =\n    a = 1\n    x = 333\n    a\n',
+  )
+  const added_ = methodLine(after, 'other', 'x')
+  expect(added_.externalId).not.toBe(idBefore)
+  expect(added_.nodeMetadata.get('position')).toBeUndefined()
+  expect(added_.nodeMetadata.get('frame')).toBeUndefined()
+  expect(added_.nodeMetadata.get('visualization')).toBeUndefined()
+})
+
+test('A line renamed in the replacement that also adds a line of its old name keeps its identity and state with its expression', () => {
+  const call = 'prices.map item-> item'
+  const before = `main =\n    prices = [1, 2]\n    x = ${call}\n    x\n`
+  const root = parseModule(before)
+  const edit = root.module.edit()
+  const old = edit.getVersion(methodLine(root, 'main', 'x'))
+  old.mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  old.mutableNodeMetadata().set('frame', { open: true })
+  const idBefore = old.externalId
+  const commit = edit.edit()
+  commit
+    .getVersion(commit.root()!)
+    .applyTextEdits(
+      replaceSelection(commit.root()!, `x = ${call}`, `total = ${call}\n    x = 0`),
+      edit,
+    )
+  const after = commit.root()!
+  expect(after.code()).toBe(`main =\n    prices = [1, 2]\n    total = ${call}\n    x = 0\n    x\n`)
+  const total = methodLine(after, 'main', 'total')
+  expect(total.externalId).toBe(idBefore)
+  expect(total.nodeMetadata.get('position')).toEqual({ x: 10, y: 20 })
+  expect(total.nodeMetadata.get('frame')).toEqual({ open: true })
+  const zero = methodLine(after, 'main', 'x')
+  expect(zero.code()).toBe('0')
+  expect(zero.externalId).not.toBe(idBefore)
+  expect(zero.nodeMetadata.get('position')).toBeUndefined()
+  expect(zero.nodeMetadata.get('frame')).toBeUndefined()
+})
+
+test('A replaced line is neither of two new lines that bind its name', () => {
+  const before = 'main =\n    x = 1\n    y = 2\n'
+  const root = parseModule(before)
+  const edit = root.module.edit()
+  const old = edit.getVersion(methodLine(root, 'main', 'x'))
+  old.mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  const idBefore = old.externalId
+  const commit = edit.edit()
+  commit
+    .getVersion(commit.root()!)
+    .applyTextEdits(replaceSelection(commit.root()!, 'x = 1', 'x = 5\n    x = 6'), edit)
+  const after = commit.root()!
+  expect(after.code()).toBe('main =\n    x = 5\n    x = 6\n    y = 2\n')
+  for (const nth of [0, 1]) {
+    const line = methodLine(after, 'main', 'x', nth)
+    expect(line.externalId).not.toBe(idBefore)
+    expect(line.nodeMetadata.get('position')).toBeUndefined()
+  }
+})
+
+test('Two replaced lines that bound one name are neither the one new line that binds it', () => {
+  const before = 'main =\n    x = 1\n    x = 2\n    y = 3\n'
+  const root = parseModule(before)
+  const edit = root.module.edit()
+  const ids = [0, 1].map((nth) => methodLine(root, 'main', 'x', nth).externalId)
+  const commit = edit.edit()
+  commit
+    .getVersion(commit.root()!)
+    .applyTextEdits(replaceSelection(commit.root()!, 'x = 1\n    x = 2', 'x = 50'), edit)
+  const after = commit.root()!
+  expect(after.code()).toBe('main =\n    x = 50\n    y = 3\n')
+  expect(ids).not.toContain(methodLine(after, 'main', 'x').externalId)
+})
+
+test('A line of a function’s body does not take the identity of a replaced line of the method that bound its name', () => {
+  const before = 'main =\n    x = 111\n    r = xs.map item->\n        d = item\n        d\n    r\n'
+  const root = parseModule(before)
+  const edit = root.module.edit()
+  const old = edit.getVersion(methodLine(root, 'main', 'x'))
+  old.mutableNodeMetadata().set('position', { x: 10, y: 20 })
+  const idBefore = old.externalId
+  const replaced = before.indexOf('x = 111')
+  const added = before.indexOf('d = item') + 'd = item'.length
+  const commit = edit.edit()
+  commit
+    .getVersion(commit.root()!)
+    .applyTextEdits(
+      [
+        SourceRangeEdit.replace(SourceRange.unsafeFromBounds(replaced, replaced + 7), 'y = 222'),
+        SourceRangeEdit.replace(SourceRange.unsafeFromBounds(added, added), '\n        x = 333'),
+      ],
+      edit,
+    )
+  const after = commit.root()!
+  expect(after.code()).toBe(
+    'main =\n    y = 222\n    r = xs.map item->\n        d = item\n        x = 333\n        d\n    r\n',
+  )
+  let inner: Ast | undefined
+  visitRecursive(after, (ast) => {
+    if (ast instanceof Assignment && ast.pattern.code() === 'x') inner = ast.expression
+    return true
+  })
+  assert(inner != null)
+  expect(inner.code()).toBe('333')
+  expect(inner.externalId).not.toBe(idBefore)
+  expect(inner.nodeMetadata.get('position')).toBeUndefined()
 })
