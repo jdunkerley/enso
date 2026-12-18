@@ -685,33 +685,66 @@ function syncYText(target: Y.Text, source: Y.Text) {
   }
 }
 
+/** A copy of a value held in metadata: plain data, never shared between two expressions. */
+function copyOfMetadataValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyOfMetadataValue) as T
+  if (value == null || typeof value !== 'object') return value
+  const copy: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(value)) copy[key] = copyOfMetadataValue(field)
+  return copy as T
+}
+
+/** Whether two values held in metadata say the same; a field that is `undefined` is no field. */
+function sameMetadataValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a == null || b == null) return a == null && b == null
+  if (typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    return a.every((item, index) => sameMetadataValue(item, b[index]))
+  }
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)]))
+    if (!sameMetadataValue(left[key], right[key])) return false
+  return true
+}
+
 /**
- * Give `target`, the expression a line has after a text edit, the node state of `source`, the
- * expression it had before: its position, its visualization and its function frame (open flag, shown
- * call, size).
+ * The node state an expression holds, read now: a copy that later changes of the expression (its
+ * metadata given to another line's state, say) do not reach. See {@link syncNodeMetadata}.
+ */
+export function nodeStateOf(source: Pick<NodeMetadata, 'get'>): NodeMetadataFields {
+  const state: Record<string, unknown> = {}
+  for (const key of nodeMetadataKeys) {
+    const value = source.get(key)
+    if (value !== undefined) state[key] = copyOfMetadataValue(value)
+  }
+  return state as NodeMetadataFields
+}
+
+/**
+ * Give `target`, the expression a line has after a text edit, the node state `state` of the
+ * expression it had before ({@link nodeStateOf}): its position, its visualization, its colour, its
+ * display mode, its cached appearance, the home it was pushed from and its function frame (open
+ * flag, shown call, size).
  *
- * Every field is made equal, including one `source` does not have: `target` may be an expression
+ * Every field is made equal, including one the state does not have: `target` may be an expression
  * the sync reuses from an earlier state of the line (the call inside parentheses that were removed,
  * the function of an application whose argument was deleted), which still carries what it held when
- * it was last the line's expression. Left there, a frame closed since would open again.
+ * it was last the line's expression. Left there, a frame closed since would open again, and a
+ * colour taken away would come back.
  */
-export function syncNodeMetadata(target: MutableNodeMetadata, source: NodeMetadata) {
-  const oldPos = target.get('position')
-  const newPos = source.get('position')
-  if (oldPos?.x !== newPos?.x || oldPos?.y !== newPos?.y || oldPos?.inFrame !== newPos?.inFrame)
-    target.set('position', newPos)
-  const newVis = source.get('visualization')
-  if (!visMetadataEquals(target.get('visualization'), newVis)) target.set('visualization', newVis)
-  const oldFrame = target.get('frame')
-  const newFrame = source.get('frame')
-  if (oldFrame?.open !== newFrame?.open || oldFrame?.call !== newFrame?.call)
-    target.set('frame', newFrame && { ...newFrame })
-  const newCall = source.get('frameCall')
-  if (target.get('frameCall') !== newCall) target.set('frameCall', newCall)
-  const oldSize = target.get('frameSize')
-  const newSize = source.get('frameSize')
-  if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
-    target.set('frameSize', newSize && { ...newSize })
+export function syncNodeMetadata(target: MutableNodeMetadata, state: NodeMetadataFields) {
+  const set = <K extends keyof NodeMetadataFields>(key: K) => {
+    const value = state[key]
+    const same =
+      key === 'visualization' ?
+        visMetadataEquals(target.get('visualization'), state.visualization)
+      : sameMetadataValue(target.get(key), value)
+    if (!same) target.set(key, copyOfMetadataValue(value))
+  }
+  for (const key of nodeMetadataKeys) set(key)
 }
 
 function rewriteFieldRefs<T extends TreeRefs, U extends TreeRefs>(

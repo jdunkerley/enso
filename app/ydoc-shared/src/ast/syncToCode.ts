@@ -15,6 +15,7 @@ import {
   type SourceRangeKey,
   type SpanTree,
 } from '../util/data/text'
+import type { ExternalId } from '../yjsModel'
 import { xxHash128 } from './ffi'
 import { newExternalId, type NodeKey, type NodeSpanMap } from './idMap'
 import type { Module, MutableModule } from './mutableModule'
@@ -25,12 +26,14 @@ import {
   Assignment,
   Ast,
   MutableAssignment,
+  nodeStateOf,
   rewriteRefs,
   syncFields,
   syncNodeMetadata,
   visitRecursive,
   type AstId,
   type MutableAst,
+  type NodeMetadataFields,
 } from './tree'
 
 /**
@@ -160,6 +163,29 @@ function calculateCorrespondence(
     }
   }
 
+  // Line matching: an assignment that no rule above matched is the line it was when it binds the
+  // pattern that line bound. A selection holding a line's `=` replaced by other text (the call put
+  // in parentheses, the whole statement typed again) keeps neither all of the old assignment's
+  // code nor an equal assignment, and the line would be a new one: a new node, with the node state
+  // left on an expression that is no longer the line's.
+  const newToOld = new Map<AstId, AstId>()
+  for (const [oldId, newAst] of toSync) newToOld.set(newAst.id, oldId)
+  visitRecursive(parsedRoot, (newAst) => {
+    if (!(newAst instanceof Assignment) || newToOld.has(newAst.id)) return true
+    const oldPatternId = newToOld.get(newAst.pattern.id)
+    if (oldPatternId == null || oldPatternId === ast.id) return true
+    const oldLine = ast.module.get(oldPatternId).parent()
+    if (
+      oldLine instanceof Assignment &&
+      oldLine.pattern.id === oldPatternId &&
+      !toSync.has(oldLine.id)
+    ) {
+      toSync.set(oldLine.id, newAst)
+      newToOld.set(newAst.id, oldLine.id)
+    }
+    return true
+  })
+
   for (const [idBefore, astAfter] of toSync.entries())
     assert(ast.module.get(idBefore).typeName === astAfter.typeName)
   return toSync
@@ -206,6 +232,7 @@ function syncTree(
       if (child.parentId !== parentId) child.fields.set('parent', parentId)
     }
   }
+  const linesBefore = linesBeforeSync(toSync, edit, metadataSource)
   const parentId = target.fields.get('parent')
   assertDefined(parentId)
   const parent = edit.get(parentId)
@@ -221,36 +248,69 @@ function syncTree(
     newRoot.fields.set('metadata', target.fields.get('metadata').clone())
     target.fields.get('metadata').set('externalId', newExternalId())
   }
+  const transfers: { line: MutableAssignment; before: LineBefore }[] = []
   visitRecursive(newRoot, (ast) => {
     const syncFieldsFrom = toSync.get(ast.id)
     const editAst = edit.getVersion(ast)
     if (syncFieldsFrom) {
-      const originalAssignmentExpression =
-        ast instanceof Assignment ?
-          metadataSource.get(ast.fields.get('expression').node)
-        : undefined
       syncFields(editAst, syncFieldsFrom, childSplicerFor(ast.id))
-      if (editAst instanceof MutableAssignment && originalAssignmentExpression) {
-        // The line keeps its identity and its node state, whichever expression it now has.
-        const identity = originalAssignmentExpression.externalId
-        if (editAst.expression.externalId !== identity) editAst.expression.setExternalId(identity)
-        syncNodeMetadata(
-          editAst.expression.mutableNodeMetadata(),
-          originalAssignmentExpression.nodeMetadata,
-        )
-        // The expression the line had may still be in the tree, now inside the new one (a call put
-        // in parentheses, or given an argument). It is no longer the line's expression: with the
-        // line's id it would be found in its place by that id, and node state written for the line
-        // (a frame closed, a node moved) could land on it instead.
-        const outgoing = edit.tryGet(originalAssignmentExpression.id)
-        if (outgoing && outgoing.id !== editAst.expression.id && outgoing.externalId === identity)
-          outgoing.setExternalId(newExternalId())
-      }
+      const before = linesBefore.get(ast.id)
+      if (editAst instanceof MutableAssignment && before) transfers.push({ line: editAst, before })
     } else {
       rewriteRefs(editAst, childSplicerFor(ast.id))
     }
     return true
   })
+  // Each line keeps its identity and its node state, whichever expression it now has. Every line
+  // is given its own first: the expression one line had may be the one another line has now.
+  for (const { line, before } of transfers) {
+    const expression = line.expression
+    if (expression.externalId !== before.identity) expression.setExternalId(before.identity)
+    syncNodeMetadata(expression.mutableNodeMetadata(), before.state)
+  }
+  // The expression a line had may still be in the tree, now inside the new one (a call put in
+  // parentheses, or given an argument). It is no longer the line's expression: with the line's id
+  // it would be found in its place by that id, and node state written for the line (a frame
+  // closed, a node moved) could land on it instead.
+  const lineExpressions = new Set(transfers.map(({ line }) => line.expression.id))
+  for (const { before } of transfers) {
+    const outgoing = edit.tryGet(before.expression)
+    if (outgoing && !lineExpressions.has(outgoing.id) && outgoing.externalId === before.identity)
+      outgoing.setExternalId(newExternalId())
+  }
+}
+
+/** What a line was before a text edit: its expression, with that expression's identity and node state. */
+interface LineBefore {
+  expression: AstId
+  identity: ExternalId
+  state: NodeMetadataFields
+}
+
+/**
+ * What every line that the sync keeps (an assignment in `toSync`) is now, read from
+ * `metadataSource` before anything is changed: syncing one line may change the expression another
+ * line still has (given the first line's identity and state, or a new id as an outgoing
+ * expression), and that line would then read what the first one wrote.
+ */
+function linesBeforeSync(
+  toSync: Map<AstId, Ast>,
+  edit: MutableModule,
+  metadataSource: Module,
+): Map<AstId, LineBefore> {
+  const lines = new Map<AstId, LineBefore>()
+  for (const lineId of toSync.keys()) {
+    const line = edit.tryGet(lineId)
+    if (!(line instanceof Assignment)) continue
+    const expression = metadataSource.tryGet(line.fields.get('expression').node)
+    if (expression == null) continue
+    lines.set(lineId, {
+      expression: expression.id,
+      identity: expression.externalId,
+      state: nodeStateOf(expression.nodeMetadata),
+    })
+  }
+  return lines
 }
 
 /** Provides a `SpanTree` view of an `Ast`, given span information. */
