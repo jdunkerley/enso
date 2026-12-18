@@ -1,0 +1,166 @@
+/**
+ * @file The function the `+` of an empty function argument writes: its text for one and two
+ * parameters, named by the declared type or not, and its place in the call, as `WidgetFunction`
+ * writes any placeholder's value (`insertPrefixArgument`).
+ */
+import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
+import {
+  functionTypeParameters,
+  newFunctionCode,
+  newParameterNames,
+  parenthesiseBeforeLaterArguments,
+  passThroughLambda,
+} from '$/providers/openedProjects/graph/newFunction'
+import {
+  makeArgument,
+  makeMethod,
+} from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
+import { insertPrefixArgument } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
+import { assert } from '@/util/assert'
+import { Ast } from '@/util/ast'
+import { ArgumentApplication, ArgumentPlaceholder, interpretCall } from '@/util/callTree'
+import { expect, test } from 'vitest'
+
+const ANY = 'Standard.Base.Any.Any'
+const MAP_TYPE = `(item : ${ANY}) -> ${ANY}`
+const FOLD_TYPE = `(accumulator : ${ANY}) -> (item : ${ANY}) -> ${ANY}`
+const unused = () => false
+
+test.each([
+  [MAP_TYPE, ['item']],
+  [FOLD_TYPE, ['accumulator', 'item']],
+  [`(index : Standard.Base.Data.Numbers.Integer) -> (item : ${ANY}) -> ${ANY}`, ['index', 'item']],
+  [`${ANY} -> ${ANY}`, [undefined]],
+  [`${ANY} -> ${ANY} -> ${ANY}`, [undefined, undefined]],
+  [`(${ANY} -> ${ANY})`, [undefined]],
+  [`((item : ${ANY}) -> ${ANY})`, ['item']],
+  // A parameter that is itself a function is one parameter.
+  [`(${ANY} -> ${ANY}) -> ${ANY}`, [undefined]],
+  [`(compare : ${ANY} -> ${ANY}) -> ${ANY}`, ['compare']],
+  [`(~item : ${ANY}) -> ${ANY}`, ['item']],
+  [`Standard.Base.Data.Vector.Vector ${ANY} -> ${ANY}`, [undefined]],
+])('the parameters of the function type %j are %j', (type, parameters) => {
+  expect(functionTypeParameters(type)).toEqual(parameters)
+})
+
+test.each([
+  [undefined],
+  [ANY],
+  ['Standard.Base.Data.Text.Text | Standard.Base.Data.Numbers.Integer'],
+  // A union with a function member takes other values too: it is not a function type.
+  [`Standard.Base.Data.Filter_Condition.Filter_Condition | ((item : ${ANY}) -> ${ANY})`],
+  [`Standard.Base.Data.Vector.Vector (${ANY} -> ${ANY})`],
+  ['Standard.Base.Function.Function'],
+])('%j is not a function type', (type) => {
+  expect(functionTypeParameters(type)).toBeUndefined()
+  expect(newFunctionCode(type, unused)).toBeUndefined()
+})
+
+test.each([
+  [MAP_TYPE, 'item-> item'],
+  [FOLD_TYPE, 'accumulator-> item-> accumulator'],
+  [`${ANY} -> ${ANY}`, 'x-> x'],
+  [`${ANY} -> ${ANY} -> ${ANY}`, 'x-> y-> x'],
+  [`${ANY} -> ${ANY} -> ${ANY} -> ${ANY} -> ${ANY}`, 'x-> y-> z-> x4-> x'],
+])('the function written for %j is %j', (type, code) => {
+  expect(newFunctionCode(type, unused)).toBe(code)
+})
+
+test('one parameter returns itself, two return the first', () => {
+  expect(passThroughLambda(['item'])).toBe('item-> item')
+  expect(passThroughLambda(['acc', 'item'])).toBe('acc-> item-> acc')
+})
+
+test('a name that is bound already gets a number, so the new function shadows nothing', () => {
+  const bound = new Set(['item', 'item1', 'x'])
+  const isUsed = (name: string) => bound.has(name)
+  expect(newFunctionCode(MAP_TYPE, isUsed)).toBe('item2-> item2')
+  expect(newFunctionCode(FOLD_TYPE, isUsed)).toBe('accumulator-> item2-> accumulator')
+  expect(newFunctionCode(`${ANY} -> ${ANY} -> ${ANY}`, isUsed)).toBe('x1-> y-> x1')
+})
+
+test('two parameters of the same name are told apart', () => {
+  expect(newParameterNames(['item', 'item'], unused)).toEqual(['item', 'item1'])
+  expect(newParameterNames([undefined, 'x'], unused)).toEqual(['x', 'x1'])
+})
+
+const VECTOR = 'Standard.Base.Data.Vector.Vector'
+const onProblems = {
+  ...makeArgument('on_problems', 'Standard.Base.Errors.Problem_Behavior.Problem_Behavior'),
+  hasDefault: true,
+  defaultValue: '..Report_Warning',
+}
+const map = makeMethod(`${VECTOR}.map`, {
+  args: [makeArgument('self', VECTOR), makeArgument('function', MAP_TYPE), onProblems],
+})
+const fold = makeMethod(`${VECTOR}.fold`, {
+  args: [makeArgument('self', VECTOR), makeArgument('init'), makeArgument('function', FOLD_TYPE)],
+})
+
+/**
+ * The line `result = <code>` after the new function is written into the unset argument `function`,
+ * as `WidgetFunction` writes a placeholder's value.
+ */
+function createFunction(code: string, method: typeof map) {
+  const edit = Ast.MutableModule.Transient()
+  const block = Ast.parseBlock(`result = ${code}`, edit)
+  edit.setRoot(block)
+  const line = [...block.statements()][0]
+  assert(line instanceof Ast.MutableAssignment)
+  const call = ArgumentApplication.FromInterpretedWithInfo(interpretCall(line.expression), {
+    suggestion: method,
+    subjectAsSelf: true,
+  })
+  assert(call instanceof ArgumentApplication)
+  const argApp = [...call.iterApplications()].find(
+    (app) =>
+      app.argument instanceof ArgumentPlaceholder && app.argument.argInfo.name === 'function',
+  )
+  assert(argApp != null && argApp.argument instanceof ArgumentPlaceholder)
+  const lambda = newFunctionCode(argApp.argument.argInfo.reprType, unused)
+  assert(lambda != null)
+  const written_ = Ast.parseExpression(lambda, edit)!
+  insertPrefixArgument(edit, argApp.appTree, argApp.argument, written_, false)
+  parenthesiseBeforeLaterArguments(edit, written_)
+  Ast.repair(block, edit)
+  const written = [...block.statements()][0]
+  assert(written instanceof Ast.MutableAssignment)
+  return { code: written.expression.code(), frame: functionFrameOf(written.expression) }
+}
+
+test.each([
+  // Positional: the first unset argument.
+  ['prices.map', map, 'prices.map item-> item', ['item']],
+  [
+    'prices.fold 0',
+    fold,
+    'prices.fold 0 accumulator-> item-> accumulator',
+    ['accumulator', 'item'],
+  ],
+  // Positional, before an argument written by name: in parentheses, since a lambda takes
+  // everything after its arrow.
+  [
+    'prices.map on_problems=..Ignore',
+    map,
+    'prices.map (item-> item) on_problems=..Ignore',
+    ['item'],
+  ],
+  // Named: an argument before it is unset.
+  [
+    'prices.fold',
+    fold,
+    'prices.fold function=accumulator-> item-> accumulator',
+    ['accumulator', 'item'],
+  ],
+] as const)(
+  'the function of %j is written in its place, and is the frame of the node',
+  (code, method, written, parameters) => {
+    const result = createFunction(code, method)
+    expect(result.code).toBe(written)
+    expect(result.frame?.inputs.map((input) => input.name)).toEqual(parameters)
+    expect(result.frame?.result.kind).toBe('name')
+    // The same code, read from its text, is the same call: the lambda is the argument.
+    const reparsed = functionFrameOf(Ast.parseExpression(result.code)!)
+    expect(reparsed?.inputs.map((input) => input.name)).toEqual(parameters)
+  },
+)
