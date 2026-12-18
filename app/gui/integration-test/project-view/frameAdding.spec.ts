@@ -22,7 +22,7 @@ import {
   selectedNodes,
 } from 'integration-test/project-view/locate'
 import { TEXT } from '../actions'
-import { mockFrameBodyValues } from './expressionUpdates'
+import { mockFrameBodyValues, mockMethodCallInfo } from './expressionUpdates'
 import { DELETE_KEY } from './keyboard'
 
 const lines = (...code: string[]) => code.join('\n')
@@ -184,6 +184,70 @@ async function acceptCode(page: Page, code: string) {
   await page.keyboard.insertText(code)
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(locate.componentBrowser(page)).toBeHidden()
+}
+
+/**
+ * The engine says what `result` calls: `Vector.map`, whose parameters after `self` are `function`
+ * and `on_problems`. A function written before named arguments is moved behind them (to become a
+ * block) only when this shows that none of them is the parameter the function fills.
+ */
+async function mockMapCall(page: Page, editorPage: { locateNodes: (name: string) => Locator }) {
+  await mockMethodCallInfo(page, 'result', {
+    methodPointer: {
+      module: 'Standard.Base.Data.Vector',
+      definedOnType: 'Standard.Base.Data.Vector.Vector',
+      name: 'map',
+    },
+    notAppliedArguments: [],
+  })
+  // The node draws its arguments' names once the call is known.
+  await expect(
+    editorPage.locateNodes('result').locator('.WidgetArgumentName > .name').first(),
+  ).toBeVisible()
+}
+
+/** The edge drawn from a value into the open component browser. */
+const browserEdge = (page: Page) => page.getByTestId('browser-edge')
+
+/**
+ * A point near the target end of the one edge into `node`, in page px, where a press picks that end
+ * up (`GraphEdge.click`), once the edge has come to rest.
+ */
+async function pointAtEdgeEnd(page: Page, node: Locator) {
+  const edge = (await locate.edgesToNode(page, node)).locator('.edge.io')
+  await expect(edge).toHaveCount(1)
+  const read = () =>
+    edge.evaluate((path: SVGPathElement) => {
+      const total = path.getTotalLength()
+      for (let back = 3; back <= 9; back++) {
+        const p = path.getPointAtLength(total - back).matrixTransform(path.getScreenCTM()!)
+        // On the edge itself: a press on a port's band over it would start another edge.
+        if (document.elementFromPoint(p.x, p.y) === path)
+          return { x: Math.round(p.x), y: Math.round(p.y) }
+      }
+      return undefined
+    })
+  let last = await read()
+  await expect
+    .poll(async () => {
+      const now = await read()
+      const settled = now != null && last != null && now.x === last.x && now.y === last.y
+      last = now
+      return settled
+    })
+    .toBe(true)
+  return last!
+}
+
+/** Press the edge into `node` by its target end and drop that end at `to`. */
+async function dragEdgeEndTo(page: Page, node: Locator, to: { x: number; y: number }) {
+  const from = await pointAtEdgeEnd(page, node)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x - 12, from.y - 12, { steps: 3 })
+  await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await page.mouse.up()
 }
 
 /** The open component browser is for a new node made from `source` (none: `undefined`). */
@@ -522,6 +586,91 @@ test.describe('adding a node to a block-form function', () => {
       .toContain(lines('        bonus = item + 2', '        sum1 = item + 5', '        net.round'))
   })
 
+  test('a browser opened from the returned line, open while the connection is restarted, is still made from that line', async ({
+    editorPage,
+    page,
+    localApi,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'net.round' },
+        update: { type: ['Standard.Base.Data.Numbers.Integer'] },
+      },
+    ])
+    const returned = bodyNodeWithText(page, 'round')
+    await returned.locator('.grab-handle').click()
+    await expect(returned).toBeSelected()
+    await locate.graphEditor(page).press('Enter')
+    // The returned line has no name yet: the browser writes the one it will be given.
+    await expectBrowserFrom(page, 'integer1')
+    await expect(page.getByTestId('component-editor-label')).toContainText('Integer')
+    await expect(browserEdge(page)).toHaveCount(1)
+    localApi.replaceServerSession()
+    // The new session's engine reports the line's type again (its expression has a new id).
+    await expect(
+      page.getByTestId('toast-host').getByText(TEXT.projectConnectionRestarted),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(4)
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'net.round' },
+        update: { type: ['Standard.Base.Data.Numbers.Integer'] },
+      },
+    ])
+    await expect(
+      page.getByTestId('toast-host').getByText(TEXT.projectConnectionRestarted),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(4)
+    // The browser is back as it was: made from the returned line, by the name it will be given,
+    // with its edge from that line and the suggestions of its type.
+    await expectBrowserFrom(page, 'integer1')
+    await expect(browserEdge(page)).toHaveCount(1)
+    await expect(page.getByTestId('component-editor-label')).toContainText('Integer')
+    await locate.componentBrowserInput(page).click()
+    await acceptCode(page, 'abs')
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines(
+          '        bonus = item + 2',
+          '        integer1 = net.round',
+          '        integer1.abs',
+          '    total = result.sum',
+        ),
+      )
+  })
+
+  test('the end of an edge lifted in a frame and dropped on the canvas outside it stays connected', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const net = bodyNode(page, 'net')
+    // Away from `gross`, so that the edge's end is clear of the band of its output port.
+    const handle = await centreOf(net.locator('.grab-handle'))
+    await drag(page, handle, { x: handle.x + 200, y: handle.y + 160 })
+    await page.waitForTimeout(600)
+    const moved = await moduleCode(page)
+    await hideCodeEditor(page)
+    await dragEdgeEndTo(page, net, await canvasPoint(page))
+    // No node can be made from `gross` out there: nothing is created, and nothing is disconnected.
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(0)
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect(await locate.edgesToNode(page, net)).toHaveCount(1)
+    expect(await moduleCode(page)).toBe(moved)
+    expect(moved).toContain(LAMBDA)
+    await hideCodeEditor(page)
+    // Dropped on empty space of its frame, it is disconnected and the browser opens, as on the
+    // graph.
+    await dragEdgeEndTo(page, net, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'gross')
+    await expect.poll(() => moduleCode(page)).toContain('        net = _ - 1\n')
+  })
+
   test('a value of the frame dropped on the canvas outside it creates nothing', async ({
     editorPage,
     page,
@@ -546,6 +695,7 @@ test.describe('adding a node to a one-line function', () => {
     page,
   }) => {
     await editorPage
+    await mockMapCall(page, editorPage)
     await openFrame(page, 1)
     const empty = await frameEmptyPoint(page)
     await page.mouse.click(empty.x, empty.y)
@@ -574,6 +724,65 @@ test.describe('adding a node to a one-line function', () => {
     await expect
       .poll(() => moduleCode(page))
       .toContain('    result = prices.map (item-> item * rate) on_problems=..Ignore')
+  })
+})
+
+test.describe('adding a node to a one-line function whose call is not known', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
+
+  test('the function is not moved behind its named argument: the user is told, and nothing changes', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    // The engine has not said what `result` calls: `on_problems` may be the parameter the function
+    // fills, for all the editor knows.
+    await openFrame(page, 1)
+    const empty = await frameEmptyPoint(page)
+    await page.mouse.click(empty.x, empty.y)
+    await locate.graphEditor(page).press('Enter')
+    await expectBrowserFrom(page, undefined)
+    await acceptCode(page, 'item + 5')
+    await expect(
+      page
+        .getByTestId('toast-host')
+        .getByText(/Could not add the component: What the component calls is not known yet/),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(1)
+    expect(await moduleCode(page)).toContain(
+      '    result = prices.map (item-> item * rate) on_problems=..Ignore',
+    )
+  })
+})
+
+test.describe('a function that returns its parameter, continued from the parameter', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(PASS_THROUGH) } })
+
+  test('a function typed from the chip, whose parameter has the chip’s name, does not replace the result', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await locate.frameToggle(locate.graphNodeByBinding(page, 'result')).click()
+    await expect(frameStepper(frame(page)).first()).toContainText('call 1 of')
+    await page.waitForTimeout(600)
+    const host = editorPage.locateNodes('result')
+    const chip = await centreOf(frameInputs(host).first())
+    await drag(page, chip, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    // After the self argument `item`, the user types the rest of a function of its own `item`.
+    await acceptCode(page, '-> item + 1')
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines(
+          '    result = prices.map item->',
+          '        node1 = item -> item + 1',
+          '        item',
+          '    total = result.sum',
+        ),
+      )
   })
 })
 
@@ -644,6 +853,7 @@ test.describe('where a new node lands in a frame', () => {
       page,
     }) => {
       await editorPage
+      await mockMapCall(page, editorPage)
       await openFrame(page, 1)
       const column = (await boxOf(bodyNodes(page).first())).x
       // By the frame's left edge, a little below the only line: left of the column, and nearer the

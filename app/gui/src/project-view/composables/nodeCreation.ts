@@ -1,9 +1,13 @@
 import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
+import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
+  freeReads,
   insertFrameStatements,
   METHOD_TARGET,
+  namesWrittenIn,
   returnedExpression,
   settleInsertion,
+  type CreationSource,
   type CreationTarget,
   type FrameInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
@@ -130,7 +134,7 @@ export function useNodeCreation(
    *   grows with it (`layoutFrame` keeps its "add component" button inside the frame).
    * - No node is put left of the column the stacked lines stand in, or above the frame's content
    *   (`GraphStore.newBodyNodeFloor`): nodes placed together (a paste) are moved as one, so they
-   *   keep their arrangement.
+   *   keep their arrangement, right and down alike.
    * - A place given by the pointer is kept clear of the frame's lines too, with the gap of the
    *   stack: on the graph a node may be dropped anywhere, in a frame it would cover a line or leave
    *   no room for the edge between them.
@@ -165,12 +169,52 @@ export function useNodeCreation(
     // regardless of other nodes. However, when creating multiple nodes at once, the newly-created
     // nodes should never overlap with each other; so, after determining the intended position of
     // each graph-independent placement its position is adjusted if necessary, considering only the
-    // other uncommitted nodes already placed in the same batch (in a frame, its lines as well).
-    for (const { index, position } of independent) {
-      const preferred = new Rect(position.add(shift), DEFAULT_NODE_SIZE)
-      settle(index, inFrame ? seekVertical(preferred, taken) : seekHorizontal(preferred, batch))
+    // other uncommitted nodes already placed in the same batch.
+    if (inFrame) {
+      // In a frame the places are also kept clear of its lines, and the nodes move as one: each
+      // keeps its place among the others (pasted side by side, they stay side by side), and all go
+      // down by what the one most in the way needs. Only nodes asked for the same place are put
+      // one below the other: the estimate of a node's width (`DEFAULT_NODE_SIZE`) is wider than
+      // most nodes, and would part neighbours that fit.
+      const lines = [...taken]
+      const arranged = new Array<Vec2>()
+      for (const { position } of independent) {
+        const preferred = position.add(shift)
+        const samePlace = arranged.filter(
+          (other) =>
+            Math.abs(other.x - preferred.x) < DEFAULT_NODE_SIZE.y &&
+            Math.abs(other.y - preferred.y) < DEFAULT_NODE_SIZE.y,
+        )
+        arranged.push(
+          samePlace.length === 0 ?
+            preferred
+          : seekVertical(
+              new Rect(preferred, DEFAULT_NODE_SIZE),
+              arranged
+                .filter((other) => Math.abs(other.x - preferred.x) < DEFAULT_NODE_SIZE.y)
+                .map((other) => new Rect(other, Vec2.Zero)),
+            ),
+        )
+      }
+      let down = 0
+      // Each pass moves the nodes below at least one more line.
+      for (let pass = 0; pass <= lines.length; pass++) {
+        const needed = Math.max(
+          0,
+          ...arranged.map((place) => {
+            const moved = place.add(new Vec2(0, down))
+            return seekVertical(new Rect(moved, DEFAULT_NODE_SIZE), lines).y - moved.y
+          }),
+        )
+        if (needed <= 0) break
+        down += needed
+      }
+      independent.forEach(({ index }, at) => settle(index, arranged[at]!.add(new Vec2(0, down))))
+    } else {
+      for (const { index, position } of independent)
+        settle(index, seekHorizontal(new Rect(position.add(shift), DEFAULT_NODE_SIZE), batch))
+      taken.push(...obstacles(block))
     }
-    if (!inFrame) taken.push(...obstacles(block))
     placements.forEach((placement, index) => {
       if (isIndependent(placement)) return
       const found = strategyPosition(placement, place)
@@ -207,7 +251,8 @@ export function useNodeCreation(
    * function returns continue it and become what it returns; any other go before the returned line.
    * A returned line has no name to continue from, so one is chosen here, where the gesture starts
    * (the component browser writes the new node's code with it); it is given to the line when the
-   * nodes are created.
+   * nodes are created. The target also says what the nodes are made from (`CreationSource`): their
+   * code reads it by a name, and is written only where that name still means it.
    * @param port - What edges from the value start at: a node's output port, or a frame's parameter.
    * @param node - The node whose value it is, when the caller knows it.
    */
@@ -218,23 +263,35 @@ export function useNodeCreation(
       sourceNode != null ? graph.db.blockOf(sourceNode)
       : port != null ? graph.sourceBlock(port)
       : METHOD_TARGET.block
-    if (block.kind !== 'frame') return { block }
+    // The source as the new nodes' code reads it: by the name its port binds.
+    const name = port != null ? graph.db.getOutputPortIdentifier(port) : undefined
+    const named: CreationSource | undefined =
+      port != null && name != null && isIdentifier(name) ? { name, binding: port } : undefined
+    if (block.kind !== 'frame') return { block, source: named }
     const frame = graph.db.getOpenNodeFrame(block.host)
     const result = frame?.result
     const returned = frame && returnedExpression(frame)?.id
-    if (frame == null || returned == null) return { block, insertion: undefined }
+    if (frame == null || returned == null) return { block, insertion: undefined, source: named }
     // What is continued is said with the continuation: see `FrameInsertion`.
-    const continuing = (binding: Identifier | undefined): CreationTarget => ({
+    const continuing = (
+      binding: Identifier | undefined,
+      source: CreationSource | undefined,
+    ): CreationTarget => ({
       block,
       insertion: { kind: 'continueResult', binding, lambda: frame.lambda.id, returned },
+      source,
     })
-    if (result?.kind === 'node' && sourceNode === result.id)
-      return continuing(graph.newNameFor(sourceNode))
+    if (result?.kind === 'node' && sourceNode === result.id) {
+      const chosen = graph.newNameFor(sourceNode)
+      return continuing(chosen, { name: chosen, binding: undefined })
+    }
     const returnsSource =
       result?.kind === 'name' &&
       (result.binding === port ||
         (sourceNode != null && graph.db.nodeOutputPorts.lookup(sourceNode).has(result.binding)))
-    return returnsSource ? continuing(undefined) : { block, insertion: undefined }
+    return returnsSource ?
+        continuing(undefined, named)
+      : { block, insertion: undefined, source: named }
   }
 
   /**
@@ -296,25 +353,45 @@ export function useNodeCreation(
         : undefined
       if (host != null && (!frame || !hostExpression?.isExpression()))
         return Err('The function frame is not open.')
+      const drafts = parsed.map(({ rhs }) => rhs)
+      // Where the new lines read the value they are made from: see `CreationSource`.
+      const source = target.source
+      const reads = drafts.map((draft) => (source ? (freeReads(draft).get(source.name) ?? []) : []))
+      const allReads = reads.flat()
+      // A new line of a frame is given no name its function may read from outside (a line named
+      // as a value of the module would take its place there), nor one the new lines write.
+      const inMethod = frame ? graph.namesInMethod(edit) : undefined
+      const reserved =
+        inMethod && new Set([...inMethod, ...drafts.flatMap((draft) => [...namesWrittenIn(draft)])])
+      const unavailable = () =>
+        reserved ? new Set([...reserved, ...createdIdentifiers]) : createdIdentifiers
       // A name the returned line is to be given is not a new node's, whether it is given or not:
       // the new lines' code is written with it.
       if (target.insertion?.kind === 'continueResult' && target.insertion.binding != null)
         createdIdentifiers.add(target.insertion.binding)
-      const settled =
+      const settling =
         frame &&
         settleInsertion(
+          edit,
           frame,
-          target.insertion,
-          parsed[parsed.length - 1]?.rhs,
-          (name) => nameInUse(edit, name),
+          target,
+          { any: allReads.length > 0, last: (reads[reads.length - 1]?.length ?? 0) > 0 },
+          (name) => inMethod?.has(name) === true,
           () =>
             graph.generateLocallyUniqueIdent(
-              existingNameToPrefix(continuation(target.insertion)?.binding ?? ''),
-              usedNames(edit, createdIdentifiers),
+              existingNameToPrefix(source?.name ?? ''),
+              unavailable(),
             ),
         )
+      if (settling?.ok === false) return settling
+      const settled = settling?.value
       if (settled?.rename) {
-        identifiersRenameMap.set(settled.rename.from, settled.rename.to)
+        // Only where the lines read the source: an identifier spelled the same that the line binds
+        // itself (a function's parameter) is another name.
+        for (const id of allReads) {
+          const read = edit.tryGet(id)
+          if (read instanceof Ast.MutableIdent) read.setToken(settled.rename.to)
+        }
         createdIdentifiers.add(settled.rename.to)
       }
       // In a frame a node's place is saved relative to the frame, as a dragged line's is.
@@ -344,7 +421,7 @@ export function useNodeCreation(
           afterCreation(edit, statement, undefined, options, identifiersRenameMap)
           statements.push(statement)
         } else {
-          const ident = getIdentifier(rhs, options, createdIdentifiers)
+          const ident = getIdentifier(rhs, options, unavailable())
           createdIdentifiers.add(ident)
           identifiers.push(ident)
           statements.push(
@@ -354,6 +431,8 @@ export function useNodeCreation(
         created.add(id)
         graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
       })
+      // What must bind the name the new lines read their source by, once they are written.
+      let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined
       if (frame && settled && hostExpression?.isExpression()) {
         const inserted = insertFrameStatements(
           edit,
@@ -361,11 +440,19 @@ export function useNodeCreation(
           hostExpression,
           statements,
           settled.insertion,
+          // Asked only for a function that is to become a block: see `frameBodyAsBlock`.
+          frame.block ? undefined : parameterFilledBy(hostExpression, frame.lambda.id, graph.db),
         )
         if (!inserted.ok) return inserted
+        readsBinding = settled.readsBinding === 'named' ? inserted.value : settled.readsBinding
+        if (settled.readsBinding === 'named' && readsBinding == null) return Err(SOURCE_UNREADABLE)
       } else {
         insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
       }
+      // Written where they are, the lines must read the value they were made from: the name may
+      // mean another value there (a line that binds it again stands between), or none.
+      if (readsBinding != null && !readsMean(edit, allReads, readsBinding))
+        return Err(SOURCE_UNREADABLE)
       inSameEdit?.(edit, identifiers)
       return Ok()
       // A refusal is told to the user (`onRefused`): it is no error of the program.
@@ -377,6 +464,21 @@ export function useNodeCreation(
       return new Set()
     }
     graph.doAfterUpdate(() => onCreated(created))
+  }
+
+  /**
+   * Whether the identifiers `reads` are bound to `binding` in the method as `edit` has it, by the
+   * alias analysis of the code `edit` prints. When the method cannot be analysed (it throws on a
+   * module it cannot map), nothing is known, and the creation goes on as it did before this check.
+   */
+  function readsMean(edit: Ast.MutableModule, reads: Ast.AstId[], binding: Ast.AstId): boolean {
+    try {
+      const bound = toValue(graphStore).usageBindings(edit)
+      return reads.every((read) => bound.get(read) === binding)
+    } catch (error) {
+      console.warn('Could not check what the new components read', error)
+      return true
+    }
   }
 
   /** We resolve import conflicts and substitute identifiers if needed. */
@@ -468,28 +570,8 @@ export function useNodeCreation(
 
 const CREATION_EDIT = { logLevel: 'warn', logPreamble: 'The components were not created.' } as const
 const NOTHING_PARSED = 'No expression to create a component from.'
-
-/** Whether `name` is written anywhere in the module as `edit` has it (as a name, bound or read). */
-function nameInUse(edit: Ast.MutableModule, name: string): boolean {
-  return usedNames(edit, new Set(), name).has(name as Identifier)
-}
-
-/** The names of `also` and those written in the module as `edit` has it (only `only`, when given). */
-function usedNames(
-  edit: Ast.MutableModule,
-  also: ReadonlySet<Identifier>,
-  only?: string,
-): Set<Identifier> {
-  const names = new Set(also)
-  const root = edit.root()
-  if (root)
-    Ast.visitRecursive(root, (ast) => {
-      if (ast instanceof Ast.Ident && (only == null || ast.code() === only))
-        names.add(ast.code() as Identifier)
-      return true
-    })
-  return names
-}
+const SOURCE_UNREADABLE =
+  'The value it was made from can no longer be read by its name where the component would be written.'
 
 function continuation(insertion: FrameInsertion | undefined) {
   return insertion?.kind === 'continueResult' ? insertion : undefined
@@ -502,7 +584,9 @@ function sameTarget(a: CreationTarget, b: CreationTarget): boolean {
     a.insertion?.kind === b.insertion?.kind &&
     first?.binding === second?.binding &&
     first?.lambda === second?.lambda &&
-    first?.returned === second?.returned
+    first?.returned === second?.returned &&
+    a.source?.name === b.source?.name &&
+    a.source?.binding === b.source?.binding
   )
 }
 

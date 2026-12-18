@@ -180,7 +180,14 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   The block alone does not say which of two bindings of a name a line means: for
   a node being edited the browser passes the node (`at`), and the name is what
   that node's own code is bound to in the alias analysis (a line may read a
-  value from outside the frame although a line below it binds the name). A
+  value from outside the frame although a line below it binds the name). For a
+  host, the readings inside its own function are not counted (they are another
+  scope's: in `data.map row->` with a line `data = row.x`, the body's `data` is
+  not the receiver's), and a reading bound to something with no port (a local
+  function, a parameter of a function inside the line) means no value, never an
+  outer value of the same name. A parameter's type is the type of a place the
+  body reads it, looked up in the frame's sample too: the returned name of
+  `item-> item` is no body node, so it is among the host's expressions. A
   frame's body reads its values from the engine's snapshot of the frame's call
   (`GraphDb.getExpressionInfo` reads `executionContext.frameSamples`, never the
   value registry, for a body expression that the sample lists; an id it does not
@@ -236,42 +243,79 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   frame as its bounds (`positionsIn` in `nodeCreation.ts`, the one place that
   says what is frame-specific): only the frame's own lines are obstacles, free
   room is looked for down the column (`usePlacement`'s `seek`), not to the
-  right, no new node is left of the stack's column (`graph.newBodyNodeFloor`;
-  nodes pasted together move as one), and a place given by the pointer keeps the
-  stack's gap from the lines too. `layoutFrame` leaves room under the lowest
-  line for its "add component" button (`RETURN_GAP`). The rule is "the result
-  stays the result": nodes made from the value the function returns continue it
-  (the returned line is given a name, chosen when the browser opens,
-  `Usage.sourceName`, and the new line is returned, with no name); any other go
-  before the returned line. A continuation is a **request**: it says which
-  function and which returned expression it continues (`FrameInsertion.lambda`,
-  `.returned`), and `createNodes` reads the function again inside the edit
-  (`functionFrameOf` on the edit's version of the host, then `settleInsertion`).
-  The graph database's frame may be a tick behind (two creations in one handler:
-  the table visualization's "create components") and the browser may have been
-  open while the result changed, so the lines continue only what is still the
-  returned line, and only when the last new line reads it; otherwise they go
-  before the result and nothing is renamed or replaced. A name chosen for the
-  returned line that was taken meanwhile is replaced by a free one, in the new
-  lines too. Never decide a continuation from `db.getOpenNodeFrame` inside the
-  edit. `inSameEdit` gets one name fewer than there are nodes when the last one
+  right, no new node is left of the stack's column (`graph.newBodyNodeFloor`),
+  and a place given by the pointer keeps the stack's gap from the lines too.
+  Nodes placed together (a paste) move as one, right and down, so they keep
+  their arrangement; only nodes asked for the same place are put one below the
+  other. A node is placed with an estimated width (`DEFAULT_NODE_SIZE`); it is
+  not placed again once measured (see the spec, "Not built"). `layoutFrame`
+  leaves room under the lowest line for its "add component" button
+  (`RETURN_GAP`). The rule is "the result stays the result": nodes made from the
+  value the function returns continue it (the returned line is given a name,
+  chosen when the browser opens, `Usage.sourceName`, and the new line is
+  returned, with no name); any other go before the returned line. A continuation
+  is a **request**: it says which function and which returned expression it
+  continues (`FrameInsertion.lambda`, `.returned`), and `createNodes` reads the
+  function again inside the edit (`functionFrameOf` on the edit's version of the
+  host, then `settleInsertion`). The graph database's frame may be a tick behind
+  (two creations in one handler: the table visualization's "create components")
+  and the browser may have been open while the result changed. Never decide a
+  continuation from `db.getOpenNodeFrame` inside the edit. **A new line reads
+  its source or is not written**: the target says what the nodes are made from
+  (`CreationSource`: the name their code reads it by, and the identifier that
+  binds it; a returned line has no name yet). Lines that do not read the name go
+  before the result and nothing is named. Lines that read it are written only
+  where the name means the source: a returned line still there is given the name
+  (continued when still returned; named where it stands, the lines before the
+  result, when not; read by the name it has when named since), and after the
+  lines are inserted `createNodes` checks with the alias analysis of the edit
+  (`graph.usageBindings`) that every reading is bound to the source. A source
+  that is gone, a name another edit took, a line that binds the name again above
+  the new one: the creation is refused with the toast and nothing changes. The
+  same check runs for a node made from a port on the main graph. A read is a
+  **free** occurrence (`freeReads`, the alias analysis of the draft alone): in
+  `item -> item + 1` nothing reads an outer `item`. A name chosen for the
+  returned line that was taken meanwhile is replaced by a free one, in those
+  occurrences only, and not by a name the draft writes. A frame line is given no
+  name written anywhere in the method, bound or read (`graph.namesInMethod`: a
+  name the function reads from outside the method would be shadowed); the same
+  set says whether a chosen name is taken, so another method's locals do not
+  count. `inSameEdit` gets one name fewer than there are nodes when the last one
   continues the result (it has none). Nothing is written when no expression
-  parses. The target of an open browser is carried over a session replacement by
-  external ids (`viewCarryOver.ts`); a frame that is gone or closed drops the
-  draft. A one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot
-  be in parentheses nor before another argument, so the lambda is moved to the
-  end of the call, which is only right when the arguments after it are named; a
+  parses. The target of an open browser is carried over a session replacement
+  (`viewCarryOver.ts`): the frame's function, the source and the continued
+  result, each by its external id and by what it reads as, because **an external
+  id survives a replacement only for an AST with node metadata**
+  (`module/carryOver.ts`): a lambda, an identifier and a line with no saved
+  place get new ids. The function is the same when it has the id it had or reads
+  as the same code; the source is found by its id, else by its name in the
+  block. A frame that is gone, closed or holds another function, and a source
+  that is gone or renamed, drop the draft with a toast; the restored browser
+  gets its port back (`restoredSourcePort`), so its edge and type filter return.
+  A one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot be in
+  parentheses nor before another argument, so the lambda is moved to the end of
+  the call. That is only right when the arguments after it are named and none of
+  them is named as the parameter the lambda fills (`wrap (x-> x + 1) f=10` and
+  `wrap f=10 x-> …` differ when `wrap`'s parameter is `f`): the parameter comes
+  from the call's information (`frameCall.ts`'s `parameterFilledBy`, matched as
+  the widgets match arguments), and **while the call is not known the move is
+  refused** (a browser test that moves a lambda must mock the call:
+  `mockMethodCallInfo`). A lambda given by name, or already last, needs none. A
   moved named value that is not one operand goes in parentheses
   (`(on_problems = f 0)` becomes `on_problems=(f 0)`). Otherwise the edit is
   refused with a toast: also a body continued on the next line (`item-> item`
   with `. round` below), and whenever what was written does not read back as
   meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
   names and values with the function last, and the same lines in the same
-  order). A new line is indented as its neighbours (`MutableBodyBlock.insert`).
-  A new line's place is saved as a dragged line's is
-  (`graph.newBodyNodePlaces`): never set its absolute position. Paste uses the
-  same target (`pasteTarget` in `GraphEditor.vue`: the frame whose lines are
-  selected, else the one under the pointer).
+  order). A one-line function continued on its line (`item-> item` becoming
+  `item-> item.round`) is checked the same way and written one space after the
+  arrow (`setRhsSpaced`): `x->x + 1` is `(x->x) + 1`. A new line is indented as
+  its neighbours (`MutableBodyBlock.insert`); indentation is compared in the
+  lexer's columns, a tab being four (`indentColumns` in `ydoc-shared`). A new
+  line's place is saved as a dragged line's is (`graph.newBodyNodePlaces`):
+  never set its absolute position. Paste uses the same target (`pasteTarget` in
+  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
+  pointer).
 - **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it
@@ -286,14 +330,17 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   the function is no body node, only the edge), or `none` (no edge). Pressing
   the edge into `return` lifts its source end (`GraphEdge.click`): dropped on
   another node of the frame that node is returned, dropped on nothing it goes
-  back. Deleting the value returned by name deletes the name's line too
-  (`deleteReturnedName`). Naming the returned line and undoing it means a line
-  gains and loses its name **keeping its node**: until the nodes are scanned
-  again the node holds a statement and a pattern that have left the module, and
-  reading anything off those throws, which would end Vue's flush for good (the
-  graph then stops updating). `GraphDb` therefore asks `inModule` before reading
-  a node's line or pattern (`updateNodeStructure`, the pattern indexes), and
-  `updateAst` treats a pattern that is gone as different from none.
+  back. Any edge end lifted in a frame and dropped on the canvas outside it
+  keeps its connection: `GraphEdges` asks `graph.canCreateFrom` before it
+  disconnects, as `handleEdgeDrop` does before it opens the browser. Deleting
+  the value returned by name deletes the name's line too (`deleteReturnedName`).
+  Naming the returned line and undoing it means a line gains and loses its name
+  **keeping its node**: until the nodes are scanned again the node holds a
+  statement and a pattern that have left the module, and reading anything off
+  those throws, which would end Vue's flush for good (the graph then stops
+  updating). `GraphDb` therefore asks `inModule` before reading a node's line or
+  pattern (`updateNodeStructure`, the pattern indexes), and `updateAst` treats a
+  pattern that is gone as different from none.
 - **Tidy up** lays out a host with an open frame as one box: its node, its
   frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
   area, which holds all of them once drawn, and the frame's layout down to

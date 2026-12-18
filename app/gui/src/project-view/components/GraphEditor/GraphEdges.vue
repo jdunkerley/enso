@@ -102,9 +102,15 @@ function edgeInteractionClick() {
   // target's: dropped on no port, it is a drop on empty space like any other.
   if (source != null && (sourceNode != targetNode || target == null)) {
     if (target == null) {
-      if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
-        disconnectEdge(graph.value.mouseEditedEdge.disconnectedEdgeTarget)
-      emit('createNodeFromEdge', source, props.navigator.sceneMousePos ?? Vec2.Zero)
+      const position = props.navigator.sceneMousePos ?? Vec2.Zero
+      // A drop where no node can be made from the value (a value of a function frame, outside its
+      // frame) changes nothing: the edge whose end was dragged there keeps its connection, as it
+      // does over a port that refuses the value. Asked before the edge is let go of.
+      if (graph.value.canCreateFrom(source, position)) {
+        if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
+          disconnectEdge(graph.value.mouseEditedEdge.disconnectedEdgeTarget)
+        emit('createNodeFromEdge', source, position)
+      }
     } else {
       createEdge(source, target)
     }
@@ -268,7 +274,11 @@ function createNewNodeFromPort(id: AstId) {
           :arrow="false"
           data-testid="frame-return-edge"
         />
-        <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
+        <GraphEdge
+          v-if="graph.cbEditedEdge"
+          :edge="graph.cbEditedEdge"
+          data-testid="browser-edge"
+        />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"
           :edge="graph.outputSuggestedEdge"

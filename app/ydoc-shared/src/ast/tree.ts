@@ -1374,6 +1374,14 @@ export class MutableOprApp extends OprApp implements MutableExpression {
   setRhsBlock(value: Owned<MutableBodyBlock>) {
     this.fields.set('rhs', unspaced(this.claimChild(value)))
   }
+  /**
+   * Set the right operand, written one space after the operator whatever stood between the two
+   * before (`setRhs` keeps that). Against the operator, an operand that is an operator expression
+   * is read with this operator as one of its operands: `x->x + 1` is `(x->x) + 1`.
+   */
+  setRhsSpaced<T extends MutableExpression>(value: Owned<T>) {
+    this.fields.set('rhs', { whitespace: ' ', node: this.claimChild(value) })
+  }
 }
 export interface MutableOprApp extends OprApp, MutableExpression {
   get lhs(): MutableExpression | undefined
@@ -2061,7 +2069,7 @@ export class TextLiteral extends BaseExpression {
       } else if (nextTokenSpacing === 'indented') {
         const whitespace: string =
           blockIndent ??
-          (raw.whitespace && raw.whitespace.length > (indent || '').length ?
+          (raw.whitespace && indentColumns(raw.whitespace) > indentColumns(indent || '') ?
             raw.whitespace
           : undefined) ??
           (indent || '') + '    '
@@ -3042,6 +3050,18 @@ export interface MutableAssignment extends Assignment, MutableAst {
 }
 applyMixins(MutableAssignment, [MutableAst])
 
+/**
+ * How far in an indentation reaches, in the columns the lexer counts: a tab is four, any other
+ * space character one (`space_char_visible_size` in `lib/rust/parser/src/lexer.rs`). Two
+ * indentations are compared by this, never by their length as strings: a block indented by a tab is
+ * as deep as one indented by four spaces.
+ */
+export function indentColumns(whitespace: string): number {
+  let columns = 0
+  for (const char of whitespace) columns += char === '\t' ? 4 : 1
+  return columns
+}
+
 interface BodyBlockFields {
   lines: RawBlockLine[]
 }
@@ -3085,10 +3105,10 @@ export class BodyBlock extends BaseExpression {
     for (const line of this.fields.get('lines')) {
       yield preferUnspaced(line.newline)
       if (line.statement) {
-        const whitespace: string =
-          (line.statement.whitespace && line.statement.whitespace.length > (indent || '').length ?
-            line.statement.whitespace
-          : undefined) ?? (indent != null ? indent + '    ' : '')
+        const own = line.statement.whitespace
+        // Its own indentation, when that is deeper than the line the block hangs from.
+        const deeper = own && indentColumns(own) > indentColumns(indent || '') ? own : undefined
+        const whitespace: string = deeper ?? (indent != null ? indent + '    ' : '')
         yield { whitespace, node: line.statement.node }
       }
     }
