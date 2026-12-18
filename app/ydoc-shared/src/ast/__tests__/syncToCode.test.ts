@@ -362,7 +362,9 @@ test('A new line of another method does not take the identity of a replaced line
   const old = edit.getVersion(methodLine(root, 'main', 'x'))
   old.mutableNodeMetadata().set('position', { x: 10, y: 20 })
   old.mutableNodeMetadata().set('frame', { open: true })
-  old.mutableNodeMetadata().set('visualization', { identifier: null, visible: true })
+  old
+    .mutableNodeMetadata()
+    .set('visualization', { identifier: null, visible: true, width: null, height: null })
   const idBefore = old.externalId
   const replaced = before.indexOf('x = 111')
   const added = before.indexOf('a = 1') + 'a = 1'.length

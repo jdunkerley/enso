@@ -187,7 +187,9 @@ function calculateCorrespondence(
       return true
     const block = oldAst.parentId
     if (block != null)
-      map.setIfUndefined(unmatchedOldLines, lineKey(block, oldAst), () => []).push(oldAst)
+      map
+        .setIfUndefined(unmatchedOldLines, lineKey(block, oldAst), (): Assignment[] => [])
+        .push(oldAst)
     return true
   })
   /**
@@ -220,7 +222,9 @@ function calculateCorrespondence(
     const block = newAst.parent()
     const oldBlock = block && blockBefore(block)
     if (oldBlock != null)
-      map.setIfUndefined(unmatchedNewLines, lineKey(oldBlock, newAst), () => []).push(newAst)
+      map
+        .setIfUndefined(unmatchedNewLines, lineKey(oldBlock, newAst), (): Assignment[] => [])
+        .push(newAst)
     return true
   })
   const isWithin = (inner: Ast, outer: Ast) => {
