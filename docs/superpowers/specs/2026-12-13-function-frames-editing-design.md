@@ -275,7 +275,15 @@ position.
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.
 - New nodes are placed by the existing placement code (below their source, or at
-  the pointer), in the frame's coordinates.
+  the pointer), in the frame's coordinates, with the frame as its bounds (after
+  real-engine run 1): a new or pasted node never covers a line, is never left of
+  the column the stacked lines stand in, and keeps the stack's gap (40) from the
+  lines above and below it. Where the place below the source is taken, the node
+  goes down the column to the next free place, not to the right as on the graph:
+  to the right is the room above `return`, where every edge into `return` would
+  run behind it. Nodes pasted together are moved into the column as one. The
+  frame's content-fit height leaves room under its lowest line for that line's
+  "add component" button, above the bottom row.
 - A line's **saved place** is where the user put it; where it is **drawn** may
   be lower, as a displaced node is drawn away from its home
   (`2026-11-13-node-displacement-design.md`). `layoutFrame` draws a placed line

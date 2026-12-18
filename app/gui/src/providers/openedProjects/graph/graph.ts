@@ -3,7 +3,7 @@ import {
   insertFrameStatements,
   type FrameInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
-import { BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
+import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
@@ -673,6 +673,16 @@ export function createGraphStore(
     if (!origin) return undefined
     saveFramePlaces(host, new Map(), edit)
     return positions.map((position) => framePlace(clampBodyPlace(position.sub(origin)), undefined))
+  }
+
+  /**
+   * The least position a new line of a host's open frame is created at, in scene coordinates: the
+   * column the frame's stacked lines stand in, below the node's row. (A line may be dragged further
+   * left afterwards, see {@link nodePositionFloor}; a new one is not put there, where its name and
+   * menu would be outside the frame.) `undefined` when the frame is not open.
+   */
+  function newBodyNodeFloor(host: NodeId): Vec2 | undefined {
+    return frames.openFrames.value.get(host)?.layout.contentOrigin.add(new Vec2(BODY_LEFT, 0))
   }
 
   /** The areas of the lines of a host's open frame, as drawn (with their visualizations). */
@@ -1705,6 +1715,7 @@ export function createGraphStore(
     endNodesDrag,
     nodePositionFloor,
     newBodyNodePlaces,
+    newBodyNodeFloor,
     frameBodyAreas,
     setNodeHeight,
     setNodeDisplayMode,
