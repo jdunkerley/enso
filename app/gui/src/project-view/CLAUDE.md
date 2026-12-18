@@ -195,24 +195,33 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   has a syntax error) loses its `frame` metadata. Editing the lambda in the code
   editor passes through states without one, and the frame survives those.
 - **Creating a function**: an unset argument whose declared type is a function
-  type (`functionTypeParameters` in `graph/newFunction.ts`: an arrow outside
-  every bracket) shows a `+` after its quiet name
-  (`widgets/WidgetFunctionCreate.vue`), only where the function would be the
-  node's frame (the node's outermost call, no frame yet, not a body line).
-  Pressing it writes the pass-through lambda (`item-> item`,
+  type (`functionTypeParameters` in `@/util/typeText.ts`, the one reader of a
+  type's text: an arrow outside every bracket, or such a type in a union with
+  `Nothing`; a result that is a function type gives its parameters too) shows a
+  `+` after its quiet name (`widgets/WidgetFunctionCreate.vue`), only where the
+  function would be the node's frame (`WidgetFunctionCreate/createMatch.ts`: a
+  prefix application of the node's outermost call, no frame yet, not a body
+  line). Pressing it writes the pass-through lambda (`item-> item`,
   `accumulator-> item-> accumulator`: names from the named function type, else
-  `x`, `y`, `z`; a name a node of the graph has takes a number) through the
-  widget update every argument value goes through, and marks the frame open in
-  the same edit (`graph.createNodeFrame`), so one undo removes both. Writing an
+  `x`, `y`, `z`; a name the method binds in its own scope,
+  `GraphDb.isNameBoundInMethodScope`, takes a number) through the widget update
+  every argument value goes through, and marks the frame open in the same edit
+  (`graph.createNodeFrame`), so one undo removes both. A lambda that an argument
+  comes to stand after is put in parentheses by `insertPrefixArgument`, or the
+  tree repair would wrap the call and the node would lose its frame. Writing an
   argument usually **replaces the node's root expression**, whose metadata is a
   copy made during the edit, and no metadata update reports what an edit wrote
   into a new root. So the flag is set on the old root before the write (copied
   with it) and on the root the line has afterwards, and
-  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root; it
-  never clears one there (a line retyped in the code editor gets a root with no
-  flag, and its frame stays), and the undo clears it through the old root's
-  metadata update. Anything else written into a node's metadata in the same edit
-  as an argument needs the same care.
+  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root,
+  with every frame field of that root (`frameFieldsOfMetadata`); it never clears
+  one there (a line retyped in the code editor may get a root with no flag, and
+  its frame stays), and the undo clears it through the old root's metadata
+  update. The text sync (`syncNodeMetadata`, `syncToCode.ts` in `ydoc-shared`)
+  gives a line's new root the outgoing root's frame fields and id, so a reused
+  expression never brings back the state it had as an earlier root. Anything
+  else written into a node's metadata in the same edit as an argument needs the
+  same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

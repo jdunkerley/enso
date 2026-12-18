@@ -127,12 +127,13 @@ the function returns `Nothing`.
 
 ### Creating a function
 
-An empty argument whose type is a function shows a `+` in the node's row, where
-the parameter chips will be. Pressing it writes a lambda that returns its first
-parameter (`item-> item`, or `acc-> item-> acc`), using the parameter names from
-the library's named function type (step 1) and `x`, `y` when there are none, and
-opens the frame, in one undo step. The parameter is wired straight to `return`,
-so the function passes values through until nodes are added.
+An empty argument whose type is a function, or a function or `Nothing`, shows a
+`+` in the node's row, where the parameter chips will be. Pressing it writes a
+lambda that returns its first parameter (`item-> item`, or `acc-> item-> acc`),
+using the parameter names from the library's named function type (step 1) and
+`x`, `y` when there are none, and opens the frame, in one undo step. The
+parameter is wired straight to `return`, so the function passes values through
+until nodes are added.
 
 Creating the lambda when a function-taking method is picked in the component
 browser is left for later.
@@ -349,24 +350,46 @@ parameter names of a named function type. The edit that writes the lambda also
 sets `frame: { open }`, so one undo removes both (`graph.createNodeFrame`).
 
 - **Where the `+` is.** Only where the function would be the node's frame: an
-  argument of the node's outermost call, on a node that has no frame yet and is
-  not itself a line of a frame. A function type is a declared type with an arrow
-  outside every bracket; a union with a function member
+  argument of a prefix application of the node's outermost call, on a node that
+  has no frame yet and is not itself a line of a frame. The missing operand of
+  an operator (`inc >>`) has none: no frame is read off an operator. A function
+  type is a declared type with an arrow outside every bracket. An optional
+  function, which the standard library declares as a union with `Nothing`
+  (`Vector.sort`'s `on : ((item : Any) -> Any)|Nothing`), is one too: the
+  `Nothing` member is left out. Any other union with a function member
   (`Filter_Condition | (Any -> Boolean)`) and a bare `Function` are not, and
-  such an argument is drawn as any unset argument.
+  such an argument is drawn as any unset argument. An optional argument is
+  hidden until it is set unless the method's front matter shows it
+  (`arguments:`), so its `+` is seen only where it is shown.
+- **The parameters** are those of the function type, and of its result when that
+  is itself a function type
+  (`(first : Integer) -> ((second : Integer) -> Integer)` gives
+  `first-> second-> first`). An arrow inside a parameter's own type adds none. A
+  parameter's label is its name when it is an identifier the parser accepts as a
+  variable (`_item`, `élément`).
 - **The argument's name is quiet** beside the `+`: a required function argument
   is not drawn as a missing value. It is still a port: a function from another
   node can be connected to it.
-- **Names.** A parameter whose name a node of the graph already has takes the
-  first free number (`item1`), as does a second parameter of the same name: the
-  new function shadows nothing. The parameters of other nodes' functions are not
-  in scope and do not count, so two `map`s both get `item`.
+- **Names.** A parameter whose name the method already binds where the function
+  is written (a line's name, a parameter of the method, a function defined in
+  it, which is no node) takes the first free number (`item1`), as does a second
+  parameter of the same name: the new function shadows nothing. The parameters
+  of other nodes' functions are not in scope and do not count, so two `map`s
+  both get `item`.
 - **Its place in the call** is where the widget update of any argument puts a
   value: positional when the arguments before it are set, by name otherwise
   (`prices.fold function=accumulator-> item-> accumulator`). When an argument
   already follows it, the lambda is put in parentheses
   (`prices.map (item-> item) on_problems=..Ignore`), since an unparenthesised
-  lambda takes everything after its arrow.
+  lambda takes everything after its arrow. The same is done when an argument is
+  set after a function that has none, the new one or one the user wrote
+  (`insertPrefixArgument`): the function stays the node's function argument, and
+  its frame stays as it is, open or closed.
+- **The frame's state follows the line.** An edit of the text can make another
+  expression the line's root, one reused from an earlier state of the line. The
+  text sync gives the new root the outgoing root's `frame`, `frameCall` and
+  `frameSize`, clearing what the outgoing root does not have, and the line's id;
+  an outgoing root that stays in the tree gets a new id.
 
 ### Protocol and engine
 

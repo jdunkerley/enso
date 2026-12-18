@@ -248,7 +248,8 @@ render only its own slot content. The icon is already on the row, drawn by
 - `WidgetFunctionCreate.vue` — the `+` of an unset argument whose declared type
   is a function type (priority 104, inside `WidgetArgumentName`, whose name it
   leaves quiet: `.missing:has(> .WidgetFunctionCreate)`). It writes a function
-  that returns its first parameter and opens its frame, in one edit; see
+  that returns its first parameter and opens its frame, in one edit. Its input
+  match and score are `WidgetFunctionCreate/createMatch.ts`, unit-tested; see
   "Function frames" in `project-view/CLAUDE.md`. `WidgetFunctionFrame.vue` (103)
   then draws that argument.
 - `WidgetFileBrowser.vue` — a file, folder or `Enso_Secret` argument's dropdown:
