@@ -308,15 +308,29 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `anchor` (where a node made from the selected line goes) plus their copied
   offsets. Nodes placed together go down until each is clear of every line (at
   most nodes × lines passes). Pasted nodes' references to each other are renamed
-  in one pass, from the names they were copied with (`afterCreation`). **A
-  second press on the port an edge was started from** (`GraphEdges`'s
+  in one pass, from the names they were copied with (`afterCreation`), and only
+  after every pasted node has its new name: the nodes come in the order they
+  were selected in, so one may read another that comes after it. For the same
+  reason the lines are written so that each stands below the pasted lines it
+  reads (`inDependencyOrder`); nodes that read none of the others keep their
+  order. **A second press on the port an edge was started from** (`GraphEdges`'s
   `pressedAgainOnPort`: a double click never reaches the port's own handler, the
   edge interaction takes the press) asks for a node from the port, placed as
-  with Enter, not at the pointer. **An edge whose end is lifted and dropped on
-  empty space is disconnected in the creating edit**, not at the drop
-  (`graph.liftedEdgeTarget` hides it meanwhile; `scheduleCreateNode`'s
-  `inSameEdit` runs `graph.disconnectPortIn`): a refused creation leaves the
-  connection, a cancelled browser disconnects (`disconnectLiftedEdge`).
+  with Enter, not at the pointer. The press must hit the port: it is compared
+  with the first press in the scene (`startScenePosition`), not on the screen,
+  so after a pan or zoom a press where the port was is an ordinary drop. **An
+  edge whose end is lifted and dropped on empty space is disconnected in the
+  creating edit**, not at the drop (`graph.liftedEdge` hides it meanwhile;
+  `scheduleCreateNode`'s `inSameEdit` runs `graph.disconnectLiftedEdgeIn`): a
+  refused creation leaves the connection, a cancelled browser disconnects
+  (`disconnectLiftedEdge`). The lifted edge is kept with its source and its
+  port's code as they were at the drop, and is disconnected **only while it is
+  still that connection** (`graph.liftedEdgeStands`: the port has that code and
+  reads that binding); a port given another value meanwhile (the code editor
+  keeps an identifier's id) is left alone, silently, and the node is created all
+  the same. It is forgotten when the connection goes (its node deleted, its
+  frame closed) or the method is left, by an ordinary watcher in the store, and
+  only that edge is hidden: a newer connection into the port is drawn.
 - **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it

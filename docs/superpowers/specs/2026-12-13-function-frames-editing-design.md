@@ -163,7 +163,17 @@ After real-engine run 2 and review round 3 of #1005:
 - A second press on the output port an edge was started from (a double click, or
   two clicks further apart) makes a node from the port, placed as with Enter and
   the "add component" button: below its source, in a frame down the column. It
-  is no drop of the edge at the pointer. This holds on the main graph too.
+  is no drop of the edge at the pointer. This holds on the main graph too. The
+  press must be on the port: after the graph is panned or zoomed, a press where
+  the port was on the screen is an ordinary drop of the edge.
+- An edge whose end was lifted to ask for a node is disconnected, at commit or
+  cancel, only while it is still the connection it was at the drop: its port has
+  the same code and reads the same value. A port given another value while the
+  browser was open keeps it (the node is still created). Deleting the node,
+  closing the frame or leaving the method forgets the lifted edge.
+- Pasted nodes read each other whatever order they were selected in: every
+  pasted node is given its name first, then each expression is rewritten once,
+  and the lines are written so that each stands below the pasted lines it reads.
 - What a call calls is read only from what the engine reported for it. For a
   call the engine has said nothing of (it has not run, or its receiver failed)
   the move is refused, and the message says what to do: run the component first,
