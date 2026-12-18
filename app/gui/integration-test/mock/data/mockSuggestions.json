@@ -1773,7 +1773,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
@@ -1809,7 +1809,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
@@ -1853,7 +1853,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(accumulator : Standard.Base.Any.Any) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
