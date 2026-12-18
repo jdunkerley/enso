@@ -237,8 +237,9 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
           )
           if (!inserted.ok) {
             // Nothing was written: the edit is given up, and the user is told why.
-            argumentRefused.show(`Could not set the argument: ${inserted.error.payload}`)
-            return inserted
+            const reason = String(inserted.error.payload)
+            argumentRefused.show(`Could not set the argument: ${reason}`)
+            return Err(reason)
           }
         }
         return props.updateCallback({ edit, directInteraction })

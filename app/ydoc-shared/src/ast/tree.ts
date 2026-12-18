@@ -685,6 +685,9 @@ function syncYText(target: Y.Text, source: Y.Text) {
   }
 }
 
+/** The fields of a node's state, by name: every key of {@link NodeMetadataFields}. */
+const nodeStateKeys = [...nodeMetadataKeys] as (keyof NodeMetadataFields)[]
+
 /** A copy of a value held in metadata: plain data, never shared between two expressions. */
 function copyOfMetadataValue<T>(value: T): T {
   if (Array.isArray(value)) return value.map(copyOfMetadataValue) as T
@@ -716,7 +719,7 @@ function sameMetadataValue(a: unknown, b: unknown): boolean {
  */
 export function nodeStateOf(source: Pick<NodeMetadata, 'get'>): NodeMetadataFields {
   const state: Record<string, unknown> = {}
-  for (const key of nodeMetadataKeys) {
+  for (const key of nodeStateKeys) {
     const value = source.get(key)
     if (value !== undefined) state[key] = copyOfMetadataValue(value)
   }
@@ -742,9 +745,10 @@ export function syncNodeMetadata(target: MutableNodeMetadata, state: NodeMetadat
       key === 'visualization' ?
         visMetadataEquals(target.get('visualization'), state.visualization)
       : sameMetadataValue(target.get(key), value)
-    if (!same) target.set(key, copyOfMetadataValue(value))
+    if (!same)
+      target.set(key, copyOfMetadataValue(value) as (NodeMetadataFields & MetadataFields)[K])
   }
-  for (const key of nodeMetadataKeys) set(key)
+  for (const key of nodeStateKeys) set(key)
 }
 
 function rewriteFieldRefs<T extends TreeRefs, U extends TreeRefs>(
