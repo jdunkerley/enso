@@ -283,14 +283,15 @@ This is the frame as built in step 3 and approved by the owner.
   node's left, top and right edges are the frame's, and the frame's top corners
   take the node's radius. The frame is at least as wide as the node's natural
   content (measured apart from its stretched width, so the two cannot feed back
-  into each other), the room for the collapse arrow, its body nodes and the
-  bottom row. Closed, the node is exactly as it was.
+  into each other), its body nodes and the bottom row. Closed, the node is
+  exactly as it was.
 - **The node's row** reads left to right in argument order: icon and method
   name, the node's own arguments before the function argument (`fold`'s `0`),
   the function argument (its name as a quiet label, then the lambda's parameters
-  as the dark chips), the arguments after it (`map`'s `on_problems`), and at the
-  far right the collapse arrow. The step summary is not shown while open. A long
-  row makes the frame wider; it does not wrap.
+  as the dark chips, then the collapse arrow, pointing up), and the arguments
+  after it (`map`'s `on_problems`). Closed, the arrow points right and is at the
+  right end of the argument's pill. The step summary is not shown while open. A
+  long row makes the frame wider; it does not wrap.
 - **The parameter chips are the body's inputs**: the edges into the body start
   at the bottom of a chip, which is the bottom of the node's row. Each body line
   is a node (widgets, visualisation, hover), stacked below the row with a gap

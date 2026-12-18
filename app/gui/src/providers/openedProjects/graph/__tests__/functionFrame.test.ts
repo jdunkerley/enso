@@ -137,3 +137,34 @@ test('a call written in parentheses has the frame of its lambda argument', () =>
     'item',
   ])
 })
+
+test.each([
+  ['an expression', 'prices.map item->\n    scaled = item * 2\n    scaled + 1', 'node'],
+  ['an assignment', 'prices.map item->\n    item + 1\n    scaled = item * 2', 'none'],
+  ['a local function’s definition', 'prices.map item->\n    item + 1\n    scale n = n * 2', 'none'],
+])('the result is the last statement’s: after %s, %s', (_, code, kind) => {
+  expect(frameOf(code)?.result).toEqual({ kind })
+})
+
+test.each([
+  ['prices.map (~item)-> item * 2', '~item'],
+  ['prices.map ((~item : Integer) -> item * 2)', '~item'],
+  ['prices.map ((item : Integer) -> item * 2)', 'item'],
+  ['prices.map item-> item * 2', 'item'],
+])('the source of a parameter’s edges is the name it binds: `%s`', (code, pattern) => {
+  const frame = frameOf(code)
+  const input = frame?.inputs[0]
+  assert(input != null)
+  expect(input.pattern.code()).toBe(pattern)
+  expect(input.source).toBeInstanceOf(Ast.Ident)
+  expect(input.source.code()).toBe('item')
+})
+
+test.each(['prices.fold 0 (Just acc)-> item-> item', 'prices.fold 0 _-> item-> item'])(
+  'a parameter that is no plain name is its own source: `%s`',
+  (code) => {
+    const input = frameOf(code)?.inputs[0]
+    assert(input != null)
+    expect(input.source).toBe(input.pattern)
+  },
+)

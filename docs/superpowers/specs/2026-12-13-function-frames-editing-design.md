@@ -38,6 +38,13 @@ left or top edge or into the node's row: the drag stops there. Dragging a node
 across the frame's edge to move it in or out of the function is not part of this
 step (cut and paste does that).
 
+A body node that grows pushes the lines below it, as a node on the graph pushes
+its neighbours: resizing it, opening its visualization or a message appearing
+under it draws the lines it reaches lower, and they come back when it shrinks.
+Only growth pushes: a line dropped onto another simply overlaps it, as on the
+graph. A line being dragged is never moved by this, and pushes nothing until it
+is dropped (see "Positions").
+
 A frame that has never been edited looks as it does today: lines stacked top to
 bottom in code order.
 
@@ -48,7 +55,10 @@ that frame's body nodes only; one that starts outside selects outside nodes
 only, and the host node counts as outside. A selection therefore never mixes the
 two, and every action on a selection (delete, drag, copy, colour) has one
 meaning. Clicking the frame's empty area clears the selection, as clicking the
-canvas does.
+canvas does. A selected line that changes block while it is selected
+(re-indented into or out of a lambda by another client or in the code editor,
+keeping its id) would make a mixed selection: the selection keeps the nodes of
+its first node's scope and drops the rest.
 
 ### Editing a node
 
@@ -100,10 +110,20 @@ shows two nodes, with `scaled` wired to `return` and `rounded` unused. A last
 line that is any other expression is a node whose output feeds `return`, as
 today.
 
-If the function has no result (its last line is an assignment, after a
-deletion), `return` shows as unconnected and the host reports whatever the
-engine reports for that code. Deleting every line leaves the function returning
-its first parameter, the state "Creating a function" starts from.
+If the function has no result (its last line is an assignment, after a deletion,
+or a local function's definition: both return `Nothing`), `return` shows as
+unconnected, even when an expression comes before that line, and the host
+reports whatever the engine reports for that code. Deleting every line leaves
+the function returning its first parameter, the state "Creating a function"
+starts from. "Every line" means the body has no code left at all: a line drawn
+as no node, such as a local function's definition (`scale n = n * 2`), stays,
+and then only the selected lines go. The parameter returned is the first one the
+body can name, written as its name: its pattern is a plain name (`item`, a
+suspended `~item` returns `item`, `(item : Integer)` returns `item`), not a
+wildcard nor a pattern such as `Just item` or a constructor (`Just`, `État`: any
+type or constructor identifier), and no later parameter binds that name again
+(in `x-> x->` it is the second `x`; in `acc-> (Just acc)->` neither). With none,
+the function returns `Nothing`.
 
 ### Creating a function
 
@@ -150,6 +170,13 @@ moved into or out of a function.
   by double-click, and is left out of "collapse into a function". Tidy up treats
   the node and its frame as one box and does not move body nodes.
 - The MCP graph tools keep reporting and editing the host, not body lines.
+- Displacement and the placement of new nodes are as before. Opening or growing
+  a frame pushes its neighbours aside as it does today. Dragging the host of an
+  open frame over other nodes, or dropping or creating a node on an open frame's
+  area, leaves them overlapping the frame: such a node is drawn above the
+  frame's body nodes and takes their clicks until it is moved. A rule that keeps
+  an open frame's area clear is kept on the branch `feat/frame-keep-clear` for a
+  later PR with its own design.
 
 ## Design
 
@@ -173,24 +200,46 @@ from the nodes they are given instead of assuming the method body:
   For a frame it first makes the lambda's body a block if it is a single
   expression, then applies the placement rule under "Adding a node".
 - **Code order and reordering** work within a block. For an edge from outside
-  into a body node, the node that is ordered is the host.
+  into a body node, the node that is ordered is the host. A reorder that would
+  change what the code means is refused, with nothing changed and a message, as
+  a cycle is: when any name of the method would refer to another binding (a line
+  moved below a line of its block that binds a name it reads), or the block
+  would return another line's value (another line would become its last
+  expression). This holds for a method's body too.
 - **Dependents** include body-to-body uses within a frame (today they are
   deliberately mapped to the host).
 - **Deletion** removes the line from its own block. The result of emptying a
-  body is the pass-through lambda.
+  body (no statement left in the lambda's block) is the pass-through lambda.
 
 `generateLocallyUniqueIdent` already covers every binding in the method, lambdas
 included, so new names do not clash.
 
 ### Read-only becomes the exception
 
-`nodeReadonly.ts` and the store's refusals of body targets stay as the
-mechanism, but a body node is no longer read-only. The remaining refusals are
-listed by action, not by node kind: entering, collapsing, holding a frame, the
-record toggle, and the MCP tools. Each guard added in step 3 is either removed
-or narrowed to one of those; the plan lists them one by one from the survey of
-2026-12-13 (`GraphNode.vue`, `ComponentWidgetTree.vue`, `GraphEditor.vue`,
-`GraphEdges.vue`, `GraphEdge.vue`, the store's write entry points).
+A body node is not read-only, and there is no read-only flag: `nodeReadonly.ts`
+is deleted, and widget, code, comment, colour, visualization, move, delete and
+connect go through the same paths as on the main graph. What a body node does
+not offer is switched off per action, where that action is:
+
+- **Entering** the node: `GraphNode.vue` (double-click; `component.enterNode`
+  unavailable) and the global enter action in `GraphEditor.vue`.
+- **The node menu** (`NOT_IN_FRAME` in `GraphNode.vue`): no enter, create node,
+  collapse or tidy up.
+- **Tidy up** by the keyboard shortcut: `useGraphTidy.ts` does nothing when a
+  frame line is selected (`buildTidyModel` also never lays out a frame line).
+- **Collapsing**: the menu above; `collapsing.ts` counts a frame line as its
+  host.
+- **The record toggle**: `GraphNode.vue`.
+- **Creating a node from a body node** (step E2): `GraphNode.vue`
+  (`createNodes`, the pop-out drag), `GraphEditor.vue` (`createNodesFromSource`,
+  `createNodeFromPort`, a drop of a frame value on empty space,
+  `openComponentBrowser` with frame lines selected) and the `+` under the output
+  port (`GraphNodeOutputPorts.vue`).
+- **A frame of a body line** (nested frames): `setNodeFrame` and
+  `setNodeFrameSize` in the store ignore a body node.
+- **Placement and displacement**: the automatic placement and the displacement
+  never see a body node; its frame lays it out.
+- **The MCP tools** see only the host (`mcp/*Tools.ts`).
 
 ### Positions
 
@@ -205,13 +254,74 @@ position.
   consumer of positions (edges, selection, snapping, placement) is unchanged;
   `frames.ts` converts in both directions.
 - A body node with no stored position is placed by the present automatic stack,
-  below the nodes that have one. Nothing is written until the user moves a node
-  or creates one.
+  below the nodes that have one. Nothing is written until the user moves a node,
+  creates one, or sets a line's height, colour or display mode: the file keeps a
+  node's metadata only with its position, so that first write saves the frame's
+  places with it. A saved place is where the line belongs when nothing has
+  grown, and growth is always draw-only: each unplaced line is saved at its
+  place in the stack laid out at bare sizes (no visualization, no message, the
+  height the user gave the line), from which the make-room pass draws it where
+  it is drawn now, so the save moves nothing and a pushed line comes back when
+  the line that grew shrinks.
+- A saved place in a frame is marked as one (`inFrame: true` beside `x` and `y`,
+  and `"inFrame": true` in the file's `position`, after `vector`); a scene
+  position has no marker, so a main-graph file keeps its bytes. Every reader
+  goes by the marker, not by where the line is now: a position whose marker does
+  not match the node's block is no position for it. So a line that changes block
+  keeping its id (re-indented into or out of a lambda, with its frame open or
+  closed, before or after a save and reload) counts as unplaced in its new
+  block, and nothing is written merely because it moved: a line that enters a
+  frame is stacked (its first metadata write saves the stacked place, marked,
+  over the old one), and a line that leaves one is placed by the normal
+  placement of new nodes. A line that goes back to the block its unmarked scene
+  position was saved in (out of a lambda it entered without being given a place)
+  is drawn at that position again.
 - `layoutFrame` takes the nodes' places as input instead of deciding them, and
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.
 - New nodes are placed by the existing placement code (below their source, or at
   the pointer), in the frame's coordinates.
+- A line's **saved place** is where the user put it; where it is **drawn** may
+  be lower, as a displaced node is drawn away from its home
+  (`2026-11-13-node-displacement-design.md`). `layoutFrame` draws a placed line
+  `B` below a placed line `A` when `B`'s saved top is at least the base node
+  height (32 px, `BODY_ROW_HEIGHT`) below `A`'s, their boxes share some width,
+  and `A`'s box as drawn (node, visualization and message, as `boxSize` measures
+  it) reaches `B` with the gap `B` had below `A`'s row, capped at 40 px (the
+  stack's gap between lines). `B` is then drawn just that gap below `A`'s box,
+  and a line drawn lower pushes in turn; the lines are visited from the top.
+  Nothing is written: when `A` shrinks, `B` is drawn at its saved place again.
+  The frame's content size, the stack of unplaced lines, the edges and the
+  `return` edge all follow the drawn places, and a frame grown by a push pushes
+  the nodes around it as any frame growth does.
+  - **Why the row decides.** The layout knows only places and current sizes. A
+    line put _onto_ `A`'s row (its top within `A`'s first 32 px) is a drop on
+    `A` and overlaps it, as a node dropped on a node does on the graph; a line
+    put below `A`'s row was placed below `A`, so whatever of `A` reaches it
+    later (a resized height beyond the base, a visualization, a message) is
+    growth. A line dropped onto `A`'s visualization or message, below its row,
+    is drawn below them: that part of `A` is growth by this rule.
+  - **Dragging.** A dragged line neither pushes nor is pushed until it is
+    dropped: it stays under the pointer, and the other lines do not move while
+    it travels over them. The lines it was pushing are drawn at their saved
+    places from the start of the drag, and are pushed again at the drop if the
+    dropped line still reaches them.
+  - **What a drag saves.** A drag starts from where the line is _drawn_: a line
+    drawn below its saved place (pushed) is taken from there, so it does not
+    jump under the pointer. While it moves, nothing of the frame is saved: the
+    dragged lines and the frame's lines with no saved place have draft places
+    (`useFrames`), which the layout uses instead of the saved ones (a line with
+    no place has its place in the stack, which the drop will save, and is drawn
+    as a placed line is). At the drop, a line that ended away from where it
+    started is saved where it was dropped (drawn place at the start plus the
+    pointer's offset), with the places of the frame's unplaced lines, in one
+    undo step. A drag with no net movement (a click) or a cancelled one writes
+    nothing and leaves no undo step: every line keeps the saved place, or the
+    absence of one, it had, and a pushed line is drawn pushed again.
+  - Lines with no saved place are stacked as before, below the placed lines, at
+    their bare sizes; the make-room pass draws the stack, so a line's growth
+    pushes the stacked lines below it by the same rule (40 px below it, as the
+    stack's gap).
 
 ### `return`
 
@@ -229,9 +339,12 @@ dropping another value on it, and dropping it on nothing leaves it as it was.
 Connecting has no scope check today; step 3 prevents wrong edges only by
 refusing body nodes altogether. Add the check where a drop is validated
 (`GraphEdges.vue`, `isPortEnabled`): the source's block must be the target's
-block or enclose it. The component browser's lookup of the source's type
-(`getIdentDefiningNode`) gains the body-bound names, whose values and types
-already come from the call sample through `getExpressionInfo`.
+block or enclose it. The target's block is that of the port: a port of the host
+inside its open body, in a line drawn as no node (a local function's
+definition), is in the frame. A parameter's edges start at the name it binds
+(`item` in `~item` or `(~item : Integer)`). The component browser's lookup of
+the source's type (`getIdentDefiningNode`) gains the body-bound names, whose
+values and types already come from the call sample through `getExpressionInfo`.
 
 ### Creating the lambda
 

@@ -64,16 +64,6 @@ const connectedSourceNode = computed(
     (edge.source && (graph.getSourceNodeId(edge.source) ?? graph.frameInputHosts.get(edge.source))),
 )
 
-/**
- * An edge from a function frame's input chip or into a node inside a frame: the frame is
- * read-only, so the edge cannot be clicked to disconnect or edit it.
- */
-const isReadOnlyFrameEdge = computed(() => {
-  if (edge.source != null && graph.frameInputHosts.has(edge.source)) return true
-  const target = targetNode.value
-  return target != null && graph.db.nodeIdToNode.get(target)?.frameHost != null
-})
-
 const sourceNode = computed(() => {
   if (connectedSourceNode.value) {
     return connectedSourceNode.value
@@ -411,7 +401,7 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
           :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
         />
         <path
-          v-if="isConnected(edge) && !isReadOnlyFrameEdge"
+          v-if="isConnected(edge)"
           :d="basePath"
           class="edge io clickable"
           :data-testid="edgeIsBroken ? 'broken-edge' : null"

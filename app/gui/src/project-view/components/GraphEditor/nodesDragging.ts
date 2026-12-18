@@ -27,8 +27,8 @@ interface PartialVec2 {
 }
 
 /**
- * The ids of the nodes dragged nodes snap to: the others, except the lines of a function frame,
- * which only their frame places.
+ * The ids of the nodes dragged nodes snap to: the others of their block, the lines of the frame of
+ * `frameHost` or, when it is `undefined`, the nodes of the main graph.
  */
 export function snapTargets(
   nodes: {
@@ -36,8 +36,12 @@ export function snapTargets(
     get(id: NodeId): { frameHost: NodeId | undefined } | undefined
   },
   dragged: { has(id: NodeId): boolean },
+  frameHost: NodeId | undefined,
 ): Iterable<NodeId> {
-  return iter.filter(nodes.keys(), (id) => !dragged.has(id) && nodes.get(id)?.frameHost == null)
+  return iter.filter(
+    nodes.keys(),
+    (id) => !dragged.has(id) && nodes.get(id)?.frameHost === frameHost,
+  )
 }
 
 /**
@@ -151,6 +155,8 @@ export function useNodesDragging() {
   interface DraggedNode {
     initialPos: Vec2
     currentPos: Vec2
+    /** The least position the node may be moved to (the edges of its frame), if any. */
+    floor: Vec2 | undefined
   }
   class CurrentDrag {
     draggedNodes: Map<NodeId, DraggedNode>
@@ -170,12 +176,21 @@ export function useNodesDragging() {
         const ids = selection?.isSelected(movedId) ? selection.selected : [movedId]
         for (const id of ids) {
           const node = graph.value.db.nodeIdToNode.get(id)
-          if (node != null) yield [id, { initialPos: node.position, currentPos: node.position }]
+          if (node != null)
+            yield [
+              id,
+              {
+                initialPos: node.position,
+                currentPos: node.position,
+                floor: graph.value.nodePositionFloor(id),
+              },
+            ]
         }
       }
       this.draggedNodes = new Map(draggedNodes())
-      // A frame growing meanwhile must not push them from under the pointer.
-      graph.value.setNodesDragged(this.draggedNodes.keys())
+      // A frame growing meanwhile must not push them from under the pointer. Each starts from
+      // where it is drawn.
+      graph.value.startNodesDrag(this.draggedNodes.keys())
       this.grid = this.createSnapGrid()
       offset.value = Vec2.Zero
       snapXTarget.value = 0
@@ -215,16 +230,14 @@ export function useNodesDragging() {
       this.stopPositionUpdate()
       try {
         this.updateNodesPosition()
-        graph.value.setNodesDragged([])
         // The drag is over: the nodes the dragged ones were pushing return, and a dragged node
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
-        // nowhere) was not moved by hand, and keeps its home.
-        graph.value.setNodePositions(
-          Array.from(this.draggedNodes)
-            .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
-            .map(([id, dragged]) => [id, dragged.currentPos] as const),
-        )
+        // nowhere) was not moved by hand, and keeps its home; a line of a frame keeps its place.
+        const moved = Array.from(this.draggedNodes)
+          .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
+          .map(([id, dragged]) => [id, dragged.currentPos] as const)
+        graph.value.endNodesDrag(moved)
       } finally {
         this.releaseUndoStep()
       }
@@ -241,7 +254,8 @@ export function useNodesDragging() {
       try {
         this.updateNodesPosition()
       } finally {
-        graph.value.setNodesDragged([])
+        // Nothing was moved by hand; a line of a frame was never written.
+        graph.value.endNodesDrag([])
         this.releaseUndoStep()
       }
     }
@@ -249,13 +263,30 @@ export function useNodesDragging() {
     /** Drop the drag without writing anything: the editor is going away. */
     abandon(): void {
       this.stopPositionUpdate()
-      graph.value.setNodesDragged([])
+      graph.value.endNodesDrag([])
       this.releaseUndoStep()
     }
 
+    /**
+     * The offset the nodes are moved by: the pointer's, held back where a node in a frame would
+     * leave it through its left or top edge (the drag stops there, for every dragged node alike).
+     */
+    private clampedOffset(offset: Vec2): Vec2 {
+      let { x, y } = offset
+      for (const { initialPos, floor } of this.draggedNodes.values()) {
+        if (floor == null) continue
+        x = Math.max(x, floor.x - initialPos.x)
+        y = Math.max(y, floor.y - initialPos.y)
+      }
+      return new Vec2(x, y)
+    }
+
     private createSnapGrid() {
+      const [first] = this.draggedNodes.keys()
+      const frameHost =
+        first != null ? graph.value.db.nodeIdToNode.get(first)?.frameHost : undefined
       const nonDraggedRects = computed(() => {
-        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes)
+        const targets = snapTargets(graph.value.db.nodeIdToNode, this.draggedNodes, frameHost)
         return Array.from(targets, (id) => graph.value.nodeRects.get(id)!)
       })
       return new SnapGrid(nonDraggedRects)
@@ -263,6 +294,7 @@ export function useNodesDragging() {
 
     private updateNodesPosition() {
       module.value.batchEdits(() => {
+        const moves: [NodeId, Vec2][] = []
         for (const [id, dragged] of this.draggedNodes) {
           const node = graph.value.db.nodeIdToNode.get(id)
           if (node == null) continue
@@ -270,10 +302,11 @@ export function useNodesDragging() {
           if (node.position.distanceSquared(dragged.currentPos) > 1.0) {
             this.draggedNodes.delete(id)
           } else {
-            dragged.currentPos = dragged.initialPos.add(snappedOffset.value)
-            graph.value.setNodePosition(id, dragged.currentPos)
+            dragged.currentPos = dragged.initialPos.add(this.clampedOffset(snappedOffset.value))
+            moves.push([id, dragged.currentPos])
           }
         }
+        graph.value.dragNodePositions(moves)
       })
     }
   }

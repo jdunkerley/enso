@@ -1,4 +1,5 @@
 /** @file Where the parts of an open function frame are drawn, given its host node's box. */
+import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 
@@ -60,8 +61,6 @@ const RETURN_GAP = 36
  * `return` chip keeps the same gap from the frame's right edge.
  */
 export const FRAME_RETURN_INSET = 4
-/** Room at the right end of the node's row for the frame's collapse arrow (16px, with its gaps). */
-export const FRAME_ARROW_ROOM = 28
 /**
  * The resize grip in the frame's bottom-right corner: a square of this side, hanging
  * `FRAME_GRIP_OUTSET` out of the corner, so that the part inside the frame is the `return` chip's
@@ -73,10 +72,30 @@ export const FRAME_GRIP_OUTSET = 16
 export const MAX_FRAME_SIDE = 20000
 /** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
 export const FRAME_BORDER_WIDTH = 2
+/**
+ * The least `x` of a body node's place the GUI saves (relative to the frame's content origin): its
+ * left edge is clear of the frame's border. Never zero, so that a saved `(0, 0)` always means the
+ * file's placeholder for a node with no position (see `bodyPositionFromMetadata`).
+ */
+export const BODY_MIN_X = FRAME_BORDER_WIDTH
 /** The `return` chip's label. */
 export const RETURN_LABEL = 'return'
 /** A body node's size until it is measured. */
 export const DEFAULT_BODY_NODE_SIZE = new Vec2(160, 32)
+/**
+ * The part of a body node's box that never pushes another line: the node's row at its base height
+ * (`--node-base-height`). What is below it (a resized node's extra height, its visualization, its
+ * message) is growth, and pushes down the lines placed below the row (see {@link layoutFrame}); a
+ * line put onto the row itself simply overlaps it, as a node dropped on a node does on the graph.
+ */
+export const BODY_ROW_HEIGHT = DEFAULT_BODY_NODE_SIZE.y
+/**
+ * The largest gap a pushed line keeps below the line pushing it: the stack's gap between lines, so
+ * that a grown line pushes the stacked lines below it exactly as far as the stack at their drawn
+ * sizes would put them, and saving the stack's places moves no line.
+ */
+export const BODY_PUSH_GAP = BODY_GAP
+const EPS = 1e-6
 
 /**
  * The size of a host node's box as the graph sees it (selection, fitting to the view, tidy up): the
@@ -140,7 +159,19 @@ export interface FrameLayoutInput {
 
 /** One body node of a frame. */
 export interface FrameLayoutBodyNode {
+  /** The node's measured size with its visualization. */
   size: Vec2 | undefined
+  /**
+   * The node's measured size without its visualization (with the height the user gave it): what
+   * the stack is laid out with, so that a line's growth is drawn by the make-room pass and never
+   * moves a stacked line's place. Defaults to `size`.
+   */
+  bareSize?: Vec2 | undefined
+  /**
+   * The node's saved place, relative to the frame's content origin (the top-left of the area under
+   * the node's row). A negative coordinate counts as zero. A node without one is stacked.
+   */
+  position?: Vec2 | undefined
   /**
    * Whether the node has a message below it. The frame reserves its height and, when `messageWidth`
    * is known, its width, so the message is never drawn across the frame's border or the edge below.
@@ -148,6 +179,11 @@ export interface FrameLayoutBodyNode {
   hasMessage?: boolean | undefined
   /** The measured width of the node's message, if it is shown in full. */
   messageWidth?: number | undefined
+  /**
+   * Whether the user is dragging the node: it is drawn at its place (under the pointer), and pushes
+   * no other line until it is dropped.
+   */
+  dragged?: boolean | undefined
 }
 
 /** Where the parts of a frame are, in scene coordinates. */
@@ -170,8 +206,22 @@ export interface FrameLayout {
   inputs: Rect[]
   /** The length of each parameter's stem, from the bottom of its chip to where its edge starts. */
   inputStems: number[]
-  /** One position (top-left) per body node. */
+  /**
+   * One position (top-left) per body node: where it is drawn. A node with a saved place is drawn
+   * there, or below it when a line above has grown into it (see {@link layoutFrame}).
+   */
   body: Vec2[]
+  /**
+   * One place per body node, relative to the content origin: where it is when nothing has grown,
+   * before the make-room pass draws it below the lines grown into it. A node's saved place, or for
+   * the others their place in the stack laid out at their bare sizes.
+   */
+  places: Vec2[]
+  /**
+   * The frame's content origin: the top-left of the area under the node's row, which the saved
+   * places of the body nodes are relative to.
+   */
+  contentOrigin: Vec2
   /**
    * The `return` chip, docked on the frame's bottom edge at its right end: its bottom edge is the
    * frame's, and its right edge is the node-icon inset from the frame's right edge. The edge from
@@ -192,16 +242,28 @@ export interface FrameLayout {
 /**
  * Lay out an open frame attached to its host: the host node spans the frame, flush with its top,
  * left and right edges, and is its header; its row holds the parameter chips, so they are not laid
- * out here, only reported by where they are measured. Below the row come the body nodes, stacked
- * in code order from the row's bottom edge plus a gap for the chips' edges. A body node with a saved
- * position is put there, relative to the frame's top-left corner, but never left of the padding nor
- * above the body's area (a saved position may come from when the line was an ordinary node). The
- * `return` chip and the call picker are docked on the frame's bottom edge, `return` at the right
- * end. The frame is at least as wide as the node's natural content with the collapse arrow, as its
- * body nodes and as the bottom row, and at least as tall as the body with `return`; the user's size
- * can only make it larger. The host's output port is on the frame's bottom edge, under the node's
- * own port's x; nothing inside the frame is linked to it. The host's message and visualization hang
- * below the frame, in that order: they describe the result of the whole call.
+ * out here, only reported by where they are measured. Below the row come the body nodes: a node
+ * with a saved place is put there, relative to the content origin (the left end of the row's bottom
+ * edge), never left of it or above it; the others are stacked in code order below them, or from the
+ * row's bottom edge plus a gap for the chips' edges when none has a place. The stack is laid out
+ * with every line at its bare size (no visualization, no message), below the placed lines as they
+ * are at their bare sizes: the stack's places are those of a frame where nothing has grown.
+ *
+ * A placed node is drawn lower than its place when a line above it has grown into it, as a node
+ * on the graph is pushed from its home: a line `A` pushes a line `B` when `B`'s place is at least
+ * {@link BODY_ROW_HEIGHT} below `A`'s (it was put below `A`'s row, not onto it), their boxes
+ * share some width, and `A`'s box as drawn (node, visualization and message) reaches `B` with the
+ * gap `B` had below `A`'s row, up to {@link BODY_PUSH_GAP}; `B` is then drawn just that far below
+ * `A`'s box. A line drawn lower pushes in turn. Nothing is saved: when `A` shrinks, `B` is drawn at
+ * its place again. A dragged line neither pushes nor is pushed. The stacked lines are drawn by the
+ * same pass, from their places in the stack, so that a frame drawn from saved places equal to the
+ * stack's is drawn exactly as the stack is. The `return` chip and the call picker are docked on
+ * the frame's bottom edge, `return` at the right end. The frame is at least as wide as the node's
+ * natural content, as its body nodes and as the bottom row, and at least as
+ * tall as the body with `return`; the user's size can only make it larger. The host's output port
+ * is on the frame's bottom edge, under the node's own port's x; nothing inside the frame is linked
+ * to it. The host's message and visualization hang below the frame, in that order: they describe
+ * the result of the whole call.
  */
 export function layoutFrame({
   hostNode,
@@ -225,24 +287,54 @@ export function layoutFrame({
   })
   // Relative to the frame's top edge, which is the node's.
   const bodyTop = rowHeight + BODY_TOP_GAP + FRAME_STEM_STAGGER * Math.max(0, inputCount - 1)
-  let stackY = bodyTop
-  const relative = body.map(({ size, hasMessage, messageWidth }) => {
+  const boxSize = ({ size, hasMessage, messageWidth }: FrameLayoutBodyNode) => {
     const node = size ?? DEFAULT_BODY_NODE_SIZE
-    const nodeSize = new Vec2(
+    return new Vec2(
       hasMessage && messageWidth ? Math.max(node.x, messageWidth) : node.x,
       hasMessage ? node.y + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT : node.y,
     )
+  }
+  const bareBoxSize = ({ size, bareSize }: FrameLayoutBodyNode) =>
+    bareSize ?? size ?? DEFAULT_BODY_NODE_SIZE
+  const savedPlaces = body.map((node) =>
+    node.position ?
+      new Vec2(Math.max(0, node.position.x), rowHeight + Math.max(0, node.position.y))
+    : undefined,
+  )
+  // The placed nodes at their bare sizes: the nodes without a place are stacked below them.
+  const placedBare = pushGrown(
+    body.map((node, index) => {
+      const place = savedPlaces[index]
+      return place && { rect: new Rect(place, bareBoxSize(node)), dragged: node.dragged ?? false }
+    }),
+  )
+  let stackY = Math.max(bodyTop, ...placedBare.map((rect) => (rect ? rect.bottom + BODY_GAP : 0)))
+  const places = body.map((node, index) => {
+    const known = savedPlaces[index]
+    if (known) return known
     const pos = new Vec2(BODY_LEFT, stackY)
-    stackY += nodeSize.y + BODY_GAP
-    return { rect: new Rect(pos, nodeSize), node }
+    stackY += bareBoxSize(node).y + BODY_GAP
+    return pos
   })
-  const bodyBottom = Math.max(stackY - BODY_GAP, ...relative.map(({ rect }) => rect.bottom))
+  const relative = pushGrown(
+    body.map((node, index) => ({
+      rect: new Rect(places[index]!, boxSize(node)),
+      dragged: node.dragged ?? false,
+    })),
+  ).map((rect) => {
+    assert(rect != null)
+    return { rect }
+  })
+  const bodyBottom = Math.max(
+    relative.length > 0 ? 0 : bodyTop - BODY_GAP,
+    ...relative.map(({ rect }) => rect.bottom),
+  )
   const bodyRight = Math.max(0, ...relative.map(({ rect }) => rect.right))
   const returnWidth = chipWidth(RETURN_LABEL)
   const bottomRow =
     FRAME_PADDING_X + CONTROLS_WIDTH + CONTROLS_GAP + returnWidth + FRAME_RETURN_INSET
   const contentSize = new Vec2(
-    Math.max(hostNode.width + FRAME_ARROW_ROOM, bodyRight + FRAME_PADDING_X, bottomRow),
+    Math.max(hostNode.width, bodyRight + FRAME_PADDING_X, bottomRow),
     bodyBottom + RETURN_GAP + CHIP_HEIGHT,
   )
   const size = new Vec2(
@@ -264,9 +356,40 @@ export function layoutFrame({
     inputs,
     inputStems: inputs.map((_, index) => stemLength(index)),
     body: relative.map(({ rect }) => origin.add(rect.pos)),
+    places: places.map((place) => place.sub(new Vec2(0, rowHeight))),
+    contentOrigin: origin.add(new Vec2(0, rowHeight)),
     returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
     hostMessageTop,
     hostVisualizationTop: bottom + HOST_VISUALIZATION_GAP,
     bottom,
   }
+}
+
+/**
+ * The rectangles of the body nodes given (with a place) as drawn: each at its place, moved down
+ * below the lines above it that have grown into it (see {@link layoutFrame}). The lines are visited
+ * from the top, so a line's pushers are drawn where they end up before it is.
+ */
+function pushGrown(
+  placed: readonly ({ rect: Rect; dragged: boolean } | undefined)[],
+): (Rect | undefined)[] {
+  const drawn: (Rect | undefined)[] = placed.map((line) => line?.rect)
+  const order = placed
+    .flatMap((line, index) => (line && !line.dragged ? [{ home: line.rect, index }] : []))
+    .sort((a, b) => a.home.top - b.home.top || a.index - b.index)
+  const done: { home: Rect; now: Rect }[] = []
+  for (const { home, index } of order) {
+    let top = home.top
+    for (const pusher of done) {
+      const below = home.top - (pusher.home.top + BODY_ROW_HEIGHT)
+      if (below < -EPS) continue
+      const sharesWidth = pusher.now.left < home.right - EPS && home.left < pusher.now.right - EPS
+      if (!sharesWidth) continue
+      top = Math.max(top, pusher.now.bottom + Math.min(BODY_PUSH_GAP, Math.max(0, below)))
+    }
+    const now = top === home.top ? home : new Rect(new Vec2(home.left, top), home.size)
+    drawn[index] = now
+    done.push({ home, now })
+  }
+  return drawn
 }

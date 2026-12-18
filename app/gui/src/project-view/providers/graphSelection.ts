@@ -4,6 +4,7 @@ import { proxyRefs } from '$/utils/reactivity'
 import type { NavigatorComposable } from '@/composables/navigator'
 import { useGraphHover, useSelection, type SelectionOptions } from '@/composables/selection'
 import { createContextStore } from '@/providers'
+import type { PortId } from '@/providers/portInfo'
 import type { Rect } from '@/util/data/rect'
 import { ref } from 'vue'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
@@ -15,7 +16,8 @@ export const [provideGraphSelection, useGraphSelection] = createContextStore(
   (
     navigator: NavigatorComposable,
     nodeRects: Map<NodeId, Rect>,
-    isPortEnabled,
+    isPortDrawn: (port: PortId) => boolean,
+    isPortEnabled: (port: PortId) => boolean,
     options: SelectionOptions<NodeId, ExternalId>,
   ) => {
     const nodeSelection = useSelection(navigator, nodeRects, {
@@ -34,7 +36,7 @@ export const [provideGraphSelection, useGraphSelection] = createContextStore(
         nodeSelection.deselectAll()
       },
       selectedEdge,
-      ...useGraphHover(isPortEnabled),
+      ...useGraphHover(isPortDrawn, isPortEnabled),
     })
   },
 )

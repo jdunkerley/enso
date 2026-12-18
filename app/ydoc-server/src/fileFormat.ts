@@ -43,10 +43,20 @@ const displaced = z.object({
 export type NodeMetadata = z.infer<typeof nodeMetadata>
 const nodeMetadata = z
   .object({
-    position: z.object({ vector }).catch((ctx) => {
-      printError(ctx)
-      return { vector: [0, 0] satisfies Vector }
-    }),
+    position: z
+      .object({
+        vector,
+        // A place in a function frame, relative to the frame (see `NodePositionMetadata.inFrame`).
+        // A malformed marker drops only the marker.
+        inFrame: z
+          .literal(true)
+          .optional()
+          .catch(() => undefined),
+      })
+      .catch((ctx) => {
+        printError(ctx)
+        return { vector: [0, 0] satisfies Vector }
+      }),
     visualization: visualizationMetadata.optional().catch(() => undefined),
     colorOverride: z.string().optional(),
     displayMode: z.enum(['expanded', 'collapsed']).optional(),

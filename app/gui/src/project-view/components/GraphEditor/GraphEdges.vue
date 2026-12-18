@@ -84,12 +84,16 @@ function edgeInteractionClick() {
   }
   const target = graph.value.mouseEditedEdge.target ?? selection?.hoveredPort
   const targetNode = target && graph.value.getPortNodeId(target)
-  // The body of a function frame is read-only: an edge is neither made to nor from its nodes (a drop
-  // on one is not a drop on the empty graph either: it opens no node).
+  // A value that cannot be used where it is dropped (see `GraphStore.canConnect`: a value of a
+  // function frame's body outside it or in another frame, a host's value in its own frame, a value
+  // whose name means another binding there) changes nothing, dropped on a port that refuses it or
+  // anywhere else on a node that cannot take it. Such a drop is never one on the empty graph: it
+  // ends the drag, and an edge whose end was being moved keeps its connection.
+  const refused = graph.value.mouseEditedEdge.target == null ? selection?.refusedPort : undefined
+  const droppedOn = targetNode ?? selection?.hoveredNode
   if (
-    graph.value.isFrameBodyNode(sourceNode) ||
-    graph.value.isFrameBodyNode(targetNode) ||
-    graph.value.isFrameBodyNode(selection?.hoveredNode)
+    source != null &&
+    (refused != null || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
   ) {
     graph.value.mouseEditedEdge = undefined
     return true
@@ -112,7 +116,6 @@ function edgeInteractionClick() {
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
 
 async function disconnectEdge(target: PortId) {
-  if (graph.value.isFrameBodyNode(graph.value.getPortNodeId(target))) return
   const result = await module.value.edit(async (edit) => {
     const updateResult = await graph.value.updatePortValue(target, undefined, edit, false)
     if (!updateResult.ok) {
@@ -134,17 +137,29 @@ async function createEdge(source: AstId, target: PortId) {
 
   const sourceNode = graph_.getSourceNodeId(source)
   const targetNode = graph_.getPortNodeId(target)
-  if (sourceNode == null || targetNode == null) {
+  // A function frame's parameter is no node: it is defined before every line of the body, so
+  // nothing is reordered for it.
+  const isParameter = graph_.frameInputHosts.has(source)
+  if ((sourceNode == null && !isParameter) || targetNode == null) {
     return console.error(`Failed to connect edge, source or target node not found.`)
   }
-  // Also the direct edit below: the body of a frame is never edited by connecting.
-  if (graph_.isFrameBodyNode(sourceNode) || graph_.isFrameBodyNode(targetNode)) return
+  // Also the direct edit below: a value is never connected where it is not in scope.
+  if (!graph.value.canConnect(source, targetNode, target)) return
 
   const result = await module.value.edit(async (edit) => {
-    const reorderResult = graph_.ensureCorrectNodeOrder(edit, sourceNode, targetNode)
-    if (reorderResult === 'circular') {
-      // Creating this edge would create a circular dependency. Prevent that and display error.
-      const err = Err('Could not connect due to circular dependency')
+    const reorderResult =
+      sourceNode != null ? graph_.ensureCorrectNodeOrder(edit, sourceNode, targetNode) : false
+    const refusal =
+      reorderResult === 'circular' ? 'Could not connect due to circular dependency'
+      : reorderResult === 'rebinds' ?
+        'Could not connect: the lines it needs moved would read a different value of a name'
+      : reorderResult === 'changesResult' ?
+        'Could not connect: the lines it needs moved would change what the function returns'
+      : undefined
+    if (refusal != null) {
+      // No order of the lines makes this edge without changing what the code means. Prevent that
+      // and display error.
+      const err = Err(refusal)
       connectionToast.show(err.error.payload)
       return err
     } else {
@@ -153,7 +168,7 @@ async function createEdge(source: AstId, target: PortId) {
         projectNames.value.parseProjectPathRaw(graph_.getPortExpectedType(target) ?? ''),
         undefined,
       )
-      const connectionType = graph_.db.getExpressionInfo(sourceNode)?.typeInfo
+      const connectionType = graph_.db.getExpressionInfo(sourceNode ?? source)?.typeInfo
       // Check if type cast to the target type is both possible and necessary.
       const findCompatibleType = (
         list: ProjectPath[] | undefined,
@@ -202,16 +217,10 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
-// A node inside a function frame is read-only and offers no output port to drag a connection from.
 // A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
 // it there).
 const nodeIdsWithOutputPorts = computed(() =>
-  [...graph.value.db.nodeOutputPorts.allForward()]
-    .map(([id]) => id)
-    .filter((id) => {
-      const node = graph.value.db.nodeIdToNode.get(id)
-      return node?.frameHost == null
-    }),
+  [...graph.value.db.nodeOutputPorts.allForward()].map(([id]) => id),
 )
 
 function createNewNodeFromPort(id: AstId) {

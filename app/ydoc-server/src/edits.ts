@@ -156,7 +156,11 @@ export function nodeMetadataToFile(
   if (!pos) return undefined
   // Key order is part of the file format: new keys go last so existing files keep their bytes.
   return {
-    position: { vector: [Math.round(pos.x), Math.round(-pos.y)] },
+    position: {
+      vector: [Math.round(pos.x), Math.round(-pos.y)],
+      // Only a place in a frame has the key: a node of a method keeps its bytes.
+      ...(pos.inFrame ? { inFrame: true as const } : {}),
+    },
     visualization: vis && translateVisualizationToFile(vis),
     colorOverride: metadata.get('colorOverride'),
     displayMode: metadata.get('displayMode'),
@@ -174,8 +178,13 @@ export function applyNodeMetadataFromFile(
   meta: fileFormat.NodeMetadata,
 ) {
   const oldPos = metadata.get('position')
-  const newPos = { x: meta.position.vector[0], y: -meta.position.vector[1] }
-  if (oldPos?.x !== newPos.x || oldPos?.y !== newPos.y) metadata.set('position', newPos)
+  const newPos = {
+    x: meta.position.vector[0],
+    y: -meta.position.vector[1],
+    ...(meta.position.inFrame ? { inFrame: true as const } : {}),
+  }
+  if (oldPos?.x !== newPos.x || oldPos?.y !== newPos.y || oldPos?.inFrame !== newPos.inFrame)
+    metadata.set('position', newPos)
   const oldVis = metadata.get('visualization')
   const newVis = meta.visualization && translateVisualizationFromFile(meta.visualization)
   if (!visMetadataEquals(newVis, oldVis)) metadata.set('visualization', newVis)

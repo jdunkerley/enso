@@ -80,7 +80,7 @@ export function outputNode(page: Page | Locator): Node {
 export function functionFrame(page: Page | Locator) {
   return page.getByTestId('function-frame')
 }
-/** The read-only nodes in the body of open function frames. */
+/** The nodes in the body of open function frames. */
 export function frameBodyNodes(page: Page | Locator): Node {
   return page.getByTestId('frame-body-node') as Node
 }

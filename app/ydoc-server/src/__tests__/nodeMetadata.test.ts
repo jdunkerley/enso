@@ -302,3 +302,51 @@ test('the size the user gave a frame is saved, read back, and a malformed one is
   })
   expect(huge.node[NODE_A]).toEqual({ position: { vector: [1, 2] } })
 })
+
+test('a place in a function frame is saved marked as one; a scene position keeps its bytes', () => {
+  const expr = expression()
+  expr.setNodeMetadata({ position: { x: 64, y: 132, inFrame: true } })
+  expect(JSON.stringify(nodeMetadataToFile(expr.nodeMetadata))).toBe(
+    '{"position":{"vector":[64,-132],"inFrame":true}}',
+  )
+  const scene = expression()
+  scene.setNodeMetadata({ position: { x: 10, y: -20 } })
+  expect(JSON.stringify(nodeMetadataToFile(scene.nodeMetadata))).toBe(
+    '{"position":{"vector":[10,20]}}',
+  )
+})
+
+test('file -> Yjs -> file round-trips a place in a frame, and a scene position stays unmarked', () => {
+  const ide = parseIde({
+    node: {
+      [NODE_A]: { position: { vector: [64, -132], inFrame: true } },
+      [NODE_B]: { position: { vector: [10, 20] } },
+    },
+  })
+  const place = expression()
+  applyNodeMetadataFromFile(place.mutableNodeMetadata(), ide.node[NODE_A]!)
+  expect(place.nodeMetadata.get('position')).toEqual({ x: 64, y: 132, inFrame: true })
+  expect(JSON.stringify(nodeMetadataToFile(place.nodeMetadata))).toBe(
+    '{"position":{"vector":[64,-132],"inFrame":true}}',
+  )
+  const scene = expression()
+  applyNodeMetadataFromFile(scene.mutableNodeMetadata(), ide.node[NODE_B]!)
+  expect(scene.nodeMetadata.get('position')).toEqual({ x: 10, y: -20 })
+  expect(JSON.stringify(nodeMetadataToFile(scene.nodeMetadata))).toBe(
+    '{"position":{"vector":[10,20]}}',
+  )
+})
+
+test('loading a file whose position lost or gained the frame marker updates it', () => {
+  const ide = parseIde({ node: { [NODE_A]: { position: { vector: [64, -132] } } } })
+  const expr = expression()
+  expr.setNodeMetadata({ position: { x: 64, y: 132, inFrame: true } })
+  applyNodeMetadataFromFile(expr.mutableNodeMetadata(), ide.node[NODE_A]!)
+  expect(expr.nodeMetadata.get('position')).toEqual({ x: 64, y: 132 })
+})
+
+test('a malformed frame marker drops only the marker', () => {
+  const ide = parseIde({ node: { [NODE_A]: { position: { vector: [1, 2], inFrame: 'yes' } } } })
+  expect(ide.node[NODE_A]?.position.vector).toEqual([1, 2])
+  expect(ide.node[NODE_A]?.position.inFrame).toBeUndefined()
+})

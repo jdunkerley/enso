@@ -9,6 +9,7 @@ import { nodeDocumentationText } from '@/util/ast/node'
 import { Vec2 } from '@/util/data/vec2'
 import { useToast } from '@/util/toast'
 import * as iter from 'enso-common/src/utilities/data/iter'
+import { normalizePosition } from 'ydoc-shared/ast'
 
 // MIME type in *vendor tree*; see https://www.rfc-editor.org/rfc/rfc6838#section-3.2
 // The `web ` prefix is required by Chromium:
@@ -175,9 +176,23 @@ function nodeStructuredData(node: Node): CopiedNode | undefined {
     : {
         expression: node.innerExpr.code(),
         documentation: nodeDocumentationText(node) || undefined,
-        metadata: copiedNodeMetadata(node.rootExpr.serializeMetadata()),
+        metadata: copiedNodeMetadata(withDrawnPosition(node, node.rootExpr.serializeMetadata())),
         ...(node.pattern ? { binding: node.pattern.code() } : {}),
       }
+}
+
+/**
+ * The metadata of a line of a function frame, with the position it is drawn at: its saved place is
+ * relative to its frame (or it has none, being stacked), while a copy is placed by where the copied
+ * nodes are drawn, as any node's is. Any other node's metadata is returned as it is.
+ */
+function withDrawnPosition<
+  T extends { position?: { x: number; y: number; h?: number | undefined } | undefined },
+>(node: Pick<Node, 'frameHost' | 'position'>, metadata: T): T {
+  if (node.frameHost == null || !node.position.isFinite()) return metadata
+  // A scene position: not marked as a place in a frame.
+  const position = normalizePosition({ ...node.position.xy(), h: metadata.position?.h })
+  return { ...metadata, position }
 }
 
 /**

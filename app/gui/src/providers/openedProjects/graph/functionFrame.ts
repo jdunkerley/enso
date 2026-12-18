@@ -8,6 +8,11 @@ const LAMBDA_OPERATOR = '->'
 export interface FrameInput {
   /** The parameter's pattern AST, without parentheses and type. */
   pattern: Ast.Ast
+  /**
+   * What the edges from the parameter start at: the identifier it binds when it is a name,
+   * suspended or not (`item` in `~item`); the pattern otherwise.
+   */
+  source: Ast.Ast
   name: string
 }
 
@@ -39,9 +44,20 @@ export interface FunctionFrame {
   body: FrameBodyNode[]
   /** The last body line: the frame's output. */
   output: FrameBodyNode | undefined
+  /** What feeds the frame's `return`. */
+  result: FrameResult
   /** Whether the body is an indented block (rather than one expression on the call's line). */
   isBlock: boolean
+  /** The body when it is an indented block: the block its lines are in. */
+  block: Ast.BodyBlock | undefined
 }
+
+/**
+ * What the function returns: the node of its last line when that line is an expression, or
+ * nothing (the function returns `Nothing`) when the last line is an assignment or a local
+ * function's definition.
+ */
+export type FrameResult = { kind: 'node' } | { kind: 'none' }
 
 /**
  * The lambda `ast` is, if it is `param -> body` with a parameter and a body, however deeply it is
@@ -75,13 +91,21 @@ export function hasLambdaOrIncompleteLambdaArgument(expression: Ast.Ast): boolea
 }
 
 /**
- * The parameter a lambda's left-hand side binds: `item` for `item`, `(item)` and
- * `(item : Integer)`. It is the identifier the binding analysis binds, so the edges from the
- * parameter start at it.
+ * The pattern of a lambda's left-hand side, without parentheses and type: `item` for `item`,
+ * `(item)` and `(item : Integer)`, `~item` for `(~item : Integer)`.
  */
 function parameterPattern(lhs: Ast.Expression): Ast.Ast {
   const pattern = Ast.unwrapGroups(lhs)
   return pattern instanceof Ast.TypeAnnotated ? parameterPattern(pattern.expression) : pattern
+}
+
+/** What the edges from a parameter of this pattern start at: see {@link FrameInput.source}. */
+function parameterSource(pattern: Ast.Ast): Ast.Ast {
+  const named =
+    pattern instanceof Ast.UnaryOprApp && pattern.operator.code() === '~' ?
+      pattern.argument
+    : pattern
+  return named instanceof Ast.Ident ? named : pattern
 }
 
 function bodyNode(statement: Ast.Statement): FrameBodyNode | undefined {
@@ -114,21 +138,36 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   let body: Ast.Expression = lambda
   for (let inner = asLambda(body); inner; inner = asLambda(body)) {
     const pattern = parameterPattern(inner.lhs!)
-    inputs.push({ pattern, name: pattern.code() })
+    inputs.push({ pattern, source: parameterSource(pattern), name: pattern.code() })
     body = inner.rhs!
   }
   const isBlock = body instanceof Ast.BodyBlock
+  const statements = body instanceof Ast.BodyBlock ? [...body.statements()] : undefined
   const nodes: FrameBodyNode[] =
-    body instanceof Ast.BodyBlock ?
-      [...body.statements()].flatMap((statement) => bodyNode(statement) ?? [])
+    statements ?
+      statements.flatMap((statement) => bodyNode(statement) ?? [])
     : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
+  const output = nodes[nodes.length - 1]
+  // The block returns the value of its last statement: an assignment, or a local function's
+  // definition (which is no node), returns `Nothing`.
+  const last = statements ? statements[statements.length - 1] : body
   return {
     lambda,
     lambdaId: lambda.externalId,
     inputs,
     body: nodes,
-    output: nodes[nodes.length - 1],
+    output,
+    result:
+      (
+        output != null &&
+        last != null &&
+        output.outerAst.id === last.id &&
+        !(last instanceof Ast.Assignment)
+      ) ?
+        { kind: 'node' }
+      : { kind: 'none' },
     isBlock,
+    block: body instanceof Ast.BodyBlock ? body : undefined,
   }
 }
 

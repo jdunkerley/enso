@@ -28,6 +28,15 @@ interface BaseSelectionOptions<T> {
    * node with its frame open).
    */
   pointHit?: (element: T) => boolean
+  /**
+   * The scope an element is in. A selection holds elements of one scope: a brush selects only the
+   * elements of the scope at its starting point (`scopeAt`), and a selection extended by a click or
+   * a brush drops what it held of another scope. Scopes are compared with `===`; by default every
+   * element is in the same one.
+   */
+  scopeOf?: (element: T) => unknown
+  /** The scope of the area at a point of the scene, where a brush starts: see `scopeOf`. */
+  scopeAt?: (point: Vec2) => unknown
 }
 /** How far, in screen pixels, a press may move and still be a click for `pointHit`. */
 const CLICK_SLOP_PX = 4
@@ -72,6 +81,8 @@ export function useSelection<T, PackedT>(
     onDeselected: () => {},
     toSorted: identity,
     pointHit: () => true,
+    scopeOf: () => undefined,
+    scopeAt: () => undefined,
   }
   const PACKING_DEFAULTS: SelectionPackingOptions<T, T> = {
     pack: (element: T) => element,
@@ -99,6 +110,8 @@ function useSelectionImpl<T, PackedT>(
     onDeselected,
     toSorted,
     pointHit,
+    scopeOf,
+    scopeAt,
   }: Required<BaseSelectionOptions<T>>,
   { pack, unpack }: SelectionPackingOptions<T, PackedT>,
 ) {
@@ -111,12 +124,21 @@ function useSelectionImpl<T, PackedT>(
   const unpackedRawSelected = computed(() =>
     set.from(iter.filterDefined(iter.map(rawSelected, unpack))),
   )
-  const selected = computed(() =>
-    set.from(toSorted(iter.filter(unpackedRawSelected.value, isValid))),
-  )
+  /**
+   * The valid elements of `elements` in the scope of the first valid one. An element can change
+   * scope while selected (a line re-indented into or out of a frame's lambda keeps its id): a
+   * selection keeps to the scope of its first element.
+   */
+  function validInOneScope(elements: Iterable<T>): T[] {
+    const valid = [...iter.filter(elements, isValid)]
+    const scope = valid.length > 0 ? scopeOf(valid[0]!) : undefined
+    return valid.filter((id) => scopeOf(id) === scope)
+  }
+
+  const selected = computed(() => set.from(toSorted(validInOneScope(unpackedRawSelected.value))))
   const isChanging = computed(() => anchor.value != null)
   const committedSelection = computed(() =>
-    isChanging.value ? set.from(iter.filter(initiallySelected, isValid)) : selected.value,
+    isChanging.value ? set.from(validInOneScope(initiallySelected)) : selected.value,
   )
 
   function readInitiallySelected() {
@@ -144,12 +166,38 @@ function useSelectionImpl<T, PackedT>(
     }
   }
 
+  /**
+   * The scope of the change being made: the clicked elements', or the area's where the brush
+   * started. `null` while it is not known (a brush that has not moved yet).
+   */
+  const changeScope = computed<{ scope: unknown } | null>(() => {
+    const clicked = overrideElemsToSelect.value
+    if (clicked != null) {
+      const first = set.first(clicked)
+      return first !== undefined ? { scope: scopeOf(first) } : null
+    }
+    return anchor.value != null ? { scope: scopeAt(anchor.value) } : null
+  })
+
+  /**
+   * The selection the change starts from, without what it holds of another scope or of no valid
+   * element (a line of a frame closed since: its scope is not known, and it would come back with
+   * the frame).
+   */
+  function initialInScope(): Set<T> {
+    const change = changeScope.value
+    if (change == null) return initiallySelected
+    return set.from(
+      iter.filter(initiallySelected, (id) => isValid(id) && scopeOf(id) === change.scope),
+    )
+  }
+
   function execAdd() {
-    setSelection(new Set([...initiallySelected, ...elementsToSelect.value]))
+    setSelection(new Set([...initialInScope(), ...elementsToSelect.value]))
   }
 
   function execRemove() {
-    const newSelection = new Set([...initiallySelected])
+    const newSelection = new Set([...initialInScope()])
     for (const t of elementsToSelect.value) newSelection.delete(t)
     setSelection(newSelection)
   }
@@ -172,15 +220,16 @@ function useSelectionImpl<T, PackedT>(
     add: execAdd,
     remove: execRemove,
     toggle() {
-      const numCommon = intersectionSize(initiallySelected, elementsToSelect.value)
+      const numCommon = intersectionSize(initialInScope(), elementsToSelect.value)
       const adding = numCommon * 2 <= elementsToSelect.value.size
       if (adding) execAdd()
       else execRemove()
     },
     invert() {
-      const newSelection = new Set(initiallySelected)
+      const initial = initialInScope()
+      const newSelection = new Set(initial)
       for (const id of elementsToSelect.value) {
-        if (initiallySelected.has(id)) newSelection.delete(id)
+        if (initial.has(id)) newSelection.delete(id)
         else newSelection.add(id)
       }
       setSelection(newSelection)
@@ -206,8 +255,10 @@ function useSelectionImpl<T, PackedT>(
     // A click is a brush that has hardly moved: a press that slips by a pixel or two (a trackpad)
     // is still a click, not a drag over whatever is under it.
     const isPoint = Math.hypot(a.x - b.x, a.y - b.y) * navigator.scale < CLICK_SLOP_PX
+    const scope = scopeAt(b)
     for (const [id, rect] of elementRects) {
       if (isPoint && !pointHit(id)) continue
+      if (scopeOf(id) !== scope) continue
       const rectLeft = rect.pos.x
       const rectRight = rectLeft + rect.size.x
       const rectTop = rect.pos.y
@@ -258,8 +309,22 @@ function useSelectionImpl<T, PackedT>(
     // === Selected nodes ===
     /** The valid currently-selected elements, in the order defined by `toSorted`, if provided. */
     selected,
+    /**
+     * Select every element of the scope of the current selection (with nothing selected, those whose
+     * scope is `undefined`).
+     */
     selectAll: () => {
+      const first = set.first(selected.value)
+      const scope = first !== undefined ? scopeOf(first) : undefined
+      // What is held of another scope, or of no element now (a line of a frame closed since, which
+      // would come back with the frame), goes.
+      for (const packed of [...rawSelected]) {
+        const id = unpack(packed)
+        if (id === undefined || !elementRects.has(id) || scopeOf(id) !== scope)
+          rawSelected.delete(packed)
+      }
       for (const id of elementRects.keys()) {
+        if (scopeOf(id) !== scope) continue
         const packed = pack(id)
         if (packed) rawSelected.add(packed)
       }
@@ -267,7 +332,12 @@ function useSelectionImpl<T, PackedT>(
     deselectAll: () => rawSelected.clear(),
     isSelected: (element: T) => {
       const packed = pack(element)
-      return packed != null && rawSelected.has(packed)
+      // A valid element held of another scope than the selection's is not selected (see `selected`).
+      return (
+        packed != null &&
+        rawSelected.has(packed) &&
+        (!isValid(element) || selected.value.has(element))
+      )
     },
     isSoleSelection: (element: T) =>
       committedSelection.value.has(element) && committedSelection.value.size === 1,
@@ -283,24 +353,36 @@ function useSelectionImpl<T, PackedT>(
   }
 }
 
-/** Hover tracking for nodes and ports */
-export function useGraphHover(isPortEnabled: (port: PortId) => boolean) {
+/**
+ * Hover tracking for nodes and ports. The port under the pointer is the innermost one that is drawn
+ * (`isPortDrawn`); it is `hoveredPort` if it takes the value being dragged (`isPortEnabled`), and
+ * `refusedPort` if it does not. A refusing port is never passed over for a port around it: the value
+ * would land somewhere else than where it is dropped.
+ */
+export function useGraphHover(
+  isPortDrawn: (port: PortId) => boolean,
+  isPortEnabled: (port: PortId) => boolean,
+) {
   const hoveredElement = shallowRef<Element>()
 
   useEvent(document, 'pointerover', (event) => {
     hoveredElement.value = event.target instanceof Element ? event.target : undefined
   })
 
-  const hoveredPort = computed<PortId | undefined>(() => {
+  const portUnderPointer = computed<{ port: PortId; enabled: boolean } | undefined>(() => {
     if (!hoveredElement.value) return undefined
     for (const element of selectorHierarchy(hoveredElement.value, '[data-port]')) {
-      const portId = dataAttribute<PortId>(element, 'port')
-      if (portId && isPortEnabled(portId)) {
-        return portId
-      }
+      const port = dataAttribute<PortId>(element, 'port')
+      if (port && isPortDrawn(port)) return { port, enabled: isPortEnabled(port) }
     }
     return undefined
   })
+  const hoveredPort = computed(() =>
+    portUnderPointer.value?.enabled ? portUnderPointer.value.port : undefined,
+  )
+  const refusedPort = computed(() =>
+    portUnderPointer.value?.enabled === false ? portUnderPointer.value.port : undefined,
+  )
 
   const hoveredNode = computed<NodeId | undefined>(() => {
     const element = hoveredElement.value?.closest('.GraphNode')
@@ -308,5 +390,5 @@ export function useGraphHover(isPortEnabled: (port: PortId) => boolean) {
     return dataAttribute<NodeId>(element, 'nodeId')
   })
 
-  return { hoveredNode, hoveredPort }
+  return { hoveredNode, hoveredPort, refusedPort }
 }

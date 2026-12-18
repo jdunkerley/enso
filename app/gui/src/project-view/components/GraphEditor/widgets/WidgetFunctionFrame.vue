@@ -62,11 +62,11 @@ function toggle() {
 const FRAMED_LAMBDA = Symbol('framedLambda')
 
 /**
- * The lambda of a node's function frame (see `functionFrame.ts`): an arrow that opens the frame
- * below the node, and closes it. Closed, a block lambda shows its parameters and its number of
- * steps, and a one-line lambda its code. Open, the node spans its frame and the lambda's parameters
- * are chips in its row (the body's inputs), after the argument's name; the arrow moves to the
- * row's far right end (`GraphNode.vue`).
+ * The lambda of a node's function frame (see `functionFrame.ts`): an arrow at the right end of the
+ * argument that opens the frame below the node, and closes it. Closed, a block lambda shows its
+ * parameters and its number of steps, and a one-line lambda its code. Open, the node spans its
+ * frame and the lambda's parameters are chips in its row (the body's inputs), after the argument's
+ * name, and the arrow, pointing up, follows the chips.
  */
 export const widgetDefinition = defineWidget(
   WidgetInput.astMatcher(Ast.OprApp),
@@ -95,20 +95,21 @@ export const widgetDefinition = defineWidget(
         :key="index"
         :name="input.name"
         :index="index"
+        :source="input.source.id"
       />
     </span>
-  </div>
-  <div v-else ref="root" class="WidgetFunctionFrame widgetParent">
     <button
-      class="toggle widgetApplyPadding"
+      class="toggle"
       data-testid="frame-toggle"
-      :aria-label="open ? 'Close the function' : 'Open the function'"
-      :aria-expanded="open"
+      aria-label="Close the function"
+      aria-expanded="true"
       @pointerdown.stop
       @click.stop="toggle"
     >
-      <SvgIcon name="chevron_right" class="arrow" />
+      <SvgIcon name="chevron_right" class="arrow up" />
     </button>
+  </div>
+  <div v-else ref="root" class="WidgetFunctionFrame widgetParent">
     <span
       v-if="summary"
       class="summary widgetSingleLine widgetApplyPadding"
@@ -116,6 +117,16 @@ export const widgetDefinition = defineWidget(
       v-text="summary"
     />
     <NodeWidget v-else :input="props.input" />
+    <button
+      class="toggle widgetApplyPadding"
+      data-testid="frame-toggle"
+      aria-label="Open the function"
+      aria-expanded="false"
+      @pointerdown.stop
+      @click.stop="toggle"
+    >
+      <SvgIcon name="chevron_right" class="arrow" />
+    </button>
   </div>
 </template>
 
@@ -136,15 +147,16 @@ export const widgetDefinition = defineWidget(
   display: flex;
   align-items: center;
   color: inherit;
-  padding-right: 0;
+  padding-left: 0;
   opacity: 0.8;
   &:hover {
     opacity: 1;
   }
 }
 
-.arrow {
-  transition: transform 0.15s ease;
+/* Closed, the arrow points right (open the frame); open, it points up (fold it away). */
+.arrow.up {
+  transform: rotate(-90deg);
 }
 
 .chips {

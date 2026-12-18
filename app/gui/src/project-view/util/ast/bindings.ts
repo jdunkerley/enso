@@ -92,3 +92,92 @@ function rangeMappings(
   })
   return bindingRangeToTree
 }
+
+const LAMBDA_OPERATOR = '->'
+
+/**
+ * Where a binding's name is visible: the whole of `ast`, or, for a binding in a `case` arm, only the
+ * arm: `arm` holds the children of the `case` expression (`ast`) that make it up, its pattern and
+ * its expression. The AST gives an arm no node of its own.
+ */
+export interface BindingScope {
+  ast: Ast.Ast
+  arm?: ReadonlySet<Ast.AstId> | undefined
+}
+
+/**
+ * Where a binding's name is visible (see {@link BindingScope}): the block of the assignment it is
+ * (in) the pattern of, the lambda it is (in) the parameter of, the function it is an argument of,
+ * the block a function it names is defined in, or the `case` arm whose pattern it is in. A binding
+ * the pattern of a block's line is visible in the whole block, before its line too. Undefined for a
+ * binding in none of these.
+ */
+export function bindingScope(binding: Ast.Ast): BindingScope | undefined {
+  let child = binding
+  for (let parent = binding.parent(); parent; child = parent, parent = parent.parent()) {
+    if (parent instanceof Ast.Assignment && parent.pattern.id === child.id) {
+      const block = parent.parent()
+      return block && { ast: block }
+    }
+    if (parent instanceof Ast.OprApp && parent.lhs?.id === child.id) {
+      const opr = parent.operator
+      if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return { ast: parent }
+    }
+    if (parent instanceof Ast.Generic) return { ast: parent, arm: caseArmOf(parent, child) }
+    // A function's name is a binding of the block it is defined in; its arguments, of the function.
+    if (parent instanceof Ast.FunctionDef) {
+      const scope = parent.name.id === child.id ? parent.parent() : parent
+      return scope && { ast: scope }
+    }
+  }
+  return undefined
+}
+
+/**
+ * The children of a `case` expression that make up the arm `child` is in: those between the
+ * newlines around it, as the alias analysis scopes an arm (its pattern to its expression).
+ * Undefined when no newline precedes `child`: it is in the head of the construct (the scrutinee of a
+ * `case`, or a construct that is no `case`), and the whole construct is given, wider than any arm,
+ * so a name is refused rather than rebound.
+ */
+function caseArmOf(construct: Ast.Ast, child: Ast.Ast): Set<Ast.AstId> | undefined {
+  let arm: Set<Ast.AstId> | undefined
+  let found = false
+  for (const part of construct.children()) {
+    if (Ast.isToken(part)) {
+      if (part.typeName !== 'Newline') continue
+      if (found) break
+      arm = new Set()
+    } else {
+      arm?.add(part.id)
+      if (part.id === child.id) found = true
+    }
+  }
+  return found ? arm : undefined
+}
+
+/**
+ * Whether the name of the binding `source`, written at `at`, means that binding: none of the
+ * `sameName` bindings (others of its name) is visible at `at` in a scope (see {@link bindingScope})
+ * inside the source's or the source's own. When the source's scope does not hold `at` at all, the
+ * name is not resolved here and `true` is returned.
+ */
+export function nameResolvesTo(at: Ast.Ast, source: Ast.Ast, sameName: Iterable<Ast.Ast>): boolean {
+  const enclosing: Ast.AstId[] = []
+  for (let ast: Ast.Ast | undefined = at; ast; ast = ast.parent()) enclosing.push(ast.id)
+  const depth = (binding: Ast.Ast) => {
+    const scope = bindingScope(binding)
+    const index = scope ? enclosing.indexOf(scope.ast.id) : -1
+    // A `case` arm is reached only through one of its children.
+    if (index < 0 || scope?.arm == null) return index
+    return index > 0 && scope.arm.has(enclosing[index - 1]!) ? index : -1
+  }
+  const sourceDepth = depth(source)
+  if (sourceDepth < 0) return true
+  for (const other of sameName) {
+    if (other.id === source.id) continue
+    const otherDepth = depth(other)
+    if (otherDepth >= 0 && otherDepth <= sourceDepth) return false
+  }
+  return true
+}

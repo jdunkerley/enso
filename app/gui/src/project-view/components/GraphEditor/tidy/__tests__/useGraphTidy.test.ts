@@ -459,3 +459,32 @@ test("tidy: the host's visualization under its open frame is part of its box", (
   // The node reports the whole: node, frame, message and the visualization under them.
   tidyAroundOpenFrame((pos) => new Rect(pos, new Vec2(320, 16 + 400 + 8 + 200)), 0)
 })
+
+test.each([1, 2])(
+  'useGraphTidy: with %i line(s) of an open frame selected, tidy up does nothing',
+  (count) => {
+    const from = FRAME_RATE_CODE.indexOf('prices.map')
+    const to = FRAME_RATE_CODE.indexOf('\n    result\n')
+    const { ast, id, getSpan } = parseWithSpans(FRAME_RATE_CODE, {
+      host: SourceRange.unsafeFromBounds(from, to),
+    })
+    const host = ast.module.get(id('host'))
+    assert(host instanceof Ast.MutableApp)
+    host.mutableNodeMetadata().set('frame', { open: true, call: 1 })
+    const db = GraphDb.Mock()
+    const func = iter.first(ast.statements())
+    assert(func instanceof Ast.FunctionDef)
+    db.updateExternalIds(ast)
+    db.updateNodes(func, { watchEffect })
+    db.updateBindings(func, { text: FRAME_RATE_CODE, getSpan })
+    assignPositions(db)
+    const lines = [...db.nodeIdToNode.entries()]
+      .filter(([, node]) => node.frameHost != null)
+      .map(([nodeId]) => nodeId)
+    expect(lines).toHaveLength(2)
+    const { graphStore, setNodePositions } = setUpStores(db, func)
+    // The keyboard shortcut runs tidy up whatever the selection; the menu hides it for a line.
+    useGraphTidy(graphStore).tidy(lines.slice(0, count))
+    expect(setNodePositions).not.toHaveBeenCalled()
+  },
+)

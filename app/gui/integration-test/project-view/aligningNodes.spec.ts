@@ -422,3 +422,47 @@ test('Alignment actions work from context menu submenu on click', async ({ edito
   expect(node1NewBBox.x).toBeCloseTo(expectedX, 0)
   expect(node2NewBBox.x).toBeCloseTo(expectedX, 0)
 })
+
+test('Align Bottom with a visualization open puts every node where Align says, whatever it pushes', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const top = locate.graphNodeByBinding(page, 'five')
+  const bottom = locate.graphNodeByBinding(page, 'text')
+  const selectionMenu = page.locator('.SelectionMenu')
+
+  // The visualization of `five` pushes the nodes below it down.
+  await locate.graphNodeIcon(top).click()
+  await page.keyboard.press('Space')
+  await expect(locate.anyVisualization(page)).toExist()
+  let bottomBox = await bottom.boundingBox()
+  await expect
+    .poll(async () => {
+      const next = await bottom.boundingBox()
+      const same = next?.y === bottomBox?.y
+      bottomBox = next
+      return same
+    })
+    .toBe(true)
+  assert(bottomBox)
+  const topBefore = await top.boundingBox()
+  assert(topBefore)
+
+  await locate.graphNodeIcon(top).click()
+  await page.waitForTimeout(300)
+  await locate.graphNodeIcon(bottom).click({ modifiers: ['Shift'] })
+  await expect(selectionMenu).toBeVisible()
+  await selectionMenu.getByRole('button', { name: 'Align' }).click()
+  await page.getByRole('button', { name: 'Align Bottom', exact: true }).click()
+
+  // `five` moves down until its visualization ends where `text` ends. The nodes it pushes go down
+  // with it and push the nodes below them in turn, `text` among them: `text` stays where Align put
+  // it all the same, as it does with no visualization in the way.
+  await expect.poll(async () => (await top.boundingBox())?.y).toBeGreaterThan(topBefore.y + 50)
+  await page.waitForTimeout(300)
+  const after = await bottom.boundingBox()
+  assert(after)
+  expect(after.y).toBeCloseTo(bottomBox.y, 0)
+  expect(after.x).toBeCloseTo(bottomBox.x, 0)
+})

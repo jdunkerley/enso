@@ -1,13 +1,13 @@
 import { selectionMouseBindings } from '@/bindings'
-import { useSelection } from '@/composables/selection'
+import { useGraphHover, useSelection } from '@/composables/selection'
 import { provideGlobalEventRegistry } from '@/providers/globalEventRegistry'
 import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { isPointer, pointerButtonToEventInfo, type BindingInfo } from '@/util/shortcuts'
 import { appWithSetup } from '@/util/testing'
-import { beforeAll, expect, test, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
+import { nextTick, ref, shallowReactive } from 'vue'
 import { modKeyProp } from '../events'
 import { useGlobalKeyboard } from '../keyboard'
 import { useNavigator } from '../navigator'
@@ -209,4 +209,148 @@ test('a click in the rectangle of an element that is not hit by a point selects 
   expect(await run(new Vec2(5, 5), new Vec2(7, 7))).toEqual([])
   expect(await run(new Vec2(25, 5), new Vec2(25, 5))).toEqual([2])
   expect(await run(new Vec2(0, 0), new Vec2(12, 12))).toEqual([1])
+})
+
+test('an element gone since it was selected is dropped when a click extends the selection', async () => {
+  const [, app] = await appWithSetup(() => {
+    const rects = new Map([
+      [1, Rect.FromBounds(1, 1, 10, 10)],
+      [2, Rect.FromBounds(20, 1, 30, 10)],
+    ])
+    const mockDom = document.createElement('div')
+    vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+    const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+    // 1 is a line of a frame; 2 a node of the method. As in the graph, an element that is gone is
+    // in the method's scope.
+    const present = shallowReactive(new Set([1, 2]))
+    const selection = useSelection(navigator, rects, {
+      isValid: (id) => present.has(id),
+      scopeOf: (id) => (id === 1 && present.has(id) ? 'frame' : 'method'),
+    })
+    selection.setSelection(new Set([1]))
+    // The frame is closed: its line is gone.
+    present.delete(1)
+    selection.handleSelectionOf(
+      mockPointerEvent('click', Vec2.Zero, bindingAdd, mockDom),
+      new Set([2]),
+    )
+    // The frame is opened again: its line comes back, not selected beside the other scope's node.
+    present.add(1)
+    expect([...selection.selected.value]).toEqual([2])
+  })
+  app.unmount()
+})
+
+test.each`
+  moved | expected
+  ${2}  | ${[1]}
+  ${1}  | ${[1]}
+`(
+  'an element that changes scope while selected: the selection keeps the scope of its first element ($moved moves)',
+  async ({ moved, expected }) => {
+    const [, app] = await appWithSetup(() => {
+      const rects = new Map([
+        [1, Rect.FromBounds(1, 1, 10, 10)],
+        [2, Rect.FromBounds(20, 1, 30, 10)],
+        [3, Rect.FromBounds(40, 1, 50, 10)],
+      ])
+      const mockDom = document.createElement('div')
+      vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+      const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+      // A line re-indented into a frame's lambda (by another client, or in the code editor)
+      // keeps its id and changes scope.
+      const inFrame = shallowReactive(new Set<number>())
+      const selection = useSelection(navigator, rects, {
+        scopeOf: (id) => (inFrame.has(id) ? 'frame' : 'method'),
+      })
+      selection.setSelection(new Set([1, 2]))
+      inFrame.add(moved)
+      expect([...selection.selected.value]).toEqual(expected)
+      expect(selection.isSelected(moved === 2 ? 2 : 1)).toBe(moved !== 2)
+      // Another element of the first one's scope still joins it.
+      if (moved === 1) inFrame.add(3)
+      selection.handleSelectionOf(
+        mockPointerEvent('click', Vec2.Zero, bindingAdd, mockDom),
+        new Set([3]),
+      )
+      expect([...selection.selected.value]).toEqual([...expected, 3])
+    })
+    app.unmount()
+  },
+)
+
+test('while a brush is dragged, the committed selection keeps to the scope of its first element', async () => {
+  const [test, app] = await appWithSetup(async () => {
+    const rects = new Map([
+      [1, Rect.FromBounds(1, 1, 10, 10)],
+      [2, Rect.FromBounds(20, 1, 30, 10)],
+    ])
+    const mockDom = document.createElement('div')
+    vi.spyOn(mockDom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 300))
+    const navigator = useNavigator(ref(mockDom), useGlobalKeyboard(provideGlobalEventRegistry()))
+    const inFrame = shallowReactive(new Set<number>())
+    const selection = useSelection(navigator, rects, {
+      scopeOf: (id) => (inFrame.has(id) ? 'frame' : 'method'),
+      // The brush below starts in the method.
+      scopeAt: () => 'method',
+    })
+    selection.setSelection(new Set([1, 2]))
+    // 2 is re-indented into a frame's lambda, keeping its id: only 1 is selected.
+    inFrame.add(2)
+    expect(selection.isSoleSelection(1)).toBe(true)
+    await nextTick()
+    const binding = bindingAdd
+    mockDom.dispatchEvent(mockPointerEvent('pointerdown', new Vec2(100, 100), binding, mockDom))
+    mockDom.dispatchEvent(mockPointerEvent('pointermove', new Vec2(100, 100), binding, mockDom))
+    mockDom.dispatchEvent(mockPointerEvent('pointermove', new Vec2(120, 120), binding, mockDom))
+    expect(selection.isChanging.value).toBe(true)
+    expect([...selection.committedSelection.value]).toEqual([1])
+    expect(selection.isSoleSelection(1)).toBe(true)
+    mockDom.dispatchEvent(mockPointerEvent('pointerup', new Vec2(120, 120), binding, mockDom))
+    expect([...selection.selected.value]).toEqual([1])
+  })
+  await test
+  app.unmount()
+})
+
+describe('hover tracking with an edge dragged', () => {
+  /** `<div data-port="outer"><div data-port="inner"><span/></div></div>` in the document. */
+  function portsInDocument() {
+    const outer = document.createElement('div')
+    outer.dataset.port = 'outer'
+    const inner = document.createElement('div')
+    inner.dataset.port = 'inner'
+    const leaf = document.createElement('span')
+    inner.appendChild(leaf)
+    outer.appendChild(inner)
+    document.body.appendChild(outer)
+    return { leaf, remove: () => outer.remove() }
+  }
+
+  test.each`
+    drawn                 | accepting             | hovered      | refused
+    ${['outer', 'inner']} | ${['outer', 'inner']} | ${'inner'}   | ${undefined}
+    ${['outer', 'inner']} | ${['outer']}          | ${undefined} | ${'inner'}
+    ${['outer']}          | ${['outer']}          | ${'outer'}   | ${undefined}
+    ${['outer']}          | ${[]}                 | ${undefined} | ${'outer'}
+    ${[]}                 | ${[]}                 | ${undefined} | ${undefined}
+  `(
+    'drawn $drawn, accepting $accepting: hovered $hovered, refused $refused',
+    ({ drawn, accepting, hovered, refused }) => {
+      const { leaf, remove } = portsInDocument()
+      const [hover, app] = appWithSetup(() =>
+        useGraphHover(
+          (port) => drawn.includes(port),
+          (port) => drawn.includes(port) && accepting.includes(port),
+        ),
+      )
+      leaf.dispatchEvent(new Event('pointerover', { bubbles: true }))
+      // The innermost drawn port decides: one that refuses the value is not passed over for a port
+      // around it (that would put the value somewhere else than where it is dropped).
+      expect(hover.hoveredPort.value).toBe(hovered)
+      expect(hover.refusedPort.value).toBe(refused)
+      app.unmount()
+      remove()
+    },
+  )
 })

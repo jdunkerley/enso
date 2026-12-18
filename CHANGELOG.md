@@ -2,13 +2,19 @@
 
 #### Enso IDE
 
+- [The components inside an open function frame can be selected, moved, edited,
+  recoloured, commented, deleted and copied like any other component. A moved
+  component keeps its place in the frame, and the frame grows to hold it.
+  Connections can be made between the components of a frame, from its
+  parameters, and from components outside it; a value from inside a frame cannot
+  be connected to a component outside it.][997]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
   outside connect straight in. A stepper picks which call of the function the
   components show values for. Closed, a function of several lines shows its
   parameters and its number of steps (`item -> 2 steps`), and a one-line
-  function stays as code. The frame cannot be edited yet.][977]
+  function stays as code.][977]
 - [The slider of a number argument with a minimum and a maximum, such as the
   month of `Date.new`, shows its filled part clearly, also on a selected
   node.][967]
@@ -656,6 +662,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967

@@ -42,7 +42,9 @@ export interface FrameOutputEdge {
 
 /**
  * The open function frames of the graph, laid out below their hosts. Keeps the positions of the
- * body nodes in the graph database (not their metadata) on their laid-out places.
+ * body nodes in the graph database on their laid-out places: their saved places in the frame
+ * (relative to its content origin, `Node.framePosition`) made absolute, moved down where a line
+ * above has grown into them, and the stack for the others.
  */
 export function useFrames(
   db: GraphDb,
@@ -54,6 +56,8 @@ export function useFrames(
    * show no value): nothing is reserved for one.
    */
   bodyNotRun: (hostId: NodeId) => boolean = () => false,
+  /** Whether the user is dragging the node: a dragged line pushes no other and is not pushed. */
+  isDragged: (id: NodeId) => boolean = () => false,
 ) {
   /**
    * The measured place of each frame's parameter chips in the host's row (left edge from the node's
@@ -82,6 +86,23 @@ export function useFrames(
   function setDraftSize(hostId: NodeId, size: { width: number; height: number } | undefined) {
     if (size) draftSizes.set(hostId, clampFrameSize(size))
     else draftSizes.delete(hostId)
+  }
+
+  /**
+   * The places of a frame's lines while some are dragged, before anything is saved (relative to the
+   * content origin, as saved places are): they stand for the saved places meanwhile. A dragged line
+   * is drawn at its draft, under the pointer; a line with no saved place keeps its place in the
+   * stack (see {@link bodyHomes}), as the first saved move will save it.
+   */
+  const draftPlaces = shallowReactive(new Map<NodeId, Vec2>())
+  function setDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
+    draftPlaces.clear()
+    for (const [id, place] of places) draftPlaces.set(id, place)
+  }
+  /** Change the drafts of some lines (see {@link setDraftPlaces}). */
+  function moveDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
+    for (const [id, place] of places)
+      if (!draftPlaces.get(id)?.equals(place)) draftPlaces.set(id, place)
   }
 
   /**
@@ -127,8 +148,11 @@ export function useFrames(
         const id = asNodeId(line.externalId)
         return {
           size: nodeSize(id, overrides),
+          bareSize: bareSize(id),
+          position: draftPlaces.get(id) ?? db.nodeIdToNode.get(id)?.framePosition,
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
+          dragged: isDragged(id),
         }
       }),
     })
@@ -208,7 +232,7 @@ export function useFrames(
     for (const { hostId, frame, layout } of openFrames.value.values()) {
       frame.inputs.forEach((input, index) => {
         const chip = layout.inputs[index]
-        if (chip) rects.set(input.pattern.id, chip)
+        if (chip) rects.set(input.source.id, chip)
       })
       const host = db.nodeIdToNode.get(hostId)
       if (!host) continue
@@ -235,14 +259,15 @@ export function useFrames(
   const inputHosts = computed(() => {
     const hosts = new Map<AstId, NodeId>()
     for (const { hostId, frame } of openFrames.value.values())
-      for (const input of frame.inputs) hosts.set(input.pattern.id, hostId)
+      for (const input of frame.inputs) hosts.set(input.source.id, hostId)
     return hosts
   })
 
   const outputEdges = computed(() => {
     const edges: FrameOutputEdge[] = []
     for (const { frame, layout } of openFrames.value.values()) {
-      if (!frame.output) continue
+      // A body ending in an assignment returns nothing: no edge into `return`.
+      if (!frame.output || frame.result.kind !== 'node') continue
       edges.push({
         sourceNodeId: asNodeId(frame.output.externalId),
         source: frame.output.expression.id,
@@ -268,8 +293,44 @@ export function useFrames(
     return new Vec2(Math.max(layout.rect.width, message), layout.bottom - host.position.y)
   }
 
+  /**
+   * The place in its frame of each body node of the host's open frame, relative to the frame's
+   * content origin, as drawn now: the saved ones (moved down where a line above has grown into
+   * them), and where the stack puts the others.
+   */
+  function bodyPlaces(hostId: NodeId): Map<NodeId, Vec2> {
+    const places = new Map<NodeId, Vec2>()
+    const open = openFrames.value.get(hostId)
+    if (!open) return places
+    open.frame.body.forEach((line, index) => {
+      const position = open.layout.body[index]
+      if (position) places.set(asNodeId(line.externalId), position.sub(open.layout.contentOrigin))
+    })
+    return places
+  }
+
+  /**
+   * The place in its frame of each body node of the host's open frame, relative to the frame's
+   * content origin, as it is when nothing has grown: the saved ones, and for the others their place
+   * in the stack laid out at their bare sizes. From these places the layout draws every line where
+   * it is drawn now, so saving them moves nothing, and the lines a grown line pushes come back when
+   * it shrinks.
+   */
+  function bodyHomes(hostId: NodeId): Map<NodeId, Vec2> {
+    const places = new Map<NodeId, Vec2>()
+    const open = openFrames.value.get(hostId)
+    if (!open) return places
+    open.frame.body.forEach((line, index) => {
+      const place = open.layout.places[index]
+      if (place) places.set(asNodeId(line.externalId), place)
+    })
+    return places
+  }
+
   return {
     openFrames,
+    bodyPlaces,
+    bodyHomes,
     sourceRects,
     hostPortSources,
     inputHosts,
@@ -278,6 +339,8 @@ export function useFrames(
     isMeasured,
     setInputPlace,
     setDraftSize,
+    setDraftPlaces,
+    moveDraftPlaces,
   }
 }
 
