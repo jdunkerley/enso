@@ -29,6 +29,7 @@ import {
 import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
+  type LiftedEdge,
   type UnconnectedEdge,
 } from '$/providers/openedProjects/graph/unconnectedEdges'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
@@ -1498,6 +1499,69 @@ export function createGraphStore(
   }
 
   /**
+   * Take note of the connected `edge` whose end was lifted and dropped on empty space (see
+   * `liftedEdge`): what it connects and the code of its port, as they are now.
+   */
+  function liftEdge(edge: ConnectedEdge) {
+    const { source, target } = edge
+    const code = isAstId(target) ? module.ast?.tryGet(target)?.code() : undefined
+    unconnectedEdges.liftedEdge.value = { target, source, code }
+  }
+
+  /** The lifted edge, which is the caller's to disconnect from here on. */
+  function takeLiftedEdge(): LiftedEdge | undefined {
+    const lifted = unconnectedEdges.liftedEdge.value
+    unconnectedEdges.liftedEdge.value = undefined
+    return lifted
+  }
+
+  /**
+   * Whether the edge `lifted` is still the connection it was at the drop: its port is still in the
+   * module (in `edit`'s version when given) with the code it had, and still reads the binding it
+   * read. A port whose code was changed since (in the code editor, by another client, by undo),
+   * that reads another binding of the name, or whose node is gone (deleted, its frame closed, the
+   * method left) is not.
+   */
+  function liftedEdgeStands(lifted: LiftedEdge, edit?: MutableModule): boolean {
+    const { target, source, code } = lifted
+    if (!isAstId(target)) return getPortPrimaryInstance(target) != null
+    const port = (edit ?? module.ast)?.tryGet(target)
+    if (port == null || port.code() !== code) return false
+    return db.connections.lookup(source).has(target)
+  }
+
+  /**
+   * Disconnect the edge `lifted` in `edit` (see {@link disconnectPortIn}) if it still stands
+   * ({@link liftedEdgeStands}); otherwise nothing is written, and nothing is said: the connection
+   * that was lifted is gone already, and what the port holds now is another's.
+   * Returns whether it was disconnected.
+   */
+  function disconnectLiftedEdgeIn(lifted: LiftedEdge, edit: MutableModule): boolean {
+    if (!liftedEdgeStands(lifted, edit)) return false
+    const result = disconnectPortIn(lifted.target, edit)
+    if (!result.ok) result.error.log(`Failed to disconnect edge from port ${lifted.target}`)
+    return result.ok
+  }
+
+  // A lifted edge that is no longer the connection it was is forgotten, so that the browser it
+  // opened, or a later one, disconnects nothing in its place. An ordinary watcher: it reads the
+  // AST and the graph database.
+  watch(
+    () => {
+      const lifted = unconnectedEdges.liftedEdge.value
+      return lifted != null && !liftedEdgeStands(lifted)
+    },
+    (gone) => {
+      if (gone) unconnectedEdges.liftedEdge.value = undefined
+    },
+  )
+  // Another method's graph has none of this one's edges, whatever its ports are.
+  watch(
+    () => proj.executionContext.getStackTop(),
+    () => (unconnectedEdges.liftedEdge.value = undefined),
+  )
+
+  /**
    * Disconnect the edge into the port `target` in `edit`, at once: the port's own update when it
    * answers synchronously, else, for a port that is an expression, a placeholder in its place.
    * For a caller that disconnects as part of another edit (a node created from the lifted edge).
@@ -1802,7 +1866,10 @@ export function createGraphStore(
     sourceBlock,
     blockAt,
     setFrameResult,
-    disconnectPortIn,
+    liftEdge,
+    takeLiftedEdge,
+    liftedEdgeStands,
+    disconnectLiftedEdgeIn,
     frameParameterFilled,
     frameReturnTargets: frames.returnTargets,
     updatePortValue,

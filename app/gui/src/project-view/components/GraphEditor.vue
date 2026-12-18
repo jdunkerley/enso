@@ -10,6 +10,7 @@ import {
 import { panelEquals, useContainerData } from '$/providers/container'
 import { useOpenedProjects } from '$/providers/openedProjects'
 import type { Node, NodeId } from '$/providers/openedProjects/graph'
+import type { ConnectedEdge } from '$/providers/openedProjects/graph/graph'
 import { METHOD_TARGET, type CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
 import {
   isInputNode,
@@ -693,14 +694,16 @@ function openComponentBrowser(usage: Usage, position: Vec2) {
  * Disconnect the edge whose end was lifted to open the component browser (`handleEdgeDrop`), when
  * the browser ends without creating a node from it: the drop let go of the connection, as it
  * always did. A node that is created disconnects it in its own edit instead
- * (`commitComponentBrowser`).
+ * (`commitComponentBrowser`). Either way only an edge that is still the connection it was at the
+ * drop is disconnected (`graphStore.liftedEdgeStands`): a port given another value since keeps it.
  */
 function disconnectLiftedEdge() {
-  const lifted = graphStore.liftedEdgeTarget
-  graphStore.liftedEdgeTarget = undefined
-  if (lifted == null) return
-  const result = module.value.edit((edit) => graphStore.disconnectPortIn(lifted, edit))
-  if (!result.ok) result.error.log(`Failed to disconnect edge from port ${lifted}`)
+  const lifted = graphStore.takeLiftedEdge()
+  if (lifted == null || !graphStore.liftedEdgeStands(lifted)) return
+  module.value.edit((edit) => {
+    graphStore.disconnectLiftedEdgeIn(lifted, edit)
+    return Ok()
+  })
 }
 
 function hideComponentBrowser() {
@@ -731,7 +734,7 @@ function createWithComponentBrowser(options: NewNodeOptions) {
   const target = options.target ?? METHOD_TARGET
   // A browser opened while another is open ends that one.
   disconnectLiftedEdge()
-  graphStore.liftedEdgeTarget = options.liftedEdge
+  if (options.liftedEdge != null) graphStore.liftEdge(options.liftedEdge)
   componentBrowserTarget.value = target
   // A source with no name yet (the line a function frame returns) is given one when the node is
   // created: the browser writes the new node's code with that name.
@@ -755,8 +758,7 @@ function commitComponentBrowser(
     // We finish creating a new node. An edge whose end was lifted to open the browser is
     // disconnected in the edit that creates the node: both are one undo step, and a creation that
     // is refused changes nothing, the connection included.
-    const lifted = graphStore.liftedEdgeTarget
-    graphStore.liftedEdgeTarget = undefined
+    const lifted = graphStore.takeLiftedEdge()
     scheduleCreateNode(
       {
         placement: { type: 'fixed', position: componentBrowserNodePosition.value },
@@ -765,12 +767,8 @@ function commitComponentBrowser(
         requiredImports,
       },
       componentBrowserTarget.value,
-      lifted != null ?
-        (edit) => {
-          const result = graphStore.disconnectPortIn(lifted, edit)
-          if (!result.ok) result.error.log(`Failed to disconnect edge from port ${lifted}`)
-        }
-      : undefined,
+      // Not when the port was given another value since the drop: the node is created all the same.
+      lifted != null ? (edit) => void graphStore.disconnectLiftedEdgeIn(lifted, edit) : undefined,
     )
   }
   hideComponentBrowser()
@@ -873,10 +871,10 @@ interface NewNodeOptions {
   /** Where the node is written; the method when not given. */
   target?: CreationTarget | undefined
   /**
-   * The port of the connected edge whose end was dropped to ask for the node: it is disconnected
-   * when the browser is done (see `GraphStore.liftedEdgeTarget`).
+   * The connected edge whose end was dropped to ask for the node: it is disconnected when the
+   * browser is done (see `GraphStore.liftedEdge`).
    */
-  liftedEdge?: PortId | undefined
+  liftedEdge?: ConnectedEdge | undefined
 }
 
 function fromSelection(): NewNodeOptions | undefined {
@@ -957,7 +955,7 @@ function handleEdgeDrop(source: Ast.AstId, position: Vec2, lifted?: PortId) {
     placement: { type: 'fixed', position },
     sourcePort: source,
     target,
-    liftedEdge: lifted,
+    liftedEdge: lifted != null ? { source, target: lifted } : undefined,
   })
 }
 
