@@ -1355,6 +1355,14 @@ export class MutableOprApp extends OprApp implements MutableExpression {
   setRhsBlock(value: Owned<MutableBodyBlock>) {
     this.fields.set('rhs', unspaced(this.claimChild(value)))
   }
+  /**
+   * Set the right operand, written one space after the operator whatever stood between the two
+   * before (`setRhs` keeps that). Against the operator, an operand that is an operator expression
+   * is read with this operator as one of its operands: `x->x + 1` is `(x->x) + 1`.
+   */
+  setRhsSpaced<T extends MutableExpression>(value: Owned<T>) {
+    this.fields.set('rhs', { whitespace: ' ', node: this.claimChild(value) })
+  }
 }
 export interface MutableOprApp extends OprApp, MutableExpression {
   get lhs(): MutableExpression | undefined

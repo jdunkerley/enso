@@ -68,6 +68,47 @@ test('setRhsBlock keeps the id of the expression moved into the block', () => {
   expect(line.expression.id).toBe(bodyId)
 })
 
+// === MutableOprApp.setRhsSpaced ===
+
+/** The lambda argument of `xs.map (<lambda>)`, and the whole call. */
+function lambdaInCall(lambdaCode: string) {
+  const call = expression(`xs.map (${lambdaCode})`)
+  let lambda: Ast.MutableOprApp | undefined
+  Ast.visitRecursive(call, (ast) => {
+    if (ast instanceof Ast.MutableOprApp && ast.operator.ok && ast.operator.value.code() === '->')
+      lambda = ast
+    return lambda == null
+  })
+  assert(lambda != null)
+  return { call, lambda }
+}
+
+test.each([
+  ['written against the operator', 'x->x'],
+  ['written one space after it', 'x-> x'],
+  ['written two spaces after it', 'x->  x'],
+])('setRhsSpaced writes the operand one space after the operator: %s', (_, code) => {
+  const { call, lambda } = lambdaInCall(code)
+  lambda.setRhsSpaced(Ast.parseExpression('x + 1', call.module)!)
+  expect(call.code()).toBe('xs.map (x-> x + 1)')
+  // It reads back as the function of `x` whose body is the sum.
+  const reparsed = lambdaInCall('x-> x + 1').lambda
+  expect(reparsed.lhs?.code()).toBe('x')
+  expect(reparsed.rhs?.code()).toBe('x + 1')
+})
+
+test('setRhs alone would leave an operator expression against the operator, where it reads as another', () => {
+  // Why there is a spaced setter: `x->x + 1` is `(x->x) + 1`.
+  const { call, lambda } = lambdaInCall('x->x')
+  lambda.setRhs(Ast.parseExpression('x + 1', call.module)!)
+  expect(call.code()).toBe('xs.map (x->x + 1)')
+  const group = Ast.parseExpression(call.code())
+  assert(group instanceof Ast.App && group.argument instanceof Ast.Group)
+  const read = group.argument.expression
+  assert(read instanceof Ast.OprApp)
+  expect(read.operator.ok && read.operator.value.code()).toBe('+')
+})
+
 // === MutableApp.setNamedArgument ===
 
 test('setNamedArgument puts a positional argument in a named one’s place, spaced as an argument', () => {
