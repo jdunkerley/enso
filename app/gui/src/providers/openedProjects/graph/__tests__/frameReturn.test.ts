@@ -323,3 +323,54 @@ test('deleting the returned node leaves a function that returns nothing', async 
   await nextTick()
   expect(frame().result).toEqual({ kind: 'none' })
 })
+
+// === Review round 1: a name a local function takes ===
+
+const SHADOWED = `prices.map item->
+        item n = n + 1
+        item 0`
+
+test('`return` does not accept a parameter whose name a local function of the body takes', async () => {
+  // A local function's definition is a line drawn as no node; the bare name `item` written as the
+  // last line would be that function, not the parameter the edge is dragged from.
+  const { canReturn, parameter, code } = await frameOf(SHADOWED)
+  expect(canReturn(parameter())).toBe(false)
+  expect(code()).toBe(method(SHADOWED))
+})
+
+test('`return` does not accept a line’s value whose name a later local function takes', async () => {
+  const { canReturn, portOf } = await frameOf(
+    `prices.map item->
+        scaled = item * rate
+        scaled n = n + 1
+        item`,
+    { scaled: 'item * rate' },
+  )
+  expect(canReturn(portOf('scaled'))).toBe(false)
+})
+
+test('a last line naming a local function is a node, not an edge from the parameter of that name', async () => {
+  const { store, frame, hostId } = await frameOf(
+    `prices.map item->
+        item n = n + 1
+        item`,
+  )
+  // What is drawn agrees with what may be dropped: the name is the function, so no value of the
+  // frame is returned by name.
+  expect(frame().result).toMatchObject({ kind: 'node' })
+  expect(store.frameOutputEdges.map((edge) => edge.source)).not.toContain(
+    frame().inputs[0]!.source.id,
+  )
+  expect(store.frameOutputEdges).toHaveLength(1)
+  expect(store.frameOutputEdges[0]).toMatchObject({ hostId })
+})
+
+test('a parameter is still returned by name when a local function has another name', async () => {
+  const { canReturn, parameter, frame } = await frameOf(
+    `prices.map item->
+        twice n = n * 2
+        item`,
+  )
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'item' })
+  expect(canReturn(parameter())).toBe(true)
+})
