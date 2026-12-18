@@ -109,6 +109,59 @@ After review round 1 of #1005:
   component" button of its own, as on the main graph; it is continued with Enter
   while selected.
 
+After review round 2 of #1005:
+
+- A node made from a value reads it by a name, and is written only where that
+  name means the value. If the value is gone when the node is written (the
+  returned line was replaced while the browser was open), or its name now means
+  something else there (another edit took the name, or a line that binds it
+  again stands above the new one), nothing is written and a message says so.
+  This replaces "the new line goes before the result" above for a node whose
+  code reads its source, and holds on the main graph too. A returned line that
+  is still there with no name, though no longer returned, is given the name
+  where it stands. A node whose code does not read its source is not concerned.
+- "Reads" means a free occurrence of the name: in `item -> item + 1`, typed from
+  the `item` chip, nothing reads the chip's `item`, and the result is not
+  replaced by the function. When a taken name is replaced, only those
+  occurrences are rewritten, by a name the draft does not write itself.
+- A new line of a function is given no name that is written anywhere in the
+  method, bound or read: a name the function reads from outside the method (a
+  value of the module) would be shadowed by a line named so. The same set of
+  names decides whether a name chosen earlier is taken; another method's own
+  names are not in it.
+- A function given by position is moved behind the named arguments after it only
+  when the call's information (the method the engine reports, and its
+  parameters) shows that none of them is named as the parameter the function
+  fills: `wrap (x-> x + 1) f=10` and `wrap f=10 x-> x + 1` are different calls
+  when `wrap`'s parameter is `f`. While the call is not known, the move is
+  refused with a message.
+- A one-line function that returns its parameter and is continued on its line
+  (`x->x` becoming `x-> x + 1`) is written one space after the arrow, and read
+  back as a block is: written against the arrow, the code is `(x->x) + 1`.
+- Nodes pasted together into a frame are moved down, clear of the frame's lines,
+  as one group: pasted side by side, they stay side by side. Only nodes asked
+  for the same place are put one below the other.
+- An edge whose end is lifted in a frame and dropped on the canvas outside it
+  keeps its connection: no node can be made there from a value of the frame.
+- A component browser open while the connection is restarted comes back with its
+  edge and its type filter. Its draft is dropped, with a message, when its frame
+  is gone or closed, when the frame holds another function, or when the value it
+  was made from is gone or renamed. (External ids are kept over a restart only
+  for nodes with saved metadata, so the function is the same when it has the id
+  it had or reads as the same code, and the value is found by its id or else by
+  its name.)
+
+Not built: a node is placed with an estimated width (300 px). A node that turns
+out wider can overlap a neighbour on the same row once measured. In a frame this
+needs a node put at the pointer left of another on its row (a node made from a
+line goes down the column, not beside it); the main graph has the same limit.
+Checking again at the measured size means waiting for the size after the edit
+that created the node, and then saving a new place in a second edit. That edit
+joins the creation's undo step only when it comes within the undo manager's half
+second, and it must not run for a node that was undone, deleted or moved by the
+user meanwhile. It is a change to both the frame and the main graph and needs
+its own ticket.
+
 ### Choosing what the function returns
 
 `return` is a drop target. Dropping a body node's output, or a parameter chip's
