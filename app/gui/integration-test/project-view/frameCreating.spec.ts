@@ -6,6 +6,7 @@
  */
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import { restoreMockMainFile, setMockMainFile } from 'integration-test/mock/lsHandler'
+import * as actions from 'integration-test/project-view/actions'
 import * as locate from 'integration-test/project-view/locate'
 import {
   frameBodyNodes as bodyNodes,
@@ -284,5 +285,155 @@ test.describe('a new function’s parameters', () => {
     await expect.poll(() => moduleCode(page)).toContain('    mapped = prices.map item1-> item1\n')
     await hideCodeEditor(page)
     await expectPassThroughFrame(page, host, ['item1'])
+  })
+})
+
+/** A function of the method has the name the declared type gives the parameter; it is no node. */
+const LOCAL_FUNCTION = lines(
+  'from Standard.Base import all',
+  '',
+  'main =',
+  '    prices = [12.5, 8, 20]',
+  '    item n = n + 1',
+  '    other = prices.map element-> element',
+  '    mapped = prices.map',
+  '',
+)
+
+test.describe('a new function’s parameters, beside a function of the method', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(LOCAL_FUNCTION) } })
+
+  test('do not shadow a function defined in the method', async ({ editorPage, page }) => {
+    await editorPage
+    await mockCalls(page, { mapped: ['map', [1]] })
+    const host = locate.graphNodeByBinding(page, 'mapped')
+    await createButton(host).click()
+    await expect.poll(() => moduleCode(page)).toContain('    mapped = prices.map item1-> item1\n')
+    await hideCodeEditor(page)
+    await expect(frameInputs(host)).toHaveText(['item1'])
+  })
+})
+
+test.describe('an argument set after the function', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(CODE) } })
+
+  /** The frame of `host` is still the node's, and is open or closed as asked. */
+  async function expectFrameKept(page: Page, host: Locator, open: boolean) {
+    await expect(frameToggle(host)).toHaveCount(1)
+    await expect(frameToggle(host)).toHaveAttribute('aria-expanded', String(open))
+    await expect(frame(page)).toHaveCount(open ? 1 : 0)
+    // The state of a node without a lambda is dropped a second after the last change: not here.
+    await page.waitForTimeout(1500)
+    await expect(frameToggle(host)).toHaveCount(1)
+    await expect(frameToggle(host)).toHaveAttribute('aria-expanded', String(open))
+    await expect(frame(page)).toHaveCount(open ? 1 : 0)
+  }
+
+  test('keeps the new function the node’s frame, open: the function is put in parentheses', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await mockCalls(page, ALL_CALLS)
+    const host = locate.graphNodeByBinding(page, 'mapped')
+    await createButton(host).click()
+    await expectPassThroughFrame(page, host, ['item'])
+    // The engine answers the edit: the function is set.
+    await mockCalls(page, { mapped: ['map', []] })
+    await pause(page)
+    await actions.addArgument(page, host, 'on_problems')
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    mapped = prices.map (item-> item) on_problems=Report_Warning\n')
+    await hideCodeEditor(page)
+    await expectFrameKept(page, host, true)
+    await expect(frameInputs(host)).toHaveText(['item'])
+    await expect(argumentNames(host)).toHaveText(['function', 'on_problems'])
+  })
+
+  test('keeps a function the user wrote the node’s frame', async ({ editorPage, page }) => {
+    await editorPage
+    await mockCalls(page, ALL_CALLS)
+    const host = locate.graphNodeByBinding(page, 'written')
+    await expect(frameToggle(host)).toHaveAttribute('aria-expanded', 'false')
+    await actions.addArgument(page, host, 'on_problems')
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    written = prices.map (item-> item * 2) on_problems=Report_Warning\n')
+    await hideCodeEditor(page)
+    // It was closed, and a widget's write leaves it closed.
+    await expectFrameKept(page, host, false)
+  })
+})
+
+/** Functions the library declares otherwise: a required one, and optional ones. */
+const DECLARED = lines(
+  'from Standard.Base import all',
+  '',
+  'main =',
+  '    prices = [12.5, 8, 20]',
+  '    looped = prices.each',
+  '    sorted = prices.sort',
+  '    ordered = prices.sort',
+  '',
+)
+const DECLARED_CALLS: Record<string, [string, number[]]> = {
+  looped: ['each', [1]],
+  sorted: ['sort', [1, 2]],
+  ordered: ['sort', [1, 2]],
+}
+
+test.describe('a function argument the library declares required or optional', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(DECLARED) } })
+
+  test('a required one is not flagged as a missing value: its name is quiet beside the +', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await mockCalls(page, DECLARED_CALLS)
+    const host = locate.graphNodeByBinding(page, 'looped')
+    await expect(argumentNames(host)).toHaveText(['function'])
+    await expect(createButton(host)).toBeVisible()
+    // The argument is a required one (it would be flagged), and its name is drawn quiet.
+    await expect(host.locator('.WidgetArgumentName.missing')).toHaveCount(1)
+    const nameLook = await argumentNames(host)
+      .first()
+      .evaluate((element) => {
+        const style = getComputedStyle(element)
+        return { opacity: style.opacity, background: style.backgroundColor }
+      })
+    expect(nameLook).toEqual({ opacity: '0.6', background: 'rgba(0, 0, 0, 0)' })
+    await createButton(host).click()
+    await expect.poll(() => moduleCode(page)).toContain('    looped = prices.each item-> item\n')
+    await hideCodeEditor(page)
+    await expectPassThroughFrame(page, host, ['item'])
+  })
+
+  test('an optional one (a function or Nothing) has a +', async ({ editorPage, page }) => {
+    await editorPage
+    await mockCalls(page, DECLARED_CALLS)
+    const host = locate.graphNodeByBinding(page, 'sorted')
+    await expect(argumentNames(host)).toHaveText(['on', 'by'])
+    await expect(createButton(host)).toHaveCount(2)
+    const on = host.locator('.WidgetArgumentName').filter({ hasText: 'on' })
+    await createButton(on).click()
+    await expect.poll(() => moduleCode(page)).toContain('    sorted = prices.sort item-> item\n')
+    await hideCodeEditor(page)
+    await expectPassThroughFrame(page, host, ['item'])
+  })
+
+  test('an optional one of two unnamed parameters, after an unset argument', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await mockCalls(page, DECLARED_CALLS)
+    const host = locate.graphNodeByBinding(page, 'ordered')
+    const by = host.locator('.WidgetArgumentName').filter({ hasText: 'by' })
+    await createButton(by).click()
+    await expect.poll(() => moduleCode(page)).toContain('    ordered = prices.sort by=x-> y-> x\n')
+    await hideCodeEditor(page)
+    await expectPassThroughFrame(page, host, ['x', 'y'])
   })
 })
