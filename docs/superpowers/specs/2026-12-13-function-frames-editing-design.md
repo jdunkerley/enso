@@ -230,11 +230,6 @@ not offer is switched off per action, where that action is:
 - **Collapsing**: the menu above; `collapsing.ts` counts a frame line as its
   host.
 - **The record toggle**: `GraphNode.vue`.
-- **Creating a node from a body node** (step E2): `GraphNode.vue`
-  (`createNodes`, the pop-out drag), `GraphEditor.vue` (`createNodesFromSource`,
-  `createNodeFromPort`, a drop of a frame value on empty space,
-  `openComponentBrowser` with frame lines selected) and the `+` under the output
-  port (`GraphNodeOutputPorts.vue`).
 - **A frame of a body line** (nested frames): `setNodeFrame` and
   `setNodeFrameSize` in the store ignore a body node.
 - **Placement and displacement**: the automatic placement and the displacement
