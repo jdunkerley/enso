@@ -366,6 +366,127 @@ test.describe('an argument set after the function', () => {
   })
 })
 
+/** `map_reporting` is `map` with its `on_problems` always shown: an unset argument with a widget. */
+const LATER_ARGUMENT = lines(
+  'from Standard.Base import all',
+  '',
+  'main =',
+  '    prices = [12.5, 8, 20]',
+  '    mapped = prices.map',
+  '    reported = prices.map_reporting',
+  '',
+)
+
+test.describe('an argument set after a function made with +, then lines added to it', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(LATER_ARGUMENT) } })
+
+  /** Add a node with `code` to the open frame: Enter with the pointer in the frame's empty space. */
+  async function addNodeInFrame(page: Page, code: string) {
+    await hideCodeEditor(page)
+    const box = await boxOf(frame(page).first())
+    await page.mouse.click(box.x + 14, box.y + box.height - 60)
+    await locate.graphEditor(page).press('Enter')
+    const browser = locate.componentBrowser(page)
+    await expect(browser).toBeVisible()
+    await expect(locate.componentBrowserInput(page)).toBeFocused()
+    await page.keyboard.insertText(code)
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(browser).toBeHidden()
+  }
+
+  test('a function with a block body: the argument is written by name before it, and the frame stays open', async ({
+    editorPage,
+    page,
+  }) => {
+    // Real-engine run 2, defect 1: the block was put in parentheses, a syntax error.
+    await editorPage
+    await mockCalls(page, { mapped: ['map', [1]] })
+    const host = locate.graphNodeByBinding(page, 'mapped')
+    await createButton(host).click()
+    await expectPassThroughFrame(page, host, ['item'])
+    await mockCalls(page, { mapped: ['map', []] })
+    await pause(page)
+    await addNodeInFrame(page, 'item + 5')
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(lines('    mapped = prices.map item->', '        sum1 = item + 5', '        item'))
+    await hideCodeEditor(page)
+    await pause(page)
+    await actions.addArgument(page, host, 'on_problems')
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines(
+          '    mapped = prices.map on_problems=Report_Warning item->',
+          '        sum1 = item + 5',
+          '        item',
+          '    reported',
+        ),
+      )
+    await hideCodeEditor(page)
+    // The node is the same node, its frame open with its line; nothing is a syntax error.
+    await expect(frameToggle(host)).toHaveAttribute('aria-expanded', 'true')
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect(frameInputs(host)).toHaveText(['item'])
+    await expect(argumentNames(host)).toHaveText(['on_problems', 'function'])
+    await expect(host.locator('.GraphNodeMessage')).toHaveCount(0)
+    await page.waitForTimeout(1500)
+    await expect(frame(page)).toHaveCount(1)
+    await expect(bodyNodes(page)).toHaveCount(1)
+    // One undo takes the argument away again.
+    await locate.graphEditor(page).press('ControlOrMeta+z')
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(lines('    mapped = prices.map item->', '        sum1 = item + 5', '        item'))
+  })
+
+  test('an argument set from its widget is written by name, so the function can be given a line', async ({
+    editorPage,
+    page,
+  }) => {
+    // Real-engine run 2: written by position, the function could not be moved behind it.
+    await editorPage
+    await mockCalls(page, { reported: ['map_reporting', [1, 2]] })
+    const host = locate.graphNodeByBinding(page, 'reported')
+    await expect(argumentNames(host)).toHaveText(['function', 'on_problems'])
+    await createButton(host).click()
+    await expectPassThroughFrame(page, host, ['item'])
+    await mockCalls(page, { reported: ['map_reporting', [2]] })
+    await pause(page)
+    const onProblems = host
+      .locator('.WidgetTopLevelArgument')
+      .filter({ has: page.getByText('on_problems') })
+    await onProblems.locator('.WidgetSelection').first().click()
+    await page
+      .locator('.DropdownWidget:not([data-transitioning]) .item')
+      .filter({ hasText: 'Ignore' })
+      .click()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    reported = prices.map_reporting (item-> item) on_problems=..Ignore\n')
+    await hideCodeEditor(page)
+    await expect(frameToggle(host)).toHaveAttribute('aria-expanded', 'true')
+    await expect(frame(page)).toHaveCount(1)
+    await pause(page)
+    await addNodeInFrame(page, 'item + 5')
+    await expect(bodyNodes(page)).toHaveCount(1)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines(
+          '    reported = prices.map_reporting on_problems=..Ignore item->',
+          '        sum1 = item + 5',
+          '        item',
+        ),
+      )
+    await hideCodeEditor(page)
+    await expect(frame(page)).toHaveCount(1)
+    await expect(page.getByTestId('toast-host').getByText(/Could not/)).toHaveCount(0)
+  })
+})
+
 /** Functions the library declares otherwise: a required one, and optional ones. */
 const DECLARED = lines(
   'from Standard.Base import all',

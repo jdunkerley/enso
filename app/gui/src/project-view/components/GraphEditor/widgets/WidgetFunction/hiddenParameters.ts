@@ -3,11 +3,13 @@
  * default that the node does not show (its front matter's `arguments:` decides: `always`, or
  * `selected` while the menu is up).
  */
+import { insertArgumentBeforeFunction } from '$/providers/openedProjects/graph/frameInsertion'
 import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentPlaceholder } from '@/util/callTree'
 import { isIdentifier } from '@/util/qualifiedName'
 import { unqualifiedType } from '@/util/typeText'
+import { Ok, type Result } from 'enso-common/src/utilities/data/result'
 
 export interface HiddenParameter {
   /** The placeholder's port, the `origin` of the update that inserts it. */
@@ -53,8 +55,8 @@ export function hiddenParameters(
   return result.reverse()
 }
 
-/** Whether the expression is a lambda written without parentheses (`item-> item`). */
-function isBareLambda(ast: Ast.Ast | undefined): boolean {
+/** Whether the expression is a lambda. */
+function isLambda(ast: Ast.Ast | undefined): boolean {
   if (!(ast instanceof Ast.OprApp)) return false
   const operator = ast.operator
   return operator.ok && operator.value.code() === '->'
@@ -62,7 +64,8 @@ function isBareLambda(ast: Ast.Ast | undefined): boolean {
 
 /**
  * Apply an argument to a call's prefix application: the placeholder's value, named when the
- * placeholder asks for it (it follows an unset parameter) or when `forceNamed` is set.
+ * placeholder asks for it (it follows an unset parameter), when `forceNamed` is set, or when the
+ * application being extended ends in a function.
  *
  * A lambda written without parentheses takes everything after its arrow, so it can only end a
  * call. Where the new argument makes one stand before another argument, the lambda is put in
@@ -72,6 +75,16 @@ function isBareLambda(ast: Ast.Ast | undefined): boolean {
  * given its function). Otherwise the tree repair would wrap the call so far
  * (`(prices.map item-> item) on_problems=..Ignore`): the same call, but its lambda is no longer
  * read as the function argument of the node's outermost call, and the node's frame is lost.
+ *
+ * An argument after a function is written by name, from its widget as from the argument menu: the
+ * function can then be given a second line, which moves it behind the named arguments after it
+ * (`frameBodyAsBlock`); behind a positional one it could not be.
+ *
+ * A function that spans lines (a block body) can stand neither in parentheses nor before another
+ * argument: the new argument is written by name before it (`insertArgumentBeforeFunction`, which
+ * says when that keeps the call's meaning: `filledParameter` gives the parameter a function fills
+ * by the call's information, `parameterFilledBy`). When it cannot be, nothing is changed and the
+ * reason is returned.
  */
 export function insertPrefixArgument(
   edit: Ast.MutableModule,
@@ -79,17 +92,28 @@ export function insertPrefixArgument(
   placeholder: ArgumentPlaceholder,
   newArg: Ast.Owned<Ast.MutableExpression>,
   forceNamed: boolean,
-) {
+  filledParameter: (lambda: Ast.AstId) => string | undefined = () => undefined,
+): Result<void> {
+  const extended = edit.getVersion(appTree)
+  const last = extended instanceof Ast.MutableApp ? Ast.unwrapGroups(extended.argument) : undefined
+  const endsInFunction = isLambda(last)
   const name =
-    (forceNamed || placeholder.insertAsNamed) && isIdentifier(placeholder.argInfo.name) ?
+    (
+      (forceNamed || placeholder.insertAsNamed || endsInFunction) &&
+      isIdentifier(placeholder.argInfo.name)
+    ) ?
       placeholder.argInfo.name
     : undefined
+  if (extended instanceof Ast.MutableApp && last != null && endsInFunction) {
+    if (last.code().includes('\n'))
+      return insertArgumentBeforeFunction(edit, extended, name, newArg, filledParameter(last.id))
+  }
   const inParentheses = (lambda: Ast.Owned<Ast.MutableExpression>) => Ast.Group.new(edit, lambda)
-  const extended = edit.getVersion(appTree)
-  if (extended instanceof Ast.MutableApp && isBareLambda(extended.argument))
-    extended.argument.update(inParentheses)
+  if (extended instanceof Ast.MutableApp && last != null && last.id === extended.argument.id)
+    if (endsInFunction) extended.argument.update(inParentheses)
   const parent = extended.parent()
   const argumentFollows = parent instanceof Ast.App && parent.function.id === extended.id
-  const value = argumentFollows && isBareLambda(newArg) ? inParentheses(newArg) : newArg
+  const value = argumentFollows && isLambda(newArg) ? inParentheses(newArg) : newArg
   extended.updateValue((oldAppTree) => Ast.App.new(edit, oldAppTree, name, value))
+  return Ok()
 }

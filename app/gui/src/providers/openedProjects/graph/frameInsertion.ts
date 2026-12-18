@@ -1,6 +1,7 @@
 /** @file Writing new lines into the lambda of a function frame. */
 import { functionFrameOf, type FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import type { NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
+import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import type { Identifier, MutableModule } from '@/util/ast/abstract'
 import { AliasAnalyzer } from '@/util/ast/aliasAnalysis'
@@ -152,6 +153,102 @@ function isSingleOperand(ast: Ast.Ast): boolean {
   )
 }
 
+/** Why a function cannot be a call's last argument, behind other arguments. */
+type FunctionLastRefusal =
+  { kind: 'positional' } | { kind: 'callUnknown' } | { kind: 'sameName'; parameter: string }
+
+/**
+ * Whether a call's function argument may be written last, behind the arguments named `before`
+ * (`undefined` for one given by position), with the meaning it has when written before them; the
+ * reason when not. `functionName` is the name the function is given by, if any; `filledParameter`
+ * the parameter it fills by the call's information (`parameterFilledBy`). See
+ * {@link makeLastArgument} for why the order matters.
+ */
+function functionLastRefusal(
+  functionName: string | undefined,
+  before: (string | undefined)[],
+  filledParameter: string | undefined,
+): FunctionLastRefusal | undefined {
+  if (before.some((name) => name == null)) return { kind: 'positional' }
+  if (functionName != null) return undefined
+  if (filledParameter == null) return { kind: 'callUnknown' }
+  if (before.includes(filledParameter)) return { kind: 'sameName', parameter: filledParameter }
+  return undefined
+}
+
+/**
+ * Give `call`, a call whose last argument is a function that spans lines, the argument
+ * `name=value`, written before the function: `prices.map item->` and its block, given
+ * `on_problems`, becomes `prices.map on_problems=..Ignore item->` and the block. A block can stand
+ * neither in parentheses nor before another argument, so the argument cannot follow the function
+ * as it does on one line.
+ *
+ * The rule is {@link makeLastArgument}'s: the argument must have a name, and a function given by
+ * position must be known to fill another parameter than the one of that name (`filledParameter`,
+ * from `parameterFilledBy`; unknown, the edit is refused). `call` stays the call's outermost
+ * application, so the node keeps its root expression and with it its open frame. What was written
+ * is read back from its text: it must be the same call with the new argument before the function
+ * and no syntax error. Otherwise nothing is changed and the reason is returned.
+ */
+export function insertArgumentBeforeFunction(
+  edit: MutableModule,
+  call: Ast.MutableApp,
+  name: Identifier | undefined,
+  value: Ast.Owned<Ast.MutableExpression>,
+  filledParameter: string | undefined,
+): Result<void> {
+  if (name == null)
+    return Err(
+      'An argument that cannot be given by name cannot be added to a function of several lines.',
+    )
+  const refusal = functionLastRefusal(call.argumentName?.code(), [name], filledParameter)
+  if (refusal?.kind === 'callUnknown')
+    return Err(
+      'What the component calls is not known yet, so the argument cannot be written before its function.',
+    )
+  if (refusal != null)
+    return Err(
+      `An argument named as the parameter the function fills (${name}) cannot be written before it.`,
+    )
+  const intended = callShape(call, undefined)
+  intended.args.splice(intended.args.length - 1, 0, {
+    name,
+    code: normalized(Ast.unwrapGroups(value).code()),
+    lambda: false,
+  })
+  const operand = isSingleOperand(value) ? value : Ast.Group.new(edit, value)
+  call.function.update((callee) => Ast.App.new(edit, callee, name, operand))
+  if (readsBackAs(edit, call, intended)) return Ok()
+  call.function.update((added) => {
+    assert(added instanceof Ast.MutableApp)
+    return added.function.take()
+  })
+  return Err('The argument cannot be written before the function here.')
+}
+
+/**
+ * Whether `call`, as `edit` prints it in its place in the module, reads as the call `intended`
+ * with a function of several lines as its last argument, and no syntax error.
+ */
+function readsBackAs(edit: MutableModule, call: Ast.Ast, intended: CallShape): boolean {
+  const root = edit.root()
+  if (root == null) return false
+  const { code, info } = Ast.printWithSpans(root)
+  const span = spanMapToSpanGetter(info.nodes)(call.id)
+  const reparsed = span && Ast.parseExpression(code.slice(span.from, span.to))
+  if (reparsed == null || hasSyntaxError(reparsed)) return false
+  if (!(reparsed instanceof Ast.App) || !isLambda(Ast.unwrapGroups(reparsed.argument))) return false
+  const written = callShape(reparsed, undefined)
+  return (
+    written.callee === intended.callee &&
+    written.args.length === intended.args.length &&
+    written.args.every((arg, index) => {
+      const meant = intended.args[index]!
+      return arg.name === meant.name && arg.code === meant.code
+    })
+  )
+}
+
 /**
  * Make `lambda` the last argument of the call `hostExpression`, outside parentheses, moving the
  * (named) arguments after it before it. See {@link frameBodyAsBlock}. The call's applications stay
@@ -195,18 +292,21 @@ function makeLastArgument(
     return Ok()
   }
   const after = apps.slice(0, index)
-  if (after.some((app) => app.argumentName == null))
+  const refusal = functionLastRefusal(
+    own.argumentName?.code(),
+    after.map((app) => app.argumentName?.code()),
+    filledParameter,
+  )
+  if (refusal?.kind === 'positional')
     return Err('A function followed by another argument cannot be given more lines.')
-  if (own.argumentName == null) {
-    if (filledParameter == null)
-      return Err(
-        'What the component calls is not known yet, so its function cannot be moved behind the named arguments after it.',
-      )
-    if (after.some((app) => app.argumentName?.code() === filledParameter))
-      return Err(
-        `A function followed by an argument named as the parameter it fills (${filledParameter}) cannot be given more lines.`,
-      )
-  }
+  if (refusal?.kind === 'callUnknown')
+    return Err(
+      'What the component calls is not known yet, so its function cannot be moved behind the named arguments after it.',
+    )
+  if (refusal?.kind === 'sameName')
+    return Err(
+      `A function followed by an argument named as the parameter it fills (${refusal.parameter}) cannot be given more lines.`,
+    )
   // The arguments in their new order, innermost first: those that were after the lambda, then it.
   const moved = [...after].reverse().map((app) => {
     const value = app.argument.take()

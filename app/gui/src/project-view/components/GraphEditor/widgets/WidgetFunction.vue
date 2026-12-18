@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
+import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import { requiredImportsForTypeName } from '$/providers/openedProjects/module/imports'
 import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import {
@@ -40,6 +41,7 @@ import {
 import { partitionPoint } from '@/util/data/array'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier } from '@/util/qualifiedName'
+import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { computed, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
@@ -55,6 +57,8 @@ const {
   schemaCache,
   staticAnswers,
 } = useCurrentProject()
+
+const argumentRefused = useToast.error()
 
 const exprInfo = computed(() => graph.value.db.getExpressionInfo(props.input.value.externalId))
 const outputType = computed(() => exprInfo.value?.typeInfo?.primaryType)
@@ -219,7 +223,23 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
         if (argApp.appTree instanceof Ast.OprApp) {
           edit.getVersion(argApp.appTree)[argApp.argument.index === 0 ? 'setLhs' : 'setRhs'](newArg)
         } else {
-          insertPrefixArgument(edit, argApp.appTree, argApp.argument, newArg, forceNamed)
+          // The parameter a function of this call fills, by the engine's word on what is called:
+          // asked only when the argument must be written before a function of several lines.
+          const filledParameter = (lambda: Ast.AstId) =>
+            parameterFilledBy(props.input.value, lambda, graph.value.db)
+          const inserted = insertPrefixArgument(
+            edit,
+            argApp.appTree,
+            argApp.argument,
+            newArg,
+            forceNamed,
+            filledParameter,
+          )
+          if (!inserted.ok) {
+            // Nothing was written: the edit is given up, and the user is told why.
+            argumentRefused.show(`Could not set the argument: ${inserted.error.payload}`)
+            return inserted
+          }
         }
         return props.updateCallback({ edit, directInteraction })
       } else if (value == null && argApp?.argument instanceof ArgumentAst) {

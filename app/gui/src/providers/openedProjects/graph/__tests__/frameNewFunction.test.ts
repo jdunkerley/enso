@@ -16,8 +16,10 @@ import {
 import { insertPrefixArgument } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import { hasSyntaxError } from '@/util/ast/syntax'
 import { ArgumentApplication, ArgumentPlaceholder, interpretCall } from '@/util/callTree'
 import { functionTypeParameters } from '@/util/typeText'
+import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test } from 'vitest'
 
 const ANY = 'Standard.Base.Any.Any'
@@ -143,6 +145,8 @@ function setArgument(
   name: string,
   value: (reprType: string) => string,
   forceNamed = false,
+  /** The parameter the call's information says a function fills (`parameterFilledBy`). */
+  filledParameter: (lambda: Ast.AstId) => string | undefined = () => 'function',
 ) {
   const edit = Ast.MutableModule.Transient()
   const block = Ast.parseBlock(`result = ${code}`, edit)
@@ -159,11 +163,23 @@ function setArgument(
   )
   assert(argApp != null && argApp.argument instanceof ArgumentPlaceholder)
   const written_ = Ast.parseExpression(value(argApp.argument.argInfo.reprType), edit)!
-  insertPrefixArgument(edit, argApp.appTree, argApp.argument, written_, forceNamed)
+  const result = insertPrefixArgument(
+    edit,
+    argApp.appTree,
+    argApp.argument,
+    written_,
+    forceNamed,
+    filledParameter,
+  )
   Ast.repair(block, edit)
   const written = [...block.statements()][0]
   assert(written instanceof Ast.MutableAssignment)
-  return { code: written.expression.code(), frame: functionFrameOf(written.expression) }
+  return {
+    result,
+    code: written.expression.code(),
+    frame: functionFrameOf(written.expression),
+    syntaxError: hasSyntaxError(written.expression),
+  }
 }
 
 /** The line `result = <code>` after the new function is written into the unset `function`. */
@@ -219,15 +235,30 @@ test.each([
   // The function the `+` wrote, then a later argument set from the argument menu (always named)
   // or from its widget.
   ['prices.map item-> item', map, MENU, 'prices.map (item-> item) on_problems=..Ignore', ['item']],
-  ['prices.map item-> item', map, WIDGET, 'prices.map (item-> item) ..Ignore', ['item']],
+  // From its widget too it is written by name: a function followed by a positional argument could
+  // not be given a second line.
+  [
+    'prices.map item-> item',
+    map,
+    WIDGET,
+    'prices.map (item-> item) on_problems=..Ignore',
+    ['item'],
+  ],
   // A function the user wrote by hand.
   ['prices.map x-> x + 1', map, MENU, 'prices.map (x-> x + 1) on_problems=..Ignore', ['x']],
-  ['prices.map x-> x + 1', map, WIDGET, 'prices.map (x-> x + 1) ..Ignore', ['x']],
+  ['prices.map x-> x + 1', map, WIDGET, 'prices.map (x-> x + 1) on_problems=..Ignore', ['x']],
   // A function already in parentheses is left as it is.
   [
     'prices.map (item-> item)',
     map,
     MENU,
+    'prices.map (item-> item) on_problems=..Ignore',
+    ['item'],
+  ],
+  [
+    'prices.map (item-> item)',
+    map,
+    WIDGET,
     'prices.map (item-> item) on_problems=..Ignore',
     ['item'],
   ],
@@ -251,4 +282,72 @@ test('an argument set before a function written by name leaves the function as i
   )
   expect(result.code).toBe('prices.fold 0 function=accumulator-> item-> accumulator')
   expect(result.frame?.inputs.map((input) => input.name)).toEqual(['accumulator', 'item'])
+})
+
+// A function with a block body cannot stand in parentheses nor before another argument: a later
+// argument is written by name before it (real-engine run 2, defect 1).
+const BLOCK_BODY = '\n    node1 = item * 2\n    node1'
+
+test.each([
+  ['from the argument menu', MENU],
+  ['from its widget', WIDGET],
+] as const)(
+  'a later argument set %s on a call whose function has a block body is written by name before the function',
+  (_name, forceNamed) => {
+    const result = setArgument(
+      `prices.map item->${BLOCK_BODY}`,
+      map,
+      'on_problems',
+      () => '..Ignore',
+      forceNamed,
+    )
+    expect(result.result).toEqual(Ok())
+    expect(result.code).toBe(`prices.map on_problems=..Ignore item->${BLOCK_BODY}`)
+    expect(result.syntaxError).toBe(false)
+    expect(result.frame?.isBlock).toBe(true)
+    expect(result.frame?.inputs.map((input) => input.name)).toEqual(['item'])
+    const reparsed = functionFrameOf(Ast.parseExpression(result.code)!)
+    expect(reparsed?.isBlock).toBe(true)
+    expect([...(reparsed?.block?.statements() ?? [])].map((line) => line.code())).toEqual([
+      'node1 = item * 2',
+      'node1',
+    ])
+  },
+)
+
+test('a value that is not one operand is written in parentheses before the block function', () => {
+  const result = setArgument(
+    `prices.map item->${BLOCK_BODY}`,
+    map,
+    'on_problems',
+    () => 'choose_policy 0',
+  )
+  expect(result.result).toEqual(Ok())
+  expect(result.code).toBe(`prices.map on_problems=(choose_policy 0) item->${BLOCK_BODY}`)
+  expect(result.frame?.isBlock).toBe(true)
+})
+
+test('a block function given by name needs no call information', () => {
+  const result = setArgument(
+    `prices.map function=item->${BLOCK_BODY}`,
+    map,
+    'on_problems',
+    () => '..Ignore',
+    WIDGET,
+    () => undefined,
+  )
+  expect(result.result).toEqual(Ok())
+  expect(result.code).toBe(`prices.map on_problems=..Ignore function=item->${BLOCK_BODY}`)
+  expect(result.syntaxError).toBe(false)
+})
+
+test.each([
+  ['the call is not known', () => undefined],
+  // `wrap f=10 x->` gives `10` to `wrap`; `wrap (x-> …) f=10` gives it to what `wrap` returns.
+  ['the argument is named as the parameter the function fills', () => 'on_problems'],
+] as const)('nothing is written before a block function when %s', (_name, filledParameter) => {
+  const before = `prices.map item->${BLOCK_BODY}`
+  const result = setArgument(before, map, 'on_problems', () => '..Ignore', MENU, filledParameter)
+  expect(result.result.ok).toBe(false)
+  expect(result.code).toBe(before)
 })
