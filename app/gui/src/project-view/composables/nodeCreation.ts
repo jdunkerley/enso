@@ -530,13 +530,23 @@ export function useNodeCreation(
     toValue(moduleStore).addDetectedImports(edit, assignment)
   }
 
-  let delayedNodesToCreate: { options: NodeCreationOptions; target: CreationTarget }[] = []
+  let delayedNodesToCreate: {
+    options: NodeCreationOptions
+    target: CreationTarget
+    inSameEdit?: ((edit: Ast.MutableModule) => void) | undefined
+  }[] = []
 
+  /**
+   * Create a node on the next tick, with the others asked for until then. `inSameEdit` runs in the
+   * edit that creates the node, after it is inserted (see {@link createNodes}): it is not run, and
+   * nothing it would change is changed, when the creation is refused.
+   */
   function scheduleCreateNode(
     options: NodeCreationOptions,
     target: CreationTarget = METHOD_TARGET,
+    inSameEdit?: (edit: Ast.MutableModule) => void,
   ) {
-    delayedNodesToCreate.push({ options, target })
+    delayedNodesToCreate.push({ options, target, inSameEdit })
     // Delay node creation to next tick, batch multiple synchronous createNode calls together
     // to avoid node name collisions.
     if (delayedNodesToCreate.length === 1) {
@@ -547,12 +557,15 @@ export function useNodeCreation(
         const targets: CreationTarget[] = []
         for (const { target } of toCreate)
           if (!targets.some((known) => sameTarget(known, target))) targets.push(target)
-        for (const target of targets)
+        for (const target of targets) {
+          const nodes = toCreate.filter((node) => sameTarget(node.target, target))
+          const also = nodes.flatMap((node) => (node.inSameEdit ? [node.inSameEdit] : []))
           createNodes(
-            toCreate.filter((node) => sameTarget(node.target, target)).map((node) => node.options),
-            undefined,
+            nodes.map((node) => node.options),
+            also.length > 0 ? (edit) => also.forEach((run) => run(edit)) : undefined,
             target,
           )
+        }
       })
     }
   }

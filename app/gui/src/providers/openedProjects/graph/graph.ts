@@ -1512,6 +1512,21 @@ export function createGraphStore(
     })
   }
 
+  /**
+   * Disconnect the edge into the port `target` in `edit`, at once: the port's own update when it
+   * answers synchronously, else, for a port that is an expression, a placeholder in its place.
+   * For a caller that disconnects as part of another edit (a node created from the lifted edge).
+   */
+  function disconnectPortIn(target: PortId, edit: MutableModule): Result<void> {
+    const updated = updatePortValue(target, undefined, edit, false)
+    if (!(updated instanceof Promise) && updated.ok) return updated
+    if (isAstId(target) && edit.tryGet(target) != null) {
+      edit.replaceValue(target, Ast.Wildcard.new(edit))
+      return Ok()
+    }
+    return updated instanceof Promise ? Err('The port did not answer at once.') : updated
+  }
+
   // expose testing hooks
   ;(window as any)._mockExpressionUpdate = mockExpressionUpdate
   ;(window as any)._mockExpressionIds = mockExpressionIds
@@ -1802,6 +1817,7 @@ export function createGraphStore(
     sourceBlock,
     blockAt,
     setFrameResult,
+    disconnectPortIn,
     frameParameterFilled,
     frameReturnTargets: frames.returnTargets,
     updatePortValue,

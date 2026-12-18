@@ -83,6 +83,7 @@ import { registerHandlers, toggledAction, type DisplayableActionName } from '@/p
 import { useGlobalEventRegistry } from '@/providers/globalEventRegistry'
 import { provideGraphEditorState } from '@/providers/graphEditorState'
 import type { GraphNavigator } from '@/providers/graphNavigator'
+import type { PortId } from '@/providers/portInfo'
 import { provideGraphNavigator } from '@/providers/graphNavigator'
 import { provideNodeColors } from '@/providers/graphNodeColors'
 import { provideNodeCreation } from '@/providers/graphNodeCreation'
@@ -687,7 +688,22 @@ function openComponentBrowser(usage: Usage, position: Vec2) {
   componentBrowserOpened.value = true
 }
 
+/**
+ * Disconnect the edge whose end was lifted to open the component browser (`handleEdgeDrop`), when
+ * the browser ends without creating a node from it: the drop let go of the connection, as it
+ * always did. A node that is created disconnects it in its own edit instead
+ * (`commitComponentBrowser`).
+ */
+function disconnectLiftedEdge() {
+  const lifted = graphStore.liftedEdgeTarget
+  graphStore.liftedEdgeTarget = undefined
+  if (lifted == null) return
+  const result = module.value.edit((edit) => graphStore.disconnectPortIn(lifted, edit))
+  if (!result.ok) result.error.log(`Failed to disconnect edge from port ${lifted}`)
+}
+
 function hideComponentBrowser() {
+  disconnectLiftedEdge()
   graphStore.editedNodeInfo = undefined
   componentBrowserOpened.value = false
   componentBrowserTarget.value = METHOD_TARGET
@@ -696,6 +712,8 @@ function hideComponentBrowser() {
 }
 
 function editWithComponentBrowser(node: NodeId, cursorPos: number) {
+  // Editing a node ends a browser that was creating one.
+  disconnectLiftedEdge()
   openComponentBrowser(
     { type: 'editNode', node, cursorPos },
     graphStore.db.nodeIdToNode.get(node)?.position ?? Vec2.Zero,
@@ -710,6 +728,9 @@ function editWithComponentBrowser(node: NodeId, cursorPos: number) {
  */
 function createWithComponentBrowser(options: NewNodeOptions) {
   const target = options.target ?? METHOD_TARGET
+  // A browser opened while another is open ends that one.
+  disconnectLiftedEdge()
+  graphStore.liftedEdgeTarget = options.liftedEdge
   componentBrowserTarget.value = target
   // A source with no name yet (the line a function frame returns) is given one when the node is
   // created: the browser writes the new node's code with that name.
@@ -730,7 +751,11 @@ function commitComponentBrowser(
     // We finish editing a node.
     graphStore.setNodeContent(graphStore.editedNodeInfo.id, content, requiredImports)
   } else if (content != '') {
-    // We finish creating a new node.
+    // We finish creating a new node. An edge whose end was lifted to open the browser is
+    // disconnected in the edit that creates the node: both are one undo step, and a creation that
+    // is refused changes nothing, the connection included.
+    const lifted = graphStore.liftedEdgeTarget
+    graphStore.liftedEdgeTarget = undefined
     scheduleCreateNode(
       {
         placement: { type: 'fixed', position: componentBrowserNodePosition.value },
@@ -739,6 +764,12 @@ function commitComponentBrowser(
         requiredImports,
       },
       componentBrowserTarget.value,
+      lifted != null ?
+        (edit) => {
+          const result = graphStore.disconnectPortIn(lifted, edit)
+          if (!result.ok) result.error.log(`Failed to disconnect edge from port ${lifted}`)
+        }
+      : undefined,
     )
   }
   hideComponentBrowser()
@@ -840,6 +871,11 @@ interface NewNodeOptions {
   sourcePort?: Ast.AstId | undefined
   /** Where the node is written; the method when not given. */
   target?: CreationTarget | undefined
+  /**
+   * The port of the connected edge whose end was dropped to ask for the node: it is disconnected
+   * when the browser is done (see `GraphStore.liftedEdgeTarget`).
+   */
+  liftedEdge?: PortId | undefined
 }
 
 function fromSelection(): NewNodeOptions | undefined {
@@ -911,12 +947,17 @@ function createNodeFromPort(id: Ast.AstId) {
   })
 }
 
-function handleEdgeDrop(source: Ast.AstId, position: Vec2) {
+function handleEdgeDrop(source: Ast.AstId, position: Vec2, lifted?: PortId) {
   // A value of a function frame (a line's, a parameter's) dropped outside its frame makes no node
   // (`GraphEdges` asks the same before it lets go of the edge that was dragged there).
   if (!graphStore.canCreateFrom(source, position)) return
   const target = targetFrom(source)
-  createWithComponentBrowser({ placement: { type: 'fixed', position }, sourcePort: source, target })
+  createWithComponentBrowser({
+    placement: { type: 'fixed', position },
+    sourcePort: source,
+    target,
+    liftedEdge: lifted,
+  })
 }
 
 // === Node Collapsing ===

@@ -1805,3 +1805,41 @@ test('a function given by name is moved behind arguments of other names, whateve
         x + 1`),
   )
 })
+
+// --- S3. What is changed with a creation is discarded with it ---
+
+test('a change made in the edit of a scheduled creation is not made when the creation is refused, on the graph as in a frame', async () => {
+  const { creation, code, nodeId, store, refused } = await frameOf(
+    BLOCK,
+    { first: '111', second: '222' },
+    '    a = 111\n    b = a + 1\n    a = 222\n',
+  )
+  const first = nodeId('first')
+  const fromFirst = creation.targetFrom(store.db.getNodeFirstOutputPort(first), first)
+  const before = code()
+  // As a node made from an edge whose end was lifted off `b`: the edge is disconnected in the
+  // edit that creates the node.
+  const disconnect = (edit: Ast.MutableModule) => {
+    const root = edit.root()!
+    root.syncToCode(root.code().replace('b = a + 1', 'b = _ + 1'))
+  }
+  // Written where new nodes go, `a.abs` would read the second `a`: refused.
+  creation.scheduleCreateNode(
+    { placement: { type: 'source', node: first }, expression: 'a.abs' },
+    fromFirst,
+    disconnect,
+  )
+  await nextTick()
+  expect(refused).toHaveLength(1)
+  expect(code()).toBe(before)
+  // A creation that is written takes the change with it, in one edit.
+  creation.scheduleCreateNode(
+    { placement: { type: 'source', node: first }, expression: '5' },
+    fromFirst,
+    disconnect,
+  )
+  await nextTick()
+  expect(refused).toHaveLength(1)
+  expect(code()).toContain('    b = _ + 1\n')
+  expect(code()).toContain('    integer1 = 5\n')
+})

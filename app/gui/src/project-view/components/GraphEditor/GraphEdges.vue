@@ -33,7 +33,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  createNodeFromEdge: [source: AstId, position: Vec2]
+  /** `lifted`: the port the dropped end was lifted off, still connected (the listener's to disconnect). */
+  createNodeFromEdge: [source: AstId, position: Vec2, lifted: PortId | undefined]
   createNodeFromPort: [portId: AstId]
 }>()
 
@@ -125,12 +126,16 @@ function edgeInteractionClick() {
       const position = props.navigator.sceneMousePos ?? Vec2.Zero
       // A drop where no node can be made from the value (a value of a function frame, outside its
       // frame) changes nothing: the edge whose end was dragged there keeps its connection, as it
-      // does over a port that refuses the value. Asked before the edge is let go of.
-      if (graph.value.canCreateFrom(source, position)) {
-        if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
-          disconnectEdge(graph.value.mouseEditedEdge.disconnectedEdgeTarget)
-        emit('createNodeFromEdge', source, position)
-      }
+      // does over a port that refuses the value. Where one can be made, the edge is not
+      // disconnected here either: that is part of creating the node (a creation may be refused
+      // when the browser is done), and the listener's to do.
+      if (graph.value.canCreateFrom(source, position))
+        emit(
+          'createNodeFromEdge',
+          source,
+          position,
+          graph.value.mouseEditedEdge?.disconnectedEdgeTarget,
+        )
     } else {
       createEdge(source, target)
     }

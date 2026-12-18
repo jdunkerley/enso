@@ -664,11 +664,19 @@ test.describe('adding a node to a block-form function', () => {
     expect(await moduleCode(page)).toBe(moved)
     expect(moved).toContain(LAMBDA)
     await hideCodeEditor(page)
-    // Dropped on empty space of its frame, it is disconnected and the browser opens, as on the
-    // graph.
+    // Dropped on empty space of its frame, the browser opens, as on the graph, and the edge is
+    // disconnected in the edit that creates the node: one undo takes both back.
     await dragEdgeEndTo(page, net, await frameEmptyPoint(page))
     await expectBrowserFrom(page, 'gross')
-    await expect.poll(() => moduleCode(page)).toContain('        net = _ - 1\n')
+    await expect(await locate.edgesToNode(page, net)).toHaveCount(0)
+    await acceptCode(page, 'abs')
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toMatch(/ {8}net = _ - 1\n(.*\n)* {8}node1 = gross\.abs\n/)
+    await page.waitForTimeout(600)
+    await locate.graphEditor(page).press('ControlOrMeta+z')
+    await expect.poll(() => moduleCode(page)).toBe(moved)
   })
 
   test('a value of the frame dropped on the canvas outside it creates nothing', async ({
@@ -724,6 +732,57 @@ test.describe('adding a node to a one-line function', () => {
     await expect
       .poll(() => moduleCode(page))
       .toContain('    result = prices.map (item-> item * rate) on_problems=..Ignore')
+  })
+})
+
+test.describe('a creation that is refused after the end of an edge was lifted', () => {
+  // A function followed by an argument given by position has no block form: a second line is
+  // refused.
+  const POSITIONAL = ONE_LINE.replace(
+    '(item-> item * rate) on_problems=..Ignore',
+    '(item-> item + 1) 0',
+  )
+  test.use({ setupApi: { local: () => void setMockMainFile(POSITIONAL) } })
+
+  test('the edge keeps its connection: the disconnect is part of the creation', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 1)
+    const line = bodyNodes(page).first()
+    const before = await moduleCode(page)
+    expect(before).toContain('    result = prices.map (item-> item + 1) 0\n')
+    await hideCodeEditor(page)
+    // The end of the edge from `item` into the line, dropped on empty space of the frame: the
+    // browser opens from `item`, and the edge is drawn into it, no longer into the line.
+    await dragEdgeEndTo(page, line, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    await expect(await locate.edgesToNode(page, line)).toHaveCount(0)
+    await acceptCode(page, 'abs')
+    await expect(
+      page.getByTestId('toast-host').getByText(/Could not add the component: A function followed/),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(1)
+    expect(await moduleCode(page)).toBe(before)
+    await hideCodeEditor(page)
+    await expect(await locate.edgesToNode(page, line)).toHaveCount(1)
+  })
+
+  test('a browser that is cancelled leaves the edge disconnected, as on the graph', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 1)
+    const line = bodyNodes(page).first()
+    await dragEdgeEndTo(page, line, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    result = prices.map (item-> _ + 1) 0\n')
   })
 })
 

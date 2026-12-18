@@ -38,6 +38,13 @@ export function useUnconnectedEdges() {
   const mouseEditedEdge = ref<UnconnectedEdge & MouseEditedEdge>()
   const cbEditedEdge = ref<UnconnectedTarget>()
   const outputSuggestedEdge = ref<UnconnectedTarget>()
+  /**
+   * The target of a connected edge whose end was lifted and dropped on empty space, while the
+   * component browser it opened is open: the edge is not drawn, as while its end was dragged, and
+   * it is disconnected in the code only when the browser is done (in the edit that creates the
+   * node, so that a creation that is refused leaves the connection; see `GraphEditor.vue`).
+   */
+  const liftedEdgeTarget = ref<PortId>()
 
   // === Mouse-edited edges ===
 
@@ -175,6 +182,7 @@ export function useUnconnectedEdges() {
     for (const edge of unconnectedEdges.value) {
       if (edge.disconnectedEdgeTarget) ports.add(edge.disconnectedEdgeTarget)
     }
+    if (liftedEdgeTarget.value != null) ports.add(liftedEdgeTarget.value)
     return ports
   })
 
@@ -187,6 +195,7 @@ export function useUnconnectedEdges() {
     mouseEditedEdge,
     cbEditedEdge,
     outputSuggestedEdge,
+    liftedEdgeTarget,
     createNodeFromOutputPortButtonEdges,
     showCreateNodeButtonEdge,
     // === Edge creation ===
