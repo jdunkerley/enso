@@ -13,6 +13,7 @@ import {
   DEFAULT_NODE_SIZE,
   mouseDictatedPlacement,
   seekHorizontal,
+  seekVertical,
   usePlacement,
 } from '@/components/ComponentBrowser/placement'
 import type { GraphNavigator } from '@/providers/graphNavigator'
@@ -22,7 +23,6 @@ import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { qnLastSegment, tryQualifiedName } from '@/util/qualifiedName'
-import { identity } from '@vueuse/core'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { nextTick, toValue } from 'vue'
@@ -83,7 +83,11 @@ export function useNodeCreation(
     return pos ? mouseDictatedPlacement(pos.add(offset)) : undefined
   }
 
-  function placeNode(placement: PlacementStrategy, place: (nodes?: Iterable<Rect>) => Vec2): Vec2 {
+  /** Where `placement` alone puts a node; `place` finds free room for the graph-aware strategies. */
+  function strategyPosition(
+    placement: PlacementStrategy,
+    place: (nodes?: Iterable<Rect>) => Vec2,
+  ): Vec2 {
     return (
       placement.type === 'viewport' ? place()
       : placement.type === 'mouse' ? (tryMouse() ?? place())
@@ -106,41 +110,91 @@ export function useNodeCreation(
     return block.kind === 'frame' ? graph.frameBodyAreas(block.host) : graph.visibleNodeAreas
   }
 
-  /** The placement of a new node among the nodes of `block` (see {@link placeNode}). */
-  function placementIn(block: NodeBlock) {
-    return usePlacement(() => obstacles(block), viewport).place
+  /** Where a new node of `block` is put (see {@link placeNodes}). */
+  function placeNode(placement: PlacementStrategy, block: NodeBlock): Vec2 {
+    return positionsIn([placement], block)[0]!
+  }
+
+  /**
+   * Where new nodes of `block` are put, one position per placement. The strategies and the search
+   * for free room are the graph's (`placement.ts`) in a function frame too. Three things are the
+   * frame's own, because a frame is a bounded area whose lines stand in a column, with `return` and
+   * the call picker docked on its bottom edge:
+   * - Free room is looked for downwards, not to the right: a node moved right along the lowest row
+   *   ends up above `return`, where every edge into `return` runs behind it, and beside a line whose
+   *   end its name is then drawn over. Moved down, it is the next line of the stack, and the frame
+   *   grows with it (`layoutFrame` keeps its "add component" button inside the frame).
+   * - No node is put left of the column the stacked lines stand in, or above the frame's content
+   *   (`GraphStore.newBodyNodeFloor`): nodes placed together (a paste) are moved as one, so they
+   *   keep their arrangement.
+   * - A place given by the pointer is kept clear of the frame's lines too, with the gap of the
+   *   stack: on the graph a node may be dropped anywhere, in a frame it would cover a line or leave
+   *   no room for the edge between them.
+   */
+  function positionsIn(placements: readonly PlacementStrategy[], block: NodeBlock): Vec2[] {
+    const graph = toValue(graphStore)
+    const inFrame = block.kind === 'frame'
+    const floor = inFrame ? graph.newBodyNodeFloor(block.host) : undefined
+    // The nodes of this batch placed so far: they are not in the graph yet.
+    const batch = new Array<Rect>()
+    const taken = new Array<Rect>()
+    const { place } = usePlacement(taken, viewport, inFrame ? 'down' : 'right')
+    const positions = new Array<Vec2>(placements.length)
+    const settle = (index: number, position: Vec2) => {
+      positions[index] = position
+      const rect = new Rect(position, Vec2.Zero)
+      batch.push(rect)
+      taken.push(rect)
+    }
+    if (inFrame) taken.push(...obstacles(block))
+    const independent = placements.flatMap((placement, index) =>
+      isIndependent(placement) ? [{ index, position: strategyPosition(placement, place) }] : [],
+    )
+    const shift =
+      floor && independent.length > 0 ?
+        new Vec2(
+          Math.max(0, floor.x - Math.min(...independent.map(({ position }) => position.x))),
+          Math.max(0, floor.y - Math.min(...independent.map(({ position }) => position.y))),
+        )
+      : Vec2.Zero
+    // Graph-independent placement strategies normally specify an exact position for the node,
+    // regardless of other nodes. However, when creating multiple nodes at once, the newly-created
+    // nodes should never overlap with each other; so, after determining the intended position of
+    // each graph-independent placement its position is adjusted if necessary, considering only the
+    // other uncommitted nodes already placed in the same batch (in a frame, its lines as well).
+    for (const { index, position } of independent) {
+      const preferred = new Rect(position.add(shift), DEFAULT_NODE_SIZE)
+      settle(index, inFrame ? seekVertical(preferred, taken) : seekHorizontal(preferred, batch))
+    }
+    if (!inFrame) taken.push(...obstacles(block))
+    placements.forEach((placement, index) => {
+      if (isIndependent(placement)) return
+      const found = strategyPosition(placement, place)
+      if (!floor) return settle(index, found)
+      const preferred = new Vec2(Math.max(floor.x, found.x), Math.max(floor.y, found.y))
+      settle(index, seekVertical(new Rect(preferred, DEFAULT_NODE_SIZE), taken))
+    })
+    return positions
   }
 
   function placeNodes(
     nodesOptions: Iterable<NodeCreationOptions>,
     block: NodeBlock,
   ): NodeCreationOptions[] {
-    const rects = new Array<Rect>()
-    const { place } = usePlacement(rects, viewport)
-    const [independentNodesOptions, dependentNodesOptions] = partition(nodesOptions, (options) =>
-      isIndependent(options.placement),
+    const options = [...nodesOptions]
+    const positions = positionsIn(
+      options.map(({ placement }) => placement),
+      block,
     )
-    const doPlace =
-      (adjust: (pos: Vec2) => Vec2 = identity) =>
-      (options: NodeCreationOptions) => {
-        const position = adjust(placeNode(options.placement, place))
-        rects.push(new Rect(position, Vec2.Zero))
-        return {
-          ...options,
-          metadata: { ...options.metadata, position: position.xy() },
-        }
-      }
-    const placedOptions = []
-    // Graph-independent placement strategies normally specify an exact position for the node,
-    // regardless of other nodes. However, when creating multiple nodes at once, the newly-created
-    // nodes should never overlap with each other; so, after determining the intended position of
-    // each graph-independent placement its position is adjusted if necessary, considering only the
-    // other uncommitted nodes already placed in the same batch.
-    const adjust = (pos: Vec2) => seekHorizontal(new Rect(pos, DEFAULT_NODE_SIZE), rects)
-    placedOptions.push(...Array.from(independentNodesOptions, doPlace(adjust)))
-    rects.push(...obstacles(block))
-    placedOptions.push(...Array.from(dependentNodesOptions, doPlace()))
-    return placedOptions
+    // Independent placements first, as they are placed first (callers rely on neither order).
+    const [independentIndices, dependentIndices] = partition(
+      options.map((_, index) => index),
+      (index) => isIndependent(options[index]!.placement),
+    )
+    return [...independentIndices, ...dependentIndices].map((index) => ({
+      ...options[index]!,
+      metadata: { ...options[index]!.metadata, position: positions[index]!.xy() },
+    }))
   }
 
   /**
@@ -359,7 +413,7 @@ export function useNodeCreation(
     return ident
   }
 
-  return { scheduleCreateNode, createNodes, placeNode, placementIn, targetFrom, targetAt }
+  return { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt }
 }
 
 function sameTarget(a: CreationTarget, b: CreationTarget): boolean {

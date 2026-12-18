@@ -280,22 +280,21 @@ const { collapse: collapsedNodePlacement } = usePlacement(
   toRef(graphNavigator, 'viewport'),
 )
 
-const { scheduleCreateNode, createNodes, placeNode, placementIn, targetFrom, targetAt } =
-  provideNodeCreation(
-    module,
-    graphStore,
-    toRef(graphNavigator, 'viewport'),
-    toRef(graphNavigator, 'sceneMousePos'),
-    (nodes) => {
-      clearFocus()
-      if (nodes.size > 0) {
-        nodeSelection.setSelection(nodes)
-        panToSelected()
-      }
-    },
-    // Called only when a creation is refused, after setup: `toasts` is defined below.
-    (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
-  )
+const { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt } = provideNodeCreation(
+  module,
+  graphStore,
+  toRef(graphNavigator, 'viewport'),
+  toRef(graphNavigator, 'sceneMousePos'),
+  (nodes) => {
+    clearFocus()
+    if (nodes.size > 0) {
+      nodeSelection.setSelection(nodes)
+      panToSelected()
+    }
+  },
+  // Called only when a creation is refused, after setup: `toasts` is defined below.
+  (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
+)
 
 // Dragging an argument off a node pops it out into a node of its own, in the node's block.
 const { popOut } = usePopOut({
@@ -715,7 +714,7 @@ function createWithComponentBrowser(options: NewNodeOptions) {
     target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
   openComponentBrowser(
     { type: 'newNode', sourcePort: options.sourcePort, sourceName, block: target.block },
-    placeNode(options.placement, placementIn(target.block)),
+    placeNode(options.placement, target.block),
   )
 }
 

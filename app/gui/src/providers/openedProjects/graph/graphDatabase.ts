@@ -579,7 +579,25 @@ export class GraphDb {
   getTypeOfIdentifier(ident: string, block: NodeBlock = METHOD_BLOCK): TypeInfo | undefined {
     const resolved = this.resolveIdentifier(ident, block)
     if (resolved == null) return undefined
-    return this.getExpressionInfo('node' in resolved ? resolved.node : resolved.parameter)?.typeInfo
+    return 'node' in resolved ?
+        this.getExpressionInfo(resolved.node)?.typeInfo
+      : this.typeOfParameter(resolved.parameter)
+  }
+
+  /**
+   * The type a frame's parameter has in the frame's call. The engine reports no value for the
+   * parameter itself (its name in the lambda is a pattern, not an expression), but it reports one
+   * for every place a line of the body reads it, and each of those is the parameter's value: the
+   * type is that of the first one known. A parameter no line reads has no known type.
+   */
+  private typeOfParameter(parameter: AstId): TypeInfo | undefined {
+    const own = this.getExpressionInfo(parameter)?.typeInfo
+    if (own != null) return own
+    for (const usage of this.bindings.get(parameter)?.usages ?? []) {
+      const type = this.getExpressionInfo(usage)?.typeInfo
+      if (type != null) return type
+    }
+    return undefined
   }
 
   /** TODO: Add docs */

@@ -227,21 +227,27 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   frame where in the lambda the lines go. The target is decided once, where the
   gesture starts (`useNodeCreation.targetFrom` for a node or a parameter chip,
   `targetAt` for the pointer; `createWithComponentBrowser` keeps it until the
-  browser closes), so the browser is placed among that block's nodes
-  (`placementIn`: in a frame only the frame's own lines are obstacles) and what
-  it commits is written there. The rule is "the result stays the result": nodes
-  made from the value the function returns continue it (the returned line is
-  given a name, chosen when the browser opens, `Usage.sourceName`, and the new
-  line is returned, with no name); any other go before the returned line. A
-  one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot be in
-  parentheses nor before another argument, so the lambda is moved to the end of
-  the call, which is only right when the arguments after it are named;
-  otherwise, and whenever the result does not read back as a block lambda
-  (`checkFrameBlock`), the edit is refused with a toast. A new line's place is
-  saved as a dragged line's is (`graph.newBodyNodePlaces`): never set its
-  absolute position. Paste uses the same target (`pasteTarget` in
-  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
-  pointer).
+  browser closes), so the browser is placed among that block's nodes and what it
+  commits is written there. Placement is the graph's (`placement.ts`) with the
+  frame as its bounds (`positionsIn` in `nodeCreation.ts`, the one place that
+  says what is frame-specific): only the frame's own lines are obstacles, free
+  room is looked for down the column (`usePlacement`'s `seek`), not to the
+  right, no new node is left of the stack's column (`graph.newBodyNodeFloor`;
+  nodes pasted together move as one), and a place given by the pointer keeps the
+  stack's gap from the lines too. `layoutFrame` leaves room under the lowest
+  line for its "add component" button (`RETURN_GAP`). The rule is "the result
+  stays the result": nodes made from the value the function returns continue it
+  (the returned line is given a name, chosen when the browser opens,
+  `Usage.sourceName`, and the new line is returned, with no name); any other go
+  before the returned line. A one-line lambda becomes a block
+  (`frameBodyAsBlock`): a block cannot be in parentheses nor before another
+  argument, so the lambda is moved to the end of the call, which is only right
+  when the arguments after it are named; otherwise, and whenever the result does
+  not read back as a block lambda (`checkFrameBlock`), the edit is refused with
+  a toast. A new line's place is saved as a dragged line's is
+  (`graph.newBodyNodePlaces`): never set its absolute position. Paste uses the
+  same target (`pasteTarget` in `GraphEditor.vue`: the frame whose lines are
+  selected, else the one under the pointer).
 - **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it

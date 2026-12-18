@@ -52,10 +52,22 @@ export const BODY_TOP_GAP = 60
 const BODY_GAP = 40
 /** Body nodes are indented, so that an edge from a chip bends into them. */
 const BODY_INDENT = 24
-/** The body's left edge, from the frame's: clear of the host's component menu (under its left end). */
-const BODY_LEFT = FRAME_PADDING_X + BODY_INDENT + BODY_INDENT
-/** From the lowest body node to the top of the `return` chip: room for the edge into it. */
-const RETURN_GAP = 36
+/**
+ * The body's left edge, from the frame's: clear of the host's component menu (under its left end).
+ * The column the stacked lines stand in; a new line is never put left of it.
+ */
+export const BODY_LEFT = FRAME_PADDING_X + BODY_INDENT + BODY_INDENT
+/**
+ * How far below a node the bottom of its "add component" button is (`CreateNodeFromPortButton.vue`:
+ * its resting offset of 49, its display offset of 6 and its diameter of 20).
+ */
+const CREATE_BUTTON_REACH = 75
+/**
+ * From the lowest body node to the top of the bottom row (the `return` chip, the call picker): room
+ * for the edge into `return` and for the node's "add component" button, which hangs below it and
+ * must be inside the frame and clear of the bottom row for any line, wherever it was put.
+ */
+const RETURN_GAP = CREATE_BUTTON_REACH + 5
 /**
  * The gap between the node's left edge and its icon (`NODE_CONTENT_PADDING` in `GraphNode.vue`): the
  * `return` chip keeps the same gap from the frame's right edge.

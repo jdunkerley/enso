@@ -338,11 +338,11 @@ test('a new node is saved at its place in the frame, with the places of the fram
   })
   const stacked = (name: 'gross' | 'round') => store.db.nodeIdToNode.get(nodeId(name))!.position
   const before = { gross: stacked('gross'), round: stacked('round') }
-  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  creation.createNodes([{ placement: at(80, 240), expression: 'item + 1' }], undefined, inFrame)
   await nextTick()
   await nextTick()
   expect(created).toHaveLength(1)
-  expect(positionOf(created[0]!)).toEqual({ x: 60, y: 200, inFrame: true })
+  expect(positionOf(created[0]!)).toEqual({ x: 80, y: 240, inFrame: true })
   expect(store.db.blockOf(created[0]!)).toEqual(inFrame.block)
   // The lines that were stacked stay where they were drawn, now with saved places.
   expect(positionOf(nodeId('gross'))).toMatchObject({ inFrame: true })
@@ -350,15 +350,24 @@ test('a new node is saved at its place in the frame, with the places of the fram
   expect(stacked('round')).toEqual(before.round)
 })
 
-test('a node created below its source in a frame is placed among the frame’s lines, not outside the frame', async () => {
-  const { creation, created, positionOf, nodeId, store, hostId } = await frameOf(BLOCK, {
-    gross: 'item * 2',
-  })
-  const gross = nodeId('gross')
+/** The frame of {@link BLOCK} with its lines measured (160 by 32), as the editor has them. */
+async function measuredBlock() {
+  const ctx = await frameOf(BLOCK, { gross: 'item * 2', round: 'gross.round' })
+  const { store, hostId, nodeId } = ctx
   for (const [id, node] of store.db.nodeIdToNode.entries())
     store.nodeRects.set(id, new Rect(node.position, new Vec2(160, 32)))
   // The host's rectangle is the whole box, as `GraphNode` reports it for an open frame.
   store.nodeRects.set(hostId, store.openFrames.get(hostId)!.layout.rect)
+  const layout = () => store.openFrames.get(hostId)!.layout
+  /** The place of a line in the frame, as drawn. */
+  const placeOf = (name: 'gross' | 'round') =>
+    store.db.nodeIdToNode.get(nodeId(name))!.position.sub(layout().contentOrigin)
+  return { ...ctx, layout, placeOf }
+}
+
+test('a node created below its source in a frame is the next free line down its column', async () => {
+  const { creation, created, positionOf, nodeId, store, placeOf } = await measuredBlock()
+  const gross = nodeId('gross')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
   creation.createNodes(
     [{ placement: { type: 'source', node: gross }, expression: 'gross + 1' }],
@@ -366,15 +375,86 @@ test('a node created below its source in a frame is placed among the frame’s l
     target,
   )
   await nextTick()
-  const place = positionOf(created[0]!)
-  const layout = store.openFrames.get(hostId)!.layout
-  const grossPlace = store.db.nodeIdToNode.get(gross)!.position.sub(layout.contentOrigin)
-  // Below its source, moved right past the line already there (as on the graph), and inside the
-  // frame: the frame's own rectangle is not in its way.
-  expect(place).toMatchObject({ inFrame: true })
-  expect(place!.y).toBeGreaterThan(grossPlace.y + 32)
-  expect(place!.x).toBeGreaterThan(grossPlace.x + 160)
-  expect(place!.x).toBeLessThan(layout.rect.width)
+  // The place below `gross` is taken by `round`: on the graph the node would go right of it; in a
+  // frame it goes below it, in the same column, with the gap of the stack (40).
+  expect(positionOf(created[0]!)).toEqual({
+    x: placeOf('gross').x,
+    y: placeOf('round').y + 32 + 40,
+    inFrame: true,
+  })
+})
+
+test('a new node is never left of the column the frame’s lines stand in', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf } = await measuredBlock()
+  creation.createNodes([{ placement: at(10, 300), expression: 'item + 1' }], undefined, inFrame)
+  await nextTick()
+  expect(positionOf(created[0]!)).toEqual({ x: placeOf('gross').x, y: 300, inFrame: true })
+})
+
+test('a node put at the pointer too close to a line keeps the gap of the stack from it', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf } = await measuredBlock()
+  // 16 px below the last line, and left of it: where a click in the frame and Enter put it.
+  const round = placeOf('round')
+  creation.createNodes(
+    [{ placement: at(round.x - 34, round.y + 48), expression: 'item + 1' }],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  expect(positionOf(created[0]!)).toEqual({ x: round.x, y: round.y + 32 + 40, inFrame: true })
+})
+
+test('a node put at the pointer onto a line is moved below it, not left on it', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf } = await measuredBlock()
+  const gross = placeOf('gross')
+  const round = placeOf('round')
+  creation.createNodes(
+    [{ placement: at(gross.x + 20, gross.y + 10), expression: 'item + 1' }],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  // Below `gross` is `round`, so it goes below that.
+  expect(positionOf(created[0]!)).toEqual({ x: gross.x + 20, y: round.y + 32 + 40, inFrame: true })
+})
+
+test('nodes placed together that reach left of the column are moved right as one', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf } = await measuredBlock()
+  const column = placeOf('gross').x
+  creation.createNodes(
+    [
+      { placement: at(200, 300), expression: 'item + 1' },
+      { placement: at(column - 60, 380), expression: 'item + 2' },
+    ],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  // The second would be 60 px left of the column: both move 60 px right, keeping their arrangement.
+  expect(created.map(positionOf)).toEqual([
+    { x: 260, y: 300, inFrame: true },
+    { x: column, y: 380, inFrame: true },
+  ])
+})
+
+test('nodes created on the graph still go right of a taken place, and where the pointer is', async () => {
+  const { creation, created, positionOf, nodeId, store } = await measuredBlock()
+  const prices = [...store.db.nodeIdToNode.entries()].find(
+    ([, node]) => node.pattern?.code() === 'prices',
+  )![0]
+  const result = nodeId('host')
+  store.nodeRects.set(prices, new Rect(new Vec2(100, -22), new Vec2(160, 32)))
+  // Below `prices` is the host: the node goes right of the host's box.
+  creation.createNodes([{ placement: { type: 'source', node: prices }, expression: 'prices.sum' }])
+  await nextTick()
+  const hostRect = store.nodeRects.get(result)!
+  expect(positionOf(created[0]!)).toEqual({ x: hostRect.right + 40, y: 50 })
+  // A place given by the pointer is taken as it is, even on a node.
+  creation.createNodes([
+    { placement: { type: 'fixed', position: new Vec2(110, -20) }, expression: 'prices.length' },
+  ])
+  await nextTick()
+  expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20 })
 })
 
 test('undoing a node that continued the returned line takes the line’s name back, and the graph follows', async () => {
