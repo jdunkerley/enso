@@ -274,7 +274,11 @@ function createNewNodeFromPort(id: AstId) {
           :arrow="false"
           data-testid="frame-return-edge"
         />
-        <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
+        <GraphEdge
+          v-if="graph.cbEditedEdge"
+          :edge="graph.cbEditedEdge"
+          data-testid="browser-edge"
+        />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"
           :edge="graph.outputSuggestedEdge"
