@@ -1,38 +1,6 @@
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import { parseAbsoluteProjectPathRaw, type AbsoluteProjectPath } from '@/util/projectPath'
-import { hasTopLevelArrow } from '@/util/typeText'
-
-/** Split the text at every top-level (outside brackets) occurrence of the operator. */
-function splitTopLevel(text: string, operator: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (c === '(') depth++
-    else if (c === ')') depth--
-    else if (depth === 0 && c === operator && text[i - 1] === ' ' && text[i + 1] === ' ') {
-      parts.push(text.slice(start, i - 1))
-      start = i + 2
-    }
-  }
-  parts.push(text.slice(start))
-  return parts.map((part) => part.trim())
-}
-
-/** Remove the brackets that enclose the whole of the text. */
-function unwrapBrackets(text: string): string {
-  while (text.startsWith('(') && text.endsWith(')')) {
-    let depth = 0
-    for (let i = 0; i < text.length - 1; i++) {
-      if (text[i] === '(') depth++
-      else if (text[i] === ')') depth--
-      if (depth === 0) return text
-    }
-    text = text.slice(1, -1).trim()
-  }
-  return text
-}
+import { hasTopLevelArrow, splitTopLevel, unwrapBrackets } from '@/util/typeText'
 
 /** The type an operand of an intersection stands for, if it is a single, named type. */
 function operandType(operand: string): AbsoluteProjectPath | undefined {

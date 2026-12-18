@@ -26,11 +26,10 @@ import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
 } from '@/components/GraphEditor/widgets/WidgetFunction/widgetFunctionCallInfo'
-import { injectFunctionInfo, provideFunctionInfo } from '@/providers/functionInfo'
+import { injectFunctionInfo, prefixCallsOf, provideFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { assert, assertUnreachable } from '@/util/assert'
 import { Ast } from '@/util/ast'
-import type { AstId } from '@/util/ast/abstract'
 import {
   ArgumentApplication,
   ArgumentApplicationKey,
@@ -41,6 +40,7 @@ import {
 import { partitionPoint } from '@/util/data/array'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier } from '@/util/qualifiedName'
+import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { computed, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
@@ -56,6 +56,8 @@ const {
   schemaCache,
   staticAnswers,
 } = useCurrentProject()
+
+const argumentRefused = useToast.error()
 
 const exprInfo = computed(() => graph.value.db.getExpressionInfo(props.input.value.externalId))
 const outputType = computed(() => exprInfo.value?.typeInfo?.primaryType)
@@ -83,15 +85,7 @@ watchEffect((onCleanup) => {
 
 provideFunctionInfo(
   proxyRefs({
-    prefixCalls: computed(() => {
-      const ids = new Set<AstId>([props.input.value.id])
-      let ast: any = props.input.value
-      while (ast instanceof Ast.App) {
-        ids.add(ast.function.id)
-        ast = ast.function
-      }
-      return ids
-    }),
+    prefixCalls: computed(() => prefixCallsOf(props.input.value)),
     callInfo: methodCallInfo,
     outputType,
     subject,
@@ -228,7 +222,24 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
         if (argApp.appTree instanceof Ast.OprApp) {
           edit.getVersion(argApp.appTree)[argApp.argument.index === 0 ? 'setLhs' : 'setRhs'](newArg)
         } else {
-          insertPrefixArgument(edit, argApp.appTree, argApp.argument, newArg, forceNamed)
+          // The parameter a function of this call fills, as the graph store reads the call: asked
+          // only when the argument must be written before a function of several lines.
+          const filledParameter = (lambda: Ast.AstId) =>
+            graph.value.frameParameterFilled(props.input.value, lambda)
+          const inserted = insertPrefixArgument(
+            edit,
+            argApp.appTree,
+            argApp.argument,
+            newArg,
+            forceNamed,
+            filledParameter,
+          )
+          if (!inserted.ok) {
+            // Nothing was written: the edit is given up, and the user is told why.
+            const reason = String(inserted.error.payload)
+            argumentRefused.show(`Could not set the argument: ${reason}`)
+            return Err(reason)
+          }
         }
         return props.updateCallback({ edit, directInteraction })
       } else if (value == null && argApp?.argument instanceof ArgumentAst) {

@@ -2,6 +2,10 @@
 
 #### Enso IDE
 
+- [An empty argument that takes a function, such as the `function` of
+  `prices.map`, shows a `+`. Pressing it writes a function that passes its first
+  parameter through (`item-> item`) and opens it as a frame, ready for
+  components to be added. One undo removes both.][1006]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -670,6 +674,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977

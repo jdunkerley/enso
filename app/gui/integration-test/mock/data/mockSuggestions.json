@@ -1761,6 +1761,70 @@
   {
     "type": "method",
     "module": "Standard.Base.Data.Vector",
+    "name": "each",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "function",
+        "reprType": "(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Missing_Argument.\"function\".throw",
+        "tagValues": null
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Nothing.Nothing",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\n---",
+    "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
+    "name": "sort",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "on",
+        "reprType": "((item : Standard.Base.Any.Any) -> Standard.Base.Any.Any) | Standard.Base.Nothing.Nothing",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Nothing",
+        "tagValues": null
+      },
+      {
+        "name": "by",
+        "reprType": "(Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering | Standard.Base.Nothing.Nothing)) | Standard.Base.Nothing.Nothing",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Nothing",
+        "tagValues": null
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\narguments:\n  on: always\n  by: always\n---",
+    "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
     "name": "map",
     "arguments": [
       {
@@ -1773,7 +1837,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
@@ -1797,6 +1861,42 @@
   {
     "type": "method",
     "module": "Standard.Base.Data.Vector",
+    "name": "map_reporting",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "function",
+        "reprType": "(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "on_problems",
+        "reprType": "Standard.Base.Errors.Problem_Behavior.Problem_Behavior",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Report_Warning",
+        "tagValues": ["..Ignore", "..Report_Warning", "..Report_Error"]
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\narguments:\n  on_problems: always\n---",
+    "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
     "name": "map_with_index",
     "arguments": [
       {
@@ -1809,7 +1909,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(index : Standard.Base.Data.Numbers.Integer) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
@@ -1853,7 +1953,7 @@
       },
       {
         "name": "function",
-        "reprType": "Standard.Base.Any.Any -> Standard.Base.Any.Any",
+        "reprType": "(accumulator : Standard.Base.Any.Any) -> (item : Standard.Base.Any.Any) -> Standard.Base.Any.Any",
         "isSuspended": false,
         "hasDefault": false,
         "defaultValue": null,
