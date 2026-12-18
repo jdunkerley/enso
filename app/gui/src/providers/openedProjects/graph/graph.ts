@@ -1,6 +1,8 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
+import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
   insertFrameStatements,
+  namesWrittenIn,
   type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
@@ -382,7 +384,21 @@ export function createGraphStore(
     const expression = db.nodeIdToNode.get(nodeId)?.innerExpr
     return generateLocallyUniqueIdent(
       type ? typeToPrefix(type) : expression && inferPrefixFromAst(expression),
+      namesInMethod(),
     )
+  }
+
+  /**
+   * Every name written in the executed method (as `edit` has it), bound or read: the names a new
+   * line of a function frame must not be given. A name the function reads from outside the method
+   * (a value of the module) is none of the method's bindings, and a line named so would take its
+   * place for the lines that read it. One set serves choosing a name and asking whether it is
+   * taken, so that both mean the same; the locals of other methods are not in it.
+   */
+  function namesInMethod(edit?: MutableModule): Set<Identifier> {
+    const method = getExecutedMethodAst(edit)
+    if (!method.ok) return new Set()
+    return namesWrittenIn(edit ? edit.getVersion(method.value) : method.value)
   }
 
   const unconnectedEdges = useUnconnectedEdges()
@@ -1382,6 +1398,7 @@ export function createGraphStore(
       hostNode.innerExpr,
       [returned],
       result.kind === 'none' ? { kind: 'beforeResult' } : insertion,
+      parameterFilledBy(hostNode.innerExpr, frame.lambda.id, db),
     )
     return inserted.ok ? Ok(true) : inserted
   }
@@ -1407,6 +1424,16 @@ export function createGraphStore(
       for (let ast: Ast.Ast | undefined = port; ast != null; ast = ast.parent())
         if (ast.id === block.id) return { kind: 'frame', host: target }
     return db.blockOf(target)
+  }
+
+  /**
+   * Whether a node made from the value `source` may be created at a point of the scene: a value of
+   * a function frame (a line's, a parameter's) makes a node in its own frame only. It means nothing
+   * outside it, and the node belongs in the frame, not where it was dropped.
+   */
+  function canCreateFrom(source: AstId, point: Vec2): boolean {
+    const block = sourceBlock(source)
+    return block.kind !== 'frame' || sameBlock(block, blockAt(point))
   }
 
   /** The block whose area holds a point of the scene: an open frame's body, or the method. */
@@ -1619,7 +1646,7 @@ export function createGraphStore(
     const result = new Map<AstId, AstId>()
     if (!root || !func.ok) return result
     const { code, info } = Ast.printWithSpans(root)
-    const bindings = analyzeBindings(func.value, {
+    const bindings = analyzeBindings(edit.getVersion(func.value), {
       text: code,
       getSpan: spanMapToSpanGetter(info.nodes),
     })
@@ -1697,6 +1724,9 @@ export function createGraphStore(
     unregisterNodeRect,
     generateLocallyUniqueIdent,
     newNameFor,
+    namesInMethod,
+    usageBindings,
+    canCreateFrom,
     deleteNodes,
     connectAroundAndDelete,
     pickInCodeOrder,

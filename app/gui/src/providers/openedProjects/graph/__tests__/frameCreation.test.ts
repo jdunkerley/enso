@@ -2,7 +2,11 @@
  * @file Creating nodes inside an open function frame: where the new lines go in the lambda, the
  * rewrite of a one-line lambda to block form, and the places the new nodes are saved at.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  answeredFrameSample,
+  callSampleEntry,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import {
   insertFrameStatements,
   returnedExpression,
@@ -11,12 +15,19 @@ import {
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId as asNodeIdOf, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
+import {
+  makeArgument,
+  makeMethod,
+} from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import { carryCreationTarget, restoreCreationTarget } from '@/components/GraphEditor/viewCarryOver'
 import { useNodeCreation, type NodeCreationOptions } from '@/composables/nodeCreation'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
+import { stdPath } from '@/util/projectPath'
+import type { Identifier } from '@/util/qualifiedName'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -35,11 +46,25 @@ function spansIn<T extends Record<string, string>>(code: string, texts: T) {
   return spans
 }
 
-const method = (host: string, before = '') => `main =
+const method = (host: string, before = '', tail = '') => `main =
     prices = [12.5, 8, 20]
 ${before}    result = ${host}
     result
-`
+${tail}`
+
+/** What a test's module has beyond the host's line, and what the engine says of the host's call. */
+interface FrameOptions {
+  /** Lines of the method above the host's. */
+  before?: string
+  /** Module-level code below the method. */
+  tail?: string
+  /**
+   * The parameters of the method the host calls, after `self`, as the engine and the suggestion
+   * database say them; `null` when the call is not known. The function is the first argument in
+   * every case here, so it fills the first.
+   */
+  parameters?: readonly string[] | null
+}
 
 /**
  * A live store over a method whose `result` line is `host` (a call with a lambda), its frame open,
@@ -49,9 +74,14 @@ ${before}    result = ${host}
 async function frameOf<T extends Record<string, string>>(
   host: string,
   texts: T = {} as T,
-  before = '',
+  options: string | FrameOptions = {},
 ) {
-  const code = method(host, before)
+  const {
+    before = '',
+    tail = '',
+    parameters = ['function', 'on_problems'],
+  } = typeof options === 'string' ? { before: options } : options
+  const code = method(host, before, tail)
   const spans = spansIn(code, { host, ...texts })
   const ctx = setupFrameStore(
     code,
@@ -62,6 +92,25 @@ async function frameOf<T extends Record<string, string>>(
     true,
   )
   const hostId = ctx.nodeId('host')
+  if (parameters != null) {
+    const suggestion = makeMethod('Standard.Base.Data.Vector.Vector.map', {
+      args: ['self', ...parameters].map((name) => makeArgument(name)),
+    })
+    const methodCall = {
+      methodPointer: {
+        module: stdPath('Standard.Base.Data.Vector'),
+        definedOnType: stdPath('Standard.Base.Data.Vector.Vector'),
+        name: 'map' as Identifier,
+      },
+      notAppliedArguments: [],
+    }
+    // The engine reports the method called for the node's whole expression.
+    vi.spyOn(ctx.store.db, 'getMethodCallInfo').mockImplementation((id) =>
+      id === ctx.store.db.nodeIdToNode.get(hostId)?.innerExpr.id ?
+        { methodCall, methodCallSource: id, suggestion }
+      : undefined,
+    )
+  }
   const measure = () => {
     for (const id of ctx.store.db.nodeIds())
       if (!ctx.store.nodeBareSizes.has(id)) ctx.store.nodeBareSizes.set(id, new Vec2(160, 32))
@@ -101,7 +150,27 @@ async function frameOf<T extends Record<string, string>>(
     assert(astId != null)
     return ctx.mod.get(astId).nodeMetadata.get('position')
   }
-  return { ...ctx, hostId, creation, inFrame, at, code: code_, created, refused, frame, positionOf }
+  /** Another edit of the module, as the code editor, an undo or another client makes one. */
+  const otherEdit = async (change: (edit: Ast.MutableModule) => void) => {
+    ctx.module.edit((edit: Ast.MutableModule) => {
+      change(edit)
+      return Ok()
+    })
+    await nextTick()
+  }
+  return {
+    ...ctx,
+    hostId,
+    creation,
+    inFrame,
+    at,
+    code: code_,
+    created,
+    refused,
+    frame,
+    positionOf,
+    otherEdit,
+  }
 }
 
 const BLOCK = `prices.map item->
@@ -147,10 +216,21 @@ test('a node created from a line that is not returned, or from a parameter, goes
     gross: 'item * 2',
   })
   const gross = nodeId('gross')
-  const fromLine = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
-  expect(fromLine).toEqual({ block: { kind: 'frame', host: hostId }, insertion: undefined })
-  const fromParameter = creation.targetFrom(frame().inputs[0]!.source.id)
-  expect(fromParameter).toEqual({ block: { kind: 'frame', host: hostId }, insertion: undefined })
+  const grossPort = store.db.getNodeFirstOutputPort(gross)
+  const fromLine = creation.targetFrom(grossPort, gross)
+  // Neither continues the result; each says what the new node is made from, by its name.
+  expect(fromLine).toEqual({
+    block: { kind: 'frame', host: hostId },
+    insertion: undefined,
+    source: { name: 'gross', binding: grossPort },
+  })
+  const item = frame().inputs[0]!.source.id
+  const fromParameter = creation.targetFrom(item)
+  expect(fromParameter).toEqual({
+    block: { kind: 'frame', host: hostId },
+    insertion: undefined,
+    source: { name: 'item', binding: item },
+  })
   creation.createNodes(
     [{ placement: { type: 'source', node: gross }, expression: 'gross + 1' }],
     undefined,
@@ -164,8 +244,10 @@ test('a node created from a line that is not returned, or from a parameter, goes
 test('a node created from a value of the method is written in the method', async () => {
   const { creation, nodeId, store } = await frameOf(BLOCK, { prices: '[12.5, 8, 20]' })
   const prices = nodeId('prices')
-  expect(creation.targetFrom(store.db.getNodeFirstOutputPort(prices), prices)).toEqual({
+  const port = store.db.getNodeFirstOutputPort(prices)
+  expect(creation.targetFrom(port, prices)).toEqual({
     block: { kind: 'method' },
+    source: { name: 'prices', binding: port },
   })
 })
 
@@ -651,19 +733,20 @@ test('a name chosen for the returned line and taken since is replaced by a free 
         node2.abs`)
 })
 
-test('a continuation of another function than the frame has now goes before the result', async () => {
-  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+test('a continuation of another function than the frame has now is refused: its source is not there to read', async () => {
+  const { creation, at, code, nodeId, store, refused, created } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   assert(target.insertion?.kind === 'continueResult')
   const stale = { ...target, insertion: { ...target.insertion, lambda: 'ast:gone' as Ast.AstId } }
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, stale)
-  expect(code()).toBe(
-    method(`prices.map item->
-        gross = item * 2
-        node2 = node1.abs
-        gross.round`),
-  )
+  // Written before the result, `node1.abs` would read a name nothing defines.
+  expect(code()).toBe(method(BLOCK))
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
 })
 
 // --- The result stays the result unless the new node is made from it ---
@@ -871,7 +954,7 @@ function insertLine(
       Ast.Assignment.new('extra' as Ast.Identifier, Ast.parseExpression('1', edit)!, { edit })
     : Ast.ExpressionStatement.new(Ast.parseExpression('extra.abs', edit)!, { edit })
   const inserted = insertFrameStatements(edit, frame, call, [line], insertion)
-  expect(inserted).toEqual(Ok())
+  expect(inserted.ok).toBe(true)
   const written = edit.root()!.code()
   const reparsed = functionFrameOf(hostCall(written))
   expect([...(reparsed?.block?.statements() ?? [])].map((statement) => statement.code())).toEqual(
@@ -976,24 +1059,42 @@ test('a name is resolved where the line that reads it is, not to a later line of
 test('the target of a creation is carried over a session by external ids, and found again', async () => {
   const { creation, nodeId, store, inFrame, hostId } = await frameOf(BLOCK, {
     round: 'gross.round',
+    gross: 'item * 2',
   })
+  const lambda = store.db.getOpenNodeFrame(hostId)!.lambdaId
   const returned = nodeId('round')
   const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   assert(continuing.insertion?.kind === 'continueResult')
   const carried = carryCreationTarget(continuing, store.db)
   expect(carried).toEqual({
-    host: hostId,
-    continues: {
-      binding: 'node1',
-      lambda: store.db.getOpenNodeFrame(hostId)!.lambdaId,
-      returned,
-    },
+    frame: { host: hostId, lambda },
+    source: { name: 'node1', named: false, binding: undefined },
+    continues: { binding: 'node1', returned },
   })
   expect(restoreCreationTarget(carried, store.db)).toEqual(continuing)
+  // Every draft of a frame says which function it was written in.
+  expect(carryCreationTarget(inFrame, store.db)).toEqual({ frame: { host: hostId, lambda } })
   expect(restoreCreationTarget(carryCreationTarget(inFrame, store.db), store.db)).toEqual(inFrame)
-  // The method needs no keeping.
+  // A draft made from a value says which, by the identifier that binds its name.
+  const gross = nodeId('gross')
+  const grossPort = store.db.getNodeFirstOutputPort(gross)!
+  const fromLine = creation.targetFrom(grossPort, gross)
+  const carriedFromLine = carryCreationTarget(fromLine, store.db)
+  expect(carriedFromLine).toEqual({
+    frame: { host: hostId, lambda },
+    source: { name: 'gross', named: true, binding: store.db.idToExternal(grossPort) },
+  })
+  expect(restoreCreationTarget(carriedFromLine, store.db)).toEqual(fromLine)
+  // The method needs no keeping, unless the draft is made from one of its values.
   expect(carryCreationTarget({ block: { kind: 'method' } }, store.db)).toBeUndefined()
   expect(restoreCreationTarget(undefined, store.db)).toEqual({ block: { kind: 'method' } })
+  const prices = [...store.db.nodeIdToNode.entries()].find(
+    ([, node]) => node.pattern?.code() === 'prices',
+  )![0]
+  const fromPrices = creation.targetFrom(store.db.getNodeFirstOutputPort(prices), prices)
+  expect(restoreCreationTarget(carryCreationTarget(fromPrices, store.db), store.db)).toEqual(
+    fromPrices,
+  )
 })
 
 test('a carried target whose frame is closed or gone is no target: the draft is not written into the method', async () => {
@@ -1003,22 +1104,61 @@ test('a carried target whose frame is closed or gone is no target: the draft is 
   await nextTick()
   expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
   const gone = '00000000-0000-0000-0000-00000000dead' as NodeId
-  expect(restoreCreationTarget({ host: gone }, store.db)).toBeUndefined()
+  const lambda = store.db.getNodeFrame(hostId)!.lambdaId
+  expect(restoreCreationTarget({ frame: { host: gone, lambda } }, store.db)).toBeUndefined()
 })
 
-test('a carried continuation whose result cannot be found again is not continued', async () => {
+test('a carried target whose frame holds another function now is no target: the draft is not written into the new one', async () => {
+  const { store, inFrame, hostId, otherEdit, frame, code } = await frameOf(
+    'prices.map item-> item * 2',
+  )
+  const carried = carryCreationTarget(inFrame, store.db)
+  expect(restoreCreationTarget(carried, store.db)).toEqual(inFrame)
+  // The session's changes replace the host's function by another.
+  await otherEdit((edit) =>
+    edit.getVersion(frame().lambda).replace(Ast.parseExpression('other-> other + 1', edit)!),
+  )
+  await nextTick()
+  expect(code()).toBe(method('prices.map other-> other + 1'))
+  expect(store.db.getOpenNodeFrame(hostId)?.inputs.map((input) => input.name)).toEqual(['other'])
+  expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
+})
+
+test('a carried draft whose source, or the result it continues, cannot be found again is dropped', async () => {
   const { store, hostId } = await frameOf(BLOCK)
   const lost = '00000000-0000-0000-0000-00000000dead' as NodeId
-  const frame = store.db.getOpenNodeFrame(hostId)!
+  const frame = { host: hostId, lambda: store.db.getOpenNodeFrame(hostId)!.lambdaId }
+  // Written without them, the draft would read a name that means nothing, or another value.
   expect(
     restoreCreationTarget(
       {
-        host: hostId,
-        continues: { binding: undefined, lambda: frame.lambdaId, returned: lost },
+        frame,
+        source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
+        continues: { binding: 'node1' as Ast.Identifier, returned: lost },
       },
       store.db,
     ),
-  ).toEqual({ block: { kind: 'frame', host: hostId } })
+  ).toBeUndefined()
+  expect(
+    restoreCreationTarget(
+      { frame, source: { name: 'gross' as Ast.Identifier, named: true, binding: lost } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+test('a carried draft whose source no longer has the name the draft reads it by is dropped', async () => {
+  const { creation, store, nodeId, otherEdit } = await frameOf(BLOCK, { gross: 'item * 2' })
+  const gross = nodeId('gross')
+  const port = store.db.getNodeFirstOutputPort(gross)!
+  const carried = carryCreationTarget(creation.targetFrom(port, gross), store.db)
+  await otherEdit((edit) => {
+    const pattern = edit.getVersion(store.db.nodeIdToNode.get(gross)!.pattern!)
+    assert(pattern instanceof Ast.MutableIdent)
+    pattern.setToken('total' as Ast.Identifier)
+  })
+  await nextTick()
+  expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
 })
 
 // --- What a refusal logs ---
@@ -1033,4 +1173,447 @@ test('a refused creation is an edit logged as a warning: the user is told by the
     expect.any(Function),
     expect.objectContaining({ logLevel: 'warn' }),
   )
+})
+
+// === Review round 2 ===
+
+// --- 1. A draft reads its source, or is not written ---
+
+test('a draft made from the returned line that is gone since is refused: nothing is written', async () => {
+  const { creation, at, code, nodeId, store, frame, otherEdit, created, refused } = await frameOf(
+    BLOCK,
+    { round: 'gross.round' },
+  )
+  const returned = nodeId('round')
+  // The browser opens from the returned line, which has no name: the draft reads it as `node1`...
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  // ... and another edit replaces the line.
+  await otherEdit((edit) =>
+    edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!),
+  )
+  const before = code()
+  expect(before).toContain('item * 7')
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toBe(before)
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
+})
+
+test('a draft that does not read its source is written though the source is gone', async () => {
+  const { creation, at, code, nodeId, store, frame, otherEdit, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  await otherEdit((edit) =>
+    edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!),
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item * 3' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        prod1 = item * 3
+        item * 7`),
+  )
+  expect(refused).toEqual([])
+})
+
+test('a draft made from the returned line whose name another edit took, the line gone, is refused', async () => {
+  const { creation, at, code, nodeId, store, frame, otherEdit, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  // `node1` now names another value, and the line the draft was made from is gone: written, the
+  // draft would read the other value.
+  creation.createNodes([
+    {
+      placement: { type: 'fixed', position: new Vec2(500, 500) },
+      expression: '5',
+      binding: 'node1',
+    },
+  ])
+  await otherEdit((edit) =>
+    edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!),
+  )
+  const before = code()
+  expect(before).toContain('    node1 = 5\n')
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toBe(before)
+  expect(refused).toHaveLength(1)
+})
+
+test('the line a draft was made from, still unnamed but no longer returned, is named and read by the draft', async () => {
+  const { creation, at, code, nodeId, store, frame, otherEdit, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  // Another edit adds a line below the one the browser was opened from.
+  await otherEdit((edit) =>
+    edit.getVersion(frame().block!).push(Ast.parseExpression('item * 9', edit)!),
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        node2 = node1.abs
+        item * 9`),
+  )
+  expect(refused).toEqual([])
+})
+
+test('a draft made from a value returned by name is refused when a later line took the name since', async () => {
+  const { creation, at, code, nodeId, store, frame, otherEdit, refused } = await frameOf(NAMED, {
+    gross: 'item * 2',
+  })
+  const gross = nodeId('gross')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  // A line that binds the name again is written between the value and the line that returns it.
+  await otherEdit((edit) =>
+    edit
+      .getVersion(frame().block!)
+      .insert(
+        1,
+        Ast.Assignment.new('gross' as Ast.Identifier, Ast.parseExpression('5', edit)!, { edit }),
+      ),
+  )
+  const before = code()
+  expect(before).toContain('gross = item * 2\n        gross = 5\n        gross')
+  creation.createNodes([{ placement: at(60, 200), expression: 'gross.round' }], undefined, target)
+  expect(code()).toBe(before)
+  expect(refused).toHaveLength(1)
+})
+
+test('on the graph, a node made from a value whose name a later line binds again is refused', async () => {
+  const { creation, code, nodeId, store, refused, created } = await frameOf(
+    BLOCK,
+    { first: '111', second: '222' },
+    '    a = 111\n    a = 222\n',
+  )
+  const first = nodeId('first')
+  const fromFirst = creation.targetFrom(store.db.getNodeFirstOutputPort(first), first)
+  expect(fromFirst.block).toEqual({ kind: 'method' })
+  const before = code()
+  // Written where new nodes go, `a.abs` would read the second `a`.
+  creation.createNodes(
+    [{ placement: { type: 'source', node: first }, expression: 'a.abs' }],
+    undefined,
+    fromFirst,
+  )
+  expect(code()).toBe(before)
+  expect(refused).toHaveLength(1)
+  // From the second, the name means the source.
+  const second = nodeId('second')
+  creation.createNodes(
+    [{ placement: { type: 'source', node: second }, expression: 'a.abs' }],
+    undefined,
+    creation.targetFrom(store.db.getNodeFirstOutputPort(second), second),
+  )
+  expect(code()).toContain('    node1 = a.abs\n')
+  await nextTick()
+  expect(created).toHaveLength(1)
+})
+
+// --- 4. A read is a free occurrence of the name ---
+
+test('a function whose parameter has the source’s name does not read the source: the result stays', async () => {
+  const { creation, at, code, frame } = await frameOf('prices.map item-> item')
+  // From the `item` chip, the user types `-> item + 1`: the draft is a function of its own `item`.
+  const target = creation.targetFrom(frame().inputs[0]!.source.id)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  creation.createNodes(
+    [{ placement: at(60, 200), expression: 'item -> item + 1' }],
+    undefined,
+    target,
+  )
+  expect(code()).toBe(
+    method(`prices.map item->
+        node1 = item -> item + 1
+        item`),
+  )
+  await nextTick()
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'item' })
+})
+
+test('a name taken since is replaced where the draft reads the source, by a name the draft does not use', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  creation.createNodes([
+    {
+      placement: { type: 'fixed', position: new Vec2(500, 500) },
+      expression: '5',
+      binding: 'node1',
+    },
+  ])
+  await nextTick()
+  // The draft has a function with parameters `node2`, and `node1`, which is not the source there.
+  creation.createNodes(
+    [
+      {
+        placement: at(60, 200),
+        expression: 'node1 + ((node2 -> node1 + node2) 1) + ((node1 -> node1) 2)',
+      },
+    ],
+    undefined,
+    target,
+  )
+  expect(code()).toContain(`prices.map item->
+        gross = item * 2
+        node3 = gross.round
+        node3 + ((node2 -> node3 + node2) 1) + ((node1 -> node1) 2)`)
+})
+
+// --- 5. A new line's name ---
+
+test('a new line of a frame is not given a name its function reads from outside', async () => {
+  // `node1` is a value of the module, read by the function.
+  const { creation, inFrame, at, code } = await frameOf(
+    `prices.map item->
+        item + node1`,
+    {},
+    { tail: 'node1 = 42\n' },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, inFrame)
+  expect(code()).toContain(`prices.map item->
+        node2 = item.round
+        item + node1`)
+})
+
+test('the name chosen for the returned line is not one its function reads from outside', async () => {
+  const { creation, nodeId, store } = await frameOf(
+    `prices.map item->
+        gross = item * node1
+        gross.round`,
+    { round: 'gross.round' },
+    { tail: 'node1 = 42\n' },
+  )
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node2' })
+})
+
+test('a name another method uses for a value of its own is free here: the draft keeps the name it was written with', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(
+    BLOCK,
+    { round: 'gross.round' },
+    { tail: 'other =\n    node1 = 1\n    node1\n' },
+  )
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toContain(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        node1.abs`)
+})
+
+// --- 7. A one-line function continued on its line ---
+
+test('a one-line function written without spaces, continued on its line, is still that function', async () => {
+  const { creation, at, code, frame } = await frameOf('prices.map (x->x)')
+  const target = creation.targetFrom(frame().inputs[0]!.source.id)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 1' }], undefined, target)
+  // `(x->x + 1)` would be read as `(x->x) + 1`.
+  expect(code()).toBe(method('prices.map (x-> x + 1)'))
+  await nextTick()
+  expect(frame().bodyAst.code()).toBe('x + 1')
+  expect(frame().inputs.map((input) => input.name)).toEqual(['x'])
+})
+
+// --- 2. The function moved behind the call's named arguments ---
+
+test('a function is not moved behind an argument named as the parameter it fills: nothing changes', async () => {
+  // `wrap f = add (f 1)`, `add n f = n + f`: `f=10` after the function is `add`'s; before it, `wrap`'s.
+  const host = 'prices.wrap (x-> x + 1) f=10'
+  const { creation, inFrame, at, code, refused, created } = await frameOf(
+    host,
+    {},
+    { parameters: ['f'] },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
+})
+
+test('a function is moved behind named arguments that are not the parameter it fills', async () => {
+  const { creation, inFrame, at, code, refused } = await frameOf(
+    'prices.wrap (x-> x + 1) g=10',
+    {},
+    { parameters: ['f', 'g'] },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.wrap g=10 x->
+        sum1 = x + 2
+        x + 1`),
+  )
+  expect(refused).toEqual([])
+})
+
+test('a function given without a name is not moved behind named arguments while its call is not known', async () => {
+  const host = 'prices.map (item-> item * 2) on_problems=..Ignore'
+  const { creation, inFrame, at, code, refused } = await frameOf(host, {}, { parameters: null })
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toHaveLength(1)
+})
+
+test('a last argument needs no call information to become a block: nothing moves', async () => {
+  const { creation, inFrame, at, code, refused } = await frameOf(
+    'prices.map on_problems=..Ignore (item-> item * 2)',
+    {},
+    { parameters: null },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map on_problems=..Ignore item->
+        sum1 = item + 1
+        item * 2`),
+  )
+  expect(refused).toEqual([])
+})
+
+// --- 11. Nodes placed together move together ---
+
+test('nodes placed side by side onto a line move down as one', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf } = await measuredBlock()
+  const gross = placeOf('gross')
+  const round = placeOf('round')
+  // The first is over `gross`; the second, 220 px right of it, is clear of every line.
+  creation.createNodes(
+    [
+      { placement: at(gross.x, gross.y + 10), expression: 'item + 1' },
+      { placement: at(gross.x + 220, gross.y + 10), expression: 'item + 2' },
+    ],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  const below = round.y + 32 + 40
+  expect(created.map(positionOf)).toEqual([
+    { x: gross.x, y: below, inFrame: true },
+    { x: gross.x + 220, y: below, inFrame: true },
+  ])
+})
+
+test('nodes asked for the same place in a frame are still put one below the other', async () => {
+  const { creation, inFrame, at, created, positionOf } = await measuredBlock()
+  creation.createNodes(
+    [
+      { placement: at(60, 300), expression: 'item + 1' },
+      { placement: at(60, 300), expression: 'item + 2' },
+    ],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  const [first, second] = created.map(positionOf)
+  expect(second!.x).toBe(first!.x)
+  expect(second!.y).toBe(first!.y + 32 + 40)
+})
+
+// --- 8. A name read by a host is not one its own function binds ---
+
+test('a name the host’s code reads is not resolved through the lines of its own function', async () => {
+  const { store, nodeId, hostId } = await frameOf(
+    `prices.map row->
+        data = row.x
+        data`,
+    { outer: '222', inner: 'row.x' },
+    '    data = 222\n',
+  )
+  // Among the frame's lines, `data` is the line that binds it...
+  expect(store.db.resolveIdentifier('data', { kind: 'frame', host: hostId })).toEqual({
+    node: nodeId('inner'),
+  })
+  // ... but the host is a line of the method: edited, its `data` (typed before the call, say) is
+  // the method's, though the only `data` its code reads so far is inside its function.
+  expect(store.db.resolveIdentifier('data', { kind: 'method' }, hostId)).toEqual({
+    node: nodeId('outer'),
+  })
+})
+
+test('a name a line reads that is bound to a local function is no value: an outer value of that name is not taken for it', async () => {
+  const { store, nodeId, hostId } = await frameOf(
+    `prices.map item->
+        f n = n + 1
+        early = f item
+        early`,
+    { outer: '222', early: 'f item' },
+    '    f = 222\n',
+  )
+  const block = { kind: 'frame', host: hostId } as const
+  // Where `early` reads it, `f` is the function defined above it, which has no port and no type.
+  expect(store.db.resolveIdentifier('f', block, nodeId('early'))).toBeUndefined()
+  expect(store.db.getTypeOfIdentifier('f', block, nodeId('early'))).toBeUndefined()
+  // With no reading to go by, the block's lookup finds the value of the method, as before.
+  expect(store.db.resolveIdentifier('f', block)).toEqual({ node: nodeId('outer') })
+})
+
+// --- 9. The type of a parameter the function only returns ---
+
+test('the type of a parameter that only the returned name reads is the one the frame’s call has for that name', async () => {
+  const { store, hostId, frame, executionContext } = await frameOf('prices.map item-> item')
+  const block = { kind: 'frame', host: hostId } as const
+  expect(store.db.getTypeOfIdentifier('item', block)).toBeUndefined()
+  const lambdaId = store.db.getOpenNodeFrame(hostId)!.lambdaId
+  // The engine reports the returned `item` in its sample of the call. That name is no node of the
+  // frame (it is the edge into `return`), so its expression is among the host's.
+  const read = frame().bodyAst.externalId
+  const float = TypeInfo.fromParsedTypes([stdPath('Standard.Base.Data.Numbers.Float')], [])
+  executionContext.frameSamples.set(
+    lambdaId,
+    answeredFrameSample(
+      callSampleEntry(lambdaId, 1, 3),
+      new Map([
+        [
+          read,
+          {
+            typeInfo: float,
+            methodCall: undefined,
+            payload: { type: 'Value' },
+            profilingInfo: [],
+            evaluationId: 1,
+          },
+        ],
+      ]),
+    ),
+  )
+  await nextTick()
+  expect(store.db.getTypeOfIdentifier('item', block)).toBe(float)
+})
+
+// --- 6. Where a node can be made from a value ---
+
+test('a node is made from a value of a frame only in its frame; from a value of the method, anywhere', async () => {
+  const { store, nodeId, frame, at, hostId } = await frameOf(BLOCK, {
+    gross: 'item * 2',
+    prices: '[12.5, 8, 20]',
+  })
+  const inside = (at(60, 200) as { position: Vec2 }).position
+  const outside = new Vec2(-500, -500)
+  expect(store.blockAt(inside)).toEqual({ kind: 'frame', host: hostId })
+  expect(store.blockAt(outside)).toEqual({ kind: 'method' })
+  const gross = store.db.getNodeFirstOutputPort(nodeId('gross'))!
+  const item = frame().inputs[0]!.source.id
+  const prices = store.db.getNodeFirstOutputPort(nodeId('prices'))!
+  // What `GraphEdges` asks before it lets go of an edge dragged to empty space, and
+  // `handleEdgeDrop` before it opens the browser.
+  expect(store.canCreateFrom(gross, inside)).toBe(true)
+  expect(store.canCreateFrom(gross, outside)).toBe(false)
+  expect(store.canCreateFrom(item, inside)).toBe(true)
+  expect(store.canCreateFrom(item, outside)).toBe(false)
+  expect(store.canCreateFrom(prices, outside)).toBe(true)
+  expect(store.canCreateFrom(prices, inside)).toBe(true)
 })

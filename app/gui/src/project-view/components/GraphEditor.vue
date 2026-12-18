@@ -783,6 +783,10 @@ function captureView(): ViewCarryOver {
             : {
                 type: 'newNode',
                 target: carryCreationTarget(componentBrowserTarget.value, graphStore.db),
+                sourcePort:
+                  usage.sourcePort != null ?
+                    graphStore.db.idToExternal(usage.sourcePort)
+                  : undefined,
               },
           position: { x: position.x, y: position.y },
           input,
@@ -802,17 +806,27 @@ function restoreView(carried: ViewCarryOver) {
     restoredComponentBrowserInput.value = browser.input
     graphStore.editedNodeInfo = { id: browser.usage.node, initialCursorPos: 0 }
   } else {
-    // The node is written where it was being written: in the function frame the browser was
-    // opened in. A frame that is gone or closed with the session's changes has no place for it,
-    // and the draft is dropped rather than written into the method.
+    // The node is written where it was being written, and made from what it was being made
+    // from: in the function frame the browser was opened in, from the port it was opened from. A
+    // frame that is gone, closed or holds another function with the session's changes has no place
+    // for it, and a source that is gone leaves the draft reading nothing: the draft is dropped
+    // (and the user told) rather than written into the method, or made from something else.
     const target = restoreCreationTarget(browser.usage.target, graphStore.db)
-    if (target == null) return
+    const carriedPort = browser.usage.sourcePort
+    const sourcePort = carriedPort != null ? graphStore.db.idFromExternal(carriedPort) : undefined
+    if (target == null || (carriedPort != null && sourcePort == null)) {
+      toasts.userActionFailed.show(
+        'The component being added was dropped: the function it was written in, or the value it was made from, changed while the connection was restarted.',
+      )
+      return
+    }
     restoredComponentBrowserInput.value = browser.input
     componentBrowserTarget.value = target
     const sourceName =
       target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+    // With its port, the browser draws its edge from the source and is filtered by its type again.
     openComponentBrowser(
-      { type: 'newNode', sourceName, block: target.block },
+      { type: 'newNode', sourcePort, sourceName, block: target.block },
       new Vec2(browser.position.x, browser.position.y),
     )
   }
@@ -903,11 +917,10 @@ function createNodeFromPort(id: Ast.AstId) {
 }
 
 function handleEdgeDrop(source: Ast.AstId, position: Vec2) {
+  // A value of a function frame (a line's, a parameter's) dropped outside its frame makes no node
+  // (`GraphEdges` asks the same before it lets go of the edge that was dragged there).
+  if (!graphStore.canCreateFrom(source, position)) return
   const target = targetFrom(source)
-  // A value of a function frame (a line's, a parameter's) dropped outside its frame makes no node:
-  // the value means nothing there, and the node belongs in the frame, not where it was dropped.
-  if (target.block.kind === 'frame' && !sameBlock(target.block, graphStore.blockAt(position)))
-    return
   createWithComponentBrowser({ placement: { type: 'fixed', position }, sourcePort: source, target })
 }
 
