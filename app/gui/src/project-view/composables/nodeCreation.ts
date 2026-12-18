@@ -196,8 +196,11 @@ export function useNodeCreation(
         )
       }
       let down = 0
-      // Each pass moves the nodes below at least one more line.
-      for (let pass = 0; pass <= lines.length; pass++) {
+      // Each pass that moves the nodes puts at least one of them below one more line, and a node
+      // never comes back above a line it is below: there are at most nodes × lines such moves,
+      // and the pass after the last finds every node clear of every line.
+      const passes = arranged.length * lines.length + 1
+      for (let pass = 0; pass < passes; pass++) {
         const needed = Math.max(
           0,
           ...arranged.map((place) => {

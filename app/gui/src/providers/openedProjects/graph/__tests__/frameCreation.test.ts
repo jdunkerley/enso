@@ -1874,3 +1874,29 @@ test('nodes pasted into a frame where the first must be renamed read each other 
   // A frame line gets no name the new lines write, so `x1` is not taken for the first either.
   expect(code()).toContain('        x2 = 1\n        x3 = x2 + 1\n        y1 = x2 + x3\n')
 })
+
+// --- S5. Nodes pasted together are moved until every one of them is clear of every line ---
+
+test('nodes pasted one above the other onto a line go down until the highest of them is clear too', async () => {
+  const { creation, inFrame, at, created, positionOf, placeOf, store, layout } =
+    await measuredBlock()
+  const x = placeOf('gross').x
+  // One line in the way, at 400; the nodes are pasted at 390, 260 and 130. Each move down for one
+  // of them puts the next one onto the line.
+  vi.spyOn(store, 'frameBodyAreas').mockReturnValue([
+    new Rect(layout().contentOrigin.add(new Vec2(x, 400)), new Vec2(160, 32)),
+  ])
+  creation.createNodes(
+    [
+      { placement: at(x, 390), expression: 'item + 1' },
+      { placement: at(x, 260), expression: 'item + 2' },
+      { placement: at(x, 130), expression: 'item + 3' },
+    ],
+    undefined,
+    inFrame,
+  )
+  await nextTick()
+  const ys = created.map((id) => positionOf(id)!.y)
+  // As they were arranged, 130 apart, and the highest a gap (40) below the line (400 + 32).
+  expect(ys).toEqual([732, 602, 472])
+})

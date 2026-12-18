@@ -1,4 +1,4 @@
-import type { Node, NodeId } from '$/providers/openedProjects/graph'
+import type { Node } from '$/providers/openedProjects/graph'
 import { METHOD_TARGET, type CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
 import type { CopiedNode } from '@/components/GraphEditor/copiedNode'
 import {
@@ -45,7 +45,8 @@ const plainTextDecoder: ClipboardDecoder<CopiedNode[]> = {
 /**
  * A composable for handling copying and pasting nodes in the GraphEditor. `pasteTarget` says where
  * pasted nodes are written (the method when not given), and, when they cannot be placed at the
- * pointer, the node they are placed `below`.
+ * pointer, the `anchor`: the place of the first of them. The others keep their place from the
+ * first, as they do at the pointer: nodes copied side by side are pasted side by side.
  */
 export function useGraphEditorClipboard(
   createNodes: (
@@ -53,7 +54,7 @@ export function useGraphEditorClipboard(
     inSameEdit?: undefined,
     target?: CreationTarget,
   ) => void,
-  pasteTarget: () => { target: CreationTarget; below?: NodeId | undefined } = () => ({
+  pasteTarget: () => { target: CreationTarget; anchor?: Vec2 | undefined } = () => ({
     target: METHOD_TARGET,
   }),
 ) {
@@ -77,15 +78,15 @@ export function useGraphEditorClipboard(
     }
     const firstNodePos = clipboardData[0]!.metadata?.position ?? { x: 0, y: 0 }
     const originPos = new Vec2(firstNodePos.x, firstNodePos.y)
-    const { target, below } = pasteTarget()
+    const { target, anchor } = pasteTarget()
     createNodes(
       clipboardData.map(({ expression, binding, documentation, metadata }) => {
         const pos = metadata?.position
         const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
         return {
           placement:
-            below != null ?
-              { type: 'source', node: below }
+            anchor != null ?
+              { type: 'fixed', position: anchor.add(relativePos) }
             : { type: 'mouseRelative', posOffset: relativePos },
           expression,
           binding,

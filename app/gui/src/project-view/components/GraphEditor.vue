@@ -392,17 +392,18 @@ const { copyNodesToClipboard, createNodesFromClipboard } = useGraphEditorClipboa
 /**
  * Where pasted nodes are written, as a new node is: in the function frame whose lines are selected,
  * else in the frame the pointer is in, else in the method. In a frame the pointer is not in (its
- * lines are selected, the pointer is elsewhere), the nodes are placed below the selected line
- * rather than at the pointer.
+ * lines are selected, the pointer is elsewhere), the nodes are placed from one `anchor`, where a
+ * node made from the selected line would go (below it), rather than from the pointer: the first
+ * there, the others as far from it as they were copied.
  */
-function pasteTarget(): { target: CreationTarget; below?: NodeId | undefined } {
+function pasteTarget(): { target: CreationTarget; anchor?: Vec2 | undefined } {
   const selected = set.first(nodeSelection.selected)
   const atPointer = targetAt(graphNavigator.sceneMousePos ?? undefined)
   if (selected == null || !graphStore.isFrameBodyNode(selected)) return { target: atPointer }
   const block = graphStore.db.blockOf(selected)
   return sameBlock(block, atPointer.block) ?
       { target: { block } }
-    : { target: { block }, below: selected }
+    : { target: { block }, anchor: placeNode({ type: 'source', node: selected }, block) }
 }
 
 // === Action Handlers ===
