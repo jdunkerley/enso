@@ -6,7 +6,12 @@
  * the frame.
  */
 import { expect, test, type Locator, type Page } from 'integration-test/base'
-import { restoreMockMainFile, setMockMainFile } from 'integration-test/mock/lsHandler'
+import {
+  mockModuleUpdateLog,
+  mockRequestLog,
+  restoreMockMainFile,
+  setMockMainFile,
+} from 'integration-test/mock/lsHandler'
 import * as locate from 'integration-test/project-view/locate'
 import {
   frameBodyNodes as bodyNodes,
@@ -330,6 +335,30 @@ test.describe('adding a node to a block-form function', () => {
     expect(await moduleCode(page)).toContain(LAMBDA)
   })
 
+  test('an edge dragged from a parameter opens the browser filtered by the parameter’s type in the frame’s call', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    // The engine reports no value for the parameter itself, only for the places the body reads it.
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'item' },
+        update: { type: ['Standard.Base.Data.Numbers.Float'] },
+      },
+    ])
+    const host = editorPage.locateNodes('result')
+    const chip = await centreOf(frameInputs(host).first())
+    await drag(page, chip, await frameEmptyPoint(page))
+    await expectBrowserFrom(page, 'item')
+    await expect(page.getByTestId('component-editor-label')).toContainText('Float')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect(bodyNodes(page)).toHaveCount(4)
+    expect(await moduleCode(page)).toContain(LAMBDA)
+  })
+
   test('an edge dragged from a body node to empty frame space opens the browser there', async ({
     editorPage,
     page,
@@ -493,6 +522,297 @@ test.describe('adding a node to a one-line function', () => {
       .poll(() => moduleCode(page))
       .toContain('    result = prices.map (item-> item * rate) on_problems=..Ignore')
   })
+})
+
+/** Screen px per scene px: a body node's row is 32 scene px tall. */
+async function sceneScale(page: Page) {
+  const heights = await bodyNodes(page).evaluateAll((nodes) =>
+    nodes.map((node) => node.getBoundingClientRect().height),
+  )
+  return Math.min(...heights) / 32
+}
+
+/**
+ * What every frame shows after a node is created or pasted in it: no line covers another, and none
+ * is left of `column` (the x the stacked lines stand at, in page px).
+ */
+async function expectLinesApart(page: Page, column: number) {
+  await expect
+    .poll(async () => {
+      const boxes = await Promise.all((await bodyNodes(page).all()).map(boxOf))
+      const problems: string[] = []
+      boxes.forEach((a, i) => {
+        if (a.x < column - 0.5) problems.push(`line ${i} is ${column - a.x} px left of the column`)
+        boxes.slice(i + 1).forEach((b, j) => {
+          const apart =
+            a.x + a.width <= b.x ||
+            b.x + b.width <= a.x ||
+            a.y + a.height <= b.y ||
+            b.y + b.height <= a.y
+          if (!apart) problems.push(`lines ${i} and ${i + 1 + j} overlap`)
+        })
+      })
+      return problems
+    })
+    .toEqual([])
+}
+
+/**
+ * The “add component” button of the selected line `node` is inside the frame and above its bottom
+ * row (`return` and the call picker).
+ */
+async function expectAddButtonInFrame(page: Page, node: Locator) {
+  await expect(node).toBeSelected()
+  const button = await locate.createNodeFromPortButton(page, node)
+  await expect(button).toBeVisible()
+  await expect
+    .poll(async () => {
+      const box = await boxOf(button)
+      const outer = await boxOf(frame(page).first())
+      const bottomRow = Math.min(
+        (await boxOf(frameReturn(page))).y,
+        (await boxOf(frameStepper(frame(page)).first())).y,
+      )
+      return {
+        insideLeft: box.x >= outer.x,
+        insideRight: box.x + box.width <= outer.x + outer.width,
+        aboveBottomRow: box.y + box.height <= bottomRow,
+      }
+    })
+    .toEqual({ insideLeft: true, insideRight: true, aboveBottomRow: true })
+}
+
+test.describe('where a new node lands in a frame', () => {
+  test.describe('a one-line function', () => {
+    test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
+
+    test('a node added at the pointer stands in the column, a line’s gap from the other, its + in the frame', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page, 1)
+      const column = (await boxOf(bodyNodes(page).first())).x
+      // By the frame's left edge, a little below the only line: left of the column, and nearer the
+      // line than two lines of the stack are.
+      const empty = await frameEmptyPoint(page)
+      await page.mouse.click(empty.x, empty.y)
+      await locate.graphEditor(page).press('Enter')
+      await expectBrowserFrom(page, undefined)
+      await acceptCode(page, 'item + 5')
+      await expect(bodyNodes(page)).toHaveCount(2)
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain(
+          lines(
+            '    result = prices.map on_problems=..Ignore item->',
+            '        sum1 = item + 5',
+            '        item * rate',
+            '    total = result.sum',
+          ),
+        )
+      await hideCodeEditor(page)
+      await expectLinesApart(page, column)
+      const scale = await sceneScale(page)
+      const sum = bodyNode(page, 'sum1')
+      const other = bodyNodeWithText(page, 'rate')
+      await expect
+        .poll(async () => {
+          const [a, b] = [await boxOf(sum), await boxOf(other)]
+          const [upper, lower] = a.y < b.y ? [a, b] : [b, a]
+          return Math.round((lower.y - (upper.y + upper.height)) / scale)
+        })
+        .toBeGreaterThanOrEqual(40)
+      expect(Math.round((await boxOf(sum)).x)).toBe(Math.round(column))
+      await sum.locator('.grab-handle').click()
+      await expectAddButtonInFrame(page, sum)
+    })
+  })
+
+  test.describe('a block-form function', () => {
+    test.use({ setupApi: { local: () => void setMockMainFile(BLOCK) } })
+
+    /** Create a node from the selected line `source` with Enter, with the code `code`. */
+    async function addFrom(page: Page, source: Locator, code: string) {
+      await source.locator('.grab-handle').click()
+      await expect(source).toBeSelected()
+      await locate.graphEditor(page).press('Enter')
+      await expect(locate.componentBrowser(page)).toBeVisible()
+      await acceptCode(page, code)
+    }
+
+    test('a node made from a line whose place below is taken is the next line down, not beside the last one', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page, 4)
+      const column = (await boxOf(bodyNode(page, 'gross'))).x
+      const scale = await sceneScale(page)
+      const round = bodyNodeWithText(page, 'round')
+      // Below `bonus` stands the returned line.
+      await addFrom(page, bodyNode(page, 'bonus'), 'abs')
+      await expect(bodyNodes(page)).toHaveCount(5)
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain(
+          lines('        bonus = item + 2', '        node1 = bonus.abs', '        net.round'),
+        )
+      await hideCodeEditor(page)
+      const added = bodyNode(page, 'node1')
+      await expectLinesApart(page, column)
+      // Under the returned line, in its column, a line's gap below it: on the bottom row of the
+      // frame's lines, with its `+` in the frame, clear of `return` and the call picker.
+      await expect
+        .poll(async () => {
+          const [a, b] = [await boxOf(added), await boxOf(round)]
+          return { dx: Math.round(a.x - b.x), gap: Math.round((a.y - (b.y + b.height)) / scale) }
+        })
+        .toEqual({ dx: 0, gap: 40 })
+      await added.locator('.grab-handle').click()
+      await expectAddButtonInFrame(page, added)
+      // Its name is drawn left of it, over no other line.
+      const name = await boxOf(added.locator('.binding'))
+      for (const line of await bodyNodes(page).all()) {
+        const box = await boxOf(line)
+        const covered =
+          name.x < box.x + box.width &&
+          box.x < name.x + name.width &&
+          name.y < box.y + box.height &&
+          box.y < name.y + name.height
+        expect(covered).toBe(false)
+      }
+    })
+
+    test('a new result goes below the frame’s lines, so that no line stands over `return`', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page, 4)
+      const column = (await boxOf(bodyNode(page, 'gross'))).x
+      await addFrom(page, bodyNode(page, 'bonus'), 'abs')
+      await expect(bodyNodes(page)).toHaveCount(5)
+      // The place below the returned line is now taken: continue the returned line.
+      await addFrom(page, bodyNodeWithText(page, 'round'), 'negate')
+      await expect(bodyNodes(page)).toHaveCount(6)
+      await expect
+        .poll(() => moduleCode(page))
+        .toMatch(
+          /\n {8}node1 = bonus\.abs\n {8}(\w+) = net\.round\n {8}\1\.negate\n {4}total = result\.sum/,
+        )
+      await hideCodeEditor(page)
+      await expectLinesApart(page, column)
+      const result = bodyNodeWithText(page, 'negate')
+      await expect.poll(() => returnedFrom(page)).toBe(await result.getAttribute('data-node-id'))
+      // The new result is the lowest line, in the column; `return` is right of every line, so the
+      // edge into it from any of them runs behind none.
+      const returnBox = await boxOf(frameReturn(page))
+      const resultBox = await boxOf(result)
+      expect(Math.round(resultBox.x)).toBe(Math.round(column))
+      for (const line of await bodyNodes(page).all()) {
+        const box = await boxOf(line)
+        expect(box.y).toBeLessThanOrEqual(resultBox.y)
+        expect(box.x + box.width).toBeLessThan(returnBox.x)
+      }
+    })
+
+    test('lines pasted by the frame’s left border are moved into the column together', async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await openFrame(page, 4)
+      const scale = await sceneScale(page)
+      // `gross` to the right: the first line copied is pasted at the pointer, `bonus` left of it.
+      const gross = bodyNode(page, 'gross')
+      const bonus = bodyNode(page, 'bonus')
+      const column = (await boxOf(bonus)).x
+      const handle = await centreOf(gross.locator('.grab-handle'))
+      await drag(page, handle, { x: handle.x + 260 * scale, y: handle.y })
+      await page.waitForTimeout(600)
+      await gross.locator('.grab-handle').click()
+      await expect(gross).toBeSelected()
+      await bonus.locator('.grab-handle').click({ modifiers: ['Shift'] })
+      await expect(selectedNodes(page)).toHaveCount(2)
+      await page.keyboard.press('ControlOrMeta+c')
+      const outer = await boxOf(frame(page).first())
+      await page.mouse.move(outer.x + 60 * scale, outer.y + outer.height - 60 * scale)
+      await page.keyboard.press('ControlOrMeta+v')
+      await expect(bodyNodes(page)).toHaveCount(6)
+      await expect
+        .poll(() => moduleCode(page))
+        .toContain(
+          lines(
+            '        bonus = item + 2',
+            '        gross1 = item * rate',
+            '        bonus1 = item + 2',
+            '        net.round',
+          ),
+        )
+      await hideCodeEditor(page)
+      await expectLinesApart(page, column)
+      // As they were copied: `bonus1` in the column, `gross1` as far right of it as `gross` is of
+      // `bonus`.
+      const [gross0, gross1, bonus0, bonus1] = await Promise.all(
+        ['gross', 'gross1', 'bonus', 'bonus1'].map((name) => boxOf(bodyNode(page, name))),
+      )
+      expect(Math.round(bonus1!.x)).toBe(Math.round(column))
+      expect(Math.round(gross1!.x - bonus1!.x)).toBe(Math.round(gross0!.x - bonus0!.x))
+    })
+  })
+})
+
+test.describe('what a creation in a frame sends', () => {
+  const TWO_FRAMES = lines(
+    'from Standard.Base import all',
+    '',
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    result = prices.map item->',
+    '        gross = item * 2',
+    '        gross + 1',
+    '    folded = prices.fold 0 acc-> item->',
+    '        step = acc + item',
+    '        step * 2',
+    '',
+  )
+  test.use({ setupApi: { local: () => void setMockMainFile(TWO_FRAMES) } })
+
+  // The engine runs once per edit of the code. A creation is one such edit whatever the function:
+  // of one parameter (`map`) or of two, written curried (`fold`).
+  for (const [host, source, added] of [
+    ['result', 'gross', '        node1 = gross.abs'],
+    ['folded', 'step', '        node1 = step.abs'],
+  ] as const) {
+    test(`one edit of the code and no request to the engine, in the frame of \`${host}\``, async ({
+      editorPage,
+      page,
+    }) => {
+      await editorPage
+      await locate.frameToggle(locate.graphNodeByBinding(page, host)).click()
+      await expect(bodyNodes(page)).toHaveCount(2)
+      await expect(frameStepper(frame(page)).first()).toContainText('call 1 of')
+      await page.waitForTimeout(600)
+      const source_ = bodyNode(page, source)
+      await source_.locator('.grab-handle').click()
+      await expect(source_).toBeSelected()
+      const updates = mockModuleUpdateLog.length
+      const requests = mockRequestLog.length
+      await locate.graphEditor(page).press('Enter')
+      await expectBrowserFrom(page, source)
+      await acceptCode(page, 'abs')
+      await expect(bodyNodes(page)).toHaveCount(3)
+      // Long enough for anything that follows the creation (the layout of the nodes below a frame
+      // that grew is an edit of positions alone, which runs nothing).
+      await page.waitForTimeout(1500)
+      expect(mockModuleUpdateLog.slice(updates).filter((update) => update.codeChanged)).toEqual([
+        { codeChanged: true },
+      ])
+      expect(mockRequestLog.slice(requests)).toEqual([])
+      expect(await moduleCode(page)).toContain(added)
+    })
+  }
 })
 
 test.describe('a function that returns its parameter', () => {

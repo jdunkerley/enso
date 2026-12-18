@@ -1018,6 +1018,13 @@ export function restoreMockCallSamples() {
 export const mockRequestLog: string[] = []
 export const mockSlotLog: { op: 'attach' | 'detach'; slot: string; node: string | undefined }[] = []
 
+/**
+ * Every update of the main module's document since the mock started, in order: one per transaction
+ * a client made, which the ydoc server sends to the engine as one edit. One that changes the code
+ * makes the engine run; one of metadata alone (a position) does not.
+ */
+export const mockModuleUpdateLog: { codeChanged: boolean }[] = []
+
 export const mockLSHandler = async (
   method: string,
   params: object,
@@ -1753,6 +1760,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
         let lastCode = mod.root()?.code()
         doc.on('update', () => {
           const code = new Ast.MutableModule(doc).root()?.code()
+          mockModuleUpdateLog.push({ codeChanged: code !== lastCode })
           if (code === lastCode) return
           lastCode = code
           runMockExecutions()
