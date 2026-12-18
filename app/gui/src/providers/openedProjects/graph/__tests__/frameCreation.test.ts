@@ -1843,3 +1843,34 @@ test('a change made in the edit of a scheduled creation is not made when the cre
   expect(code()).toContain('    b = _ + 1\n')
   expect(code()).toContain('    integer1 = 5\n')
 })
+
+// --- S4. A pasted reference is renamed once, from the name it was copied with ---
+
+const COPIED: NodeCreationOptions[] = [
+  { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression: '1', binding: 'x' },
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 600) },
+    expression: 'x + 1',
+    binding: 'x1',
+  },
+  // Reads both: each by the name it had when copied.
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 700) },
+    expression: 'x + x1',
+    binding: 'y',
+  },
+]
+
+test('nodes pasted on the graph where the first must be renamed read each other as they did when copied', async () => {
+  const { creation, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  // `x` is taken: the first is `x1`, so the second, copied as `x1`, is `x2`.
+  creation.createNodes(COPIED)
+  expect(code()).toContain('    x1 = 1\n    x2 = x1 + 1\n    y1 = x1 + x2\n')
+})
+
+test('nodes pasted into a frame where the first must be renamed read each other as they did when copied', async () => {
+  const { creation, inFrame, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED, undefined, inFrame)
+  // A frame line gets no name the new lines write, so `x1` is not taken for the first either.
+  expect(code()).toContain('        x2 = 1\n        x3 = x2 + 1\n        y1 = x2 + x3\n')
+})

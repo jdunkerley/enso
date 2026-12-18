@@ -25,7 +25,7 @@ import {
 } from '@/components/ComponentBrowser/placement'
 import type { GraphNavigator } from '@/providers/graphNavigator'
 import { Ast } from '@/util/ast'
-import { isIdentifier, substituteIdentifier, type Identifier } from '@/util/ast/abstract'
+import { isIdentifier, type Identifier } from '@/util/ast/abstract'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
@@ -515,8 +515,16 @@ export function useNodeCreation(
       if (isIdentifier(options.binding) && options.binding !== ident)
         identifiersRenameMap.set(options.binding, ident)
     }
-    for (const [old, replacement] of identifiersRenameMap.entries()) {
-      substituteIdentifier(assignment, old, replacement)
+    // Every name of the new node's code is one it was copied with: it is renamed once, to what
+    // the node copied under that name is called now. Renaming name by name would rename a name
+    // twice when one node's new name is another's old one (`x` pasted as `x1` beside a node copied
+    // as `x1`, itself pasted as `x2`: `x + 1` must become `x1 + 1`, not `x2 + 1`).
+    if (identifiersRenameMap.size > 0) {
+      Ast.visitRecursive(assignment.expression, (ast) => {
+        if (!(ast instanceof Ast.MutableIdent)) return
+        const renamed = identifiersRenameMap.get(ast.code() as Ast.Identifier)
+        if (renamed != null) ast.setToken(renamed)
+      })
     }
 
     // Resolve import conflicts.
