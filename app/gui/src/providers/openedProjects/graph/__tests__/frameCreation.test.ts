@@ -22,6 +22,7 @@ import {
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import {
   carryCreationTarget,
+  comparableCode,
   restoreCreationTarget,
   restoredSourcePort,
 } from '@/components/GraphEditor/viewCarryOver'
@@ -1068,7 +1069,7 @@ test('the target of a creation is carried over a session by external ids, and fo
     gross: 'item * 2',
   })
   const lambda = store.db.getOpenNodeFrame(hostId)!.lambdaId
-  const code = 'item-> gross = item * 2 gross.round'
+  const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
   const returnedPort = store.db.getNodeFirstOutputPort(returned)!
   const continuing = creation.targetFrom(returnedPort, returned)
@@ -1077,7 +1078,7 @@ test('the target of a creation is carried over a session by external ids, and fo
   expect(carried).toEqual({
     frame: { host: hostId, lambda, code },
     source: { name: 'node1', named: false, binding: undefined },
-    continues: { binding: 'node1', returned, code: 'gross.round' },
+    continues: { binding: 'node1', returned, code: 'gross . round' },
   })
   const restored = restoreCreationTarget(carried, store.db)
   expect(restored).toEqual(continuing)
@@ -1094,7 +1095,12 @@ test('the target of a creation is carried over a session by external ids, and fo
   const carriedFromLine = carryCreationTarget(fromLine, store.db)
   expect(carriedFromLine).toEqual({
     frame: { host: hostId, lambda, code },
-    source: { name: 'gross', named: true, binding: store.db.idToExternal(grossPort) },
+    source: {
+      name: 'gross',
+      named: true,
+      binding: store.db.idToExternal(grossPort),
+      at: { line: 'item * 2' },
+    },
   })
   expect(restoreCreationTarget(carriedFromLine, store.db)).toEqual(fromLine)
   expect(restoredSourcePort(fromLine)).toBe(grossPort)
@@ -1118,7 +1124,7 @@ test('a carried target is found again in a tree whose ids are new: the function 
     gross: 'item * 2',
   })
   const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
-  const code = 'item-> gross = item * 2 gross.round'
+  const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
   const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   expect(
@@ -1126,7 +1132,11 @@ test('a carried target is found again in a tree whose ids are new: the function 
       {
         frame: { host: hostId, lambda: lost(1), code },
         source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
-        continues: { binding: 'node1' as Ast.Identifier, returned: lost(2), code: 'gross.round' },
+        continues: {
+          binding: 'node1' as Ast.Identifier,
+          returned: lost(2),
+          code: 'gross . round',
+        },
       },
       store.db,
     ),
@@ -1140,7 +1150,12 @@ test('a carried target is found again in a tree whose ids are new: the function 
     restoreCreationTarget(
       {
         frame: { host: hostId, lambda: lost(1), code },
-        source: { name: 'gross' as Ast.Identifier, named: true, binding: lost(3) },
+        source: {
+          name: 'gross' as Ast.Identifier,
+          named: true,
+          binding: lost(3),
+          at: { line: 'item * 2' },
+        },
       },
       store.db,
     ),
@@ -1150,7 +1165,12 @@ test('a carried target is found again in a tree whose ids are new: the function 
     restoreCreationTarget(
       {
         frame: { host: hostId, lambda: lost(1), code },
-        source: { name: 'item' as Ast.Identifier, named: true, binding: lost(4) },
+        source: {
+          name: 'item' as Ast.Identifier,
+          named: true,
+          binding: lost(4),
+          at: { parameter: 0 },
+        },
       },
       store.db,
     ),
@@ -1174,7 +1194,7 @@ test('a carried target whose frame holds another function now is no target: the 
     'prices.map item-> item * 2',
   )
   const carried = carryCreationTarget(inFrame, store.db)
-  expect(carried?.frame?.code).toBe('item-> item * 2')
+  expect(carried?.frame?.code).toBe('item -> item * 2')
   expect(restoreCreationTarget(carried, store.db)).toEqual(inFrame)
   // The session's changes replace the host's function by another.
   await otherEdit((edit) =>
@@ -1899,4 +1919,147 @@ test('nodes pasted one above the other onto a line go down until the highest of 
   const ys = created.map((id) => positionOf(id)!.y)
   // As they were arranged, 130 apart, and the highest a gap (40) below the line (400 + 32).
   expect(ys).toEqual([732, 602, 472])
+})
+
+// --- S2. A carried source is found again by what it was, not by its name alone ---
+
+/** `carried` as a session whose tree has new ids finds it: no id of it is in the tree. */
+function withLostIds(carried: ReturnType<typeof carryCreationTarget>) {
+  assert(carried != null)
+  const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
+  return {
+    frame: carried.frame && { ...carried.frame, lambda: lost(1) },
+    source: carried.source && {
+      ...carried.source,
+      binding: carried.source.binding && lost(2),
+    },
+    continues: carried.continues && { ...carried.continues, returned: lost(3) },
+  }
+}
+
+const SHADOWED = `prices.map item->
+        item = 10
+        item`
+
+test('a draft made from a parameter is found again as the parameter, though a line of the function binds its name', async () => {
+  const { creation, store, frame, nodeId } = await frameOf(SHADOWED, { ten: '10' })
+  const chip = frame().inputs[0]!.source.id
+  const fromChip = creation.targetFrom(chip)
+  expect(fromChip.source).toEqual({ name: 'item', binding: chip })
+  const carried = carryCreationTarget(fromChip, store.db)
+  expect(carried?.source?.at).toEqual({ parameter: 0 })
+  const restored = restoreCreationTarget(withLostIds(carried), store.db)
+  expect(restored).toEqual(fromChip)
+  expect(restoredSourcePort(restored!)).toBe(chip)
+  // And a draft made from the line is found again as the line.
+  const line = nodeId('ten')
+  const fromLine = creation.targetFrom(store.db.getNodeFirstOutputPort(line), line)
+  const carriedLine = carryCreationTarget(fromLine, store.db)
+  expect(carriedLine?.source?.at).toEqual({ line: '10' })
+  expect(restoreCreationTarget(withLostIds(carriedLine), store.db)?.source).toEqual(fromLine.source)
+})
+
+test('a parameter that no longer has the name in its place is not found again: the draft is dropped', async () => {
+  const { creation, store, frame, otherEdit } = await frameOf(
+    'prices.fold 0 acc-> item-> acc + item',
+  )
+  const item = frame().inputs[1]!.source.id
+  const carried = carryCreationTarget(creation.targetFrom(item), store.db)
+  expect(carried?.source?.at).toEqual({ parameter: 1 })
+  // The parameters change places: the function is another one, and by its id alone it would not
+  // be seen (the host kept its frame).
+  await otherEdit((edit) =>
+    edit.getVersion(frame().lambda).replace(Ast.parseExpression('item-> acc-> acc + item', edit)!),
+  )
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+const WITH_BONUS = `prices.map item->
+        gross = item * 2
+        bonus = item + 2
+        gross.round`
+
+test('a draft whose source was renamed while another line took its name is dropped, not made from the other line', async () => {
+  const { creation, store, nodeId, otherEdit, frame, hostId } = await frameOf(WITH_BONUS, {
+    bonus: 'item + 2',
+  })
+  const bonus = nodeId('bonus')
+  const fromBonus = creation.targetFrom(store.db.getNodeFirstOutputPort(bonus), bonus)
+  const carried = carryCreationTarget(fromBonus, store.db)
+  expect(carried?.source).toMatchObject({ name: 'bonus', at: { line: 'item + 2' } })
+  // Unchanged, the line is found again in a tree whose ids are new.
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toEqual(fromBonus)
+  // During the restart `bonus` is renamed, and another line takes the name.
+  await otherEdit((edit) => {
+    const pattern = edit.getVersion(store.db.nodeIdToNode.get(bonus)!.pattern!)
+    assert(pattern instanceof Ast.MutableIdent)
+    pattern.setToken('extra' as Ast.Identifier)
+    edit.getVersion(frame().block!).insert(
+      2,
+      Ast.Assignment.new('bonus' as Ast.Identifier, Ast.parseExpression('item * 100', edit)!, {
+        edit,
+      }),
+    )
+  })
+  await nextTick()
+  expect(store.db.bindingsIn('bonus', { kind: 'frame', host: hostId })).toHaveLength(1)
+  // The function is found by its host's frame (its code changed, as its id): the draft's `bonus`
+  // is not the line that has the name now.
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+test('two lines that bind the name with the same code cannot be told apart: the draft is dropped', async () => {
+  const { creation, store, nodeId, otherEdit, frame } = await frameOf(WITH_BONUS, {
+    bonus: 'item + 2',
+  })
+  const bonus = nodeId('bonus')
+  const carried = carryCreationTarget(
+    creation.targetFrom(store.db.getNodeFirstOutputPort(bonus), bonus),
+    store.db,
+  )
+  await otherEdit((edit) =>
+    edit.getVersion(frame().block!).insert(
+      2,
+      Ast.Assignment.new('bonus' as Ast.Identifier, Ast.parseExpression('item + 2', edit)!, {
+        edit,
+      }),
+    ),
+  )
+  await nextTick()
+  expect(
+    restoreCreationTarget(
+      { ...withLostIds(carried), frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
+})
+
+test('a function is the same code whatever its spacing, but not whatever the spacing in its text', async () => {
+  const parse = (code: string) => Ast.parseExpression(code)!
+  expect(comparableCode(parse('item->  item  +  1'))).toBe(comparableCode(parse('item-> item + 1')))
+  expect(comparableCode(parse('item-> item + "a  b"'))).not.toBe(
+    comparableCode(parse('item-> item + "a b"')),
+  )
+  expect(comparableCode(parse("item-> item + 'a  b'"))).not.toBe(
+    comparableCode(parse("item-> item + 'a b'")),
+  )
+  // A carried draft of a function whose text changed by a space is not written into it.
+  const { store, inFrame, otherEdit, frame } = await frameOf('prices.map item-> item + "a  b"')
+  const carried = carryCreationTarget(inFrame, store.db)
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toEqual(inFrame)
+  await otherEdit((edit) =>
+    edit.getVersion(frame().lambda).replace(parse('item-> item + "a b"') as never),
+  )
+  await nextTick()
+  expect(restoreCreationTarget(withLostIds(carried), store.db)).toBeUndefined()
 })

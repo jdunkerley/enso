@@ -335,6 +335,19 @@ export class GraphDb {
   }
 
   /**
+   * Every node of `block` that binds the identifier, with the identifier that binds it there: a
+   * name may be bound by several lines of a block, one after the other.
+   */
+  bindingsIn(ident: string, block: NodeBlock): { node: NodeId; binding: AstId }[] {
+    const found: { node: NodeId; binding: AstId }[] = []
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const node = this.getPatternExpressionNodeId(binding)
+      if (node != null && sameBlock(this.blockOf(node), block)) found.push({ node, binding })
+    }
+    return found
+  }
+
+  /**
    * What the identifier means where the lines of `block` read it: the node that binds it, or for a
    * parameter of the block's function frame, what the parameter's edges start at. In a frame, a
    * line of the frame comes first, then the frame's parameters, then the nodes of the graph. Which
