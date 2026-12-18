@@ -341,7 +341,10 @@ export class GraphDb {
    * of several lines binding the same name is meant is not decided by the block alone (the first
    * found is): when the name is read by an existing node, `at`, and that node's code reads it, what
    * is meant is what that reading is bound to (the alias analysis of the method), which may be a
-   * value from outside the frame although a later line of the frame binds the name too.
+   * value from outside the frame although a later line of the frame binds the name too. A reading
+   * bound to something that is no value with a port (a local function of the frame's body, the
+   * parameter of a function inside the line) means none: nothing is returned, rather than another
+   * value that happens to have the name.
    */
   resolveIdentifier(
     ident: string,
@@ -349,7 +352,7 @@ export class GraphDb {
     at?: NodeId,
   ): { node: NodeId } | { parameter: AstId } | undefined {
     const read = at != null ? this.resolveReading(ident, at, block) : undefined
-    if (read != null) return read
+    if (read !== undefined) return read ?? undefined
     if (block.kind === 'frame') {
       for (const binding of this.identifierToBindingId.lookup(ident)) {
         const nodeId = this.getPatternExpressionNodeId(binding)
@@ -365,16 +368,28 @@ export class GraphDb {
     return node != null ? { node } : undefined
   }
 
-  /** What the name `ident`, as the code of the node `at` reads it, is bound to; see {@link resolveIdentifier}. */
+  /**
+   * What the name `ident`, as the code of the node `at` reads it, is bound to; see
+   * {@link resolveIdentifier}. `undefined` when the node's code does not read the name (the block
+   * then says what it means); `null` when it reads it and the reading is bound to no value with a
+   * port.
+   *
+   * A host's code is its call: the lines of its function frame are nodes of their own, or, with
+   * the frame closed, code of another scope, and what they read says nothing of the name at the
+   * host (in `data.map row->` with a body line `data = row.x`, the body's `data` is not the
+   * receiver's). So the readings inside the host's function are not counted.
+   */
   private resolveReading(
     ident: string,
     at: NodeId,
     block: NodeBlock,
-  ): { node: NodeId } | { parameter: AstId } | undefined {
+  ): { node: NodeId } | { parameter: AstId } | null | undefined {
     const expression = this.nodeIdToNode.get(at)?.innerExpr
     if (expression == null || !inModule(expression)) return undefined
+    const ownFunction = this.getNodeFrame(at)?.lambda.id
     const readings: AstId[] = []
     Ast.visitRecursive(expression, (ast) => {
+      if (ast.id === ownFunction) return false
       if (ast instanceof Ast.Ident && ast.code() === ident) readings.push(ast.id)
       return true
     })
@@ -385,6 +400,7 @@ export class GraphDb {
       const node = this.getPatternExpressionNodeId(binding)
       if (node != null) return { node }
       if (inputs.some((input) => input.source.id === binding)) return { parameter: binding }
+      return null
     }
     return undefined
   }
@@ -621,14 +637,26 @@ export class GraphDb {
   /**
    * The type a frame's parameter has in the frame's call. The engine reports no value for the
    * parameter itself (its name in the lambda is a pattern, not an expression), but it reports one
-   * for every place a line of the body reads it, and each of those is the parameter's value: the
-   * type is that of the first one known. A parameter no line reads has no known type.
+   * for every place the body reads it, and each of those is the parameter's value: the type is
+   * that of the first one known. A parameter the body does not read has no known type.
+   *
+   * A place a line reads it is an expression of a body node, which {@link getExpressionInfo} reads
+   * from the frame's sample. The returned name of a function that returns a parameter
+   * (`item-> item`) is no node: it is among the host's expressions, where nothing is read from a
+   * sample, though the sample is where the engine reports it. So each place is also looked up in
+   * the sample of the parameter's own function.
    */
   private typeOfParameter(parameter: AstId): TypeInfo | undefined {
     const own = this.getExpressionInfo(parameter)?.typeInfo
     if (own != null) return own
+    const host = this.getExpressionNodeId(parameter)
+    const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
+    const sampled = lambdaId != null ? this.frameSampleOf(lambdaId)?.infos : undefined
     for (const usage of this.bindings.get(parameter)?.usages ?? []) {
-      const type = this.getExpressionInfo(usage)?.typeInfo
+      const external = sampled && this.idToExternal(usage)
+      const type =
+        this.getExpressionInfo(usage)?.typeInfo ??
+        (external != null ? sampled?.get(external)?.typeInfo : undefined)
       if (type != null) return type
     }
     return undefined
