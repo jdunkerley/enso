@@ -3,7 +3,6 @@
  * `WidgetFunctionCreate.vue`): a lambda that returns its first parameter, so that values pass
  * through it until nodes are added to its frame.
  */
-import { Ast } from '@/util/ast'
 import { functionTypeParameters } from '@/util/typeText'
 
 /** The names of parameters that the declared type does not name, in order. */
@@ -48,23 +47,4 @@ export function newFunctionCode(
 ): string | undefined {
   const parameters = functionTypeParameters(type)
   return parameters && passThroughLambda(newParameterNames(parameters, isUsed))
-}
-
-/**
- * Called once the new function `lambda` has been written as an argument of its call: when another
- * argument follows it (`prices.map on_problems=..Ignore` takes its function before `on_problems`),
- * it is put in parentheses, `prices.map (item-> item) on_problems=..Ignore`. Unparenthesised, a
- * lambda takes everything after its arrow, so it can only end the call, and the tree repair would
- * otherwise wrap the call so far (`(prices.map (item-> item)) on_problems=..Ignore`), which is the
- * same call but no longer reads as the node's own function argument.
- */
-export function parenthesiseBeforeLaterArguments(
-  edit: Ast.MutableModule,
-  lambda: Ast.MutableExpression,
-) {
-  const application = edit.getVersion(lambda).mutableParent()
-  if (!(application instanceof Ast.MutableApp) || application.argument.id !== lambda.id) return
-  const outer = application.mutableParent()
-  if (outer instanceof Ast.MutableApp && outer.function.id === application.id)
-    edit.getVersion(lambda).update((taken) => Ast.Group.new(edit, taken))
 }

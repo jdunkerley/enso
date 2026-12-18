@@ -53,9 +53,25 @@ export function hiddenParameters(
   return result.reverse()
 }
 
+/** Whether the expression is a lambda written without parentheses (`item-> item`). */
+function isBareLambda(ast: Ast.Ast | undefined): boolean {
+  if (!(ast instanceof Ast.OprApp)) return false
+  const operator = ast.operator
+  return operator.ok && operator.value.code() === '->'
+}
+
 /**
  * Apply an argument to a call's prefix application: the placeholder's value, named when the
  * placeholder asks for it (it follows an unset parameter) or when `forceNamed` is set.
+ *
+ * A lambda written without parentheses takes everything after its arrow, so it can only end a
+ * call. Where the new argument makes one stand before another argument, the lambda is put in
+ * parentheses: the last argument of the application being extended (`prices.map item-> item`
+ * given `on_problems` becomes `prices.map (item-> item) on_problems=..Ignore`), or the new
+ * argument itself when an argument already follows its place (`prices.map on_problems=..Ignore`
+ * given its function). Otherwise the tree repair would wrap the call so far
+ * (`(prices.map item-> item) on_problems=..Ignore`): the same call, but its lambda is no longer
+ * read as the function argument of the node's outermost call, and the node's frame is lost.
  */
 export function insertPrefixArgument(
   edit: Ast.MutableModule,
@@ -68,5 +84,12 @@ export function insertPrefixArgument(
     (forceNamed || placeholder.insertAsNamed) && isIdentifier(placeholder.argInfo.name) ?
       placeholder.argInfo.name
     : undefined
-  edit.getVersion(appTree).updateValue((oldAppTree) => Ast.App.new(edit, oldAppTree, name, newArg))
+  const inParentheses = (lambda: Ast.Owned<Ast.MutableExpression>) => Ast.Group.new(edit, lambda)
+  const extended = edit.getVersion(appTree)
+  if (extended instanceof Ast.MutableApp && isBareLambda(extended.argument))
+    extended.argument.update(inParentheses)
+  const parent = extended.parent()
+  const argumentFollows = parent instanceof Ast.App && parent.function.id === extended.id
+  const value = argumentFollows && isBareLambda(newArg) ? inParentheses(newArg) : newArg
+  extended.updateValue((oldAppTree) => Ast.App.new(edit, oldAppTree, name, value))
 }

@@ -7,7 +7,6 @@ import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import {
   newFunctionCode,
   newParameterNames,
-  parenthesiseBeforeLaterArguments,
   passThroughLambda,
 } from '$/providers/openedProjects/graph/newFunction'
 import {
@@ -135,10 +134,16 @@ const fold = makeMethod(`${VECTOR}.fold`, {
 })
 
 /**
- * The line `result = <code>` after the new function is written into the unset argument `function`,
- * as `WidgetFunction` writes a placeholder's value.
+ * The line `result = <code>` after `value` is written into the unset argument `name`, as
+ * `WidgetFunction` writes a placeholder's value. `value` is given the argument's declared type.
  */
-function createFunction(code: string, method: typeof map) {
+function setArgument(
+  code: string,
+  method: typeof map,
+  name: string,
+  value: (reprType: string) => string,
+  forceNamed = false,
+) {
   const edit = Ast.MutableModule.Transient()
   const block = Ast.parseBlock(`result = ${code}`, edit)
   edit.setRoot(block)
@@ -150,19 +155,24 @@ function createFunction(code: string, method: typeof map) {
   })
   assert(call instanceof ArgumentApplication)
   const argApp = [...call.iterApplications()].find(
-    (app) =>
-      app.argument instanceof ArgumentPlaceholder && app.argument.argInfo.name === 'function',
+    (app) => app.argument instanceof ArgumentPlaceholder && app.argument.argInfo.name === name,
   )
   assert(argApp != null && argApp.argument instanceof ArgumentPlaceholder)
-  const lambda = newFunctionCode(argApp.argument.argInfo.reprType, unused)
-  assert(lambda != null)
-  const written_ = Ast.parseExpression(lambda, edit)!
-  insertPrefixArgument(edit, argApp.appTree, argApp.argument, written_, false)
-  parenthesiseBeforeLaterArguments(edit, written_)
+  const written_ = Ast.parseExpression(value(argApp.argument.argInfo.reprType), edit)!
+  insertPrefixArgument(edit, argApp.appTree, argApp.argument, written_, forceNamed)
   Ast.repair(block, edit)
   const written = [...block.statements()][0]
   assert(written instanceof Ast.MutableAssignment)
   return { code: written.expression.code(), frame: functionFrameOf(written.expression) }
+}
+
+/** The line `result = <code>` after the new function is written into the unset `function`. */
+function createFunction(code: string, method: typeof map) {
+  return setArgument(code, method, 'function', (type) => {
+    const lambda = newFunctionCode(type, unused)
+    assert(lambda != null)
+    return lambda
+  })
 }
 
 test.each([
@@ -201,3 +211,44 @@ test.each([
     expect(reparsed?.inputs.map((input) => input.name)).toEqual(parameters)
   },
 )
+
+const MENU = true
+const WIDGET = false
+
+test.each([
+  // The function the `+` wrote, then a later argument set from the argument menu (always named)
+  // or from its widget.
+  ['prices.map item-> item', map, MENU, 'prices.map (item-> item) on_problems=..Ignore', ['item']],
+  ['prices.map item-> item', map, WIDGET, 'prices.map (item-> item) ..Ignore', ['item']],
+  // A function the user wrote by hand.
+  ['prices.map x-> x + 1', map, MENU, 'prices.map (x-> x + 1) on_problems=..Ignore', ['x']],
+  ['prices.map x-> x + 1', map, WIDGET, 'prices.map (x-> x + 1) ..Ignore', ['x']],
+  // A function already in parentheses is left as it is.
+  [
+    'prices.map (item-> item)',
+    map,
+    MENU,
+    'prices.map (item-> item) on_problems=..Ignore',
+    ['item'],
+  ],
+] as const)(
+  'a later argument set after the function of %j keeps the function the frame (menu: %j)',
+  (code, method, forceNamed, written, parameters) => {
+    const result = setArgument(code, method, 'on_problems', () => '..Ignore', forceNamed)
+    expect(result.code).toBe(written)
+    expect(result.frame?.inputs.map((input) => input.name)).toEqual(parameters)
+    const reparsed = functionFrameOf(Ast.parseExpression(result.code)!)
+    expect(reparsed?.inputs.map((input) => input.name)).toEqual(parameters)
+  },
+)
+
+test('an argument set before a function written by name leaves the function as it is', () => {
+  const result = setArgument(
+    'prices.fold function=accumulator-> item-> accumulator',
+    fold,
+    'init',
+    () => '0',
+  )
+  expect(result.code).toBe('prices.fold 0 function=accumulator-> item-> accumulator')
+  expect(result.frame?.inputs.map((input) => input.name)).toEqual(['accumulator', 'item'])
+})

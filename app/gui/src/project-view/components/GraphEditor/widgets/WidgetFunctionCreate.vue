@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
-import {
-  newFunctionCode,
-  parenthesiseBeforeLaterArguments,
-} from '$/providers/openedProjects/graph/newFunction'
+import { newFunctionCode } from '$/providers/openedProjects/graph/newFunction'
 import {
   Score,
   WidgetInput,
   defineWidget,
   widgetProps,
-  type UpdateResult,
 } from '$/providers/openedProjects/widgetRegistry'
 import { injectFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
@@ -40,16 +36,11 @@ function create() {
   return graph.createNodeFrame(asNodeId(hostId), (edit) => {
     const lambda = Ast.parseExpression(code, edit)
     if (lambda == null) return Err(`Cannot parse the new function \`${code}\`.`)
-    const written = (result: UpdateResult) => {
-      if (result.ok) parenthesiseBeforeLaterArguments(edit, lambda)
-      return result
-    }
-    const result = props.updateCallback({
+    return props.updateCallback({
       edit,
       portUpdate: { value: lambda, origin: props.input.portId },
       directInteraction: true,
     })
-    return result instanceof Promise ? result.then(written) : written(result)
   })
 }
 </script>
