@@ -231,12 +231,20 @@ function syncTree(
         : undefined
       syncFields(editAst, syncFieldsFrom, childSplicerFor(ast.id))
       if (editAst instanceof MutableAssignment && originalAssignmentExpression) {
-        if (editAst.expression.externalId !== originalAssignmentExpression.externalId)
-          editAst.expression.setExternalId(originalAssignmentExpression.externalId)
+        // The line keeps its identity and its node state, whichever expression it now has.
+        const identity = originalAssignmentExpression.externalId
+        if (editAst.expression.externalId !== identity) editAst.expression.setExternalId(identity)
         syncNodeMetadata(
           editAst.expression.mutableNodeMetadata(),
           originalAssignmentExpression.nodeMetadata,
         )
+        // The expression the line had may still be in the tree, now inside the new one (a call put
+        // in parentheses, or given an argument). It is no longer the line's expression: with the
+        // line's id it would be found in its place by that id, and node state written for the line
+        // (a frame closed, a node moved) could land on it instead.
+        const outgoing = edit.tryGet(originalAssignmentExpression.id)
+        if (outgoing && outgoing.id !== editAst.expression.id && outgoing.externalId === identity)
+          outgoing.setExternalId(newExternalId())
       }
     } else {
       rewriteRefs(editAst, childSplicerFor(ast.id))

@@ -685,7 +685,16 @@ function syncYText(target: Y.Text, source: Y.Text) {
   }
 }
 
-/** TODO: Add docs */
+/**
+ * Give `target`, the expression a line has after a text edit, the node state of `source`, the
+ * expression it had before: its position, its visualization and its function frame (open flag, shown
+ * call, size).
+ *
+ * Every field is made equal, including one `source` does not have: `target` may be an expression
+ * the sync reuses from an earlier state of the line (the call inside parentheses that were removed,
+ * the function of an application whose argument was deleted), which still carries what it held when
+ * it was last the line's expression. Left there, a frame closed since would open again.
+ */
 export function syncNodeMetadata(target: MutableNodeMetadata, source: NodeMetadata) {
   const oldPos = target.get('position')
   const newPos = source.get('position')
@@ -693,6 +702,16 @@ export function syncNodeMetadata(target: MutableNodeMetadata, source: NodeMetada
     target.set('position', newPos)
   const newVis = source.get('visualization')
   if (!visMetadataEquals(target.get('visualization'), newVis)) target.set('visualization', newVis)
+  const oldFrame = target.get('frame')
+  const newFrame = source.get('frame')
+  if (oldFrame?.open !== newFrame?.open || oldFrame?.call !== newFrame?.call)
+    target.set('frame', newFrame && { ...newFrame })
+  const newCall = source.get('frameCall')
+  if (target.get('frameCall') !== newCall) target.set('frameCall', newCall)
+  const oldSize = target.get('frameSize')
+  const newSize = source.get('frameSize')
+  if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
+    target.set('frameSize', newSize && { ...newSize })
 }
 
 function rewriteFieldRefs<T extends TreeRefs, U extends TreeRefs>(
