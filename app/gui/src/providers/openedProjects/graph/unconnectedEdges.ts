@@ -27,10 +27,26 @@ export interface UnconnectedTarget extends AnyUnconnectedEdge {
 }
 export type UnconnectedEdge = UnconnectedSource | UnconnectedTarget
 
+/**
+ * A connected edge whose end was lifted and dropped on empty space, as it was at the drop: the
+ * port it goes into, the binding it comes from, and the port's code (for a port that is an
+ * expression). It is disconnected later only while it is still this connection.
+ */
+export interface LiftedEdge {
+  target: PortId
+  source: AstId
+  code: string | undefined
+}
+
 export interface MouseEditedEdge {
   createdFrom: 'edge' | 'port' | 'newNodeButton'
   /** Position where the edge interaction started (not necessarily the source position). */
   startPosition: Vec2
+  /**
+   * The same place in the scene, for an edge started by a press on a node's output port: the
+   * place of the port, wherever the graph is panned or zoomed to since.
+   */
+  startScenePosition?: Vec2 | undefined
 }
 
 /** TODO: Add docs */
@@ -38,15 +54,24 @@ export function useUnconnectedEdges() {
   const mouseEditedEdge = ref<UnconnectedEdge & MouseEditedEdge>()
   const cbEditedEdge = ref<UnconnectedTarget>()
   const outputSuggestedEdge = ref<UnconnectedTarget>()
+  /**
+   * A connected edge whose end was lifted and dropped on empty space, while the component browser
+   * it opened is open: the edge is not drawn, as while its end was dragged, and it is disconnected
+   * in the code only when the browser is done (in the edit that creates the node, so that a
+   * creation that is refused leaves the connection; see `GraphEditor.vue`), and only if the port
+   * still has that connection then (`GraphStore.disconnectLiftedEdgeIn`).
+   */
+  const liftedEdge = ref<LiftedEdge>()
 
   // === Mouse-edited edges ===
 
-  function createEdgeFromOutput(source: AstId, event: PointerEvent) {
+  function createEdgeFromOutput(source: AstId, event: PointerEvent, scenePosition?: Vec2) {
     mouseEditedEdge.value = {
       source,
       target: undefined,
       createdFrom: 'port',
       startPosition: new Vec2(event.screenX, event.screenY),
+      startScenePosition: scenePosition,
       anchor: { type: 'mouse' },
     }
   }
@@ -179,7 +204,12 @@ export function useUnconnectedEdges() {
   })
 
   function isDisconnected(edge: ConnectedEdge): boolean {
-    return disconnectedEdgeTargets.value.has(edge.target)
+    // Only the edge that was lifted is hidden: a newer connection into its port is drawn.
+    const lifted = liftedEdge.value
+    return (
+      disconnectedEdgeTargets.value.has(edge.target) ||
+      (lifted != null && lifted.target === edge.target && lifted.source === edge.source)
+    )
   }
 
   return {
@@ -187,6 +217,7 @@ export function useUnconnectedEdges() {
     mouseEditedEdge,
     cbEditedEdge,
     outputSuggestedEdge,
+    liftedEdge,
     createNodeFromOutputPortButtonEdges,
     showCreateNodeButtonEdge,
     // === Edge creation ===

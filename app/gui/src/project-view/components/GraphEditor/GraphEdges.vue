@@ -33,7 +33,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  createNodeFromEdge: [source: AstId, position: Vec2]
+  /** `lifted`: the port the dropped end was lifted off, still connected (the listener's to disconnect). */
+  createNodeFromEdge: [source: AstId, position: Vec2, lifted: PortId | undefined]
   createNodeFromPort: [portId: AstId]
 }>()
 
@@ -43,11 +44,43 @@ const editingEdge: Interaction = {
   cancel: () => (graph.value.mouseEditedEdge = undefined),
   end: () => (graph.value.mouseEditedEdge = undefined),
   pointerdown: (e: PointerEvent) => {
-    if (edgeInteractionClick()) {
+    if (pressedAgainOnPort(e) || edgeInteractionClick()) {
       e.preventDefault()
       e.stopPropagation()
     }
   },
+}
+
+/**
+ * A second press where the edge was started from a node's output port: a double click on the port
+ * (this interaction takes the second press before the port sees it), or two clicks too far apart
+ * to count as one. It asks for a node made from the port, placed as one made with Enter or the
+ * port's "add component" button is (below its source, clear of the other nodes; in a function
+ * frame, down the column of its lines). It is no drop of the edge at the pointer: that would put
+ * the node on the port it was dragged from, over whatever stands below.
+ *
+ * The press must hit the port: the place of the scene the first press was at, not the place of the
+ * screen. After the graph is panned or zoomed, the port is elsewhere on the screen, and a press
+ * where it was is a drop of the edge like any other. (The port itself cannot be asked: its hover
+ * area is hidden while an edge is dragged.)
+ */
+function pressedAgainOnPort(e: PointerEvent): boolean {
+  const edge = graph.value.mouseEditedEdge
+  if (edge?.createdFrom !== 'port' || edge.source == null || edge.target != null) return false
+  if (edge.startScenePosition == null) return false
+  const pressed = props.navigator.clientToScenePos(new Vec2(e.clientX, e.clientY))
+  const moved = pressed.sub(edge.startScenePosition).scale(props.navigator.scale)
+  if (moved.lengthSquared() >= MIN_DRAG_MOVE ** 2) return false
+  // A function frame's parameter is no node's port: the edge from its chip is dropped as any.
+  if (graph.value.getSourceNodeId(edge.source) == null) return false
+  graph.value.mouseEditedEdge = undefined
+  emit('createNodeFromPort', edge.source)
+  return true
+}
+
+function startEdgeFromPort(event: PointerEvent, portId: AstId) {
+  const pressed = props.navigator.clientToScenePos(new Vec2(event.clientX, event.clientY))
+  graph.value.createEdgeFromOutput(portId, event, pressed)
 }
 
 useEventConditional(
@@ -98,11 +131,23 @@ function edgeInteractionClick() {
     graph.value.mouseEditedEdge = undefined
     return true
   }
-  if (source != null && sourceNode != targetNode) {
+  // A source that is no node's (a function frame's parameter) has no node to differ from the
+  // target's: dropped on no port, it is a drop on empty space like any other.
+  if (source != null && (sourceNode != targetNode || target == null)) {
     if (target == null) {
-      if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
-        disconnectEdge(graph.value.mouseEditedEdge.disconnectedEdgeTarget)
-      emit('createNodeFromEdge', source, props.navigator.sceneMousePos ?? Vec2.Zero)
+      const position = props.navigator.sceneMousePos ?? Vec2.Zero
+      // A drop where no node can be made from the value (a value of a function frame, outside its
+      // frame) changes nothing: the edge whose end was dragged there keeps its connection, as it
+      // does over a port that refuses the value. Where one can be made, the edge is not
+      // disconnected here either: that is part of creating the node (a creation may be refused
+      // when the browser is done), and the listener's to do.
+      if (graph.value.canCreateFrom(source, position))
+        emit(
+          'createNodeFromEdge',
+          source,
+          position,
+          graph.value.mouseEditedEdge?.disconnectedEdgeTarget,
+        )
     } else {
       createEdge(source, target)
     }
@@ -217,6 +262,14 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
+// The edge into each open frame's `return`, from the value its function returns. As a connection
+// whose end is being dragged is, it is not drawn while its loose end follows the pointer.
+const frameOutputEdges = computed(() =>
+  graph.value.frameOutputEdges.filter(
+    (edge) => !graph.value.isDisconnected({ source: edge.source, target: edge.port }),
+  ),
+)
+
 // A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
 // it there).
 const nodeIdsWithOutputPorts = computed(() =>
@@ -251,17 +304,18 @@ function createNewNodeFromPort(id: AstId) {
 
         <GraphEdge v-for="edge in graph.connectedEdges" :key="edge.target" :edge="edge" />
         <GraphEdge
-          v-for="edge in graph.frameOutputEdges"
-          :key="`frame-output:${edge.sourceNodeId}`"
-          :edge="{
-            source: edge.source,
-            target: undefined,
-            anchor: { type: 'fixed', scenePos: edge.target },
-          }"
+          v-for="edge in frameOutputEdges"
+          :key="`frame-output:${edge.hostId}`"
+          :edge="{ source: edge.source, target: edge.port }"
           :sourceNodeId="edge.sourceNodeId"
           :arrow="false"
+          data-testid="frame-return-edge"
         />
-        <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
+        <GraphEdge
+          v-if="graph.cbEditedEdge"
+          :edge="graph.cbEditedEdge"
+          data-testid="browser-edge"
+        />
         <GraphEdge
           v-if="graph.outputSuggestedEdge"
           :edge="graph.outputSuggestedEdge"
@@ -280,7 +334,7 @@ function createNewNodeFromPort(id: AstId) {
             :nodeId="id"
             @newNodeClick="(portId) => createNewNodeFromPort(portId)"
             @newNodeDrag="(portId) => graph.createEdgeFromNewButton(portId)"
-            @portClick="(event, portId) => graph.createEdgeFromOutput(portId, event)"
+            @portClick="startEdgeFromPort"
             @portDoubleClick="(_event, portId) => emit('createNodeFromPort', portId)"
           />
         </template>

@@ -152,30 +152,43 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   holds one block (`scopeOf`/`scopeAt` in `useSelection`; an element gone from
   the database is dropped before scopes are compared). What a body node does not
   do is refused by action: entered, collapsed, its Write toggle, holding a
-  frame, tidy up, the MCP tools, and creating a node from it (the next step). A
-  body node's place is node metadata like any node's, but **relative to the
-  frame's content origin** (the left end of the row's bottom edge,
-  `layout.contentOrigin`), never negative, and marked `inFrame: true` (also in
-  the file); every reader ignores a position whose marker does not match the
-  node's block (`bodyPositionFromMetadata`, `scenePositionFromMetadata`), so
-  write a body place only through `framePlace` and a scene position only through
-  `scenePosition` in `graph.ts`; `position` in memory is absolute (`frames.ts`
-  lays it out from `Node.framePosition`, and `setNodePosition` converts back and
-  puts the node there at once). `layoutFrame` takes the places as input and
-  stacks the lines without one below them; the first place saved in a frame
-  saves its other lines' places too, so nothing jumps. The file keeps a node's
-  metadata only with its position (`nodeMetadataToFile`), so any other metadata
-  set on a line with no place (height, colour, display mode:
-  `graph.setNodeMetadata`) saves the places first, in the same update; a
-  visualization is kept by the file's `(0, 0)` placeholder. A frame no one
-  edited saves nothing and is stacked in code order. A saved `(0, 0)` is no
-  place (the file's placeholder for a node with a visualization and no position,
-  `nodeMetadataToFile`): the GUI never saves an `x` below `BODY_MIN_X`. Anything
-  that iterates `nodeIdToNode` for layout must still skip body nodes
-  (`node.frameHost != null`): displacement, tidy up, the appearance cache,
-  collapsing (a body node counts as its host) and the MCP tools do.
-  `getIdentDefiningNode` finds the nodes of the graph only. A frame's body reads
-  its values from the engine's snapshot of the frame's call
+  frame, tidy up and the MCP tools. A body node's place is node metadata like
+  any node's, but **relative to the frame's content origin** (the left end of
+  the row's bottom edge, `layout.contentOrigin`), never negative, and marked
+  `inFrame: true` (also in the file); every reader ignores a position whose
+  marker does not match the node's block (`bodyPositionFromMetadata`,
+  `scenePositionFromMetadata`), so write a body place only through `framePlace`
+  and a scene position only through `scenePosition` in `graph.ts`; `position` in
+  memory is absolute (`frames.ts` lays it out from `Node.framePosition`, and
+  `setNodePosition` converts back and puts the node there at once).
+  `layoutFrame` takes the places as input and stacks the lines without one below
+  them; the first place saved in a frame saves its other lines' places too, so
+  nothing jumps. The file keeps a node's metadata only with its position
+  (`nodeMetadataToFile`), so any other metadata set on a line with no place
+  (height, colour, display mode: `graph.setNodeMetadata`) saves the places
+  first, in the same update; a visualization is kept by the file's `(0, 0)`
+  placeholder. A frame no one edited saves nothing and is stacked in code order.
+  A saved `(0, 0)` is no place (the file's placeholder for a node with a
+  visualization and no position, `nodeMetadataToFile`): the GUI never saves an
+  `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for layout must
+  still skip body nodes (`node.frameHost != null`): displacement, tidy up, the
+  appearance cache, collapsing (a body node counts as its host) and the MCP
+  tools do. `getIdentDefiningNode` finds the nodes of the graph only;
+  `GraphDb.resolveIdentifier(ident, block)` says what a name means where the
+  lines of a block read it (a line of the frame, then its parameters, then the
+  graph's nodes), and the component browser looks names and types up with it.
+  The block alone does not say which of two bindings of a name a line means: for
+  a node being edited the browser passes the node (`at`), and the name is what
+  that node's own code is bound to in the alias analysis (a line may read a
+  value from outside the frame although a line below it binds the name). For a
+  host, the readings inside its own function are not counted (they are another
+  scope's: in `data.map row->` with a line `data = row.x`, the body's `data` is
+  not the receiver's), and a reading bound to something with no port (a local
+  function, a parameter of a function inside the line) means no value, never an
+  outer value of the same name. A parameter's type is the type of a place the
+  body reads it, looked up in the frame's sample too: the returned name of
+  `item-> item` is no body node, so it is among the host's expressions. A
+  frame's body reads its values from the engine's snapshot of the frame's call
   (`GraphDb.getExpressionInfo` reads `executionContext.frameSamples`, never the
   value registry, for a body expression that the sample lists; an id it does not
   list (inside a nested lambda of a line, say) is what the engine reports by
@@ -192,6 +205,157 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   (`staleFrameMetadata.ts`, counted from the last change; never while its code
   has a syntax error) loses its `frame` metadata. Editing the lambda in the code
   editor passes through states without one, and the frame survives those.
+- **Creating nodes in a frame** goes through `createNodes` like any creation,
+  with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
+  frame where in the lambda the lines go. The target is decided once, where the
+  gesture starts (`useNodeCreation.targetFrom` for a node or a parameter chip,
+  `targetAt` for the pointer; `createWithComponentBrowser` keeps it until the
+  browser closes), so the browser is placed among that block's nodes and what it
+  commits is written there. Placement is the graph's (`placement.ts`) with the
+  frame as its bounds (`positionsIn` in `nodeCreation.ts`, the one place that
+  says what is frame-specific): only the frame's own lines are obstacles, free
+  room is looked for down the column (`usePlacement`'s `seek`), not to the
+  right, no new node is left of the stack's column (`graph.newBodyNodeFloor`),
+  and a place given by the pointer keeps the stack's gap from the lines too.
+  Nodes placed together (a paste) move as one, right and down, so they keep
+  their arrangement; only nodes asked for the same place are put one below the
+  other. A node is placed with an estimated width (`DEFAULT_NODE_SIZE`); it is
+  not placed again once measured (see the spec, "Not built"). `layoutFrame`
+  leaves room under the lowest line for its "add component" button
+  (`RETURN_GAP`). The rule is "the result stays the result": nodes made from the
+  value the function returns continue it (the returned line is given a name,
+  chosen when the browser opens, `Usage.sourceName`, and the new line is
+  returned, with no name); any other go before the returned line. A continuation
+  is a **request**: it says which function and which returned expression it
+  continues (`FrameInsertion.lambda`, `.returned`), and `createNodes` reads the
+  function again inside the edit (`functionFrameOf` on the edit's version of the
+  host, then `settleInsertion`). The graph database's frame may be a tick behind
+  (two creations in one handler: the table visualization's "create components")
+  and the browser may have been open while the result changed. Never decide a
+  continuation from `db.getOpenNodeFrame` inside the edit. **A new line reads
+  its source or is not written**: the target says what the nodes are made from
+  (`CreationSource`: the name their code reads it by, and the identifier that
+  binds it; a returned line has no name yet). Lines that do not read the name go
+  before the result and nothing is named. Lines that read it are written only
+  where the name means the source: a returned line still there is given the name
+  (continued when still returned; named where it stands, the lines before the
+  result, when not; read by the name it has when named since), and after the
+  lines are inserted `createNodes` checks with the alias analysis of the edit
+  (`graph.usageBindings`) that every reading is bound to the source. A source
+  that is gone, a name another edit took, a line that binds the name again above
+  the new one: the creation is refused with the toast and nothing changes. The
+  same check runs for a node made from a port on the main graph. A read is a
+  **free** occurrence (`freeReads`, the alias analysis of the draft alone): in
+  `item -> item + 1` nothing reads an outer `item`. A name chosen for the
+  returned line that was taken meanwhile is replaced by a free one, in those
+  occurrences only, and not by a name the draft writes. A frame line is given no
+  name written anywhere in the method, bound or read (`graph.namesInMethod`: a
+  name the function reads from outside the method would be shadowed); the same
+  set says whether a chosen name is taken, so another method's locals do not
+  count. `inSameEdit` gets one name fewer than there are nodes when the last one
+  continues the result (it has none). Nothing is written when no expression
+  parses. **A line is looked up among its block's own statements, never by
+  `parent()`** (`statementHolding`): the code editor's change of a line with no
+  name makes a new statement with a new expression and leaves the old ones in
+  the module, still naming the block as their parent, so a draft made from that
+  line is refused (the value is gone), not written onto a statement the block no
+  longer holds. An exception inside the creating edit writes nothing
+  (`ModuleStore.edit` applies an edit only when it returns), is logged, and is
+  told through `onRefused` like any refusal. The target of an open browser is
+  carried over a session replacement (`viewCarryOver.ts`): the frame's function,
+  the source and the continued result, each by its external id and by what it
+  is, because **an external id survives a replacement only for an AST with node
+  metadata** (`module/carryOver.ts`): a lambda, an identifier and a line with no
+  saved place get new ids. The function is the same when it has the id it had or
+  is the same code (`comparableCode`: token by token, text literals verbatim, so
+  spacing counts only inside a text). The source is found by its id, else by
+  what it was (`CarriedBinding`), never by its name alone: a parameter by its
+  place in the function, a node by its name and its expression's code when
+  exactly one node of the block has both (`GraphDb.bindingsIn`). A frame that is
+  gone, closed or holds another function, and a source that is gone, renamed or
+  not to be told from another, drop the draft with a toast; the restored browser
+  gets its port back (`restoredSourcePort`), so its edge and type filter return.
+  A one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot be in
+  parentheses nor before another argument, so the lambda is moved to the end of
+  the call. That is only right when the arguments after it are named and none of
+  them is named as the parameter the lambda fills (`wrap (x-> x + 1) f=10` and
+  `wrap f=10 x-> …` differ when `wrap`'s parameter is `f`): the parameter comes
+  from `graph.frameParameterFilled` (`frameCall.ts`'s `parameterFilledBy`). It
+  matches the arguments as the widgets do, through the same function
+  (`callArgumentMatching` in `util/callTree.ts`), and reads **only what the
+  engine reported for the node's call** (kept while the call's expression is the
+  same one, so an error typed elsewhere in the file does not take it away). A
+  call the engine said nothing of (not run, or its receiver failed) is not
+  guessed at, neither as a function of the module (a local of that name shadows
+  it) nor by the methods of its name (one may be another type's): **the move is
+  refused**, and the toast says what to do. A lambda given by name needs none,
+  but is not moved behind an argument of its own name; one already last needs
+  none. A moved named value that is not one operand goes in parentheses
+  (`(on_problems = f 0)` becomes `on_problems=(f 0)`). Otherwise the edit is
+  refused with a toast: also a body continued on the next line (`item-> item`
+  with `. round` below), and whenever what was written does not read back as
+  meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
+  names and values with the function last, and the same lines in the same
+  order). A one-line function continued on its line (`item-> item` becoming
+  `item-> item.round`) is checked the same way and written one space after the
+  arrow (`setRhsSpaced`): `x->x + 1` is `(x->x) + 1`. A new line is indented as
+  its neighbours (`MutableBodyBlock.insert`); indentation is compared in the
+  lexer's columns, a tab being four (`indentColumns` in `ydoc-shared`). A new
+  line's place is saved as a dragged line's is (`graph.newBodyNodePlaces`):
+  never set its absolute position. Paste uses the same target (`pasteTarget` in
+  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
+  pointer); where the pointer is not in that frame the nodes are placed from one
+  `anchor` (where a node made from the selected line goes) plus their copied
+  offsets. Nodes placed together go down until each is clear of every line (at
+  most nodes × lines passes). Pasted nodes' references to each other are renamed
+  in one pass, from the names they were copied with (`afterCreation`), and only
+  after every pasted node has its new name: the nodes come in the order they
+  were selected in, so one may read another that comes after it. For the same
+  reason the lines are written so that each stands below the pasted lines it
+  reads (`inDependencyOrder`); nodes that read none of the others keep their
+  order. **A second press on the port an edge was started from** (`GraphEdges`'s
+  `pressedAgainOnPort`: a double click never reaches the port's own handler, the
+  edge interaction takes the press) asks for a node from the port, placed as
+  with Enter, not at the pointer. The press must hit the port: it is compared
+  with the first press in the scene (`startScenePosition`), not on the screen,
+  so after a pan or zoom a press where the port was is an ordinary drop. **An
+  edge whose end is lifted and dropped on empty space is disconnected in the
+  creating edit**, not at the drop (`graph.liftedEdge` hides it meanwhile;
+  `scheduleCreateNode`'s `inSameEdit` runs `graph.disconnectLiftedEdgeIn`): a
+  refused creation leaves the connection, a cancelled browser disconnects
+  (`disconnectLiftedEdge`). The lifted edge is kept with its source and its
+  port's code as they were at the drop, and is disconnected **only while it is
+  still that connection** (`graph.liftedEdgeStands`: the port has that code and
+  reads that binding); a port given another value meanwhile (the code editor
+  keeps an identifier's id) is left alone, silently, and the node is created all
+  the same. It is forgotten when the connection goes (its node deleted, its
+  frame closed) or the method is left, by an ordinary watcher in the store, and
+  only that edge is hidden: a newer connection into the port is drawn.
+- **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
+  `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
+  an edge into it are the code of any port. What is frame-only is what it
+  accepts (`graph.canConnect` → `canReturn`: a named value of the frame's own
+  block that the name still means on the last line; one lookup,
+  `functionFrame.ts`'s `valueNamed`, reads a returned name for the drop and for
+  the edge, over every statement of the body: a local function's definition
+  takes its name too, though it is no node) and what a write to it does
+  (`graph.setFrameResult`: the last line becomes the bare name; a returned
+  expression stays as a named, unused line). `FrameResult` says what feeds it:
+  `node`, `name` (a last line that is the bare name of a line or parameter of
+  the function is no body node, only the edge), or `none` (no edge). Pressing
+  the edge into `return` lifts its source end (`GraphEdge.click`): dropped on
+  another node of the frame that node is returned, dropped on nothing it goes
+  back. Any edge end lifted in a frame and dropped on the canvas outside it
+  keeps its connection: `GraphEdges` asks `graph.canCreateFrom` before it
+  disconnects, as `handleEdgeDrop` does before it opens the browser. Deleting
+  the value returned by name deletes the name's line too (`deleteReturnedName`).
+  Naming the returned line and undoing it means a line gains and loses its name
+  **keeping its node**: until the nodes are scanned again the node holds a
+  statement and a pattern that have left the module, and reading anything off
+  those throws, which would end Vue's flush for good (the graph then stops
+  updating). `GraphDb` therefore asks `inModule` before reading a node's line or
+  pattern (`updateNodeStructure`, the pattern indexes), and `updateAst` treats a
+  pattern that is gone as different from none.
 - **Tidy up** lays out a host with an open frame as one box: its node, its
   frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
   area, which holds all of them once drawn, and the frame's layout down to
@@ -210,15 +374,15 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   rules of a node's port, except that hovering the host node does not show it:
   only the pointer near the frame's bottom edge (its hover area), a dragged
   suggestion or an unconnected port. The host node shows none of its own. The
-  edge from the lambda's result (the last body line) ends in the top of the
-  display-only `return` chip (`graph.frameOutputEdges`, a fixed target); nothing
-  inside the frame is linked to the port. When the host's message (shown in
-  full) or visualization hangs below the frame, the rectangle reaches down past
-  them, so the host's edges never run through them. A parameter chip is its
-  value's output port: pressing it starts an edge (`FrameInputChip`). Other
-  nodes' edges are not routed around a frame: one that runs down the same column
-  (`prices` to a node below the host) passes behind it, as behind any node, and
-  is not the host's edge.
+  edge from what the function returns ends in the top of the `return` chip
+  (`graph.frameOutputEdges`; its end is `graph.frameReturnTargets`, since
+  `return` is in no node's row); nothing inside the frame is linked to the
+  host's port. When the host's message (shown in full) or visualization hangs
+  below the frame, the rectangle reaches down past them, so the host's edges
+  never run through them. A parameter chip is its value's output port: pressing
+  it starts an edge (`FrameInputChip`). Other nodes' edges are not routed around
+  a frame: one that runs down the same column (`prices` to a node below the
+  host) passes behind it, as behind any node, and is not the host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
@@ -275,14 +439,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   widget's own button after the chips (closed, it is at the right end of the
   argument's pill), and the step summary is not drawn. `GraphNode` reads where
   each chip is (left from the node's, width) off the DOM when the row changes
-  and reports it (`graph.setFrameInputPlace`, ordinary watcher, post flush; a
-  node without an open frame reads nothing). The edges into the body start in a
-  chip's column (`frames.sourceRects`: from the node's top to the bottom of its
-  row). The body nodes start `BODY_TOP_GAP` under the row, stacked in code
-  order. The `return` chip and the call picker (`FrameStepper`, or the `not run`
-  / `not found` / `calls not reported` labels, with the failed chip left of it)
-  are one flex row (`.dock` in `GraphFrame.vue`) docked on the frame's bottom
-  edge: `return`'s bottom edge is the frame's, its right edge
+  and reports it (also when what is written before the lambda changes,
+  `frameRowBefore`: the lambda is moved behind its named arguments when it is
+  given a second line) (`graph.setFrameInputPlace`, ordinary watcher, post
+  flush; a node without an open frame reads nothing). The edges into the body
+  start in a chip's column (`frames.sourceRects`: from the node's top to the
+  bottom of its row). The body nodes start `BODY_TOP_GAP` under the row, stacked
+  in code order. The `return` chip and the call picker (`FrameStepper`, or the
+  `not run` / `not found` / `calls not reported` labels, with the failed chip
+  left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
+  frame's bottom edge: `return`'s bottom edge is the frame's, its right edge
   `FRAME_RETURN_INSET` (the gap between the node's left edge and its icon) from
   the frame's right edge, the picker immediately left of it, centred on it,
   plain text in a muted colour of the host's group colour (`--frame-text-color`)

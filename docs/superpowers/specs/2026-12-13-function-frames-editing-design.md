@@ -88,6 +88,140 @@ result":
 A one-line lambda (`item-> item * rate`) is rewritten to block form the first
 time it needs a second line.
 
+After review round 1 of #1005:
+
+- The result is continued only by a node made from it. A node whose code does
+  not read the returned value goes before the returned line, whatever it was
+  started from, and the returned line is given no name.
+- Where the line goes is decided against the function as it is when the line is
+  written, not as it was when the gesture started. If the returned line is no
+  longer the one the gesture started from (another edit changed it while the
+  component browser was open, or an earlier creation of the same gesture has
+  continued it already), the new line goes before the result. If the name chosen
+  for the returned line has been taken meanwhile, a free one is used.
+- When the lambda moves to the end of its call, a named argument written in
+  parentheses keeps its value whole: `(on_problems = choose 0)` becomes
+  `on_problems=(choose 0)`. An edit that would not read back as the same call
+  with the same lines is refused with the message, as is a one-line body that is
+  continued on the next line.
+- A new line is indented as the lines beside it.
+- A line with no name (the returned line) has no output port and no "add
+  component" button of its own, as on the main graph; it is continued with Enter
+  while selected.
+
+After review round 2 of #1005:
+
+- A node made from a value reads it by a name, and is written only where that
+  name means the value. If the value is gone when the node is written (the
+  returned line was replaced while the browser was open), or its name now means
+  something else there (another edit took the name, or a line that binds it
+  again stands above the new one), nothing is written and a message says so.
+  This replaces "the new line goes before the result" above for a node whose
+  code reads its source, and holds on the main graph too. A returned line that
+  is still there with no name, though no longer returned, is given the name
+  where it stands. A node whose code does not read its source is not concerned.
+- "Reads" means a free occurrence of the name: in `item -> item + 1`, typed from
+  the `item` chip, nothing reads the chip's `item`, and the result is not
+  replaced by the function. When a taken name is replaced, only those
+  occurrences are rewritten, by a name the draft does not write itself.
+- A new line of a function is given no name that is written anywhere in the
+  method, bound or read: a name the function reads from outside the method (a
+  value of the module) would be shadowed by a line named so. The same set of
+  names decides whether a name chosen earlier is taken; another method's own
+  names are not in it.
+- A function given by position is moved behind the named arguments after it only
+  when the call's information (the method the engine reports, and its
+  parameters) shows that none of them is named as the parameter the function
+  fills: `wrap (x-> x + 1) f=10` and `wrap f=10 x-> x + 1` are different calls
+  when `wrap`'s parameter is `f`. While the call is not known, the move is
+  refused with a message.
+- A one-line function that returns its parameter and is continued on its line
+  (`x->x` becoming `x-> x + 1`) is written one space after the arrow, and read
+  back as a block is: written against the arrow, the code is `(x->x) + 1`.
+- Nodes pasted together into a frame are moved down, clear of the frame's lines,
+  as one group: pasted side by side, they stay side by side. Only nodes asked
+  for the same place are put one below the other.
+- An edge whose end is lifted in a frame and dropped on the canvas outside it
+  keeps its connection: no node can be made there from a value of the frame.
+- A component browser open while the connection is restarted comes back with its
+  edge and its type filter. Its draft is dropped, with a message, when its frame
+  is gone or closed, when the frame holds another function, or when the value it
+  was made from is gone or renamed. (External ids are kept over a restart only
+  for nodes with saved metadata, so the function is the same when it has the id
+  it had or reads as the same code, and the value is found by its id or else by
+  its name.)
+
+After real-engine run 2 and review round 3 of #1005:
+
+- A line with no name that is changed in the code editor is a new line to the
+  graph (its expression has a new id). A node whose browser was opened from the
+  returned line before such a change is not written: the value it was made from
+  is no longer there, and a message says so. (The old line stays in the module,
+  still naming the block as its parent; a line is looked up among the block's
+  own lines.) Any exception inside the edit that creates nodes writes nothing,
+  is logged, and is told to the user as a refusal.
+- A second press on the output port an edge was started from (a double click, or
+  two clicks further apart) makes a node from the port, placed as with Enter and
+  the "add component" button: below its source, in a frame down the column. It
+  is no drop of the edge at the pointer. This holds on the main graph too. The
+  press must be on the port: after the graph is panned or zoomed, a press where
+  the port was on the screen is an ordinary drop of the edge.
+- An edge whose end was lifted to ask for a node is disconnected, at commit or
+  cancel, only while it is still the connection it was at the drop: its port has
+  the same code and reads the same value. A port given another value while the
+  browser was open keeps it (the node is still created). Deleting the node,
+  closing the frame or leaving the method forgets the lifted edge.
+- Pasted nodes read each other whatever order they were selected in: every
+  pasted node is given its name first, then each expression is rewritten once,
+  and the lines are written so that each stands below the pasted lines it reads.
+- What a call calls is read only from what the engine reported for it. For a
+  call the engine has said nothing of (it has not run, or its receiver failed)
+  the move is refused, and the message says what to do: run the component first,
+  or move the function to the end of the call by hand. Nothing is guessed: a
+  function of the module of that name may be shadowed by a local (`wrap = f-> f`
+  over a module-level `wrap callback = …`), and a method of that name may be
+  another type's. (Both readings were built after real-engine run 2 and removed
+  after run 3: the reading by name never applied on a real engine, and both
+  could name the wrong parameter.) What the engine reported stays known while
+  the call's expression is the same one, so an error typed elsewhere in the file
+  does not stop the move. The widgets and the frame match a call's arguments to
+  its parameters through one function.
+- A function given by name is not moved behind a later argument of its own name
+  (`wrap f=(x-> x + 1) f=10`): the two would change places in the call chain.
+  Behind arguments of other names it moves freely and needs nothing known of the
+  call.
+- An edge whose end is lifted and dropped on empty space (of its frame, or of
+  the graph) is not disconnected at the drop. It is hidden while the browser is
+  open, and disconnected in the edit that creates the node: one undo step, and a
+  creation that is refused leaves the connection. A browser that is cancelled
+  disconnects it, as the drop used to. This holds on the main graph too.
+- Pasted nodes read each other by the names they were copied with, each renamed
+  once: `x = 1` and `x1 = x + 1` pasted where `x` is taken become `x1 = 1` and
+  `x2 = x1 + 1`. This was wrong on the main graph too.
+- Nodes pasted together go down until every one of them is clear of every line
+  of the frame. Pasted with a line of a frame selected and the pointer outside
+  that frame, they are placed from where a node made from that line would go,
+  keeping their arrangement, as at the pointer.
+- A draft carried over a restart finds its source again by what it was: a
+  parameter by its place in the function (if it still has the name), a line by
+  its name and the code of its expression, when exactly one line of the block
+  has both. A name alone is not enough: a line of the function may bind its
+  parameter's name, and a name may be given to another line during the restart.
+  Code is compared token by token, with text literals as written: spacing
+  between tokens is not part of it, spacing inside a text is. After a restart an
+  edge whose end was lifted to open the browser stays connected.
+
+Not built: a node is placed with an estimated width (300 px). A node that turns
+out wider can overlap a neighbour on the same row once measured. In a frame this
+needs a node put at the pointer left of another on its row (a node made from a
+line goes down the column, not beside it); the main graph has the same limit.
+Checking again at the measured size means waiting for the size after the edit
+that created the node, and then saving a new place in a second edit. That edit
+joins the creation's undo step only when it comes within the undo manager's half
+second, and it must not run for a node that was undone, deleted or moved by the
+user meanwhile. It is a change to both the frame and the main graph and needs
+its own ticket.
+
 ### Choosing what the function returns
 
 `return` is a drop target. Dropping a body node's output, or a parameter chip's
@@ -230,11 +364,6 @@ not offer is switched off per action, where that action is:
 - **Collapsing**: the menu above; `collapsing.ts` counts a frame line as its
   host.
 - **The record toggle**: `GraphNode.vue`.
-- **Creating a node from a body node** (step E2): `GraphNode.vue`
-  (`createNodes`, the pop-out drag), `GraphEditor.vue` (`createNodesFromSource`,
-  `createNodeFromPort`, a drop of a frame value on empty space,
-  `openComponentBrowser` with frame lines selected) and the `+` under the output
-  port (`GraphNodeOutputPorts.vue`).
 - **A frame of a body line** (nested frames): `setNodeFrame` and
   `setNodeFrameSize` in the store ignore a body node.
 - **Placement and displacement**: the automatic placement and the displacement
@@ -280,7 +409,15 @@ position.
   the content-fit size is their bounding box plus the present paddings and the
   bottom row. A relative position is never less than zero in either direction.
 - New nodes are placed by the existing placement code (below their source, or at
-  the pointer), in the frame's coordinates.
+  the pointer), in the frame's coordinates, with the frame as its bounds (after
+  real-engine run 1): a new or pasted node never covers a line, is never left of
+  the column the stacked lines stand in, and keeps the stack's gap (40) from the
+  lines above and below it. Where the place below the source is taken, the node
+  goes down the column to the next free place, not to the right as on the graph:
+  to the right is the room above `return`, where every edge into `return` would
+  run behind it. Nodes pasted together are moved into the column as one. The
+  frame's content-fit height leaves room under its lowest line for that line's
+  "add component" button, above the bottom row.
 - A line's **saved place** is where the user put it; where it is **drawn** may
   be lower, as a displaced node is drawn away from its home
   (`2026-11-13-node-displacement-design.md`). `layoutFrame` draws a placed line

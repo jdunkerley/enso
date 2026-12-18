@@ -52,7 +52,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
 ) {
   const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = parsedAst.module.get(id(hostSpan))
-  assert(host instanceof Ast.MutableApp)
+  // A call, or a call written in parentheses.
+  assert(host instanceof Ast.MutableApp || host instanceof Ast.MutableGroup)
   if (frame) host.mutableNodeMetadata().set('frame', frame)
   prepare?.(parsedAst.module, id)
   const scope = effectScope()
@@ -78,6 +79,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const bodyErrorDb = new ReactiveDb<ExternalId, object>()
   const setFrameSampleKey = vi.fn()
   const proj = {
+    moduleProjectPath: Ok(pointer.module),
     executionContext,
     computedValueRegistry: registry,
     dataflowErrors: { lookup: lookupIn(ordinaryErrors) },
@@ -93,6 +95,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const trackedBodyErrors = () => bodyErrorDb.keys()
   return {
     store,
+    suggestions: suggestionDb.entries,
     module,
     mod,
     ast,

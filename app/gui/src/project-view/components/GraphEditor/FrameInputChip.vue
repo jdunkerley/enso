@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { useGraphSelection } from '@/providers/graphSelection'
+import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
 
 /**
@@ -10,7 +11,8 @@ import type { AstId } from '@/util/ast/abstract'
  * is the function's input, not the node: a click on a chip is not a click on the node (it does not
  * select it, nor start dragging it), and clears the selection, as a click in the frame does. A
  * parameter's chip is its value's output port: dragging from it draws an edge from the parameter,
- * as dragging from a node's output port does.
+ * as dragging from a node's output port does. The `return` chip is a port a value is dropped on
+ * (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
  */
 const selection = useGraphSelection(true)
 const graph = useGraphStore()
@@ -21,8 +23,10 @@ const props = withDefaults(
     index?: number | undefined
     /** What the edges from the parameter start at (see `FrameInput.source`). */
     source?: AstId | undefined
+    /** The port the chip is, when values are dropped on it (`return`). */
+    port?: PortId | undefined
   }>(),
-  { testId: 'frame-input', index: undefined, source: undefined },
+  { testId: 'frame-input', index: undefined, source: undefined, port: undefined },
 )
 
 /** How far, in screen px, a press moves before it is a drag that draws an edge. */
@@ -58,6 +62,7 @@ function release() {
     class="FrameInputChip"
     :data-testid="testId"
     :data-input-index="index"
+    :data-port="port"
     @pointerdown.stop="pointerdown"
     @pointermove="pointermove"
     @pointerup="release"

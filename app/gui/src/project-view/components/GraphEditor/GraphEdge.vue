@@ -4,6 +4,7 @@ import { edgeClipPaths } from '@/components/GraphEditor/edgeClip'
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
+import { frameOfReturnPort } from '$/providers/openedProjects/graph/frames'
 import { connectedEdgeEquals } from '$/providers/openedProjects/graph/graph'
 import { junctionPoints, pathElements, toSvgPath } from '@/components/GraphEditor/GraphEdge/layout'
 import { useComponentColors } from '@/composables/componentColors'
@@ -85,9 +86,20 @@ const targetExpr = computed(() => {
     // When the target is not set (i.e. edge is dragged), use the currently hovered over expression
     // as the target, as long as it is not from the same node as the source.
     return hoveredPort.value
+  } else if (frameOfReturnPort(hoveredPort.value) != null) {
+    // The `return` chip of a function frame is a port of no node.
+    return hoveredPort.value
   }
   return undefined
 })
+
+/**
+ * Where the edge ends when its target is a function frame's `return`: the chip is docked on the
+ * frame's bottom edge, not in a node's row, so its place comes from the frame's layout.
+ */
+const returnTargetPos = computed(() =>
+  targetExpr.value != null ? graph.frameReturnTargets.get(targetExpr.value) : undefined,
+)
 
 const targetNode = computed(
   () => targetExpr.value && (graph.getPortNodeId(targetExpr.value) ?? hoveredNode.value),
@@ -102,7 +114,9 @@ const PATH_END_Y_OFFSET = -9
 
 const targetPos = computed<Vec2 | undefined>(() => {
   const expr = targetExpr.value
-  if (expr != null && targetNode.value != null && targetNodeRect.value != null) {
+  if (returnTargetPos.value != null) {
+    return returnTargetPos.value
+  } else if (expr != null && targetNode.value != null && targetNodeRect.value != null) {
     const targetRectRelative = graph.getPortRelativeRect(expr)
     if (targetRectRelative == null) return
     return targetNodeRect.value.pos.add(new Vec2(targetRectRelative.center().x, PATH_END_Y_OFFSET))
@@ -244,7 +258,12 @@ const basePath = computed(() => {
 })
 
 const activePath = computed(
-  () => hovered.value && clickWillDisconnect.value && edge.source != null && edge.target != null,
+  () =>
+    hovered.value &&
+    clickWillDisconnect.value &&
+    edge.source != null &&
+    edge.target != null &&
+    frameOfReturnPort(edge.target) == null,
 )
 
 function lengthTo(path: SVGPathElement, pos: Vec2): number {
@@ -301,7 +320,12 @@ const baseStyle = computed(() => (baseColor.value ? { '--node-group-color': base
 
 function click(event: PointerEvent) {
   if (!isConnected(edge)) return
-  if (clickWillDisconnect.value) {
+  if (frameOfReturnPort(edge.target) != null) {
+    // The edge into a function frame's `return`: `return` is docked and always the target, so the
+    // end that comes loose is the value's, wherever the edge is pressed. Dropped on another value
+    // of the function, that value is returned; dropped on nothing, the edge goes back.
+    graph.disconnectSource(edge, event)
+  } else if (clickWillDisconnect.value) {
     graph.disconnectTarget(edge, event)
   } else if (selection) {
     selection.deselectAll()

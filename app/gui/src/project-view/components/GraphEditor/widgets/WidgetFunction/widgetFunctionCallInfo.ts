@@ -32,14 +32,15 @@ import {
   ArgumentApplication,
   ArgumentInfoKey,
   autoscopedConstructorName,
+  callArgumentMatching,
   deriveAutoscopedCallInfo,
   deriveLocalCallInfoFromCode,
   getAccessOprSubject,
   getMethodCallInfoRecursively,
+  getPotentialModuleFunctionPointer,
   interpretCall,
+  isModuleExpression,
 } from '@/util/callTree'
-import type { MethodPointer } from '@/util/methodPointer'
-import type { ProjectPath } from '@/util/projectPath'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import {
   computed,
@@ -51,7 +52,6 @@ import {
   watch,
   type DeepReadonly,
 } from 'vue'
-import type { IdentifierOrOperatorIdentifier } from 'ydoc-shared/ast'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import { stableByValue } from './stableConfig'
 import { widgetQueryConfiguration } from './widgetQuery'
@@ -170,14 +170,6 @@ export function useWidgetFunctionCallInfo(
     // In other cases (e.g. autoscoped expression) there is no good existing
     // expression to attach the visualization to. Fallback to synthetic type-based expression.
     return null
-  })
-
-  const subjectTypeMatchesMethod = computed(() => {
-    const funcType = methodCallInfo.value?.methodCall.methodPointer.definedOnType
-    return (
-      funcType != null &&
-      subjectInfo.value?.typeInfo?.primaryType?.equals(funcType.append('type' as Ast.Identifier))
-    )
   })
 
   const inheritedConfig = computed(() => {
@@ -586,20 +578,14 @@ export function useWidgetFunctionCallInfo(
   const application = computed(() => {
     const call = interpreted.value
     if (!call) return null
-    const noArgsCall =
-      call.kind === 'prefix' ? toValue(graphDb).getMethodCallInfo(call.func.id) : undefined
+    // Shared with the function frames: see `callArgumentMatching`.
+    const matching = callArgumentMatching(call, methodCallInfo.value, toValue(graphDb))
 
     return ArgumentApplication.FromInterpretedWithInfo(call, {
       suggestion: methodCallInfo.value?.suggestion,
       widgetCfg: widgetConfiguration.value,
-      subjectAsSelf: selfArgumentPreapplied.value,
-      notAppliedArguments:
-        (
-          noArgsCall != null &&
-          (!subjectTypeMatchesMethod.value || noArgsCall.methodCall.notAppliedArguments.length > 0)
-        ) ?
-          noArgsCall.methodCall.notAppliedArguments
-        : undefined,
+      subjectAsSelf: matching.subjectAsSelf,
+      notAppliedArguments: matching.notAppliedArguments,
       /**
        * If a node doesn't fully apply a function, and that node is referenced elsewhere, multiple
        * {@link MethodCallInfo}s will result. We would not want to display the same placeholders in
@@ -636,57 +622,5 @@ function resolversOf(answer: WidgetQueryAnswer | undefined) {
   )
 }
 
-/**
- * Check if given AST potentially represents an expression that would always evaluate to local module.
- *
- * e.g. `Main`, `local.ThisProjectName.Main`
- */
-export function isModuleExpression(
-  expr: Ast.Expression,
-  projectPath: ProjectPath,
-  projectNames: ToValue<ProjectNameStore>,
-) {
-  if (expr instanceof Ast.Ident) return expr.token.code() === projectPath.path
-  if (
-    expr instanceof Ast.PropertyAccess &&
-    expr.lhs instanceof Ast.PropertyAccess &&
-    expr.lhs.lhs instanceof Ast.Ident
-  ) {
-    return expr.code() === toValue(projectNames).serializeProjectPathForBackend(projectPath)
-  }
-  return false
-}
-
-/**
- * Check if given AST potentially represents a locally defined method call.
- * Returns a method pointer that might potentially not represent a real method.
- */
-export function getPotentialModuleFunctionPointer(
-  expr: Ast.Expression,
-  modulePath: ProjectPath,
-  projectNames: ToValue<ProjectNameStore>,
-  graphDb: ToValue<GraphDb>,
-): MethodPointer | undefined {
-  let candidateFunctionName: IdentifierOrOperatorIdentifier | null = null
-  while (expr instanceof Ast.App) expr = expr.function
-  if (expr instanceof Ast.Ident) {
-    const db = toValue(graphDb)
-    const definition = db.getIdentDefiningNode(expr.id)
-    // Reject idents that have local definitions, as they might shadow the module method.
-    if (!definition) candidateFunctionName = expr.token.code()
-  } else if (
-    expr instanceof Ast.PropertyAccess &&
-    expr.lhs &&
-    isModuleExpression(expr.lhs, modulePath, projectNames)
-  ) {
-    candidateFunctionName = expr.rhs.code()
-  }
-
-  if (candidateFunctionName) {
-    return {
-      module: modulePath,
-      definedOnType: modulePath,
-      name: candidateFunctionName,
-    }
-  }
-}
+// The module-function reading of a call is shared with the function frames (`frameCall.ts`).
+export { getPotentialModuleFunctionPointer, isModuleExpression }

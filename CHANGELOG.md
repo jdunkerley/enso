@@ -2,6 +2,14 @@
 
 #### Enso IDE
 
+- [Components can be added inside an open function frame with the component
+  browser, by the same gestures as on the graph: the `+` under a component,
+  Enter, or an edge dragged from a component or a parameter to empty space in
+  the frame. A function written on one line gets a block of lines when it needs
+  a second one. A value of the function dropped on the frame's `return` becomes
+  what the function returns, and the component that was returned stays as an
+  unused step. Paste writes into the frame the pointer is in, or the one whose
+  components are selected.][1005]
 - [The components inside an open function frame can be selected, moved, edited,
   recoloured, commented, deleted and copied like any other component. A moved
   component keeps its place in the frame, and the frame grows to hold it.
@@ -662,6 +670,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976

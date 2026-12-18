@@ -1,6 +1,6 @@
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import type { NodeId } from '$/providers/openedProjects/graph'
-import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
+import type { GraphDb, NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   requiredImportEquals,
   requiredImports,
@@ -39,7 +39,17 @@ import { Range } from 'ydoc-shared/util/data/range'
 
 /** Information how the component browser is used, needed for proper input initializing. */
 export type Usage =
-  | { type: 'newNode'; sourcePort?: Ast.AstId | undefined }
+  | {
+      type: 'newNode'
+      sourcePort?: Ast.AstId | undefined
+      /**
+       * The name `sourcePort`'s value will be given when the node is created, when it has none yet
+       * (the line a function frame returns): the new node's code is written with it.
+       */
+      sourceName?: Ast.Identifier | undefined
+      /** The block the node will be written in (the method's when not given): what is in scope. */
+      block?: NodeBlock | undefined
+    }
   | { type: 'editNode'; node: NodeId; cursorPos: number }
 
 /**
@@ -94,6 +104,20 @@ export function useComponentBrowserInput(
    */
   const macroImports = shallowRef<{ code: string; imports: RequiredImport[] }[]>([])
   const sourceNodeIdentifier = ref<Ast.Identifier>()
+  /** The block the edited code is (or will be) in: names are looked up as its lines read them. */
+  const block = computed<NodeBlock | undefined>(() => {
+    const usage = cbUsage.value
+    if (usage?.type === 'newNode') return usage.block
+    return usage?.type === 'editNode' ? toValue(graphDb).blockOf(usage.node) : undefined
+  })
+  /**
+   * The node being edited, when one is: a name its code reads means what it means there (a later
+   * line of a function frame may bind the same name).
+   */
+  const editedNode = computed<NodeId | undefined>(() => {
+    const usage = cbUsage.value
+    return usage?.type === 'editNode' ? usage.node : undefined
+  })
   /**
    * The suggestion the user just accepted, if any. Surfaced through {@link interpretation} so the
    * editor can show the suggestion's icon while the user is fine-tuning its arguments.
@@ -177,8 +201,26 @@ export function useComponentBrowserInput(
   const sourceNodeType = computed<SelfArg | null>(() => {
     if (!sourceNodeIdentifier.value) return null
     const graphDbValue = toValue(graphDb)
-    if (graphDbValue.getIdentDefiningNode(sourceNodeIdentifier.value) == null) return null
-    const typeInfo = graphDbValue.getTypeOfIdentifier(sourceNodeIdentifier.value)
+    const usage = cbUsage.value
+    // A source that has no name yet is known by its port: its name binds nothing so far.
+    const unnamedSource =
+      (
+        usage?.type === 'newNode' &&
+        usage.sourcePort != null &&
+        usage.sourceName === sourceNodeIdentifier.value
+      ) ?
+        usage.sourcePort
+      : undefined
+    if (
+      unnamedSource == null &&
+      graphDbValue.resolveIdentifier(sourceNodeIdentifier.value, block.value, editedNode.value) ==
+        null
+    )
+      return null
+    const typeInfo =
+      unnamedSource != null ?
+        graphDbValue.getExpressionInfo(unnamedSource)?.typeInfo
+      : graphDbValue.getTypeOfIdentifier(sourceNodeIdentifier.value, block.value, editedNode.value)
     if (typeInfo == null) return { type: 'unknown' }
     const ancestors = [...typeInfo.ancestors(toValue(suggestionDb))]
     return { type: 'known', typeInfo, ancestors }
@@ -321,7 +363,7 @@ export function useComponentBrowserInput(
       case 'newNode':
         selectedMode.value = modeForNewNode()
         if (usage.sourcePort) {
-          const ident = graphDbValue.getOutputPortIdentifier(usage.sourcePort)
+          const ident = graphDbValue.getOutputPortIdentifier(usage.sourcePort) ?? usage.sourceName
           sourceNodeIdentifier.value = ident != null && Ast.isIdentifier(ident) ? ident : undefined
         } else {
           sourceNodeIdentifier.value = undefined
@@ -359,7 +401,7 @@ export function useComponentBrowserInput(
       matchedSource != null &&
       Ast.isIdentifier(matchedSource) &&
       matchedCode != null &&
-      toValue(graphDb).getIdentDefiningNode(matchedSource)
+      toValue(graphDb).resolveIdentifier(matchedSource, block.value)
     )
       return {
         text: matchedCode,

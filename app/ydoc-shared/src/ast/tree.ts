@@ -1017,6 +1017,19 @@ export class MutableApp extends App implements MutableExpression {
   setArgument(value: Owned<MutableExpression>) {
     setNode(this.fields, 'argument', this.claimChild(value))
   }
+  /**
+   * Replace the argument together with its name, spaced as in a new application. (`setArgument`
+   * keeps the spacing of the argument it replaces, which is none after a name's `=`: a positional
+   * argument put in a named one's place would be written against the function.) The parentheses
+   * of a named argument written `(name = value)` go with the argument replaced: they grouped that
+   * argument, and would be printed around the new one in a verbatim print. A value that needs
+   * grouping must come in parentheses of its own.
+   */
+  setNamedArgument(name: StrictIdentLike | undefined, value: Owned<MutableExpression>) {
+    this.fields.set('parens', undefined)
+    this.fields.set('nameSpecification', nameSpecification(name))
+    this.fields.set('argument', autospaced(this.claimChild(value)))
+  }
 }
 export interface MutableApp extends App, MutableExpression {
   get function(): MutableExpression
@@ -1334,6 +1347,21 @@ export class MutableOprApp extends OprApp implements MutableExpression {
   }
   setRhs<T extends MutableExpression>(value: Owned<T>) {
     setNode(this.fields, 'rhs', this.claimChild(value))
+  }
+  /**
+   * Set the right operand to a block. A block starts on the line below the operator, so nothing is
+   * written between the two (`setRhs` keeps the space that was before the operand it replaces).
+   */
+  setRhsBlock(value: Owned<MutableBodyBlock>) {
+    this.fields.set('rhs', unspaced(this.claimChild(value)))
+  }
+  /**
+   * Set the right operand, written one space after the operator whatever stood between the two
+   * before (`setRhs` keeps that). Against the operator, an operand that is an operator expression
+   * is read with this operator as one of its operands: `x->x + 1` is `(x->x) + 1`.
+   */
+  setRhsSpaced<T extends MutableExpression>(value: Owned<T>) {
+    this.fields.set('rhs', { whitespace: ' ', node: this.claimChild(value) })
   }
 }
 export interface MutableOprApp extends OprApp, MutableExpression {
@@ -2022,7 +2050,7 @@ export class TextLiteral extends BaseExpression {
       } else if (nextTokenSpacing === 'indented') {
         const whitespace: string =
           blockIndent ??
-          (raw.whitespace && raw.whitespace.length > (indent || '').length ?
+          (raw.whitespace && indentColumns(raw.whitespace) > indentColumns(indent || '') ?
             raw.whitespace
           : undefined) ??
           (indent || '') + '    '
@@ -3003,6 +3031,18 @@ export interface MutableAssignment extends Assignment, MutableAst {
 }
 applyMixins(MutableAssignment, [MutableAst])
 
+/**
+ * How far in an indentation reaches, in the columns the lexer counts: a tab is four, any other
+ * space character one (`space_char_visible_size` in `lib/rust/parser/src/lexer.rs`). Two
+ * indentations are compared by this, never by their length as strings: a block indented by a tab is
+ * as deep as one indented by four spaces.
+ */
+export function indentColumns(whitespace: string): number {
+  let columns = 0
+  for (const char of whitespace) columns += char === '\t' ? 4 : 1
+  return columns
+}
+
 interface BodyBlockFields {
   lines: RawBlockLine[]
 }
@@ -3046,10 +3086,10 @@ export class BodyBlock extends BaseExpression {
     for (const line of this.fields.get('lines')) {
       yield preferUnspaced(line.newline)
       if (line.statement) {
-        const whitespace: string =
-          (line.statement.whitespace && line.statement.whitespace.length > (indent || '').length ?
-            line.statement.whitespace
-          : undefined) ?? (indent != null ? indent + '    ' : '')
+        const own = line.statement.whitespace
+        // Its own indentation, when that is deeper than the line the block hangs from.
+        const deeper = own && indentColumns(own) > indentColumns(indent || '') ? own : undefined
+        const whitespace: string = deeper ?? (indent != null ? indent + '    ' : '')
         yield { whitespace, node: line.statement.node }
       }
     }
@@ -3088,14 +3128,23 @@ export class MutableBodyBlock extends BodyBlock implements MutableExpression {
     return extracted
   }
 
-  /** Insert the given statement(s) starting at the specified line index. */
+  /**
+   * Insert the given statement(s) starting at the specified line index. They are indented as the
+   * block's lines are: as the nearest line above them that has a statement, else the nearest below.
+   * (A line with no indentation of its own is printed four spaces in from the block's parent, which
+   * is another block than its neighbours' when they are indented otherwise: by two, or by six.)
+   */
   insert(index: number, ...statements: (Owned<MutableStatement> | undefined)[]) {
     const before = this.fields.get('lines').slice(0, index)
+    const after = this.fields.get('lines').slice(index)
+    const sibling =
+      [...before].reverse().find((line) => line.statement != null) ??
+      after.find((line) => line.statement != null)
+    const whitespace = sibling?.statement?.whitespace ?? ''
     const insertions = statements.map((statement) => ({
       newline: unspaced(Token.new('\n', TokenType.Newline)),
-      statement: statement && unspaced(this.claimChild(statement)),
+      statement: statement && { whitespace, node: this.claimChild(statement) },
     }))
-    const after = this.fields.get('lines').slice(index)
     this.fields.set('lines', [...before, ...insertions, ...after])
   }
 

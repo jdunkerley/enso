@@ -854,7 +854,8 @@ test.describe('Delete and Connect Around a value a case reads', () => {
     }) => {
       await editorPage
       await locate.frameToggle(locate.graphNodeByBinding(page, 'result')).click()
-      await frameReady(page, 3)
+      // Two nodes: the last line, the bare name `picked`, is the edge into `return`.
+      await frameReady(page, 2)
       const step = bodyNode(page, 'step')
       await step.locator('.grab-handle').click()
       await step.locator('.grab-handle').click({ button: 'right' })
@@ -864,7 +865,7 @@ test.describe('Delete and Connect Around a value a case reads', () => {
         .toContain(
           '    result = prices.map item->\n        picked = case item of\n            item -> item + 1\n        picked\n',
         )
-      await expect(bodyNodes(page)).toHaveCount(2)
+      await expect(bodyNodes(page)).toHaveCount(1)
     })
   })
 
@@ -908,8 +909,11 @@ test.describe('copying', () => {
     await bodyNode(page, 'gross').locator('.grab-handle').click()
     await expect(selectedNodes(page)).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+c')
-    // The pointer over the graph, left of everything.
-    await page.mouse.move(40, 400)
+    // Nothing selected and the pointer over the canvas, below the frame at its left: with a line of the
+    // frame still selected the paste would go into the frame (`frameAdding.spec.ts`).
+    const frameBox = await boxOf(frame(page).first())
+    await page.mouse.click(Math.max(20, frameBox.x - 150), frameBox.y + frameBox.height + 150)
+    await expect(selectedNodes(page)).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+v')
     await expect(locate.graphNode(page)).toHaveCount(nodes + 1)
     await expect(bodyNodes(page)).toHaveCount(4)

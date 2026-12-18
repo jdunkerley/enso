@@ -10,12 +10,13 @@ import {
 import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, type GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
+import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
 import type { Opt } from '@/util/data/opt'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { computed, shallowReactive, watchEffect } from 'vue'
-import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
+import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 
 /**
  * Visualization metadata to use instead of the saved one when sizing a frame's body nodes: the
@@ -30,14 +31,39 @@ export interface OpenFrame {
   layout: FrameLayout
 }
 
-/** The edge from the last body node to the frame's `return` chip. */
+/** The edge from the value a frame's function returns to the frame's `return` chip. */
 export interface FrameOutputEdge {
-  /** The last body node. */
-  sourceNodeId: NodeId
-  /** Its expression: the edge's source. */
+  hostId: NodeId
+  /**
+   * What the edge starts at: the expression of the returned line, or for a function that returns
+   * one of its values by name, that value (the identifier a line binds, or a parameter's source).
+   */
   source: AstId
-  /** Where it ends: the middle of the chip's top edge. */
-  target: Vec2
+  /**
+   * The node the edge starts from, when its source is not one of a node's output ports: the
+   * returned line (it has no name). Undefined for a value returned by name.
+   */
+  sourceNodeId: NodeId | undefined
+  /** The port of `return`: the edge's target. */
+  port: PortId
+}
+
+const RETURN_PORT_PREFIX = 'frame-return:'
+
+/**
+ * The port of the `return` chip of a host's open frame. `return` is a drawn part of the frame, not a
+ * node, so its port stands at no expression: a value dropped on it becomes what the function
+ * returns (`GraphStore.setFrameResult`).
+ */
+export function frameReturnPort(hostId: NodeId): PortId {
+  return `${RETURN_PORT_PREFIX}${hostId}` as PortId
+}
+
+/** The host whose frame's `return` the port is, if it is one (see {@link frameReturnPort}). */
+export function frameOfReturnPort(port: PortId | undefined): NodeId | undefined {
+  return port?.startsWith(RETURN_PORT_PREFIX) ?
+      asNodeId(port.slice(RETURN_PORT_PREFIX.length) as ExternalId)
+    : undefined
 }
 
 /**
@@ -265,16 +291,29 @@ export function useFrames(
 
   const outputEdges = computed(() => {
     const edges: FrameOutputEdge[] = []
-    for (const { frame, layout } of openFrames.value.values()) {
+    for (const { hostId, frame } of openFrames.value.values()) {
+      const port = frameReturnPort(hostId)
+      const result = frame.result
       // A body ending in an assignment returns nothing: no edge into `return`.
-      if (!frame.output || frame.result.kind !== 'node') continue
-      edges.push({
-        sourceNodeId: asNodeId(frame.output.externalId),
-        source: frame.output.expression.id,
-        target: layout.returnChip.pos.add(new Vec2(layout.returnChip.width / 2, 0)),
-      })
+      if (result.kind === 'node' && frame.output) {
+        const source = frame.output.expression.id
+        edges.push({ hostId, source, sourceNodeId: asNodeId(result.id), port })
+      } else if (result.kind === 'name') {
+        edges.push({ hostId, source: result.binding, sourceNodeId: undefined, port })
+      }
     }
     return edges
+  })
+
+  /** Where an edge into each open frame's `return` ends: the middle of the chip's top edge. */
+  const returnTargets = computed(() => {
+    const targets = new Map<PortId, Vec2>()
+    for (const { hostId, layout } of openFrames.value.values())
+      targets.set(
+        frameReturnPort(hostId),
+        layout.returnChip.pos.add(new Vec2(layout.returnChip.width / 2, 0)),
+      )
+    return targets
   })
 
   /**
@@ -335,6 +374,7 @@ export function useFrames(
     hostPortSources,
     inputHosts,
     outputEdges,
+    returnTargets,
     frameSize,
     isMeasured,
     setInputPlace,
