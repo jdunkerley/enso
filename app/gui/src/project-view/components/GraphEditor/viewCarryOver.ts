@@ -6,9 +6,11 @@
 import type { NodeId } from '$/providers/openedProjects/graph'
 import {
   METHOD_TARGET,
+  returnedExpression,
   type CreationSource,
   type CreationTarget,
 } from '$/providers/openedProjects/graph/frameInsertion'
+import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ComponentBrowserMode } from '@/components/ComponentBrowser/input'
 import type { Ast } from '@/util/ast'
@@ -26,20 +28,31 @@ export interface CarriedComponentBrowserInput {
 
 /**
  * Where the node being created in the component browser is written and what it is made from
- * (`CreationTarget`), by ids that outlive the session: the stores are made again, and with them
- * every id of the module's tree but the external ones.
+ * (`CreationTarget`), in a form that outlives the session: the stores are made again, and with
+ * them every id of the module's tree.
+ *
+ * An external id is kept over the replacement only for an AST that has node metadata (a node with
+ * a saved place, a host with a frame: `module/carryOver.ts`); any other AST of the new session's
+ * tree has a new one, unless the file brought its own. A function, an identifier and a line with
+ * no saved place are therefore carried by their external id and by what they read as: found again
+ * by the id when the new tree has it, else by the code or the name.
  */
 export interface CarriedCreationTarget {
   /**
    * The function frame the node is written in: the node whose frame it is, and the frame's
-   * function as it was (none when it could not be told: the draft is then dropped). None for the
-   * method.
+   * function as it was, by its id and by its code. None for the method.
    */
-  readonly frame?: { readonly host: NodeId; readonly lambda: ExternalId | undefined } | undefined
+  readonly frame?:
+    | {
+        readonly host: NodeId
+        readonly lambda: ExternalId | undefined
+        readonly code: string | undefined
+      }
+    | undefined
   /**
    * The value the node is made from (`CreationSource`): the name the draft reads it by, and the
    * identifier that binds the name. `named` is false for a value with no name yet (the line a
-   * function frame returns, `continues.returned`).
+   * function frame returns, `continues`).
    */
   readonly source?:
     | {
@@ -48,10 +61,22 @@ export interface CarriedCreationTarget {
         readonly binding: ExternalId | undefined
       }
     | undefined
-  /** The result the new node continues (`FrameInsertion`), when it continues one. */
+  /**
+   * The result the new node continues (`FrameInsertion`), when it continues one: the returned
+   * expression by its id and by its code.
+   */
   readonly continues?:
-    | { readonly binding: Identifier | undefined; readonly returned: ExternalId | undefined }
+    | {
+        readonly binding: Identifier | undefined
+        readonly returned: ExternalId | undefined
+        readonly code: string | undefined
+      }
     | undefined
+}
+
+/** Code compared by what it says: its spacing and line breaks are not part of it. */
+function normalized(code: string): string {
+  return code.replace(/\s+/g, ' ').trim()
 }
 
 /**
@@ -64,16 +89,22 @@ export function carryCreationTarget(
 ): CarriedCreationTarget | undefined {
   const { block, insertion, source } = target
   if (block.kind !== 'frame' && source == null) return undefined
+  const frame = block.kind === 'frame' ? db.getNodeFrame(block.host) : undefined
+  const continued = insertion?.kind === 'continueResult' ? insertion : undefined
+  // A draft that continues a result says which function it was written in; any other is written
+  // in the function its frame has now. The code is the frame's when that is the same function.
+  const lambda = continued?.lambda ?? frame?.lambda.id
+  const returned = frame && returnedExpression(frame)
   return {
     frame:
       block.kind === 'frame' ?
         {
           host: block.host,
-          // The function the draft continues, when it says so; else the frame's as it is now.
-          lambda:
-            insertion?.kind === 'continueResult' ?
-              db.idToExternal(insertion.lambda)
-            : db.getNodeFrame(block.host)?.lambdaId,
+          lambda: lambda != null ? db.idToExternal(lambda) : undefined,
+          code:
+            frame != null && frame.lambda.id === lambda ?
+              normalized(frame.lambda.code())
+            : undefined,
         }
       : undefined,
     source:
@@ -85,8 +116,12 @@ export function carryCreationTarget(
         }
       : undefined,
     continues:
-      insertion?.kind === 'continueResult' ?
-        { binding: insertion.binding, returned: db.idToExternal(insertion.returned) }
+      continued != null ?
+        {
+          binding: continued.binding,
+          returned: db.idToExternal(continued.returned),
+          code: returned?.id === continued.returned ? normalized(returned.code()) : undefined,
+        }
       : undefined,
   }
 }
@@ -98,10 +133,13 @@ export function carryCreationTarget(
  * - its frame is gone or closed, or holds another function than the draft was written in (the
  *   session's changes may have taken the host, replaced its function, or closed the frame): the
  *   method is not where the user was writing the node, and a new function is not the one whose
- *   values the draft reads;
+ *   values the draft reads. The function is the same when it has the id it had, or, in a tree
+ *   whose ids are new, when it reads as the same code;
  * - the value it is made from is gone, or its identifier no longer binds the name the draft reads
- *   it by;
- * - the result it continues is gone.
+ *   it by. In a tree whose ids are new, the value is the one the name means where the lines of the
+ *   block read it;
+ * - the result it continues is gone: the expression with the id it had, or, in a tree whose ids
+ *   are new, the expression the function returns now when it reads as the same code.
  *
  * Whether a result that is found is still the result, and whether the draft's name still means the
  * source where the node is written, is checked when the node is created (`settleInsertion`,
@@ -109,47 +147,76 @@ export function carryCreationTarget(
  */
 export function restoreCreationTarget(
   carried: CarriedCreationTarget | undefined,
-  db: Pick<GraphDb, 'getOpenNodeFrame' | 'idFromExternal' | 'getOutputPortIdentifier'>,
+  db: Pick<
+    GraphDb,
+    | 'getOpenNodeFrame'
+    | 'idFromExternal'
+    | 'getOutputPortIdentifier'
+    | 'resolveIdentifier'
+    | 'getNodeFirstOutputPort'
+  >,
 ): CreationTarget | undefined {
   if (carried == null) return METHOD_TARGET
   let block: CreationTarget['block'] = METHOD_TARGET.block
-  let lambda: Ast.AstId | undefined
+  let frame: FunctionFrame | undefined
   if (carried.frame != null) {
-    const frame = db.getOpenNodeFrame(carried.frame.host)
-    if (frame == null || carried.frame.lambda == null || frame.lambdaId !== carried.frame.lambda)
-      return undefined
+    frame = db.getOpenNodeFrame(carried.frame.host)
+    if (frame == null) return undefined
+    const { lambda, code } = carried.frame
+    const sameFunction =
+      (lambda != null && frame.lambdaId === lambda) ||
+      (code != null && normalized(frame.lambda.code()) === code)
+    if (!sameFunction) return undefined
     block = { kind: 'frame', host: carried.frame.host }
-    lambda = frame.lambda.id
   }
   let source: CreationSource | undefined
   if (carried.source != null) {
     const { name, named } = carried.source
-    const binding = carried.source.binding && db.idFromExternal(carried.source.binding)
+    let binding = carried.source.binding && db.idFromExternal(carried.source.binding)
+    if (named && binding == null) {
+      const meant = db.resolveIdentifier(name, block)
+      binding =
+        meant == null ? undefined
+        : 'node' in meant ? db.getNodeFirstOutputPort(meant.node)
+        : meant.parameter
+    }
     if (named && (binding == null || db.getOutputPortIdentifier(binding) !== name)) return undefined
     source = { name, binding: named ? binding : undefined }
   }
   if (carried.continues == null) return { block, source }
-  const returned = carried.continues.returned && db.idFromExternal(carried.continues.returned)
-  if (lambda == null || returned == null) return undefined
+  if (frame == null) return undefined
+  let returned = carried.continues.returned && db.idFromExternal(carried.continues.returned)
+  if (returned == null && carried.continues.code != null) {
+    const now = returnedExpression(frame)
+    if (now != null && normalized(now.code()) === carried.continues.code) returned = now.id
+  }
+  if (returned == null) return undefined
   return {
     block,
-    insertion: { kind: 'continueResult', binding: carried.continues.binding, lambda, returned },
+    insertion: {
+      kind: 'continueResult',
+      binding: carried.continues.binding,
+      lambda: frame.lambda.id,
+      returned,
+    },
     source,
   }
+}
+
+/**
+ * The port a restored browser is made from (`Usage.sourcePort`): the identifier that binds the
+ * source's name, or, for a source with no name yet, the returned expression the draft continues.
+ */
+export function restoredSourcePort(target: CreationTarget): Ast.AstId | undefined {
+  if (target.source == null) return undefined
+  if (target.source.binding != null) return target.source.binding
+  return target.insertion?.kind === 'continueResult' ? target.insertion.returned : undefined
 }
 
 /** An open component browser, as {@link ViewCarryOver} keeps it. */
 export interface CarriedComponentBrowser {
   readonly usage:
-    | {
-        readonly type: 'newNode'
-        readonly target?: CarriedCreationTarget | undefined
-        /**
-         * The port the browser was opened from (`Usage.sourcePort`), when from one: the edge drawn
-         * into the browser starts there, and the suggestions are filtered by its type.
-         */
-        readonly sourcePort?: ExternalId | undefined
-      }
+    | { readonly type: 'newNode'; readonly target?: CarriedCreationTarget | undefined }
     | { readonly type: 'editNode'; readonly node: NodeId }
   readonly position: { readonly x: number; readonly y: number }
   readonly input: CarriedComponentBrowserInput

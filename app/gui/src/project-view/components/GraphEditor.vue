@@ -51,6 +51,7 @@ import { keepInitialView, placeAtFullSize } from '@/components/GraphEditor/initi
 import {
   carryCreationTarget,
   restoreCreationTarget,
+  restoredSourcePort,
   type CarriedComponentBrowserInput,
   type ViewCarryOver,
 } from '@/components/GraphEditor/viewCarryOver'
@@ -783,10 +784,6 @@ function captureView(): ViewCarryOver {
             : {
                 type: 'newNode',
                 target: carryCreationTarget(componentBrowserTarget.value, graphStore.db),
-                sourcePort:
-                  usage.sourcePort != null ?
-                    graphStore.db.idToExternal(usage.sourcePort)
-                  : undefined,
               },
           position: { x: position.x, y: position.y },
           input,
@@ -812,9 +809,7 @@ function restoreView(carried: ViewCarryOver) {
     // for it, and a source that is gone leaves the draft reading nothing: the draft is dropped
     // (and the user told) rather than written into the method, or made from something else.
     const target = restoreCreationTarget(browser.usage.target, graphStore.db)
-    const carriedPort = browser.usage.sourcePort
-    const sourcePort = carriedPort != null ? graphStore.db.idFromExternal(carriedPort) : undefined
-    if (target == null || (carriedPort != null && sourcePort == null)) {
+    if (target == null) {
       toasts.userActionFailed.show(
         'The component being added was dropped: the function it was written in, or the value it was made from, changed while the connection was restarted.',
       )
@@ -826,7 +821,7 @@ function restoreView(carried: ViewCarryOver) {
       target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
     // With its port, the browser draws its edge from the source and is filtered by its type again.
     openComponentBrowser(
-      { type: 'newNode', sourcePort, sourceName, block: target.block },
+      { type: 'newNode', sourcePort: restoredSourcePort(target), sourceName, block: target.block },
       new Vec2(browser.position.x, browser.position.y),
     )
   }

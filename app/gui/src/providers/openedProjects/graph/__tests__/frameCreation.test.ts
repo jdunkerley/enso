@@ -20,7 +20,11 @@ import {
   makeArgument,
   makeMethod,
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
-import { carryCreationTarget, restoreCreationTarget } from '@/components/GraphEditor/viewCarryOver'
+import {
+  carryCreationTarget,
+  restoreCreationTarget,
+  restoredSourcePort,
+} from '@/components/GraphEditor/viewCarryOver'
 import { useNodeCreation, type NodeCreationOptions } from '@/composables/nodeCreation'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -1062,29 +1066,36 @@ test('the target of a creation is carried over a session by external ids, and fo
     gross: 'item * 2',
   })
   const lambda = store.db.getOpenNodeFrame(hostId)!.lambdaId
+  const code = 'item-> gross = item * 2 gross.round'
   const returned = nodeId('round')
-  const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  const returnedPort = store.db.getNodeFirstOutputPort(returned)!
+  const continuing = creation.targetFrom(returnedPort, returned)
   assert(continuing.insertion?.kind === 'continueResult')
   const carried = carryCreationTarget(continuing, store.db)
   expect(carried).toEqual({
-    frame: { host: hostId, lambda },
+    frame: { host: hostId, lambda, code },
     source: { name: 'node1', named: false, binding: undefined },
-    continues: { binding: 'node1', returned },
+    continues: { binding: 'node1', returned, code: 'gross.round' },
   })
-  expect(restoreCreationTarget(carried, store.db)).toEqual(continuing)
+  const restored = restoreCreationTarget(carried, store.db)
+  expect(restored).toEqual(continuing)
+  // The browser is opened from the line again: its edge starts there, its type filters.
+  expect(restoredSourcePort(restored!)).toBe(returnedPort)
   // Every draft of a frame says which function it was written in.
-  expect(carryCreationTarget(inFrame, store.db)).toEqual({ frame: { host: hostId, lambda } })
+  expect(carryCreationTarget(inFrame, store.db)).toEqual({ frame: { host: hostId, lambda, code } })
   expect(restoreCreationTarget(carryCreationTarget(inFrame, store.db), store.db)).toEqual(inFrame)
+  expect(restoredSourcePort(inFrame)).toBeUndefined()
   // A draft made from a value says which, by the identifier that binds its name.
   const gross = nodeId('gross')
   const grossPort = store.db.getNodeFirstOutputPort(gross)!
   const fromLine = creation.targetFrom(grossPort, gross)
   const carriedFromLine = carryCreationTarget(fromLine, store.db)
   expect(carriedFromLine).toEqual({
-    frame: { host: hostId, lambda },
+    frame: { host: hostId, lambda, code },
     source: { name: 'gross', named: true, binding: store.db.idToExternal(grossPort) },
   })
   expect(restoreCreationTarget(carriedFromLine, store.db)).toEqual(fromLine)
+  expect(restoredSourcePort(fromLine)).toBe(grossPort)
   // The method needs no keeping, unless the draft is made from one of its values.
   expect(carryCreationTarget({ block: { kind: 'method' } }, store.db)).toBeUndefined()
   expect(restoreCreationTarget(undefined, store.db)).toEqual({ block: { kind: 'method' } })
@@ -1097,6 +1108,53 @@ test('the target of a creation is carried over a session by external ids, and fo
   )
 })
 
+test('a carried target is found again in a tree whose ids are new: the function and the result by their code, the source by its name', async () => {
+  // A session replacement gives back the external ids of the ASTs that have node metadata only
+  // (`module/carryOver.ts`): a function, an identifier and a line with no saved place get new ones.
+  const { creation, nodeId, store, inFrame, hostId, frame } = await frameOf(BLOCK, {
+    round: 'gross.round',
+    gross: 'item * 2',
+  })
+  const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
+  const code = 'item-> gross = item * 2 gross.round'
+  const returned = nodeId('round')
+  const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(
+    restoreCreationTarget(
+      {
+        frame: { host: hostId, lambda: lost(1), code },
+        source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
+        continues: { binding: 'node1' as Ast.Identifier, returned: lost(2), code: 'gross.round' },
+      },
+      store.db,
+    ),
+  ).toEqual(continuing)
+  expect(
+    restoreCreationTarget({ frame: { host: hostId, lambda: lost(1), code } }, store.db),
+  ).toEqual(inFrame)
+  const gross = nodeId('gross')
+  const fromLine = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  expect(
+    restoreCreationTarget(
+      {
+        frame: { host: hostId, lambda: lost(1), code },
+        source: { name: 'gross' as Ast.Identifier, named: true, binding: lost(3) },
+      },
+      store.db,
+    ),
+  ).toEqual(fromLine)
+  const item = frame().inputs[0]!.source.id
+  expect(
+    restoreCreationTarget(
+      {
+        frame: { host: hostId, lambda: lost(1), code },
+        source: { name: 'item' as Ast.Identifier, named: true, binding: lost(4) },
+      },
+      store.db,
+    ),
+  ).toEqual(creation.targetFrom(item))
+})
+
 test('a carried target whose frame is closed or gone is no target: the draft is not written into the method', async () => {
   const { store, inFrame, hostId } = await frameOf(BLOCK)
   const carried = carryCreationTarget(inFrame, store.db)
@@ -1104,8 +1162,9 @@ test('a carried target whose frame is closed or gone is no target: the draft is 
   await nextTick()
   expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
   const gone = '00000000-0000-0000-0000-00000000dead' as NodeId
-  const lambda = store.db.getNodeFrame(hostId)!.lambdaId
-  expect(restoreCreationTarget({ frame: { host: gone, lambda } }, store.db)).toBeUndefined()
+  expect(
+    restoreCreationTarget({ frame: { ...carried!.frame!, host: gone } }, store.db),
+  ).toBeUndefined()
 })
 
 test('a carried target whose frame holds another function now is no target: the draft is not written into the new one', async () => {
@@ -1113,6 +1172,7 @@ test('a carried target whose frame holds another function now is no target: the 
     'prices.map item-> item * 2',
   )
   const carried = carryCreationTarget(inFrame, store.db)
+  expect(carried?.frame?.code).toBe('item-> item * 2')
   expect(restoreCreationTarget(carried, store.db)).toEqual(inFrame)
   // The session's changes replace the host's function by another.
   await otherEdit((edit) =>
@@ -1127,21 +1187,23 @@ test('a carried target whose frame holds another function now is no target: the 
 test('a carried draft whose source, or the result it continues, cannot be found again is dropped', async () => {
   const { store, hostId } = await frameOf(BLOCK)
   const lost = '00000000-0000-0000-0000-00000000dead' as NodeId
-  const frame = { host: hostId, lambda: store.db.getOpenNodeFrame(hostId)!.lambdaId }
+  const open = store.db.getOpenNodeFrame(hostId)!
+  const frame = { host: hostId, lambda: open.lambdaId, code: undefined }
   // Written without them, the draft would read a name that means nothing, or another value.
   expect(
     restoreCreationTarget(
       {
         frame,
         source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
-        continues: { binding: 'node1' as Ast.Identifier, returned: lost },
+        // Neither the id nor the code is the function's result now.
+        continues: { binding: 'node1' as Ast.Identifier, returned: lost, code: 'gross.floor' },
       },
       store.db,
     ),
   ).toBeUndefined()
   expect(
     restoreCreationTarget(
-      { frame, source: { name: 'gross' as Ast.Identifier, named: true, binding: lost } },
+      { frame, source: { name: 'missing' as Ast.Identifier, named: true, binding: lost } },
       store.db,
     ),
   ).toBeUndefined()
@@ -1152,6 +1214,7 @@ test('a carried draft whose source no longer has the name the draft reads it by 
   const gross = nodeId('gross')
   const port = store.db.getNodeFirstOutputPort(gross)!
   const carried = carryCreationTarget(creation.targetFrom(port, gross), store.db)
+  // The function reads the same but for the name: the draft's `gross` means nothing in it.
   await otherEdit((edit) => {
     const pattern = edit.getVersion(store.db.nodeIdToNode.get(gross)!.pattern!)
     assert(pattern instanceof Ast.MutableIdent)
@@ -1159,6 +1222,13 @@ test('a carried draft whose source no longer has the name the draft reads it by 
   })
   await nextTick()
   expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
+  // Found by its id, the identifier is not looked for by name: a `gross` elsewhere is another value.
+  expect(
+    restoreCreationTarget(
+      { ...carried!, frame: { ...carried!.frame!, code: undefined } },
+      store.db,
+    ),
+  ).toBeUndefined()
 })
 
 // --- What a refusal logs ---
