@@ -787,64 +787,33 @@ test.describe('a creation that is refused after the end of an edge was lifted', 
 })
 
 test.describe('adding a node to a one-line function whose call the engine has not reported', () => {
-  test.describe('a method the suggestion database knows by its name', () => {
-    test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
+  test.use({ setupApi: { local: () => void setMockMainFile(ONE_LINE) } })
 
-    test('the function is moved behind its named argument by what the method’s name says', async ({
-      editorPage,
-      page,
-    }) => {
-      await editorPage
-      // The engine has not said what `result` calls (it never does for a call that fails), but
-      // every method named `map` takes its function as `function`: `on_problems` is another
-      // parameter.
-      await openFrame(page, 1)
-      const empty = await frameEmptyPoint(page)
-      await page.mouse.click(empty.x, empty.y)
-      await locate.graphEditor(page).press('Enter')
-      await expectBrowserFrom(page, undefined)
-      await acceptCode(page, 'item + 5')
-      await expect(bodyNodes(page)).toHaveCount(2)
-      await expect
-        .poll(() => moduleCode(page))
-        .toContain(
-          lines(
-            '    result = prices.map on_problems=..Ignore item->',
-            '        sum1 = item + 5',
-            '        item * rate',
-          ),
-        )
-      await expect(page.getByTestId('toast-host').getByText(/Could not add/)).toHaveCount(0)
-    })
-  })
-
-  test.describe('a call nothing is known of', () => {
-    const UNKNOWN = ONE_LINE.replace('prices.map', 'prices.no_such_method')
-    test.use({ setupApi: { local: () => void setMockMainFile(UNKNOWN) } })
-
-    test('the function is not moved: the user is told what to do, and nothing changes', async ({
-      editorPage,
-      page,
-    }) => {
-      await editorPage
-      await openFrame(page, 1)
-      const empty = await frameEmptyPoint(page)
-      await page.mouse.click(empty.x, empty.y)
-      await locate.graphEditor(page).press('Enter')
-      await expectBrowserFrom(page, undefined)
-      await acceptCode(page, 'item + 5')
-      await expect(
-        page
-          .getByTestId('toast-host')
-          .getByText(
-            /Could not add the component: What the component calls is not known, so .* Run the component first, or move the function to the end of the call yourself/,
-          ),
-      ).toBeVisible()
-      await expect(bodyNodes(page)).toHaveCount(1)
-      expect(await moduleCode(page)).toContain(
-        '    result = prices.no_such_method (item-> item * rate) on_problems=..Ignore',
-      )
-    })
+  test('the function is not moved on a guess: the user is told what to do, and nothing changes', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    // The engine has not said what `result` calls. The suggestion database has methods named
+    // `map`, but which of them the line calls is the engine's to say: `on_problems` may be the
+    // parameter the function fills, for all the editor knows.
+    await openFrame(page, 1)
+    const empty = await frameEmptyPoint(page)
+    await page.mouse.click(empty.x, empty.y)
+    await locate.graphEditor(page).press('Enter')
+    await expectBrowserFrom(page, undefined)
+    await acceptCode(page, 'item + 5')
+    await expect(
+      page
+        .getByTestId('toast-host')
+        .getByText(
+          /Could not add the component: What the component calls is not known, so .* Run the component first, or move the function to the end of the call yourself/,
+        ),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(1)
+    expect(await moduleCode(page)).toContain(
+      '    result = prices.map (item-> item * rate) on_problems=..Ignore',
+    )
   })
 })
 

@@ -164,16 +164,18 @@ After real-engine run 2 and review round 3 of #1005:
   two clicks further apart) makes a node from the port, placed as with Enter and
   the "add component" button: below its source, in a frame down the column. It
   is no drop of the edge at the pointer. This holds on the main graph too.
-- What a call calls is read, in this order, from a function of the module (as
-  the node's widgets read it), from what the engine reports, and, for a call the
-  engine has said nothing of (it has not run, or its receiver failed), from the
-  methods of that name in the suggestion database: the method of the receiver's
-  type when that is known, else every method of the name when they all give the
-  function the same parameter. A receiver written as a type or module is not
-  read by name. With nothing known the move is still refused, and the message
-  says what to do: run the component first, or move the function to the end of
-  the call by hand. The widgets and the frame match a call's arguments to its
-  parameters through one function.
+- What a call calls is read only from what the engine reported for it. For a
+  call the engine has said nothing of (it has not run, or its receiver failed)
+  the move is refused, and the message says what to do: run the component first,
+  or move the function to the end of the call by hand. Nothing is guessed: a
+  function of the module of that name may be shadowed by a local (`wrap = f-> f`
+  over a module-level `wrap callback = …`), and a method of that name may be
+  another type's. (Both readings were built after real-engine run 2 and removed
+  after run 3: the reading by name never applied on a real engine, and both
+  could name the wrong parameter.) What the engine reported stays known while
+  the call's expression is the same one, so an error typed elsewhere in the file
+  does not stop the move. The widgets and the frame match a call's arguments to
+  its parameters through one function.
 - A function given by name is not moved behind a later argument of its own name
   (`wrap f=(x-> x + 1) f=10`): the two would change places in the call chain.
   Behind arguments of other names it moves freely and needs nothing known of the

@@ -168,11 +168,11 @@ function isSingleOperand(ast: Ast.Ast): boolean {
  * and `f=10` to what `wrap` returns, and `wrap f=10 x-> x + 1` gives `10` to `wrap`. So a function
  * given by position is moved only behind arguments that are not named as the parameter it fills,
  * `filledParameter`; when that is not known (`undefined`: the engine has not said what the node
- * calls and nothing else says, see `parameterFilledBy`), it cannot be shown that the move is safe,
- * and it is refused. A function given by name (`function=(x-> x)`) is its parameter's wherever it
- * stands among arguments of other names, and needs no call information; it is not moved behind an
- * argument of its own name, for the same reason (`wrap f=(x-> x + 1) f=10` gives the function to
- * `wrap`; `wrap f=10 f=x-> …` gives it `10`).
+ * calls, and nothing else is taken for it, see `parameterFilledBy`), it cannot be shown that the
+ * move is safe, and it is refused. A function given by name (`function=(x-> x)`) is its
+ * parameter's wherever it stands among arguments of other names, and needs no call information; it
+ * is not moved behind an argument of its own name, for the same reason (`wrap f=(x-> x + 1) f=10`
+ * gives the function to `wrap`; `wrap f=10 f=x-> …` gives it `10`).
  */
 function makeLastArgument(
   edit: MutableModule,

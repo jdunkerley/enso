@@ -47,7 +47,6 @@ import { Ast } from '@/util/ast'
 import type { AstId, Identifier, MutableModule } from '@/util/ast/abstract'
 import { isAstId, isIdentifier } from '@/util/ast/abstract'
 import { analyzeBindings, nameResolvesTo } from '@/util/ast/bindings'
-import { deriveLocalCallInfoFromCode, getPotentialModuleFunctionPointer } from '@/util/callTree'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
@@ -1406,25 +1405,11 @@ export function createGraphStore(
 
   /**
    * The parameter of the host's call that its frame's function `lambda` fills (see
-   * `parameterFilledBy`): by what the engine says the node calls, else by what the module's code
-   * and the suggestion database say of a call that has not run or failed. `host` may be an edit's
-   * version of the host's expression.
+   * `parameterFilledBy`): only by what the engine reported for the node's call; `undefined` for a
+   * call it has said nothing of. `host` may be an edit's version of the host's expression.
    */
   function frameParameterFilled(host: Ast.Expression, lambda: AstId): string | undefined {
-    return parameterFilledBy(host, lambda, {
-      graphDb: db,
-      suggestions: suggestionDb.entries,
-      localCall: (call) => {
-        if (!proj.moduleProjectPath?.ok) return undefined
-        const pointer = getPotentialModuleFunctionPointer(
-          call,
-          proj.moduleProjectPath.value,
-          projectNames,
-          db,
-        )
-        return pointer && deriveLocalCallInfoFromCode(pointer, call, suggestionDb.groups)
-      },
-    })
+    return parameterFilledBy(host, lambda, db)
   }
 
   /**
