@@ -842,7 +842,17 @@ export class GraphDb {
         if ((was == null) !== (now == null) || was?.id !== now?.id) node[field] = now as any
       }
       const astFields: NodeAstField[] = ['outerAst', 'pattern', 'rootExpr', 'innerExpr']
+      const rootReplaced = oldNode.rootExpr.id !== rootExpr.id
       astFields.forEach(updateAst)
+      // An edit that replaces the node's root expression (an argument written into its call makes
+      // the call the function of a new application) gives the root a copy of the old root's
+      // metadata, and no metadata update tells what the same edit wrote into that copy. The frame's
+      // flag is written that way, with the lambda it is the frame of (`createNodeFrame` in
+      // `graph.ts`) and taken away so by the undo of it: read it from the root the node has now.
+      if (rootReplaced && newFrameHost == null) {
+        const frame = frameOfMetadata(rootExpr.nodeMetadata)
+        if (frame?.open !== node.frame?.open || frame?.call !== node.frame?.call) node.frame = frame
+      }
       if (oldNode.primaryApplication.function !== newNode.primaryApplication.function) {
         node.primaryApplication.function = newNode.primaryApplication.function
       }
