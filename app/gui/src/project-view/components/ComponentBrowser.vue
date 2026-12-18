@@ -24,6 +24,7 @@ import { registerHandlers, toggledAction, type Action } from '@/providers/action
 import { injectNodeColors } from '@/providers/graphNodeColors'
 import { injectInteractionHandler, type Interaction } from '@/providers/interactionHandler'
 import type { VisualizationDataSource } from '@/stores/visualization'
+import type { AstId } from '@/util/ast/abstract'
 import { isNodeOutside, targetIsOutside } from '@/util/autoBlur'
 import { tryGetIndex } from '@/util/data/array'
 import type { Opt } from '@/util/data/opt'
@@ -210,10 +211,7 @@ onUnmounted(() => {
 
 // Compute edge, except for the color. The color is set in a separate watch, as it changes more often.
 watchEffect(() => {
-  const sourceIdent = input.selfArgument
-  const sourceNode =
-    sourceIdent != null ? graphStore.db.getIdentDefiningNode(sourceIdent) : undefined
-  const source = graphStore.db.getNodeFirstOutputPort(sourceNode)
+  const source = sourceOf(input.selfArgument)
   if (!source) {
     graphStore.cbEditedEdge = undefined
     return
@@ -229,6 +227,26 @@ watchEffect(() => {
     anchor: { type: 'fixed', scenePos },
   }
 })
+
+/**
+ * What the edge into the browser starts at: the value the self argument names where the new (or
+ * edited) node's line is. For a new node made from a port it is that port while the self argument
+ * is still its name (also a name it is yet to be given: the line a function frame returns).
+ */
+function sourceOf(ident: string | undefined): AstId | undefined {
+  if (ident == null) return undefined
+  const usage = props.usage
+  if (usage.type === 'newNode' && usage.sourcePort != null) {
+    const name = graphStore.db.getOutputPortIdentifier(usage.sourcePort) ?? usage.sourceName
+    if (name === ident) return usage.sourcePort
+  }
+  const block = usage.type === 'newNode' ? usage.block : graphStore.db.blockOf(usage.node)
+  const resolved = graphStore.db.resolveIdentifier(ident, block)
+  if (resolved == null) return undefined
+  return 'node' in resolved ?
+      graphStore.db.getNodeFirstOutputPort(resolved.node)
+    : resolved.parameter
+}
 
 function handleDefocus(e: FocusEvent) {
   const stillInside = !isNodeOutside(e.relatedTarget, cbRoot.value)

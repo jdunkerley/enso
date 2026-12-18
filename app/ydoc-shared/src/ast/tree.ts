@@ -1335,6 +1335,13 @@ export class MutableOprApp extends OprApp implements MutableExpression {
   setRhs<T extends MutableExpression>(value: Owned<T>) {
     setNode(this.fields, 'rhs', this.claimChild(value))
   }
+  /**
+   * Set the right operand to a block. A block starts on the line below the operator, so nothing is
+   * written between the two (`setRhs` keeps the space that was before the operand it replaces).
+   */
+  setRhsBlock(value: Owned<MutableBodyBlock>) {
+    this.fields.set('rhs', unspaced(this.claimChild(value)))
+  }
 }
 export interface MutableOprApp extends OprApp, MutableExpression {
   get lhs(): MutableExpression | undefined

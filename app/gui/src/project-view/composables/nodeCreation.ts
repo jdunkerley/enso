@@ -1,5 +1,10 @@
 import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
-import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import {
+  insertFrameStatements,
+  METHOD_TARGET,
+  type CreationTarget,
+} from '$/providers/openedProjects/graph/frameInsertion'
+import { asNodeId, sameBlock, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
 import type { Typename } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -19,7 +24,7 @@ import { Vec2 } from '@/util/data/vec2'
 import { qnLastSegment, tryQualifiedName } from '@/util/qualifiedName'
 import { identity } from '@vueuse/core'
 import * as iter from 'enso-common/src/utilities/data/iter'
-import { Ok } from 'enso-common/src/utilities/data/result'
+import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { nextTick, toValue } from 'vue'
 import { assert, assertNever } from 'ydoc-shared/util/assert'
 import { mustExtend } from 'ydoc-shared/util/types'
@@ -65,6 +70,8 @@ export function useNodeCreation(
   viewport: ToValue<GraphNavigator['viewport']>,
   sceneMousePos: ToValue<GraphNavigator['sceneMousePos']>,
   onCreated: (nodes: Set<NodeId>) => void,
+  /** The nodes could not be written where they were asked for (see `frameBodyAsBlock`). */
+  onRefused?: (reason: string) => void,
 ) {
   function tryMouse() {
     const pos = toValue(sceneMousePos)
@@ -89,7 +96,25 @@ export function useNodeCreation(
     )
   }
 
-  function placeNodes(nodesOptions: Iterable<NodeCreationOptions>): NodeCreationOptions[] {
+  /**
+   * What is in a new node's way in `block`: for the method, every node (with its visualization and
+   * its open frame); in a function frame, the frame's own lines, since the frame is the area the
+   * node is placed in.
+   */
+  function obstacles(block: NodeBlock): Iterable<Rect> {
+    const graph = toValue(graphStore)
+    return block.kind === 'frame' ? graph.frameBodyAreas(block.host) : graph.visibleNodeAreas
+  }
+
+  /** The placement of a new node among the nodes of `block` (see {@link placeNode}). */
+  function placementIn(block: NodeBlock) {
+    return usePlacement(() => obstacles(block), viewport).place
+  }
+
+  function placeNodes(
+    nodesOptions: Iterable<NodeCreationOptions>,
+    block: NodeBlock,
+  ): NodeCreationOptions[] {
     const rects = new Array<Rect>()
     const { place } = usePlacement(rects, viewport)
     const [independentNodesOptions, dependentNodesOptions] = partition(nodesOptions, (options) =>
@@ -113,21 +138,61 @@ export function useNodeCreation(
     // other uncommitted nodes already placed in the same batch.
     const adjust = (pos: Vec2) => seekHorizontal(new Rect(pos, DEFAULT_NODE_SIZE), rects)
     placedOptions.push(...Array.from(independentNodesOptions, doPlace(adjust)))
-    rects.push(...toValue(graphStore).visibleNodeAreas)
+    rects.push(...obstacles(block))
     placedOptions.push(...Array.from(dependentNodesOptions, doPlace()))
     return placedOptions
   }
 
   /**
-   * Create nodes. `inSameEdit` runs inside the edit that creates the nodes, after they are
-   * inserted, so a caller's own change is the same undo step; it receives the new nodes' names, in
-   * the order of `nodesOptions`.
+   * Where nodes created from a value are written: in the value's block (see `GraphStore.blockOf`).
+   * In a function frame the rule is "the result stays the result": nodes made from the value the
+   * function returns continue it and become what it returns; any other go before the returned line.
+   * A returned line has no name to continue from, so one is chosen here, where the gesture starts
+   * (the component browser writes the new node's code with it); it is given to the line when the
+   * nodes are created.
+   * @param port - What edges from the value start at: a node's output port, or a frame's parameter.
+   * @param node - The node whose value it is, when the caller knows it.
+   */
+  function targetFrom(port: Ast.AstId | undefined, node?: NodeId): CreationTarget {
+    const graph = toValue(graphStore)
+    const sourceNode = node ?? (port != null ? graph.getSourceNodeId(port) : undefined)
+    const block =
+      sourceNode != null ? graph.db.blockOf(sourceNode)
+      : port != null ? graph.sourceBlock(port)
+      : METHOD_TARGET.block
+    if (block.kind !== 'frame') return { block }
+    const result = graph.db.getOpenNodeFrame(block.host)?.result
+    if (result?.kind === 'node' && sourceNode === result.id)
+      return { block, insertion: { kind: 'continueResult', binding: graph.newNameFor(sourceNode) } }
+    const returnsSource =
+      result?.kind === 'name' &&
+      (result.binding === port ||
+        (sourceNode != null && graph.db.nodeOutputPorts.lookup(sourceNode).has(result.binding)))
+    return {
+      block,
+      insertion: returnsSource ? { kind: 'continueResult', binding: undefined } : undefined,
+    }
+  }
+
+  /**
+   * Where nodes created at a point of the scene are written (the pointer, when nothing is
+   * selected): in the function frame the point is in, before its returned line, else in the method.
+   */
+  function targetAt(point: Vec2 | undefined): CreationTarget {
+    return point != null ? { block: toValue(graphStore).blockAt(point) } : METHOD_TARGET
+  }
+
+  /**
+   * Create nodes in `target` (the method's body when not given). `inSameEdit` runs inside the edit
+   * that creates the nodes, after they are inserted, so a caller's own change is the same undo
+   * step; it receives the new nodes' names, in the order of `nodesOptions`.
    */
   function createNodes(
     nodesOptions: Iterable<NodeCreationOptions>,
     inSameEdit?: (edit: Ast.MutableModule, identifiers: readonly Ast.Identifier[]) => void,
+    target: CreationTarget = METHOD_TARGET,
   ) {
-    const placedNodes = placeNodes(nodesOptions)
+    const placedNodes = placeNodes(nodesOptions, target.block)
     if (placedNodes.length === 0) return new Set()
     const graph = toValue(graphStore)
     const methodAst = graph.currentMethod.ast
@@ -135,50 +200,91 @@ export function useNodeCreation(
       methodAst.error.log(`BUG: Cannot add node: No current function.`)
       return new Set()
     }
+    const host = target.block.kind === 'frame' ? target.block.host : undefined
     const created = new Set<NodeId>()
     const createdIdentifiers = new Set<Identifier>()
     const identifiersRenameMap = new Map<Identifier, Identifier>()
-    toValue(moduleStore).edit((edit) => {
+    const result = toValue(moduleStore).edit((edit) => {
       const statements = new Array<Ast.Owned<Ast.MutableStatement>>()
       const identifiers: Ast.Identifier[] = []
-      for (const options of placedNodes) {
+      const parsed = placedNodes.flatMap((options) => {
         const rhs = Ast.parseExpression(options.expression, edit)
-        if (!rhs) {
-          console.error('Cannot create node: invalid expression', options.expression)
-          continue
+        if (!rhs) console.error('Cannot create node: invalid expression', options.expression)
+        return rhs ? [{ options, rhs }] : []
+      })
+      // In a frame a node's place is saved relative to the frame, as a dragged line's is.
+      const places =
+        host != null ?
+          graph.newBodyNodePlaces(
+            host,
+            parsed.map(({ options }) => Vec2.FromXY(options.metadata!.position!)),
+            edit,
+          )
+        : undefined
+      if (host != null && places == null) return Err('The function frame is not open.')
+      parsed.forEach(({ options: placed, rhs }, index) => {
+        const place = places?.[index]
+        const options =
+          place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
+        assert(placed.metadata?.position != null, 'Node should already be placed')
+        const id = asNodeId(rhs.externalId)
+        // The node that continues what a function returns is its returned line: it has no name.
+        const returned = target.insertion?.kind === 'continueResult' && index === parsed.length - 1
+        if (returned) {
+          rhs.setNodeMetadata(options.metadata ?? {})
+          const statement = Ast.ExpressionStatement.new(rhs, {
+            edit,
+            documentation: options.documentation,
+          })
+          afterCreation(edit, statement, undefined, options, identifiersRenameMap)
+          statements.push(statement)
+        } else {
+          const ident = getIdentifier(rhs, options, createdIdentifiers)
+          createdIdentifiers.add(ident)
+          identifiers.push(ident)
+          statements.push(
+            newAssignmentNode(edit, ident, rhs, options, identifiersRenameMap).rootExpression,
+          )
         }
-        const ident = getIdentifier(rhs, options, createdIdentifiers)
-        createdIdentifiers.add(ident)
-        identifiers.push(ident)
-        const { id, rootExpression } = newAssignmentNode(
-          edit,
-          ident,
-          rhs,
-          options,
-          identifiersRenameMap,
-        )
-        statements.push(rootExpression)
         created.add(id)
-        assert(options.metadata?.position != null, 'Node should already be placed')
-        graph.nodeRects.set(id, new Rect(Vec2.FromXY(options.metadata.position), Vec2.Zero))
+        graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
+      })
+      if (host != null) {
+        const frame = graph.db.getOpenNodeFrame(host)
+        const hostNode = graph.db.nodeIdToNode.get(host)
+        if (!frame || !hostNode) return Err('The function frame is not open.')
+        const inserted = insertFrameStatements(
+          edit,
+          frame,
+          hostNode.innerExpr,
+          statements,
+          target.insertion ?? { kind: 'beforeResult' },
+        )
+        if (!inserted.ok) return inserted
+      } else {
+        insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
       }
-      insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
       inSameEdit?.(edit, identifiers)
       return Ok()
     })
+    if (result?.ok === false) {
+      for (const id of created) graph.nodeRects.delete(id)
+      onRefused?.(`${result.error.payload}`)
+      return new Set()
+    }
     graph.doAfterUpdate(() => onCreated(created))
   }
 
   /** We resolve import conflicts and substitute identifiers if needed. */
   function afterCreation(
     edit: Ast.MutableModule,
-    assignment: Ast.MutableAssignment,
-    ident: Ast.Identifier,
+    assignment: Ast.MutableAssignment | Ast.MutableExpressionStatement,
+    ident: Ast.Identifier | undefined,
     options: NodeCreationOptions,
     identifiersRenameMap: Map<Ast.Identifier, Ast.Identifier>,
   ) {
     // When nodes are copied, we need to substitute original names with newly assigned.
-    if (options.binding) {
+    if (options.binding && ident != null) {
       if (isIdentifier(options.binding) && options.binding !== ident)
         identifiersRenameMap.set(options.binding, ident)
     }
@@ -197,17 +303,29 @@ export function useNodeCreation(
     toValue(moduleStore).addDetectedImports(edit, assignment)
   }
 
-  let delayedNodesToCreate: NodeCreationOptions[] = []
+  let delayedNodesToCreate: { options: NodeCreationOptions; target: CreationTarget }[] = []
 
-  function scheduleCreateNode(options: NodeCreationOptions) {
-    delayedNodesToCreate.push(options)
+  function scheduleCreateNode(
+    options: NodeCreationOptions,
+    target: CreationTarget = METHOD_TARGET,
+  ) {
+    delayedNodesToCreate.push({ options, target })
     // Delay node creation to next tick, batch multiple synchronous createNode calls together
     // to avoid node name collisions.
     if (delayedNodesToCreate.length === 1) {
       nextTick(() => {
         const toCreate = delayedNodesToCreate
         delayedNodesToCreate = []
-        createNodes(toCreate)
+        // One edit per target: the nodes of a batch nearly always share theirs.
+        const targets: CreationTarget[] = []
+        for (const { target } of toCreate)
+          if (!targets.some((known) => sameTarget(known, target))) targets.push(target)
+        for (const target of targets)
+          createNodes(
+            toCreate.filter((node) => sameTarget(node.target, target)).map((node) => node.options),
+            undefined,
+            target,
+          )
       })
     }
   }
@@ -241,7 +359,16 @@ export function useNodeCreation(
     return ident
   }
 
-  return { scheduleCreateNode, createNodes, placeNode }
+  return { scheduleCreateNode, createNodes, placeNode, placementIn, targetFrom, targetAt }
+}
+
+function sameTarget(a: CreationTarget, b: CreationTarget): boolean {
+  return (
+    sameBlock(a.block, b.block) &&
+    a.insertion?.kind === b.insertion?.kind &&
+    (a.insertion?.kind === 'continueResult' ? a.insertion.binding : undefined) ===
+      (b.insertion?.kind === 'continueResult' ? b.insertion.binding : undefined)
+  )
 }
 
 const operatorCodeToName: Record<string, string> = {
@@ -267,7 +394,7 @@ export function inferPrefixFromAst(expr: Ast.Ast): string | undefined {
  * In general, we want to use the last segment of the qualified name.
  * In case of generic types, we want to discard any type parameters.
  */
-function typeToPrefix(type: Typename): string {
+export function typeToPrefix(type: Typename): string {
   const [firstPart] = type.split(' ') // Discard type parameters, if any.
   const fqn = tryQualifiedName(firstPart ?? type)
   if (fqn.ok) {

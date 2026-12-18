@@ -52,7 +52,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
 ) {
   const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = parsedAst.module.get(id(hostSpan))
-  assert(host instanceof Ast.MutableApp)
+  // A call, or a call written in parentheses.
+  assert(host instanceof Ast.MutableApp || host instanceof Ast.MutableGroup)
   if (frame) host.mutableNodeMetadata().set('frame', frame)
   prepare?.(parsedAst.module, id)
   const scope = effectScope()

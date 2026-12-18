@@ -1,0 +1,399 @@
+/**
+ * @file Creating nodes inside an open function frame: where the new lines go in the lambda, the
+ * rewrite of a one-line lambda to block form, and the places the new nodes are saved at.
+ */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import type { CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
+import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
+import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { useNodeCreation, type NodeCreationOptions } from '@/composables/nodeCreation'
+import { assert } from '@/util/assert'
+import { Ast } from '@/util/ast'
+import { Rect } from '@/util/data/rect'
+import { Vec2 } from '@/util/data/vec2'
+import { expect, test } from 'vitest'
+import { nextTick } from 'vue'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+
+/** The spans of `texts` in `code`. */
+function spansIn<T extends Record<string, string>>(code: string, texts: T) {
+  const spans = {} as Record<keyof T, SourceRange>
+  for (const [name, text] of Object.entries(texts)) {
+    const from = code.indexOf(text)
+    assert(from >= 0, `${text} in the code`)
+    spans[name as keyof T] = SourceRange.unsafeFromBounds(from, from + text.length)
+  }
+  return spans
+}
+
+const method = (host: string, before = '') => `main =
+    prices = [12.5, 8, 20]
+${before}    result = ${host}
+    result
+`
+
+/**
+ * A live store over a method whose `result` line is `host` (a call with a lambda), its frame open,
+ * the host placed and its parts measured, with the node creation the editor uses. `texts` name
+ * expressions of the code.
+ */
+async function frameOf<T extends Record<string, string>>(
+  host: string,
+  texts: T = {} as T,
+  before = '',
+) {
+  const code = method(host, before)
+  const spans = spansIn(code, { host, ...texts })
+  const ctx = setupFrameStore(
+    code,
+    spans,
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50 }),
+    true,
+  )
+  const hostId = ctx.nodeId('host')
+  const measure = () => {
+    for (const id of ctx.store.db.nodeIds())
+      if (!ctx.store.nodeBareSizes.has(id)) ctx.store.nodeBareSizes.set(id, new Vec2(160, 32))
+  }
+  measure()
+  await nextTick()
+  measure()
+  await nextTick()
+  const created: NodeId[] = []
+  const refused: string[] = []
+  const creation = ctx.scope.run(() =>
+    useNodeCreation(
+      ctx.module as never,
+      ctx.store,
+      new Rect(Vec2.Zero, new Vec2(1000, 800)),
+      undefined,
+      (nodes) => created.push(...nodes),
+      (reason) => refused.push(reason),
+    ),
+  )!
+  const inFrame: CreationTarget = { block: { kind: 'frame', host: hostId } }
+  const origin = () => ctx.store.openFrames.get(hostId)!.layout.contentOrigin
+  const at = (x: number, y: number): NodeCreationOptions['placement'] => ({
+    type: 'fixed',
+    position: origin().add(new Vec2(x, y)),
+  })
+  /** The code of the method's body, without the lines every case shares. */
+  const code_ = () => ctx.mod.root()!.code()
+  /** The frame as the code now reads. */
+  const frame = () => {
+    const node = ctx.store.db.nodeIdToNode.get(hostId)
+    assert(node != null)
+    return functionFrameOf(node.innerExpr)!
+  }
+  const positionOf = (id: NodeId) => {
+    const astId = ctx.store.db.idFromExternal(id)
+    assert(astId != null)
+    return ctx.mod.get(astId).nodeMetadata.get('position')
+  }
+  return { ...ctx, hostId, creation, inFrame, at, code: code_, created, refused, frame, positionOf }
+}
+
+const BLOCK = `prices.map item->
+        gross = item * 2
+        gross.round`
+
+// === Where the new line goes ===
+
+test('a node created in a block-form body goes before the returned line', async () => {
+  const { creation, inFrame, at, code } = await frameOf(BLOCK)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        sum1 = item + 1
+        gross.round`),
+  )
+})
+
+test('a node created from the returned node continues it: the line gains a name, the new line is returned', async () => {
+  const { creation, at, code, nodeId, store, frame } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toEqual({ kind: 'continueResult', binding: 'node1' })
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        node1.abs`),
+  )
+  await nextTick()
+  // The line that was returned is the same node, now named; the new node is what is returned.
+  expect(frame().body.map((line) => line.externalId)[1]).toBe(returned)
+  expect(frame().result).toMatchObject({ kind: 'node' })
+  expect(frame().output?.expression.code()).toBe('node1.abs')
+})
+
+test('a node created from a line that is not returned, or from a parameter, goes before the returned line', async () => {
+  const { creation, code, nodeId, store, frame, hostId } = await frameOf(BLOCK, {
+    gross: 'item * 2',
+  })
+  const gross = nodeId('gross')
+  const fromLine = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  expect(fromLine).toEqual({ block: { kind: 'frame', host: hostId }, insertion: undefined })
+  const fromParameter = creation.targetFrom(frame().inputs[0]!.source.id)
+  expect(fromParameter).toEqual({ block: { kind: 'frame', host: hostId }, insertion: undefined })
+  creation.createNodes(
+    [{ placement: { type: 'source', node: gross }, expression: 'gross + 1' }],
+    undefined,
+    fromLine,
+  )
+  expect(code()).toContain(`gross = item * 2
+        sum1 = gross + 1
+        gross.round`)
+})
+
+test('a node created from a value of the method is written in the method', async () => {
+  const { creation, nodeId, store } = await frameOf(BLOCK, { prices: '[12.5, 8, 20]' })
+  const prices = nodeId('prices')
+  expect(creation.targetFrom(store.db.getNodeFirstOutputPort(prices), prices)).toEqual({
+    block: { kind: 'method' },
+  })
+})
+
+// === A one-line lambda ===
+
+test('a one-line lambda is rewritten to block form when it gets a second line', async () => {
+  const { creation, inFrame, at, code, nodeId, frame } = await frameOf(
+    'prices.map item-> item * 2',
+    {
+      body: 'item * 2',
+    },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map item->
+        sum1 = item + 1
+        item * 2`),
+  )
+  await nextTick()
+  // The line that was the lambda's body keeps its node.
+  expect(frame().body.map((line) => line.externalId)[1]).toBe(nodeId('body'))
+})
+
+test('a one-line lambda continued from its expression: the expression is named, the new line returned', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf('prices.map item-> item * 2', {
+    body: 'item * 2',
+  })
+  const body = nodeId('body')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(body), body)
+  expect(target.insertion).toEqual({ kind: 'continueResult', binding: 'prod1' })
+  creation.createNodes([{ placement: at(60, 200), expression: 'prod1.round' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        prod1 = item * 2
+        prod1.round`),
+  )
+})
+
+test('the arguments after a one-line lambda are kept: the lambda becomes the last argument', async () => {
+  const { creation, inFrame, at, code, hostId, store } = await frameOf(
+    'prices.map (item-> item * 2) on_problems=..Ignore',
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map on_problems=..Ignore item->
+        sum1 = item + 1
+        item * 2`),
+  )
+  await nextTick()
+  // The host is the same node, its frame still open.
+  expect(store.db.getOpenNodeFrame(hostId)?.body).toHaveLength(2)
+})
+
+test('several named arguments after the lambda keep their order', async () => {
+  const { creation, inFrame, at, code } = await frameOf(
+    'prices.each_with (item-> item * 2) first=1 second=2',
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.each_with first=1 second=2 item->
+        sum1 = item + 1
+        item * 2`),
+  )
+})
+
+test('a one-line lambda in parentheses as the last argument loses the parentheses', async () => {
+  const { creation, inFrame, at, code } = await frameOf('prices.fold 0 (acc-> item-> acc + item)')
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.fold 0 acc-> item->
+        sum1 = item + 1
+        acc + item`),
+  )
+})
+
+test('a curried lambda whose inner lambda is in parentheses loses them', async () => {
+  const { creation, inFrame, at, code } = await frameOf('prices.fold 0 acc-> (item-> acc + item)')
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.fold 0 acc-> item->
+        sum1 = item + 1
+        acc + item`),
+  )
+})
+
+test('a one-line lambda followed by a positional argument is not given a line: nothing changes', async () => {
+  const host = 'prices.combine (item-> item * 2) 5'
+  const { creation, inFrame, at, code, created, refused } = await frameOf(host)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
+})
+
+test('a one-line lambda of a call written in parentheses is not given a line: nothing changes', async () => {
+  const host = '(prices.map item-> item * 2)'
+  const { creation, inFrame, at, code, refused } = await frameOf(host)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toHaveLength(1)
+})
+
+// === A body whose result is a name, or nothing ===
+
+const NAMED = `prices.map item->
+        gross = item * 2
+        gross`
+
+test('in a body that returns a value by name, a new node goes before the name', async () => {
+  const { creation, inFrame, at, code, frame } = await frameOf(NAMED)
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'gross' })
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        sum1 = item + 1
+        gross`),
+  )
+})
+
+test('a node created from the value returned by name takes the name’s place', async () => {
+  const { creation, at, code, nodeId, store, frame } = await frameOf(NAMED, { gross: 'item * 2' })
+  const gross = nodeId('gross')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  expect(target.insertion).toEqual({ kind: 'continueResult', binding: undefined })
+  creation.createNodes([{ placement: at(60, 200), expression: 'gross.round' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        gross.round`),
+  )
+  await nextTick()
+  expect(frame().result).toMatchObject({ kind: 'node' })
+})
+
+test('a node created from the parameter a pass-through function returns stays on the call’s line', async () => {
+  const { creation, at, code, frame } = await frameOf('prices.map item-> item')
+  expect(frame().body).toEqual([])
+  const target = creation.targetFrom(frame().inputs[0]!.source.id)
+  expect(target.insertion).toEqual({ kind: 'continueResult', binding: undefined })
+  creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, target)
+  expect(code()).toBe(method('prices.map item-> item.round'))
+})
+
+test('a node created with nothing selected in a pass-through function goes before the returned name', async () => {
+  const { creation, inFrame, at, code } = await frameOf('prices.map item-> item')
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map item->
+        sum1 = item + 1
+        item`),
+  )
+})
+
+test('in a body that returns nothing, a new node goes at the end and nothing is returned still', async () => {
+  const { creation, inFrame, at, code, frame } = await frameOf(`prices.map item->
+        gross = item * 2
+        net = gross - 1`)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        net = gross - 1
+        sum1 = item + 1`),
+  )
+  await nextTick()
+  expect(frame().result).toEqual({ kind: 'none' })
+})
+
+// === Places and undo ===
+
+test('a new node is saved at its place in the frame, with the places of the frame’s other lines', async () => {
+  const { creation, inFrame, at, created, positionOf, nodeId, store } = await frameOf(BLOCK, {
+    gross: 'item * 2',
+    round: 'gross.round',
+  })
+  const stacked = (name: 'gross' | 'round') => store.db.nodeIdToNode.get(nodeId(name))!.position
+  const before = { gross: stacked('gross'), round: stacked('round') }
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  await nextTick()
+  await nextTick()
+  expect(created).toHaveLength(1)
+  expect(positionOf(created[0]!)).toEqual({ x: 60, y: 200, inFrame: true })
+  expect(store.db.blockOf(created[0]!)).toEqual(inFrame.block)
+  // The lines that were stacked stay where they were drawn, now with saved places.
+  expect(positionOf(nodeId('gross'))).toMatchObject({ inFrame: true })
+  expect(stacked('gross')).toEqual(before.gross)
+  expect(stacked('round')).toEqual(before.round)
+})
+
+test('a node created below its source in a frame is placed among the frame’s lines, not outside the frame', async () => {
+  const { creation, created, positionOf, nodeId, store, hostId } = await frameOf(BLOCK, {
+    gross: 'item * 2',
+  })
+  const gross = nodeId('gross')
+  for (const [id, node] of store.db.nodeIdToNode.entries())
+    store.nodeRects.set(id, new Rect(node.position, new Vec2(160, 32)))
+  // The host's rectangle is the whole box, as `GraphNode` reports it for an open frame.
+  store.nodeRects.set(hostId, store.openFrames.get(hostId)!.layout.rect)
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  creation.createNodes(
+    [{ placement: { type: 'source', node: gross }, expression: 'gross + 1' }],
+    undefined,
+    target,
+  )
+  await nextTick()
+  const place = positionOf(created[0]!)
+  const layout = store.openFrames.get(hostId)!.layout
+  const grossPlace = store.db.nodeIdToNode.get(gross)!.position.sub(layout.contentOrigin)
+  // Below its source, moved right past the line already there (as on the graph), and inside the
+  // frame: the frame's own rectangle is not in its way.
+  expect(place).toMatchObject({ inFrame: true })
+  expect(place!.y).toBeGreaterThan(grossPlace.y + 32)
+  expect(place!.x).toBeGreaterThan(grossPlace.x + 160)
+  expect(place!.x).toBeLessThan(layout.rect.width)
+})
+
+test('nodes created in the method are unchanged: no target means the method’s body', async () => {
+  const { creation, code } = await frameOf(BLOCK)
+  creation.createNodes([
+    { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression: '1 + 1' },
+  ])
+  expect(code()).toBe(`main =
+    prices = [12.5, 8, 20]
+    result = prices.map item->
+        gross = item * 2
+        gross.round
+    sum1 = 1 + 1
+    result
+`)
+})
+
+test('the block of a one-line lambda is indented under a call that is itself indented', () => {
+  // The printed block follows the indentation of the line the call is on.
+  const root = Ast.parseBlock(
+    'main =\n    if x then y else\n        r = xs.map a-> a + 1\n        r\n',
+  )
+  expect(root.code()).toContain('        r = xs.map a-> a + 1')
+})

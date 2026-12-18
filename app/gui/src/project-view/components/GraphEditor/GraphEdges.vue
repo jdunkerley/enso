@@ -217,6 +217,14 @@ async function createEdge(source: AstId, target: PortId) {
   if (!result.ok) result.error.log(`Failed to connect edge to port ${target}`)
 }
 
+// The edge into each open frame's `return`, from the value its function returns. As a connection
+// whose end is being dragged is, it is not drawn while its loose end follows the pointer.
+const frameOutputEdges = computed(() =>
+  graph.value.frameOutputEdges.filter(
+    (edge) => !graph.value.isDisconnected({ source: edge.source, target: edge.port }),
+  ),
+)
+
 // A host with an open frame has its port on the frame's bottom edge (`GraphNodeOutputPorts` draws
 // it there).
 const nodeIdsWithOutputPorts = computed(() =>
@@ -251,15 +259,12 @@ function createNewNodeFromPort(id: AstId) {
 
         <GraphEdge v-for="edge in graph.connectedEdges" :key="edge.target" :edge="edge" />
         <GraphEdge
-          v-for="edge in graph.frameOutputEdges"
-          :key="`frame-output:${edge.sourceNodeId}`"
-          :edge="{
-            source: edge.source,
-            target: undefined,
-            anchor: { type: 'fixed', scenePos: edge.target },
-          }"
+          v-for="edge in frameOutputEdges"
+          :key="`frame-output:${edge.hostId}`"
+          :edge="{ source: edge.source, target: edge.port }"
           :sourceNodeId="edge.sourceNodeId"
           :arrow="false"
+          data-testid="frame-return-edge"
         />
         <GraphEdge v-if="graph.cbEditedEdge" :edge="graph.cbEditedEdge" />
         <GraphEdge

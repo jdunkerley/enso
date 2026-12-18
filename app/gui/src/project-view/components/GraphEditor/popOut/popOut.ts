@@ -1,4 +1,5 @@
 import type { GraphStore } from '$/providers/openedProjects/graph'
+import type { CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
 import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import {
@@ -118,6 +119,8 @@ export function usePopOut(deps: {
     argName: string,
     argType: string | undefined,
     position: Vec2,
+    /** Where the new node's line is written: the block of the node the argument is popped out of. */
+    creationTarget?: CreationTarget,
   ): void {
     const port = toValue(deps.module).ast?.tryGet(portId)
     if (!port?.isExpression()) return
@@ -152,6 +155,7 @@ export function usePopOut(deps: {
         mutableTarget.replace(Ast.Ident.new(edit, ident))
         defineBefore(edit, ident, ancestors)
       },
+      creationTarget,
     )
   }
 

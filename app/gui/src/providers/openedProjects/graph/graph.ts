@@ -1,7 +1,15 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
+import {
+  insertFrameStatements,
+  type FrameInsertion,
+} from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
-import { clampFrameSize, useFrames } from '$/providers/openedProjects/graph/frames'
+import {
+  clampFrameSize,
+  frameOfReturnPort,
+  useFrames,
+} from '$/providers/openedProjects/graph/frames'
 import type { FrameInput, FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import {
   asNodeId,
@@ -26,6 +34,7 @@ import type { UpdateHandler, UpdateResult } from '$/providers/openedProjects/wid
 import { useCallbackRegistry } from '$/utils/data/callbacks'
 import { proxyRefs, useWatchContext } from '$/utils/reactivity'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
+import { inferPrefixFromAst, typeToPrefix } from '@/composables/nodeCreation'
 import { portAstId, type PortId } from '@/providers/portInfo'
 import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -360,6 +369,18 @@ export function createGraphStore(
     }
   }
 
+  /**
+   * A new name for the value of a node that has none (the line a function frame returns), as a new
+   * node is named: after its type (`float1`), else after its expression (`prod1`).
+   */
+  function newNameFor(nodeId: NodeId): Identifier {
+    const type = db.getExpressionInfo(nodeId)?.typeInfo?.primaryType.path
+    const expression = db.nodeIdToNode.get(nodeId)?.innerExpr
+    return generateLocallyUniqueIdent(
+      type ? typeToPrefix(type) : expression && inferPrefixFromAst(expression),
+    )
+  }
+
   const unconnectedEdges = useUnconnectedEdges()
 
   const editedNodeDisconnectedTarget = computed(() =>
@@ -394,6 +415,9 @@ export function createGraphStore(
           const nodeId = getPortPrimaryInstance(usage)?.nodeId
           // Skip ports on already deleted nodes.
           if (nodeId && deletedNodes.has(nodeId)) continue
+          // The line of a frame that returns the deleted value by its name goes with it: the
+          // function then returns nothing, as when a returned node is deleted.
+          if (deleteReturnedName(usage, edit)) continue
 
           // A use with no editing widget (inside a closed function frame's lambda, drawn as a
           // summary) is blanked directly, as a widget would.
@@ -412,6 +436,21 @@ export function createGraphStore(
       afterDeletingNodes(deletedNodes, edit)
       return Ok()
     })
+  }
+
+  /**
+   * If `usage` is the last line of an open frame's function, a bare name that returns one of the
+   * function's values (a line drawn as no node, see `FrameResult`), delete that line in `edit`.
+   */
+  function deleteReturnedName(usage: AstId, edit: MutableModule): boolean {
+    const host = db.getExpressionNodeId(usage)
+    const result = host != null ? db.getOpenNodeFrame(host)?.result : undefined
+    if (result?.kind !== 'name') return false
+    const line = edit.tryGet(usage)?.parent()
+    if (line?.id !== result.line.id || !(line instanceof Ast.MutableExpressionStatement))
+      return false
+    Ast.deleteFromParentBlock(line)
+    return true
   }
 
   /**
@@ -434,7 +473,7 @@ export function createGraphStore(
         block instanceof Ast.BodyBlock ?
           block.statements().next().done === true
         : frame.body.every((line) => deleted.has(asNodeId(line.externalId)))
-      const body = frame.block ?? frame.output?.outerAst
+      const body = frame.bodyAst
       // The innermost lambda of the chain, whose right-hand side is the body: rewritten as a
       // whole, so that the parameter keeps its ids and the spacing is `item-> item`.
       const innermost = body?.parentId != null ? edit.tryGet(body.parentId) : undefined
@@ -618,6 +657,32 @@ export function createGraphStore(
       if (metadata && db.nodeIdToNode.get(id)?.framePosition == null)
         metadata.set('position', framePlace(clampBodyPlace(current), metadata.get('position')))
     }
+  }
+
+  /**
+   * The saved places (their `position` metadata) of new lines of a host's frame put at `positions`
+   * (scene coordinates), in the same order; `undefined` when the frame is not open. As for a moved
+   * line, the first place saved in a frame saves those of its other lines too, in `edit`.
+   */
+  function newBodyNodePlaces(
+    host: NodeId,
+    positions: readonly Vec2[],
+    edit: MutableModule,
+  ): NodePositionMetadata[] | undefined {
+    const origin = frames.openFrames.value.get(host)?.layout.contentOrigin
+    if (!origin) return undefined
+    saveFramePlaces(host, new Map(), edit)
+    return positions.map((position) => framePlace(clampBodyPlace(position.sub(origin)), undefined))
+  }
+
+  /** The areas of the lines of a host's open frame, as drawn (with their visualizations). */
+  function frameBodyAreas(host: NodeId): Rect[] {
+    const areas: Rect[] = []
+    for (const line of frames.openFrames.value.get(host)?.frame.body ?? []) {
+      const rect = nodeRects.get(asNodeId(line.externalId))
+      if (rect) areas.push(rect)
+    }
+    return areas
   }
 
   /**
@@ -1226,6 +1291,8 @@ export function createGraphStore(
    * its open frame's body (in a local function's definition, which is no node) is in the frame.
    */
   function canConnect(source: AstId, target: NodeId, port?: PortId): boolean {
+    const returnHost = frameOfReturnPort(port)
+    if (returnHost != null) return canReturn(returnHost, source)
     const targetNode = db.nodeIdToNode.get(target)
     // A missing argument's port (a placeholder) is where its call is.
     const portAst = port != null ? portAstId(port) : undefined
@@ -1241,6 +1308,75 @@ export function createGraphStore(
     if (name == null || sourceAst == null || at == null) return true
     const sameName = [...db.bindingsOf(name)].flatMap((id) => module.ast?.tryGet(id) ?? [])
     return nameResolvesTo(at, sourceAst, sameName)
+  }
+
+  /**
+   * Whether the value `source` may be what the function of a host's open frame returns: it is one
+   * of the function's own values (a line of the frame, or a parameter), it has a name to write as
+   * the last line, and no later line or parameter takes that name. A value from outside the frame
+   * is not accepted: `return` shows what the function makes of its inputs.
+   */
+  function canReturn(host: NodeId, source: AstId): boolean {
+    const frame = db.getOpenNodeFrame(host)
+    if (!frame) return false
+    const from = sourceBlock(source)
+    if (from.kind !== 'frame' || from.host !== host) return false
+    const name = db.getOutputPortIdentifier(source)
+    if (name == null) return false
+    return returnedBinding(frame, name) === source
+  }
+
+  /**
+   * The value the bare name `name`, written as the last line of the frame's function, would mean:
+   * the binding of the last line that binds it, else what the edges of the last parameter that
+   * binds it start at. As `functionFrame.ts` reads a returned name.
+   */
+  function returnedBinding(frame: FunctionFrame, name: string): AstId | undefined {
+    for (const line of [...frame.body].reverse()) {
+      const node = db.nodeIdToNode.get(asNodeId(line.externalId))
+      for (const port of node ? db.nodeOutputPorts.lookup(asNodeId(line.externalId)) : [])
+        if (db.getOutputPortIdentifier(port) === name) return port
+    }
+    for (const input of [...frame.inputs].reverse())
+      if (bindsName(input.pattern, name)) return input.source.id
+    return undefined
+  }
+
+  /**
+   * Make the value named `name` what the function of a host's open frame returns: its last line
+   * becomes that bare name, which is drawn as the edge from the value to `return` and not as a node.
+   * A returned line that is an expression stays, as an unused line, and is given the name
+   * `keptAs` for that (a line with no name would be the function's result wherever it stands
+   * last, and a statement with no effect anywhere else); a returned name gives way to the new one;
+   * a function that returned nothing gains the line. The value already returned changes nothing.
+   * Returns whether the code changed.
+   */
+  function setFrameResult(host: NodeId, name: string, edit: MutableModule): Result<boolean> {
+    const frame = db.getOpenNodeFrame(host)
+    const hostNode = db.nodeIdToNode.get(host)
+    if (!frame || !hostNode) return Err('The function frame is not open.')
+    if (!isIdentifier(name)) return Err(`${name} is not a name.`)
+    const result = frame.result
+    if (result.kind === 'name' && result.name === name) return Ok(false)
+    if (result.kind === 'name' && !frame.block) {
+      // A one-line function returning a name (`item-> item`): the name is its whole body.
+      edit.getVersion(frame.bodyAst).replace(Ast.Ident.new(edit, name))
+      return Ok(true)
+    }
+    const returned = Ast.ExpressionStatement.new(Ast.Ident.new(edit, name), { edit })
+    const insertion: FrameInsertion =
+      result.kind === 'node' ?
+        { kind: 'continueResult', binding: newNameFor(asNodeId(result.id)) }
+        // A returned name is replaced; after an assignment the line is simply added.
+      : { kind: 'continueResult', binding: undefined }
+    const inserted = insertFrameStatements(
+      edit,
+      frame,
+      hostNode.innerExpr,
+      [returned],
+      result.kind === 'none' ? { kind: 'beforeResult' } : insertion,
+    )
+    return inserted.ok ? Ok(true) : inserted
   }
 
   /**
@@ -1280,7 +1416,11 @@ export function createGraphStore(
    * Technically this is either a component or the input node, as input nodes do not have patterns.
    */
   function getSourceNodeId(id: AstId): NodeId | undefined {
-    return db.getPatternExpressionNodeId(id) || getPortPrimaryInstance(id)?.nodeId
+    const known = db.getPatternExpressionNodeId(id) || getPortPrimaryInstance(id)?.nodeId
+    if (known) return known
+    // A node with no name (the line a function frame returns): its expression stands for its value.
+    const external = db.idToExternal(id)
+    return external != null && db.isNodeId(external) ? external : undefined
   }
 
   function getPortNodeId(id: PortId): NodeId | undefined {
@@ -1549,6 +1689,7 @@ export function createGraphStore(
     visibleArea,
     unregisterNodeRect,
     generateLocallyUniqueIdent,
+    newNameFor,
     deleteNodes,
     connectAroundAndDelete,
     pickInCodeOrder,
@@ -1563,6 +1704,8 @@ export function createGraphStore(
     dragNodePositions,
     endNodesDrag,
     nodePositionFloor,
+    newBodyNodePlaces,
+    frameBodyAreas,
     setNodeHeight,
     setNodeDisplayMode,
     setNodeVisualization,
@@ -1596,6 +1739,8 @@ export function createGraphStore(
     isFrameBodyNode,
     sourceBlock,
     blockAt,
+    setFrameResult,
+    frameReturnTargets: frames.returnTargets,
     updatePortValue,
     setEditedNode,
     isConnectedSource,

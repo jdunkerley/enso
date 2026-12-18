@@ -333,6 +333,31 @@ export class GraphDb {
     return undefined
   }
 
+  /**
+   * What the identifier means where the lines of `block` read it: the node that binds it, or for a
+   * parameter of the block's function frame, what the parameter's edges start at. In a frame, a
+   * line of the frame comes first, then the frame's parameters, then the nodes of the graph. Which
+   * of several lines binding the same name is meant is not decided here (the first found is).
+   */
+  resolveIdentifier(
+    ident: string,
+    block: NodeBlock = METHOD_BLOCK,
+  ): { node: NodeId } | { parameter: AstId } | undefined {
+    if (block.kind === 'frame') {
+      for (const binding of this.identifierToBindingId.lookup(ident)) {
+        const nodeId = this.getPatternExpressionNodeId(binding)
+        if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost === block.host)
+          return { node: nodeId }
+      }
+      const inputs = this.getOpenNodeFrame(block.host)?.inputs ?? []
+      for (const input of [...inputs].reverse())
+        if (input.source instanceof Ast.Ident && input.source.code() === ident)
+          return { parameter: input.source.id }
+    }
+    const node = this.getIdentDefiningNode(ident)
+    return node != null ? { node } : undefined
+  }
+
   /** What the engine said of each selected lambda's call; set by the graph store. */
   private frameSamples: ReadonlyMap<ExternalId, FrameSample> = new Map()
   private frameSampleOf(lambdaId: ExternalId): FrameSample | undefined {
@@ -545,11 +570,15 @@ export class GraphDb {
     return this.valuesRegistry.getExpressionInfo(externalId)
   }
 
-  /** @returns type info of the expression bound to the given identifier, if available. */
-  getTypeOfIdentifier(ident: string): TypeInfo | undefined {
-    const nodeId = this.getIdentDefiningNode(ident)
-    if (nodeId == null) return undefined
-    return this.getExpressionInfo(nodeId)?.typeInfo
+  /**
+   * @returns type info of the expression bound to the given identifier where the lines of `block`
+   * read it (see {@link resolveIdentifier}), if available. A frame's line and parameter have the
+   * type the engine reported for the frame's call.
+   */
+  getTypeOfIdentifier(ident: string, block: NodeBlock = METHOD_BLOCK): TypeInfo | undefined {
+    const resolved = this.resolveIdentifier(ident, block)
+    if (resolved == null) return undefined
+    return this.getExpressionInfo('node' in resolved ? resolved.node : resolved.parameter)?.typeInfo
   }
 
   /** TODO: Add docs */

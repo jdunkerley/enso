@@ -1,5 +1,6 @@
 /** @file The function frame of a node: a lambda argument whose body is shown as nodes. */
 import { Ast } from '@/util/ast'
+import type { AstId } from '@/util/ast/abstract'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
 const LAMBDA_OPERATOR = '->'
@@ -41,8 +42,12 @@ export interface FunctionFrame {
   lambda: Ast.OprApp
   lambdaId: ExternalId
   inputs: FrameInput[]
+  /**
+   * The lines of the body that are nodes. A last line that is the bare name of a value of the
+   * function (see {@link FrameResult}) is none: it is drawn as the edge from that value to `return`.
+   */
   body: FrameBodyNode[]
-  /** The last body line: the frame's output. */
+  /** The last body line that is a node. */
   output: FrameBodyNode | undefined
   /** What feeds the frame's `return`. */
   result: FrameResult
@@ -50,14 +55,24 @@ export interface FunctionFrame {
   isBlock: boolean
   /** The body when it is an indented block: the block its lines are in. */
   block: Ast.BodyBlock | undefined
+  /** The body of the innermost lambda: the block, or the one expression on the call's line. */
+  bodyAst: Ast.Expression
 }
 
 /**
- * What the function returns: the node of its last line when that line is an expression, or
- * nothing (the function returns `Nothing`) when the last line is an assignment or a local
- * function's definition.
+ * What the function returns, and so what is wired to the frame's `return`:
+ * - `node`: its last line is an expression, drawn as a node (`id`, the node's id);
+ * - `name`: its last line is the bare name of one of its own values, a line's or a parameter's. The
+ *   line is drawn as no node: `binding` is what the edge into `return` starts at (the identifier a
+ *   line binds, or what a parameter's edges start at, see {@link FrameInput.source}), and `line` is
+ *   that last line;
+ * - `none`: its last line is an assignment or a local function's definition, so it returns `Nothing`
+ *   and nothing is wired to `return`.
  */
-export type FrameResult = { kind: 'node' } | { kind: 'none' }
+export type FrameResult =
+  | { kind: 'node'; id: ExternalId }
+  | { kind: 'name'; name: string; binding: AstId; line: Ast.Statement | Ast.Expression }
+  | { kind: 'none' }
 
 /**
  * The lambda `ast` is, if it is `param -> body` with a parameter and a body, however deeply it is
@@ -143,32 +158,75 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
   }
   const isBlock = body instanceof Ast.BodyBlock
   const statements = body instanceof Ast.BodyBlock ? [...body.statements()] : undefined
-  const nodes: FrameBodyNode[] =
-    statements ?
-      statements.flatMap((statement) => bodyNode(statement) ?? [])
-    : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
-  const output = nodes[nodes.length - 1]
   // The block returns the value of its last statement: an assignment, or a local function's
   // definition (which is no node), returns `Nothing`.
   const last = statements ? statements[statements.length - 1] : body
+  const lines: FrameBodyNode[] =
+    statements ?
+      statements.flatMap((statement) => bodyNode(statement) ?? [])
+    : [{ expression: body, binding: undefined, externalId: body.externalId, outerAst: body }]
+  const lastLine = lines[lines.length - 1]
+  const returned =
+    (
+      lastLine != null &&
+      last != null &&
+      lastLine.outerAst.id === last.id &&
+      !(last instanceof Ast.Assignment)
+    ) ?
+      lastLine
+    : undefined
+  const named = returned && returnedName(returned, lines.slice(0, -1), inputs)
+  const nodes = named ? lines.slice(0, -1) : lines
   return {
     lambda,
     lambdaId: lambda.externalId,
     inputs,
     body: nodes,
-    output,
+    output: nodes[nodes.length - 1],
     result:
-      (
-        output != null &&
-        last != null &&
-        output.outerAst.id === last.id &&
-        !(last instanceof Ast.Assignment)
-      ) ?
-        { kind: 'node' }
+      named ? named
+      : returned ? { kind: 'node', id: returned.externalId }
       : { kind: 'none' },
     isBlock,
     block: body instanceof Ast.BodyBlock ? body : undefined,
+    bodyAst: body,
   }
+}
+
+/**
+ * The value of the function a returned line names, when the line is a bare name: the last line
+ * above it that binds the name, else the last parameter that does. A name of neither (a value from
+ * outside the function, or no value at all) is an expression like any other, drawn as a node.
+ */
+function returnedName(
+  returned: FrameBodyNode,
+  linesAbove: readonly FrameBodyNode[],
+  inputs: readonly FrameInput[],
+): (FrameResult & { kind: 'name' }) | undefined {
+  const expression = returned.expression
+  if (!(expression instanceof Ast.Ident)) return undefined
+  const name = expression.code()
+  if (Ast.isTypeOrConsIdentifier(name)) return undefined
+  const found = (binding: AstId) =>
+    ({ kind: 'name', name, binding, line: returned.outerAst }) as const
+  for (const line of [...linesAbove].reverse()) {
+    const pattern = line.outerAst instanceof Ast.Assignment ? line.outerAst.pattern : undefined
+    const binding = pattern && identNamed(pattern, name)
+    if (binding) return found(binding.id)
+  }
+  for (const input of [...inputs].reverse())
+    if (identNamed(input.pattern, name)) return found(input.source.id)
+  return undefined
+}
+
+/** The identifier `name` in a pattern, if the pattern holds it. */
+function identNamed(pattern: Ast.Ast, name: string): Ast.Ident | undefined {
+  let found: Ast.Ident | undefined
+  Ast.visitRecursive(pattern, (ast) => {
+    if (found == null && ast instanceof Ast.Ident && ast.code() === name) found = ast
+    return found == null
+  })
+  return found
 }
 
 /** The frame of a node's expression: the first lambda-literal argument of its outermost call. */

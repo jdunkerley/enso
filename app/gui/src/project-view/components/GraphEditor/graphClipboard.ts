@@ -1,4 +1,5 @@
-import type { Node } from '$/providers/openedProjects/graph'
+import type { Node, NodeId } from '$/providers/openedProjects/graph'
+import { METHOD_TARGET, type CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
 import type { CopiedNode } from '@/components/GraphEditor/copiedNode'
 import {
   parseTsvData,
@@ -41,9 +42,20 @@ const plainTextDecoder: ClipboardDecoder<CopiedNode[]> = {
   decode: async (blob) => [{ expression: await blob.text() }],
 }
 
-/** A composable for handling copying and pasting nodes in the GraphEditor. */
+/**
+ * A composable for handling copying and pasting nodes in the GraphEditor. `pasteTarget` says where
+ * pasted nodes are written (the method when not given), and, when they cannot be placed at the
+ * pointer, the node they are placed `below`.
+ */
 export function useGraphEditorClipboard(
-  createNodes: (nodesOptions: Iterable<NodeCreationOptions>) => void,
+  createNodes: (
+    nodesOptions: Iterable<NodeCreationOptions>,
+    inSameEdit?: undefined,
+    target?: CreationTarget,
+  ) => void,
+  pasteTarget: () => { target: CreationTarget; below?: NodeId | undefined } = () => ({
+    target: METHOD_TARGET,
+  }),
 ) {
   /** Copy the content of the specified nodes to the clipboard, in the order provided. */
   async function copyNodesToClipboard(nodes: Node[]): Promise<void> {
@@ -65,18 +77,24 @@ export function useGraphEditorClipboard(
     }
     const firstNodePos = clipboardData[0]!.metadata?.position ?? { x: 0, y: 0 }
     const originPos = new Vec2(firstNodePos.x, firstNodePos.y)
+    const { target, below } = pasteTarget()
     createNodes(
       clipboardData.map(({ expression, binding, documentation, metadata }) => {
         const pos = metadata?.position
         const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
         return {
-          placement: { type: 'mouseRelative', posOffset: relativePos },
+          placement:
+            below != null ?
+              { type: 'source', node: below }
+            : { type: 'mouseRelative', posOffset: relativePos },
           expression,
           binding,
           metadata,
           documentation,
         }
       }),
+      undefined,
+      target,
     )
   }
 

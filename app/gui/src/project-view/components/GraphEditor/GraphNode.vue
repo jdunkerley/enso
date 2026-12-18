@@ -102,8 +102,8 @@ const primaryApplication = computed(() => props.node.primaryApplication)
 const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
 /**
  * The node is a line of a function frame's lambda. It is edited, moved, selected and connected as
- * any node; what it cannot do is listed where it is refused (entered, collapsed, recorded, and, for
- * now, a node created from it).
+ * any node, and nodes are created from it as from any node; what it cannot do is listed where it is
+ * refused (entered, collapsed, recorded).
  */
 const inFrame = computed(() => props.node.frameHost != null)
 
@@ -683,11 +683,10 @@ const hasMultiSelection = computed(() => selectionSize.value > 1)
 
 /**
  * What a line of a function frame does not offer: it is not entered or collapsed (it is part of its
- * host's code), tidy up leaves the lines of a frame as they are, and no node is created from it yet.
+ * host's code), and tidy up leaves the lines of a frame as they are.
  */
 const NOT_IN_FRAME = new Set<DisplayableActionName>([
   'component.enterNode',
-  'component.createNewNode',
   'components.collapse',
   'components.tidyUp',
 ])
@@ -752,7 +751,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <GraphVisualization
       v-bind="visualization"
       :panelTop="visualizationPanelTop"
-      @createNodes="!inFrame && emit('createNodes', $event)"
+      @createNodes="emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
     <GraphNodeComment
@@ -771,7 +770,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       <div
         :class="{ content: true, dragged: isDragged }"
         :style="contentNodeStyle"
-        @pointerdown.capture="!inFrame && popOutDrag.pointerdown($event)"
+        @pointerdown.capture="popOutDrag.pointerdown($event)"
         v-on="pointerEvents"
         @pointerenter="((nodeHovered = true), updateNodeHover($event))"
         @pointerleave="((nodeHovered = false), updateNodeHover(undefined))"
