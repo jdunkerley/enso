@@ -151,6 +151,54 @@ After review round 2 of #1005:
   it had or reads as the same code, and the value is found by its id or else by
   its name.)
 
+After real-engine run 2 and review round 3 of #1005:
+
+- A line with no name that is changed in the code editor is a new line to the
+  graph (its expression has a new id). A node whose browser was opened from the
+  returned line before such a change is not written: the value it was made from
+  is no longer there, and a message says so. (The old line stays in the module,
+  still naming the block as its parent; a line is looked up among the block's
+  own lines.) Any exception inside the edit that creates nodes writes nothing,
+  is logged, and is told to the user as a refusal.
+- A second press on the output port an edge was started from (a double click, or
+  two clicks further apart) makes a node from the port, placed as with Enter and
+  the "add component" button: below its source, in a frame down the column. It
+  is no drop of the edge at the pointer. This holds on the main graph too.
+- What a call calls is read, in this order, from a function of the module (as
+  the node's widgets read it), from what the engine reports, and, for a call the
+  engine has said nothing of (it has not run, or its receiver failed), from the
+  methods of that name in the suggestion database: the method of the receiver's
+  type when that is known, else every method of the name when they all give the
+  function the same parameter. A receiver written as a type or module is not
+  read by name. With nothing known the move is still refused, and the message
+  says what to do: run the component first, or move the function to the end of
+  the call by hand. The widgets and the frame match a call's arguments to its
+  parameters through one function.
+- A function given by name is not moved behind a later argument of its own name
+  (`wrap f=(x-> x + 1) f=10`): the two would change places in the call chain.
+  Behind arguments of other names it moves freely and needs nothing known of the
+  call.
+- An edge whose end is lifted and dropped on empty space (of its frame, or of
+  the graph) is not disconnected at the drop. It is hidden while the browser is
+  open, and disconnected in the edit that creates the node: one undo step, and a
+  creation that is refused leaves the connection. A browser that is cancelled
+  disconnects it, as the drop used to. This holds on the main graph too.
+- Pasted nodes read each other by the names they were copied with, each renamed
+  once: `x = 1` and `x1 = x + 1` pasted where `x` is taken become `x1 = 1` and
+  `x2 = x1 + 1`. This was wrong on the main graph too.
+- Nodes pasted together go down until every one of them is clear of every line
+  of the frame. Pasted with a line of a frame selected and the pointer outside
+  that frame, they are placed from where a node made from that line would go,
+  keeping their arrangement, as at the pointer.
+- A draft carried over a restart finds its source again by what it was: a
+  parameter by its place in the function (if it still has the name), a line by
+  its name and the code of its expression, when exactly one line of the block
+  has both. A name alone is not enough: a line of the function may bind its
+  parameter's name, and a name may be given to another line during the restart.
+  Code is compared token by token, with text literals as written: spacing
+  between tokens is not part of it, spacing inside a text is. After a restart an
+  edge whose end was lifted to open the browser stays connected.
+
 Not built: a node is placed with an estimated width (300 px). A node that turns
 out wider can overlap a neighbour on the same row once measured. In a frame this
 needs a node put at the pointer left of another on its row (a node made from a
