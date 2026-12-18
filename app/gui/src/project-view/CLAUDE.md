@@ -194,6 +194,22 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   (`staleFrameMetadata.ts`, counted from the last change; never while its code
   has a syntax error) loses its `frame` metadata. Editing the lambda in the code
   editor passes through states without one, and the frame survives those.
+- **Creating a function**: an unset argument whose declared type is a function
+  type (`functionTypeParameters` in `graph/newFunction.ts`: an arrow outside
+  every bracket) shows a `+` after its quiet name
+  (`widgets/WidgetFunctionCreate.vue`), only where the function would be the
+  node's frame (the node's outermost call, no frame yet, not a body line).
+  Pressing it writes the pass-through lambda (`item-> item`,
+  `accumulator-> item-> accumulator`: names from the named function type, else
+  `x`, `y`, `z`; a name a node of the graph has takes a number) through the
+  widget update every argument value goes through, and marks the frame open in
+  the same edit (`graph.createNodeFrame`), so one undo removes both. Writing an
+  argument usually **replaces the node's root expression**, whose metadata is a
+  copy made during the edit: the flag is set on the root the line has after the
+  write, and `GraphDb.updateNodeStructure` reads the frame's flag again when a
+  node's root is replaced, since no metadata update reports what an edit wrote
+  into a new root. Anything else written into a node's metadata in the same edit
+  as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

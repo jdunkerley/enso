@@ -344,9 +344,29 @@ values and types already come from the call sample through `getExpressionInfo`.
 ### Creating the lambda
 
 A widget for an argument whose type is a function and whose value is missing
-draws the `+`. The suggestion database gives the parameter names of a named
-function type. The edit that writes the lambda also sets `frame: { open }`, so
-one undo removes both.
+draws the `+` (`WidgetFunctionCreate.vue`). The suggestion database gives the
+parameter names of a named function type. The edit that writes the lambda also
+sets `frame: { open }`, so one undo removes both (`graph.createNodeFrame`).
+
+- **Where the `+` is.** Only where the function would be the node's frame: an
+  argument of the node's outermost call, on a node that has no frame yet and is
+  not itself a line of a frame. A function type is a declared type with an arrow
+  outside every bracket; a union with a function member
+  (`Filter_Condition | (Any -> Boolean)`) and a bare `Function` are not, and
+  such an argument is drawn as any unset argument.
+- **The argument's name is quiet** beside the `+`: a required function argument
+  is not drawn as a missing value. It is still a port: a function from another
+  node can be connected to it.
+- **Names.** A parameter whose name a node of the graph already has takes the
+  first free number (`item1`), as does a second parameter of the same name: the
+  new function shadows nothing. The parameters of other nodes' functions are not
+  in scope and do not count, so two `map`s both get `item`.
+- **Its place in the call** is where the widget update of any argument puts a
+  value: positional when the arguments before it are set, by name otherwise
+  (`prices.fold function=accumulator-> item-> accumulator`). When an argument
+  already follows it, the lambda is put in parentheses
+  (`prices.map (item-> item) on_problems=..Ignore`), since an unparenthesised
+  lambda takes everything after its arrow.
 
 ### Protocol and engine
 
