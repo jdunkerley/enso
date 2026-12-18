@@ -1930,6 +1930,43 @@ test('nodes pasted into a frame where the first must be renamed read each other 
   expect(code()).toContain('        x2 = 1\n        x3 = x2 + 1\n        y1 = x2 + x3\n')
 })
 
+// --- Paste does not depend on the order the nodes were selected in ---
+
+/** `y = x + 1` selected before `x = 1`: copied, and so pasted, in that order. */
+const COPIED_READER_FIRST: NodeCreationOptions[] = [
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 600) },
+    expression: 'x + 1',
+    binding: 'y',
+  },
+  { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression: '1', binding: 'x' },
+]
+
+test('a node pasted before the node it reads still reads that node’s copy, on the graph', async () => {
+  const { creation, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED_READER_FIRST)
+  // `x` is taken, so its copy is `x1`: the copy of `y` reads `x1`, written above it.
+  expect(code()).toContain('    x1 = 1\n    y1 = x1 + 1\n')
+})
+
+test('a node pasted before the node it reads still reads that node’s copy, in a frame', async () => {
+  const { creation, inFrame, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED_READER_FIRST, undefined, inFrame)
+  expect(code()).toMatch(/ {8}(x\d) = 1\n {8}y\d? = \1 \+ 1\n/)
+})
+
+test('nodes pasted in any order are written so that each stands below those it reads', async () => {
+  const { creation, code } = await frameOf(BLOCK)
+  // The names are free here (a copy is given a new one all the same): the order is at stake.
+  const at = (y: number) => ({ type: 'fixed' as const, position: new Vec2(500, y) })
+  creation.createNodes([
+    { placement: at(700), expression: 'b + a', binding: 'c' },
+    { placement: at(600), expression: 'a + 1', binding: 'b' },
+    { placement: at(500), expression: '1', binding: 'a' },
+  ])
+  expect(code()).toContain('    a1 = 1\n    b1 = a1 + 1\n    c1 = b1 + a1\n')
+})
+
 // --- S5. Nodes pasted together are moved until every one of them is clear of every line ---
 
 test('nodes pasted one above the other onto a line go down until the highest of them is clear too', async () => {

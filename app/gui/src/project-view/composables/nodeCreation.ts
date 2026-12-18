@@ -410,34 +410,41 @@ export function useNodeCreation(
             )
           : undefined
         if (host != null && places == null) return Err('The function frame is not open.')
-        parsed.forEach(({ options: placed, rhs }, index) => {
+        // The node that continues what a function returns is its returned line: it has no name.
+        const returnedIndex = settled?.insertion.kind === 'continueResult' ? parsed.length - 1 : -1
+        // Every name first, then the code: a copied node may read one that comes after it in the
+        // list (the nodes are copied in the order they were selected in), and reads it by the
+        // name that one is given here.
+        const names = parsed.map(({ options, rhs }, index) => {
+          if (index === returnedIndex) return undefined
+          const ident = getIdentifier(rhs, options, unavailable())
+          createdIdentifiers.add(ident)
+          identifiers.push(ident)
+          if (options.binding && isIdentifier(options.binding) && options.binding !== ident)
+            identifiersRenameMap.set(options.binding, ident)
+          return ident
+        })
+        // For the same reason the lines are written so that each stands below those it reads.
+        const order = inDependencyOrder(copiedNodesRead(parsed, returnedIndex))
+        const lines = parsed.map(({ options: placed, rhs }, index) => {
           const place = places?.[index]
           const options =
             place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
           assert(placed.metadata?.position != null, 'Node should already be placed')
           const id = asNodeId(rhs.externalId)
-          // The node that continues what a function returns is its returned line: it has no name.
-          const returned =
-            settled?.insertion.kind === 'continueResult' && index === parsed.length - 1
-          if (returned) {
-            rhs.setNodeMetadata(options.metadata ?? {})
-            const statement = Ast.ExpressionStatement.new(rhs, {
-              edit,
-              documentation: options.documentation,
-            })
-            afterCreation(edit, statement, undefined, options, identifiersRenameMap)
-            statements.push(statement)
-          } else {
-            const ident = getIdentifier(rhs, options, unavailable())
-            createdIdentifiers.add(ident)
-            identifiers.push(ident)
-            statements.push(
-              newAssignmentNode(edit, ident, rhs, options, identifiersRenameMap).rootExpression,
-            )
-          }
+          const ident = names[index]
+          rhs.setNodeMetadata(options.metadata ?? {})
+          const { documentation } = options
+          const statement =
+            ident != null ?
+              Ast.Assignment.new(ident, rhs, { edit, documentation })
+            : Ast.ExpressionStatement.new(rhs, { edit, documentation })
+          afterCreation(edit, statement, options, identifiersRenameMap)
           created.add(id)
           graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
+          return statement
         })
+        for (const index of order) statements.push(lines[index]!)
         // What must bind the name the new lines read their source by, once they are written.
         let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined
         if (frame && settled && hostExpression?.isExpression()) {
@@ -509,19 +516,16 @@ export function useNodeCreation(
   function afterCreation(
     edit: Ast.MutableModule,
     assignment: Ast.MutableAssignment | Ast.MutableExpressionStatement,
-    ident: Ast.Identifier | undefined,
     options: NodeCreationOptions,
-    identifiersRenameMap: Map<Ast.Identifier, Ast.Identifier>,
+    /** What every copied node that was given another name is called now (see `createNodes`). */
+    identifiersRenameMap: ReadonlyMap<Ast.Identifier, Ast.Identifier>,
   ) {
     // When nodes are copied, we need to substitute original names with newly assigned.
-    if (options.binding && ident != null) {
-      if (isIdentifier(options.binding) && options.binding !== ident)
-        identifiersRenameMap.set(options.binding, ident)
-    }
     // Every name of the new node's code is one it was copied with: it is renamed once, to what
     // the node copied under that name is called now. Renaming name by name would rename a name
     // twice when one node's new name is another's old one (`x` pasted as `x1` beside a node copied
-    // as `x1`, itself pasted as `x2`: `x + 1` must become `x1 + 1`, not `x2 + 1`).
+    // as `x1`, itself pasted as `x2`: `x + 1` must become `x1 + 1`, not `x2 + 1`). The map is
+    // complete before the first node is rewritten: a node may read one that is created after it.
     if (identifiersRenameMap.size > 0) {
       Ast.visitRecursive(assignment.expression, (ast) => {
         if (!(ast instanceof Ast.MutableIdent)) return
@@ -581,21 +585,6 @@ export function useNodeCreation(
     }
   }
 
-  function newAssignmentNode(
-    edit: Ast.MutableModule,
-    ident: Ast.Identifier,
-    rhs: Ast.Owned<Ast.MutableExpression>,
-    options: NodeCreationOptions,
-    identifiersRenameMap: Map<Ast.Identifier, Ast.Identifier>,
-  ) {
-    rhs.setNodeMetadata(options.metadata ?? {})
-    const { documentation } = options
-    const assignment = Ast.Assignment.new(ident, rhs, { edit, documentation })
-    afterCreation(edit, assignment, ident, options, identifiersRenameMap)
-    const id = asNodeId(rhs.externalId)
-    return { rootExpression: assignment, id }
-  }
-
   function getIdentifier(
     expr: Ast.Ast,
     options: NodeCreationOptions,
@@ -618,6 +607,48 @@ const UNEXPECTED = 'Something unexpected happened; nothing was changed.'
 const NOTHING_PARSED = 'No expression to create a component from.'
 const SOURCE_UNREADABLE =
   'The value it was made from can no longer be read by its name where the component would be written.'
+
+/**
+ * For each node to create, the others of the list whose value its code reads, by the name each was
+ * copied with (`binding`; only copied nodes have one). The node at `returnedIndex` has no name, so
+ * none reads it. As the renaming does, this goes by every identifier of the code.
+ */
+function copiedNodesRead(
+  nodes: readonly { options: NodeCreationOptions; rhs: Ast.Expression }[],
+  returnedIndex: number,
+): Set<number>[] {
+  const copiedAs = new Map<string, number>()
+  nodes.forEach(({ options }, index) => {
+    if (options.binding && index !== returnedIndex) copiedAs.set(options.binding, index)
+  })
+  return nodes.map(({ rhs }, index) => {
+    const read = new Set<number>()
+    if (copiedAs.size > 0)
+      Ast.visitRecursive(rhs, (ast) => {
+        const other = ast instanceof Ast.Ident ? copiedAs.get(ast.code()) : undefined
+        if (other != null && other !== index) read.add(other)
+      })
+    return read
+  })
+}
+
+/**
+ * The indices of `reads` in an order in which each comes after those it reads, otherwise as they
+ * are: nodes that read none of the others keep their order (so the order is unchanged for nodes
+ * that are not copies), and nodes that read each other in a circle keep theirs.
+ */
+function inDependencyOrder(reads: readonly ReadonlySet<number>[]): number[] {
+  const order: number[] = []
+  const visited = new Set<number>()
+  const visit = (index: number) => {
+    if (visited.has(index)) return
+    visited.add(index)
+    for (const read of [...(reads[index] ?? [])].sort((a, b) => a - b)) visit(read)
+    order.push(index)
+  }
+  reads.forEach((_, index) => visit(index))
+  return order
+}
 
 function continuation(insertion: FrameInsertion | undefined) {
   return insertion?.kind === 'continueResult' ? insertion : undefined
