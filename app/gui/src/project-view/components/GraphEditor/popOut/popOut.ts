@@ -1,6 +1,6 @@
 import type { GraphStore } from '$/providers/openedProjects/graph'
 import type { CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
-import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
+import { sameBlock, type MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import {
   requiredImportsByProjectPath,
@@ -90,7 +90,7 @@ function defineBefore(edit: Ast.MutableModule, ident: Ast.Identifier, ancestors:
 /** The pop-out action: `popOut(portId, argName, argType, position)`; shows a toast on failure. */
 export function usePopOut(deps: {
   module: ToValue<Pick<ModuleStore, 'ast'>>
-  graph: ToValue<Pick<GraphStore, 'db'>>
+  graph: ToValue<Pick<GraphStore, 'db' | 'blockAt'>>
   suggestionDb: ToValue<SuggestionDb>
   projectNames: Pick<ProjectNameStore, 'parseProjectPathRaw' | 'serializeProjectPathForBackend'>
   createNodes: NodeCreation['createNodes']
@@ -122,6 +122,14 @@ export function usePopOut(deps: {
     /** Where the new node's line is written: the block of the node the argument is popped out of. */
     creationTarget?: CreationTarget,
   ): void {
+    // An argument of a line of a function frame dropped outside its frame is not popped out, as an
+    // edge from a value of the frame dropped there creates no node (`handleEdgeDrop`): the new node
+    // would be a line of the function, drawn in the frame and not where it was dropped.
+    if (
+      creationTarget?.block.kind === 'frame' &&
+      !sameBlock(creationTarget.block, toValue(deps.graph).blockAt(position))
+    )
+      return
     const port = toValue(deps.module).ast?.tryGet(portId)
     if (!port?.isExpression()) return
     // The value is the expression inside any parentheses; the parentheses go with it.
