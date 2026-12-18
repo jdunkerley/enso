@@ -1868,6 +1868,9 @@ test.describe('Function frames: the host edge', () => {
 
   // A chip is the function's input, not the node: a click on it selects nothing (and clears what was
   // selected), and does not drag the host. A click elsewhere on the row is a click on the node.
+  // A drag from a chip draws the parameter's edge: released on the frame's empty space it opens the
+  // component browser for a new node (`frameAdding.spec.ts`), which is cancelled here. The browser
+  // pans the view, so the host is compared with another node, not with the page.
   for (const hostSelected of [false, true]) {
     test(
       'a click on a parameter chip, then Delete and Backspace, deletes nothing' +
@@ -1883,15 +1886,25 @@ test.describe('Function frames: the host edge', () => {
         const before = await moduleCode(page)
         for (const chip of await frameInputs(node).all()) {
           const c = (await chip.boundingBox())!
-          const nodeBefore = (await node.boundingBox())!
+          const other = editorPage.locateNodes('rate')
+          const offset = async () => {
+            const host = (await node.boundingBox())!
+            const reference = (await other.boundingBox())!
+            return [Math.round(host.x - reference.x), Math.round(host.y - reference.y)]
+          }
+          const offsetBefore = await offset()
           await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2)
           await page.mouse.down()
           await page.mouse.move(c.x + c.width / 2 + 40, c.y + c.height / 2 + 40, { steps: 4 })
           await page.mouse.up()
           await expect(selectedNodes(page)).toHaveCount(0)
-          // The node was not dragged.
-          const nodeAfter = (await node.boundingBox())!
-          expect([nodeAfter.x, nodeAfter.y]).toEqual([nodeBefore.x, nodeBefore.y])
+          await expect(componentBrowser(page)).toBeVisible()
+          await page.keyboard.press('Escape')
+          await expect(componentBrowser(page)).toBeHidden()
+          // The node was not dragged (polled: the two boxes are read while the view still moves).
+          await expect.poll(offset).toEqual(offsetBefore)
+          // The chip may have moved with the view.
+          await chip.scrollIntoViewIfNeeded()
           await chip.click()
           await expect(selectedNodes(page)).toHaveCount(0)
           await page.keyboard.press(DELETE_KEY)

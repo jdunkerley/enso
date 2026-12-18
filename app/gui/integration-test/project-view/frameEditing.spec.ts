@@ -909,9 +909,10 @@ test.describe('copying', () => {
     await bodyNode(page, 'gross').locator('.grab-handle').click()
     await expect(selectedNodes(page)).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+c')
-    // Nothing selected and the pointer over the graph, left of everything: with a line of the
+    // Nothing selected and the pointer over the canvas, below the frame at its left: with a line of the
     // frame still selected the paste would go into the frame (`frameAdding.spec.ts`).
-    await page.mouse.click(40, 400)
+    const frameBox = await boxOf(frame(page).first())
+    await page.mouse.click(Math.max(20, frameBox.x - 150), frameBox.y + frameBox.height + 150)
     await expect(selectedNodes(page)).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+v')
     await expect(locate.graphNode(page)).toHaveCount(nodes + 1)
