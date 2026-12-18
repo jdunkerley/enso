@@ -3,6 +3,7 @@
  * and one undo step, and the frame's state is not dropped as that of a node without a lambda.
  */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { newFunctionCode } from '$/providers/openedProjects/graph/newFunction'
 import { FRAME_METADATA_SETTLE_MS } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -113,4 +114,31 @@ test('a write that fails leaves no frame and no function', async () => {
   await nextTick()
   expect(code()).toBe('prices.map')
   expect(host().node.frame).toBeUndefined()
+})
+
+const SCOPES = `main =
+    prices = [12.5, 8, 20]
+    item n = n + 1
+    other = prices.map element-> element
+    result = prices.map
+    result
+`
+
+test('a name is taken when the method binds it where the function is written', async () => {
+  const from = SCOPES.lastIndexOf('prices.map')
+  const span = { host: SourceRange.unsafeFromBounds(from, from + 'prices.map'.length) }
+  const { store } = setupFrameStore(SCOPES, span, 'host', undefined, undefined, true)
+  await nextTick()
+  const taken = (name: string) => store.db.isNameBoundInMethodScope(name)
+  // A line of the method, and a function defined in it, which is no node of the graph.
+  expect(taken('prices')).toBe(true)
+  expect(taken('item')).toBe(true)
+  expect(store.db.getIdentDefiningNode('item')).toBeUndefined()
+  // The parameter of that function and of another node's function are not in scope here.
+  expect(taken('n')).toBe(false)
+  expect(taken('element')).toBe(false)
+  expect(taken('missing')).toBe(false)
+  const MAP = '(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any'
+  expect(newFunctionCode(MAP, taken)).toBe('item1-> item1')
+  expect(newFunctionCode(MAP.replace('item', 'element'), taken)).toBe('element-> element')
 })

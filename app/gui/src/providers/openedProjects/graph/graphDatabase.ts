@@ -26,7 +26,7 @@ import {
 import { Ast } from '@/util/ast'
 import type { AstId, NodeMetadata } from '@/util/ast/abstract'
 import { isAstId, MutableModule } from '@/util/ast/abstract'
-import { analyzeBindings, type BindingInfo } from '@/util/ast/bindings'
+import { analyzeBindings, isBoundInScopeOf, type BindingInfo } from '@/util/ast/bindings'
 import { frameBodyNodeFromAst, inputNodeFromAst, nodeFromAst, nodeRootExpr } from '@/util/ast/node'
 import { sanitizeCachedAppearance, type ValidCachedAppearance } from '@/util/cachedAppearance'
 import { arrayEquals, tryGetIndex } from '@/util/data/array'
@@ -897,8 +897,28 @@ export class GraphDb {
     }
   }
 
+  /** The method whose bindings were last analysed ({@link updateBindings}). */
+  private boundMethod: Ast.FunctionDef | undefined
+
+  /**
+   * Whether the method binds the name in its own scope, where its lines read it: a line's name, a
+   * parameter of the method, a function defined in it (which is no node). A name bound inside a
+   * lambda or a local function (another node's function parameter, a line of a frame) is not in
+   * that scope. From the alias analysis of the method.
+   */
+  isNameBoundInMethodScope(ident: string): boolean {
+    const method = this.boundMethod
+    if (method == null) return false
+    for (const bindingId of this.identifierToBindingId.lookup(ident)) {
+      const binding = method.module.tryGet(bindingId)
+      if (binding != null && isBoundInScopeOf(binding, method)) return true
+    }
+    return false
+  }
+
   /** Deeply scan the function to perform alias-analysis. */
   updateBindings(func: Ast.FunctionDef, moduleSource: Pick<SourceDocument, 'text' | 'getSpan'>) {
+    this.boundMethod = func
     const newBindings = analyzeBindings(func, moduleSource)
     for (const id of this.bindings.keys()) {
       if (!newBindings.has(id)) this.bindings.delete(id)

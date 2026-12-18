@@ -18,3 +18,10 @@ export const [provideFunctionInfo, injectFunctionInfo] = createContextStore(
   'Function info',
   identity<FunctionInfo>,
 )
+
+/** The ids of the prefix applications a call is made of: the call and each application under it. */
+export function prefixCallsOf(call: Ast.Ast): Set<Ast.AstId> {
+  const ids = new Set<Ast.AstId>([call.id])
+  for (let ast = call; ast instanceof Ast.App; ast = ast.function) ids.add(ast.function.id)
+  return ids
+}

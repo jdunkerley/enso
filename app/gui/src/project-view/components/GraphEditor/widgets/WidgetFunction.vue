@@ -26,11 +26,10 @@ import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
 } from '@/components/GraphEditor/widgets/WidgetFunction/widgetFunctionCallInfo'
-import { injectFunctionInfo, provideFunctionInfo } from '@/providers/functionInfo'
+import { injectFunctionInfo, prefixCallsOf, provideFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { assert, assertUnreachable } from '@/util/assert'
 import { Ast } from '@/util/ast'
-import type { AstId } from '@/util/ast/abstract'
 import {
   ArgumentApplication,
   ArgumentApplicationKey,
@@ -83,15 +82,7 @@ watchEffect((onCleanup) => {
 
 provideFunctionInfo(
   proxyRefs({
-    prefixCalls: computed(() => {
-      const ids = new Set<AstId>([props.input.value.id])
-      let ast: any = props.input.value
-      while (ast instanceof Ast.App) {
-        ids.add(ast.function.id)
-        ast = ast.function
-      }
-      return ids
-    }),
+    prefixCalls: computed(() => prefixCallsOf(props.input.value)),
     callInfo: methodCallInfo,
     outputType,
     subject,

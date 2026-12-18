@@ -13,6 +13,26 @@ export interface BindingInfo {
   usages: Set<Ast.AstId>
 }
 
+/**
+ * Whether the binding (a pattern's identifier, a parameter, a function's name) is in the scope of
+ * `func`'s own body: what a line of that body can name. A parameter of `func` and the name of a
+ * function defined in its body are; what is bound inside a lambda or inside a function defined in
+ * the body (its parameters, its lines) is not.
+ */
+export function isBoundInScopeOf(binding: Ast.Ast, func: Ast.FunctionDef): boolean {
+  let child = binding
+  for (let parent = child.parent(); parent != null; child = parent, parent = parent.parent()) {
+    if (parent.id === func.id) return true
+    // The name of a function is bound around it; its parameters and lines inside it.
+    if (parent instanceof Ast.FunctionDef && parent.name.id !== child.id) return false
+    if (parent instanceof Ast.OprApp) {
+      const operator = parent.operator
+      if (operator.ok && operator.value.code() === '->') return false
+    }
+  }
+  return false
+}
+
 /** Find variables bound in the function, and their usages. */
 export function analyzeBindings(
   func: Ast.FunctionDef,

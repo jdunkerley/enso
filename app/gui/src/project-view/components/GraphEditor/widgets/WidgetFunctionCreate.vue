@@ -2,17 +2,15 @@
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { newFunctionCode } from '$/providers/openedProjects/graph/newFunction'
+import { Score, defineWidget, widgetProps } from '$/providers/openedProjects/widgetRegistry'
 import {
-  Score,
-  WidgetInput,
-  defineWidget,
-  widgetProps,
-} from '$/providers/openedProjects/widgetRegistry'
+  functionWouldBeFrame,
+  isEmptyFunctionArgument,
+} from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createMatch'
 import { injectFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { ArgumentInfoKey } from '@/util/callTree'
-import { functionTypeParameters } from '@/util/typeText'
 import { Err } from 'enso-common/src/utilities/data/result'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -26,11 +24,11 @@ const tree = injectWidgetTree()
  */
 function create() {
   const hostId = tree.externalId
-  // A name is taken when a node of the graph has it: that is what the new function could shadow.
-  // The parameters of other nodes' functions are not in scope here, so two `map`s both get `item`.
-  const code = newFunctionCode(
-    props.input[ArgumentInfoKey].info.reprType,
-    (name) => graph.db.getIdentDefiningNode(name) != null,
+  // A name is taken when the method binds it where the function is written: a line's name, a
+  // parameter of the method, a function defined in it. The parameters of other nodes' functions
+  // are not in scope here, so two `map`s both get `item`.
+  const code = newFunctionCode(props.input[ArgumentInfoKey].info.reprType, (name) =>
+    graph.db.isNameBoundInMethodScope(name),
   )
   if (hostId == null || code == null) return
   return graph.createNodeFrame(asNodeId(hostId), (edit) => {
@@ -46,17 +44,6 @@ function create() {
 </script>
 
 <script lang="ts">
-/** An unset argument whose declared type is a function type. */
-function isEmptyFunctionArgument(input: WidgetInput): input is WidgetInput & {
-  value: string | undefined
-  [ArgumentInfoKey]: { info: { reprType: string } }
-} {
-  return (
-    WidgetInput.isPlaceholder(input) &&
-    functionTypeParameters(input[ArgumentInfoKey]?.info?.reprType) != null
-  )
-}
-
 /**
  * The `+` of an empty function argument (`prices.map`'s `function`): it stands after the
  * argument's name, where the parameter chips of the frame will be, and pressing it writes a
@@ -72,16 +59,13 @@ export const widgetDefinition = defineWidget(
     // After `WidgetArgumentName` (100), which draws the name around it.
     priority: 104,
     score: (_props, db) => {
-      const tree = injectWidgetTree(true)
-      if (!tree?.externalId) return Score.Mismatch
-      const hostId = asNodeId(tree.externalId)
-      const host = db.nodeIdToNode.get(hostId)
-      if (host == null || host.frameHost != null) return Score.Mismatch
-      if (db.getNodeFrame(hostId) != null) return Score.Mismatch
-      // The call this argument is of: the frame is read off the node's outermost call only.
+      const hostId = injectWidgetTree(true)?.externalId
       const call = injectFunctionInfo(true)
-      const outermost = Ast.unwrapGroups(host.innerExpr)
-      return call?.prefixCalls.has(outermost.id) ? Score.Perfect : Score.Mismatch
+      return (
+          functionWouldBeFrame(db, hostId != null ? asNodeId(hostId) : undefined, call?.prefixCalls)
+        ) ?
+          Score.Perfect
+        : Score.Mismatch
     },
   },
   import.meta.hot,
