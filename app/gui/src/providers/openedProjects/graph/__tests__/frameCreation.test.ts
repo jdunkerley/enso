@@ -14,6 +14,8 @@ import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
+import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
+import * as Y from 'yjs'
 
 /** The spans of `texts` in `code`. */
 function spansIn<T extends Record<string, string>>(code: string, texts: T) {
@@ -373,6 +375,112 @@ test('a node created below its source in a frame is placed among the frame’s l
   expect(place!.y).toBeGreaterThan(grossPlace.y + 32)
   expect(place!.x).toBeGreaterThan(grossPlace.x + 160)
   expect(place!.x).toBeLessThan(layout.rect.width)
+})
+
+test('undoing a node that continued the returned line takes the line’s name back, and the graph follows', async () => {
+  const { creation, at, code, nodeId, store, module, hostId } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  assert('doc' in module)
+  // The app's undo manager: the module's `nodes` map, the user's actions (`ModuleStore`).
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
+  const returned = nodeId('round')
+  const bodyIds = () => store.db.getOpenNodeFrame(hostId)!.body.map((line) => line.externalId)
+  const linesInDb = () =>
+    [...store.db.nodeIdToNode.entries()].filter(([, node]) => node.frameHost === hostId)
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  await nextTick()
+  expect(bodyIds()).toHaveLength(3)
+  // The line that was returned has a name now, and an output port for it.
+  expect(store.db.nodeIdToNode.get(returned)?.pattern?.code()).toBe('node1')
+  expect([...store.db.nodeOutputPorts.lookup(returned)]).toHaveLength(1)
+  undo.undo()
+  await nextTick()
+  await nextTick()
+  expect(code()).toBe(method(BLOCK))
+  // The same node is the returned line again, with no name and no port; the new node is gone.
+  expect(bodyIds()).toHaveLength(2)
+  expect(bodyIds()[1]).toBe(returned)
+  expect(linesInDb()).toHaveLength(2)
+  expect(store.db.nodeIdToNode.get(returned)?.pattern).toBeUndefined()
+  expect([...store.db.nodeOutputPorts.lookup(returned)]).toEqual([])
+  expect(store.frameOutputEdges.map((edge) => edge.sourceNodeId)).toEqual([returned])
+  undo.redo()
+  await nextTick()
+  await nextTick()
+  expect(bodyIds()).toHaveLength(3)
+  expect(store.db.nodeIdToNode.get(returned)?.pattern?.code()).toBe('node1')
+})
+
+test.each([
+  ['a one-line lambda', 'prices.map item-> item * 2'],
+  [
+    'a one-line lambda before a named argument',
+    'prices.map (item-> item * 2) on_problems=..Ignore',
+  ],
+])(
+  'undoing the first line added to %s brings the one-line lambda and its node back',
+  async (_, host) => {
+    const { creation, inFrame, at, code, nodeId, store, module, hostId } = await frameOf(host, {
+      body: 'item * 2',
+    })
+    assert('doc' in module)
+    const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+    for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
+    const linesInDb = () =>
+      [...store.db.nodeIdToNode.entries()]
+        .filter(([, node]) => node.frameHost === hostId)
+        .map(([id]) => id)
+    expect(linesInDb()).toEqual([nodeId('body')])
+    creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+    await nextTick()
+    await nextTick()
+    // The host is the same node, its frame open, with two lines now.
+    expect(store.openFrames.has(hostId)).toBe(true)
+    expect(linesInDb()).toHaveLength(2)
+    undo.undo()
+    await nextTick()
+    await nextTick()
+    expect(code()).toBe(method(host))
+    expect(store.db.nodeIdToNode.has(hostId)).toBe(true)
+    expect(store.openFrames.has(hostId)).toBe(true)
+    expect(store.db.getOpenNodeFrame(hostId)?.isBlock).toBe(false)
+    expect(linesInDb()).toEqual([nodeId('body')])
+    undo.redo()
+    await nextTick()
+    await nextTick()
+    expect(store.openFrames.has(hostId)).toBe(true)
+    expect(linesInDb()).toHaveLength(2)
+  },
+)
+
+test('a frame opened by the user stays open when the first line added to its one-line lambda is undone', async () => {
+  const host = 'prices.map (item-> item * 2) on_problems=..Ignore'
+  const { creation, inFrame, at, code, store, module, hostId } = await frameOf(host)
+  assert('doc' in module)
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
+  // Closed and opened again, as the user opens it: the opening is a step of its own.
+  store.setNodeFrame(hostId, { open: false, call: 1 })
+  await nextTick()
+  undo.stopCapturing()
+  store.setNodeFrame(hostId, { open: true, call: 1 })
+  await nextTick()
+  undo.stopCapturing()
+  expect(store.openFrames.has(hostId)).toBe(true)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  await nextTick()
+  await nextTick()
+  expect(store.db.getOpenNodeFrame(hostId)?.body).toHaveLength(2)
+  undo.stopCapturing()
+  undo.undo()
+  await nextTick()
+  await nextTick()
+  expect(code()).toBe(method(host))
+  expect(store.db.nodeIdToNode.get(hostId)?.frame).toMatchObject({ open: true })
+  expect(store.openFrames.has(hostId)).toBe(true)
 })
 
 test('nodes created in the method are unchanged: no target means the method’s body', async () => {

@@ -98,7 +98,9 @@ function edgeInteractionClick() {
     graph.value.mouseEditedEdge = undefined
     return true
   }
-  if (source != null && sourceNode != targetNode) {
+  // A source that is no node's (a function frame's parameter) has no node to differ from the
+  // target's: dropped on no port, it is a drop on empty space like any other.
+  if (source != null && (sourceNode != targetNode || target == null)) {
     if (target == null) {
       if (graph.value.mouseEditedEdge?.disconnectedEdgeTarget != null)
         disconnectEdge(graph.value.mouseEditedEdge.disconnectedEdgeTarget)

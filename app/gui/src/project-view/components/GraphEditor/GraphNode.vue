@@ -171,6 +171,17 @@ const frameInputNames = computed(
       ?.frame.inputs.map((input) => input.name)
       .join('|') ?? '',
 )
+// What is written before the lambda in the row, for a host with an open frame only: arguments
+// that come to stand before the lambda (a one-line lambda given a second line moves behind the
+// named arguments that followed it) move the chips, with their count, their names and often the
+// row's width unchanged.
+const frameRowBefore = computed(() => {
+  const open = graph.openFrames.get(nodeId.value)
+  if (!open) return ''
+  const code = props.node.innerExpr.code()
+  const lambda = open.frame.lambda.code()
+  return code.endsWith(lambda) ? code.slice(0, -lambda.length) : code
+})
 let measuredChips = 0
 function measureFrameChips() {
   const count = frameInputCount.value
@@ -193,7 +204,13 @@ function measureFrameChips() {
   measuredChips = count
 }
 watch(
-  [() => openFrameLayout.value != null, frameInputCount, frameInputNames, widgetsDomSize],
+  [
+    () => openFrameLayout.value != null,
+    frameInputCount,
+    frameInputNames,
+    frameRowBefore,
+    widgetsDomSize,
+  ],
   () => measureFrameChips(),
   { flush: 'post', immediate: true },
 )

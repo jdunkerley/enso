@@ -122,7 +122,8 @@ export class GraphDb {
 
   private nodeIdToPatternExprIds = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
     const exprs: AstId[] = []
-    if (entry.pattern != null) Ast.visitRecursive(entry.pattern, (ast) => void exprs.push(ast.id))
+    if (entry.pattern != null && inModule(entry.pattern))
+      Ast.visitRecursive(entry.pattern, (ast) => void exprs.push(ast.id))
     return Array.from(exprs, (expr) => [id, expr])
   })
 
@@ -250,7 +251,7 @@ export class GraphDb {
 
   /** Output port bindings of the node. Lists all bindings that can be dragged out from a node. */
   nodeOutputPorts = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
-    if (entry.pattern == null) return []
+    if (entry.pattern == null || !inModule(entry.pattern)) return []
     const ports = new Set<AstId>()
     Ast.visitRecursive(entry.pattern, (ast) => {
       if (this.bindings.has(ast.id)) {
@@ -757,6 +758,13 @@ export class GraphDb {
     argIndex?: number,
     frameHost?: NodeId,
   ) {
+    // The node's line may have left the module while the node keeps its expression: an undo takes
+    // back the name a returned line of a function frame was given (its assignment goes, the
+    // expression returns to its old statement). This effect can run before the scan of the nodes
+    // (`updateNodes`) has given the node its new line, and reading a line that is not in the
+    // module throws, which would end the flush with the graph half-updated. The scan runs in the
+    // same flush and brings this effect back with the new line.
+    if (!inModule(ast)) return
     const newNode =
       frameHost != null ? frameBodyNodeFromAst(ast, frameHost)
       : isInput ? inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
@@ -827,7 +835,11 @@ export class GraphDb {
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
       const updateAst = (field: NodeAstField) => {
-        if (oldNode[field]?.id !== newNode[field]?.id) node[field] = newNode[field] as any
+        // Also when one of the two is absent: an expression that has left the module (a pattern
+        // the line lost with its name) has no id to read, as an absent one has none.
+        const was = oldNode[field]
+        const now = newNode[field]
+        if ((was == null) !== (now == null) || was?.id !== now?.id) node[field] = now as any
       }
       const astFields: NodeAstField[] = ['outerAst', 'pattern', 'rootExpr', 'innerExpr']
       astFields.forEach(updateAst)
@@ -1095,6 +1107,17 @@ export class GraphDb {
     this.bindings.set(bindingId, { identifier: binding, usages: new Set() })
     return node
   }
+}
+
+/**
+ * Whether the expression is in its module still. A node of the graph can hold, until it is scanned
+ * again, a line or a pattern that an edit has taken out of the module: a line that loses its name
+ * keeps its node (an undo of naming the line a function frame returns), and the bindings may be
+ * read again before the node is. Nothing can be read off such an expression (its fields are gone),
+ * so what is derived from it is empty until the scan, which runs in the same flush.
+ */
+function inModule(ast: Ast.Ast): boolean {
+  return ast.module.tryGet(ast.id) != null
 }
 
 /**

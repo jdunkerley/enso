@@ -1017,6 +1017,15 @@ export class MutableApp extends App implements MutableExpression {
   setArgument(value: Owned<MutableExpression>) {
     setNode(this.fields, 'argument', this.claimChild(value))
   }
+  /**
+   * Replace the argument together with its name, spaced as in a new application. (`setArgument`
+   * keeps the spacing of the argument it replaces, which is none after a name's `=`: a positional
+   * argument put in a named one's place would be written against the function.)
+   */
+  setNamedArgument(name: StrictIdentLike | undefined, value: Owned<MutableExpression>) {
+    this.fields.set('nameSpecification', nameSpecification(name))
+    this.fields.set('argument', autospaced(this.claimChild(value)))
+  }
 }
 export interface MutableApp extends App, MutableExpression {
   get function(): MutableExpression

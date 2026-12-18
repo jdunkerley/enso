@@ -41,10 +41,9 @@ function isLambda(ast: Ast.Ast | undefined): ast is Ast.MutableOprApp {
 }
 
 /**
- * The block of the frame's lambda in `edit`, and the host's call there (`hostExpression`, or what
- * took its place). A lambda written on the call's line (`item-> item * rate`) is rewritten to block
- * form, its expression becoming the block's one line (keeping its id, so the line's node and its
- * metadata stay).
+ * The block of the frame's lambda in `edit`. A lambda written on the call's line
+ * (`item-> item * rate`) is rewritten to block form, its expression becoming the block's one line
+ * (keeping its id, so the line's node and its metadata stay).
  *
  * A block cannot be written inside parentheses, nor before another argument, so the lambda is
  * first made the call's last argument, without its parentheses: `map (item-> item * 2)
@@ -57,12 +56,11 @@ export function frameBodyAsBlock(
   edit: MutableModule,
   frame: FunctionFrame,
   hostExpression: Ast.Expression,
-): Result<{ block: Ast.MutableBodyBlock; host: Ast.Expression }> {
-  if (frame.block) return Ok({ block: edit.getVersion(frame.block), host: hostExpression })
+): Result<Ast.MutableBodyBlock> {
+  if (frame.block) return Ok(edit.getVersion(frame.block))
   const lambda = edit.getVersion(frame.lambda)
   const moved = makeLastArgument(edit, lambda, hostExpression)
   if (!moved.ok) return moved
-  const host = moved.value
   // A lambda of a curried chain written in parentheses (`acc-> (item-> acc + item)`) loses them:
   // the block is the innermost lambda's.
   let innermost: Ast.MutableOprApp = lambda
@@ -75,24 +73,24 @@ export function frameBodyAsBlock(
   }
   const body = innermost.rhs
   if (body == null) return Err('The function has no body.')
-  if (body instanceof Ast.MutableBodyBlock) return Ok({ block: body, host })
+  if (body instanceof Ast.MutableBodyBlock) return Ok(body)
   const block = Ast.BodyBlock.new([], edit)
   block.push(body.take())
   innermost.setRhsBlock(block)
-  return Ok({ block, host })
+  return Ok(block)
 }
 
 /**
  * Make `lambda` the last argument of the call `hostExpression`, outside parentheses, moving the
- * (named) arguments after it before it. See {@link frameBodyAsBlock}. Returns the call: the same
- * expression, or when arguments moved a new one that took its place, with its identity (its
- * external id and metadata: the node it is, and the node's open frame).
+ * (named) arguments after it before it. See {@link frameBodyAsBlock}. The call's applications stay
+ * and exchange their arguments, so the call is the node it was (its id, its metadata, its open
+ * frame), also after an undo.
  */
 function makeLastArgument(
   edit: MutableModule,
   lambda: Ast.MutableOprApp,
   hostExpression: Ast.Expression,
-): Result<Ast.Expression> {
+): Result<void> {
   // The call's applications, outermost first: the last argument's is the first.
   const apps: Ast.MutableApp[] = []
   for (
@@ -103,29 +101,28 @@ function makeLastArgument(
     apps.push(call)
   const index = apps.findIndex((app) => Ast.unwrapGroups(app.argument).id === lambda.id)
   const own = apps[index]
-  const outermost = apps[0]
-  if (own == null || outermost == null)
+  if (own == null)
     return Err('A function written in a call in parentheses cannot be given more lines.')
   if (index === 0) {
     // The last argument already: only its parentheses go.
     if (own.argument.id !== lambda.id) own.argument.replace(lambda.take())
-    return Ok(outermost)
+    return Ok()
   }
   const after = apps.slice(0, index)
   if (after.some((app) => app.argumentName == null))
     return Err('A function followed by another argument cannot be given more lines.')
-  // The arguments in their new order: those that were after the lambda, then the lambda. The
-  // applications are made anew, so that each argument is spaced as its new place needs.
+  // The arguments in their new order, innermost first: those that were after the lambda, then it.
   const moved = [...after].reverse().map((app) => ({
     name: app.argumentName?.code() as Identifier | undefined,
     value: app.argument.take(),
   }))
   moved.push({ name: own.argumentName?.code() as Identifier | undefined, value: lambda.take() })
-  let call: Ast.Owned<Ast.MutableExpression> = own.function.take()
-  for (const { name, value } of moved) call = Ast.App.new(edit, call, name, value)
-  const replacement = call
-  outermost.replaceValue(replacement)
-  return Ok(replacement)
+  const slots = apps.slice(0, index + 1).reverse()
+  slots.forEach((app, slot) => {
+    const { name, value } = moved[slot]!
+    app.setNamedArgument(name, value)
+  })
+  return Ok()
 }
 
 /**
@@ -155,7 +152,7 @@ export function insertFrameStatements(
   }
   const blockResult = frameBodyAsBlock(edit, frame, hostExpression)
   if (!blockResult.ok) return blockResult
-  const { block, host } = blockResult.value
+  const block = blockResult.value
   const lines = block.lines
   let lastIndex = lines.length - 1
   while (lastIndex >= 0 && lines[lastIndex]!.statement == null) lastIndex--
@@ -178,7 +175,7 @@ export function insertFrameStatements(
     })
     block.insert(lastIndex, ...statements)
   }
-  return checkFrameBlock(edit, host)
+  return checkFrameBlock(edit, hostExpression)
 }
 
 /**
