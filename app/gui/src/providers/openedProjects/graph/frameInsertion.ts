@@ -168,8 +168,11 @@ function isSingleOperand(ast: Ast.Ast): boolean {
  * and `f=10` to what `wrap` returns, and `wrap f=10 x-> x + 1` gives `10` to `wrap`. So a function
  * given by position is moved only behind arguments that are not named as the parameter it fills,
  * `filledParameter`; when that is not known (`undefined`: the engine has not said what the node
- * calls), it cannot be shown that the move is safe, and it is refused. A function given by name
- * (`function=(x-> x)`) is its parameter's wherever it stands.
+ * calls and nothing else says, see `parameterFilledBy`), it cannot be shown that the move is safe,
+ * and it is refused. A function given by name (`function=(x-> x)`) is its parameter's wherever it
+ * stands among arguments of other names, and needs no call information; it is not moved behind an
+ * argument of its own name, for the same reason (`wrap f=(x-> x + 1) f=10` gives the function to
+ * `wrap`; `wrap f=10 f=x-> …` gives it `10`).
  */
 function makeLastArgument(
   edit: MutableModule,
@@ -197,10 +200,19 @@ function makeLastArgument(
   const after = apps.slice(0, index)
   if (after.some((app) => app.argumentName == null))
     return Err('A function followed by another argument cannot be given more lines.')
-  if (own.argumentName == null) {
+  const ownName = own.argumentName?.code()
+  if (ownName != null) {
+    // Given by name, the function is the first parameter of that name the call chain still has
+    // open; a later argument of the same name is the next one's. Exchanged, each would be given to
+    // the other's function.
+    if (after.some((app) => app.argumentName?.code() === ownName))
+      return Err(
+        `A function followed by an argument that has its own name (${ownName}) cannot be given more lines.`,
+      )
+  } else {
     if (filledParameter == null)
       return Err(
-        'What the component calls is not known yet, so its function cannot be moved behind the named arguments after it.',
+        'What the component calls is not known, so its function cannot be moved behind the named arguments after it. Run the component first, or move the function to the end of the call yourself.',
       )
     if (after.some((app) => app.argumentName?.code() === filledParameter))
       return Err(

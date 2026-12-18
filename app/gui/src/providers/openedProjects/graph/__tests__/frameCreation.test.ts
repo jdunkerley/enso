@@ -164,6 +164,8 @@ async function frameOf<T extends Record<string, string>>(
   }
   return {
     ...ctx,
+    /** The suggestion database the store reads: empty unless a test fills it. */
+    suggestions: ctx.suggestions,
     hostId,
     creation,
     inFrame,
@@ -1732,4 +1734,74 @@ test('a creation that fails with an exception writes nothing and tells the user'
   expect(refused).toHaveLength(1)
   expect(error).toHaveBeenCalled()
   error.mockRestore()
+})
+
+// --- R5. A call that has not run, or failed, is read by its name ---
+
+const UNKNOWN_CALL_TOLD =
+  'What the component calls is not known, so its function cannot be moved behind the named arguments after it. Run the component first, or move the function to the end of the call yourself.'
+
+test('a function of a call that failed is moved when the suggestion database says which parameter it fills', async () => {
+  // `nope` is no name: the engine never says what the line calls.
+  const { creation, inFrame, at, code, refused, suggestions } = await frameOf(
+    'nope.map (item-> item * 2) on_problems=..Ignore',
+    {},
+    { parameters: null },
+  )
+  suggestions.set(
+    1,
+    makeMethod('Standard.Base.Data.Vector.Vector.map', {
+      args: ['self', 'function', 'on_problems'].map((name) => makeArgument(name)),
+    }),
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(`nope.map on_problems=..Ignore item->
+        sum1 = item + 1
+        item * 2`),
+  )
+})
+
+test('with nothing known of the call the refusal says what to do', async () => {
+  const host = 'nope.map (item-> item * 2) on_problems=..Ignore'
+  const { creation, inFrame, at, code, refused } = await frameOf(host, {}, { parameters: null })
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toEqual([UNKNOWN_CALL_TOLD])
+})
+
+// --- S1. A function given by name ---
+
+test('a function given by name is not moved behind a later argument of the same name: nothing changes', async () => {
+  // `wrap f = add (f 1)`, `add n f = n + f`: the first `f` is `wrap`'s, the second is `add`'s.
+  // Behind `f=10`, the function would be `add`'s and `10` would be `wrap`'s.
+  const host = 'prices.wrap f=(x-> x + 1) f=10'
+  const { creation, inFrame, at, code, refused, created } = await frameOf(
+    host,
+    {},
+    { parameters: ['f'] },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  await nextTick()
+  expect(created).toEqual([])
+  expect(refused).toEqual([
+    'A function followed by an argument that has its own name (f) cannot be given more lines.',
+  ])
+})
+
+test('a function given by name is moved behind arguments of other names, whatever is known of the call', async () => {
+  const { creation, inFrame, at, code, refused } = await frameOf(
+    'prices.wrap f=(x-> x + 1) g=10',
+    {},
+    { parameters: null },
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(`prices.wrap g=10 f=x->
+        sum1 = x + 2
+        x + 1`),
+  )
 })

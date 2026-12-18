@@ -1,5 +1,4 @@
 import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
-import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
   freeReads,
   insertFrameStatements,
@@ -446,7 +445,7 @@ export function useNodeCreation(
             statements,
             settled.insertion,
             // Asked only for a function that is to become a block: see `frameBodyAsBlock`.
-            frame.block ? undefined : parameterFilledBy(hostExpression, frame.lambda.id, graph.db),
+            frame.block ? undefined : graph.frameParameterFilled(hostExpression, frame.lambda.id),
           )
           if (!inserted.ok) return inserted
           readsBinding = settled.readsBinding === 'named' ? inserted.value : settled.readsBinding
