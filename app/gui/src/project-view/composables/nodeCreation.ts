@@ -2,8 +2,12 @@ import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
 import {
   insertFrameStatements,
   METHOD_TARGET,
+  returnedExpression,
+  settleInsertion,
   type CreationTarget,
+  type FrameInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
+import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, sameBlock, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
@@ -215,17 +219,22 @@ export function useNodeCreation(
       : port != null ? graph.sourceBlock(port)
       : METHOD_TARGET.block
     if (block.kind !== 'frame') return { block }
-    const result = graph.db.getOpenNodeFrame(block.host)?.result
+    const frame = graph.db.getOpenNodeFrame(block.host)
+    const result = frame?.result
+    const returned = frame && returnedExpression(frame)?.id
+    if (frame == null || returned == null) return { block, insertion: undefined }
+    // What is continued is said with the continuation: see `FrameInsertion`.
+    const continuing = (binding: Identifier | undefined): CreationTarget => ({
+      block,
+      insertion: { kind: 'continueResult', binding, lambda: frame.lambda.id, returned },
+    })
     if (result?.kind === 'node' && sourceNode === result.id)
-      return { block, insertion: { kind: 'continueResult', binding: graph.newNameFor(sourceNode) } }
+      return continuing(graph.newNameFor(sourceNode))
     const returnsSource =
       result?.kind === 'name' &&
       (result.binding === port ||
         (sourceNode != null && graph.db.nodeOutputPorts.lookup(sourceNode).has(result.binding)))
-    return {
-      block,
-      insertion: returnsSource ? { kind: 'continueResult', binding: undefined } : undefined,
-    }
+    return returnsSource ? continuing(undefined) : { block, insertion: undefined }
   }
 
   /**
@@ -239,7 +248,14 @@ export function useNodeCreation(
   /**
    * Create nodes in `target` (the method's body when not given). `inSameEdit` runs inside the edit
    * that creates the nodes, after they are inserted, so a caller's own change is the same undo
-   * step; it receives the new nodes' names, in the order of `nodesOptions`.
+   * step; it receives the names of the new nodes that have one, in the order the nodes are created
+   * in (see `placeNodes`), which is the order of `nodesOptions` when they share a kind of
+   * placement. In the method every new node has a name. In a function frame, the node that
+   * continues what the function returns (a target with `continueResult`, when it is honoured: see
+   * `settleInsertion`) is the returned line and has none, so the names are one fewer than the
+   * nodes: a caller that needs a name for each node must not ask for a continuation.
+   *
+   * Nothing is written when no expression of `nodesOptions` can be parsed.
    */
   function createNodes(
     nodesOptions: Iterable<NodeCreationOptions>,
@@ -266,6 +282,41 @@ export function useNodeCreation(
         if (!rhs) console.error('Cannot create node: invalid expression', options.expression)
         return rhs ? [{ options, rhs }] : []
       })
+      // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
+      // returned line is not named, for lines that are not written).
+      if (parsed.length === 0) return Err(NOTHING_PARSED)
+      // The function as the module has it now, and where its new lines go in it: the graph
+      // database's frame may be a tick behind (two creations in one handler), and the target was
+      // decided when the gesture started.
+      const hostNode = host != null ? graph.db.nodeIdToNode.get(host) : undefined
+      const hostExpression = hostNode && edit.tryGet(hostNode.innerExpr.id)
+      const frame =
+        host != null && graph.db.getOpenNodeFrame(host) && hostExpression?.isExpression() ?
+          functionFrameOf(hostExpression)
+        : undefined
+      if (host != null && (!frame || !hostExpression?.isExpression()))
+        return Err('The function frame is not open.')
+      // A name the returned line is to be given is not a new node's, whether it is given or not:
+      // the new lines' code is written with it.
+      if (target.insertion?.kind === 'continueResult' && target.insertion.binding != null)
+        createdIdentifiers.add(target.insertion.binding)
+      const settled =
+        frame &&
+        settleInsertion(
+          frame,
+          target.insertion,
+          parsed[parsed.length - 1]?.rhs,
+          (name) => nameInUse(edit, name),
+          () =>
+            graph.generateLocallyUniqueIdent(
+              existingNameToPrefix(continuation(target.insertion)?.binding ?? ''),
+              usedNames(edit, createdIdentifiers),
+            ),
+        )
+      if (settled?.rename) {
+        identifiersRenameMap.set(settled.rename.from, settled.rename.to)
+        createdIdentifiers.add(settled.rename.to)
+      }
       // In a frame a node's place is saved relative to the frame, as a dragged line's is.
       const places =
         host != null ?
@@ -283,7 +334,7 @@ export function useNodeCreation(
         assert(placed.metadata?.position != null, 'Node should already be placed')
         const id = asNodeId(rhs.externalId)
         // The node that continues what a function returns is its returned line: it has no name.
-        const returned = target.insertion?.kind === 'continueResult' && index === parsed.length - 1
+        const returned = settled?.insertion.kind === 'continueResult' && index === parsed.length - 1
         if (returned) {
           rhs.setNodeMetadata(options.metadata ?? {})
           const statement = Ast.ExpressionStatement.new(rhs, {
@@ -303,16 +354,13 @@ export function useNodeCreation(
         created.add(id)
         graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
       })
-      if (host != null) {
-        const frame = graph.db.getOpenNodeFrame(host)
-        const hostNode = graph.db.nodeIdToNode.get(host)
-        if (!frame || !hostNode) return Err('The function frame is not open.')
+      if (frame && settled && hostExpression?.isExpression()) {
         const inserted = insertFrameStatements(
           edit,
           frame,
-          hostNode.innerExpr,
+          hostExpression,
           statements,
-          target.insertion ?? { kind: 'beforeResult' },
+          settled.insertion,
         )
         if (!inserted.ok) return inserted
       } else {
@@ -320,10 +368,12 @@ export function useNodeCreation(
       }
       inSameEdit?.(edit, identifiers)
       return Ok()
-    })
+      // A refusal is told to the user (`onRefused`): it is no error of the program.
+    }, CREATION_EDIT)
     if (result?.ok === false) {
       for (const id of created) graph.nodeRects.delete(id)
-      onRefused?.(`${result.error.payload}`)
+      // Expressions that do not parse are reported where they are read.
+      if (result.error.payload !== NOTHING_PARSED) onRefused?.(`${result.error.payload}`)
       return new Set()
     }
     graph.doAfterUpdate(() => onCreated(created))
@@ -416,12 +466,43 @@ export function useNodeCreation(
   return { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt }
 }
 
+const CREATION_EDIT = { logLevel: 'warn', logPreamble: 'The components were not created.' } as const
+const NOTHING_PARSED = 'No expression to create a component from.'
+
+/** Whether `name` is written anywhere in the module as `edit` has it (as a name, bound or read). */
+function nameInUse(edit: Ast.MutableModule, name: string): boolean {
+  return usedNames(edit, new Set(), name).has(name as Identifier)
+}
+
+/** The names of `also` and those written in the module as `edit` has it (only `only`, when given). */
+function usedNames(
+  edit: Ast.MutableModule,
+  also: ReadonlySet<Identifier>,
+  only?: string,
+): Set<Identifier> {
+  const names = new Set(also)
+  const root = edit.root()
+  if (root)
+    Ast.visitRecursive(root, (ast) => {
+      if (ast instanceof Ast.Ident && (only == null || ast.code() === only))
+        names.add(ast.code() as Identifier)
+      return true
+    })
+  return names
+}
+
+function continuation(insertion: FrameInsertion | undefined) {
+  return insertion?.kind === 'continueResult' ? insertion : undefined
+}
+
 function sameTarget(a: CreationTarget, b: CreationTarget): boolean {
+  const [first, second] = [continuation(a.insertion), continuation(b.insertion)]
   return (
     sameBlock(a.block, b.block) &&
     a.insertion?.kind === b.insertion?.kind &&
-    (a.insertion?.kind === 'continueResult' ? a.insertion.binding : undefined) ===
-      (b.insertion?.kind === 'continueResult' ? b.insertion.binding : undefined)
+    first?.binding === second?.binding &&
+    first?.lambda === second?.lambda &&
+    first?.returned === second?.returned
   )
 }
 

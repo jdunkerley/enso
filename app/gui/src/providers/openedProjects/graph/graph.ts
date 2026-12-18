@@ -1,7 +1,7 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import {
   insertFrameStatements,
-  type FrameInsertion,
+  type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
@@ -1374,7 +1374,7 @@ export function createGraphStore(
       return Ok(true)
     }
     const returned = Ast.ExpressionStatement.new(Ast.Ident.new(edit, name), { edit })
-    const insertion: FrameInsertion =
+    const insertion: SettledInsertion =
       result.kind === 'node' ?
         { kind: 'continueResult', binding: newNameFor(asNodeId(result.id)) }
         // A returned name is replaced; after an assignment the line is simply added.

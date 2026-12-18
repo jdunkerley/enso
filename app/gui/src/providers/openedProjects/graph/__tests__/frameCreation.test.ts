@@ -3,15 +3,21 @@
  * rewrite of a one-line lambda to block form, and the places the new nodes are saved at.
  */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
-import type { CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
+import {
+  insertFrameStatements,
+  returnedExpression,
+  type CreationTarget,
+  type SettledInsertion,
+} from '$/providers/openedProjects/graph/frameInsertion'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
-import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { asNodeId as asNodeIdOf, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { useNodeCreation, type NodeCreationOptions } from '@/composables/nodeCreation'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
-import { expect, test } from 'vitest'
+import { Ok } from 'enso-common/src/utilities/data/result'
+import { expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
@@ -120,7 +126,7 @@ test('a node created from the returned node continues it: the line gains a name,
   })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toEqual({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
@@ -188,7 +194,7 @@ test('a one-line lambda continued from its expression: the expression is named, 
   })
   const body = nodeId('body')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(body), body)
-  expect(target.insertion).toEqual({ kind: 'continueResult', binding: 'prod1' })
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'prod1' })
   creation.createNodes([{ placement: at(60, 200), expression: 'prod1.round' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
@@ -284,7 +290,7 @@ test('a node created from the value returned by name takes the name’s place', 
   const { creation, at, code, nodeId, store, frame } = await frameOf(NAMED, { gross: 'item * 2' })
   const gross = nodeId('gross')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
-  expect(target.insertion).toEqual({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
   creation.createNodes([{ placement: at(60, 200), expression: 'gross.round' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
@@ -299,7 +305,7 @@ test('a node created from the parameter a pass-through function returns stays on
   const { creation, at, code, frame } = await frameOf('prices.map item-> item')
   expect(frame().body).toEqual([])
   const target = creation.targetFrom(frame().inputs[0]!.source.id)
-  expect(target.insertion).toEqual({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
   creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, target)
   expect(code()).toBe(method('prices.map item-> item.round'))
 })
@@ -578,10 +584,363 @@ test('nodes created in the method are unchanged: no target means the method’s 
 `)
 })
 
-test('the block of a one-line lambda is indented under a call that is itself indented', () => {
-  // The printed block follows the indentation of the line the call is on.
-  const root = Ast.parseBlock(
-    'main =\n    if x then y else\n        r = xs.map a-> a + 1\n        r\n',
+// === Review round 1 ===
+
+// --- The target is read again when the lines are written ---
+
+test('two creations from the returned line in one tick: the second goes before the line the first made', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+  const returned = nodeId('round')
+  // Both are asked for in one handler (a visualization's "create components"), with the target
+  // decided before either is written; the graph database reads the first only after the tick.
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  creation.createNodes([{ placement: at(60, 260), expression: 'node1.negate' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        node2 = node1.negate
+        node1.abs`),
   )
-  expect(root.code()).toContain('        r = xs.map a-> a + 1')
+})
+
+test('a continuation decided before the result changed does not replace the new result', async () => {
+  const { creation, at, code, nodeId, store, module, frame } = await frameOf(NAMED, {
+    gross: 'item * 2',
+  })
+  const gross = nodeId('gross')
+  // The component browser opens from `gross`, which the function returns by name...
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  // ... and another edit (an undo, the code editor, another client) changes the returned line.
+  module.edit((edit: Ast.MutableModule) => {
+    edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!)
+    return Ok()
+  })
+  await nextTick()
+  creation.createNodes([{ placement: at(60, 200), expression: 'gross.round' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        item * 7`),
+  )
+})
+
+test('a name chosen for the returned line and taken since is replaced by a free one', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  // While the browser is open, another edit binds the name.
+  creation.createNodes([
+    {
+      placement: { type: 'fixed', position: new Vec2(500, 500) },
+      expression: '5',
+      binding: 'node1',
+    },
+  ])
+  await nextTick()
+  expect(code()).toContain('    node1 = 5\n')
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  expect(code()).toContain(`prices.map item->
+        gross = item * 2
+        node2 = gross.round
+        node2.abs`)
+})
+
+test('a continuation of another function than the frame has now goes before the result', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  assert(target.insertion?.kind === 'continueResult')
+  const stale = { ...target, insertion: { ...target.insertion, lambda: 'ast:gone' as Ast.AstId } }
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, stale)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node2 = node1.abs
+        gross.round`),
+  )
+})
+
+// --- The result stays the result unless the new node is made from it ---
+
+test('a node created from the returned node whose code does not read it goes before the returned line, which gets no name', async () => {
+  const { creation, at, code, nodeId, store, frame } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  // The browser is opened from the returned node; the user clears the input and types other code.
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item * 3' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        prod1 = item * 3
+        gross.round`),
+  )
+  await nextTick()
+  expect(frame().result).toEqual({ kind: 'node', id: returned })
+})
+
+test('a node created from the value returned by name whose code does not read it leaves the name returned', async () => {
+  const { creation, at, code, nodeId, store } = await frameOf(NAMED, { gross: 'item * 2' })
+  const gross = nodeId('gross')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item * 3' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        prod1 = item * 3
+        gross`),
+  )
+})
+
+// --- Nothing to create ---
+
+test.each([
+  [
+    'a one-line lambda before a named argument',
+    'prices.map (item-> item * 2) on_problems=..Ignore',
+  ],
+  ['a block', BLOCK],
+])('a creation in which no expression parses changes nothing in %s', async (_, host) => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const { creation, inFrame, at, code, created, refused, store, hostId } = await frameOf(host)
+    const frame = store.db.getOpenNodeFrame(hostId)!
+    const returned = frame.output && asNodeIdOf(frame.output.externalId)
+    const target =
+      returned ? creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned) : inFrame
+    creation.createNodes([{ placement: at(60, 200), expression: '' }], undefined, inFrame)
+    creation.createNodes([{ placement: at(60, 200), expression: '' }], undefined, target)
+    expect(code()).toBe(method(host))
+    await nextTick()
+    expect(created).toEqual([])
+    // An expression that does not parse is no refusal of the frame's.
+    expect(refused).toEqual([])
+  } finally {
+    error.mockRestore()
+  }
+})
+
+// --- The names `inSameEdit` is given ---
+
+test('`inSameEdit` is given the names of the new nodes that have one: the node that continues the result has none', async () => {
+  const { creation, at, nodeId, store, inFrame } = await frameOf(BLOCK, { round: 'gross.round' })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  const names: string[][] = []
+  const nodes = (first: string, second: string) => [
+    { placement: at(60, 200), expression: first },
+    { placement: at(60, 260), expression: second },
+  ]
+  creation.createNodes(nodes('item + 1', 'item + 2'), (_, given) => names.push([...given]), inFrame)
+  creation.createNodes(
+    nodes('node1.abs', 'node1.negate'),
+    (_, given) => names.push([...given]),
+    target,
+  )
+  expect(names).toEqual([['sum1', 'sum2'], ['node2']])
+})
+
+// --- Undo ---
+
+test('two creations in a row inside the undo manager’s capture window undo together, in a frame as in the method', async () => {
+  const { creation, inFrame, at, code, module } = await frameOf(BLOCK)
+  assert('doc' in module)
+  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
+  const inMethod = (expression: string) =>
+    creation.createNodes([
+      { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression },
+    ])
+  inMethod('1 + 1')
+  inMethod('2 + 2')
+  const methodSteps = undo.undoStack.length
+  undo.undo()
+  expect(code()).toBe(method(BLOCK))
+  undo.stopCapturing()
+  const before = undo.undoStack.length
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  creation.createNodes([{ placement: at(60, 260), expression: 'item + 2' }], undefined, inFrame)
+  // The frame's creations are captured as the method's are: no more steps, no fewer.
+  expect(undo.undoStack.length - before).toBe(methodSteps)
+  undo.undo()
+  expect(code()).toBe(method(BLOCK))
+})
+
+// --- The call's other arguments when a one-line lambda becomes a block ---
+
+test.each([
+  ['an application', '(on_problems = choose_policy 0)', 'on_problems=(choose_policy 0)'],
+  ['an operator expression', '(on_problems = 1 + 2)', 'on_problems=(1 + 2)'],
+  ['a negative number', '(on_problems = -1)', 'on_problems=(-1)'],
+  ['a nested named argument', '(on_problems = f (x = 1))', 'on_problems=(f (x = 1))'],
+  ['a value in parentheses already', 'on_problems=(f 1)', 'on_problems=(f 1)'],
+  ['two named arguments', '(a = f 1) (b = g 2)', 'a=(f 1) b=(g 2)'],
+  ['a plain value written in parentheses', '(on_problems = ..Ignore)', 'on_problems=..Ignore'],
+])(
+  'a named argument moved before the function keeps its value whole: %s',
+  async (_, written, moved) => {
+    const host = `prices.map (item-> item * 2) ${written}`
+    const { creation, inFrame, at, code } = await frameOf(host)
+    creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+    expect(code()).toBe(
+      method(`prices.map ${moved} item->
+        sum1 = item + 1
+        item * 2`),
+    )
+    // The call reads back with the same arguments, the function last.
+    const call = hostCall(code())
+    expect(argumentsOf(call)).toEqual([...argumentsOf(Ast.parseExpression(host)!).slice(1), 'fn'])
+  },
+)
+
+test('a function followed by a named argument whose value is a function is not given a line: nothing changes', async () => {
+  // Moved before it, the other function would be the call's first, and so the frame.
+  const host = 'prices.map (item-> item * 2) (on_problems = x-> x)'
+  const { creation, inFrame, at, code, refused } = await frameOf(host)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toHaveLength(1)
+})
+
+/** The call of the `result` line in `code`. */
+function hostCall(code: string): Ast.Expression {
+  const root = Ast.parseModule(code)
+  let call: Ast.Expression | undefined
+  Ast.visitRecursive(root, (ast) => {
+    if (ast instanceof Ast.Assignment && ast.pattern.code() === 'result') call = ast.expression
+    return call == null
+  })
+  assert(call != null)
+  return call
+}
+
+/** The call's arguments, `name=value` or `value` without its parentheses; `fn` for a lambda. */
+function argumentsOf(call: Ast.Ast): string[] {
+  const args: string[] = []
+  for (; call instanceof Ast.App; call = call.function) {
+    const value = Ast.unwrapGroups(call.argument)
+    const code = value.code().includes('->') ? 'fn' : value.code()
+    const name = call.argumentName?.code()
+    args.unshift(name != null ? `${name}=${code}` : code)
+  }
+  return args
+}
+
+// --- A one-line body continued on the next line ---
+
+test.each([
+  ['at the body’s indentation', 'prices.map item-> item\n        . round'],
+  ['deeper', 'prices.map item-> item\n            . round'],
+])(
+  'a one-line function continued on the next line by an operator (%s) is not given a line: nothing changes',
+  async (_, host) => {
+    const { creation, inFrame, at, code, refused, created } = await frameOf(host)
+    creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+    expect(code()).toBe(method(host))
+    await nextTick()
+    expect(created).toEqual([])
+    expect(refused).toHaveLength(1)
+  },
+)
+
+// --- Indentation ---
+
+/**
+ * Insert the line `extra = 1` into the function of the `result` line of `code`, and return the
+ * module's code. Asserts that the function's lines read back as `lines`, in that order.
+ */
+function insertLine(
+  code: string,
+  lines: string[],
+  insertion: SettledInsertion = { kind: 'beforeResult' },
+): string {
+  const root = Ast.parseModule(code)
+  const edit = root.module
+  const call = edit.getVersion(hostCall2(root))
+  const frame = functionFrameOf(call)
+  assert(frame != null)
+  const line =
+    insertion.kind === 'beforeResult' ?
+      Ast.Assignment.new('extra' as Ast.Identifier, Ast.parseExpression('1', edit)!, { edit })
+    : Ast.ExpressionStatement.new(Ast.parseExpression('extra.abs', edit)!, { edit })
+  const inserted = insertFrameStatements(edit, frame, call, [line], insertion)
+  expect(inserted).toEqual(Ok())
+  const written = edit.root()!.code()
+  const reparsed = functionFrameOf(hostCall(written))
+  expect([...(reparsed?.block?.statements() ?? [])].map((statement) => statement.code())).toEqual(
+    lines,
+  )
+  return written
+}
+
+function hostCall2(root: Ast.Ast): Ast.Expression {
+  let call: Ast.Expression | undefined
+  Ast.visitRecursive(root, (ast) => {
+    if (ast instanceof Ast.Assignment && ast.pattern.code() === 'result') call = ast.expression
+    return call == null
+  })
+  assert(call != null)
+  return call
+}
+
+test('a line added to a body indented by six under a call indented by four stands with the body’s lines', () => {
+  expect(
+    insertLine(
+      'main =\n    result = xs.map item->\n          gross = item * 2\n          gross.round\n    result\n',
+      ['gross = item * 2', 'extra = 1', 'gross.round'],
+    ),
+  ).toBe(
+    'main =\n    result = xs.map item->\n          gross = item * 2\n          extra = 1\n          gross.round\n    result\n',
+  )
+})
+
+test('a line added to a body in a module indented by two stands with the body’s lines', () => {
+  expect(
+    insertLine(
+      'main =\n  result = xs.map item->\n    gross = item * 2\n    gross.round\n  result\n',
+      ['gross = item * 2', 'extra = 1', 'gross.round'],
+    ),
+  ).toBe(
+    'main =\n  result = xs.map item->\n    gross = item * 2\n    extra = 1\n    gross.round\n  result\n',
+  )
+})
+
+test('a line added to the function of a call in a deeper block stands with the body’s lines', () => {
+  expect(
+    insertLine(
+      'main =\n    if x then y else\n        result = xs.map item->\n              gross = item * 2\n              gross.round\n        result\n',
+      ['gross = item * 2', 'extra = 1', 'gross.round'],
+    ),
+  ).toBe(
+    'main =\n    if x then y else\n        result = xs.map item->\n              gross = item * 2\n              extra = 1\n              gross.round\n        result\n',
+  )
+})
+
+test('the lines that continue a result in a body indented by six stand with the body’s lines', () => {
+  expect(
+    insertLine(
+      'main =\n    result = xs.map item->\n          gross = item * 2\n          gross.round\n    result\n',
+      ['gross = item * 2', 'extra = gross.round', 'extra.abs'],
+      { kind: 'continueResult', binding: 'extra' as Ast.Identifier },
+    ),
+  ).toBe(
+    'main =\n    result = xs.map item->\n          gross = item * 2\n          extra = gross.round\n          extra.abs\n    result\n',
+  )
+})
+
+test('the block of a one-line lambda is indented under a call that is itself indented', () => {
+  expect(
+    insertLine(
+      'main =\n    if x then y else\n        result = xs.map a-> a + 1\n        result\n',
+      ['extra = 1', 'a + 1'],
+    ),
+  ).toBe(
+    'main =\n    if x then y else\n        result = xs.map a->\n            extra = 1\n            a + 1\n        result\n',
+  )
 })
