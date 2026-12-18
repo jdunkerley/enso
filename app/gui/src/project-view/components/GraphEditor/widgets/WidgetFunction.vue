@@ -222,8 +222,8 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
         if (argApp.appTree instanceof Ast.OprApp) {
           edit.getVersion(argApp.appTree)[argApp.argument.index === 0 ? 'setLhs' : 'setRhs'](newArg)
         } else {
-          // The parameter a function of this call fills, by the engine's word on what is called:
-          // asked only when the argument must be written before a function of several lines.
+          // The parameter a function of this call fills, as the graph store reads the call: asked
+          // only when the argument must be written before a function of several lines.
           const filledParameter = (lambda: Ast.AstId) =>
             graph.value.frameParameterFilled(props.input.value, lambda)
           const inserted = insertPrefixArgument(

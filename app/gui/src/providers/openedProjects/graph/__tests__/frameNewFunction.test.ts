@@ -351,3 +351,91 @@ test.each([
   expect(result.result.ok).toBe(false)
   expect(result.code).toBe(before)
 })
+
+// A node's frame is the first function among its call's arguments (`functionFrameOf`). A second
+// function written before the one of several lines would be that first one: the open frame would
+// show another function.
+const mapWithFallback = makeMethod(`${VECTOR}.map_with_fallback`, {
+  args: [
+    makeArgument('self', VECTOR),
+    makeArgument('function', MAP_TYPE),
+    { ...makeArgument('secondary', MAP_TYPE), hasDefault: true, defaultValue: 'Nothing' },
+    onProblems,
+  ],
+})
+
+test('a second function is not written before a block function: it would take its place as the frame', () => {
+  const before = `prices.map_with_fallback item->${BLOCK_BODY}`
+  const result = setArgument(before, mapWithFallback, 'secondary', () => 'v-> v', MENU)
+  expect(result.result.ok).toBe(false)
+  expect(result.code).toBe(before)
+  expect(result.frame?.inputs.map((input) => input.name)).toEqual(['item'])
+  expect(result.frame?.isBlock).toBe(true)
+})
+
+test('an argument that is no function is still written before a block function of that call', () => {
+  const result = setArgument(
+    `prices.map_with_fallback item->${BLOCK_BODY}`,
+    mapWithFallback,
+    'on_problems',
+    () => '..Ignore',
+    MENU,
+  )
+  expect(result.result).toEqual(Ok())
+  expect(result.code).toBe(`prices.map_with_fallback on_problems=..Ignore item->${BLOCK_BODY}`)
+  expect(result.frame?.inputs.map((input) => input.name)).toEqual(['item'])
+})
+
+test('with an earlier function as the frame, a second function is written before the block function', () => {
+  const result = setArgument(
+    `prices.map_with_fallback (first-> first) item->${BLOCK_BODY}`,
+    {
+      ...mapWithFallback,
+      arguments: [
+        mapWithFallback.arguments[0]!,
+        makeArgument('first', MAP_TYPE),
+        ...mapWithFallback.arguments.slice(1),
+      ],
+    },
+    'secondary',
+    () => 'v-> v',
+    MENU,
+  )
+  expect(result.result).toEqual(Ok())
+  expect(result.code).toBe(
+    `prices.map_with_fallback (first-> first) secondary=(v-> v) item->${BLOCK_BODY}`,
+  )
+  expect(result.frame?.inputs.map((input) => input.name)).toEqual(['first'])
+})
+
+test('the refusals before a block function say why, and what can be done', () => {
+  const before = `prices.map item->${BLOCK_BODY}`
+  const unknown = setArgument(
+    before,
+    map,
+    'on_problems',
+    () => '..Ignore',
+    MENU,
+    () => undefined,
+  )
+  expect(unknown.result).toMatchObject({
+    ok: false,
+    error: {
+      payload:
+        'What the component calls is not known, so the argument cannot be written before its function. Run the component first, or write the argument in the code yourself.',
+    },
+  })
+  const second = setArgument(
+    `prices.map_with_fallback item->${BLOCK_BODY}`,
+    mapWithFallback,
+    'secondary',
+    () => 'v-> v',
+  )
+  expect(second.result).toMatchObject({
+    ok: false,
+    error: {
+      payload:
+        'A function cannot be written before a function of several lines: it would be shown in its place.',
+    },
+  })
+})

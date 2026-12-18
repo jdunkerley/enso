@@ -195,7 +195,10 @@ function functionLastRefusal(
  * from `parameterFilledBy`; unknown, the edit is refused). `call` stays the call's outermost
  * application, so the node keeps its root expression and with it its open frame. What was written
  * is read back from its text: it must be the same call with the new argument before the function
- * and no syntax error. Otherwise nothing is changed and the reason is returned.
+ * and no syntax error, and the function that is the node's frame (the first function among the
+ * arguments, `functionFrameOf`) must be the one that was: a function written before the one of
+ * several lines would be shown in its place. Otherwise nothing is changed and the reason is
+ * returned.
  */
 export function insertArgumentBeforeFunction(
   edit: MutableModule,
@@ -211,13 +214,17 @@ export function insertArgumentBeforeFunction(
   const refusal = functionLastRefusal(call.argumentName?.code(), [name], filledParameter)
   if (refusal?.kind === 'callUnknown')
     return Err(
-      'What the component calls is not known yet, so the argument cannot be written before its function.',
+      'What the component calls is not known, so the argument cannot be written before its function. Run the component first, or write the argument in the code yourself.',
     )
   if (refusal != null)
     return Err(
       `An argument named as the parameter the function fills (${name}) cannot be written before it.`,
     )
-  const intended = callShape(call, undefined)
+  const intended = callShape(call, functionFrameOf(call)?.lambda.id)
+  // A function written before the node's function, when that is the last: the first of a call's
+  // functions is its frame.
+  const takesFrame =
+    intended.args[intended.args.length - 1]?.lambda === true && isLambda(Ast.unwrapGroups(value))
   intended.args.splice(intended.args.length - 1, 0, {
     name,
     code: normalized(Ast.unwrapGroups(value).code()),
@@ -230,12 +237,17 @@ export function insertArgumentBeforeFunction(
     assert(added instanceof Ast.MutableApp)
     return added.function.take()
   })
+  if (takesFrame)
+    return Err(
+      'A function cannot be written before a function of several lines: it would be shown in its place.',
+    )
   return Err('The argument cannot be written before the function here.')
 }
 
 /**
  * Whether `call`, as `edit` prints it in its place in the module, reads as the call `intended`
- * with a function of several lines as its last argument, and no syntax error.
+ * with a function of several lines as its last argument, the same function as the node's frame
+ * (`lambda` of the intended arguments), and no syntax error.
  */
 function readsBackAs(edit: MutableModule, call: Ast.Ast, intended: CallShape): boolean {
   const root = edit.root()
@@ -245,13 +257,13 @@ function readsBackAs(edit: MutableModule, call: Ast.Ast, intended: CallShape): b
   const reparsed = span && Ast.parseExpression(code.slice(span.from, span.to))
   if (reparsed == null || hasSyntaxError(reparsed)) return false
   if (!(reparsed instanceof Ast.App) || !isLambda(Ast.unwrapGroups(reparsed.argument))) return false
-  const written = callShape(reparsed, undefined)
+  const written = callShape(reparsed, functionFrameOf(reparsed)?.lambda.id)
   return (
     written.callee === intended.callee &&
     written.args.length === intended.args.length &&
     written.args.every((arg, index) => {
       const meant = intended.args[index]!
-      return arg.name === meant.name && arg.code === meant.code
+      return arg.name === meant.name && arg.code === meant.code && arg.lambda === meant.lambda
     })
   )
 }

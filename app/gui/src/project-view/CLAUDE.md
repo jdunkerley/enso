@@ -228,25 +228,27 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   in `graph/frameInsertion.ts`: `prices.map on_problems=..Ignore item->` and the
   block), under the rule that moves a function behind named arguments
   (`functionLastRefusal`, shared with `makeLastArgument`; the parameter the
-  function fills comes from `parameterFilledBy`), read back from its text; when
-  that cannot be shown safe nothing is written and a toast says why. The call's
-  outermost application stays, so the frame stays open. Writing an argument
-  usually **replaces the node's root expression**, whose metadata is a copy made
-  during the edit, and no metadata update reports what an edit wrote into a new
-  root. So the flag is set on the old root before the write (copied with it) and
-  on the root the line has afterwards, and `GraphDb.updateNodeStructure` adopts
-  a frame flag found on a replaced root, with every frame field of that root
-  (`frameFieldsOfMetadata`); it never clears one there (a line retyped in the
-  code editor may get a root with no flag, and its frame stays), and the undo
-  clears it through the old root's metadata update. The text sync
-  (`syncToCode.ts` in `ydoc-shared`) gives a line's new root the outgoing root's
-  id and every field of its node state (`nodeStateOf`, `syncNodeMetadata`:
-  position, visualization, colour, frame, and the rest), so a reused expression
-  never brings back the state it had as an earlier root. A line is the same line
-  when the edit keeps its assignment, or, failing that, when the new assignment
-  binds the pattern the old one bound ("line matching" in
-  `calculateCorrespondence`): a selection holding the `=` replaced in the code
-  editor would otherwise make a new node. A name alone decides only where
+  function fills comes from `parameterFilledBy`), read back from its text: the
+  same call, and the same function as the node's frame (a second function
+  written before the last would be the first, which `functionFrameOf` shows, so
+  it is refused); when that cannot be shown safe nothing is written and a toast
+  says why. The call's outermost application stays, so the frame stays open.
+  Writing an argument usually **replaces the node's root expression**, whose
+  metadata is a copy made during the edit, and no metadata update reports what
+  an edit wrote into a new root. So the flag is set on the old root before the
+  write (copied with it) and on the root the line has afterwards, and
+  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root,
+  with every frame field of that root (`frameFieldsOfMetadata`); it never clears
+  one there (a line retyped in the code editor may get a root with no flag, and
+  its frame stays), and the undo clears it through the old root's metadata
+  update. The text sync (`syncToCode.ts` in `ydoc-shared`) gives a line's new
+  root the outgoing root's id and every field of its node state (`nodeStateOf`,
+  `syncNodeMetadata`: position, visualization, colour, frame, and the rest), so
+  a reused expression never brings back the state it had as an earlier root. A
+  line is the same line when the edit keeps its assignment, or, failing that,
+  when the new assignment binds the pattern the old one bound ("line matching"
+  in `calculateCorrespondence`): a selection holding the `=` replaced in the
+  code editor would otherwise make a new node. A name alone decides only where
   nothing else could be meant: the two lines are in the same block (the one
   block of the matched owner, a method or a function), they are the only
   unmatched lines of it that bind the name, and the old line's expression was
