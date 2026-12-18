@@ -469,6 +469,59 @@ test.describe('adding a node to a block-form function', () => {
     await expect.poll(() => moduleCode(page)).toContain(LAMBDA)
   })
 
+  test('the returned line, which has no name, has no output port and no + of its own: it is continued with Enter', async ({
+    editorPage,
+    page,
+  }) => {
+    // Review round 1 expected a `+` and a port that did nothing here. There is neither: output
+    // ports are drawn for the names a node binds (as on the graph, where a line with no name has
+    // none either), so no gesture starts at this line's port. The line is continued with Enter
+    // ("a node created from the returned node continues it", below).
+    await editorPage
+    await openFrame(page, 4)
+    const portsOf = async (node: Locator) =>
+      page.locator(
+        `.GraphNodeOutputPorts[data-output-ports-node-id="${await node.getAttribute('data-node-id')}"]`,
+      )
+    const returned = bodyNodeWithText(page, 'round')
+    await returned.locator('.grab-handle').click()
+    await expect(returned).toBeSelected()
+    await expect(await portsOf(bodyNode(page, 'bonus'))).toHaveCount(1)
+    await expect(await portsOf(returned)).toHaveCount(0)
+    await locate.graphEditor(page).press('Enter')
+    await expectBrowserFrom(page, 'node1')
+  })
+
+  test('a browser open in a frame while the connection is restarted still writes into the frame', async ({
+    editorPage,
+    page,
+    localApi,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const empty = await frameEmptyPoint(page)
+    await page.mouse.click(empty.x, empty.y)
+    await expect(selectedNodes(page)).toHaveCount(0)
+    await locate.graphEditor(page).press('Enter')
+    await expectBrowserFrom(page, undefined)
+    await expect(locate.componentBrowserInput(page)).toBeFocused()
+    await page.keyboard.insertText('item + 5')
+    localApi.replaceServerSession()
+    await expect(
+      page.getByTestId('toast-host').getByText(TEXT.projectConnectionRestarted),
+    ).toBeVisible()
+    await expect(bodyNodes(page)).toHaveCount(4)
+    await expect(locate.componentBrowser(page)).toBeVisible()
+    await expect(locate.componentBrowserInput(page)).toHaveText('item + 5')
+    await locate.componentBrowserInput(page).click()
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(lines('        bonus = item + 2', '        sum1 = item + 5', '        net.round'))
+  })
+
   test('a value of the frame dropped on the canvas outside it creates nothing', async ({
     editorPage,
     page,

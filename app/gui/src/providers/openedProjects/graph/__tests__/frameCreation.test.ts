@@ -11,6 +11,7 @@ import {
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId as asNodeIdOf, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { carryCreationTarget, restoreCreationTarget } from '@/components/GraphEditor/viewCarryOver'
 import { useNodeCreation, type NodeCreationOptions } from '@/composables/nodeCreation'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -968,4 +969,68 @@ test('a name is resolved where the line that reads it is, not to a later line of
   expect(store.db.resolveIdentifier('item', block, nodeId('early'))).toMatchObject({
     parameter: expect.anything(),
   })
+})
+
+// --- The target of an open component browser over a replaced session ---
+
+test('the target of a creation is carried over a session by external ids, and found again', async () => {
+  const { creation, nodeId, store, inFrame, hostId } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  assert(continuing.insertion?.kind === 'continueResult')
+  const carried = carryCreationTarget(continuing, store.db)
+  expect(carried).toEqual({
+    host: hostId,
+    continues: {
+      binding: 'node1',
+      lambda: store.db.getOpenNodeFrame(hostId)!.lambdaId,
+      returned,
+    },
+  })
+  expect(restoreCreationTarget(carried, store.db)).toEqual(continuing)
+  expect(restoreCreationTarget(carryCreationTarget(inFrame, store.db), store.db)).toEqual(inFrame)
+  // The method needs no keeping.
+  expect(carryCreationTarget({ block: { kind: 'method' } }, store.db)).toBeUndefined()
+  expect(restoreCreationTarget(undefined, store.db)).toEqual({ block: { kind: 'method' } })
+})
+
+test('a carried target whose frame is closed or gone is no target: the draft is not written into the method', async () => {
+  const { store, inFrame, hostId } = await frameOf(BLOCK)
+  const carried = carryCreationTarget(inFrame, store.db)
+  store.setNodeFrame(hostId, { open: false, call: 1 })
+  await nextTick()
+  expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
+  const gone = '00000000-0000-0000-0000-00000000dead' as NodeId
+  expect(restoreCreationTarget({ host: gone }, store.db)).toBeUndefined()
+})
+
+test('a carried continuation whose result cannot be found again is not continued', async () => {
+  const { store, hostId } = await frameOf(BLOCK)
+  const lost = '00000000-0000-0000-0000-00000000dead' as NodeId
+  const frame = store.db.getOpenNodeFrame(hostId)!
+  expect(
+    restoreCreationTarget(
+      {
+        host: hostId,
+        continues: { binding: undefined, lambda: frame.lambdaId, returned: lost },
+      },
+      store.db,
+    ),
+  ).toEqual({ block: { kind: 'frame', host: hostId } })
+})
+
+// --- What a refusal logs ---
+
+test('a refused creation is an edit logged as a warning: the user is told by the toast', async () => {
+  const host = 'prices.combine (item-> item * 2) 5'
+  const { creation, inFrame, at, refused, module } = await frameOf(host)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(refused).toHaveLength(1)
+  // `ModuleStore.edit` logs a failed edit at the level it is given (an error by default).
+  expect(module.edit).toHaveBeenLastCalledWith(
+    expect.any(Function),
+    expect.objectContaining({ logLevel: 'warn' }),
+  )
 })
