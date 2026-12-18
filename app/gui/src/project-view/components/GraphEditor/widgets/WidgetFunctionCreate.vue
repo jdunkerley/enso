@@ -2,7 +2,6 @@
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import {
-  functionTypeParameters,
   newFunctionCode,
   parenthesiseBeforeLaterArguments,
 } from '$/providers/openedProjects/graph/newFunction'
@@ -17,6 +16,7 @@ import { injectFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { ArgumentInfoKey } from '@/util/callTree'
+import { functionTypeParameters } from '@/util/typeText'
 import { Err } from 'enso-common/src/utilities/data/result'
 
 const props = defineProps(widgetProps(widgetDefinition))

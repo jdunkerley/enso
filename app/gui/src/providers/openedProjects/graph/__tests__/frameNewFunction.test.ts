@@ -5,7 +5,6 @@
  */
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import {
-  functionTypeParameters,
   newFunctionCode,
   newParameterNames,
   parenthesiseBeforeLaterArguments,
@@ -19,9 +18,13 @@ import { insertPrefixArgument } from '@/components/GraphEditor/widgets/WidgetFun
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentPlaceholder, interpretCall } from '@/util/callTree'
+import { functionTypeParameters } from '@/util/typeText'
 import { expect, test } from 'vitest'
 
 const ANY = 'Standard.Base.Any.Any'
+const INTEGER = 'Standard.Base.Data.Numbers.Integer'
+const NOTHING = 'Standard.Base.Nothing.Nothing'
+const ORDERING = 'Standard.Base.Data.Ordering.Ordering'
 const MAP_TYPE = `(item : ${ANY}) -> ${ANY}`
 const FOLD_TYPE = `(accumulator : ${ANY}) -> (item : ${ANY}) -> ${ANY}`
 const unused = () => false
@@ -39,6 +42,30 @@ test.each([
   [`(compare : ${ANY} -> ${ANY}) -> ${ANY}`, ['compare']],
   [`(~item : ${ANY}) -> ${ANY}`, ['item']],
   [`Standard.Base.Data.Vector.Vector ${ANY} -> ${ANY}`, [undefined]],
+  // A result that is itself a function type in parentheses: its parameters are the function's too.
+  [`(first : ${INTEGER}) -> ((second : ${INTEGER}) -> ${INTEGER})`, ['first', 'second']],
+  [`${ANY} -> (${ANY} -> (${ANY} -> ${ANY}))`, [undefined, undefined, undefined]],
+  // An arrow inside a parameter's type adds no parameter, however deep.
+  [`(compare : ${ANY} -> (${ANY} -> ${ANY})) -> ${ANY}`, ['compare']],
+  [`(${ANY} -> (${ANY} -> ${ANY})) -> ((item : ${ANY}) -> ${ANY})`, [undefined, 'item']],
+  // A result that is an optional function is a value, not more parameters.
+  [`${ANY} -> ((${ANY} -> ${ANY}) | ${NOTHING})`, [undefined]],
+  // Any identifier is a label: the parser's check, not an ASCII pattern.
+  [`(_item : ${INTEGER}) -> ${INTEGER}`, ['_item']],
+  [`(élément : ${INTEGER}) -> ${INTEGER}`, ['élément']],
+  [`(item_2 : ${INTEGER}) -> ${INTEGER}`, ['item_2']],
+  // What is no variable name is no label.
+  [`(Item : ${INTEGER}) -> ${INTEGER}`, [undefined]],
+  [`(_ : ${INTEGER}) -> ${INTEGER}`, [undefined]],
+  [`(+ : ${INTEGER}) -> ${INTEGER}`, [undefined]],
+  // An optional function (`Vector.sort`'s `on` and `by`): the `Nothing` of the union is left out.
+  [`((item : ${ANY}) -> ${ANY})|${NOTHING}`, ['item']],
+  [`((item : ${ANY}) -> ${ANY}) | ${NOTHING}`, ['item']],
+  [`${NOTHING} | (${ANY} -> ${ANY})`, [undefined]],
+  [`(${ANY} -> ${ANY} -> (${ORDERING}|${NOTHING}))|${NOTHING}`, [undefined, undefined]],
+  [`(${ANY} -> ${ANY} -> (${ORDERING} | Nothing)) | Nothing`, [undefined, undefined]],
+  // The arrow binds loosest: this is a function that returns `Ordering | Nothing`.
+  [`(item : ${ANY}) -> ${ORDERING} | ${NOTHING}`, ['item']],
 ])('the parameters of the function type %j are %j', (type, parameters) => {
   expect(functionTypeParameters(type)).toEqual(parameters)
 })
@@ -51,6 +78,11 @@ test.each([
   [`Standard.Base.Data.Filter_Condition.Filter_Condition | ((item : ${ANY}) -> ${ANY})`],
   [`Standard.Base.Data.Vector.Vector (${ANY} -> ${ANY})`],
   ['Standard.Base.Function.Function'],
+  // Only `Nothing` is left out of a union: with any other member the argument takes other values.
+  [`(${ANY} -> ${ANY}) | ${NOTHING} | Standard.Base.Data.Text.Text`],
+  [`Standard.Base.Data.Text.Text | ${NOTHING}`],
+  [`${NOTHING} | ${NOTHING}`],
+  [NOTHING],
 ])('%j is not a function type', (type) => {
   expect(functionTypeParameters(type)).toBeUndefined()
   expect(newFunctionCode(type, unused)).toBeUndefined()
@@ -62,6 +94,11 @@ test.each([
   [`${ANY} -> ${ANY}`, 'x-> x'],
   [`${ANY} -> ${ANY} -> ${ANY}`, 'x-> y-> x'],
   [`${ANY} -> ${ANY} -> ${ANY} -> ${ANY} -> ${ANY}`, 'x-> y-> z-> x4-> x'],
+  [`(first : ${INTEGER}) -> ((second : ${INTEGER}) -> ${INTEGER})`, 'first-> second-> first'],
+  [`(_item : ${INTEGER}) -> ${INTEGER}`, '_item-> _item'],
+  [`(élément : ${INTEGER}) -> ${INTEGER}`, 'élément-> élément'],
+  [`((item : ${ANY}) -> ${ANY})|${NOTHING}`, 'item-> item'],
+  [`(${ANY} -> ${ANY} -> (${ORDERING}|${NOTHING}))|${NOTHING}`, 'x-> y-> x'],
 ])('the function written for %j is %j', (type, code) => {
   expect(newFunctionCode(type, unused)).toBe(code)
 })

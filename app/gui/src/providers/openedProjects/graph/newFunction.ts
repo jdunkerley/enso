@@ -4,64 +4,10 @@
  * through it until nodes are added to its frame.
  */
 import { Ast } from '@/util/ast'
+import { functionTypeParameters } from '@/util/typeText'
 
 /** The names of parameters that the declared type does not name, in order. */
 const UNNAMED = ['x', 'y', 'z']
-
-/** A parameter of a function type with its name: `(item : Any)`, parentheses already removed. */
-const LABELLED = /^~?([a-z][A-Za-z0-9_]*)\s*:/
-
-/** `type` without the parentheses that wrap it whole (`((item : Any) -> Any)`), and trimmed. */
-function withoutOuterParentheses(type: string): string {
-  let text = type.trim()
-  for (;;) {
-    if (!text.startsWith('(') || !text.endsWith(')')) return text
-    // The first parenthesis must be the one the last closes: `(a) -> (b)` is not wrapped.
-    let depth = 0
-    for (let i = 0; i < text.length - 1; i++) {
-      if (text[i] === '(') depth++
-      else if (text[i] === ')') depth--
-      if (depth === 0) return text
-    }
-    text = text.slice(1, -1).trim()
-  }
-}
-
-/** The parts of `type` between its arrows outside every bracket. */
-function splitOnTopLevelArrows(type: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < type.length; i++) {
-    const c = type[i]
-    if (c === '(' || c === '[') depth++
-    else if (c === ')' || c === ']') depth--
-    else if (depth === 0 && c === '-' && type[i + 1] === '>') {
-      parts.push(type.slice(start, i))
-      start = i + 2
-      i++
-    }
-  }
-  parts.push(type.slice(start))
-  return parts
-}
-
-/**
- * The parameters of a declared function type, as the engine reports it (a suggestion's `reprType`):
- * one entry per parameter, its name when the type names it (`(accumulator : Any) -> (item : Any) ->
- * Any`) and `undefined` when it does not (`Any -> Any`). `undefined` when the type is not a function
- * type: one with no arrow outside every bracket (a union with a function member,
- * `Filter_Condition | (Any -> Boolean)`, is none: the argument takes other values too).
- */
-export function functionTypeParameters(
-  type: string | undefined,
-): (string | undefined)[] | undefined {
-  if (type == null) return undefined
-  const parts = splitOnTopLevelArrows(withoutOuterParentheses(type))
-  // The last part is what the function returns.
-  if (parts.length < 2) return undefined
-  return parts.slice(0, -1).map((part) => LABELLED.exec(withoutOuterParentheses(part))?.[1])
-}
 
 /**
  * The names of a new function's parameters: the declared ones, and `x`, `y`, `z` for those the type
