@@ -1687,3 +1687,49 @@ test('a node is made from a value of a frame only in its frame; from a value of 
   expect(store.canCreateFrom(prices, outside)).toBe(true)
   expect(store.canCreateFrom(prices, inside)).toBe(true)
 })
+
+// === Real-engine run 2 and review round 3 ===
+
+// --- R3. A returned line changed in the code editor while the browser is open ---
+
+test('a draft made from the returned line that the code editor changed since is refused with the message, not by an exception', async () => {
+  const { creation, at, code, nodeId, store, otherEdit, created, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  // The code editor changes the line: the whole module is synchronized to the new text, and the
+  // line, which binds no name, is a new statement with a new expression. The old ones stay in the
+  // module, still saying the block is their parent.
+  await otherEdit((edit) => edit.syncToCode(code().replace('gross.round', 'gross.floor')))
+  const before = code()
+  expect(before).toContain('gross.floor')
+  expect(() =>
+    creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target),
+  ).not.toThrow()
+  await nextTick()
+  expect(code()).toBe(before)
+  expect(created).toEqual([])
+  expect(refused).toEqual([
+    'The value it was made from is no longer there: the function changed while the component was being written.',
+  ])
+})
+
+test('a creation that fails with an exception writes nothing and tells the user', async () => {
+  const { creation, at, code, inFrame, created, refused, store } = await frameOf(BLOCK)
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(store, 'newBodyNodePlaces').mockImplementation(() => {
+    throw new Error('Assertion failed: Expected 1, got 0.')
+  })
+  const before = code()
+  expect(() =>
+    creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame),
+  ).not.toThrow()
+  await nextTick()
+  expect(code()).toBe(before)
+  expect(created).toEqual([])
+  expect(refused).toHaveLength(1)
+  expect(error).toHaveBeenCalled()
+  error.mockRestore()
+})

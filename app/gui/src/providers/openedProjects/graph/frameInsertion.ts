@@ -283,19 +283,35 @@ function lineHolding(
   | { kind: 'unnamed'; statement: Ast.AstId }
   | { kind: 'named'; name: Identifier; pattern: Ast.AstId }
   | undefined {
-  const held = edit.tryGet(expression)
-  if (held == null) return undefined
   const isResult = frame.result.kind === 'node' && returnedExpression(frame)?.id === expression
   if (!frame.block) return isResult ? { kind: 'returned' } : undefined
-  const statement = held.parent()
-  if (statement == null || statement.parent()?.id !== frame.block.id) return undefined
+  const statement = statementHolding(edit.getVersion(frame.block), expression)
+  if (statement == null) return undefined
   if (statement instanceof Ast.ExpressionStatement)
     return isResult ? { kind: 'returned' } : { kind: 'unnamed', statement: statement.id }
-  if (statement instanceof Ast.Assignment && statement.expression.id === expression) {
-    const pattern = statement.pattern
-    return pattern instanceof Ast.Ident ?
-        { kind: 'named', name: pattern.code() as Identifier, pattern: pattern.id }
-      : undefined
+  const pattern = statement.pattern
+  return pattern instanceof Ast.Ident ?
+      { kind: 'named', name: pattern.code() as Identifier, pattern: pattern.id }
+    : undefined
+}
+
+/**
+ * The statement of `block` whose whole value is the expression `expression`, read off the block's
+ * own lines. An expression that an edit replaced can stay in the module with the parent it had (the
+ * code editor's change of a line with no name gives the line a new expression, and may leave the
+ * old one behind): asked for its parent, it names a line it is no longer on, and one that may not
+ * be in the block either. Only what the block holds is a line of it.
+ */
+function statementHolding(
+  block: Ast.BodyBlock,
+  expression: Ast.AstId,
+): Ast.ExpressionStatement | Ast.Assignment | undefined {
+  for (const statement of block.statements()) {
+    if (
+      (statement instanceof Ast.ExpressionStatement || statement instanceof Ast.Assignment) &&
+      statement.expression.id === expression
+    )
+      return statement
   }
   return undefined
 }
@@ -446,9 +462,11 @@ export function insertFrameStatements(
     statement.replace(assignment)
   }
   if (insertion.kind === 'beforeResult' && insertion.named != null) {
-    const line = edit.tryGet(insertion.named.line)
-    if (!(line instanceof Ast.MutableExpressionStatement) || line.parent()?.id !== block.id)
-      return Err(SOURCE_GONE)
+    // Among the block's own lines: a statement an edit replaced may still say the block is its
+    // parent (see `statementHolding`).
+    const wanted = insertion.named.line
+    const line = [...block.statements()].find((statement) => statement.id === wanted)
+    if (!(line instanceof Ast.MutableExpressionStatement)) return Err(SOURCE_GONE)
     name(line, insertion.named.binding)
   }
   const lines = block.lines
