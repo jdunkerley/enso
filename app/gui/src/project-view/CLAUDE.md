@@ -176,7 +176,11 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   tools do. `getIdentDefiningNode` finds the nodes of the graph only;
   `GraphDb.resolveIdentifier(ident, block)` says what a name means where the
   lines of a block read it (a line of the frame, then its parameters, then the
-  graph's nodes), and the component browser looks names and types up with it. A
+  graph's nodes), and the component browser looks names and types up with it.
+  The block alone does not say which of two bindings of a name a line means: for
+  a node being edited the browser passes the node (`at`), and the name is what
+  that node's own code is bound to in the alias analysis (a line may read a
+  value from outside the frame although a line below it binds the name). A
   frame's body reads its values from the engine's snapshot of the frame's call
   (`GraphDb.getExpressionInfo` reads `executionContext.frameSamples`, never the
   value registry, for a body expression that the sample lists; an id it does not
@@ -239,12 +243,32 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   stays the result": nodes made from the value the function returns continue it
   (the returned line is given a name, chosen when the browser opens,
   `Usage.sourceName`, and the new line is returned, with no name); any other go
-  before the returned line. A one-line lambda becomes a block
-  (`frameBodyAsBlock`): a block cannot be in parentheses nor before another
-  argument, so the lambda is moved to the end of the call, which is only right
-  when the arguments after it are named; otherwise, and whenever the result does
-  not read back as a block lambda (`checkFrameBlock`), the edit is refused with
-  a toast. A new line's place is saved as a dragged line's is
+  before the returned line. A continuation is a **request**: it says which
+  function and which returned expression it continues (`FrameInsertion.lambda`,
+  `.returned`), and `createNodes` reads the function again inside the edit
+  (`functionFrameOf` on the edit's version of the host, then `settleInsertion`).
+  The graph database's frame may be a tick behind (two creations in one handler:
+  the table visualization's "create components") and the browser may have been
+  open while the result changed, so the lines continue only what is still the
+  returned line, and only when the last new line reads it; otherwise they go
+  before the result and nothing is renamed or replaced. A name chosen for the
+  returned line that was taken meanwhile is replaced by a free one, in the new
+  lines too. Never decide a continuation from `db.getOpenNodeFrame` inside the
+  edit. `inSameEdit` gets one name fewer than there are nodes when the last one
+  continues the result (it has none). Nothing is written when no expression
+  parses. The target of an open browser is carried over a session replacement by
+  external ids (`viewCarryOver.ts`); a frame that is gone or closed drops the
+  draft. A one-line lambda becomes a block (`frameBodyAsBlock`): a block cannot
+  be in parentheses nor before another argument, so the lambda is moved to the
+  end of the call, which is only right when the arguments after it are named; a
+  moved named value that is not one operand goes in parentheses
+  (`(on_problems = f 0)` becomes `on_problems=(f 0)`). Otherwise the edit is
+  refused with a toast: also a body continued on the next line (`item-> item`
+  with `. round` below), and whenever what was written does not read back as
+  meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
+  names and values with the function last, and the same lines in the same
+  order). A new line is indented as its neighbours (`MutableBodyBlock.insert`).
+  A new line's place is saved as a dragged line's is
   (`graph.newBodyNodePlaces`): never set its absolute position. Paste uses the
   same target (`pasteTarget` in `GraphEditor.vue`: the frame whose lines are
   selected, else the one under the pointer).
@@ -252,7 +276,10 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it
   accepts (`graph.canConnect` → `canReturn`: a named value of the frame's own
-  block that the name still means on the last line) and what a write to it does
+  block that the name still means on the last line; one lookup,
+  `functionFrame.ts`'s `valueNamed`, reads a returned name for the drop and for
+  the edge, over every statement of the body: a local function's definition
+  takes its name too, though it is no node) and what a write to it does
   (`graph.setFrameResult`: the last line becomes the bare name; a returned
   expression stays as a named, unused line). `FrameResult` says what feeds it:
   `node`, `name` (a last line that is the bare name of a line or parameter of

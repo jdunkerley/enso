@@ -338,12 +338,18 @@ export class GraphDb {
    * What the identifier means where the lines of `block` read it: the node that binds it, or for a
    * parameter of the block's function frame, what the parameter's edges start at. In a frame, a
    * line of the frame comes first, then the frame's parameters, then the nodes of the graph. Which
-   * of several lines binding the same name is meant is not decided here (the first found is).
+   * of several lines binding the same name is meant is not decided by the block alone (the first
+   * found is): when the name is read by an existing node, `at`, and that node's code reads it, what
+   * is meant is what that reading is bound to (the alias analysis of the method), which may be a
+   * value from outside the frame although a later line of the frame binds the name too.
    */
   resolveIdentifier(
     ident: string,
     block: NodeBlock = METHOD_BLOCK,
+    at?: NodeId,
   ): { node: NodeId } | { parameter: AstId } | undefined {
+    const read = at != null ? this.resolveReading(ident, at, block) : undefined
+    if (read != null) return read
     if (block.kind === 'frame') {
       for (const binding of this.identifierToBindingId.lookup(ident)) {
         const nodeId = this.getPatternExpressionNodeId(binding)
@@ -357,6 +363,30 @@ export class GraphDb {
     }
     const node = this.getIdentDefiningNode(ident)
     return node != null ? { node } : undefined
+  }
+
+  /** What the name `ident`, as the code of the node `at` reads it, is bound to; see {@link resolveIdentifier}. */
+  private resolveReading(
+    ident: string,
+    at: NodeId,
+    block: NodeBlock,
+  ): { node: NodeId } | { parameter: AstId } | undefined {
+    const expression = this.nodeIdToNode.get(at)?.innerExpr
+    if (expression == null || !inModule(expression)) return undefined
+    const readings: AstId[] = []
+    Ast.visitRecursive(expression, (ast) => {
+      if (ast instanceof Ast.Ident && ast.code() === ident) readings.push(ast.id)
+      return true
+    })
+    const inputs = block.kind === 'frame' ? (this.getOpenNodeFrame(block.host)?.inputs ?? []) : []
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const usages = this.bindings.get(binding)?.usages
+      if (!usages || !readings.some((reading) => usages.has(reading))) continue
+      const node = this.getPatternExpressionNodeId(binding)
+      if (node != null) return { node }
+      if (inputs.some((input) => input.source.id === binding)) return { parameter: binding }
+    }
+    return undefined
   }
 
   /** What the engine said of each selected lambda's call; set by the graph store. */
@@ -573,11 +603,15 @@ export class GraphDb {
 
   /**
    * @returns type info of the expression bound to the given identifier where the lines of `block`
-   * read it (see {@link resolveIdentifier}), if available. A frame's line and parameter have the
+   * read it, or where the node `at` reads it (see {@link resolveIdentifier}), if available. A frame's line and parameter have the
    * type the engine reported for the frame's call.
    */
-  getTypeOfIdentifier(ident: string, block: NodeBlock = METHOD_BLOCK): TypeInfo | undefined {
-    const resolved = this.resolveIdentifier(ident, block)
+  getTypeOfIdentifier(
+    ident: string,
+    block: NodeBlock = METHOD_BLOCK,
+    at?: NodeId,
+  ): TypeInfo | undefined {
+    const resolved = this.resolveIdentifier(ident, block, at)
     if (resolved == null) return undefined
     return 'node' in resolved ?
         this.getExpressionInfo(resolved.node)?.typeInfo

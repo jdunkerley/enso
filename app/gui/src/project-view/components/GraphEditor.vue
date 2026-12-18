@@ -48,9 +48,11 @@ import { helpActionHandlers } from '@/components/GraphEditor/helpActions'
 import { useGraphEditorClipboard } from '@/components/GraphEditor/graphClipboard'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { keepInitialView, placeAtFullSize } from '@/components/GraphEditor/initialView'
-import type {
-  CarriedComponentBrowserInput,
-  ViewCarryOver,
+import {
+  carryCreationTarget,
+  restoreCreationTarget,
+  type CarriedComponentBrowserInput,
+  type ViewCarryOver,
 } from '@/components/GraphEditor/viewCarryOver'
 import { selectionActionHandlers } from '@/components/GraphEditor/selectionActions'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
@@ -778,7 +780,10 @@ function captureView(): ViewCarryOver {
           usage:
             usage.type === 'editNode' ?
               { type: 'editNode', node: usage.node }
-            : { type: 'newNode' },
+            : {
+                type: 'newNode',
+                target: carryCreationTarget(componentBrowserTarget.value, graphStore.db),
+              },
           position: { x: position.x, y: position.y },
           input,
         }
@@ -797,8 +802,19 @@ function restoreView(carried: ViewCarryOver) {
     restoredComponentBrowserInput.value = browser.input
     graphStore.editedNodeInfo = { id: browser.usage.node, initialCursorPos: 0 }
   } else {
+    // The node is written where it was being written: in the function frame the browser was
+    // opened in. A frame that is gone or closed with the session's changes has no place for it,
+    // and the draft is dropped rather than written into the method.
+    const target = restoreCreationTarget(browser.usage.target, graphStore.db)
+    if (target == null) return
     restoredComponentBrowserInput.value = browser.input
-    openComponentBrowser({ type: 'newNode' }, new Vec2(browser.position.x, browser.position.y))
+    componentBrowserTarget.value = target
+    const sourceName =
+      target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+    openComponentBrowser(
+      { type: 'newNode', sourceName, block: target.block },
+      new Vec2(browser.position.x, browser.position.y),
+    )
   }
 }
 
@@ -872,7 +888,9 @@ function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[
 }
 
 function createNodeFromPort(id: Ast.AstId) {
-  const srcNode = graphStore.db.getPatternExpressionNodeId(id)
+  // The node the port is of: by its pattern, or, for a node with no name (the line a function
+  // frame returns, whose port is its expression), by its expression.
+  const srcNode = graphStore.getSourceNodeId(id)
   if (srcNode == null) {
     console.error('Impossible happened: Double click on port not belonging to any node: ', id)
     return

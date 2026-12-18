@@ -1,5 +1,10 @@
 import type { GraphStore } from '$/providers/openedProjects/graph'
-import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
+import type { CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
+import type {
+  MethodCallInfo,
+  NodeBlock,
+  NodeId,
+} from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
@@ -226,6 +231,8 @@ describe('usePopOut', () => {
     suggestionDb: unknown = { getEntryByProjectPath: () => undefined },
     insertReal = false,
     graphDb: (target: Ast.Expression) => ReturnType<typeof callDb> = () => noInfo,
+    /** The block at the point the argument is dropped at. */
+    blockAt: () => NodeBlock = () => ({ kind: 'method' }),
   ) {
     const block = Ast.parseBlock(code)
     const module = block.module
@@ -248,7 +255,8 @@ describe('usePopOut', () => {
     }) as NodeCreation['createNodes']
     const { popOut } = usePopOut({
       module: { ast: module } as Pick<ModuleStore, 'ast'>,
-      graph: () => ({ db: graphDb(target) }) as unknown as Pick<GraphStore, 'db'>,
+      graph: () =>
+        ({ db: graphDb(target), blockAt }) as unknown as Pick<GraphStore, 'db' | 'blockAt'>,
       suggestionDb: suggestionDb as SuggestionDb,
       projectNames,
       createNodes,
@@ -265,8 +273,63 @@ describe('usePopOut', () => {
       popOut: (type?: string, port: 'inner' | 'group' = 'inner') =>
         popOut(port === 'group' ? group!.id : target.id, 'end', type, Vec2.Zero),
       noIdent: () => (ident = ''),
+      /** Pop the argument out of a node whose line is written in `creationTarget`. */
+      popOutOf: (creationTarget: CreationTarget) =>
+        popOut(target.id, 'end', undefined, Vec2.Zero, creationTarget),
     }
   }
+
+  const HOST = '00000000-0000-0000-0000-000000000001' as NodeId
+  const inFrame: CreationTarget = { block: { kind: 'frame', host: HOST } }
+
+  test('an argument of a frame line dropped inside its frame becomes a line of the frame', () => {
+    const s = setup(
+      'x = Date.up_to (Date.new 2020 1 15)',
+      undefined,
+      undefined,
+      false,
+      undefined,
+      () => ({
+        kind: 'frame',
+        host: HOST,
+      }),
+    )
+    s.popOutOf(inFrame)
+    expect(s.created).toHaveLength(1)
+    expect(s.block.code().trim()).toBe('x = Date.up_to end1')
+  })
+
+  test.each([
+    ['the main canvas', { kind: 'method' } as NodeBlock],
+    ['another frame', { kind: 'frame', host: '00000000-0000-0000-0000-000000000002' } as NodeBlock],
+  ])(
+    'an argument of a frame line dropped on %s is not popped out: nothing changes',
+    (_, droppedIn) => {
+      // As an edge from a frame's value dropped there: the node would be a line of the frame,
+      // drawn in the frame, not where it was dropped.
+      const code = 'x = Date.up_to (Date.new 2020 1 15)'
+      const s = setup(code, undefined, undefined, false, undefined, () => droppedIn)
+      s.popOutOf(inFrame)
+      expect(s.created).toEqual([])
+      expect(s.block.code().trim()).toBe(code)
+    },
+  )
+
+  test('an argument of a node of the method is popped out wherever it is dropped', () => {
+    const s = setup(
+      'x = Date.up_to (Date.new 2020 1 15)',
+      undefined,
+      undefined,
+      false,
+      undefined,
+      () => ({
+        kind: 'frame',
+        host: HOST,
+      }),
+    )
+    s.popOutOf({ block: { kind: 'method' } })
+    expect(s.created).toHaveLength(1)
+  })
 
   test('replaces the argument with a reference to the new node', () => {
     const s = setup('x = Date.up_to (Date.new 2020 1 15)')

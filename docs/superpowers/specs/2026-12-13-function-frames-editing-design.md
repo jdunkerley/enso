@@ -88,6 +88,27 @@ result":
 A one-line lambda (`item-> item * rate`) is rewritten to block form the first
 time it needs a second line.
 
+After review round 1 of #1005:
+
+- The result is continued only by a node made from it. A node whose code does
+  not read the returned value goes before the returned line, whatever it was
+  started from, and the returned line is given no name.
+- Where the line goes is decided against the function as it is when the line is
+  written, not as it was when the gesture started. If the returned line is no
+  longer the one the gesture started from (another edit changed it while the
+  component browser was open, or an earlier creation of the same gesture has
+  continued it already), the new line goes before the result. If the name chosen
+  for the returned line has been taken meanwhile, a free one is used.
+- When the lambda moves to the end of its call, a named argument written in
+  parentheses keeps its value whole: `(on_problems = choose 0)` becomes
+  `on_problems=(choose 0)`. An edit that would not read back as the same call
+  with the same lines is refused with the message, as is a one-line body that is
+  continued on the next line.
+- A new line is indented as the lines beside it.
+- A line with no name (the returned line) has no output port and no "add
+  component" button of its own, as on the main graph; it is continued with Enter
+  while selected.
+
 ### Choosing what the function returns
 
 `return` is a drop target. Dropping a body node's output, or a parameter chip's

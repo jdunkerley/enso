@@ -8,14 +8,33 @@ import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 
 /**
- * Where new lines go in a function's body, by the rule "the result stays the result":
+ * Where new lines are asked to go in a function's body, by the rule "the result stays the result":
  * - `beforeResult`: before the returned line, so the function returns what it returned (at the end
  *   of a body that returns nothing);
  * - `continueResult`: the lines are made from the value the function returns and continue it: the
  *   last new line becomes the returned line. A returned line with no name is given `binding` first
  *   (`item * rate` becomes `scaled = item * rate`); a returned bare name gives way to the new line.
+ *
+ * A continuation is decided where the gesture starts (a component browser may stay open for
+ * minutes, and two creations may be asked for in one tick, before the graph has read the first), so
+ * it says what it continues: `lambda`, the function, and `returned`, the expression of the line the
+ * function returned then. It is a request: {@link settleInsertion} reads the module again when the
+ * lines are written, and what no longer is the returned line is not continued.
  */
 export type FrameInsertion =
+  | { kind: 'beforeResult' }
+  | {
+      kind: 'continueResult'
+      binding: Identifier | undefined
+      lambda: Ast.AstId
+      returned: Ast.AstId
+    }
+
+/**
+ * Where new lines are written, read off the module as it is when they are written: see
+ * {@link FrameInsertion}, of which this is the part {@link insertFrameStatements} needs.
+ */
+export type SettledInsertion =
   { kind: 'beforeResult' } | { kind: 'continueResult'; binding: Identifier | undefined }
 
 /**
@@ -49,8 +68,10 @@ function isLambda(ast: Ast.Ast | undefined): ast is Ast.MutableOprApp {
  * first made the call's last argument, without its parentheses: `map (item-> item * 2)
  * on_problems=..Ignore` becomes `map on_problems=..Ignore item->`. That keeps the call's meaning
  * only when every argument after the lambda is named; with a positional argument after it, or when
- * the call is itself in parentheses, there is no block form and an error is returned (the caller
- * also checks what it wrote with {@link checkFrameBlock}).
+ * the call is itself in parentheses, there is no block form and an error is returned. Nor is there
+ * one for a body that is continued on the next line already (`item-> item` with `. round` below
+ * it): as a line of a block, the continuation would be read as a line of its own. The caller also
+ * checks what it wrote with {@link checkFrameBlock}.
  */
 export function frameBodyAsBlock(
   edit: MutableModule,
@@ -58,6 +79,8 @@ export function frameBodyAsBlock(
   hostExpression: Ast.Expression,
 ): Result<Ast.MutableBodyBlock> {
   if (frame.block) return Ok(edit.getVersion(frame.block))
+  if (frame.bodyAst.code().includes('\n'))
+    return Err('A function continued on the next line cannot be given more lines.')
   const lambda = edit.getVersion(frame.lambda)
   const moved = makeLastArgument(edit, lambda, hostExpression)
   if (!moved.ok) return moved
@@ -81,10 +104,33 @@ export function frameBodyAsBlock(
 }
 
 /**
+ * Whether the expression reads as one operand wherever it is written, so that it can be a named
+ * argument's value with no parentheses (`name=value`). Anything else (an application, an operator
+ * expression, a negative number, a lambda) is one only in parentheses.
+ */
+function isSingleOperand(ast: Ast.Ast): boolean {
+  return (
+    ast instanceof Ast.Ident ||
+    ast instanceof Ast.NumericLiteral ||
+    ast instanceof Ast.TextLiteral ||
+    ast instanceof Ast.Vector ||
+    ast instanceof Ast.Group ||
+    ast instanceof Ast.Wildcard ||
+    ast instanceof Ast.PropertyAccess ||
+    ast instanceof Ast.AutoscopedIdentifier
+  )
+}
+
+/**
  * Make `lambda` the last argument of the call `hostExpression`, outside parentheses, moving the
  * (named) arguments after it before it. See {@link frameBodyAsBlock}. The call's applications stay
  * and exchange their arguments, so the call is the node it was (its id, its metadata, its open
  * frame), also after an undo.
+ *
+ * A named argument written in parentheses (`(on_problems = choose_policy 0)`) is moved as
+ * `on_problems=(choose_policy 0)`: the parentheses that grouped the whole argument group its value
+ * now. Without them the value's own arguments would be the call's (`on_problems=choose_policy 0`
+ * passes `0` to the call).
  */
 function makeLastArgument(
   edit: MutableModule,
@@ -112,10 +158,13 @@ function makeLastArgument(
   if (after.some((app) => app.argumentName == null))
     return Err('A function followed by another argument cannot be given more lines.')
   // The arguments in their new order, innermost first: those that were after the lambda, then it.
-  const moved = [...after].reverse().map((app) => ({
-    name: app.argumentName?.code() as Identifier | undefined,
-    value: app.argument.take(),
-  }))
+  const moved = [...after].reverse().map((app) => {
+    const value = app.argument.take()
+    return {
+      name: app.argumentName?.code() as Identifier | undefined,
+      value: isSingleOperand(value) ? value : Ast.Group.new(edit, value),
+    }
+  })
   moved.push({ name: own.argumentName?.code() as Identifier | undefined, value: lambda.take() })
   const slots = apps.slice(0, index + 1).reverse()
   slots.forEach((app, slot) => {
@@ -125,18 +174,80 @@ function makeLastArgument(
   return Ok()
 }
 
+/** The expression of the line the frame's function returns, a node's or a bare name's; none when it returns nothing. */
+export function returnedExpression(frame: FunctionFrame): Ast.Expression | undefined {
+  const result = frame.result
+  if (result.kind === 'node') return frame.output?.expression
+  if (result.kind !== 'name') return undefined
+  const line = result.line
+  return line instanceof Ast.ExpressionStatement ? line.expression : (line as Ast.Expression)
+}
+
+function readsName(ast: Ast.Ast, name: string): boolean {
+  let found = false
+  Ast.visitRecursive(ast, (child) => {
+    if (child instanceof Ast.Ident && child.code() === name) found = true
+    return !found
+  })
+  return found
+}
+
 /**
- * Insert `statements` into the body of the frame's lambda (see {@link FrameInsertion}), making the
- * body a block first when it is one expression (see {@link frameBodyAsBlock}). With
+ * What the insertion asked for means now: `frame` is the function as the module has it when the
+ * lines are written, which may not be as it was when the insertion was decided (see
+ * {@link FrameInsertion}). The lines continue the result only when
+ * - the function is the one the gesture started in, and the line it returns is the line it
+ *   returned then (another edit may have changed the result since: the new lines must not replace
+ *   or rename a line they were not made from); and
+ * - the last new line, `last`, reads the returned value (by the name it has, or is to be given):
+ *   the result stays the result unless the new node is made from it. In a component browser opened
+ *   from the returned node, the user may have typed something else.
+ *
+ * Otherwise they go before the returned line, as any other line. When the returned line is given
+ * a name, the name must be free still: if `nameTaken` says it is not (another edit took it while
+ * the browser was open), the line is given `freshName()`, and `rename` says so: the new lines were
+ * written with the old name and must read the new one.
+ */
+export function settleInsertion(
+  frame: FunctionFrame,
+  asked: FrameInsertion | undefined,
+  last: Ast.Ast | undefined,
+  nameTaken: (name: Identifier) => boolean,
+  freshName: () => Identifier,
+): { insertion: SettledInsertion; rename?: { from: Identifier; to: Identifier } } {
+  const before = { insertion: { kind: 'beforeResult' } } as const
+  if (asked?.kind !== 'continueResult' || last == null) return before
+  if (frame.lambda.id !== asked.lambda) return before
+  if (returnedExpression(frame)?.id !== asked.returned) return before
+  const result = frame.result
+  if (result.kind === 'name') {
+    if (!readsName(last, result.name)) return before
+    return { insertion: { kind: 'continueResult', binding: undefined } }
+  }
+  if (result.kind !== 'node' || asked.binding == null) return before
+  if (!readsName(last, asked.binding)) return before
+  if (!nameTaken(asked.binding))
+    return { insertion: { kind: 'continueResult', binding: asked.binding } }
+  const to = freshName()
+  return {
+    insertion: { kind: 'continueResult', binding: to },
+    rename: { from: asked.binding, to },
+  }
+}
+
+/**
+ * Insert `statements` into the body of the frame's lambda (see {@link SettledInsertion}), making
+ * the body a block first when it is one expression (see {@link frameBodyAsBlock}). With
  * `continueResult`, the last of `statements` must be an expression statement: it becomes the
- * returned line.
+ * returned line. `frame` and `hostExpression` are read in `edit`: a frame of the graph database
+ * may be a tick behind the module.
  */
 export function insertFrameStatements(
   edit: MutableModule,
   frame: FunctionFrame,
   hostExpression: Ast.Expression,
   statements: Ast.Owned<Ast.MutableStatement>[],
-  insertion: FrameInsertion,
+  insertion: SettledInsertion,
 ): Result<void> {
   // A one-line function that returns a bare name (`item-> item`), continued by one line, stays on
   // its line: the new expression takes the name's place.
@@ -150,6 +261,7 @@ export function insertFrameStatements(
     edit.getVersion(frame.bodyAst).replace(only.expression.take())
     return Ok()
   }
+  const intended = intendedCall(edit.getVersion(hostExpression), frame.lambda.id)
   const blockResult = frameBodyAsBlock(edit, frame, hostExpression)
   if (!blockResult.ok) return blockResult
   const block = blockResult.value
@@ -175,15 +287,65 @@ export function insertFrameStatements(
     })
     block.insert(lastIndex, ...statements)
   }
-  return checkFrameBlock(edit, hostExpression)
+  return checkFrameBlock(edit, hostExpression, intended, block)
+}
+
+/** A call as it is meant to read: what it calls, and its arguments in order. */
+interface CallShape {
+  callee: string
+  /** `code` is the value without the parentheses around it; `lambda` marks the frame's function. */
+  args: { name: string | undefined; code: string; lambda: boolean }[]
+}
+
+/** Code compared by what it says: its spacing and line breaks are not part of it. */
+function normalized(code: string): string {
+  return code.replace(/\s+/g, ' ').trim()
+}
+
+function callShape(call: Ast.Ast, lambda: Ast.AstId | undefined): CallShape {
+  const args: CallShape['args'] = []
+  let callee: Ast.Ast = Ast.unwrapGroups(call)
+  for (; callee instanceof Ast.App; callee = callee.function) {
+    const value = Ast.unwrapGroups(callee.argument)
+    args.unshift({
+      name: callee.argumentName?.code(),
+      code: normalized(value.code()),
+      lambda: value.id === lambda,
+    })
+  }
+  return { callee: normalized(callee.code()), args }
 }
 
 /**
- * Check that the host's call, as written in `edit`, reads back as a call with a block lambda and
- * no syntax error: an edit that would not is refused rather than written (a form of call this file
- * does not know how to give a block to).
+ * The host's call as it must read once the frame's function has a block: its arguments as they are,
+ * with the function last (see {@link frameBodyAsBlock}).
  */
-export function checkFrameBlock(edit: MutableModule, hostExpression: Ast.Expression): Result<void> {
+function intendedCall(host: Ast.Ast, lambda: Ast.AstId): CallShape {
+  const { callee, args } = callShape(host, lambda)
+  return {
+    callee,
+    args: [...args.filter((arg) => !arg.lambda), ...args.filter((arg) => arg.lambda)],
+  }
+}
+
+/**
+ * Check that the host's call, as written in `edit`, reads back as what was meant, and refuse the
+ * edit rather than write it otherwise (a form of call or of body this file does not know how to
+ * give a block to):
+ * - a call with a block lambda and no syntax error;
+ * - when `intended` is given, the same call: what it calls, and its arguments by name and value,
+ *   with the function last (an argument moved before the function must not be read as two, nor take
+ *   the function's place as the frame);
+ * - when `block` is given, the function's block as it is in `edit`: the same lines in the same
+ *   order (a line printed at another indentation than its neighbours would be read as part of
+ *   one of them, or as another block).
+ */
+export function checkFrameBlock(
+  edit: MutableModule,
+  hostExpression: Ast.Expression,
+  intended?: CallShape,
+  block?: Ast.BodyBlock,
+): Result<void> {
   const refused = Err('The function cannot be written with more than one line here.')
   const root = edit.root()
   if (root == null) return refused
@@ -192,5 +354,26 @@ export function checkFrameBlock(edit: MutableModule, hostExpression: Ast.Express
   const span = spanMapToSpanGetter(info.nodes)(hostExpression.id)
   const reparsed = span && Ast.parseExpression(code.slice(span.from, span.to))
   const frame = reparsed && functionFrameOf(reparsed)
-  return reparsed == null || hasSyntaxError(reparsed) || !frame?.isBlock ? refused : Ok()
+  if (reparsed == null || hasSyntaxError(reparsed) || !frame?.isBlock) return refused
+  if (intended) {
+    const written = callShape(reparsed, frame.lambda.id)
+    const same =
+      written.callee === intended.callee &&
+      written.args.length === intended.args.length &&
+      written.args.every((arg, index) => {
+        const meant = intended.args[index]!
+        if (arg.name !== meant.name || arg.lambda !== meant.lambda) return false
+        return arg.lambda ? index === written.args.length - 1 : arg.code === meant.code
+      })
+    if (!same) return refused
+  }
+  if (block) {
+    const lines = (body: Ast.BodyBlock) =>
+      [...body.statements()].map((statement) => normalized(statement.code()))
+    const meant = lines(block)
+    const written = frame.block ? lines(frame.block) : []
+    if (meant.length !== written.length || meant.some((line, i) => line !== written[i]))
+      return refused
+  }
+  return Ok()
 }

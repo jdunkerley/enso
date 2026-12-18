@@ -15,7 +15,11 @@ part A).
   arguments; the entry's `memberOf`). `qualifyAutoscoped` needs one of them.
 - `popOut.ts` - `canPopOut`, `popOutCode` and `usePopOut`: the eligibility
   check, the code of the new node, and the edit (one undo step, through
-  `createNodes`'s `inSameEdit`, with the imports of the types written).
+  `createNodes`'s `inSameEdit`, with the imports of the types written). The new
+  node is written in the block of the node the argument comes from (its
+  `CreationTarget`); an argument of a function frame's line dropped outside that
+  frame is not popped out, as an edge from the frame dropped there creates no
+  node.
 
 A resolved constructor's type wins over the declared one; the declared type is
 only the fallback. Declared types mislead: `Data.read`'s `format` is untyped

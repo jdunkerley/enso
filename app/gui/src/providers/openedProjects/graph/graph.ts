@@ -1,7 +1,7 @@
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import {
   insertFrameStatements,
-  type FrameInsertion,
+  type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
@@ -10,7 +10,11 @@ import {
   frameOfReturnPort,
   useFrames,
 } from '$/providers/openedProjects/graph/frames'
-import type { FrameInput, FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
+import {
+  valueNamed,
+  type FrameInput,
+  type FunctionFrame,
+} from '$/providers/openedProjects/graph/functionFrame'
 import {
   asNodeId,
   GraphDb,
@@ -1381,18 +1385,11 @@ export function createGraphStore(
 
   /**
    * The value the bare name `name`, written as the last line of the frame's function, would mean:
-   * the binding of the last line that binds it, else what the edges of the last parameter that
-   * binds it start at. As `functionFrame.ts` reads a returned name.
+   * the reading `functionFrame.ts` gives a returned name (`valueNamed`), over every statement of
+   * the body, so that what `return` accepts is what is then drawn as its edge.
    */
   function returnedBinding(frame: FunctionFrame, name: string): AstId | undefined {
-    for (const line of [...frame.body].reverse()) {
-      const node = db.nodeIdToNode.get(asNodeId(line.externalId))
-      for (const port of node ? db.nodeOutputPorts.lookup(asNodeId(line.externalId)) : [])
-        if (db.getOutputPortIdentifier(port) === name) return port
-    }
-    for (const input of [...frame.inputs].reverse())
-      if (bindsName(input.pattern, name)) return input.source.id
-    return undefined
+    return valueNamed(frame.block ? [...frame.block.statements()] : [], frame.inputs, name)
   }
 
   /**
@@ -1417,7 +1414,7 @@ export function createGraphStore(
       return Ok(true)
     }
     const returned = Ast.ExpressionStatement.new(Ast.Ident.new(edit, name), { edit })
-    const insertion: FrameInsertion =
+    const insertion: SettledInsertion =
       result.kind === 'node' ?
         { kind: 'continueResult', binding: newNameFor(asNodeId(result.id)) }
         // A returned name is replaced; after an assignment the line is simply added.

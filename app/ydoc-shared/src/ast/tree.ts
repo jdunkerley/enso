@@ -1039,9 +1039,13 @@ export class MutableApp extends App implements MutableExpression {
   /**
    * Replace the argument together with its name, spaced as in a new application. (`setArgument`
    * keeps the spacing of the argument it replaces, which is none after a name's `=`: a positional
-   * argument put in a named one's place would be written against the function.)
+   * argument put in a named one's place would be written against the function.) The parentheses
+   * of a named argument written `(name = value)` go with the argument replaced: they grouped that
+   * argument, and would be printed around the new one in a verbatim print. A value that needs
+   * grouping must come in parentheses of its own.
    */
   setNamedArgument(name: StrictIdentLike | undefined, value: Owned<MutableExpression>) {
+    this.fields.set('parens', undefined)
     this.fields.set('nameSpecification', nameSpecification(name))
     this.fields.set('argument', autospaced(this.claimChild(value)))
   }
@@ -3123,14 +3127,23 @@ export class MutableBodyBlock extends BodyBlock implements MutableExpression {
     return extracted
   }
 
-  /** Insert the given statement(s) starting at the specified line index. */
+  /**
+   * Insert the given statement(s) starting at the specified line index. They are indented as the
+   * block's lines are: as the nearest line above them that has a statement, else the nearest below.
+   * (A line with no indentation of its own is printed four spaces in from the block's parent, which
+   * is another block than its neighbours' when they are indented otherwise: by two, or by six.)
+   */
   insert(index: number, ...statements: (Owned<MutableStatement> | undefined)[]) {
     const before = this.fields.get('lines').slice(0, index)
+    const after = this.fields.get('lines').slice(index)
+    const sibling =
+      [...before].reverse().find((line) => line.statement != null) ??
+      after.find((line) => line.statement != null)
+    const whitespace = sibling?.statement?.whitespace ?? ''
     const insertions = statements.map((statement) => ({
       newline: unspaced(Token.new('\n', TokenType.Newline)),
-      statement: statement && unspaced(this.claimChild(statement)),
+      statement: statement && { whitespace, node: this.claimChild(statement) },
     }))
-    const after = this.fields.get('lines').slice(index)
     this.fields.set('lines', [...before, ...insertions, ...after])
   }
 

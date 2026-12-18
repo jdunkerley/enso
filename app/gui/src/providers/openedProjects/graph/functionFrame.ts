@@ -175,7 +175,7 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
     ) ?
       lastLine
     : undefined
-  const named = returned && returnedName(returned, lines.slice(0, -1), inputs)
+  const named = returned && returnedName(returned, statements?.slice(0, -1) ?? [], inputs)
   const nodes = named ? lines.slice(0, -1) : lines
   return {
     lambda,
@@ -194,28 +194,51 @@ function buildFrameOfLambda(ast: Ast.Ast): FunctionFrame | undefined {
 }
 
 /**
- * The value of the function a returned line names, when the line is a bare name: the last line
- * above it that binds the name, else the last parameter that does. A name of neither (a value from
- * outside the function, or no value at all) is an expression like any other, drawn as a node.
+ * The value of the function a returned line names, when the line is a bare name of one (see
+ * {@link valueNamed}). A name of none (a local function of the body, a value from outside the
+ * function, or no value at all) is an expression like any other, drawn as a node.
  */
 function returnedName(
   returned: FrameBodyNode,
-  linesAbove: readonly FrameBodyNode[],
+  statementsAbove: readonly Ast.Statement[],
   inputs: readonly FrameInput[],
 ): (FrameResult & { kind: 'name' }) | undefined {
   const expression = returned.expression
   if (!(expression instanceof Ast.Ident)) return undefined
   const name = expression.code()
   if (Ast.isTypeOrConsIdentifier(name)) return undefined
-  const found = (binding: AstId) =>
-    ({ kind: 'name', name, binding, line: returned.outerAst }) as const
-  for (const line of [...linesAbove].reverse()) {
-    const pattern = line.outerAst instanceof Ast.Assignment ? line.outerAst.pattern : undefined
-    const binding = pattern && identNamed(pattern, name)
-    if (binding) return found(binding.id)
+  const binding = valueNamed(statementsAbove, inputs, name)
+  return binding != null ? { kind: 'name', name, binding, line: returned.outerAst } : undefined
+}
+
+/**
+ * What the bare name `name` means as the last line of a function whose body has `statements`
+ * above that line and whose parameters are `inputs`, when it is one of the function's own values:
+ * what the edges from that value start at (the identifier a line binds, or a parameter's
+ * {@link FrameInput.source}). The body's last statement that takes the name decides, then the last
+ * parameter that does.
+ *
+ * Every statement counts, not only the lines drawn as nodes: a local function's definition
+ * (`item n = n + 1`) takes its name as an assignment does, and a name it takes is no value of the
+ * function (the result is `undefined`), whatever line or parameter has the name too. This is the
+ * one reading of a returned name: what is drawn as the edge into `return`
+ * ({@link FunctionFrame.result}) and what `return` accepts (`GraphStore.canReturn`) both use it.
+ */
+export function valueNamed(
+  statements: readonly Ast.Statement[],
+  inputs: readonly FrameInput[],
+  name: string,
+): AstId | undefined {
+  for (const statement of [...statements].reverse()) {
+    if (statement instanceof Ast.FunctionDef) {
+      if (statement.name.code() === name) return undefined
+    } else if (statement instanceof Ast.Assignment) {
+      const binding = identNamed(statement.pattern, name)
+      if (binding) return binding.id
+    }
   }
   for (const input of [...inputs].reverse())
-    if (identNamed(input.pattern, name)) return found(input.source.id)
+    if (identNamed(input.pattern, name)) return input.source.id
   return undefined
 }
 
