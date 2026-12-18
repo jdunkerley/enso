@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { assert } from '../../util/assert'
 import { parseModule } from '../parse'
-import { Assignment, BodyBlock, FunctionDef, Group, TextLiteral } from '../tree'
+import { type Ast, Assignment, BodyBlock, FunctionDef, Group, TextLiteral } from '../tree'
 
 test.each([
   {
@@ -92,7 +92,7 @@ test.fails('Host of a lambda keeps its id: the last line dedented out of the lam
 // the text can make another expression the root, one the sync reuses from an earlier state of the
 // line and which still carries the frame state it had then. The line's state is the outgoing
 // root's, in every field, including those the outgoing root does not have.
-function lineExpression(root: BodyBlock | undefined, name: string) {
+function lineExpression(root: Ast | undefined, name: string) {
   assert(root instanceof BodyBlock)
   const main = [...root.statements()][0]
   assert(main instanceof FunctionDef)
@@ -102,7 +102,7 @@ function lineExpression(root: BodyBlock | undefined, name: string) {
     if (stmt instanceof Assignment && stmt.pattern.code() === name) return stmt.expression
   throw new Error(`no line ${name}`)
 }
-const frameState = (root: BodyBlock | undefined, name: string) => {
+const frameState = (root: Ast | undefined, name: string) => {
   const metadata = lineExpression(root, name).nodeMetadata
   return {
     frame: metadata.get('frame'),
@@ -119,10 +119,10 @@ test('Frame state follows the line when the text sync gives it a new root expres
   metadata.set('frame', { open: true })
   metadata.set('frameCall', 3)
   metadata.set('frameSize', { width: 400, height: 300 })
-  const idBefore = lineExpression(edit.root() as BodyBlock, 'result').externalId
+  const idBefore = lineExpression(edit.root(), 'result').externalId
 
   edit.getVersion(root).syncToCode(hostLine('(prices.map item-> item)'))
-  const wrapped = edit.root() as BodyBlock
+  const wrapped = edit.root()!
   expect(wrapped.code()).toBe(hostLine('(prices.map item-> item)'))
   expect(lineExpression(wrapped, 'result').externalId).toBe(idBefore)
   // The call, now inside the parentheses, no longer answers to the line's id.
@@ -147,15 +147,13 @@ test('A reused expression does not bring back the frame state it had as an earli
   call.set('frameSize', { width: 400, height: 300 })
   // The call is put in parentheses in the code editor; the frame is closed and its size reset.
   edit.getVersion(root).syncToCode(hostLine('(prices.map item-> item)'))
-  const group = edit
-    .getVersion(lineExpression(edit.root() as BodyBlock, 'result'))
-    .mutableNodeMetadata()
+  const group = edit.getVersion(lineExpression(edit.root(), 'result')).mutableNodeMetadata()
   group.set('frame', { open: false })
   group.set('frameCall', undefined)
   group.set('frameSize', undefined)
   // The parentheses are removed: the call is the root again.
   edit.getVersion(edit.root()!).syncToCode(hostLine('prices.map item-> item'))
-  const unwrapped = edit.root() as BodyBlock
+  const unwrapped = edit.root()!
   expect(unwrapped.code()).toBe(hostLine('prices.map item-> item'))
   expect(frameState(unwrapped, 'result')).toEqual({
     frame: { open: false },
@@ -174,12 +172,10 @@ test('An argument deleted in the text leaves the frame as it was with the argume
     .set('frame', { open: false })
   // An argument is added (the call becomes the function of a new root), then the frame is opened.
   edit.getVersion(root).syncToCode(hostLine('prices.map (x-> x) on_problems=..Ignore'))
-  const withArgument = edit
-    .getVersion(lineExpression(edit.root() as BodyBlock, 'result'))
-    .mutableNodeMetadata()
+  const withArgument = edit.getVersion(lineExpression(edit.root(), 'result')).mutableNodeMetadata()
   expect(withArgument.get('frame')).toEqual({ open: false })
   withArgument.set('frame', { open: true })
   // The argument is deleted in the code editor.
   edit.getVersion(edit.root()!).syncToCode(hostLine('prices.map (x-> x)'))
-  expect(frameState(edit.root() as BodyBlock, 'result').frame).toEqual({ open: true })
+  expect(frameState(edit.root(), 'result').frame).toEqual({ open: true })
 })
