@@ -1756,39 +1756,74 @@ test('a creation that fails with an exception writes nothing and tells the user'
   error.mockRestore()
 })
 
-// --- R5. A call that has not run, or failed, is read by its name ---
+// --- A call the engine has not reported is not guessed at ---
 
 const UNKNOWN_CALL_TOLD =
   'What the component calls is not known, so its function cannot be moved behind the named arguments after it. Run the component first, or move the function to the end of the call yourself.'
 
-test('a function of a call that failed is moved when the suggestion database says which parameter it fills', async () => {
-  // `nope` is no name: the engine never says what the line calls.
-  const { creation, inFrame, at, code, refused, suggestions } = await frameOf(
-    'nope.map (item-> item * 2) on_problems=..Ignore',
-    {},
-    { parameters: null },
-  )
-  suggestions.set(
-    1,
-    makeMethod('Standard.Base.Data.Vector.Vector.map', {
-      args: ['self', 'function', 'on_problems'].map((name) => makeArgument(name)),
-    }),
-  )
-  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
-  expect(refused).toEqual([])
-  expect(code()).toBe(
-    method(`nope.map on_problems=..Ignore item->
-        sum1 = item + 1
-        item * 2`),
-  )
-})
-
-test('with nothing known of the call the refusal says what to do', async () => {
+test('with nothing reported for the call the refusal says what to do', async () => {
   const host = 'nope.map (item-> item * 2) on_problems=..Ignore'
   const { creation, inFrame, at, code, refused } = await frameOf(host, {}, { parameters: null })
   creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
   expect(code()).toBe(method(host))
   expect(refused).toEqual([UNKNOWN_CALL_TOLD])
+})
+
+test('a call that failed is not read by its name: a method of that name may be another type’s', async () => {
+  // `nope` is no name, so the engine never says what the line calls. The only `map` the suggestion
+  // database has is an unrelated type's; what `nope` would be is not known.
+  const host = 'nope.map (item-> item * 2) on_problems=..Ignore'
+  const { creation, inFrame, at, code, refused, suggestions } = await frameOf(
+    host,
+    {},
+    { parameters: null },
+  )
+  suggestions.set(
+    1,
+    makeMethod('Standard.Base.Other.Other.map', {
+      args: ['self', 'function', 'on_problems'].map((name) => makeArgument(name)),
+    }),
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(code()).toBe(method(host))
+  expect(refused).toEqual([UNKNOWN_CALL_TOLD])
+})
+
+test('a call that has not run is not read as a function of the module: a local of that name shadows it', async () => {
+  // `wrap` is the local function here, not the module's `wrap callback other`: its parameter is
+  // `other`, which the module's function would say is another one.
+  const host = 'wrap (x-> x + 1) other=10'
+  const options = {
+    before: '    wrap = other-> other\n',
+    tail: 'wrap callback other=0 = callback other\n',
+    parameters: null,
+  }
+  const { creation, inFrame, at, code, refused } = await frameOf(host, {}, options)
+  creation.createNodes([{ placement: at(60, 200), expression: 'x + 2' }], undefined, inFrame)
+  expect(code()).toBe(method(host, options.before, options.tail))
+  expect(refused).toEqual([UNKNOWN_CALL_TOLD])
+})
+
+test('a call the engine reported is moved although another line of the file does not compile', async () => {
+  // What the engine said of the call before the error was typed is kept (the registry is keyed by
+  // the expression, which did not change), so the move needs no guess.
+  const options = { tail: 'broken = (1 +\n' }
+  const { creation, inFrame, at, code, refused } = await frameOf(
+    'prices.map (item-> item * 2) on_problems=..Ignore',
+    {},
+    options,
+  )
+  creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(
+      `prices.map on_problems=..Ignore item->
+        sum1 = item + 1
+        item * 2`,
+      '',
+      options.tail,
+    ),
+  )
 })
 
 // --- S1. A function given by name ---
@@ -1893,6 +1928,43 @@ test('nodes pasted into a frame where the first must be renamed read each other 
   creation.createNodes(COPIED, undefined, inFrame)
   // A frame line gets no name the new lines write, so `x1` is not taken for the first either.
   expect(code()).toContain('        x2 = 1\n        x3 = x2 + 1\n        y1 = x2 + x3\n')
+})
+
+// --- Paste does not depend on the order the nodes were selected in ---
+
+/** `y = x + 1` selected before `x = 1`: copied, and so pasted, in that order. */
+const COPIED_READER_FIRST: NodeCreationOptions[] = [
+  {
+    placement: { type: 'fixed', position: new Vec2(500, 600) },
+    expression: 'x + 1',
+    binding: 'y',
+  },
+  { placement: { type: 'fixed', position: new Vec2(500, 500) }, expression: '1', binding: 'x' },
+]
+
+test('a node pasted before the node it reads still reads that node’s copy, on the graph', async () => {
+  const { creation, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED_READER_FIRST)
+  // `x` is taken, so its copy is `x1`: the copy of `y` reads `x1`, written above it.
+  expect(code()).toContain('    x1 = 1\n    y1 = x1 + 1\n')
+})
+
+test('a node pasted before the node it reads still reads that node’s copy, in a frame', async () => {
+  const { creation, inFrame, code } = await frameOf(BLOCK, {}, '    x = 0\n')
+  creation.createNodes(COPIED_READER_FIRST, undefined, inFrame)
+  expect(code()).toMatch(/ {8}(x\d) = 1\n {8}y\d? = \1 \+ 1\n/)
+})
+
+test('nodes pasted in any order are written so that each stands below those it reads', async () => {
+  const { creation, code } = await frameOf(BLOCK)
+  // The names are free here (a copy is given a new one all the same): the order is at stake.
+  const at = (y: number) => ({ type: 'fixed' as const, position: new Vec2(500, y) })
+  creation.createNodes([
+    { placement: at(700), expression: 'b + a', binding: 'c' },
+    { placement: at(600), expression: 'a + 1', binding: 'b' },
+    { placement: at(500), expression: '1', binding: 'a' },
+  ])
+  expect(code()).toContain('    a1 = 1\n    b1 = a1 + 1\n    c1 = b1 + a1\n')
 })
 
 // --- S5. Nodes pasted together are moved until every one of them is clear of every line ---

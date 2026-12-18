@@ -83,6 +83,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const bodyErrorDb = new ReactiveDb<ExternalId, object>()
   const setFrameSampleKey = vi.fn()
   const proj = {
+    moduleProjectPath: Ok(pointer.module),
     executionContext,
     computedValueRegistry: registry,
     dataflowErrors: { lookup: lookupIn(ordinaryErrors) },

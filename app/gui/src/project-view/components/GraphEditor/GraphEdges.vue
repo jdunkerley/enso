@@ -58,17 +58,29 @@ const editingEdge: Interaction = {
  * port's "add component" button is (below its source, clear of the other nodes; in a function
  * frame, down the column of its lines). It is no drop of the edge at the pointer: that would put
  * the node on the port it was dragged from, over whatever stands below.
+ *
+ * The press must hit the port: the place of the scene the first press was at, not the place of the
+ * screen. After the graph is panned or zoomed, the port is elsewhere on the screen, and a press
+ * where it was is a drop of the edge like any other. (The port itself cannot be asked: its hover
+ * area is hidden while an edge is dragged.)
  */
 function pressedAgainOnPort(e: PointerEvent): boolean {
   const edge = graph.value.mouseEditedEdge
   if (edge?.createdFrom !== 'port' || edge.source == null || edge.target != null) return false
-  const moved = new Vec2(e.screenX, e.screenY).sub(edge.startPosition)
+  if (edge.startScenePosition == null) return false
+  const pressed = props.navigator.clientToScenePos(new Vec2(e.clientX, e.clientY))
+  const moved = pressed.sub(edge.startScenePosition).scale(props.navigator.scale)
   if (moved.lengthSquared() >= MIN_DRAG_MOVE ** 2) return false
   // A function frame's parameter is no node's port: the edge from its chip is dropped as any.
   if (graph.value.getSourceNodeId(edge.source) == null) return false
   graph.value.mouseEditedEdge = undefined
   emit('createNodeFromPort', edge.source)
   return true
+}
+
+function startEdgeFromPort(event: PointerEvent, portId: AstId) {
+  const pressed = props.navigator.clientToScenePos(new Vec2(event.clientX, event.clientY))
+  graph.value.createEdgeFromOutput(portId, event, pressed)
 }
 
 useEventConditional(
@@ -322,7 +334,7 @@ function createNewNodeFromPort(id: AstId) {
             :nodeId="id"
             @newNodeClick="(portId) => createNewNodeFromPort(portId)"
             @newNodeDrag="(portId) => graph.createEdgeFromNewButton(portId)"
-            @portClick="(event, portId) => graph.createEdgeFromOutput(portId, event)"
+            @portClick="startEdgeFromPort"
             @portDoubleClick="(_event, portId) => emit('createNodeFromPort', portId)"
           />
         </template>

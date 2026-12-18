@@ -334,42 +334,56 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   them is named as the parameter the lambda fills (`wrap (x-> x + 1) f=10` and
   `wrap f=10 x-> …` differ when `wrap`'s parameter is `f`): the parameter comes
   from `graph.frameParameterFilled` (`frameCall.ts`'s `parameterFilledBy`). It
-  reads the call as the widgets do, through the same function
-  (`callArgumentMatching` in `util/callTree.ts`: a function of the module first,
-  then what the engine reports), and, for a call the engine said nothing of (not
-  run, or its receiver failed), by the methods of its name in the suggestion
-  database: the receiver's type's method when the type is known, else every
-  method of the name when all give the same parameter; never for a receiver
-  written as a type. **With nothing known the move is refused**, and the toast
-  says what to do. A lambda given by name needs none, but is not moved behind an
-  argument of its own name; one already last needs none. A moved named value
-  that is not one operand goes in parentheses (`(on_problems = f 0)` becomes
-  `on_problems=(f 0)`). Otherwise the edit is refused with a toast: also a body
-  continued on the next line (`item-> item` with `. round` below), and whenever
-  what was written does not read back as meant (`checkFrameBlock`: a block
-  lambda, the same call by callee, argument names and values with the function
-  last, and the same lines in the same order). A one-line function continued on
-  its line (`item-> item` becoming `item-> item.round`) is checked the same way
-  and written one space after the arrow (`setRhsSpaced`): `x->x + 1` is
-  `(x->x) + 1`. A new line is indented as its neighbours
-  (`MutableBodyBlock.insert`); indentation is compared in the lexer's columns, a
-  tab being four (`indentColumns` in `ydoc-shared`). A new line's place is saved
-  as a dragged line's is (`graph.newBodyNodePlaces`): never set its absolute
-  position. Paste uses the same target (`pasteTarget` in `GraphEditor.vue`: the
-  frame whose lines are selected, else the one under the pointer); where the
-  pointer is not in that frame the nodes are placed from one `anchor` (where a
-  node made from the selected line goes) plus their copied offsets. Nodes placed
-  together go down until each is clear of every line (at most nodes × lines
-  passes). Pasted nodes' references to each other are renamed in one pass, from
-  the names they were copied with (`afterCreation`). **A second press on the
-  port an edge was started from** (`GraphEdges`'s `pressedAgainOnPort`: a double
-  click never reaches the port's own handler, the edge interaction takes the
-  press) asks for a node from the port, placed as with Enter, not at the
-  pointer. **An edge whose end is lifted and dropped on empty space is
-  disconnected in the creating edit**, not at the drop (`graph.liftedEdgeTarget`
-  hides it meanwhile; `scheduleCreateNode`'s `inSameEdit` runs
-  `graph.disconnectPortIn`): a refused creation leaves the connection, a
-  cancelled browser disconnects (`disconnectLiftedEdge`).
+  matches the arguments as the widgets do, through the same function
+  (`callArgumentMatching` in `util/callTree.ts`), and reads **only what the
+  engine reported for the node's call** (kept while the call's expression is the
+  same one, so an error typed elsewhere in the file does not take it away). A
+  call the engine said nothing of (not run, or its receiver failed) is not
+  guessed at, neither as a function of the module (a local of that name shadows
+  it) nor by the methods of its name (one may be another type's): **the move is
+  refused**, and the toast says what to do. A lambda given by name needs none,
+  but is not moved behind an argument of its own name; one already last needs
+  none. A moved named value that is not one operand goes in parentheses
+  (`(on_problems = f 0)` becomes `on_problems=(f 0)`). Otherwise the edit is
+  refused with a toast: also a body continued on the next line (`item-> item`
+  with `. round` below), and whenever what was written does not read back as
+  meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
+  names and values with the function last, and the same lines in the same
+  order). A one-line function continued on its line (`item-> item` becoming
+  `item-> item.round`) is checked the same way and written one space after the
+  arrow (`setRhsSpaced`): `x->x + 1` is `(x->x) + 1`. A new line is indented as
+  its neighbours (`MutableBodyBlock.insert`); indentation is compared in the
+  lexer's columns, a tab being four (`indentColumns` in `ydoc-shared`). A new
+  line's place is saved as a dragged line's is (`graph.newBodyNodePlaces`):
+  never set its absolute position. Paste uses the same target (`pasteTarget` in
+  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
+  pointer); where the pointer is not in that frame the nodes are placed from one
+  `anchor` (where a node made from the selected line goes) plus their copied
+  offsets. Nodes placed together go down until each is clear of every line (at
+  most nodes × lines passes). Pasted nodes' references to each other are renamed
+  in one pass, from the names they were copied with (`afterCreation`), and only
+  after every pasted node has its new name: the nodes come in the order they
+  were selected in, so one may read another that comes after it. For the same
+  reason the lines are written so that each stands below the pasted lines it
+  reads (`inDependencyOrder`); nodes that read none of the others keep their
+  order. **A second press on the port an edge was started from** (`GraphEdges`'s
+  `pressedAgainOnPort`: a double click never reaches the port's own handler, the
+  edge interaction takes the press) asks for a node from the port, placed as
+  with Enter, not at the pointer. The press must hit the port: it is compared
+  with the first press in the scene (`startScenePosition`), not on the screen,
+  so after a pan or zoom a press where the port was is an ordinary drop. **An
+  edge whose end is lifted and dropped on empty space is disconnected in the
+  creating edit**, not at the drop (`graph.liftedEdge` hides it meanwhile;
+  `scheduleCreateNode`'s `inSameEdit` runs `graph.disconnectLiftedEdgeIn`): a
+  refused creation leaves the connection, a cancelled browser disconnects
+  (`disconnectLiftedEdge`). The lifted edge is kept with its source and its
+  port's code as they were at the drop, and is disconnected **only while it is
+  still that connection** (`graph.liftedEdgeStands`: the port has that code and
+  reads that binding); a port given another value meanwhile (the code editor
+  keeps an identifier's id) is left alone, silently, and the node is created all
+  the same. It is forgotten when the connection goes (its node deleted, its
+  frame closed) or the method is left, by an ordinary watcher in the store, and
+  only that edge is hidden: a newer connection into the port is drawn.
 - **`return`** is a port (`frameReturnPort(host)`, registered by `GraphFrame` as
   `WidgetPort` registers a node's), so hovering, refusing, dropping and drawing
   an edge into it are the code of any port. What is frame-only is what it
