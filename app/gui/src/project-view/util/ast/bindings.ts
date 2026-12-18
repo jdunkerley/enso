@@ -17,12 +17,16 @@ export interface BindingInfo {
  * Whether the binding (a pattern's identifier, a parameter, a function's name) is in the scope of
  * `func`'s own body: what a line of that body can name. A parameter of `func` and the name of a
  * function defined in its body are; what is bound inside a lambda or inside a function defined in
- * the body (its parameters, its lines) is not.
+ * the body (its parameters, its lines) is not, nor is what a line's expression binds inside itself
+ * (the pattern of a `case` arm, a line of a block written as the line's value).
  */
 export function isBoundInScopeOf(binding: Ast.Ast, func: Ast.FunctionDef): boolean {
   let child = binding
   for (let parent = child.parent(); parent != null; child = parent, parent = parent.parent()) {
     if (parent.id === func.id) return true
+    // Bound inside the value of a line: only the line's own pattern is bound for the lines around.
+    if (parent instanceof Ast.Assignment && parent.expression.id === child.id) return false
+    if (parent instanceof Ast.ExpressionStatement) return false
     // The name of a function is bound around it; its parameters and lines inside it.
     if (parent instanceof Ast.FunctionDef && parent.name.id !== child.id) return false
     if (parent instanceof Ast.OprApp) {

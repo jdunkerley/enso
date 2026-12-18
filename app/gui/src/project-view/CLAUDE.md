@@ -219,20 +219,38 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   every argument value goes through, and marks the frame open in the same edit
   (`graph.createNodeFrame`), so one undo removes both. A lambda that an argument
   comes to stand after is put in parentheses by `insertPrefixArgument`, or the
-  tree repair would wrap the call and the node would lose its frame. Writing an
-  argument usually **replaces the node's root expression**, whose metadata is a
-  copy made during the edit, and no metadata update reports what an edit wrote
-  into a new root. So the flag is set on the old root before the write (copied
-  with it) and on the root the line has afterwards, and
-  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root,
-  with every frame field of that root (`frameFieldsOfMetadata`); it never clears
-  one there (a line retyped in the code editor may get a root with no flag, and
-  its frame stays), and the undo clears it through the old root's metadata
-  update. The text sync (`syncNodeMetadata`, `syncToCode.ts` in `ydoc-shared`)
-  gives a line's new root the outgoing root's frame fields and id, so a reused
-  expression never brings back the state it had as an earlier root. Anything
-  else written into a node's metadata in the same edit as an argument needs the
-  same care.
+  tree repair would wrap the call and the node would lose its frame. An argument
+  written after a function is written **by name**, from its widget as from the
+  argument menu (`prices.map (item-> item) on_problems=..Ignore`): behind a
+  positional one the function could not be given a second line. A function that
+  spans lines can stand neither in parentheses nor before another argument, so
+  the argument is written by name **before** it (`insertArgumentBeforeFunction`
+  in `graph/frameInsertion.ts`: `prices.map on_problems=..Ignore item->` and the
+  block), under the rule that moves a function behind named arguments
+  (`functionLastRefusal`, shared with `makeLastArgument`; the parameter the
+  function fills comes from `parameterFilledBy`), read back from its text; when
+  that cannot be shown safe nothing is written and a toast says why. The call's
+  outermost application stays, so the frame stays open. Writing an argument
+  usually **replaces the node's root expression**, whose metadata is a copy made
+  during the edit, and no metadata update reports what an edit wrote into a new
+  root. So the flag is set on the old root before the write (copied with it) and
+  on the root the line has afterwards, and `GraphDb.updateNodeStructure` adopts
+  a frame flag found on a replaced root, with every frame field of that root
+  (`frameFieldsOfMetadata`); it never clears one there (a line retyped in the
+  code editor may get a root with no flag, and its frame stays), and the undo
+  clears it through the old root's metadata update. The text sync
+  (`syncToCode.ts` in `ydoc-shared`) gives a line's new root the outgoing root's
+  id and every field of its node state (`nodeStateOf`, `syncNodeMetadata`:
+  position, visualization, colour, frame, and the rest), so a reused expression
+  never brings back the state it had as an earlier root. A line is the same line
+  when the edit keeps its assignment, or, failing that, when the new assignment
+  binds the pattern the old one bound ("line matching" in
+  `calculateCorrespondence`): a selection holding the `=` replaced in the code
+  editor would otherwise make a new node. Every line's identity and state are
+  read before any line is changed (`linesBeforeSync`), since one edit may
+  exchange two lines' expressions. A line that binds no name is not covered.
+  Anything else written into a node's metadata in the same edit as an argument
+  needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

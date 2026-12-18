@@ -1,4 +1,10 @@
-import { hasTopLevelArrow, splitTopLevel, unqualifiedType, unwrapBrackets } from '@/util/typeText'
+import {
+  functionTypeParameters,
+  hasTopLevelArrow,
+  splitTopLevel,
+  unqualifiedType,
+  unwrapBrackets,
+} from '@/util/typeText'
 import { expect, test } from 'vitest'
 
 test('unqualifiedType shortens every qualified name', () => {
@@ -57,4 +63,13 @@ test('unwrapBrackets removes only the brackets that enclose the whole type', () 
   expect(unwrapBrackets(' ((item : Text) -> Integer) ')).toBe('(item : Text) -> Integer')
   expect(unwrapBrackets('(Text) -> (Integer)')).toBe('(Text) -> (Integer)')
   expect(unwrapBrackets('Text')).toBe('Text')
+})
+
+test('a label is told from a type name as the lexer tells them: by its first character, not its first UTF-16 unit', () => {
+  // U+10400, a capital letter outside the basic plane: a type or constructor name, so no label.
+  expect(functionTypeParameters('(\u{10400} : Any) -> Any')).toEqual([undefined])
+  expect(functionTypeParameters('(\u{10400}tem : Any) -> Any')).toEqual([undefined])
+  // U+10428, its small letter: a variable name.
+  expect(functionTypeParameters('(\u{10428} : Any) -> Any')).toEqual(['\u{10428}'])
+  expect(functionTypeParameters('(Élément : Any) -> Any')).toEqual([undefined])
 })

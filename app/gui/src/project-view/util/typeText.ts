@@ -66,6 +66,13 @@ export function hasTopLevelArrow(type: string): boolean {
 const LABELLED = /^~?\s*([^\s:()[\]~]+)\s*:/
 
 /**
+ * A name that starts with an uppercase character: a type or constructor name. As the lexer tells
+ * it: by the first character (a code point, which may be two UTF-16 units) having Unicode's
+ * `Uppercase` property.
+ */
+const STARTS_UPPERCASE = /^\p{Uppercase}/u
+
+/**
  * The label of a function type's parameter (`(item : Any)`), when it can name the parameter of a
  * function: an identifier as the parser reads one (so `_item` and `élément` are labels), not a type
  * or constructor name and not the wildcard.
@@ -73,8 +80,7 @@ const LABELLED = /^~?\s*([^\s:()[\]~]+)\s*:/
 function parameterLabel(parameter: string): string | undefined {
   const label = LABELLED.exec(unwrapBrackets(parameter))?.[1]
   if (label == null || label === '_' || !isIdentifier(label)) return undefined
-  const first = label[0]!
-  return first !== first.toLowerCase() ? undefined : label
+  return STARTS_UPPERCASE.test(label) ? undefined : label
 }
 
 /**

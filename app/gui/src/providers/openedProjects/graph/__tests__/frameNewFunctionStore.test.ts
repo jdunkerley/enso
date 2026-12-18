@@ -142,3 +142,25 @@ test('a name is taken when the method binds it where the function is written', a
   expect(newFunctionCode(MAP, taken)).toBe('item1-> item1')
   expect(newFunctionCode(MAP.replace('item', 'element'), taken)).toBe('element-> element')
 })
+
+const CASE_ARMS = `main =
+    prices = [12.5, 8, 20]
+    first = case prices of
+        [item, _] -> item
+        other -> other
+    result = prices.map
+    result
+`
+
+test('a name bound by the pattern of a `case` arm is not taken outside the arm', async () => {
+  const from = CASE_ARMS.lastIndexOf('prices.map')
+  const span = { host: SourceRange.unsafeFromBounds(from, from + 'prices.map'.length) }
+  const { store } = setupFrameStore(CASE_ARMS, span, 'host', undefined, undefined, true)
+  await nextTick()
+  const taken = (name: string) => store.db.isNameBoundInMethodScope(name)
+  expect(taken('first')).toBe(true)
+  expect(taken('item')).toBe(false)
+  expect(taken('other')).toBe(false)
+  const MAP = '(item : Standard.Base.Any.Any) -> Standard.Base.Any.Any'
+  expect(newFunctionCode(MAP, taken)).toBe('item-> item')
+})
