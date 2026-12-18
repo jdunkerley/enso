@@ -792,10 +792,7 @@ export class GraphDb {
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
-        frame: frameHost != null ? undefined : frameOfMetadata(nodeMeta),
-        frameCall: frameHost != null ? undefined : nodeMeta.get('frameCall'),
-        frameSize: frameHost != null ? undefined : copyFrameSize(nodeMeta.get('frameSize')),
-        frameLegacyCall: frameHost != null ? undefined : nodeMeta.get('frame')?.call,
+        ...(frameHost != null ? NO_FRAME_FIELDS : frameFieldsOfMetadata(nodeMeta)),
         framePosition: frameHost != null ? bodyPositionFromMetadata(pos) : undefined,
       }
       this.nodeIdToNode.set(nodeId, {
@@ -848,14 +845,25 @@ export class GraphDb {
       // the call the function of a new application) gives the new root a copy of the old root's
       // metadata, and no metadata update tells what the same edit wrote into that copy. The frame's
       // flag is written that way, with the lambda it is the frame of (`createNodeFrame` in
-      // `graph.ts`): a flag the new root holds is the node's. A new root without one says nothing
-      // (a line retyped in the code editor gets a root with no flag, and its frame stays): the flag
-      // is taken away only by a metadata update, as the undo of `createNodeFrame` makes on the old
-      // root.
+      // `graph.ts`): a flag the new root holds is the node's, and with it every frame field of that
+      // root, read as for a node new to the database (an undo brings back a root that never had
+      // the call chosen since: the node must not keep that call beside the root's flag). A new
+      // root without a flag says nothing (a line retyped in the code editor may get a root with
+      // none, and its frame stays): the flag is taken away only by a metadata update, as the undo
+      // of `createNodeFrame` makes on the old root.
       if (rootReplaced && newFrameHost == null) {
-        const frame = frameOfMetadata(rootExpr.nodeMetadata)
-        if (frame && (frame.open !== node.frame?.open || frame.call !== node.frame?.call))
-          node.frame = frame
+        const fields = frameFieldsOfMetadata(rootExpr.nodeMetadata)
+        if (fields.frame) {
+          const { frame, frameCall, frameLegacyCall, frameSize } = fields
+          if (frame.open !== node.frame?.open || frame.call !== node.frame?.call) node.frame = frame
+          if (frameCall !== node.frameCall) node.frameCall = frameCall
+          if (frameLegacyCall !== node.frameLegacyCall) node.frameLegacyCall = frameLegacyCall
+          if (
+            frameSize?.width !== node.frameSize?.width ||
+            frameSize?.height !== node.frameSize?.height
+          )
+            node.frameSize = frameSize
+        }
       }
       if (oldNode.primaryApplication.function !== newNode.primaryApplication.function) {
         node.primaryApplication.function = newNode.primaryApplication.function
@@ -1195,6 +1203,23 @@ function frameOfMetadata(
   const frame = meta.get('frame')
   return frame && { open: frame.open, call: meta.get('frameCall') ?? frame.call ?? 1 }
 }
+
+/** The frame fields of a node, as its root expression's metadata gives them. */
+function frameFieldsOfMetadata(meta: Pick<NodeMetadata, 'get'>) {
+  return {
+    frame: frameOfMetadata(meta),
+    frameCall: meta.get('frameCall'),
+    frameSize: copyFrameSize(meta.get('frameSize')),
+    frameLegacyCall: meta.get('frame')?.call,
+  }
+}
+/** The frame fields of a node that holds no frame: a line of a frame's body. */
+const NO_FRAME_FIELDS = {
+  frame: undefined,
+  frameCall: undefined,
+  frameSize: undefined,
+  frameLegacyCall: undefined,
+} satisfies ReturnType<typeof frameFieldsOfMetadata>
 
 /** How many times in a row the frame of a node is read again after finding its AST not whole. */
 const FRAME_REREADS = 20
