@@ -43,11 +43,31 @@ const editingEdge: Interaction = {
   cancel: () => (graph.value.mouseEditedEdge = undefined),
   end: () => (graph.value.mouseEditedEdge = undefined),
   pointerdown: (e: PointerEvent) => {
-    if (edgeInteractionClick()) {
+    if (pressedAgainOnPort(e) || edgeInteractionClick()) {
       e.preventDefault()
       e.stopPropagation()
     }
   },
+}
+
+/**
+ * A second press where the edge was started from a node's output port: a double click on the port
+ * (this interaction takes the second press before the port sees it), or two clicks too far apart
+ * to count as one. It asks for a node made from the port, placed as one made with Enter or the
+ * port's "add component" button is (below its source, clear of the other nodes; in a function
+ * frame, down the column of its lines). It is no drop of the edge at the pointer: that would put
+ * the node on the port it was dragged from, over whatever stands below.
+ */
+function pressedAgainOnPort(e: PointerEvent): boolean {
+  const edge = graph.value.mouseEditedEdge
+  if (edge?.createdFrom !== 'port' || edge.source == null || edge.target != null) return false
+  const moved = new Vec2(e.screenX, e.screenY).sub(edge.startPosition)
+  if (moved.lengthSquared() >= MIN_DRAG_MOVE ** 2) return false
+  // A function frame's parameter is no node's port: the edge from its chip is dropped as any.
+  if (graph.value.getSourceNodeId(edge.source) == null) return false
+  graph.value.mouseEditedEdge = undefined
+  emit('createNodeFromPort', edge.source)
+  return true
 }
 
 useEventConditional(

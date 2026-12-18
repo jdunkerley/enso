@@ -947,6 +947,46 @@ test.describe('where a new node lands in a frame', () => {
       }
     })
 
+    // Real-engine run 2, defect 4. Two presses on the port: the first starts an edge, and the
+    // second, when it comes too late to count as a double click, drops that edge on its own port.
+    for (const [gesture, pause] of [
+      ['a double click', 0],
+      ['two clicks', 350],
+    ] as const) {
+      test(`a node made by ${gesture} on a line’s output port is the next line down, as with Enter`, async ({
+        editorPage,
+        page,
+      }) => {
+        await editorPage
+        await openFrame(page, 4)
+        const column = (await boxOf(bodyNode(page, 'gross'))).x
+        const scale = await sceneScale(page)
+        const round = bodyNodeWithText(page, 'round')
+        // Below `bonus` stands the returned line.
+        const port = await locate.outputPortCoordinates(page, bodyNode(page, 'bonus'))
+        await page.mouse.click(port.x, port.y)
+        if (pause > 0) await page.waitForTimeout(pause)
+        await page.mouse.click(port.x, port.y)
+        await expectBrowserFrom(page, 'bonus')
+        await acceptCode(page, 'abs')
+        await expect(bodyNodes(page)).toHaveCount(5)
+        await expect
+          .poll(() => moduleCode(page))
+          .toContain(
+            lines('        bonus = item + 2', '        node1 = bonus.abs', '        net.round'),
+          )
+        await hideCodeEditor(page)
+        const added = bodyNode(page, 'node1')
+        await expectLinesApart(page, column)
+        await expect
+          .poll(async () => {
+            const [a, b] = [await boxOf(added), await boxOf(round)]
+            return { dx: Math.round(a.x - b.x), gap: Math.round((a.y - (b.y + b.height)) / scale) }
+          })
+          .toEqual({ dx: 0, gap: 40 })
+      })
+    }
+
     test('a new result goes below the frame’s lines, so that no line stands over `return`', async ({
       editorPage,
       page,
