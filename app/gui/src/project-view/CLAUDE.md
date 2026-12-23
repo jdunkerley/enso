@@ -205,6 +205,59 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   (`staleFrameMetadata.ts`, counted from the last change; never while its code
   has a syntax error) loses its `frame` metadata. Editing the lambda in the code
   editor passes through states without one, and the frame survives those.
+- **Creating a function**: an unset argument whose declared type is a function
+  type (`functionTypeParameters` in `@/util/typeText.ts`, the one reader of a
+  type's text: an arrow outside every bracket, or such a type in a union with
+  `Nothing`; a result that is a function type gives its parameters too) shows a
+  `+` after its quiet name (`widgets/WidgetFunctionCreate.vue`), only where the
+  function would be the node's frame (`WidgetFunctionCreate/createMatch.ts`: a
+  prefix application of the node's outermost call, no frame yet, not a body
+  line). Pressing it writes the pass-through lambda (`item-> item`,
+  `accumulator-> item-> accumulator`: names from the named function type, else
+  `x`, `y`, `z`; a name the method binds in its own scope,
+  `GraphDb.isNameBoundInMethodScope`, takes a number) through the widget update
+  every argument value goes through, and marks the frame open in the same edit
+  (`graph.createNodeFrame`), so one undo removes both. A lambda that an argument
+  comes to stand after is put in parentheses by `insertPrefixArgument`, or the
+  tree repair would wrap the call and the node would lose its frame. An argument
+  written after a function is written **by name**, from its widget as from the
+  argument menu (`prices.map (item-> item) on_problems=..Ignore`): behind a
+  positional one the function could not be given a second line. A function that
+  spans lines can stand neither in parentheses nor before another argument, so
+  the argument is written by name **before** it (`insertArgumentBeforeFunction`
+  in `graph/frameInsertion.ts`: `prices.map on_problems=..Ignore item->` and the
+  block), under the rule that moves a function behind named arguments
+  (`functionLastRefusal`, shared with `makeLastArgument`; the parameter the
+  function fills comes from `parameterFilledBy`), read back from its text: the
+  same call, and the same function as the node's frame (a second function
+  written before the last would be the first, which `functionFrameOf` shows, so
+  it is refused); when that cannot be shown safe nothing is written and a toast
+  says why. The call's outermost application stays, so the frame stays open.
+  Writing an argument usually **replaces the node's root expression**, whose
+  metadata is a copy made during the edit, and no metadata update reports what
+  an edit wrote into a new root. So the flag is set on the old root before the
+  write (copied with it) and on the root the line has afterwards, and
+  `GraphDb.updateNodeStructure` adopts a frame flag found on a replaced root,
+  with every frame field of that root (`frameFieldsOfMetadata`); it never clears
+  one there (a line retyped in the code editor may get a root with no flag, and
+  its frame stays), and the undo clears it through the old root's metadata
+  update. The text sync (`syncToCode.ts` in `ydoc-shared`) gives a line's new
+  root the outgoing root's id and every field of its node state (`nodeStateOf`,
+  `syncNodeMetadata`: position, visualization, colour, frame, and the rest), so
+  a reused expression never brings back the state it had as an earlier root. A
+  line is the same line when the edit keeps its assignment, or, failing that,
+  when the new assignment binds the pattern the old one bound ("line matching"
+  in `calculateCorrespondence`): a selection holding the `=` replaced in the
+  code editor would otherwise make a new node. A name alone decides only where
+  nothing else could be meant: the two lines are in the same block (the one
+  block of the matched owner, a method or a function), they are the only
+  unmatched lines of it that bind the name, and the old line's expression was
+  not matched into another line (it takes its identity and state there, as
+  before line matching: `x = call` typed again as `total = call` and `x = 0`).
+  Every line's identity and state are read before any line is changed
+  (`linesBeforeSync`), since one edit may exchange two lines' expressions. A
+  line that binds no name is not covered. Anything else written into a node's
+  metadata in the same edit as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

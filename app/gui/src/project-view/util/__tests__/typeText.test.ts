@@ -1,4 +1,10 @@
-import { hasTopLevelArrow, unqualifiedType } from '@/util/typeText'
+import {
+  functionTypeParameters,
+  hasTopLevelArrow,
+  splitTopLevel,
+  unqualifiedType,
+  unwrapBrackets,
+} from '@/util/typeText'
 import { expect, test } from 'vitest'
 
 test('unqualifiedType shortens every qualified name', () => {
@@ -29,4 +35,41 @@ test('hasTopLevelArrow ignores an arrow nested in brackets', () => {
   expect(hasTopLevelArrow('((item : Text) -> Integer)')).toBe(false)
   expect(hasTopLevelArrow('Text | Integer')).toBe(false)
   expect(hasTopLevelArrow('Standard.Base.Data.Text.Text')).toBe(false)
+})
+
+test('splitTopLevel splits at the operator outside every bracket, spaced or not', () => {
+  expect(splitTopLevel('Text | Integer', '|')).toEqual(['Text', 'Integer'])
+  expect(splitTopLevel('(Any -> Any)|Nothing', '|')).toEqual(['(Any -> Any)', 'Nothing'])
+  expect(splitTopLevel('Vector (Text | Integer) & Any', '&')).toEqual([
+    'Vector (Text | Integer)',
+    'Any',
+  ])
+  expect(splitTopLevel('Text -> (Integer -> Text) -> Any', '->')).toEqual([
+    'Text',
+    '(Integer -> Text)',
+    'Any',
+  ])
+  expect(splitTopLevel('Text', '|')).toEqual(['Text'])
+})
+
+test('every reader of a type agrees on what a bracket is', () => {
+  // Square brackets nest like round ones, for the arrow and for the other operators.
+  expect(hasTopLevelArrow('[Text -> Integer]')).toBe(false)
+  expect(splitTopLevel('[Text -> Integer] | Nothing', '->')).toHaveLength(1)
+  expect(splitTopLevel('[Text | Integer] | Nothing', '|')).toEqual(['[Text | Integer]', 'Nothing'])
+})
+
+test('unwrapBrackets removes only the brackets that enclose the whole type', () => {
+  expect(unwrapBrackets(' ((item : Text) -> Integer) ')).toBe('(item : Text) -> Integer')
+  expect(unwrapBrackets('(Text) -> (Integer)')).toBe('(Text) -> (Integer)')
+  expect(unwrapBrackets('Text')).toBe('Text')
+})
+
+test('a label is told from a type name as the lexer tells them: by its first character, not its first UTF-16 unit', () => {
+  // U+10400, a capital letter outside the basic plane: a type or constructor name, so no label.
+  expect(functionTypeParameters('(\u{10400} : Any) -> Any')).toEqual([undefined])
+  expect(functionTypeParameters('(\u{10400}tem : Any) -> Any')).toEqual([undefined])
+  // U+10428, its small letter: a variable name.
+  expect(functionTypeParameters('(\u{10428} : Any) -> Any')).toEqual(['\u{10428}'])
+  expect(functionTypeParameters('(Élément : Any) -> Any')).toEqual([undefined])
 })

@@ -343,8 +343,9 @@ node and a body value may not leave; `return` is a drop target; an empty
 function argument shows a `+` that creates the lambda. Built: editing what is
 there (#997: select, move, edit, connect, delete, copy), and adding (nodes
 created in a frame with the component browser, a one-line lambda rewritten to
-block form, `return` as a drop target, paste into a frame). Not built: the `+`
-on an empty function argument.
+block form, `return` as a drop target, paste into a frame), and the `+` on an
+empty function argument, which writes a function that returns its first
+parameter and opens its frame.
 
 ### Frame controls
 
