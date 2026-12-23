@@ -16,8 +16,18 @@ const orDefaultSize = (rect: Rect) => {
   return new Rect(rect.pos, new Vec2(width, height))
 }
 
+/**
+ * Which way a new node is moved when the place below the node it is made from is taken: to the
+ * right on the graph; down inside a function frame (see `positionsIn` in `nodeCreation.ts`).
+ */
+export type SeekDirection = 'right' | 'down'
+
 /** A composable with logic related to nodes placement. */
-export function usePlacement(nodeRects: ToValue<Iterable<Rect>>, screenBounds: ToValue<Rect>) {
+export function usePlacement(
+  nodeRects: ToValue<Iterable<Rect>>,
+  screenBounds: ToValue<Rect>,
+  seek: SeekDirection = 'right',
+) {
   const gap = themeGap()
   const environment = (selectedNodeRects: Iterable<Rect>) => ({
     selectedNodeRects: Array.from(selectedNodeRects, orDefaultSize),
@@ -27,7 +37,7 @@ export function usePlacement(nodeRects: ToValue<Iterable<Rect>>, screenBounds: T
   return {
     /** Find a free position for a new node. For details, see {@link previousNodeDictatedPlacement}. */
     place: (selectedNodeRects: Iterable<Rect> = [], nodeSize: Vec2 = DEFAULT_NODE_SIZE): Vec2 =>
-      previousNodeDictatedPlacement(nodeSize, environment(selectedNodeRects), gap),
+      previousNodeDictatedPlacement(nodeSize, environment(selectedNodeRects), gap, seek),
     /** Compute position of new collapsed node. For details, see {@link collapsedNodePlacement}. */
     collapse: (selectedNodeRects: Iterable<Rect>, nodeSize: Vec2 = DEFAULT_NODE_SIZE): Vec2 =>
       collapsedNodePlacement(nodeSize, environment(selectedNodeRects), gap),
@@ -93,6 +103,7 @@ export function nonDictatedPlacement(
  *   (no vertical gap is required between the new node and old nodes)
  * - shifts the node right (if required) until there is sufficient horizontal space -
  *   the width of the node, in addition to the specified gap to the left and right of the node.
+ *   With `seek` `'down'` it is shifted down instead, as {@link nonDictatedPlacement} does.
  *
  * Note that the algorithm for finding free space is almost the same as for non-dictated placement,
  * except it searches horizontally instead of vertically.
@@ -103,6 +114,7 @@ export function previousNodeDictatedPlacement(
   nodeSize: Vec2,
   { screenBounds, selectedNodeRects, nodeRects }: Environment,
   gap: Vec2 = themeGap(),
+  seek: SeekDirection = 'right',
 ): Vec2 {
   let initialLeft: number | undefined
   let top = -Infinity
@@ -114,8 +126,10 @@ export function previousNodeDictatedPlacement(
   if (initialLeft == null) {
     return nonDictatedPlacement(nodeSize, { screenBounds, nodeRects }, gap)
   }
-  const initialPosition = new Vec2(initialLeft, top)
-  return seekHorizontal(new Rect(initialPosition, nodeSize), nodeRects, gap)
+  const initial = new Rect(new Vec2(initialLeft, top), nodeSize)
+  return seek === 'down' ?
+      seekVertical(initial, nodeRects, gap)
+    : seekHorizontal(initial, nodeRects, gap)
 }
 
 /**

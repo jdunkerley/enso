@@ -295,16 +295,19 @@ This is the frame as built in step 3 and approved by the owner.
 - **The parameter chips are the body's inputs**: the edges into the body start
   at the bottom of a chip, which is the bottom of the node's row. Each body line
   is a node (widgets, visualisation, hover), stacked below the row with a gap
-  for those edges. Body nodes are read-only for now: they cannot be dragged or
-  edited.
+  for those edges. Body nodes are edited as any node (see "Connections and
+  editing").
 - **`return` and the call picker are docked on the frame's bottom edge.**
   `return` is at the right end, its bottom edge on the frame's bottom border (a
   flat bottom, rounded top corners), as far from the frame's right edge as the
   node's icon is from the node's left edge. The call picker (`‹ call 2 of 3 ›`,
   or `not run` / `not found` / `calls not reported`) is quiet text immediately
-  left of it, centred on it, and the failed-calls chip left of that. The last
-  body line's edge ends in the top of `return`. Nothing inside the frame is
-  linked to the frame's output.
+  left of it, centred on it, and the failed-calls chip left of that. The edge
+  from what the function returns ends in the top of `return`: from the last body
+  line's node, or, when the last line is the bare name of a line or a parameter,
+  from that line's node or that parameter's chip (the name itself is no node). A
+  function whose last line is an assignment returns nothing and has no such
+  edge. Nothing inside the frame is linked to the frame's output.
 - There is no port dot. The host's edge starts on the frame's bottom border,
   under the node's icon at the bottom left, and hovering the bottom shows the
   node-style port band and the `+` button; `return` and the picker are at the
@@ -323,8 +326,9 @@ This is the frame as built in step 3 and approved by the owner.
   the user gave the frame is node metadata too, `frameSize: { width, height }`,
   undoable like the open flag. The sampled call number is `frameCall`, and is
   not on the undo stack. All three go when the node has held no lambda for a
-  second. Body nodes have no metadata of their own: they are always stacked top
-  to bottom in code order.
+  second. A body node has ordinary node metadata; its place is saved relative to
+  the frame, and a frame no one edited is stacked top to bottom in code order
+  (`2026-12-13-function-frames-editing-design.md`, "Positions").
 - Opening pushes neighbouring nodes aside with the existing displacement
   behaviour (`2026-11-13-node-displacement-design.md`); closing lets them
   return.
@@ -333,12 +337,14 @@ This is the frame as built in step 3 and approved by the owner.
 
 ### Connections and editing
 
-Step 4; designed in `2026-12-13-function-frames-editing-design.md`, not built.
-In step 3 the body nodes are read-only, edges into the frame end at the body
-nodes and the chips, and the host's edge leaves from the frame's bottom border.
-In short: editing inside a frame is ordinary editing; an outside value may feed
-a body node and a body value may not leave; `return` is a drop target; an empty
-function argument shows a `+` that creates the lambda.
+Step 4; designed in `2026-12-13-function-frames-editing-design.md`. In short:
+editing inside a frame is ordinary editing; an outside value may feed a body
+node and a body value may not leave; `return` is a drop target; an empty
+function argument shows a `+` that creates the lambda. Built: editing what is
+there (#997: select, move, edit, connect, delete, copy), and adding (nodes
+created in a frame with the component browser, a one-line lambda rewritten to
+block form, `return` as a drop target, paste into a frame). Not built: the `+`
+on an empty function argument.
 
 ### Frame controls
 

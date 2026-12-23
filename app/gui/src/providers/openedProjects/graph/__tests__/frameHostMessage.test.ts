@@ -87,11 +87,11 @@ test("the host's message hangs below the frame, which stays attached to the node
 })
 
 test('a message appearing lays out the nodes below; it disappearing releases them', async () => {
-  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(360)
+  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(404)
   await settle()
   // The frame fits above the node below, by less than the message: nothing moves.
   const bottom = frameBottom()
-  const room = 360 - bottom
+  const room = 404 - bottom
   expect(room).toBeGreaterThan(0)
   expect(room).toBeLessThan(HOST_MESSAGE_GAP + NODE_MESSAGE_HEIGHT + 32)
   expect(savedY('after')).toBeUndefined()
@@ -104,11 +104,11 @@ test('a message appearing lays out the nodes below; it disappearing releases the
   await settle()
   await vi.advanceTimersByTimeAsync(FRAME_SHRINK_SETTLE_MS + 50)
   await settle()
-  expect(savedY('after')).toBe(360)
+  expect(savedY('after')).toBe(404)
 })
 
 test('the message of a body node is inside the frame, and the nodes below are pushed', async () => {
-  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(360)
+  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(404)
   await settle()
   const bottom = frameBottom()
   const right = frame().layout.rect.right

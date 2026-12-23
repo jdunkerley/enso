@@ -4,7 +4,8 @@ import {
   useGraphStore,
   useProjectStore,
 } from '$/components/WithCurrentProject.vue'
-import type { OpenFrame } from '$/providers/openedProjects/graph/frames'
+import { frameReturnPort, type OpenFrame } from '$/providers/openedProjects/graph/frames'
+import { PortViewInstance } from '$/providers/openedProjects/graph'
 import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
@@ -18,12 +19,15 @@ import { usePointer } from '@/composables/events'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
 import { useEvent } from '@/composables/events'
-import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue'
+import type { UpdateResult } from '$/providers/openedProjects/widgetRegistry'
+import { Err, Ok } from 'enso-common/src/utilities/data/result'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watchEffect } from 'vue'
 
 /**
  * An open function frame, attached to its host node (the node spans the frame and is its header,
  * with the lambda's parameters as chips in its row): the frame's border, and docked on its bottom
- * edge the quiet call picker and, at the right end, the `return` chip; a grip in the bottom-right
+ * edge the quiet call picker and, at the right end, the `return` chip, which is a port: a value of
+ * the function dropped on it becomes what the function returns; a grip in the bottom-right
  * corner resizes it. The body nodes are ordinary graph nodes, drawn by the node layer on the places
  * this frame's layout gives them. The host's value leaves from the host node's own output port, at
  * the bottom left, as when the frame is closed.
@@ -32,6 +36,7 @@ const props = defineProps<{ openFrame: OpenFrame }>()
 
 const graph = useGraphStore()
 const project = useProjectStore()
+const { module } = useCurrentProject()
 const selection = useGraphSelection(true)
 const navigator = injectGraphNavigator(true)
 // Testing hook: an integration test makes the next frame fail to render once, to check that the
@@ -79,6 +84,39 @@ const call = selectedCall
 function setCall(newCall: number) {
   graph.setNodeFrame(props.openFrame.hostId, { open: true, call: newCall })
 }
+
+// === `return` ===
+
+// `return` is a port, registered like a node's (`WidgetPort`), so that an edge is dropped on it,
+// refused by it and drawn into it by the code that does so for any port. It stands at no
+// expression: a value written to it becomes the function's last line (`graph.setFrameResult`).
+// Taking the value away (an edge pulled off it and dropped on nothing) leaves it as it was.
+const returnPort = frameReturnPort(props.openFrame.hostId)
+// Where the chip is, from the host node's position: as a node's ports are.
+const returnRect = shallowRef(layout.value.returnChip.offsetBy(origin.value.scale(-1)))
+watchEffect(() => {
+  const rect = layout.value.returnChip.offsetBy(origin.value.scale(-1))
+  if (!rect.equals(returnRect.value)) returnRect.value = rect
+})
+const returnInstance = new PortViewInstance(
+  returnRect,
+  ref(undefined),
+  props.openFrame.hostId,
+  ({ edit, portUpdate }) => {
+    const value = portUpdate && 'value' in portUpdate ? portUpdate.value : undefined
+    if (value == null) return Ok()
+    const name = typeof value === 'string' ? value : value.code()
+    const write = (inEdit: Parameters<typeof graph.setFrameResult>[2]): UpdateResult => {
+      const result = graph.setFrameResult(props.openFrame.hostId, name, inEdit)
+      return result.ok ? Ok() : Err(`${result.error.payload}`)
+    }
+    return edit ? write(edit) : module.value.edit(write)
+  },
+)
+graph.addPortInstance(returnPort, returnInstance)
+onBeforeUnmount(() => graph.removePortInstance(returnPort, returnInstance))
+// The chip shows that it takes the value being dragged over it.
+const returnHovered = computed(() => selection?.hoveredPort === returnPort)
 
 const frameStyle = computed(() => ({
   transform: `translate(${origin.value.x}px, ${origin.value.y}px)`,
@@ -134,7 +172,6 @@ const STEM_WIDTH = 4
 let dragBase: { width: number; height: number } | undefined
 // A resize is one undo step of its own, apart from the one before and after it (the manager merges
 // changes within its capture window): held from the drag's start to its end.
-const { module } = useCurrentProject()
 let releaseUndoStep: (() => void) | undefined
 function endResize() {
   dragBase = undefined
@@ -231,7 +268,13 @@ function resetSize() {
           <FrameStepper :call="call" :totalCalls="totalCalls" @update:call="setCall" />
         </template>
       </div>
-      <FrameInputChip class="returnChip" :name="RETURN_LABEL" testId="frame-return" />
+      <FrameInputChip
+        class="returnChip"
+        :class="{ dropTarget: returnHovered }"
+        :name="RETURN_LABEL"
+        :port="returnPort"
+        testId="frame-return"
+      />
     </div>
     <!-- The grip is in the corner, outside the `return` chip's inset. It is not the host's: the
          pointer does not reach the canvas, and the host is not selected or dragged. -->
@@ -313,11 +356,17 @@ function resetSize() {
   white-space: nowrap;
 }
 
-/* The chip is display only, docked on the frame's bottom edge: flat bottom, rounded top. */
+/* The chip is docked on the frame's bottom edge: flat bottom, rounded top. It takes the pointer so
+   that a dragged edge finds it (a port is found by what is under the pointer). */
 .returnChip {
-  pointer-events: none;
+  pointer-events: all;
   border-radius: 12px 12px 0 0;
   border-bottom: none;
+}
+
+/* A value that may be returned is over the chip: lit, as a port that takes a connection is. */
+.returnChip.dropTarget {
+  background: var(--node-group-color, var(--color-node-primary));
 }
 
 .grip {

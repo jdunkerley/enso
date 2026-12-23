@@ -342,3 +342,17 @@ describe('a line that grows pushes the placed lines below it, and they return wh
     expect(layout.body[1]!.y - layout.body[0]!.y).toBe(100 + 40)
   })
 })
+
+test('the lowest line’s “add component” button is inside the frame, above the bottom row', () => {
+  // The button hangs below its node: its bottom is 75 px under the node's (see
+  // `CreateNodeFromPortButton.vue`). Wherever the lowest line is, stacked or placed, the frame
+  // reaches past the button, and the bottom row (`return`, the call picker) starts below it.
+  const BUTTON_BOTTOM = 75
+  for (const position of [undefined, new Vec2(300, 220)]) {
+    const layout = frameOf({ body: [{ size: new Vec2(160, 32), position }] })
+    const buttonBottom = layout.body[0]!.y + 32 + BUTTON_BOTTOM
+    expect(buttonBottom).toBeLessThan(layout.returnChip.top)
+    expect(buttonBottom).toBeLessThan(layout.controlsTop)
+    expect(layout.returnChip.bottom).toBe(layout.rect.bottom)
+  }
+})

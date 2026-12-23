@@ -10,7 +10,14 @@ import {
 import { panelEquals, useContainerData } from '$/providers/container'
 import { useOpenedProjects } from '$/providers/openedProjects'
 import type { Node, NodeId } from '$/providers/openedProjects/graph'
-import { isInputNode, nodeId, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
+import type { ConnectedEdge } from '$/providers/openedProjects/graph/graph'
+import { METHOD_TARGET, type CreationTarget } from '$/providers/openedProjects/graph/frameInsertion'
+import {
+  isInputNode,
+  nodeId,
+  sameBlock,
+  type NodeBlock,
+} from '$/providers/openedProjects/graph/graphDatabase'
 import {
   requiredImportsForTypeName,
   type RequiredImport,
@@ -42,9 +49,12 @@ import { helpActionHandlers } from '@/components/GraphEditor/helpActions'
 import { useGraphEditorClipboard } from '@/components/GraphEditor/graphClipboard'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { keepInitialView, placeAtFullSize } from '@/components/GraphEditor/initialView'
-import type {
-  CarriedComponentBrowserInput,
-  ViewCarryOver,
+import {
+  carryCreationTarget,
+  restoreCreationTarget,
+  restoredSourcePort,
+  type CarriedComponentBrowserInput,
+  type ViewCarryOver,
 } from '@/components/GraphEditor/viewCarryOver'
 import { selectionActionHandlers } from '@/components/GraphEditor/selectionActions'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
@@ -74,6 +84,7 @@ import { registerHandlers, toggledAction, type DisplayableActionName } from '@/p
 import { useGlobalEventRegistry } from '@/providers/globalEventRegistry'
 import { provideGraphEditorState } from '@/providers/graphEditorState'
 import type { GraphNavigator } from '@/providers/graphNavigator'
+import type { PortId } from '@/providers/portInfo'
 import { provideGraphNavigator } from '@/providers/graphNavigator'
 import { provideNodeColors } from '@/providers/graphNodeColors'
 import { provideNodeCreation } from '@/providers/graphNodeCreation'
@@ -259,12 +270,6 @@ function frameScope(block: NodeBlock): NodeId | undefined {
   return block.kind === 'frame' ? block.host : undefined
 }
 
-/** Whether the selection is of lines of a function frame. */
-function selectionInFrame(): boolean {
-  const first = set.first(nodeSelection.selected)
-  return first != null && graphStore.isFrameBodyNode(first)
-}
-
 // Clear selection whenever the graph view is switched.
 watch(
   () => projectStore.executionContext.getStackTop(),
@@ -275,12 +280,12 @@ const detachInfo = computed(() => analyzeConnectAround(nodeSelection.selected, g
 
 // === Node creation ===
 
-const { place: nodePlacement, collapse: collapsedNodePlacement } = usePlacement(
+const { collapse: collapsedNodePlacement } = usePlacement(
   toRef(graphStore, 'visibleNodeAreas'),
   toRef(graphNavigator, 'viewport'),
 )
 
-const { scheduleCreateNode, createNodes, placeNode } = provideNodeCreation(
+const { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt } = provideNodeCreation(
   module,
   graphStore,
   toRef(graphNavigator, 'viewport'),
@@ -292,9 +297,11 @@ const { scheduleCreateNode, createNodes, placeNode } = provideNodeCreation(
       panToSelected()
     }
   },
+  // Called only when a creation is refused, after setup: `toasts` is defined below.
+  (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
 )
 
-// Dragging an argument off a node pops it out into a node of its own.
+// Dragging an argument off a node pops it out into a node of its own, in the node's block.
 const { popOut } = usePopOut({
   module,
   graph: graphStore,
@@ -302,6 +309,15 @@ const { popOut } = usePopOut({
   projectNames,
   createNodes,
 })
+function popOutOf(
+  source: NodeId,
+  portId: Ast.AstId,
+  argName: string,
+  argType: string | undefined,
+  position: Vec2,
+) {
+  popOut(portId, argName, argType, position, { block: graphStore.db.blockOf(source) })
+}
 
 // === MCP tools ===
 
@@ -369,7 +385,27 @@ useProjectMcpTools({
 
 // === Clipboard Copy/Paste ===
 
-const { copyNodesToClipboard, createNodesFromClipboard } = useGraphEditorClipboard(createNodes)
+const { copyNodesToClipboard, createNodesFromClipboard } = useGraphEditorClipboard(
+  createNodes,
+  pasteTarget,
+)
+
+/**
+ * Where pasted nodes are written, as a new node is: in the function frame whose lines are selected,
+ * else in the frame the pointer is in, else in the method. In a frame the pointer is not in (its
+ * lines are selected, the pointer is elsewhere), the nodes are placed from one `anchor`, where a
+ * node made from the selected line would go (below it), rather than from the pointer: the first
+ * there, the others as far from it as they were copied.
+ */
+function pasteTarget(): { target: CreationTarget; anchor?: Vec2 | undefined } {
+  const selected = set.first(nodeSelection.selected)
+  const atPointer = targetAt(graphNavigator.sceneMousePos ?? undefined)
+  if (selected == null || !graphStore.isFrameBodyNode(selected)) return { target: atPointer }
+  const block = graphStore.db.blockOf(selected)
+  return sameBlock(block, atPointer.block) ?
+      { target: { block } }
+    : { target: { block }, anchor: placeNode({ type: 'source', node: selected }, block) }
+}
 
 // === Action Handlers ===
 
@@ -396,11 +432,11 @@ const actionHandlers = registerHandlers({
     action: (ctx) => {
       nodeSelection.deselectAll()
       const clientPos = ctx?.openPosition
+      const position = clientPos && graphNavigator.clientToScenePos(Vec2.FromXY(clientPos))
       const placement: PlacementStrategy =
-        clientPos ?
-          { type: 'fixed', position: graphNavigator.clientToScenePos(Vec2.FromXY(clientPos)) }
-        : { type: 'viewport' }
-      createWithComponentBrowser({ placement })
+        position ? { type: 'fixed', position } : { type: 'viewport' }
+      // Opened at a point (the context menu): in the function frame the point is in.
+      createWithComponentBrowser({ placement, target: targetAt(position ?? undefined) })
     },
   },
   ...dockTabActions(showCodeEditor, dockTab, codeTabFocus),
@@ -465,10 +501,16 @@ const actionHandlers = registerHandlers({
   'graph.startProfiling': { action: () => void projectStore.lsRpcConnection.profilingStart(true) },
   'graph.stopProfiling': { action: () => void projectStore.lsRpcConnection.profilingStop() },
   'graph.openComponentBrowser': {
-    // A node is not yet created in a function frame: with its lines selected, nothing opens.
-    enabled: () =>
-      graphNavigator.sceneMousePos != null && !componentBrowserOpened.value && !selectionInFrame(),
-    action: () => createWithComponentBrowser(fromSelection() ?? { placement: { type: 'mouse' } }),
+    enabled: () => graphNavigator.sceneMousePos != null && !componentBrowserOpened.value,
+    // From the selected node, in its block; with nothing selected at the pointer, in the function
+    // frame the pointer is in.
+    action: () =>
+      createWithComponentBrowser(
+        fromSelection() ?? {
+          placement: { type: 'mouse' },
+          target: targetAt(graphNavigator.sceneMousePos ?? undefined),
+        },
+      ),
   },
   'graph.selectAll': { action: () => nodeSelection.selectAll() },
   'graph.deselectAll': {
@@ -639,6 +681,8 @@ const { componentBrowserOpened } = provideGraphEditorState({
 })
 const componentBrowserNodePosition = ref<Vec2>(Vec2.Zero)
 const componentBrowserUsage = ref<Usage>({ type: 'newNode' })
+/** Where the node being created in the component browser will be written: decided as it opens. */
+const componentBrowserTarget = ref<CreationTarget>(METHOD_TARGET)
 
 function openComponentBrowser(usage: Usage, position: Vec2) {
   componentBrowserUsage.value = usage
@@ -646,24 +690,59 @@ function openComponentBrowser(usage: Usage, position: Vec2) {
   componentBrowserOpened.value = true
 }
 
+/**
+ * Disconnect the edge whose end was lifted to open the component browser (`handleEdgeDrop`), when
+ * the browser ends without creating a node from it: the drop let go of the connection, as it
+ * always did. A node that is created disconnects it in its own edit instead
+ * (`commitComponentBrowser`). Either way only an edge that is still the connection it was at the
+ * drop is disconnected (`graphStore.liftedEdgeStands`): a port given another value since keeps it.
+ */
+function disconnectLiftedEdge() {
+  const lifted = graphStore.takeLiftedEdge()
+  if (lifted == null || !graphStore.liftedEdgeStands(lifted)) return
+  module.value.edit((edit) => {
+    graphStore.disconnectLiftedEdgeIn(lifted, edit)
+    return Ok()
+  })
+}
+
 function hideComponentBrowser() {
+  disconnectLiftedEdge()
   graphStore.editedNodeInfo = undefined
   componentBrowserOpened.value = false
+  componentBrowserTarget.value = METHOD_TARGET
   restoredComponentBrowserInput.value = undefined
   overrideDisplayedDocs.value = undefined
 }
 
 function editWithComponentBrowser(node: NodeId, cursorPos: number) {
+  // Editing a node ends a browser that was creating one.
+  disconnectLiftedEdge()
   openComponentBrowser(
     { type: 'editNode', node, cursorPos },
     graphStore.db.nodeIdToNode.get(node)?.position ?? Vec2.Zero,
   )
 }
 
+/**
+ * Open the component browser for a new node. Where the node will be written (`options.target`: the
+ * method, or a function frame's lambda) is decided here, once, and kept until the browser closes:
+ * the browser is placed among the nodes of that block, names what is in scope there, and what it
+ * commits is written there.
+ */
 function createWithComponentBrowser(options: NewNodeOptions) {
+  const target = options.target ?? METHOD_TARGET
+  // A browser opened while another is open ends that one.
+  disconnectLiftedEdge()
+  if (options.liftedEdge != null) graphStore.liftEdge(options.liftedEdge)
+  componentBrowserTarget.value = target
+  // A source with no name yet (the line a function frame returns) is given one when the node is
+  // created: the browser writes the new node's code with that name.
+  const sourceName =
+    target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
   openComponentBrowser(
-    { type: 'newNode', sourcePort: options.sourcePort },
-    placeNode(options.placement, nodePlacement),
+    { type: 'newNode', sourcePort: options.sourcePort, sourceName, block: target.block },
+    placeNode(options.placement, target.block),
   )
 }
 
@@ -676,13 +755,21 @@ function commitComponentBrowser(
     // We finish editing a node.
     graphStore.setNodeContent(graphStore.editedNodeInfo.id, content, requiredImports)
   } else if (content != '') {
-    // We finish creating a new node.
-    scheduleCreateNode({
-      placement: { type: 'fixed', position: componentBrowserNodePosition.value },
-      expression: content,
-      type,
-      requiredImports,
-    })
+    // We finish creating a new node. An edge whose end was lifted to open the browser is
+    // disconnected in the edit that creates the node: both are one undo step, and a creation that
+    // is refused changes nothing, the connection included.
+    const lifted = graphStore.takeLiftedEdge()
+    scheduleCreateNode(
+      {
+        placement: { type: 'fixed', position: componentBrowserNodePosition.value },
+        expression: content,
+        type,
+        requiredImports,
+      },
+      componentBrowserTarget.value,
+      // Not when the port was given another value since the drop: the node is created all the same.
+      lifted != null ? (edit) => void graphStore.disconnectLiftedEdgeIn(lifted, edit) : undefined,
+    )
   }
   hideComponentBrowser()
 }
@@ -724,7 +811,10 @@ function captureView(): ViewCarryOver {
           usage:
             usage.type === 'editNode' ?
               { type: 'editNode', node: usage.node }
-            : { type: 'newNode' },
+            : {
+                type: 'newNode',
+                target: carryCreationTarget(componentBrowserTarget.value, graphStore.db),
+              },
           position: { x: position.x, y: position.y },
           input,
         }
@@ -743,8 +833,27 @@ function restoreView(carried: ViewCarryOver) {
     restoredComponentBrowserInput.value = browser.input
     graphStore.editedNodeInfo = { id: browser.usage.node, initialCursorPos: 0 }
   } else {
+    // The node is written where it was being written, and made from what it was being made
+    // from: in the function frame the browser was opened in, from the port it was opened from. A
+    // frame that is gone, closed or holds another function with the session's changes has no place
+    // for it, and a source that is gone leaves the draft reading nothing: the draft is dropped
+    // (and the user told) rather than written into the method, or made from something else.
+    const target = restoreCreationTarget(browser.usage.target, graphStore.db)
+    if (target == null) {
+      toasts.userActionFailed.show(
+        'The component being added was dropped: the function it was written in, or the value it was made from, changed while the connection was restarted.',
+      )
+      return
+    }
     restoredComponentBrowserInput.value = browser.input
-    openComponentBrowser({ type: 'newNode' }, new Vec2(browser.position.x, browser.position.y))
+    componentBrowserTarget.value = target
+    const sourceName =
+      target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+    // With its port, the browser draws its edge from the source and is filtered by its type again.
+    openComponentBrowser(
+      { type: 'newNode', sourcePort: restoredSourcePort(target), sourceName, block: target.block },
+      new Vec2(browser.position.x, browser.position.y),
+    )
   }
 }
 
@@ -759,15 +868,24 @@ onMounted(() => {
 interface NewNodeOptions {
   placement: PlacementStrategy
   sourcePort?: Ast.AstId | undefined
+  /** Where the node is written; the method when not given. */
+  target?: CreationTarget | undefined
+  /**
+   * The connected edge whose end was dropped to ask for the node: it is disconnected when the
+   * browser is done (see `GraphStore.liftedEdge`).
+   */
+  liftedEdge?: ConnectedEdge | undefined
 }
 
 function fromSelection(): NewNodeOptions | undefined {
   if (graphStore.editedNodeInfo != null) return undefined
   const firstSelectedNode = set.first(nodeSelection.selected)
   if (firstSelectedNode == null) return undefined
+  const sourcePort = graphStore.db.getNodeFirstOutputPort(firstSelectedNode)
   return {
     placement: { type: 'source', node: firstSelectedNode },
-    sourcePort: graphStore.db.getNodeFirstOutputPort(firstSelectedNode),
+    sourcePort,
+    target: targetFrom(sourcePort, firstSelectedNode),
   }
 }
 
@@ -781,12 +899,16 @@ function clearFocus() {
 }
 
 function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[]) {
-  // A line of a function frame's body is read-only, and its names mean nothing in the method: a
-  // node made from it (a visualization's action, say) would be code out of scope.
-  if (graphStore.isFrameBodyNode(sourceNode)) return
   const sourcePort = graphStore.db.getNodeFirstOutputPort(sourceNode)
   if (sourcePort == null) return
-  const sourcePortAst = module.value.ast?.get(sourcePort)
+  // The new nodes are written in the source's block: a line of a function frame's names mean
+  // nothing outside its function.
+  const target = targetFrom(sourcePort, sourceNode)
+  // A source with no name yet (the line a function frame returns) is used by the name it is given
+  // as the nodes are created; its expression is not copied into them.
+  const newName = target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+  const sourcePortAst =
+    newName != null ? Ast.parseExpression(newName) : module.value.ast?.get(sourcePort)
   assert(sourcePortAst?.isExpression() === true)
   const [toCommit, toEdit] = partition(options, (opts) => opts.commit)
   createNodes(
@@ -797,32 +919,44 @@ function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[
         : { type: 'source', node: sourceNode },
       expression: options.content!.instantiateCopied([sourcePortAst]).code(),
     })),
+    undefined,
+    target,
   )
   if (toEdit.length) {
     const placement: PlacementStrategy =
       toEdit[0]?.position ?
         { type: 'fixed', position: toEdit[0].position }
       : { type: 'source', node: sourceNode }
-    createWithComponentBrowser({ placement, sourcePort })
+    createWithComponentBrowser({ placement, sourcePort, target })
   }
 }
 
 function createNodeFromPort(id: Ast.AstId) {
-  // A node is not yet created in a function frame, and the value of one of its lines (or of its
-  // parameters) means nothing outside it.
-  if (graphStore.sourceBlock(id).kind === 'frame') return
-  const srcNode = graphStore.db.getPatternExpressionNodeId(id)
+  // The node the port is of: by its pattern, or, for a node with no name (the line a function
+  // frame returns, whose port is its expression), by its expression.
+  const srcNode = graphStore.getSourceNodeId(id)
   if (srcNode == null) {
     console.error('Impossible happened: Double click on port not belonging to any node: ', id)
     return
   }
-  createWithComponentBrowser({ placement: { type: 'source', node: srcNode }, sourcePort: id })
+  createWithComponentBrowser({
+    placement: { type: 'source', node: srcNode },
+    sourcePort: id,
+    target: targetFrom(id, srcNode),
+  })
 }
 
-function handleEdgeDrop(source: Ast.AstId, position: Vec2) {
-  // As `createNodeFromPort`: no node is created from a value of a function frame.
-  if (graphStore.sourceBlock(source).kind === 'frame') return
-  createWithComponentBrowser({ placement: { type: 'fixed', position }, sourcePort: source })
+function handleEdgeDrop(source: Ast.AstId, position: Vec2, lifted?: PortId) {
+  // A value of a function frame (a line's, a parameter's) dropped outside its frame makes no node
+  // (`GraphEdges` asks the same before it lets go of the edge that was dragged there).
+  if (!graphStore.canCreateFrom(source, position)) return
+  const target = targetFrom(source)
+  createWithComponentBrowser({
+    placement: { type: 'fixed', position },
+    sourcePort: source,
+    target,
+    liftedEdge: lifted != null ? { source, target: lifted } : undefined,
+  })
 }
 
 // === Node Collapsing ===
@@ -994,7 +1128,7 @@ const contextMenuActions: DisplayableActionName[] = [
           <GraphNodes
             @enterNode="(id) => stackNavigator.enterNode(id)"
             @createNodes="createNodesFromSource"
-            @popOut="(_source, ...args) => popOut(...args)"
+            @popOut="popOutOf"
             @toggleDocPanel="toggleRightDockHelpPanel"
             @contextmenu.stop.prevent
           />

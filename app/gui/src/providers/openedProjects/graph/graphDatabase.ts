@@ -122,7 +122,8 @@ export class GraphDb {
 
   private nodeIdToPatternExprIds = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
     const exprs: AstId[] = []
-    if (entry.pattern != null) Ast.visitRecursive(entry.pattern, (ast) => void exprs.push(ast.id))
+    if (entry.pattern != null && inModule(entry.pattern))
+      Ast.visitRecursive(entry.pattern, (ast) => void exprs.push(ast.id))
     return Array.from(exprs, (expr) => [id, expr])
   })
 
@@ -250,7 +251,7 @@ export class GraphDb {
 
   /** Output port bindings of the node. Lists all bindings that can be dragged out from a node. */
   nodeOutputPorts = new ReactiveIndex(this.nodeIdToNode, (id, entry) => {
-    if (entry.pattern == null) return []
+    if (entry.pattern == null || !inModule(entry.pattern)) return []
     const ports = new Set<AstId>()
     Ast.visitRecursive(entry.pattern, (ast) => {
       if (this.bindings.has(ast.id)) {
@@ -329,6 +330,90 @@ export class GraphDb {
     for (const binding of this.identifierToBindingId.lookup(ident)) {
       const nodeId = this.getPatternExpressionNodeId(binding)
       if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost == null) return nodeId
+    }
+    return undefined
+  }
+
+  /**
+   * Every node of `block` that binds the identifier, with the identifier that binds it there: a
+   * name may be bound by several lines of a block, one after the other.
+   */
+  bindingsIn(ident: string, block: NodeBlock): { node: NodeId; binding: AstId }[] {
+    const found: { node: NodeId; binding: AstId }[] = []
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const node = this.getPatternExpressionNodeId(binding)
+      if (node != null && sameBlock(this.blockOf(node), block)) found.push({ node, binding })
+    }
+    return found
+  }
+
+  /**
+   * What the identifier means where the lines of `block` read it: the node that binds it, or for a
+   * parameter of the block's function frame, what the parameter's edges start at. In a frame, a
+   * line of the frame comes first, then the frame's parameters, then the nodes of the graph. Which
+   * of several lines binding the same name is meant is not decided by the block alone (the first
+   * found is): when the name is read by an existing node, `at`, and that node's code reads it, what
+   * is meant is what that reading is bound to (the alias analysis of the method), which may be a
+   * value from outside the frame although a later line of the frame binds the name too. A reading
+   * bound to something that is no value with a port (a local function of the frame's body, the
+   * parameter of a function inside the line) means none: nothing is returned, rather than another
+   * value that happens to have the name.
+   */
+  resolveIdentifier(
+    ident: string,
+    block: NodeBlock = METHOD_BLOCK,
+    at?: NodeId,
+  ): { node: NodeId } | { parameter: AstId } | undefined {
+    const read = at != null ? this.resolveReading(ident, at, block) : undefined
+    if (read !== undefined) return read ?? undefined
+    if (block.kind === 'frame') {
+      for (const binding of this.identifierToBindingId.lookup(ident)) {
+        const nodeId = this.getPatternExpressionNodeId(binding)
+        if (nodeId != null && this.nodeIdToNode.get(nodeId)?.frameHost === block.host)
+          return { node: nodeId }
+      }
+      const inputs = this.getOpenNodeFrame(block.host)?.inputs ?? []
+      for (const input of [...inputs].reverse())
+        if (input.source instanceof Ast.Ident && input.source.code() === ident)
+          return { parameter: input.source.id }
+    }
+    const node = this.getIdentDefiningNode(ident)
+    return node != null ? { node } : undefined
+  }
+
+  /**
+   * What the name `ident`, as the code of the node `at` reads it, is bound to; see
+   * {@link resolveIdentifier}. `undefined` when the node's code does not read the name (the block
+   * then says what it means); `null` when it reads it and the reading is bound to no value with a
+   * port.
+   *
+   * A host's code is its call: the lines of its function frame are nodes of their own, or, with
+   * the frame closed, code of another scope, and what they read says nothing of the name at the
+   * host (in `data.map row->` with a body line `data = row.x`, the body's `data` is not the
+   * receiver's). So the readings inside the host's function are not counted.
+   */
+  private resolveReading(
+    ident: string,
+    at: NodeId,
+    block: NodeBlock,
+  ): { node: NodeId } | { parameter: AstId } | null | undefined {
+    const expression = this.nodeIdToNode.get(at)?.innerExpr
+    if (expression == null || !inModule(expression)) return undefined
+    const ownFunction = this.getNodeFrame(at)?.lambda.id
+    const readings: AstId[] = []
+    Ast.visitRecursive(expression, (ast) => {
+      if (ast.id === ownFunction) return false
+      if (ast instanceof Ast.Ident && ast.code() === ident) readings.push(ast.id)
+      return true
+    })
+    const inputs = block.kind === 'frame' ? (this.getOpenNodeFrame(block.host)?.inputs ?? []) : []
+    for (const binding of this.identifierToBindingId.lookup(ident)) {
+      const usages = this.bindings.get(binding)?.usages
+      if (!usages || !readings.some((reading) => usages.has(reading))) continue
+      const node = this.getPatternExpressionNodeId(binding)
+      if (node != null) return { node }
+      if (inputs.some((input) => input.source.id === binding)) return { parameter: binding }
+      return null
     }
     return undefined
   }
@@ -545,11 +630,49 @@ export class GraphDb {
     return this.valuesRegistry.getExpressionInfo(externalId)
   }
 
-  /** @returns type info of the expression bound to the given identifier, if available. */
-  getTypeOfIdentifier(ident: string): TypeInfo | undefined {
-    const nodeId = this.getIdentDefiningNode(ident)
-    if (nodeId == null) return undefined
-    return this.getExpressionInfo(nodeId)?.typeInfo
+  /**
+   * @returns type info of the expression bound to the given identifier where the lines of `block`
+   * read it, or where the node `at` reads it (see {@link resolveIdentifier}), if available. A frame's line and parameter have the
+   * type the engine reported for the frame's call.
+   */
+  getTypeOfIdentifier(
+    ident: string,
+    block: NodeBlock = METHOD_BLOCK,
+    at?: NodeId,
+  ): TypeInfo | undefined {
+    const resolved = this.resolveIdentifier(ident, block, at)
+    if (resolved == null) return undefined
+    return 'node' in resolved ?
+        this.getExpressionInfo(resolved.node)?.typeInfo
+      : this.typeOfParameter(resolved.parameter)
+  }
+
+  /**
+   * The type a frame's parameter has in the frame's call. The engine reports no value for the
+   * parameter itself (its name in the lambda is a pattern, not an expression), but it reports one
+   * for every place the body reads it, and each of those is the parameter's value: the type is
+   * that of the first one known. A parameter the body does not read has no known type.
+   *
+   * A place a line reads it is an expression of a body node, which {@link getExpressionInfo} reads
+   * from the frame's sample. The returned name of a function that returns a parameter
+   * (`item-> item`) is no node: it is among the host's expressions, where nothing is read from a
+   * sample, though the sample is where the engine reports it. So each place is also looked up in
+   * the sample of the parameter's own function.
+   */
+  private typeOfParameter(parameter: AstId): TypeInfo | undefined {
+    const own = this.getExpressionInfo(parameter)?.typeInfo
+    if (own != null) return own
+    const host = this.getExpressionNodeId(parameter)
+    const lambdaId = host != null ? this.getNodeFrame(host)?.lambdaId : undefined
+    const sampled = lambdaId != null ? this.frameSampleOf(lambdaId)?.infos : undefined
+    for (const usage of this.bindings.get(parameter)?.usages ?? []) {
+      const external = sampled && this.idToExternal(usage)
+      const type =
+        this.getExpressionInfo(usage)?.typeInfo ??
+        (external != null ? sampled?.get(external)?.typeInfo : undefined)
+      if (type != null) return type
+    }
+    return undefined
   }
 
   /** TODO: Add docs */
@@ -728,6 +851,13 @@ export class GraphDb {
     argIndex?: number,
     frameHost?: NodeId,
   ) {
+    // The node's line may have left the module while the node keeps its expression: an undo takes
+    // back the name a returned line of a function frame was given (its assignment goes, the
+    // expression returns to its old statement). This effect can run before the scan of the nodes
+    // (`updateNodes`) has given the node its new line, and reading a line that is not in the
+    // module throws, which would end the flush with the graph half-updated. The scan runs in the
+    // same flush and brings this effect back with the new line.
+    if (!inModule(ast)) return
     const newNode =
       frameHost != null ? frameBodyNodeFromAst(ast, frameHost)
       : isInput ? inputNodeFromAst(ast as Ast.Expression, argIndex ?? 0)
@@ -798,7 +928,11 @@ export class GraphDb {
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
       const updateAst = (field: NodeAstField) => {
-        if (oldNode[field]?.id !== newNode[field]?.id) node[field] = newNode[field] as any
+        // Also when one of the two is absent: an expression that has left the module (a pattern
+        // the line lost with its name) has no id to read, as an absent one has none.
+        const was = oldNode[field]
+        const now = newNode[field]
+        if ((was == null) !== (now == null) || was?.id !== now?.id) node[field] = now as any
       }
       const astFields: NodeAstField[] = ['outerAst', 'pattern', 'rootExpr', 'innerExpr']
       astFields.forEach(updateAst)
@@ -1066,6 +1200,17 @@ export class GraphDb {
     this.bindings.set(bindingId, { identifier: binding, usages: new Set() })
     return node
   }
+}
+
+/**
+ * Whether the expression is in its module still. A node of the graph can hold, until it is scanned
+ * again, a line or a pattern that an edit has taken out of the module: a line that loses its name
+ * keeps its node (an undo of naming the line a function frame returns), and the bindings may be
+ * read again before the node is. Nothing can be read off such an expression (its fields are gone),
+ * so what is derived from it is empty until the scan, which runs in the same flush.
+ */
+function inModule(ast: Ast.Ast): boolean {
+  return ast.module.tryGet(ast.id) != null
 }
 
 /**

@@ -179,8 +179,6 @@ function portGroupStyle(port: PortData) {
 }
 
 function isPlusButtonVisible(portId: AstId): boolean {
-  // No node is created in a function frame yet: a line of one offers no `+`.
-  if (graph.value?.isFrameBodyNode(props.nodeId)) return false
   return !componentBrowserOpened.value && isPortDisconnected(portId)
 }
 function resetHoverState() {

@@ -95,7 +95,9 @@ test('a lambda in nested parentheses', () => {
   const frame = frameOf('prices.map ((item-> item))')
   expect(frame).toBeDefined()
   expect(frame!.inputs.map((input) => input.name)).toEqual(['item'])
-  expect(frame!.body.map((node) => node.expression.code())).toEqual(['item'])
+  // The body is the bare name of the parameter: no node, the parameter is what is returned.
+  expect(frame!.body).toEqual([])
+  expect(frame!.result).toMatchObject({ kind: 'name', binding: frame!.inputs[0]!.source.id })
   expect(frame!.lambda.code()).toBe('item-> item')
   expect(frame!.lambdaId).toBe(frame!.lambda.externalId)
 })
@@ -143,7 +145,77 @@ test.each([
   ['an assignment', 'prices.map item->\n    item + 1\n    scaled = item * 2', 'none'],
   ['a local function’s definition', 'prices.map item->\n    item + 1\n    scale n = n * 2', 'none'],
 ])('the result is the last statement’s: after %s, %s', (_, code, kind) => {
-  expect(frameOf(code)?.result).toEqual({ kind })
+  expect(frameOf(code)?.result).toMatchObject({ kind })
+})
+
+// === What feeds `return` ===
+
+test('a last line that is an expression is the returned node', () => {
+  const frame = frameOf('prices.map item->\n    scaled = item * 2\n    scaled.round')!
+  expect(frame.result).toEqual({ kind: 'node', id: frame.body[1]!.externalId })
+  expect(frame.output).toBe(frame.body[1])
+})
+
+test('a last line that is the bare name of a line is no node: that line is what is returned', () => {
+  const frame = frameOf(
+    'prices.map item->\n    scaled = item * 2\n    rounded = scaled.round\n    scaled',
+  )!
+  expect(frame.body.map((node) => node.binding)).toEqual(['scaled', 'rounded'])
+  const scaled = frame.body[0]!.outerAst
+  assert(scaled instanceof Ast.Assignment)
+  expect(frame.result).toMatchObject({ kind: 'name', name: 'scaled', binding: scaled.pattern.id })
+  // The last node is the last line that is one.
+  expect(frame.output).toBe(frame.body[1])
+})
+
+test('a returned name bound twice means the last line that binds it', () => {
+  const frame = frameOf('prices.map item->\n    a = item * 2\n    a = item * 3\n    a')!
+  const second = frame.body[1]!.outerAst
+  assert(second instanceof Ast.Assignment)
+  expect(frame.result).toMatchObject({ kind: 'name', binding: second.pattern.id })
+})
+
+test('a last line that is the bare name of a parameter: the parameter is what is returned', () => {
+  const frame = frameOf('prices.fold 0 acc-> item->\n    total = acc + item\n    acc')!
+  expect(frame.body.map((node) => node.binding)).toEqual(['total'])
+  expect(frame.result).toMatchObject({ kind: 'name', binding: frame.inputs[0]!.source.id })
+})
+
+test('a returned name a line and a parameter both bind means the line', () => {
+  const frame = frameOf('prices.map item->\n    item = 5\n    item')!
+  const line = frame.body[0]!.outerAst
+  assert(line instanceof Ast.Assignment)
+  expect(frame.result).toMatchObject({ kind: 'name', binding: line.pattern.id })
+})
+
+test('a returned name two parameters bind means the later one', () => {
+  const frame = frameOf('prices.fold 0 x-> x-> x')!
+  expect(frame.body).toEqual([])
+  expect(frame.result).toMatchObject({ kind: 'name', binding: frame.inputs[1]!.source.id })
+})
+
+test('a one-line lambda that is a parameter’s name has no node: the parameter is returned', () => {
+  const frame = frameOf('prices.map item-> item')!
+  expect(frame.body).toEqual([])
+  expect(frame.isBlock).toBe(false)
+  expect(frame.result).toMatchObject({ kind: 'name', binding: frame.inputs[0]!.source.id })
+})
+
+test.each([
+  ['a value from outside the function', 'prices.map item->\n    scaled = item * 2\n    rate'],
+  ['a one-line lambda naming an outside value', 'prices.map item-> rate'],
+  ['a constructor', 'prices.map item->\n    scaled = item * 2\n    Nothing'],
+  ['a name bound only below it', 'prices.map item-> other'],
+])('a last line that names %s is a node like any expression', (_, code) => {
+  const frame = frameOf(code)!
+  expect(frame.result).toEqual({ kind: 'node', id: frame.body.at(-1)!.externalId })
+})
+
+test('a last line that is an assignment or a definition returns nothing', () => {
+  expect(frameOf('prices.map item->\n    scaled = item * 2')!.result).toEqual({ kind: 'none' })
+  expect(frameOf('prices.map item->\n    item + 1\n    scale n = n * 2')!.result).toEqual({
+    kind: 'none',
+  })
 })
 
 test.each([

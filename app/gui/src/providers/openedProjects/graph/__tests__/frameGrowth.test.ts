@@ -113,7 +113,7 @@ test("opening a middle line's visualization pushes the line below in a frame wit
   expect({ ...metadata('round')! }).toEqual(savedRound)
   // The edge into `return` starts at the last line as drawn, and `return` is below it.
   const edge = store.frameOutputEdges.find((e) => e.sourceNodeId === nodeId('round'))!
-  expect(edge.target.y).toBe(layout().returnChip.top)
+  expect(store.frameReturnTargets.get(edge.port)!.y).toBe(layout().returnChip.top)
   expect(layout().returnChip.top).toBeGreaterThan(round.y + NODE.y)
   store.setNodeVisualization(nodeId('net'), { visible: false })
   await nextTick()
