@@ -184,16 +184,20 @@ watchEffect(() => {
     activeInput.value = undefined
     return
   }
-  const entered = inputs.value.findIndex(
-    ({ chip, below }) => chip.contains(pointer) || below.contains(pointer),
-  )
-  if (entered >= 0) {
-    activeInput.value = entered
+  // A chip under the pointer always takes over. The room below another chip does not while the
+  // pointer is still on its way to the shown button (the button of one chip may hang under the
+  // next chip's column).
+  const onChip = inputs.value.findIndex(({ chip }) => chip.contains(pointer))
+  if (onChip >= 0) {
+    activeInput.value = onChip
     return
   }
   const active = activeInput.value
-  const kept = active != null && inputs.value[active]?.keep.contains(pointer)
-  if (!kept && overButton.value !== active) activeInput.value = undefined
+  const kept =
+    active != null && (inputs.value[active]?.keep.contains(pointer) || overButton.value === active)
+  if (kept) return
+  const entered = inputs.value.findIndex(({ below }) => below.contains(pointer))
+  activeInput.value = entered >= 0 ? entered : undefined
 })
 function createFromParameter(source: AstId, index: number) {
   const button = layout.value.inputButtons[index]

@@ -188,7 +188,13 @@ const vizSize = computed<Vec2>(() => visualizationSize(props.width, props.height
 const vizWidth = computed<number>(() => vizSize.value.x)
 const vizHeight = computed<number>(() => vizSize.value.y)
 
-watch(vizWidth, (width) => emit('update:effectiveWidth', width), { immediate: true })
+// Attached under an open function frame, the panel is drawn at the frame's width: that is the
+// width reported, while resizing still works from the visualization's own size.
+watch(
+  () => props.attachedWidth ?? vizWidth.value,
+  (width) => emit('update:effectiveWidth', width),
+  { immediate: true },
+)
 watch(vizHeight, (height) => emit('update:effectiveHeight', height), { immediate: true })
 
 const resizeHandles = useResizeHandles({
@@ -334,6 +340,7 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
     </WithFullscreenMode>
     <ResizeHandles
       v-if="handlesShown"
+      :key="String(attached)"
       :left="!attached"
       :right="!attached"
       bottom

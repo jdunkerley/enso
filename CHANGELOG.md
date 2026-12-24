@@ -3,11 +3,11 @@
 #### Enso IDE
 
 - [In an open function frame, adding a component no longer changes what the
-  function returns: the new step goes before the returned one. Each input of the
-  function has its own `+` underneath it, for adding a component that uses it,
-  and the inputs' connections are drawn as smooth curves. The component's
-  visualization stays attached to the bottom of the open frame, as wide as the
-  frame, rather than hanging separately below it.][1012]
+  function returns: the result stays what it was until you change it. Each input
+  of the function has its own `+` underneath it, for adding a component that
+  uses it, and the inputs' connections are drawn as smooth curves. The
+  component's visualization stays attached to the bottom of the open frame, as
+  wide as the frame, rather than hanging separately below it.][1012]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
