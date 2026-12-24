@@ -68,7 +68,9 @@ removes its line and blanks its uses with `_`, as on the main graph.
 
 ### Adding a node
 
-The same gestures as on the main graph: the `+` under a selected node, Enter,
+The same gestures as on the main graph: the `+` under a selected node (and the
+`+` under a parameter chip, shown while the pointer is over the chip: a click is
+a drop of the chip's edge at the button, a drag draws the chip's edge), Enter,
 double-clicking or dragging out of an output port, and dropping an edge on empty
 space. When the gesture starts from a body node or a parameter chip, or the
 pointer is inside the frame and nothing is selected, the normal component
@@ -336,7 +338,8 @@ moved into or out of a function.
 ### What stays as it is
 
 - The node's row, the parameter chips, the call picker, the grip, the hidden
-  crossing edges and the host's connection from the frame's bottom border.
+  crossing edges and the host's connection from the bottom border of its box
+  (the frame's, or that of the visualisation attached under it).
 - Every edit inside the function is an edit of the host's code, so the engine
   runs the host again and answers the selected call again: one run per edit, as
   for an edit to any node. The selected call does not change.

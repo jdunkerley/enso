@@ -1123,7 +1123,8 @@ const contextMenuActions: DisplayableActionName[] = [
       >
         <GraphMissingView v-if="graphMissing" />
         <template v-else>
-          <GraphFrames />
+          <!-- A parameter's button asks for a node as an edge dropped from its chip at the button. -->
+          <GraphFrames @createNodeFromParameter="handleEdgeDrop" />
           <GraphNodes
             @enterNode="(id) => stackNavigator.enterNode(id)"
             @createNodes="createNodesFromSource"

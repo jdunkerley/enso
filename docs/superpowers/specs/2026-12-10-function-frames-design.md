@@ -293,10 +293,22 @@ This is the frame as built in step 3 and approved by the owner.
   right end of the argument's pill. The step summary is not shown while open. A
   long row makes the frame wider; it does not wrap.
 - **The parameter chips are the body's inputs**: the edges into the body start
-  at the bottom of a chip, which is the bottom of the node's row. Each body line
-  is a node (widgets, visualisation, hover), stacked below the row with a gap
-  for those edges. Body nodes are edited as any node (see "Connections and
-  editing").
+  at the bottom centre of a chip, which is on the bottom of the node's row. Each
+  is one smooth curve (an S, no stem and no corner) that leaves the chip
+  straight down and arrives at the port it feeds straight down, under the
+  ordinary arrow; a target directly below is a straight line, and only a target
+  above the row close to the chip's column (a line moved up there) is routed as
+  an ordinary edge. Each body line is a node (widgets, visualisation, hover),
+  stacked below the row with a gap for those edges and the chips' `+` buttons
+  (below). Body nodes are edited as any node (see "Connections and editing").
+- **Each parameter chip has an "add component" button**, as a node's output port
+  has: the same `+`, shown while the pointer is over the chip or just below it,
+  hanging inside the frame under the chip and to its right (60 px right of the
+  chip's centre, 34 px below the row), joined to the chip by a short pale curve.
+  A click opens the component browser in the frame with the parameter as the
+  source (as dropping an edge from the chip on the frame at the button does);
+  dragging off it draws an edge from the parameter. Not for `return`, not while
+  an edge is dragged or the browser is open.
 - **`return` and the call picker are docked on the frame's bottom edge.**
   `return` is at the right end, its bottom edge on the frame's bottom border (a
   flat bottom, rounded top corners), as far from the frame's right edge as the
@@ -319,8 +331,20 @@ This is the frame as built in step 3 and approved by the owner.
   spans the new width, `return` and the picker stay docked bottom right, and
   other nodes are displaced as for any frame growth.
 - Edges of other nodes that cross an open frame are hidden inside it.
-- The host's error message and its visualisation hang below the frame. The node,
-  its frame, its message and its visualisation count as one box for
+- **The host's visualisation is the bottom part of the frame's box.** It is
+  attached directly under the frame's bottom edge, at the frame's width and
+  left-aligned with it: the frame's bottom corners are square and its bottom
+  border is the line between the two, and the outline runs on around the
+  visualisation, whose bottom corners are rounded. A visualisation wider than
+  the frame (its minimum, or a width the user gave it on the closed node) widens
+  the frame. While the frame is open the visualisation has no side handles (the
+  frame's grip sets the width of both; its bottom handle still sets its height),
+  and its saved width is never changed by being shown at the frame's width.
+  `return`, the call picker and the grip stay on the frame's bottom edge, above
+  the visualisation (the grip out of the right edge). The host's output port,
+  its edges and its `+` leave from the bottom of the whole box, and its error
+  message hangs under the box, as under a closed node's visualisation. The node,
+  its frame, its visualisation and its message count as one box for
   displacement, tidy up and selection.
 - The open state is node metadata, `frame: { open }`, and is undoable. The size
   the user gave the frame is node metadata too, `frameSize: { width, height }`,

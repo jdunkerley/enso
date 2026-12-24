@@ -6,7 +6,12 @@ import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
 import { frameOfReturnPort } from '$/providers/openedProjects/graph/frames'
 import { connectedEdgeEquals } from '$/providers/openedProjects/graph/graph'
-import { junctionPoints, pathElements, toSvgPath } from '@/components/GraphEditor/GraphEdge/layout'
+import {
+  chipEdgePath,
+  junctionPoints,
+  pathElements,
+  toSvgPath,
+} from '@/components/GraphEditor/GraphEdge/layout'
 import { useComponentColors } from '@/composables/componentColors'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
@@ -169,12 +174,13 @@ type NodeMask = {
 
 const startsInPort = computed(() => currentJunctionPoints.value?.startsInPort)
 const sourceMask = computed<NodeMask | undefined>(() => {
-  // An edge from a host's port on its open frame's bottom edge is cut out of the frame, as a node's
-  // is cut out of the node: nothing of it shows inside the frame (it may run along the border).
+  // An edge from a host's port on the bottom edge of its open frame's box is cut out of the box (the
+  // frame and the visualization attached under it), as a node's is cut out of the node: nothing of
+  // it shows inside them (it may run along the border).
   const hostId = edge.source != null ? graph.getSourceNodeId(edge.source) : undefined
   const hostFrame =
     edge.source != null && hostId != null && graph.frameHostPortSources.has(edge.source) ?
-      graph.openFrames.get(hostId)?.layout.rect
+      graph.openFrames.get(hostId)?.layout.outline
     : undefined
   if (!maskSource && !startsInPort.value && !hostFrame) return
   const nodeRect = hostFrame ?? sourceNodeRect.value
@@ -237,9 +243,26 @@ const currentJunctionPoints = computed(() => {
   return junctions
 })
 
+/**
+ * The edge from a function frame's parameter chip: one curve from the bottom centre of the chip,
+ * leaving it and arriving at the port vertically (see `chipEdgePath`), also while it is dragged to
+ * the pointer and into `return`. Undefined for any other edge, and where one curve cannot reach the
+ * target (above and close to the chip): that is routed as any edge.
+ */
+const chipCurve = computed(() => {
+  if (edge.source == null || !graph.frameInputHosts.has(edge.source)) return undefined
+  const start = sourceOriginPoint.value
+  const target = targetPos.value
+  if (start == null || target == null || !start.isFinite() || !target.isFinite()) return undefined
+  return chipEdgePath(start, target)
+})
+
+/** The edge's bounds in the scene, for its clip paths. */
 const pathBoundingBox = computed(() => {
+  if (chipCurve.value) return Rect.FromPoints(...chipCurve.value.points)
   const points = currentJunctionPoints.value?.points
-  return points && Rect.FromPoints(...points)
+  const origin = sourceOriginPoint.value
+  return points && origin && Rect.FromPoints(...points)?.offsetBy(origin)
 })
 
 const basePathElements = computed(() => {
@@ -249,6 +272,7 @@ const basePathElements = computed(() => {
 })
 
 const basePath = computed(() => {
+  if (chipCurve.value) return chipCurve.value.path
   const pathElements = basePathElements.value
   if (!pathElements) return
   const { start, elements } = pathElements
@@ -360,8 +384,8 @@ const colorClasses = computed(() => {
 })
 
 /**
- * The open function frames an edge crosses without belonging to them: it is hidden inside them, as
- * if it passed behind an opaque panel. It belongs to a frame (and is fully visible in it) when its
+ * The open function frames an edge crosses without belonging to them: it is hidden inside them (a
+ * frame and the host's visualization attached under it), as if it passed behind an opaque panel. It belongs to a frame (and is fully visible in it) when its
  * source or target is one of the frame's body nodes, parameter chips or `return` chip. The host's
  * own edges are not cut here: its incoming edge ends at the node on the frame's top edge, and its
  * outgoing edges are cut out of the frame by {@link sourceMask}.
@@ -377,7 +401,7 @@ const crossedFrameMasks = computed<NodeMask[]>(() => {
       id != null && graph.db.nodeIdToNode.get(id)?.frameHost === hostId
     if (belongs(sourceId) || belongs(targetId)) continue
     if (source != null && graph.frameInputHosts.get(source) === hostId) continue
-    masks.push({ rect: layout.rect, radius: FRAME_RADIUS })
+    masks.push({ rect: layout.outline, radius: FRAME_RADIUS })
   }
   return masks
 })
@@ -386,10 +410,9 @@ const clipPaths = computed<string[]>(() => {
   const masks = [sourceMask.value, ...crossedFrameMasks.value].filter(isDef)
   if (masks.length === 0) return []
   const bounds = pathBoundingBox.value
-  const origin = sourceOriginPoint.value
-  if (!bounds || !origin) return []
+  if (!bounds) return []
   // Expand bounding box enough to account for path width and all attached markers.
-  return edgeClipPaths(bounds.offsetBy(origin).expand(10).asSvgPath(), masks)
+  return edgeClipPaths(bounds.expand(10).asSvgPath(), masks)
 })
 
 const $attrs = useAttrs()

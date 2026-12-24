@@ -462,6 +462,90 @@ test.describe('adding a node to a block-form function', () => {
       .toContain(lines('        bonus = item + 2', '        node1 = item.abs', '        net.round'))
   })
 
+  test('a + appears under a parameter chip on hover; a click opens the browser in the frame and the node reads the parameter', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const chip = frameInputs(editorPage.locateNodes('result')).first()
+    const add = frame(page).getByTestId('frame-input-add')
+    await expect(add).toHaveCount(0)
+    await chip.hover()
+    await expect(add).toBeVisible()
+    // It hangs under the chip, to the right of the edges that leave its bottom centre.
+    const chipBox = await boxOf(chip)
+    const addBox = await boxOf(add)
+    expect(addBox.y).toBeGreaterThan(chipBox.y + chipBox.height)
+    expect(addBox.x).toBeGreaterThan(chipBox.x + chipBox.width / 2)
+    // Clear of the first line of the body.
+    const first = await boxOf(bodyNodes(page).first())
+    expect(addBox.y + addBox.height).toBeLessThan(first.y)
+    // The pointer away from the chip and its button: the button goes.
+    const away = await frameEmptyPoint(page)
+    await page.mouse.move(away.x, away.y)
+    await expect(add).toHaveCount(0)
+    // Over the chip, then over the button: it stays, and a click asks for a node from `item`.
+    await chip.hover()
+    await expect(add).toBeVisible()
+    await add.hover()
+    await add.click()
+    await expectBrowserFrom(page, 'item')
+    expect(await startsInFrame(page, locate.componentBrowser(page))).toBe(true)
+    await acceptCode(page, 'abs')
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(lines('        bonus = item + 2', '        node1 = item.abs', '        net.round'))
+    expect(await startsInFrame(page, bodyNode(page, 'node1'))).toBe(true)
+  })
+
+  test('dragging off the + under a parameter chip draws an edge from the parameter', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const chip = frameInputs(editorPage.locateNodes('result')).first()
+    const add = frame(page).getByTestId('frame-input-add')
+    await chip.hover()
+    await add.hover()
+    const from = await centreOf(add)
+    const to = await frameEmptyPoint(page)
+    await drag(page, from, to, false)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    // No + while an edge is dragged.
+    await expect(add).toHaveCount(0)
+    await page.mouse.up()
+    await expectBrowserFrom(page, 'item')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+    await expect(bodyNodes(page)).toHaveCount(4)
+    expect(await moduleCode(page)).toContain(LAMBDA)
+  })
+
+  test('no + under the return chip, nor while an edge is dragged over a parameter chip', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const add = frame(page).getByTestId('frame-input-add')
+    await hideCodeEditor(page)
+    await frameReturn(frame(page)).hover()
+    await expect(add).toHaveCount(0)
+    // An edge dragged from a line, over the parameter's chip.
+    const bonus = bodyNode(page, 'bonus')
+    await bonus.hover()
+    const from = await locate.outputPortCoordinates(page, bonus)
+    const chip = await centreOf(frameInputs(editorPage.locateNodes('result')).first())
+    await drag(page, from, chip, false)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    await expect(add).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+  })
+
   test('Enter with nothing selected and the pointer in the frame adds a node to the function', async ({
     editorPage,
     page,

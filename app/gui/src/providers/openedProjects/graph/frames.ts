@@ -155,11 +155,15 @@ export function useFrames(
     return new Vec2(box.right - box.left, box.bottom - box.top)
   }
 
-  /** Lay out the frame of `hostId`, whether or not it is open. */
+  /**
+   * Lay out the frame of `hostId`, whether or not it is open. With `withVisualization` false the
+   * host's visualization is left out (see {@link frameSize}).
+   */
   function layoutOf(
     hostId: NodeId,
     frame: FunctionFrame,
     overrides?: VisualizationOverrides,
+    withVisualization = true,
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !host.position.isFinite()) return undefined
@@ -167,6 +171,10 @@ export function useFrames(
     return layoutFrame({
       hostNode: new Rect(host.position, bare),
       hostMessage: hasMessage(hostId),
+      hostVisualization:
+        withVisualization && host.vis?.visible ?
+          visualizationSize(host.vis.width, host.vis.height, bare.x)
+        : undefined,
       inputCount: frame.inputs.length,
       inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
       userSize: draftSizes.get(hostId) ?? host.frameSize,
@@ -212,36 +220,24 @@ export function useFrames(
     }
   })
 
-  /**
-   * What hangs from a host below its open frame and is drawn: its message shown in full, and its
-   * visualization. Undefined when nothing is.
-   */
-  function belowFrame(hostId: NodeId, layout: FrameLayout): Rect | undefined {
+  /** The host's message under its box, when it is shown in full. */
+  function messageBelow(hostId: NodeId, layout: FrameLayout): Rect | undefined {
     const host = db.nodeIdToNode.get(hostId)
-    if (!host) return undefined
-    const left = host.position.x
-    const rects: Rect[] = []
     const message = hasMessage(hostId) ? messageWidth(hostId) : undefined
-    if (message != null) {
-      rects.push(
-        new Rect(new Vec2(left, layout.hostMessageTop), new Vec2(message, NODE_MESSAGE_HEIGHT)),
-      )
-    }
-    if (host.vis?.visible) {
-      const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
-      const viz = visualizationSize(host.vis.width, host.vis.height, bare.x)
-      rects.push(new Rect(new Vec2(left, layout.hostVisualizationTop), viz))
-    }
-    return Rect.Bounding(...rects)
+    if (!host || message == null) return undefined
+    return new Rect(
+      new Vec2(host.position.x, layout.hostMessageTop),
+      new Vec2(message, NODE_MESSAGE_HEIGHT),
+    )
   }
 
   /**
-   * Where an edge starts whose source is in an open frame: a lambda parameter starts at its input
-   * chip, and the host's own value at the host's output port on the frame's bottom edge, at the x
-   * of the node's own port. When the host's message (shown in full) or visualization hangs below
-   * the frame, the host's value starts below them, as an edge from a node with a visualization
-   * starts below the visualization: it never runs through them. Nothing in the frame is linked to
-   * the port.
+   * Where an edge starts whose source is in an open frame: a lambda parameter starts at the bottom
+   * centre of its input chip, and the host's own value at the host's output port on the bottom edge
+   * of its box (the frame, or the visualization attached under it), at the x of the node's own
+   * port, as an edge from a closed node with a visualization starts below the visualization. When
+   * the host's message is shown in full under the box, the host's value starts below it: it never
+   * runs through it. Nothing in the frame is linked to the port.
    */
   const hostPortSources = computed(() => {
     const sources = new Set<AstId>()
@@ -263,11 +259,11 @@ export function useFrames(
       const host = db.nodeIdToNode.get(hostId)
       if (!host) continue
       const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
-      // A rectangle as wide as the node, starting on the frame's bottom edge: an edge leaves from
-      // that edge, under the node's own port x, never from inside the frame. (A rectangle as tall
-      // as the frame would start a sideways edge half a corner radius inside it.)
-      const top = layout.rect.bottom
-      const below = belowFrame(hostId, layout)
+      // A rectangle as wide as the node, starting on the box's bottom edge: an edge leaves from
+      // that edge, under the node's own port x, never from inside the frame or its visualization.
+      // (A rectangle as tall as the box would start a sideways edge half a corner radius inside it.)
+      const top = layout.outline.bottom
+      const below = messageBelow(hostId, layout)
       const vizWidth =
         host.vis?.visible ? visualizationSize(host.vis.width, host.vis.height, bare.x).x : 0
       const port = new Rect(
@@ -318,16 +314,18 @@ export function useFrames(
 
   /**
    * The extent of a host with its frame open, from the node's top, for the layout of the nodes
-   * around it: the node, the frame attached to it and the host's message under the frame. The
-   * host's visualization hangs below that (`nodeBox`). It is measured from the body nodes, with
+   * around it: the node, the frame attached to it and the room of the host's message, without the
+   * host's visualization. `nodeBox` adds that: attached under the frame, at least as wide, so the
+   * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
+   * visualization appear, change or go as any node's. It is measured from the body nodes, with
    * their visualizations; `overrides` say which of these are about to change.
    */
   function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
     const host = db.nodeIdToNode.get(hostId)
-    const layout = frame && layoutOf(hostId, frame, overrides)
+    const layout = frame && layoutOf(hostId, frame, overrides, false)
     if (!layout || !host) return undefined
-    // The host's message hangs below the frame and may be wider than it: it is part of the extent.
+    // The host's message hangs below the box and may be wider than it: it is part of the extent.
     const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0
     return new Vec2(Math.max(layout.rect.width, message), layout.bottom - host.position.y)
   }

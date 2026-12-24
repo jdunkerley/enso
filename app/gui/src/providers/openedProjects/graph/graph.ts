@@ -254,7 +254,7 @@ export function createGraphStore(
     for (const [id, rect] of nodeRects.entries()) {
       if (db.isNodeId(id)) result.push(rect)
     }
-    for (const { layout } of frames.openFrames.value.values()) result.push(layout.rect)
+    for (const { layout } of frames.openFrames.value.values()) result.push(layout.outline)
     return result
   })
   function visibleArea(nodeId: NodeId): Rect | undefined {

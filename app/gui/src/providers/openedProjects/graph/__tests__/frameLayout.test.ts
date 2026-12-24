@@ -2,6 +2,8 @@ import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { describe, expect, test } from 'vitest'
 import {
+  ADD_BUTTON_RADIUS,
+  BODY_LEFT,
   BODY_PUSH_GAP,
   BODY_ROW_HEIGHT,
   BODY_TOP_GAP,
@@ -12,10 +14,8 @@ import {
   FRAME_GRIP_SIZE,
   FRAME_PADDING_X,
   FRAME_RETURN_INSET,
-  FRAME_STEM,
-  FRAME_STEM_STAGGER,
   HOST_MESSAGE_GAP,
-  HOST_VISUALIZATION_GAP,
+  INPUT_BUTTON_OFFSET,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
   STEPPER_HEIGHT,
@@ -49,16 +49,38 @@ test('the parameter chips are in the row: their edges start at the bottom of the
     ],
   })
   const [first, second] = layout.inputs
-  // Each is a point: the end of the chip's stem, below its bottom centre.
+  // Each is a point: the chip's bottom centre, on the bottom edge of the node's row. No stem: the
+  // edge is one curve from there.
   expect(first!.left).toBe(HOST.left + 60 + 24)
   expect(first!.width).toBe(0)
   expect(second!.left).toBe(HOST.left + 120 + 35)
   expect(second!.width).toBe(0)
-  expect(first!.top).toBe(HOST.bottom + FRAME_STEM)
+  expect(first!.top).toBe(HOST.bottom)
   expect(first!.height).toBe(0)
-  // Staggered: the later stem is longer, so the edges turn at different heights.
-  expect(second!.bottom).toBe(HOST.bottom + FRAME_STEM + FRAME_STEM_STAGGER)
-  expect(layout.inputStems).toEqual([FRAME_STEM, FRAME_STEM + FRAME_STEM_STAGGER])
+  expect(second!.top).toBe(HOST.bottom)
+  // The chips' columns in the row.
+  expect(layout.inputChips[1]).toEqual(
+    new Rect(new Vec2(HOST.left + 120, HOST.top), new Vec2(70, 32)),
+  )
+})
+
+test("each parameter's add button hangs under its chip, to the right, above the first body node", () => {
+  const layout = frameOf({
+    inputCount: 2,
+    inputPlaces: [
+      { x: 60, width: 48 },
+      { x: 112, width: 48 },
+    ],
+    body: [{ size: new Vec2(150, 32) }],
+  })
+  const [first, second] = layout.inputButtons
+  expect(first).toEqual(layout.inputs[0]!.pos.add(INPUT_BUTTON_OFFSET))
+  // Clear of its chip's edge, which leaves the chip's bottom centre downwards.
+  expect(first!.x - ADD_BUTTON_RADIUS).toBeGreaterThan(layout.inputs[0]!.left)
+  // Two chips side by side: their buttons do not overlap.
+  expect(second!.x - first!.x).toBeGreaterThanOrEqual(2 * ADD_BUTTON_RADIUS)
+  // Above the first body node and its input arrow (9 px above it).
+  expect(first!.y + ADD_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
 })
 
 test('the return chip is docked on the frame bottom edge at the right end, inset as the icon is', () => {
@@ -92,11 +114,13 @@ test('the body starts below the node row, a gap down for the chip edges, stacked
   const [top, bottom] = layout.body
   expect(top!.y).toBeGreaterThan(HOST.bottom)
   expect(top!.y - HOST.bottom).toBe(BODY_TOP_GAP)
+  // However many parameters: their edges start on the row's bottom edge, side by side.
   expect(
     frameOf({ inputCount: 3, body: [{ size: new Vec2(150, 32) }] }).body[0]!.y - HOST.bottom,
-  ).toBe(BODY_TOP_GAP + 2 * FRAME_STEM_STAGGER)
-  // Room for the stem and a turn of the edge below it.
-  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(FRAME_STEM + 30)
+  ).toBe(BODY_TOP_GAP)
+  // Room for the add buttons under the chips, clear of the first node's arrow.
+  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(INPUT_BUTTON_OFFSET.y + ADD_BUTTON_RADIUS + 9)
+  expect(top!.x - HOST.left).toBe(BODY_LEFT)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
   // The frame is tall enough for the body and the return chip, which is below the last node.
@@ -143,7 +167,7 @@ test('an unmeasured body node takes the default size', () => {
   expect(layout.body[1]!.y - layout.body[0]!.y).toBeGreaterThan(DEFAULT_BODY_NODE_SIZE.y)
 })
 
-test("the host's message hangs below the frame, and its visualization below that", () => {
+test("the host's message hangs below the frame", () => {
   const without = layoutFrame({ hostNode: HOST, inputCount: 1, body: [] })
   const withMessage = layoutFrame({
     hostNode: HOST,
@@ -157,14 +181,54 @@ test("the host's message hangs below the frame, and its visualization below that
   // It hangs under the frame as a message hangs under a node (clear of the port band).
   expect(HOST_MESSAGE_GAP).toBe(NODE_MESSAGE_GAP)
   expect(withMessage.hostMessageTop).toBe(withMessage.rect.bottom + HOST_MESSAGE_GAP)
-  // The visualization is below the frame, and below the message when there is one.
-  expect(without.hostVisualizationTop).toBe(without.rect.bottom + HOST_VISUALIZATION_GAP)
-  expect(withMessage.hostVisualizationTop).toBe(
-    withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT + HOST_VISUALIZATION_GAP,
-  )
-  // What is above the visualization: the bottom of the frame, or of the message.
+  // The bottom of the host's box: the frame's, or the message's.
+  expect(without.hostVisualization).toBeUndefined()
+  expect(without.outline).toEqual(without.rect)
   expect(without.bottom).toBe(without.rect.bottom)
   expect(withMessage.bottom).toBe(withMessage.hostMessageTop + NODE_MESSAGE_HEIGHT)
+})
+
+describe("the host's visualization is attached under the frame: one box", () => {
+  const VIZ = new Vec2(200, 150)
+  test('directly under the bottom edge, at the frame width, left-aligned with it', () => {
+    const plain = frameOf({ body: [{ size: new Vec2(300, 32) }] })
+    const layout = frameOf({ body: [{ size: new Vec2(300, 32) }], hostVisualization: VIZ })
+    // The frame itself is unchanged by a narrower visualization.
+    expect(layout.rect).toEqual(plain.rect)
+    expect(layout.returnChip).toEqual(plain.returnChip)
+    const viz = layout.hostVisualization!
+    expect(viz.top).toBe(layout.rect.bottom)
+    expect(viz.left).toBe(layout.rect.left)
+    expect(viz.width).toBe(layout.rect.width)
+    expect(viz.height).toBe(VIZ.y)
+    expect(layout.outline).toEqual(
+      new Rect(layout.rect.pos, new Vec2(layout.rect.width, layout.rect.height + VIZ.y)),
+    )
+    expect(layout.bottom).toBe(viz.bottom)
+  })
+
+  test('a visualization wider than the frame widens the frame: both are always as wide', () => {
+    const plain = frameOf()
+    const wide = new Vec2(plain.rect.width + 250, 150)
+    const layout = frameOf({ hostVisualization: wide })
+    expect(layout.rect.width).toBe(wide.x)
+    expect(layout.hostVisualization!.width).toBe(wide.x)
+    // It is content: the grip cannot make the frame narrower than it, and back at it the frame is
+    // automatic again.
+    expect(layout.contentSize.x).toBe(wide.x)
+    expect(
+      frameOf({ hostVisualization: wide, userSize: { width: 10, height: 10 } }).rect.width,
+    ).toBe(wide.x)
+    // The return chip stays at the right end of the frame's bottom edge, above the visualization.
+    expect(layout.rect.right - layout.returnChip.right).toBe(FRAME_RETURN_INSET)
+    expect(layout.returnChip.bottom).toBe(layout.hostVisualization!.top)
+  })
+
+  test("the host's message hangs under the whole box, as under a closed node's visualization", () => {
+    const layout = frameOf({ hostVisualization: VIZ, hostMessage: true })
+    expect(layout.hostMessageTop).toBe(layout.hostVisualization!.bottom + HOST_MESSAGE_GAP)
+    expect(layout.bottom).toBe(layout.hostMessageTop + NODE_MESSAGE_HEIGHT)
+  })
 })
 
 test('the frame contains the message of a body node, and the return chip is below it', () => {
@@ -208,7 +272,6 @@ test("a host's box includes a message wider than its frame, with the frame open 
   const frame = {
     rect: new Rect(new Vec2(0, 100), new Vec2(300, 200)),
     bottom: 340,
-    hostVisualizationTop: 350,
   }
   const base = {
     nodeSize: new Vec2(160, 32),
@@ -222,6 +285,13 @@ test("a host's box includes a message wider than its frame, with the frame open 
   expect(hostBoxSize({ ...base, messageWidth: 520 })).toEqual(new Vec2(520, 240))
   // Closed, the message is the node's own business (it hangs under the node).
   expect(hostBoxSize({ ...base, frame: undefined, messageWidth: 520 })).toEqual(new Vec2(160, 32))
+  // Open, the visualization is the layout's (attached under the frame, in `bottom`): the drawn one
+  // is not added again. Closed, it hangs under the node.
+  const drawn = { visualizationWidth: 240, visualizationHeight: 150 }
+  expect(hostBoxSize({ ...base, ...drawn, messageWidth: undefined })).toEqual(new Vec2(300, 240))
+  expect(hostBoxSize({ ...base, ...drawn, frame: undefined, messageWidth: undefined })).toEqual(
+    new Vec2(240, 182),
+  )
 })
 
 describe('a line that grows pushes the placed lines below it, and they return when it shrinks', () => {

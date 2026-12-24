@@ -34,9 +34,16 @@ const props = defineProps<{
   nodeSize: Vec2
   /**
    * Where the panel starts, from the node's top, when it does not start at the node's bottom: under
-   * the node's open function frame (and its message).
+   * the node's open function frame.
    */
   panelTop?: number | undefined
+  /**
+   * The width of the node's open function frame, when the panel is attached under it as the bottom
+   * part of the same box: the panel takes it (the frame is at least as wide as the visualization
+   * needs), its outline continues the frame's, and its width is the frame's to change (its grip):
+   * only its height has a handle. The saved width is left as it is.
+   */
+  attachedWidth?: number | undefined
   width: Opt<number>
   height: Opt<number>
   scale: number
@@ -210,12 +217,13 @@ watch(handlesShown, (shown) => {
 // metadata is written, not when it is drawn.
 watch(handlesResizing, (resizing) => emit('update:resizing', resizing))
 
+const attached = computed(() => props.attachedWidth != null)
 const style = computed(() => {
   // Under a frame, the element starts at the panel: it does not cover the frame above it.
   if (props.panelTop != null) {
     return {
       top: `${props.panelTop}px`,
-      width: `${vizSize.value.x}px`,
+      width: `${props.attachedWidth ?? vizSize.value.x}px`,
       height: `${vizSize.value.y}px`,
     }
   }
@@ -281,7 +289,8 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
     v-if="props.show"
     class="GraphVisualization"
     :style="style"
-    :class="{ isFocused }"
+    :class="{ isFocused, attached }"
+    :data-attached="attached || undefined"
     @pointerenter="emit('update:hovered', true)"
     @pointerleave="emit('update:hovered', false)"
   >
@@ -323,7 +332,13 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
         </div>
       </div>
     </WithFullscreenMode>
-    <ResizeHandles v-if="handlesShown" left right bottom v-on="resizeHandles.events" />
+    <ResizeHandles
+      v-if="handlesShown"
+      :left="!attached"
+      :right="!attached"
+      bottom
+      v-on="resizeHandles.events"
+    />
   </div>
 </template>
 
@@ -340,6 +355,16 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
   &.isFocused {
     opacity: 1;
   }
+}
+
+/* Attached under an open function frame: the bottom part of the frame's box. The frame's outline
+   runs on around it (the frame's bottom border is the line between them), and its bottom corners
+   are the frame's. */
+.GraphVisualization.attached {
+  box-sizing: border-box;
+  border: 2px solid color-mix(in oklab, var(--node-group-color) 55%, transparent);
+  border-top: none;
+  border-radius: 0 0 var(--node-border-radius) var(--node-border-radius);
 }
 
 .VisualizationPanel {

@@ -16,9 +16,10 @@ const emit = defineEmits<{
 
 const { graph } = useCurrentProject()
 
-// Under an open function frame, the button hangs from the frame's bottom edge.
+// Under an open function frame, the button hangs from the bottom edge of the frame's box (the
+// frame, or the visualization attached under it).
 const nodeRect = computed(
-  () => graph.value?.openFrames.get(nodeId)?.layout.rect ?? graph.value?.nodeRects.get(nodeId),
+  () => graph.value?.openFrames.get(nodeId)?.layout.outline ?? graph.value?.nodeRects.get(nodeId),
 )
 
 const NODE_RADIUS = 16

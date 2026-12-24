@@ -248,3 +248,40 @@ export function toSvgPath(sourcePos: Vec2, elements: Element[]): string {
   }
   return out
 }
+
+/**
+ * The least vertical reach of each end of a parameter's curve ({@link chipEdgePath}): how far the
+ * curve runs downwards out of the chip and into the port before it turns, however close the two
+ * are vertically.
+ */
+export const CHIP_EDGE_MIN_BEND = 24
+
+/** A path drawn as one SVG cubic curve: its path data and the points that bound it. */
+export interface CurvePath {
+  path: string
+  /** The curve's ends and control points: the curve lies within their bounding box. */
+  points: [Vec2, Vec2, Vec2, Vec2]
+}
+
+/**
+ * The edge from a function frame's parameter chip (from the bottom centre of the chip, `start`) to
+ * the port it feeds (`end`, where the arrow is drawn): one smooth curve that leaves the chip
+ * vertically downwards and arrives at the port vertically downwards, so the standard arrow head
+ * points straight down into it. A target directly below is a straight vertical line; one to the
+ * side is an S. A target above or level with the chip (a body node moved up beside the row) is
+ * reached by the same curve, looping down out of the chip and back down into the port, as long as
+ * it is far enough to the side; one above and close to the chip's column cannot be reached by a
+ * single curve without it doubling back over itself: `undefined`, for the ordinary routing.
+ */
+export function chipEdgePath(start: Vec2, end: Vec2): CurvePath | undefined {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const bend = Math.max(Math.abs(dy) / 2, CHIP_EDGE_MIN_BEND)
+  if (dy < 0 && Math.abs(dx) < 2 * bend) return undefined
+  const c1 = new Vec2(start.x, start.y + bend)
+  const c2 = new Vec2(end.x, end.y - bend)
+  return {
+    path: `M ${start.x} ${start.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end.x} ${end.y}`,
+    points: [start, c1, c2, end],
+  }
+}
