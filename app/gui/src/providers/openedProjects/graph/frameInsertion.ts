@@ -10,26 +10,28 @@ import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 
 /**
- * Where new lines are asked to go in a function's body, by the rule "the result stays the result":
+ * Where new lines are asked to go in a function's body, by the rule "adding a component never
+ * changes what the function returns" (only an explicit action does: a value dropped on `return`,
+ * an edit of the code, the returned line deleted):
  * - `beforeResult`: before the returned line, so the function returns what it returned (at the end
- *   of a body that returns nothing);
- * - `continueResult`: the lines are made from the value the function returns and continue it: the
- *   last new line becomes the returned line. A returned line with no name is given `binding` first
- *   (`item * rate` becomes `scaled = item * rate`); a returned bare name gives way to the new line.
+ *   of a body that returns nothing). Lines made from a value the function returns by its name
+ *   (`gross`, or a parameter of `item-> item`) go there too: the name stays the last line;
+ * - `fromResult`: the lines are made from the returned line, which has no name to read it by. It is
+ *   given `binding` where it stands (`item * rate` becomes `scaled = item * rate`), the new lines go
+ *   after it, and the function then ends with the bare name `scaled`: it returns what it did.
  *
- * A continuation is decided where the gesture starts (a component browser may stay open for
- * minutes, and two creations may be asked for in one tick, before the graph has read the first), so
- * it says what it continues: `lambda`, the function, and `returned`, the expression of the line the
+ * It is decided where the gesture starts (a component browser may stay open for minutes, and two
+ * creations may be asked for in one tick, before the graph has read the first), so `fromResult`
+ * says which line it means: `lambda`, the function, and `returned`, the expression of the line the
  * function returned then. It is a request: {@link settleInsertion} reads the module again when the
- * lines are written, and what no longer is the returned line is not continued. What the new lines
- * are made from is said beside it ({@link CreationSource}): lines that read a value which can no
- * longer be read are not written at all.
+ * lines are written. What the new lines are made from is said beside it ({@link CreationSource}):
+ * lines that read a value which can no longer be read are not written at all.
  */
 export type FrameInsertion =
   | { kind: 'beforeResult' }
   | {
-      kind: 'continueResult'
-      binding: Identifier | undefined
+      kind: 'fromResult'
+      binding: Identifier
       lambda: Ast.AstId
       returned: Ast.AstId
     }
@@ -47,7 +49,19 @@ export type SettledInsertion =
        */
       named?: { line: Ast.AstId; binding: Identifier } | undefined
     }
-  | { kind: 'continueResult'; binding: Identifier | undefined }
+  /**
+   * The returned line, which has no name, is given `binding` where it stands, the new lines go
+   * after it, and the bare name `binding` is added as the last line: the function returns the same
+   * value.
+   */
+  | { kind: 'afterResult'; binding: Identifier }
+  /**
+   * The last new line becomes what the function returns: not a creation's (see
+   * {@link FrameInsertion}), but `GraphStore.setFrameResult`'s, whose one new line is the bare name
+   * of the value dropped on `return`. A returned line with no name is given `binding` and stays, as
+   * an unused line; a returned bare name (`binding` undefined) gives way to the new line.
+   */
+  | { kind: 'replaceResult'; binding: Identifier | undefined }
 
 /**
  * The value new nodes are made from (the port the gesture started at), as their code reads it: by
@@ -461,25 +475,26 @@ const SOURCE_GONE =
 /**
  * What the target asked for means now: `frame` is the function as `edit` has it when the lines are
  * written, which may not be as it was when the target was decided (see {@link FrameInsertion}).
- * `reads` says whether the new lines read the source by its name (`any` of them, and the `last`):
- * free occurrences of it, see {@link freeReads}.
+ * `readsSource` says whether any of the new lines reads the source by its name: a free occurrence
+ * of it, see {@link freeReads}.
  *
- * Lines that do not read their source go before the returned line, as any line: the result stays
- * the result unless the new node is made from it (in a component browser opened from the returned
- * node, the user may have typed something else), and nothing is named.
+ * Lines that do not read their source go before the returned line, as any line, and nothing is
+ * named (in a component browser opened from the returned node, the user may have typed something
+ * else).
  *
- * Lines that read it are written only where the name means the source:
- * - A source that has a name (`source.binding`): the lines continue the result when the function is
- *   the one the gesture started in, it still returns that value by its name on the same line, and
- *   the last line reads it; else they go before the returned line. Either way the caller checks,
- *   once they are written, that their readings are bound to the source (`readsBinding`): a line
- *   that binds the name again above them, or a source that is gone, refuses the creation.
+ * Lines that read it are written only where the name means the source. Whatever they are made
+ * from, the function returns what it returned:
+ * - A source that has a name (`source.binding`): the lines go before the returned line (a value
+ *   returned by its name stays the last line). The caller checks, once they are written, that
+ *   their readings are bound to the source (`readsBinding`): a line that binds the name again above
+ *   them, or a source that is gone, refuses the creation.
  * - A source with no name (the line the function returned): the line is found again by its
- *   expression. Still the returned line, it is given the name and continued (the last line must
- *   read it). No longer returned but still a line with no name, it is given the name where it
- *   stands, and the lines go before the result. Named since (by an earlier creation of the same
- *   tick, or by another edit), it is read by the name it has. Gone, the creation is refused: the
- *   name would mean nothing, or another value.
+ *   expression. Still the returned line, it is given the name, the lines go after it, and the
+ *   function returns it by that name (`afterResult`). No longer returned but still a line with no
+ *   name, it is given the name where it stands, and the lines go before the result. Named since (by
+ *   an earlier creation of the same tick, which also made it the returned name, or by another
+ *   edit), it is read by the name it has, and the lines go before the result. Gone, the creation is
+ *   refused: the name would mean nothing, or another value.
  *
  * When a line is given the name, the name must be free still: if `nameTaken` says it is not
  * (another edit took it while the browser was open), the line is given `freshName()`. `rename` says
@@ -490,29 +505,16 @@ export function settleInsertion(
   edit: MutableModule,
   frame: FunctionFrame,
   target: Pick<CreationTarget, 'insertion' | 'source'>,
-  reads: { any: boolean; last: boolean },
+  readsSource: boolean,
   nameTaken: (name: Identifier) => boolean,
   freshName: () => Identifier,
 ): Result<Settled> {
   const before: SettledInsertion = { kind: 'beforeResult' }
   const source = target.source
-  if (source == null || !reads.any) return Ok({ insertion: before })
-  const asked = target.insertion?.kind === 'continueResult' ? target.insertion : undefined
+  if (source == null || !readsSource) return Ok({ insertion: before })
+  if (source.binding != null) return Ok({ insertion: before, readsBinding: source.binding })
+  const asked = target.insertion?.kind === 'fromResult' ? target.insertion : undefined
   const sameFunction = asked != null && frame.lambda.id === asked.lambda
-  if (source.binding != null) {
-    const result = frame.result
-    const continues =
-      sameFunction &&
-      asked.binding == null &&
-      reads.last &&
-      result.kind === 'name' &&
-      result.binding === source.binding &&
-      returnedExpression(frame)?.id === asked.returned
-    return Ok({
-      insertion: continues ? { kind: 'continueResult', binding: undefined } : before,
-      readsBinding: source.binding,
-    })
-  }
   const line = sameFunction ? lineHolding(edit, frame, asked.returned) : undefined
   if (line == null) return Err(SOURCE_GONE)
   if (line.kind === 'named')
@@ -529,17 +531,14 @@ export function settleInsertion(
       rename,
       readsBinding: 'named',
     })
-  // Only the last line can take the result's place: lines that read the result while another is
-  // last would leave the function returning something it did not.
-  if (!reads.last) return Err('Only the last of the new components can continue the result.')
-  return Ok({ insertion: { kind: 'continueResult', binding: name }, rename, readsBinding: 'named' })
+  return Ok({ insertion: { kind: 'afterResult', binding: name }, rename, readsBinding: 'named' })
 }
 
 /**
  * Insert `statements` into the body of the frame's lambda (see {@link SettledInsertion}), making
  * the body a block first when it is one expression (see {@link frameBodyAsBlock};
  * `filledParameter` is the parameter of the call the function fills, when known). With
- * `continueResult`, the last of `statements` must be an expression statement: it becomes the
+ * `replaceResult`, the last of `statements` must be an expression statement: it becomes the
  * returned line. `frame` and `hostExpression` are read in `edit`: a frame of the graph database
  * may be a tick behind the module. Returns the identifier of the name a line was given, when one
  * was.
@@ -552,28 +551,6 @@ export function insertFrameStatements(
   insertion: SettledInsertion,
   filledParameter?: string | undefined,
 ): Result<Ast.AstId | undefined> {
-  // A one-line function that returns a bare name (`item-> item`), continued by one line, stays on
-  // its line: the new expression takes the name's place.
-  const only = statements.length === 1 ? statements[0] : undefined
-  if (
-    !frame.block &&
-    insertion.kind === 'continueResult' &&
-    insertion.binding == null &&
-    only instanceof Ast.MutableExpressionStatement
-  ) {
-    const intended = callShape(edit.getVersion(hostExpression), frame.lambda.id)
-    const body = edit.getVersion(frame.bodyAst)
-    const expression = only.expression.take()
-    const line = normalized(expression.code())
-    const lambda = body.parent()
-    // Written one space after the arrow: against it (`x->x + 1`), the arrow would bind tighter
-    // than the new expression's own operators, and the function would be `x->x`.
-    if (lambda instanceof Ast.MutableOprApp && lambda.rhs?.id === body.id)
-      lambda.setRhsSpaced(expression)
-    else body.replace(expression)
-    const checked = checkFrameBlock(edit, hostExpression, intended, { line })
-    return checked.ok ? Ok(undefined) : checked
-  }
   const intended = intendedCall(edit.getVersion(hostExpression), frame.lambda.id)
   const blockResult = frameBodyAsBlock(edit, frame, hostExpression, filledParameter)
   if (!blockResult.ok) return blockResult
@@ -600,15 +577,21 @@ export function insertFrameStatements(
   while (lastIndex >= 0 && lines[lastIndex]!.statement == null) lastIndex--
   const last = lines[lastIndex]?.statement?.node
   const returnsValue = last instanceof Ast.MutableExpressionStatement
-  if (insertion.kind === 'beforeResult' || !returnsValue) {
+  if (insertion.kind === 'afterResult') {
+    // Settled against this module: the last line is the returned one, with no name.
+    if (!returnsValue) return Err(SOURCE_GONE)
+    name(last, insertion.binding)
+    const returned = Ast.ExpressionStatement.new(Ast.Ident.new(edit, insertion.binding), { edit })
+    block.insert(lastIndex + 1, ...statements, returned)
+  } else if (insertion.kind === 'beforeResult' || !returnsValue) {
     // Before the returned line; at the end of a body that returns nothing.
     block.insert(returnsValue ? lastIndex : lastIndex + 1, ...statements)
   } else if (insertion.binding != null) {
-    // The returned line is given a name, and stays as the line the new ones continue.
+    // The returned line is given a name, and stays, unused, above the new result.
     name(last, insertion.binding)
     block.insert(lastIndex + 1, ...statements)
   } else {
-    // The returned line is the bare name of the value continued: the last new line takes its place.
+    // The returned line is a bare name: the last new line takes its place.
     block.updateLines((lines) => {
       lines.splice(lastIndex, 1)
       return lines
@@ -661,12 +644,10 @@ function intendedCall(host: Ast.Ast, lambda: Ast.AstId): CallShape {
  * Check that the host's call, as written in `edit`, reads back as what was meant, and refuse the
  * edit rather than write it otherwise (a form of call or of body this file does not know how to
  * write):
- * - a call with a function of the form meant and no syntax error: a block, or with
- *   `body.line`, one expression on the call's line that reads as that code (written against the
- *   arrow, an operator expression would be read with the arrow as one of its operands);
+ * - a call with a function in block form and no syntax error;
  * - when `intended` is given, the same call: what it calls, and its arguments by name and value,
- *   with the function where it is meant (last, for a block: an argument moved before the function
- *   must not be read as two, nor take the function's place as the frame);
+ *   with the function last (an argument moved before the function must not be read as two, nor
+ *   take the function's place as the frame);
  * - with `body.block`, the function's block as it is in `edit`: the same lines in the same order
  *   (a line printed at another indentation than its neighbours would be read as part of one of
  *   them, or as another block).
@@ -675,7 +656,7 @@ export function checkFrameBlock(
   edit: MutableModule,
   hostExpression: Ast.Expression,
   intended?: CallShape,
-  body: { block?: Ast.BodyBlock; line?: string } = {},
+  body: { block?: Ast.BodyBlock } = {},
 ): Result<void> {
   const refused = Err('The function cannot be written with more than one line here.')
   const root = edit.root()
@@ -685,11 +666,8 @@ export function checkFrameBlock(
   const span = spanMapToSpanGetter(info.nodes)(hostExpression.id)
   const reparsed = span && Ast.parseExpression(code.slice(span.from, span.to))
   const frame = reparsed && functionFrameOf(reparsed)
-  if (reparsed == null || hasSyntaxError(reparsed) || frame == null) return refused
-  if (body.line != null) {
-    if (frame.isBlock || normalized(frame.bodyAst.code()) !== body.line)
-      return Err('The function cannot be continued on its line here.')
-  } else if (!frame.isBlock) return refused
+  if (reparsed == null || hasSyntaxError(reparsed) || frame == null || !frame.isBlock)
+    return refused
   if (intended) {
     const written = callShape(reparsed, frame.lambda.id)
     const same =
@@ -699,7 +677,7 @@ export function checkFrameBlock(
         const meant = intended.args[index]!
         if (arg.name !== meant.name || arg.lambda !== meant.lambda) return false
         if (!arg.lambda) return arg.code === meant.code
-        return body.line != null || index === written.args.length - 1
+        return index === written.args.length - 1
       })
     if (!same) return refused
   }

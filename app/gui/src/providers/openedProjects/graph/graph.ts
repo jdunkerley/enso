@@ -1433,9 +1433,9 @@ export function createGraphStore(
     const returned = Ast.ExpressionStatement.new(Ast.Ident.new(edit, name), { edit })
     const insertion: SettledInsertion =
       result.kind === 'node' ?
-        { kind: 'continueResult', binding: newNameFor(asNodeId(result.id)) }
+        { kind: 'replaceResult', binding: newNameFor(asNodeId(result.id)) }
         // A returned name is replaced; after an assignment the line is simply added.
-      : { kind: 'continueResult', binding: undefined }
+      : { kind: 'replaceResult', binding: undefined }
     const inserted = insertFrameStatements(
       edit,
       frame,

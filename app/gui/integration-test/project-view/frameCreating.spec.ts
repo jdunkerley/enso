@@ -264,12 +264,16 @@ test.describe('an empty function argument', () => {
     await page.keyboard.press('ControlOrMeta+Enter')
     await expect(browser).toBeHidden()
     await expect(bodyNodes(page)).toHaveCount(1)
-    await expect.poll(() => moduleCode(page)).toContain('    mapped = prices.map item-> item.abs\n')
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines('    mapped = prices.map item->', '        node1 = item.abs', '        item\n'),
+      )
     await hideCodeEditor(page)
-    // The new node is what the function returns now.
+    // The function still returns its parameter: adding a node does not change the result.
     await expect(returnEdge(page)).toHaveAttribute(
       'data-source-node-id',
-      (await bodyNodes(page).first().getAttribute('data-node-id'))!,
+      (await host.getAttribute('data-node-id'))!,
     )
   })
 })

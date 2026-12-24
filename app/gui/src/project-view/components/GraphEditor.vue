@@ -738,8 +738,7 @@ function createWithComponentBrowser(options: NewNodeOptions) {
   componentBrowserTarget.value = target
   // A source with no name yet (the line a function frame returns) is given one when the node is
   // created: the browser writes the new node's code with that name.
-  const sourceName =
-    target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+  const sourceName = target.insertion?.kind === 'fromResult' ? target.insertion.binding : undefined
   openComponentBrowser(
     { type: 'newNode', sourcePort: options.sourcePort, sourceName, block: target.block },
     placeNode(options.placement, target.block),
@@ -848,7 +847,7 @@ function restoreView(carried: ViewCarryOver) {
     restoredComponentBrowserInput.value = browser.input
     componentBrowserTarget.value = target
     const sourceName =
-      target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+      target.insertion?.kind === 'fromResult' ? target.insertion.binding : undefined
     // With its port, the browser draws its edge from the source and is filtered by its type again.
     openComponentBrowser(
       { type: 'newNode', sourcePort: restoredSourcePort(target), sourceName, block: target.block },
@@ -906,7 +905,7 @@ function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[
   const target = targetFrom(sourcePort, sourceNode)
   // A source with no name yet (the line a function frame returns) is used by the name it is given
   // as the nodes are created; its expression is not copied into them.
-  const newName = target.insertion?.kind === 'continueResult' ? target.insertion.binding : undefined
+  const newName = target.insertion?.kind === 'fromResult' ? target.insertion.binding : undefined
   const sourcePortAst =
     newName != null ? Ast.parseExpression(newName) : module.value.ast?.get(sourcePort)
   assert(sourcePortAst?.isExpression() === true)

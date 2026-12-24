@@ -249,12 +249,13 @@ export function useNodeCreation(
 
   /**
    * Where nodes created from a value are written: in the value's block (see `GraphStore.blockOf`).
-   * In a function frame the rule is "the result stays the result": nodes made from the value the
-   * function returns continue it and become what it returns; any other go before the returned line.
-   * A returned line has no name to continue from, so one is chosen here, where the gesture starts
-   * (the component browser writes the new node's code with it); it is given to the line when the
-   * nodes are created. The target also says what the nodes are made from (`CreationSource`): their
-   * code reads it by a name, and is written only where that name still means it.
+   * In a function frame the rule is "adding a component never changes what the function returns":
+   * new lines go before the returned line, also those made from a value the function returns by
+   * its name. A returned line with no name has no name to read it by, so one is chosen here, where
+   * the gesture starts (the component browser writes the new node's code with it); when the nodes
+   * are created the line is given it, the new lines go after it, and the function returns it by
+   * that name (`fromResult`). The target also says what the nodes are made from (`CreationSource`):
+   * their code reads it by a name, and is written only where that name still means it.
    * @param port - What edges from the value start at: a node's output port, or a frame's parameter.
    * @param node - The node whose value it is, when the caller knows it.
    */
@@ -271,29 +272,22 @@ export function useNodeCreation(
       port != null && name != null && isIdentifier(name) ? { name, binding: port } : undefined
     if (block.kind !== 'frame') return { block, source: named }
     const frame = graph.db.getOpenNodeFrame(block.host)
-    const result = frame?.result
     const returned = frame && returnedExpression(frame)?.id
-    if (frame == null || returned == null) return { block, insertion: undefined, source: named }
-    // What is continued is said with the continuation: see `FrameInsertion`.
-    const continuing = (
-      binding: Identifier | undefined,
-      source: CreationSource | undefined,
-    ): CreationTarget => ({
+    if (
+      frame == null ||
+      returned == null ||
+      frame.result.kind !== 'node' ||
+      sourceNode !== frame.result.id
+    )
+      return { block, insertion: undefined, source: named }
+    // The returned line, which has no name: which line it is is said with the request, see
+    // `FrameInsertion`.
+    const chosen = graph.newNameFor(sourceNode)
+    return {
       block,
-      insertion: { kind: 'continueResult', binding, lambda: frame.lambda.id, returned },
-      source,
-    })
-    if (result?.kind === 'node' && sourceNode === result.id) {
-      const chosen = graph.newNameFor(sourceNode)
-      return continuing(chosen, { name: chosen, binding: undefined })
+      insertion: { kind: 'fromResult', binding: chosen, lambda: frame.lambda.id, returned },
+      source: { name: chosen, binding: undefined },
     }
-    const returnsSource =
-      result?.kind === 'name' &&
-      (result.binding === port ||
-        (sourceNode != null && graph.db.nodeOutputPorts.lookup(sourceNode).has(result.binding)))
-    return returnsSource ?
-        continuing(undefined, named)
-      : { block, insertion: undefined, source: named }
   }
 
   /**
@@ -307,12 +301,10 @@ export function useNodeCreation(
   /**
    * Create nodes in `target` (the method's body when not given). `inSameEdit` runs inside the edit
    * that creates the nodes, after they are inserted, so a caller's own change is the same undo
-   * step; it receives the names of the new nodes that have one, in the order the nodes are created
+   * step; it receives the names of the new nodes, one for each, in the order the nodes are created
    * in (see `placeNodes`), which is the order of `nodesOptions` when they share a kind of
-   * placement. In the method every new node has a name. In a function frame, the node that
-   * continues what the function returns (a target with `continueResult`, when it is honoured: see
-   * `settleInsertion`) is the returned line and has none, so the names are one fewer than the
-   * nodes: a caller that needs a name for each node must not ask for a continuation.
+   * placement. Every new node has a name, in a function frame too: a new line is never what the
+   * function returns (see `FrameInsertion`).
    *
    * Nothing is written when no expression of `nodesOptions` can be parsed.
    */
@@ -359,10 +351,8 @@ export function useNodeCreation(
         const drafts = parsed.map(({ rhs }) => rhs)
         // Where the new lines read the value they are made from: see `CreationSource`.
         const source = target.source
-        const reads = drafts.map((draft) =>
-          source ? (freeReads(draft).get(source.name) ?? []) : [],
-        )
-        const allReads = reads.flat()
+        const allReads =
+          source ? drafts.flatMap((draft) => freeReads(draft).get(source.name) ?? []) : []
         // A new line of a frame is given no name its function may read from outside (a line named
         // as a value of the module would take its place there), nor one the new lines write.
         const inMethod = frame ? graph.namesInMethod(edit) : undefined
@@ -373,7 +363,7 @@ export function useNodeCreation(
           reserved ? new Set([...reserved, ...createdIdentifiers]) : createdIdentifiers
         // A name the returned line is to be given is not a new node's, whether it is given or not:
         // the new lines' code is written with it.
-        if (target.insertion?.kind === 'continueResult' && target.insertion.binding != null)
+        if (target.insertion?.kind === 'fromResult')
           createdIdentifiers.add(target.insertion.binding)
         const settling =
           frame &&
@@ -381,7 +371,7 @@ export function useNodeCreation(
             edit,
             frame,
             target,
-            { any: allReads.length > 0, last: (reads[reads.length - 1]?.length ?? 0) > 0 },
+            allReads.length > 0,
             (name) => inMethod?.has(name) === true,
             () =>
               graph.generateLocallyUniqueIdent(
@@ -410,13 +400,10 @@ export function useNodeCreation(
             )
           : undefined
         if (host != null && places == null) return Err('The function frame is not open.')
-        // The node that continues what a function returns is its returned line: it has no name.
-        const returnedIndex = settled?.insertion.kind === 'continueResult' ? parsed.length - 1 : -1
         // Every name first, then the code: a copied node may read one that comes after it in the
         // list (the nodes are copied in the order they were selected in), and reads it by the
         // name that one is given here.
-        const names = parsed.map(({ options, rhs }, index) => {
-          if (index === returnedIndex) return undefined
+        const names = parsed.map(({ options, rhs }) => {
           const ident = getIdentifier(rhs, options, unavailable())
           createdIdentifiers.add(ident)
           identifiers.push(ident)
@@ -425,20 +412,17 @@ export function useNodeCreation(
           return ident
         })
         // For the same reason the lines are written so that each stands below those it reads.
-        const order = inDependencyOrder(copiedNodesRead(parsed, returnedIndex))
+        const order = inDependencyOrder(copiedNodesRead(parsed))
         const lines = parsed.map(({ options: placed, rhs }, index) => {
           const place = places?.[index]
           const options =
             place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
           assert(placed.metadata?.position != null, 'Node should already be placed')
           const id = asNodeId(rhs.externalId)
-          const ident = names[index]
+          const ident = names[index]!
           rhs.setNodeMetadata(options.metadata ?? {})
           const { documentation } = options
-          const statement =
-            ident != null ?
-              Ast.Assignment.new(ident, rhs, { edit, documentation })
-            : Ast.ExpressionStatement.new(rhs, { edit, documentation })
+          const statement = Ast.Assignment.new(ident, rhs, { edit, documentation })
           afterCreation(edit, statement, options, identifiersRenameMap)
           created.add(id)
           graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
@@ -515,7 +499,7 @@ export function useNodeCreation(
   /** We resolve import conflicts and substitute identifiers if needed. */
   function afterCreation(
     edit: Ast.MutableModule,
-    assignment: Ast.MutableAssignment | Ast.MutableExpressionStatement,
+    assignment: Ast.MutableAssignment,
     options: NodeCreationOptions,
     /** What every copied node that was given another name is called now (see `createNodes`). */
     identifiersRenameMap: ReadonlyMap<Ast.Identifier, Ast.Identifier>,
@@ -610,16 +594,15 @@ const SOURCE_UNREADABLE =
 
 /**
  * For each node to create, the others of the list whose value its code reads, by the name each was
- * copied with (`binding`; only copied nodes have one). The node at `returnedIndex` has no name, so
- * none reads it. As the renaming does, this goes by every identifier of the code.
+ * copied with (`binding`; only copied nodes have one). As the renaming does, this goes by every
+ * identifier of the code.
  */
 function copiedNodesRead(
   nodes: readonly { options: NodeCreationOptions; rhs: Ast.Expression }[],
-  returnedIndex: number,
 ): Set<number>[] {
   const copiedAs = new Map<string, number>()
   nodes.forEach(({ options }, index) => {
-    if (options.binding && index !== returnedIndex) copiedAs.set(options.binding, index)
+    if (options.binding) copiedAs.set(options.binding, index)
   })
   return nodes.map(({ rhs }, index) => {
     const read = new Set<number>()
@@ -650,12 +633,12 @@ function inDependencyOrder(reads: readonly ReadonlySet<number>[]): number[] {
   return order
 }
 
-function continuation(insertion: FrameInsertion | undefined) {
-  return insertion?.kind === 'continueResult' ? insertion : undefined
+function fromResult(insertion: FrameInsertion | undefined) {
+  return insertion?.kind === 'fromResult' ? insertion : undefined
 }
 
 function sameTarget(a: CreationTarget, b: CreationTarget): boolean {
-  const [first, second] = [continuation(a.insertion), continuation(b.insertion)]
+  const [first, second] = [fromResult(a.insertion), fromResult(b.insertion)]
   return (
     sameBlock(a.block, b.block) &&
     a.insertion?.kind === b.insertion?.kind &&

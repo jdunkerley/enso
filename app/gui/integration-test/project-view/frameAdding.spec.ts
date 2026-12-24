@@ -499,13 +499,15 @@ test.describe('adding a node to a block-form function', () => {
     expect(code).toMatch(/\n {4}sum1 = 4 \+ 5\n/)
   })
 
-  test('a node created from the returned node continues it: the line is named and the new node is returned', async ({
+  test('a node created from the returned node leaves the result as it was: the line is named and still returned, by its name', async ({
     editorPage,
     page,
   }) => {
     await editorPage
     await openFrame(page, 4)
     const returned = bodyNodeWithText(page, 'round')
+    const returnedId = await returned.getAttribute('data-node-id')
+    expect(await returnedFrom(page)).toBe(returnedId)
     await returned.locator('.grab-handle').click()
     await expect(returned).toBeSelected()
     await locate.graphEditor(page).press('Enter')
@@ -519,28 +521,30 @@ test.describe('adding a node to a block-form function', () => {
         lines(
           '        bonus = item + 2',
           '        node1 = net.round',
-          '        node1.abs',
+          '        node2 = node1.abs',
+          '        node1',
           '    total = result.sum',
         ),
       )
-    // `return` is fed by the new node.
-    await expect
-      .poll(() => returnedFrom(page))
-      .toBe(await bodyNodeWithText(page, 'abs').getAttribute('data-node-id'))
-    // One undo takes the new node and the name back.
+    // `return` is still fed by the same node, now by its name; the new node is a line like any.
+    await expect(bodyNodeWithText(page, 'abs')).toBeVisible()
+    await expect.poll(() => returnedFrom(page)).toBe(returnedId)
+    await expect(returnEdge(page)).toHaveCount(1)
+    // One undo takes the new node, the name and the returned name back.
     await locate.graphEditor(page).press('ControlOrMeta+z')
     await expect(bodyNodes(page)).toHaveCount(4)
     await expect.poll(() => moduleCode(page)).toContain(LAMBDA)
+    await expect.poll(() => returnedFrom(page)).toBe(returnedId)
   })
 
-  test('the returned line, which has no name, has no output port and no + of its own: it is continued with Enter', async ({
+  test('the returned line, which has no name, has no output port and no + of its own: a node is made from it with Enter', async ({
     editorPage,
     page,
   }) => {
     // Review round 1 expected a `+` and a port that did nothing here. There is neither: output
     // ports are drawn for the names a node binds (as on the graph, where a line with no name has
-    // none either), so no gesture starts at this line's port. The line is continued with Enter
-    // ("a node created from the returned node continues it", below).
+    // none either), so no gesture starts at this line's port. A node is made from it with Enter
+    // ("a node created from the returned node leaves the result as it was", above).
     await editorPage
     await openFrame(page, 4)
     const portsOf = async (node: Locator) =>
@@ -633,13 +637,8 @@ test.describe('adding a node to a block-form function', () => {
     await expect(bodyNodes(page)).toHaveCount(5)
     await expect
       .poll(() => moduleCode(page))
-      .toContain(
-        lines(
-          '        bonus = item + 2',
-          '        integer1 = net.round',
-          '        integer1.abs',
-          '    total = result.sum',
-        ),
+      .toMatch(
+        /\n {8}bonus = item \+ 2\n {8}integer1 = net\.round\n {8}\w+ = integer1\.abs\n {8}integer1\n {4}total = result\.sum/,
       )
   })
 
@@ -817,7 +816,7 @@ test.describe('adding a node to a one-line function whose call the engine has no
   })
 })
 
-test.describe('a function that returns its parameter, continued from the parameter', () => {
+test.describe('a function that returns its parameter, given a line from the parameter', () => {
   test.use({ setupApi: { local: () => void setMockMainFile(PASS_THROUGH) } })
 
   test('a function typed from the chip, whose parameter has the chip’s name, does not replace the result', async ({
@@ -1049,7 +1048,7 @@ test.describe('where a new node lands in a frame', () => {
       })
     }
 
-    test('a new result goes below the frame’s lines, so that no line stands over `return`', async ({
+    test('a line made from the returned line goes below the frame’s lines, so that no line stands over `return`', async ({
       editorPage,
       page,
     }) => {
@@ -1058,26 +1057,29 @@ test.describe('where a new node lands in a frame', () => {
       const column = (await boxOf(bodyNode(page, 'gross'))).x
       await addFrom(page, bodyNode(page, 'bonus'), 'abs')
       await expect(bodyNodes(page)).toHaveCount(5)
-      // The place below the returned line is now taken: continue the returned line.
-      await addFrom(page, bodyNodeWithText(page, 'round'), 'negate')
+      // The place below the returned line is now taken: add from the returned line.
+      const returned = bodyNodeWithText(page, 'round')
+      const returnedId = await returned.getAttribute('data-node-id')
+      await addFrom(page, returned, 'negate')
       await expect(bodyNodes(page)).toHaveCount(6)
       await expect
         .poll(() => moduleCode(page))
         .toMatch(
-          /\n {8}node1 = bonus\.abs\n {8}(\w+) = net\.round\n {8}\1\.negate\n {4}total = result\.sum/,
+          /\n {8}node1 = bonus\.abs\n {8}(\w+) = net\.round\n {8}\w+ = \1\.negate\n {8}\1\n {4}total = result\.sum/,
         )
       await hideCodeEditor(page)
       await expectLinesApart(page, column)
-      const result = bodyNodeWithText(page, 'negate')
-      await expect.poll(() => returnedFrom(page)).toBe(await result.getAttribute('data-node-id'))
-      // The new result is the lowest line, in the column; `return` is right of every line, so the
-      // edge into it from any of them runs behind none.
+      // The result stays: `return` is fed by the line it was fed by.
+      await expect.poll(() => returnedFrom(page)).toBe(returnedId)
+      // The new line is the lowest, in the column; `return` is right of every line, so the edge
+      // into it from any of them runs behind none.
+      const added = bodyNodeWithText(page, 'negate')
       const returnBox = await boxOf(frameReturn(page))
-      const resultBox = await boxOf(result)
-      expect(Math.round(resultBox.x)).toBe(Math.round(column))
+      const addedBox = await boxOf(added)
+      expect(Math.round(addedBox.x)).toBe(Math.round(column))
       for (const line of await bodyNodes(page).all()) {
         const box = await boxOf(line)
-        expect(box.y).toBeLessThanOrEqual(resultBox.y)
+        expect(box.y).toBeLessThanOrEqual(addedBox.y)
         expect(box.x + box.width).toBeLessThan(returnBox.x)
       }
     })
@@ -1183,7 +1185,7 @@ test.describe('what a creation in a frame sends', () => {
 test.describe('a function that returns its parameter', () => {
   test.use({ setupApi: { local: () => void setMockMainFile(PASS_THROUGH) } })
 
-  test('has no node: the parameter’s chip is wired to `return`, and a node made from it is returned', async ({
+  test('has no node: the parameter’s chip is wired to `return`, and stays so when a node is made from it', async ({
     editorPage,
     page,
   }) => {
@@ -1198,10 +1200,14 @@ test.describe('a function that returns its parameter', () => {
     await expectBrowserFrom(page, 'item')
     await acceptCode(page, 'abs')
     await expect(bodyNodes(page)).toHaveCount(1)
-    await expect.poll(() => moduleCode(page)).toContain('    result = prices.map item-> item.abs\n')
     await expect
-      .poll(() => returnedFrom(page))
-      .toBe(await bodyNodes(page).first().getAttribute('data-node-id'))
+      .poll(() => moduleCode(page))
+      .toContain(
+        lines('    result = prices.map item->', '        node1 = item.abs', '        item\n'),
+      )
+    // The function still returns its parameter: the edge into `return` starts at its chip.
+    await expect(returnEdge(page)).toHaveCount(1)
+    await expect.poll(() => returnedFrom(page)).toBe(await host.getAttribute('data-node-id'))
   })
 })
 

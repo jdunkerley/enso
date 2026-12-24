@@ -52,7 +52,7 @@ export interface CarriedCreationTarget {
   /**
    * The value the node is made from (`CreationSource`): the name the draft reads it by, and the
    * identifier that binds the name. `named` is false for a value with no name yet (the line a
-   * function frame returns, `continues`). `at` says what binds the name, for a tree in which the
+   * function frame returns, `fromResult`). `at` says what binds the name, for a tree in which the
    * identifier has a new id: a name alone does not (a line of a function may bind the name of its
    * parameter, and a name may be given to another line while the connection is restarted).
    */
@@ -65,12 +65,12 @@ export interface CarriedCreationTarget {
       }
     | undefined
   /**
-   * The result the new node continues (`FrameInsertion`), when it continues one: the returned
-   * expression by its id and by its code.
+   * The returned line the new node is made from (`FrameInsertion`'s `fromResult`), when it is made
+   * from one: the name chosen for it, and the returned expression by its id and by its code.
    */
-  readonly continues?:
+  readonly fromResult?:
     | {
-        readonly binding: Identifier | undefined
+        readonly binding: Identifier
         readonly returned: ExternalId | undefined
         readonly code: string | undefined
       }
@@ -119,10 +119,10 @@ export function carryCreationTarget(
   const { block, insertion, source } = target
   if (block.kind !== 'frame' && source == null) return undefined
   const frame = block.kind === 'frame' ? db.getNodeFrame(block.host) : undefined
-  const continued = insertion?.kind === 'continueResult' ? insertion : undefined
-  // A draft that continues a result says which function it was written in; any other is written
+  const fromResult = insertion?.kind === 'fromResult' ? insertion : undefined
+  // A draft made from a returned line says which function it was written in; any other is written
   // in the function its frame has now. The code is the frame's when that is the same function.
-  const lambda = continued?.lambda ?? frame?.lambda.id
+  const lambda = fromResult?.lambda ?? frame?.lambda.id
   const returned = frame && returnedExpression(frame)
   return {
     frame:
@@ -143,12 +143,12 @@ export function carryCreationTarget(
           at: source.binding != null ? carriedBinding(source.binding, frame, db) : undefined,
         }
       : undefined,
-    continues:
-      continued != null ?
+    fromResult:
+      fromResult != null ?
         {
-          binding: continued.binding,
-          returned: db.idToExternal(continued.returned),
-          code: returned?.id === continued.returned ? comparableCode(returned) : undefined,
+          binding: fromResult.binding,
+          returned: db.idToExternal(fromResult.returned),
+          code: returned?.id === fromResult.returned ? comparableCode(returned) : undefined,
         }
       : undefined,
   }
@@ -182,7 +182,7 @@ function carriedBinding(
  *   the name; a node is the one of the block that binds the name with the same code, if there is
  *   exactly one. A line of the same name with other code is another value (the name was given to
  *   it meanwhile), and two that read the same cannot be told apart;
- * - the result it continues is gone: the expression with the id it had, or, in a tree whose ids
+ * - the returned line it is made from is gone: the expression with the id it had, or, in a tree whose ids
  *   are new, the expression the function returns now when it is the same code.
  *
  * Whether a result that is found is still the result, and whether the draft's name still means the
@@ -221,19 +221,19 @@ export function restoreCreationTarget(
     if (named && (binding == null || db.getOutputPortIdentifier(binding) !== name)) return undefined
     source = { name, binding: named ? binding : undefined }
   }
-  if (carried.continues == null) return { block, source }
+  if (carried.fromResult == null) return { block, source }
   if (frame == null) return undefined
-  let returned = carried.continues.returned && db.idFromExternal(carried.continues.returned)
-  if (returned == null && carried.continues.code != null) {
+  let returned = carried.fromResult.returned && db.idFromExternal(carried.fromResult.returned)
+  if (returned == null && carried.fromResult.code != null) {
     const now = returnedExpression(frame)
-    if (now != null && comparableCode(now) === carried.continues.code) returned = now.id
+    if (now != null && comparableCode(now) === carried.fromResult.code) returned = now.id
   }
   if (returned == null) return undefined
   return {
     block,
     insertion: {
-      kind: 'continueResult',
-      binding: carried.continues.binding,
+      kind: 'fromResult',
+      binding: carried.fromResult.binding,
       lambda: frame.lambda.id,
       returned,
     },
@@ -263,12 +263,12 @@ function bindingAt(
 
 /**
  * The port a restored browser is made from (`Usage.sourcePort`): the identifier that binds the
- * source's name, or, for a source with no name yet, the returned expression the draft continues.
+ * source's name, or, for a source with no name yet, the returned expression the draft is made from.
  */
 export function restoredSourcePort(target: CreationTarget): Ast.AstId | undefined {
   if (target.source == null) return undefined
   if (target.source.binding != null) return target.source.binding
-  return target.insertion?.kind === 'continueResult' ? target.insertion.returned : undefined
+  return target.insertion?.kind === 'fromResult' ? target.insertion.returned : undefined
 }
 
 /** An open component browser, as {@link ViewCarryOver} keeps it. */
