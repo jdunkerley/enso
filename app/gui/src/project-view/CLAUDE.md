@@ -447,21 +447,31 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `return` is in no node's row); nothing inside the frame is linked to the
   host's port. When the host's message (shown in full) hangs below the box, the
   rectangle reaches down past it, so the host's edges never run through it. A
-  parameter chip is its value's output port: pressing it starts an edge
-  (`FrameInputChip`). Under each chip hangs its **"add component" button**
-  (`FrameInputButton`, drawn by `GraphFrame` at `layout.inputButtons`:
-  `INPUT_BUTTON_OFFSET` from the chip's bottom centre), the look and appear
-  animation of a node's, shown while the pointer (`navigator.sceneMousePos`) is
-  over the chip's column in the row or just below it, and kept while it is in
-  the box from the chip to the button; never while an edge is dragged or the
-  browser is open. It shows whether or not the parameter is used (a node's shows
-  only on an unconnected port). A click emits `createNodeFromParameter` (through
-  `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's centre: the
-  same `CreationTarget` and placement as an edge from the chip dropped there. A
-  drag calls `graph.createEdgeFromOutput` as the chip does. Other nodes' edges
-  are not routed around a frame: one that runs down the same column (`prices` to
-  a node below the host) passes behind it, as behind any node, and is not the
-  host's edge.
+  parameter chip is its value's output port, as a node's, a little smaller:
+  pressing it starts an edge (`FrameInputChip`). Its **"add component" button**
+  (`FrameInputButton`, drawn by `GraphFrame` at `layout.inputButtons`) hangs
+  straight down on a straight stem under the centre of the chip's left round end
+  (`INPUT_BUTTON_STEM` below the row, `INPUT_BUTTON_RADIUS` 8), the look and
+  appear animation of a node's; it shows while the pointer
+  (`navigator.sceneMousePos`) is in the chip's zone (its column in the row, its
+  port band, the stem and the button; zones of two chips never overlap) and
+  never while an edge is dragged or the browser is open. It shows whether or not
+  the parameter is used (a node's shows only on an unconnected port). Its port
+  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the chip's bottom edge
+  to `INPUT_PORT_BAND_DEPTH` below the row) is part of the chip (its `::after`,
+  so a press there is a press on the chip); the pointer on it makes `GraphFrame`
+  call `graph.suggestEdgeFromOutput` with the parameter, as a node's port does,
+  and `GraphEdge` draws that suggestion from a chip as a stub (`chipStub`:
+  straight down to the pointer, thinner, the small arrow marker), grown by the
+  parameter's own progress (`graph.frameInputAnimations`, reported by the
+  button, read by `animateFromSourceHover` before the host's
+  `nodeOutputAnimations`). A click on the `+` emits `createNodeFromParameter`
+  (through `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's
+  centre: the same `CreationTarget` and placement as an edge from the chip
+  dropped there. A drag off it calls `graph.createEdgeFromOutput` as the chip
+  does. Other nodes' edges are not routed around a frame: one that runs down the
+  same column (`prices` to a node below the host) passes behind it, as behind
+  any node, and is not the host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
@@ -523,11 +533,11 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   given a second line) (`graph.setFrameInputPlace`, ordinary watcher, post
   flush; a node without an open frame reads nothing). The edges into the body
   start at a chip's bottom centre (`frames.sourceRects`). The body nodes start
-  `BODY_TOP_GAP` under the row (room for the chips' buttons and a clearance
-  above the first node's arrow; the same however many parameters), stacked in
-  code order. The `return` chip and the call picker (`FrameStepper`, or the
-  `not run` / `not found` / `calls not reported` labels, with the failed chip
-  left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
+  `BODY_TOP_GAP` under the row (the chips' stems and buttons and a 7 px
+  clearance above the first node's arrow; the same however many parameters),
+  stacked in code order. The `return` chip and the call picker (`FrameStepper`,
+  or the `not run` / `not found` / `calls not reported` labels, with the failed
+  chip left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
   frame's bottom edge: `return`'s bottom edge is the frame's, its right edge
   `FRAME_RETURN_INSET` from the frame's right edge (`FRAME_CORNER_RADIUS`, so it
   is clear of the rounded corner's curve, plus the gap between the node's left

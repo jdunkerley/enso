@@ -69,14 +69,15 @@ removes its line and blanks its uses with `_`, as on the main graph.
 ### Adding a node
 
 The same gestures as on the main graph: the `+` under a selected node (and the
-`+` under a parameter chip, shown while the pointer is over the chip: a click is
-a drop of the chip's edge at the button, a drag draws the chip's edge), Enter,
-double-clicking or dragging out of an output port, and dropping an edge on empty
-space. When the gesture starts from a body node or a parameter chip, or the
-pointer is inside the frame and nothing is selected, the normal component
-browser opens inside the frame and the new line is written into the function.
-The browser offers what is in scope there: the parameters, the body's own
-values, and outside values.
+`+` hanging straight down from a parameter chip, shown while the pointer is over
+the chip or its port band: a click is a drop of the chip's edge at the button, a
+drag draws the chip's edge; and the arrow stub under the pointer on the chip's
+port band, dragged as a component's), Enter, double-clicking or dragging out of
+an output port, and dropping an edge on empty space. When the gesture starts
+from a body node or a parameter chip, or the pointer is inside the frame and
+nothing is selected, the normal component browser opens inside the frame and the
+new line is written into the function. The browser offers what is in scope
+there: the parameters, the body's own values, and outside values.
 
 Where the line goes follows one rule: **adding a component never changes what
 the function returns** (the owner's decision after hand-testing step 4; it

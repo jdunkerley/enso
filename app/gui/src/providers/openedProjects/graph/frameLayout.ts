@@ -29,21 +29,33 @@ const CONTROLS_WIDTH = 210
 export const CONTROLS_GAP = 8
 export const CHIP_HEIGHT = 24
 /**
- * Where a parameter's "add component" button hangs, from the bottom centre of its chip (on the
- * bottom edge of the node's row) to the button's centre: to the right, so that it is clear of the
- * edges leaving the chip, and below the row, above the first body node.
+ * A parameter's "add component" button hangs straight down from its chip, as a component's hangs
+ * from the component (`CreateNodeFromPortButton.vue`), smaller and on a shorter stem: under the
+ * centre of the chip's left round end, clear of the edges that leave the chip's bottom centre (the
+ * narrowest chip, 48 px wide, leaves 2 px between the button and the edge's start). This is the
+ * stem's visible length, from the bottom edge of the node's row to the top of the button (a
+ * component's is 55 px, from its resting offset of 49 and display offset of 6).
  */
-export const INPUT_BUTTON_OFFSET = new Vec2(60, 34)
-/** The radius of an "add component" button (`CreateNodeFromPortButton.vue`). */
-export const ADD_BUTTON_RADIUS = 10
+export const INPUT_BUTTON_STEM = 24
+/** The radius of a parameter's "add component" button (a component's is 10). */
+export const INPUT_BUTTON_RADIUS = 8
+/**
+ * A parameter chip's port band, as a node's output port band is along the node's bottom edge: from
+ * this far above the chip's bottom edge to {@link INPUT_PORT_BAND_DEPTH} below the node's row (a
+ * node's hover band reaches 20 px each side of its outline). The pointer in it shows the arrow stub
+ * under it, which is pressed and dragged to draw an edge from the parameter.
+ */
+export const INPUT_PORT_BAND_RISE = 6
+/** How far a parameter chip's port band reaches below the bottom edge of the node's row. */
+export const INPUT_PORT_BAND_DEPTH = 12
 /**
  * Room under the node's row before the first body node: the parameters' "add component" buttons
- * hang in it ({@link INPUT_BUTTON_OFFSET}, down to the button's bottom), with the same clearance
- * again above the body node's input arrow (9 px above the node). The edges from the chips are
- * single curves from the row's bottom edge to the port they feed, which need no more room than
- * that.
+ * hang in it (their stem and the button, {@link INPUT_BUTTON_STEM} and {@link INPUT_BUTTON_RADIUS}),
+ * with a clearance above the body node's input arrow (9 px above the node) of 7 px. The arrow
+ * stubs of the port bands end above the buttons. The edges from the chips are single curves from
+ * the row's bottom edge to the port they feed, which need no more room than that.
  */
-export const BODY_TOP_GAP = INPUT_BUTTON_OFFSET.y + ADD_BUTTON_RADIUS + 16
+export const BODY_TOP_GAP = INPUT_BUTTON_STEM + 2 * INPUT_BUTTON_RADIUS + 16
 /** Room between stacked body nodes for the edges between them. */
 const BODY_GAP = 40
 /** Body nodes are indented, so that an edge from a chip bends into them. */
@@ -226,8 +238,16 @@ export interface FrameLayout {
    * top to the bottom of the row (the chip's own height is not measured).
    */
   inputChips: Rect[]
-  /** The centre of each parameter's "add component" button, under its chip and to the right. */
+  /**
+   * The centre of each parameter's "add component" button: straight below the centre of its chip's
+   * left round end, {@link INPUT_BUTTON_STEM} below the node's row.
+   */
   inputButtons: Vec2[]
+  /**
+   * Each parameter chip's port band ({@link INPUT_PORT_BAND_RISE}, {@link INPUT_PORT_BAND_DEPTH}):
+   * as wide as the chip, along its bottom edge and down past the bottom of the node's row.
+   */
+  inputBands: Rect[]
   /**
    * One position (top-left) per body node: where it is drawn. A node with a saved place is drawn
    * there, or below it when a line above has grown into it (see {@link layoutFrame}).
@@ -313,7 +333,18 @@ export function layoutFrame({
   const inputs = inputChips.map(
     (chip) => new Rect(new Vec2(chip.center().x, chip.bottom), Vec2.Zero),
   )
-  const inputButtons = inputs.map((input) => input.pos.add(INPUT_BUTTON_OFFSET))
+  const inputButtons = inputChips.map(
+    (chip) =>
+      new Vec2(chip.left + CHIP_HEIGHT / 2, chip.bottom + INPUT_BUTTON_STEM + INPUT_BUTTON_RADIUS),
+  )
+  // The chip is centred in the row (its own height is not measured).
+  const inputBands = inputChips.map((chip) => {
+    const top = chip.center().y + CHIP_HEIGHT / 2 - INPUT_PORT_BAND_RISE
+    return new Rect(
+      new Vec2(chip.left, top),
+      new Vec2(chip.width, chip.bottom + INPUT_PORT_BAND_DEPTH - top),
+    )
+  })
   // Relative to the frame's top edge, which is the node's.
   const bodyTop = rowHeight + BODY_TOP_GAP
   const boxSize = ({ size, hasMessage, messageWidth }: FrameLayoutBodyNode) => {
@@ -389,6 +420,7 @@ export function layoutFrame({
     inputs,
     inputChips,
     inputButtons,
+    inputBands,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     places: places.map((place) => place.sub(new Vec2(0, rowHeight))),
     contentOrigin: origin.add(new Vec2(0, rowHeight)),

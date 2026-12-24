@@ -301,14 +301,25 @@ This is the frame as built in step 3 and approved by the owner.
   an ordinary edge. Each body line is a node (widgets, visualisation, hover),
   stacked below the row with a gap for those edges and the chips' `+` buttons
   (below). Body nodes are edited as any node (see "Connections and editing").
-- **Each parameter chip has an "add component" button**, as a node's output port
-  has: the same `+`, shown while the pointer is over the chip or just below it,
-  hanging inside the frame under the chip and to its right (60 px right of the
-  chip's centre, 34 px below the row), joined to the chip by a short pale curve.
-  A click opens the component browser in the frame with the parameter as the
-  source (as dropping an edge from the chip on the frame at the button does);
-  dragging off it draws an edge from the parameter. Not for `return`, not while
-  an edge is dragged or the browser is open.
+- **Each parameter chip is an output port, as a component's is**, a little
+  smaller. An "add component" button (the component's `+`: the same colours,
+  hover colour and appear animation, radius 8 instead of 10) hangs straight down
+  from the chip on a short straight stem, under the centre of the chip's left
+  round end, as a component's hangs under the component's left end: 24 px from
+  the bottom of the node's row to the button (a component's stem is 55 px). The
+  left end keeps it clear of the edges, which leave the chip's bottom centre,
+  and two chips' buttons are each under their own chip. It shows while the
+  pointer is over the chip, its port band, the stem or the button, whether or
+  not the parameter is used. Along the chip's bottom edge is a port band, as a
+  component's (from 6 px above the chip's bottom edge to 12 px below the row):
+  the pointer there shows a short downward arrow stub under the pointer, the
+  suggested edge a component's port draws, thinner and with a smaller head.
+  Pressing and dragging from it (or from the chip, or off the `+`) draws an edge
+  from the parameter, which starts at the chip as its edges do. A click on the
+  `+` opens the component browser in the frame with the parameter as the source
+  (as dropping an edge from the chip on the frame at the button does); a click
+  on the chip only clears the selection. Not for `return`, not while an edge is
+  dragged or the browser is open.
 - **`return` and the call picker are docked on the frame's bottom edge.**
   `return` is at the right end, its bottom edge on the frame's bottom border (a
   flat bottom, rounded top corners), clear of the frame's rounded bottom-right

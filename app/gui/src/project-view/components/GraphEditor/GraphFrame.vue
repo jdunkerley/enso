@@ -12,8 +12,8 @@ import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
 import { useFrameResize } from '@/components/GraphEditor/frameResize'
 import {
-  ADD_BUTTON_RADIUS,
   FRAME_BORDER_WIDTH,
+  INPUT_BUTTON_RADIUS,
   FRAME_RETURN_INSET,
   RETURN_LABEL,
 } from '$/providers/openedProjects/graph/frameLayout'
@@ -39,8 +39,10 @@ import { computed, onBeforeUnmount, ref, shallowRef, watchEffect } from 'vue'
  * host's value leaves from the host node's own output port, at the bottom left, as when the frame
  * is closed. The host's visualization (drawn by the node) is attached under the frame's bottom
  * edge: the frame's bottom corners are square then, and its bottom border is the line between the
- * two. Under each parameter's chip hangs an "add component" button, shown while the pointer is over
- * the chip or just below it.
+ * two. Each parameter's chip is an output port, as a node's: an "add component" button hangs
+ * straight down from it, shown while the pointer is over the chip, its port band or the way down to
+ * the button, and the pointer on the port band (along the chip's bottom edge) shows an arrow stub
+ * under it, from which an edge is dragged.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 const emit = defineEmits<{
@@ -155,54 +157,54 @@ const inputs = computed(() =>
     const button = layout.value.inputButtons[index]!
     const buttonRect = Rect.FromCenterSize(
       button,
-      new Vec2(ADD_BUTTON_RADIUS * 2, ADD_BUTTON_RADIUS * 2),
+      new Vec2(INPUT_BUTTON_RADIUS * 2, INPUT_BUTTON_RADIUS * 2),
     ).expand(4)
     return {
       source: input.source.id,
-      chip,
-      start,
       button,
-      // Just below the chip: the pointer leaving the chip downwards towards its button.
-      below: new Rect(
-        new Vec2(chip.left, chip.bottom),
-        new Vec2(chip.width, buttonRect.top - chip.bottom),
-      ),
-      // Where the pointer keeps a shown button: the chip, the room below it and the button.
-      keep: Rect.Bounding(chip, buttonRect),
+      // The stem starts on the row's bottom edge, where the chip's edges start, above the button.
+      stemTop: new Vec2(button.x, start.y),
+      band: layout.value.inputBands[index]!,
+      // Where the pointer shows the button, as a component's port hover area and the approach zone
+      // down to its button do: the chip's column in the row, its port band, the stem and the
+      // button. Each is under its own chip only, so two chips' zones never overlap.
+      zone: Rect.Bounding(chip, layout.value.inputBands[index]!, buttonRect),
     }
   }),
 )
 /**
- * The parameter whose button is shown: the one whose chip, or the room just below it, the pointer
- * is over; it stays while the pointer travels to the button and is over it. Never while an edge is
- * dragged or the component browser is open, as a component's.
+ * The pointer in the scene, for the parameters' buttons and stubs: none while an edge is dragged or
+ * the component browser is open, when a component shows neither.
  */
-const activeInput = ref<number>()
+const pointer = computed(() =>
+  graph.mouseEditedEdge != null || componentBrowserOpened.value ?
+    undefined
+  : (navigator?.sceneMousePos ?? undefined),
+)
+/** The parameter whose button is shown: the one whose zone the pointer is in, or whose button. */
 const overButton = ref<number>()
-watchEffect(() => {
-  const pointer = navigator?.sceneMousePos
-  if (graph.mouseEditedEdge != null || componentBrowserOpened.value || pointer == null) {
-    activeInput.value = undefined
-    return
-  }
-  // A chip under the pointer always takes over. The room below another chip does not while the
-  // pointer is still on its way to the shown button (the button of one chip may hang under the
-  // next chip's column).
-  const onChip = inputs.value.findIndex(({ chip }) => chip.contains(pointer))
-  if (onChip >= 0) {
-    activeInput.value = onChip
-    return
-  }
-  const active = activeInput.value
-  const kept =
-    active != null && (inputs.value[active]?.keep.contains(pointer) || overButton.value === active)
-  if (kept) return
-  const entered = inputs.value.findIndex(({ below }) => below.contains(pointer))
-  activeInput.value = entered >= 0 ? entered : undefined
+const activeInput = computed(() => {
+  const at = pointer.value
+  if (at == null) return undefined
+  const index = inputs.value.findIndex(({ zone }) => zone.contains(at))
+  if (index >= 0) return index
+  return overButton.value != null && overButton.value < inputs.value.length ?
+      overButton.value
+    : undefined
 })
+/**
+ * The parameter whose port band the pointer is on: a stub of its edge is drawn under the pointer
+ * (the suggested edge of a node's output port, `graph.suggestEdgeFromOutput`). A press there is a
+ * press on the chip (the band is part of it, `FrameInputChip`): a drag draws the edge.
+ */
+const bandSource = computed(() => {
+  const at = pointer.value
+  return at && inputs.value.find(({ band }) => band.contains(at))?.source
+})
+graph.suggestEdgeFromOutput(bandSource)
 function createFromParameter(source: AstId, index: number) {
   const button = layout.value.inputButtons[index]
-  activeInput.value = undefined
+  overButton.value = undefined
   if (button) emit('createNodeFromParameter', source, button)
 }
 
@@ -270,7 +272,8 @@ const edgeDragged = computed(() => graph.mouseEditedEdge != null)
       v-for="(input, index) in inputs"
       :key="index"
       :source="input.source"
-      :chipBottom="inFrame(input.start)"
+      :index="index"
+      :stemTop="inFrame(input.stemTop)"
       :center="inFrame(input.button)"
       :visible="activeInput === index"
       @update:hovered="

@@ -473,14 +473,28 @@ test.describe('adding a node to a block-form function', () => {
     await expect(add).toHaveCount(0)
     await chip.hover()
     await expect(add).toBeVisible()
-    // It hangs under the chip, to the right of the edges that leave its bottom centre.
+    const addBox = await stableBoxOf(add)
     const chipBox = await boxOf(chip)
-    const addBox = await boxOf(add)
+    // It hangs straight down under the chip: within the chip's extent, left of the edges that leave
+    // the chip's bottom centre, on a straight stem (the same x at both ends) from the row to it.
     expect(addBox.y).toBeGreaterThan(chipBox.y + chipBox.height)
-    expect(addBox.x).toBeGreaterThan(chipBox.x + chipBox.width / 2)
+    expect(addBox.x).toBeGreaterThanOrEqual(chipBox.x)
+    expect(addBox.x + addBox.width).toBeLessThan(chipBox.x + chipBox.width / 2)
+    const stem = await boxOf(frame(page).getByTestId('frame-input-stem'))
+    expect(stem.width).toBeLessThan(4)
+    expect(Math.abs(stem.x + stem.width / 2 - (addBox.x + addBox.width / 2))).toBeLessThan(1)
+    expect(stem.y + stem.height).toBeLessThanOrEqual(addBox.y + 3)
+    expect(stem.y).toBeGreaterThan(chipBox.y + chipBox.height)
     // Clear of the first line of the body.
     const first = await boxOf(bodyNodes(page).first())
     expect(addBox.y + addBox.height).toBeLessThan(first.y)
+    // Smaller than a component's (`bonus` is used by nothing: its button shows on hover).
+    const bonus = bodyNode(page, 'bonus')
+    await bonus.hover()
+    const componentAdd = await locate.createNodeFromPortButton(page, bonus)
+    const componentBox = await boxOf(componentAdd)
+    expect(addBox.width).toBeLessThan(componentBox.width)
+    expect(addBox.width).toBeGreaterThan(componentBox.width * 0.6)
     // The pointer away from the chip and its button: the button goes.
     const away = await frameEmptyPoint(page)
     await page.mouse.move(away.x, away.y)
@@ -498,6 +512,60 @@ test.describe('adding a node to a block-form function', () => {
       .poll(() => moduleCode(page))
       .toContain(lines('        bonus = item + 2', '        node1 = item.abs', '        net.round'))
     expect(await startsInFrame(page, bodyNode(page, 'node1'))).toBe(true)
+  })
+
+  test("the pointer on a parameter chip's bottom edge shows an arrow under it; dragging from it draws an edge from the parameter", async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await openFrame(page, 4)
+    const chip = frameInputs(editorPage.locateNodes('result')).first()
+    const stub = page.getByTestId('output-suggested-edge')
+    const add = frame(page).getByTestId('frame-input-add')
+    await chip.hover()
+    await expect(add).toBeVisible()
+    await expect(stub).toHaveCount(0)
+    // Just under the chip's bottom edge (the row's bottom is 4 scene px below the chip's).
+    const scale = await sceneScale(page)
+    const chipBox = await boxOf(chip)
+    const at = { x: chipBox.x + chipBox.width * 0.7, y: chipBox.y + chipBox.height + 10 * scale }
+    await page.mouse.move(at.x, at.y, { steps: 3 })
+    await expect(stub).toHaveCount(1)
+    await expect(add).toBeVisible()
+    // A short line down to the pointer, at the pointer's x, under the arrow head.
+    await expect
+      .poll(async () => {
+        const box = await boxOf(stub)
+        return {
+          atPointer: Math.abs(box.x + box.width / 2 - at.x) < 1.5,
+          narrow: box.width <= 10 * scale,
+          short: box.height <= 24 * scale,
+          headBelowPointer: box.y + box.height > at.y,
+        }
+      })
+      .toEqual({ atPointer: true, narrow: true, short: true, headBelowPointer: true })
+    // Smaller than a component's stub: a thinner line and a smaller arrow head.
+    const width = await stub
+      .locator('path')
+      .first()
+      .evaluate((path) => getComputedStyle(path).strokeWidth)
+    expect(width).toBe('3px')
+    // Dragged from there: an edge from the parameter, which starts at the chip; dropped on the
+    // frame's empty space, the browser opens in the frame with the parameter as its source.
+    const to = await frameEmptyPoint(page)
+    await drag(page, at, to, false)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    await expect(stub).toHaveCount(0)
+    await expect(add).toHaveCount(0)
+    await page.mouse.up()
+    await expectBrowserFrom(page, 'item')
+    expect(await startsInFrame(page, locate.componentBrowser(page))).toBe(true)
+    await acceptCode(page, 'abs')
+    await expect(bodyNodes(page)).toHaveCount(5)
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain(lines('        bonus = item + 2', '        node1 = item.abs', '        net.round'))
   })
 
   test('dragging off the + under a parameter chip draws an edge from the parameter', async ({
@@ -931,6 +999,12 @@ test.describe('a function that returns its parameter, given a line from the para
   })
 })
 
+/** The box of `target` once it has stopped moving (a button sliding in). */
+async function stableBoxOf(target: Locator) {
+  await target.elementHandle().then((element) => element!.waitForElementState('stable'))
+  return boxOf(target)
+}
+
 /** Screen px per scene px: a body node's row is 32 scene px tall. */
 async function sceneScale(page: Page) {
   const heights = await bodyNodes(page).evaluateAll((nodes) =>
@@ -1264,6 +1338,70 @@ test.describe('what a creation in a frame sends', () => {
       expect(await moduleCode(page)).toContain(added)
     })
   }
+})
+
+test.describe("the + of a function's two parameters", () => {
+  const FOLD = lines(
+    'from Standard.Base import all',
+    '',
+    'main =',
+    '    prices = [12.5, 8, 20]',
+    '    folded = prices.fold 0 acc-> item->',
+    '        step = acc + item',
+    '        step * 2',
+    '',
+  )
+  test.use({ setupApi: { local: () => void setMockMainFile(FOLD) } })
+
+  test('each hangs under its own chip, they never overlap, and it stays while the pointer travels down to it', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await locate.frameToggle(locate.graphNodeByBinding(page, 'folded')).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page)).first()).toContainText('call 1 of')
+    await hideCodeEditor(page)
+    const chips = frameInputs(editorPage.locateNodes('folded'))
+    await expect(chips).toHaveCount(2)
+    const addOf = (index: number) =>
+      frame(page).locator(`[data-testid="frame-input-add"][data-input-index="${index}"]`)
+    const boxes = []
+    for (const index of [0, 1]) {
+      const chip = chips.nth(index)
+      await chip.hover()
+      await expect(addOf(index)).toBeVisible()
+      // The other's goes.
+      await expect(addOf(1 - index)).toHaveCount(0)
+      const addBox = await stableBoxOf(addOf(index))
+      const chipBox = await boxOf(chip)
+      // Under its own chip, within its extent.
+      expect(addBox.x).toBeGreaterThanOrEqual(chipBox.x)
+      expect(addBox.x + addBox.width).toBeLessThanOrEqual(chipBox.x + chipBox.width)
+      expect(addBox.y).toBeGreaterThan(chipBox.y + chipBox.height)
+      boxes.push(addBox)
+    }
+    // The two never overlap: the second chip's is right of the first chip's.
+    expect(boxes[1]!.x).toBeGreaterThan(boxes[0]!.x + boxes[0]!.width)
+    // From the first chip straight down to its button: it stays all the way, and is the first's.
+    const first = await boxOf(chips.first())
+    const target = boxes[0]!
+    const x = target.x + target.width / 2
+    await page.mouse.move(x, first.y + first.height / 2)
+    for (let y = first.y + first.height / 2; y < target.y + target.height / 2; y += 3) {
+      await page.mouse.move(x, y)
+      await expect(addOf(0)).toBeVisible()
+      await expect(addOf(1)).toHaveCount(0)
+    }
+    await page.mouse.move(x, target.y + target.height / 2)
+    const kept = await stableBoxOf(addOf(0))
+    expect(Math.abs(kept.x - target.x)).toBeLessThan(1)
+    // A click makes a node from `acc`.
+    await addOf(0).click()
+    await expectBrowserFrom(page, 'acc')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+  })
 })
 
 test.describe('a function that returns its parameter', () => {

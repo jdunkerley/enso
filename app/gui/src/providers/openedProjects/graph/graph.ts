@@ -224,6 +224,14 @@ export function createGraphStore(
     nodeBareSizes: useAssociatedValue<NodeId, Vec2>({ onCleanup }),
   } as const
   const { nodeRects, nodeOutputAnimations } = nodeState
+  /**
+   * How far the port of each open frame's parameter has appeared (0 to 1), by the parameter's
+   * source: what `nodeOutputAnimations` is to a node's output port, reported by the parameter's
+   * "add component" button (`FrameInputButton`), which appears with it. The arrow stub on the chip's
+   * port band grows with it, as a node's grows with its port (`GraphEdge`'s
+   * `animateFromSourceHover`).
+   */
+  const frameInputAnimations = shallowReactive(new Map<AstId, number>())
 
   const currentMethodPointer = computed((): Result<MethodPointer> => {
     const executionStackTop = proj.executionContext.getStackTop()
@@ -1892,6 +1900,7 @@ export function createGraphStore(
     frameSourceRects: frames.sourceRects,
     frameHostPortSources: frames.hostPortSources,
     frameInputHosts: frames.inputHosts,
+    frameInputAnimations,
     frameOutputEdges: frames.outputEdges,
     releasePushedBy,
     updateNodeRect,

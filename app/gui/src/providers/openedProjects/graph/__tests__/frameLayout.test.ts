@@ -2,7 +2,6 @@ import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { describe, expect, test } from 'vitest'
 import {
-  ADD_BUTTON_RADIUS,
   BODY_LEFT,
   BODY_PUSH_GAP,
   BODY_ROW_HEIGHT,
@@ -14,7 +13,10 @@ import {
   FRAME_PADDING_X,
   FRAME_RETURN_INSET,
   HOST_MESSAGE_GAP,
-  INPUT_BUTTON_OFFSET,
+  INPUT_BUTTON_RADIUS,
+  INPUT_BUTTON_STEM,
+  INPUT_PORT_BAND_DEPTH,
+  INPUT_PORT_BAND_RISE,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
   STEPPER_HEIGHT,
@@ -63,7 +65,7 @@ test('the parameter chips are in the row: their edges start at the bottom of the
   )
 })
 
-test("each parameter's add button hangs under its chip, to the right, above the first body node", () => {
+test("each parameter's add button hangs straight down under its chip's left end, above the first body node", () => {
   const layout = frameOf({
     inputCount: 2,
     inputPlaces: [
@@ -73,13 +75,51 @@ test("each parameter's add button hangs under its chip, to the right, above the 
     body: [{ size: new Vec2(150, 32) }],
   })
   const [first, second] = layout.inputButtons
-  expect(first).toEqual(layout.inputs[0]!.pos.add(INPUT_BUTTON_OFFSET))
-  // Clear of its chip's edge, which leaves the chip's bottom centre downwards.
-  expect(first!.x - ADD_BUTTON_RADIUS).toBeGreaterThan(layout.inputs[0]!.left)
-  // Two chips side by side: their buttons do not overlap.
-  expect(second!.x - first!.x).toBeGreaterThanOrEqual(2 * ADD_BUTTON_RADIUS)
+  const [chip0, chip1] = layout.inputChips
+  // Under the centre of the chip's left round end, as a component's is under its left end.
+  expect(first).toEqual(
+    new Vec2(chip0!.left + CHIP_HEIGHT / 2, HOST.bottom + INPUT_BUTTON_STEM + INPUT_BUTTON_RADIUS),
+  )
+  // Within its own chip's extent: two chips side by side, each button under its own chip.
+  for (const [button, chip] of [
+    [first!, chip0!],
+    [second!, chip1!],
+  ] as const) {
+    expect(button.x - INPUT_BUTTON_RADIUS).toBeGreaterThanOrEqual(chip.left)
+    expect(button.x + INPUT_BUTTON_RADIUS).toBeLessThanOrEqual(chip.right)
+  }
+  expect(second!.x - first!.x).toBeGreaterThanOrEqual(2 * INPUT_BUTTON_RADIUS)
+  // Clear of the edges, which leave the chip's bottom centre downwards (4 px wide), even for the
+  // narrowest chip.
+  expect(first!.x + INPUT_BUTTON_RADIUS).toBeLessThan(layout.inputs[0]!.left - 2)
+  // Smaller than a component's (radius 10) and on a shorter stem (a component's is 55 px).
+  expect(INPUT_BUTTON_RADIUS).toBeLessThan(10)
+  expect(INPUT_BUTTON_STEM).toBeLessThanOrEqual(55 / 2)
   // Above the first body node and its input arrow (9 px above it).
-  expect(first!.y + ADD_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
+  expect(first!.y + INPUT_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
+})
+
+test("each parameter's port band runs along its chip's bottom edge and below the row, above the button", () => {
+  const layout = frameOf({
+    inputCount: 2,
+    inputPlaces: [
+      { x: 60, width: 48 },
+      { x: 112, width: 70 },
+    ],
+  })
+  const [band0, band1] = layout.inputBands
+  const [chip0, chip1] = layout.inputChips
+  // As wide as the chip.
+  expect(band0!.left).toBe(chip0!.left)
+  expect(band0!.right).toBe(chip0!.right)
+  expect(band1!.left).toBe(chip1!.left)
+  expect(band1!.right).toBe(chip1!.right)
+  // From a little above the chip's bottom edge (the chip is centred in the row) to below the row.
+  expect(band0!.top).toBe(HOST.center().y + CHIP_HEIGHT / 2 - INPUT_PORT_BAND_RISE)
+  expect(band0!.bottom).toBe(HOST.bottom + INPUT_PORT_BAND_DEPTH)
+  // The arrow stub under the pointer (its head 6.75 px tall) ends above the button.
+  const buttonTop = layout.inputButtons[0]!.y - INPUT_BUTTON_RADIUS
+  expect(band0!.bottom + 6.75).toBeLessThan(buttonTop)
 })
 
 test('the return chip is docked on the frame bottom edge at the right end, clear of the corner', () => {
@@ -121,7 +161,7 @@ test('the body starts below the node row, a gap down for the chip edges, stacked
     frameOf({ inputCount: 3, body: [{ size: new Vec2(150, 32) }] }).body[0]!.y - HOST.bottom,
   ).toBe(BODY_TOP_GAP)
   // Room for the add buttons under the chips, clear of the first node's arrow.
-  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(INPUT_BUTTON_OFFSET.y + ADD_BUTTON_RADIUS + 9)
+  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(INPUT_BUTTON_STEM + 2 * INPUT_BUTTON_RADIUS + 9)
   expect(top!.x - HOST.left).toBe(BODY_LEFT)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
