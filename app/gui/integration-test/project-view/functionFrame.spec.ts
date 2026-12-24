@@ -1063,9 +1063,11 @@ test.describe('Function frames: layout', () => {
       }
     }
     await expect.poll(placement).toEqual({ left: 0, width: 0, gap: 0 })
-    // Its width is the frame's (the frame's grip sets it): only its height has a handle.
-    await expect(visualization.locator('.ResizeHandle.bottom')).toHaveCount(1)
-    await expect(visualization.locator('.ResizeHandle.left, .ResizeHandle.right')).toHaveCount(0)
+    // Its width is the frame's: its right handle sets the frame's width, its bottom handle its
+    // height, and it has no left handle (the frame's left edge is the host's).
+    await expect(visualization.locator('.ResizeHandle.bottom:not(.corner)')).toHaveCount(1)
+    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
+    await expect(visualization.locator('.ResizeHandle.left')).toHaveCount(0)
     // The host's output port is on the bottom edge of the whole box, below the visualization.
     const hostId = await result.getAttribute('data-node-id')
     const port = page.locator(`[data-output-ports-node-id="${hostId}"] .outputPort`)
@@ -2589,11 +2591,12 @@ test.describe('Function frames: the node is the frame header', () => {
     const frameBox = await box(frame(page))
     const ret = await box(frameReturn(frame(page)))
     const nodeBox = await box(node)
-    // Point 4: return's bottom edge is the frame's bottom, and its right edge is as far from the
-    // frame's right edge as the node's icon is from the node's left edge.
+    // Point 4: return's bottom edge is the frame's bottom, and its right edge is past the rounded
+    // corner's curve (the node's radius, 16) by as much as the node's icon is from the node's left
+    // edge: the chip does not poke out of the corner.
     expect(Math.abs(ret.y + ret.height - (frameBox.y + frameBox.height))).toBeLessThanOrEqual(1)
     const icon = await box(node.locator('.WidgetIcon').first())
-    const inset = icon.x - nodeBox.x
+    const inset = 16 + (icon.x - nodeBox.x)
     expect(Math.abs(frameBox.x + frameBox.width - (ret.x + ret.width) - inset)).toBeLessThanOrEqual(
       1,
     )
@@ -2731,29 +2734,46 @@ test.describe('Function frames: the node is the frame header', () => {
     await page.mouse.up()
   }
 
-  test('point 7: the grip resizes the frame, never below its content, and a double-click resets', async ({
+  /** Where to press each of the frame's resize handles (inside the outline, clear of the host). */
+  async function edges(page: Page) {
+    const f = await box(frame(page))
+    const right = f.x + f.width
+    const bottom = f.y + f.height
+    return {
+      frame: f,
+      // The right edge, above the bottom row (the host node covers its top).
+      right: { x: right - 3, y: bottom - 60 },
+      // The bottom edge, at the left end (the picker and return are at the right end).
+      bottom: { x: f.x + 40, y: bottom - 3 },
+      // The corner's handle follows the rounded corner (radius 16, 6 px wide inside it).
+      corner: { x: right - 16 + 13 * Math.SQRT1_2, y: bottom - 16 + 13 * Math.SQRT1_2 },
+    }
+  }
+
+  /** The frame's size, from its size when it fitted its content. */
+  const grownBy = async (page: Page, fit: { width: number; height: number }) => {
+    const b = await box(frame(page))
+    return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
+  }
+
+  test('point 7: the right and bottom edges resize the frame, never below its content, and a double-click resets', async ({
     editorPage,
     page,
   }) => {
     const node = await openResult(page, editorPage)
-    const grip = frame(page).getByTestId('frame-resize-grip')
     const fit = await box(frame(page))
-    const gripBox = await box(grip)
-    const center = { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 }
-    // Grow in both directions.
-    await drag(page, center, { x: 160, y: 90 })
-    await expect
-      .poll(async () => {
-        const b = await box(frame(page))
-        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
-      })
-      .toEqual([160, 90])
+    // The right edge widens it, alone.
+    await drag(page, (await edges(page)).right, { x: 160, y: 0 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([160, 0])
+    // The bottom edge heightens it, alone.
+    await drag(page, (await edges(page)).bottom, { x: 0, y: 90 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([160, 90])
     const grown = await box(frame(page))
     // The node spans the new width, and return and the picker stay docked bottom right.
     const nodeBox = await box(node)
     expect(Math.abs(nodeBox.x + nodeBox.width - (grown.x + grown.width))).toBeLessThanOrEqual(1)
     const ret = await box(frameReturn(frame(page)))
-    expect(Math.abs(grown.x + grown.width - (ret.x + ret.width) - 4)).toBeLessThanOrEqual(1)
+    expect(Math.abs(grown.x + grown.width - (ret.x + ret.width) - 20)).toBeLessThanOrEqual(1)
     expect(Math.abs(grown.y + grown.height - (ret.y + ret.height))).toBeLessThanOrEqual(1)
     const picker = await box(frameStepper(frame(page)))
     expect(ret.x - (picker.x + picker.width)).toBeLessThanOrEqual(12)
@@ -2762,109 +2782,105 @@ test.describe('Function frames: the node is the frame header', () => {
     const lastChip = await box(frameInputs(node).last())
     expect(arrow.x - (lastChip.x + lastChip.width)).toBeGreaterThanOrEqual(0)
     expect(arrow.x - (lastChip.x + lastChip.width)).toBeLessThanOrEqual(16)
-    // Dragging the grip back past the content-fit size stops at it, width and height alone.
-    const gripNow = await box(grip)
-    await drag(
-      page,
-      { x: gripNow.x + gripNow.width / 2, y: gripNow.y + gripNow.height / 2 },
-      { x: -600, y: 30 },
-    )
-    await expect
-      .poll(async () => {
-        const b = await box(frame(page))
-        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
-      })
-      .toEqual([0, 120])
-    // A double-click on the grip is automatic again.
-    await grip.dblclick()
-    await expect
-      .poll(async () => {
-        const b = await box(frame(page))
-        return [Math.round(b.width - fit.width), Math.round(b.height - fit.height)]
-      })
-      .toEqual([0, 0])
+    // Dragged back past the content-fit size, each edge stops at it.
+    await drag(page, (await edges(page)).right, { x: -600, y: 0 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([0, 90])
+    await drag(page, (await edges(page)).bottom, { x: 0, y: -40 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([0, 50])
+    // The corner resizes both.
+    await drag(page, (await edges(page)).corner, { x: 70, y: 30 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([70, 80])
+    // A double-click on an edge is automatic again.
+    const { bottom } = await edges(page)
+    await page.mouse.dblclick(bottom.x, bottom.y)
+    await expect.poll(() => grownBy(page, fit)).toEqual([0, 0])
   })
 
-  test('point 7: the grip has a hit area of 20 px, is faint at rest and clear over the frame, with the resize cursor', async ({
+  test('point 7: no grip; the edges have the resize cursors, and return is inside the rounded outline', async ({
     editorPage,
     page,
   }) => {
     await openResult(page, editorPage)
-    const grip = frame(page).getByTestId('frame-resize-grip')
-    const gripBox = await box(grip)
-    expect(gripBox.width).toBeGreaterThanOrEqual(20)
-    expect(gripBox.height).toBeGreaterThanOrEqual(20)
-    expect(await grip.evaluate((el) => getComputedStyle(el).cursor)).toBe('nwse-resize')
-    const opacity = () => grip.evaluate((el) => parseFloat(getComputedStyle(el).opacity))
-    await page.mouse.move(5, 5)
-    await expect.poll(opacity).toBeLessThan(0.6)
-    // Over the frame, and over the grip itself: clear.
-    const frameBox = await box(frame(page))
-    await page.mouse.move(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height / 2)
-    await expect.poll(opacity).toBe(1)
-    await page.mouse.move(5, 5)
-    await expect.poll(opacity).toBeLessThan(0.6)
-    await page.mouse.move(gripBox.x + gripBox.width - 3, gripBox.y + gripBox.height - 3)
-    await expect.poll(opacity).toBe(1)
-    // Zoomed out, the hit area is still 20 px on the screen (the box is the element's: no padding).
-    const frameBefore = await box(frame(page))
-    await page.keyboard.down('Control')
-    await page.mouse.move(1400, 500)
-    await page.mouse.wheel(0, 400)
-    await page.keyboard.up('Control')
-    await expect
-      .poll(async () => (await box(frame(page))).width)
-      .toBeLessThan(frameBefore.width - 20)
-    await page.waitForTimeout(300)
-    const zoomed = await box(grip)
-    expect(zoomed.width).toBeGreaterThanOrEqual(19.5)
-    expect(zoomed.height).toBeGreaterThanOrEqual(19.5)
-    await page.keyboard.down('Control')
-    await page.mouse.move(1400, 500)
-    await page.mouse.wheel(0, -400)
-    await page.keyboard.up('Control')
-    await expect
-      .poll(async () => (await box(frame(page))).width)
-      .toBeGreaterThan(frameBefore.width - 5)
-    await page.waitForTimeout(300)
-    // Anywhere in the hit area resizes: a press at its far corner grows the frame.
-    const fit = await box(frame(page))
-    await drag(
-      page,
-      { x: gripBox.x + gripBox.width - 3, y: gripBox.y + gripBox.height - 3 },
-      { x: 60, y: 40 },
-    )
-    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(60)
+    await expect(frame(page).getByTestId('frame-resize-grip')).toHaveCount(0)
+    await expect(frame(page).locator('.grip, .gripStrokes')).toHaveCount(0)
+    const { frame: f, right, bottom, corner } = await edges(page)
+    // What is under each press point, and its cursor.
+    const at = (point: { x: number; y: number }) =>
+      page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y)
+        return {
+          handle:
+            el?.closest('[data-testid="frame-resize-handles"]') != null ?
+              (el.closest('.ResizeHandle')?.getAttribute('class') ?? '')
+            : null,
+          cursor: el ? getComputedStyle(el).cursor : null,
+        }
+      }, point)
+    expect(await at(right)).toEqual({
+      handle: expect.stringContaining('right'),
+      cursor: 'ew-resize',
+    })
+    expect(await at(bottom)).toEqual({
+      handle: expect.stringContaining('bottom'),
+      cursor: 'ns-resize',
+    })
+    expect(await at(corner)).toEqual({
+      handle: expect.stringContaining('corner'),
+      cursor: 'nwse-resize',
+    })
+    // No handle on the left edge (it is the host's), nor outside the outline.
+    expect((await at({ x: f.x + 3, y: f.y + f.height - 60 })).handle).toBeNull()
+    expect((await at({ x: f.x + f.width + 2, y: f.y + f.height - 60 })).handle).toBeNull()
+    // The return chip, border included, is inside the frame's box, and clear of the rounded
+    // corner's curve (radius 16) at the right.
+    const ret = await box(frameReturn(frame(page)))
+    expect(ret.x + ret.width).toBeLessThanOrEqual(f.x + f.width - 16)
+    expect(ret.y + ret.height).toBeLessThanOrEqual(f.y + f.height + 0.5)
+    expect(ret.x).toBeGreaterThanOrEqual(f.x)
   })
 
-  test('point 7: the grip is in the corner outside return, and is not the host: nothing is selected or moved', async ({
+  test('point 7: the edges take nothing from return, the picker, the output port or an edge being drawn, and are not the host', async ({
     editorPage,
     page,
   }) => {
     const node = await openResult(page, editorPage)
-    const grip = frame(page).getByTestId('frame-resize-grip')
-    const gripBox = await box(grip)
+    const { frame: f, right } = await edges(page)
+    const handleAt = (x: number, y: number) =>
+      page.evaluate(
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest('[data-testid="frame-resize-handles"]') != null,
+        { x, y },
+      )
+    // Return and the picker are over the bottom edge's handle.
     const ret = await box(frameReturn(frame(page)))
-    // Return cannot cover it: they do not overlap.
-    const overlaps =
-      gripBox.x < ret.x + ret.width &&
-      ret.x < gripBox.x + gripBox.width &&
-      gripBox.y < ret.y + ret.height &&
-      ret.y < gripBox.y + gripBox.height
-    expect(overlaps).toBe(false)
-    // The grip is what is at its own centre.
-    const onTop = await page.evaluate(
-      ({ x, y }) =>
-        document.elementFromPoint(x, y)?.closest('[data-testid="frame-resize-grip"]') != null,
-      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
-    )
-    expect(onTop).toBe(true)
+    expect(await handleAt(ret.x + ret.width - 3, ret.y + ret.height - 2)).toBe(false)
+    expect(await handleAt(ret.x + 3, ret.y + ret.height - 2)).toBe(false)
+    const next = await box(frameStepper(frame(page)).getByRole('button', { name: 'Next call' }))
+    expect(await handleAt(next.x + next.width / 2, next.y + next.height - 2)).toBe(false)
+    // The host's output port, under the frame's bottom edge (its line and the band below it), is
+    // what a press there finds.
+    const hostId = await node.getAttribute('data-node-id')
+    const portAt = (x: number, y: number) =>
+      page.evaluate(
+        ({ x, y, hostId }) =>
+          document.elementFromPoint(x, y)?.closest(`[data-output-ports-node-id="${hostId}"]`) !=
+          null,
+        { x, y, hostId },
+      )
+    for (const dy of [1, 4, 10]) expect(await portAt(f.x + 60, f.y + f.height + dy)).toBe(true)
+    // A press on the port there starts an edge, and while it is drawn the edges are not there: a
+    // press on the frame's edge is a drop, not a resize.
+    await page.mouse.click(f.x + 60, f.y + f.height + 2)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    await expect(frame(page).getByTestId('frame-resize-handles')).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(0)
+    await expect(frame(page).getByTestId('frame-resize-handles')).toBeAttached()
+    // A resize is not the host's: nothing is selected or moved.
+    await page.mouse.click(5, 5)
     const before = await box(node)
-    await drag(
-      page,
-      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
-      { x: 50, y: 30 },
-    )
+    await drag(page, right, { x: 50, y: 30 })
+    await expect.poll(async () => Math.round((await box(frame(page))).width - f.width)).toBe(50)
     await expect(selectedNodes(page)).toHaveCount(0)
     const after = await box(node)
     expect([after.x, after.y]).toEqual([before.x, before.y])
@@ -2875,22 +2891,86 @@ test.describe('Function frames: the node is the frame header', () => {
     page,
   }) => {
     const node = await openResult(page, editorPage)
-    const grip = frame(page).getByTestId('frame-resize-grip')
     const fit = await box(frame(page))
-    const gripBox = await box(grip)
-    await drag(
-      page,
-      { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
-      { x: 100, y: 60 },
-    )
-    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(100)
+    await drag(page, (await edges(page)).corner, { x: 100, y: 60 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([100, 60])
     // Undo takes the size back (the frame stays open), redo gives it again.
     await page.keyboard.press('ControlOrMeta+Z')
-    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(0)
+    await expect.poll(() => grownBy(page, fit)).toEqual([0, 0])
     await expect(frame(page)).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+Shift+Z')
-    await expect.poll(async () => Math.round((await box(frame(page))).width - fit.width)).toBe(100)
+    await expect.poll(() => grownBy(page, fit)).toEqual([100, 60])
     await expect(node).toBeVisible()
+  })
+
+  test("point 7: with the visualization attached, the whole box's right edge sets the common width, and closing gives the visualization its width back", async ({
+    editorPage,
+    page,
+  }) => {
+    const node = editorPage.locateNodes('result')
+    await mockCalls(page, editorPage)
+    // The visualization's own width, on the closed node.
+    await node.hover()
+    await toggleVisualizationButton(node).click()
+    const visualization = anyVisualization(node)
+    await expect(visualization).toBeVisible()
+    await page.mouse.move(5, 5)
+    const closedWidth = Math.round((await box(visualization)).width)
+    await frameToggle(node).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await page.mouse.move(5, 5)
+    const attachedPlacement = async () => {
+      const f = await box(frame(page))
+      const v = await box(visualization)
+      return [
+        Math.round(v.x - f.x),
+        Math.round(v.width - f.width),
+        Math.round(v.y - f.y - f.height),
+      ]
+    }
+    await expect.poll(attachedPlacement).toEqual([0, 0, 0])
+    const fit = await box(frame(page))
+    const vizFit = await box(visualization)
+    // The panel's right edge sets the width of both. (Its handle is the visualization's: 3 px each
+    // side of the padding edge, of which the panel's clipping keeps the 3 px inside its 2 px
+    // border.)
+    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
+    await expect(visualization.locator('.ResizeHandle.left')).toHaveCount(0)
+    await drag(
+      page,
+      { x: vizFit.x + vizFit.width - 3.5, y: vizFit.y + vizFit.height / 2 },
+      { x: 120, y: 0 },
+    )
+    await expect.poll(() => grownBy(page, fit)).toEqual([120, 0])
+    await expect.poll(attachedPlacement).toEqual([0, 0, 0])
+    // One undo step: the frame's width goes back.
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect.poll(() => grownBy(page, fit)).toEqual([0, 0])
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    await expect.poll(() => grownBy(page, fit)).toEqual([120, 0])
+    // The frame's own right edge, above, is the same edge.
+    await drag(page, (await edges(page)).right, { x: 40, y: 0 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([160, 0])
+    await expect.poll(attachedPlacement).toEqual([0, 0, 0])
+    // The line between them (the frame's bottom edge) sets the frame's height: the panel moves
+    // down with it, at its own height.
+    await drag(page, (await edges(page)).bottom, { x: 0, y: 30 })
+    await expect.poll(() => grownBy(page, fit)).toEqual([160, 30])
+    await expect.poll(attachedPlacement).toEqual([0, 0, 0])
+    expect(Math.round((await box(visualization)).height)).toBe(Math.round(vizFit.height))
+    // The panel's bottom handle sets its height, and not the frame's.
+    const v = await box(visualization)
+    await expect(visualization.locator('.ResizeHandle.bottom:not(.corner)')).toHaveCount(1)
+    await drag(page, { x: v.x + 40, y: v.y + v.height - 3.5 }, { x: 0, y: 50 })
+    await expect
+      .poll(async () => Math.round((await box(visualization)).height - vizFit.height))
+      .toBe(50)
+    expect(await grownBy(page, fit)).toEqual([160, 30])
+    // Closed: the visualization has its own width again, untouched by the frame's.
+    await frameToggle(node).click()
+    await expect(frame(page)).toHaveCount(0)
+    await expect.poll(async () => Math.round((await box(visualization)).width)).toBe(closedWidth)
   })
 
   test.describe('saved with the project', () => {

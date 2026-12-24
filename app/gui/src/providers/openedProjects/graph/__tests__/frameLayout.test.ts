@@ -2,7 +2,6 @@ import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { describe, expect, test } from 'vitest'
 import {
-  ADD_BUTTON_RADIUS,
   BODY_LEFT,
   BODY_PUSH_GAP,
   BODY_ROW_HEIGHT,
@@ -10,12 +9,14 @@ import {
   CHIP_HEIGHT,
   CONTROLS_GAP,
   DEFAULT_BODY_NODE_SIZE,
-  FRAME_GRIP_OUTSET,
-  FRAME_GRIP_SIZE,
+  FRAME_CORNER_RADIUS,
   FRAME_PADDING_X,
   FRAME_RETURN_INSET,
   HOST_MESSAGE_GAP,
-  INPUT_BUTTON_OFFSET,
+  INPUT_BUTTON_RADIUS,
+  INPUT_BUTTON_STEM,
+  INPUT_PORT_BAND_DEPTH,
+  INPUT_PORT_BAND_RISE,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
   STEPPER_HEIGHT,
@@ -64,7 +65,7 @@ test('the parameter chips are in the row: their edges start at the bottom of the
   )
 })
 
-test("each parameter's add button hangs under its chip, to the right, above the first body node", () => {
+test("each parameter's add button hangs straight down under its chip's left end, above the first body node", () => {
   const layout = frameOf({
     inputCount: 2,
     inputPlaces: [
@@ -74,24 +75,65 @@ test("each parameter's add button hangs under its chip, to the right, above the 
     body: [{ size: new Vec2(150, 32) }],
   })
   const [first, second] = layout.inputButtons
-  expect(first).toEqual(layout.inputs[0]!.pos.add(INPUT_BUTTON_OFFSET))
-  // Clear of its chip's edge, which leaves the chip's bottom centre downwards.
-  expect(first!.x - ADD_BUTTON_RADIUS).toBeGreaterThan(layout.inputs[0]!.left)
-  // Two chips side by side: their buttons do not overlap.
-  expect(second!.x - first!.x).toBeGreaterThanOrEqual(2 * ADD_BUTTON_RADIUS)
+  const [chip0, chip1] = layout.inputChips
+  // Under the centre of the chip's left round end, as a component's is under its left end.
+  expect(first).toEqual(
+    new Vec2(chip0!.left + CHIP_HEIGHT / 2, HOST.bottom + INPUT_BUTTON_STEM + INPUT_BUTTON_RADIUS),
+  )
+  // Within its own chip's extent: two chips side by side, each button under its own chip.
+  for (const [button, chip] of [
+    [first!, chip0!],
+    [second!, chip1!],
+  ] as const) {
+    expect(button.x - INPUT_BUTTON_RADIUS).toBeGreaterThanOrEqual(chip.left)
+    expect(button.x + INPUT_BUTTON_RADIUS).toBeLessThanOrEqual(chip.right)
+  }
+  expect(second!.x - first!.x).toBeGreaterThanOrEqual(2 * INPUT_BUTTON_RADIUS)
+  // Clear of the edges, which leave the chip's bottom centre downwards (4 px wide), even for the
+  // narrowest chip.
+  expect(first!.x + INPUT_BUTTON_RADIUS).toBeLessThan(layout.inputs[0]!.left - 2)
+  // Smaller than a component's (radius 10) and on a shorter stem (a component's is 55 px).
+  expect(INPUT_BUTTON_RADIUS).toBeLessThan(10)
+  expect(INPUT_BUTTON_STEM).toBeLessThanOrEqual(55 / 2)
   // Above the first body node and its input arrow (9 px above it).
-  expect(first!.y + ADD_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
+  expect(first!.y + INPUT_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
 })
 
-test('the return chip is docked on the frame bottom edge at the right end, inset as the icon is', () => {
+test("each parameter's port band runs along its chip's bottom edge and below the row, above the button", () => {
+  const layout = frameOf({
+    inputCount: 2,
+    inputPlaces: [
+      { x: 60, width: 48 },
+      { x: 112, width: 70 },
+    ],
+  })
+  const [band0, band1] = layout.inputBands
+  const [chip0, chip1] = layout.inputChips
+  // As wide as the chip.
+  expect(band0!.left).toBe(chip0!.left)
+  expect(band0!.right).toBe(chip0!.right)
+  expect(band1!.left).toBe(chip1!.left)
+  expect(band1!.right).toBe(chip1!.right)
+  // From a little above the chip's bottom edge (the chip is centred in the row) to below the row.
+  expect(band0!.top).toBe(HOST.center().y + CHIP_HEIGHT / 2 - INPUT_PORT_BAND_RISE)
+  expect(band0!.bottom).toBe(HOST.bottom + INPUT_PORT_BAND_DEPTH)
+  // The arrow stub under the pointer (its head 6.75 px tall) ends above the button.
+  const buttonTop = layout.inputButtons[0]!.y - INPUT_BUTTON_RADIUS
+  expect(band0!.bottom + 6.75).toBeLessThan(buttonTop)
+})
+
+test('the return chip is docked on the frame bottom edge at the right end, clear of the corner', () => {
   const layout = frameOf({ body: [{ size: new Vec2(150, 32) }] })
   const chip = layout.returnChip
   expect(chip.width).toBe(chipWidth('return'))
   expect(chip.height).toBe(CHIP_HEIGHT)
-  // Its bottom edge is the frame's, and its right edge is the icon's inset from the frame's right.
+  // Its bottom edge is the frame's, and its right edge is the inset from the frame's right.
   expect(chip.bottom).toBe(layout.rect.bottom)
   expect(layout.rect.right - chip.right).toBe(FRAME_RETURN_INSET)
-  expect(FRAME_RETURN_INSET).toBe(4)
+  // Past the rounded corner's curve (where the bottom edge is still straight), then the icon's
+  // gap: the chip, border included, is inside the frame's outline.
+  expect(FRAME_RETURN_INSET).toBe(FRAME_CORNER_RADIUS + 4)
+  expect(FRAME_RETURN_INSET).toBe(20)
   // The edge from the last body node ends in its top.
   const last = layout.body[0]!
   expect(chip.top).toBeGreaterThan(last.y + 32)
@@ -119,7 +161,7 @@ test('the body starts below the node row, a gap down for the chip edges, stacked
     frameOf({ inputCount: 3, body: [{ size: new Vec2(150, 32) }] }).body[0]!.y - HOST.bottom,
   ).toBe(BODY_TOP_GAP)
   // Room for the add buttons under the chips, clear of the first node's arrow.
-  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(INPUT_BUTTON_OFFSET.y + ADD_BUTTON_RADIUS + 9)
+  expect(BODY_TOP_GAP).toBeGreaterThanOrEqual(INPUT_BUTTON_STEM + 2 * INPUT_BUTTON_RADIUS + 9)
   expect(top!.x - HOST.left).toBe(BODY_LEFT)
   expect(bottom!.x).toBe(top!.x)
   expect(bottom!.y).toBeGreaterThan(top!.y + sizes[0]!.y)
@@ -153,9 +195,14 @@ test("the frame is the larger of what fits its content and the user's size", () 
   expect(smaller.rect.size).toEqual(fit.rect.size)
 })
 
-test("the resize grip hangs out of the corner by the return chip's inset: return cannot cover it", () => {
-  // The part of the grip inside the frame is as wide as the return chip's inset.
-  expect(FRAME_GRIP_SIZE - FRAME_GRIP_OUTSET).toBe(FRAME_RETURN_INSET)
+test("the frame's least width keeps the bottom row: the picker's room, the gap and return", () => {
+  // A narrow node and no body: the bottom row is what sets the width.
+  const layout = frameOf({ hostNode: new Rect(new Vec2(100, 50), new Vec2(60, 32)) })
+  expect(layout.contentSize.x).toBe(
+    FRAME_PADDING_X + 210 + CONTROLS_GAP + chipWidth('return') + FRAME_RETURN_INSET,
+  )
+  // The picker's place still starts inside the left padding, with return where it is docked.
+  expect(layout.returnChip.left - CONTROLS_GAP - 210).toBe(layout.rect.left + FRAME_PADDING_X)
 })
 
 test('an unmeasured body node takes the default size', () => {
@@ -213,7 +260,7 @@ describe("the host's visualization is attached under the frame: one box", () => 
     const layout = frameOf({ hostVisualization: wide })
     expect(layout.rect.width).toBe(wide.x)
     expect(layout.hostVisualization!.width).toBe(wide.x)
-    // It is content: the grip cannot make the frame narrower than it, and back at it the frame is
+    // It is content: resizing cannot make the frame narrower than it, and back at it the frame is
     // automatic again.
     expect(layout.contentSize.x).toBe(wide.x)
     expect(

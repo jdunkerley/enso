@@ -40,8 +40,9 @@ const props = defineProps<{
   /**
    * The width of the node's open function frame, when the panel is attached under it as the bottom
    * part of the same box: the panel takes it (the frame is at least as wide as the visualization
-   * needs), its outline continues the frame's, and its width is the frame's to change (its grip):
-   * only its height has a handle. The saved width is left as it is.
+   * needs), and its outline continues the frame's. Its right edge is the frame's continued: its
+   * right handle sets the frame's width (`resizeFrameWidth`), and the saved width is left as it is;
+   * its bottom handle sets its height; it has no left handle (the frame's left edge is the host's).
    */
   attachedWidth?: number | undefined
   width: Opt<number>
@@ -65,6 +66,12 @@ const emit = defineEmits<{
   'update:enabled': [visible: boolean]
   /** A step of a handle drag. The left handle changes the width and the position together. */
   resize: [change: VisualizationResize]
+  /**
+   * Attached under a frame, whether the right handle (or the corner) is being dragged, and its width
+   * at each step: the frame's (see `attachedWidth`).
+   */
+  'update:resizingFrameWidth': [resizing: boolean]
+  resizeFrameWidth: [width: number]
   'update:hovered': [hovered: boolean]
   'update:resizing': [resizing: boolean]
   createNodes: [options: NodeCreationOptions[]]
@@ -197,33 +204,43 @@ watch(
 )
 watch(vizHeight, (height) => emit('update:effectiveHeight', height), { immediate: true })
 
+const attached = computed(() => props.attachedWidth != null)
 const resizeHandles = useResizeHandles({
-  size: vizSize,
+  // Attached, the drag starts from the width drawn: the frame's.
+  size: () =>
+    props.attachedWidth != null ? new Vec2(props.attachedWidth, vizHeight.value) : vizSize.value,
   position: toRef(props, 'nodePosition'),
   scale: toRef(props, 'scale'),
 })
-resizeHandles.onBoundsChange((bounds, sides) =>
-  emit('resize', handleResize(bounds, sides, props.nodeSize.x)),
-)
+resizeHandles.onBoundsChange((bounds, sides) => {
+  if (!attached.value) {
+    emit('resize', handleResize(bounds, sides, props.nodeSize.x))
+    return
+  }
+  if (sides.bottom) emit('resize', handleResize(bounds, { bottom: true }, props.nodeSize.x))
+  if (sides.right) emit('resizeFrameWidth', bounds.width)
+})
 
 const handlesShown = computed(() => props.show && !props.isPreview && props.isResizable)
 const handlesResizing = ref(false)
-resizeHandles.onResizingChange(
-  (resizing) =>
-    (handlesResizing.value =
-      !!resizing.top || !!resizing.bottom || !!resizing.left || !!resizing.right),
-)
+const frameWidthResizing = ref(false)
+resizeHandles.onResizingChange((resizing) => {
+  handlesResizing.value = !!resizing.top || !!resizing.bottom || !!resizing.left || !!resizing.right
+  frameWidthResizing.value = attached.value && !!resizing.right
+})
 // Handles removed mid-drag report its end as they unmount, but that report may not arrive: a drag
 // cannot outlive its handles either way.
 watch(handlesShown, (shown) => {
-  if (!shown) handlesResizing.value = false
+  if (!shown) {
+    handlesResizing.value = false
+    frameWidthResizing.value = false
+  }
 })
 
 // Only a handle drag counts: the graph makes room for a visualization that opens when its
 // metadata is written, not when it is drawn.
 watch(handlesResizing, (resizing) => emit('update:resizing', resizing))
-
-const attached = computed(() => props.attachedWidth != null)
+watch(frameWidthResizing, (resizing) => emit('update:resizingFrameWidth', resizing))
 const style = computed(() => {
   // Under a frame, the element starts at the panel: it does not cover the frame above it.
   if (props.panelTop != null) {
@@ -342,7 +359,7 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
       v-if="handlesShown"
       :key="String(attached)"
       :left="!attached"
-      :right="!attached"
+      right
       bottom
       v-on="resizeHandles.events"
     />

@@ -447,21 +447,31 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `return` is in no node's row); nothing inside the frame is linked to the
   host's port. When the host's message (shown in full) hangs below the box, the
   rectangle reaches down past it, so the host's edges never run through it. A
-  parameter chip is its value's output port: pressing it starts an edge
-  (`FrameInputChip`). Under each chip hangs its **"add component" button**
-  (`FrameInputButton`, drawn by `GraphFrame` at `layout.inputButtons`:
-  `INPUT_BUTTON_OFFSET` from the chip's bottom centre), the look and appear
-  animation of a node's, shown while the pointer (`navigator.sceneMousePos`) is
-  over the chip's column in the row or just below it, and kept while it is in
-  the box from the chip to the button; never while an edge is dragged or the
-  browser is open. It shows whether or not the parameter is used (a node's shows
-  only on an unconnected port). A click emits `createNodeFromParameter` (through
-  `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's centre: the
-  same `CreationTarget` and placement as an edge from the chip dropped there. A
-  drag calls `graph.createEdgeFromOutput` as the chip does. Other nodes' edges
-  are not routed around a frame: one that runs down the same column (`prices` to
-  a node below the host) passes behind it, as behind any node, and is not the
-  host's edge.
+  parameter chip is its value's output port, as a node's, a little smaller:
+  pressing it starts an edge (`FrameInputChip`). Its **"add component" button**
+  (`FrameInputButton`, drawn by `GraphFrame` at `layout.inputButtons`) hangs
+  straight down on a straight stem under the centre of the chip's left round end
+  (`INPUT_BUTTON_STEM` below the row, `INPUT_BUTTON_RADIUS` 8), the look and
+  appear animation of a node's; it shows while the pointer
+  (`navigator.sceneMousePos`) is in the chip's zone (its column in the row, its
+  port band, the stem and the button; zones of two chips never overlap) and
+  never while an edge is dragged or the browser is open. It shows whether or not
+  the parameter is used (a node's shows only on an unconnected port). Its port
+  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the chip's bottom edge
+  to `INPUT_PORT_BAND_DEPTH` below the row) is part of the chip (its `::after`,
+  so a press there is a press on the chip); the pointer on it makes `GraphFrame`
+  call `graph.suggestEdgeFromOutput` with the parameter, as a node's port does,
+  and `GraphEdge` draws that suggestion from a chip as a stub (`chipStub`:
+  straight down to the pointer, thinner, the small arrow marker), grown by the
+  parameter's own progress (`graph.frameInputAnimations`, reported by the
+  button, read by `animateFromSourceHover` before the host's
+  `nodeOutputAnimations`). A click on the `+` emits `createNodeFromParameter`
+  (through `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's
+  centre: the same `CreationTarget` and placement as an edge from the chip
+  dropped there. A drag off it calls `graph.createEdgeFromOutput` as the chip
+  does. Other nodes' edges are not routed around a frame: one that runs down the
+  same column (`prices` to a node below the host) passes behind it, as behind
+  any node, and is not the host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
@@ -523,39 +533,56 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   given a second line) (`graph.setFrameInputPlace`, ordinary watcher, post
   flush; a node without an open frame reads nothing). The edges into the body
   start at a chip's bottom centre (`frames.sourceRects`). The body nodes start
-  `BODY_TOP_GAP` under the row (room for the chips' buttons and a clearance
-  above the first node's arrow; the same however many parameters), stacked in
-  code order. The `return` chip and the call picker (`FrameStepper`, or the
-  `not run` / `not found` / `calls not reported` labels, with the failed chip
-  left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
+  `BODY_TOP_GAP` under the row (the chips' stems and buttons and a 7 px
+  clearance above the first node's arrow; the same however many parameters),
+  stacked in code order. The `return` chip and the call picker (`FrameStepper`,
+  or the `not run` / `not found` / `calls not reported` labels, with the failed
+  chip left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
   frame's bottom edge: `return`'s bottom edge is the frame's, its right edge
-  `FRAME_RETURN_INSET` (the gap between the node's left edge and its icon) from
-  the frame's right edge, the picker immediately left of it, centred on it,
-  plain text in a muted colour of the host's group colour (`--frame-text-color`)
-  with no background. Offsets of parts docked on an edge are from the padding
-  edge, inside the border (`FRAME_BORDER_WIDTH`). The `frame-resize-grip` hangs
-  out of the bottom-right corner (`FRAME_GRIP_OUTSET`; only `FRAME_RETURN_INSET`
-  of it is inside, so `return` never covers it): dragging it sets a draft size
-  (`graph.setFrameDraftSize`, so the frame and what it pushes follow the
-  pointer) and saves the `frameSize` metadata on release
-  (`graph.setNodeFrameSize`, one undo step); the frame is the larger of that and
-  the content-fit size (`layout.contentSize`); a double-click clears it. Do not
-  put `.stop` on a `pointerdown.capture` handler of an element that also has
-  `usePointer`: it stops the target's own bubble-phase listener. There is no
-  output port inside the frame: the port is the band on the bottom edge of the
-  box. The host's own visualization is **attached under the frame**, the bottom
-  part of the same box (`layout.hostVisualization`: directly under the frame's
-  bottom edge, at its width, left-aligned; `layout.outline` is the two). The
-  layout takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
+  `FRAME_RETURN_INSET` from the frame's right edge (`FRAME_CORNER_RADIUS`, so it
+  is clear of the rounded corner's curve, plus the gap between the node's left
+  edge and its icon: 20; the same with the corners square), the picker
+  immediately left of it, centred on it, plain text in a muted colour of the
+  host's group colour (`--frame-text-color`) with no background. Offsets of
+  parts docked on an edge are from the padding edge, inside the border
+  (`FRAME_BORDER_WIDTH`). The frame is resized as a visualization is, with no
+  grip: `GraphFrame` puts `ResizeHandles` (right, bottom and so the bottom-right
+  corner; never left, the host's edge) in `frame-resize-handles`, a box over the
+  frame's border box. They are the visualization's handles at its total width
+  (6px), but all inside the outline (`--resize-handle-outside: 0`): just outside
+  the bottom edge is the host's output port line and band (the edges layer,
+  which is _under_ the frame layer), which a press must still find. The wrapper
+  is first in the frame with `z-index: 0` and the dock has `z-index: 1`, so
+  `return`, the picker and the parameters' buttons are over the handles; body
+  nodes and the host are in the node layer above; while an edge is dragged
+  (`graph.mouseEditedEdge`) the handles are `display: none`. The corner's handle
+  follows the rounded corner (`--resize-handle-radius` is the node's radius; the
+  inset makes the ring lie inside it), and fills the square corner when a
+  visualization is attached. A drag goes through `useFrameResize`
+  (`frameResize.ts`): a draft size (`graph.setFrameDraftSize`, so the frame and
+  what it pushes follow the pointer), saved as the `frameSize` metadata on
+  release (`graph.setNodeFrameSize`, one held undo step), never below the
+  content-fit size (`layout.contentSize`), nothing saved when it equals it or
+  the press never moved; a double-click on an edge clears it. Do not put `.stop`
+  on a `pointerdown.capture` handler of an element that also has `usePointer`:
+  it stops the target's own bubble-phase listener. There is no output port
+  inside the frame: the port is the band on the bottom edge of the box. The
+  host's own visualization is **attached under the frame**, the bottom part of
+  the same box (`layout.hostVisualization`: directly under the frame's bottom
+  edge, at its width, left-aligned; `layout.outline` is the two). The layout
+  takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
   `hostVisualization`) and widens the frame to it (it is part of `contentSize`,
-  so the grip cannot make the frame narrower and saves no size equal to it).
+  so resizing cannot make the frame narrower and saves no size equal to it).
   `GraphNode` passes `GraphVisualization` the frame's width (`attachedWidth`)
   and `panelTop` (the frame's bottom): the panel continues the frame's outline
   (its own border, no top border; the frame's bottom corners are square,
-  `.attached`, and its bottom border is the divider), has only its bottom handle
-  (the width is the frame's grip's; the saved width is never written while
-  open), and the grip hangs out of the frame's right edge beside it (the node
-  layer would cover it below the edge). Under the box the host's message
+  `.attached`, and its bottom border is the divider), and its right edge is the
+  frame's continued: its right handle (and corner) emit `resizingFrameWidth` /
+  `resizeFrameWidth`, which `GraphNode` feeds to its own `useFrameResize`, so
+  either right edge sets the common width; it has no left handle, its bottom
+  handle sets its height, and its saved width is never written while open (so
+  closing the frame gives it back). The frame's bottom handle is the divider,
+  setting the frame's height. Under the box the host's message
   (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP`; 24px tall, its
   room kept whether it is shown in full or as an icon, so hovering moves
   nothing), as under a closed node's visualization. `layout.bottom` is the

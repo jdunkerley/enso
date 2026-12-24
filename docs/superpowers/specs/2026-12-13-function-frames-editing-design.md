@@ -31,7 +31,7 @@ No gesture exists only inside a frame.
 ### Moving nodes
 
 Body nodes drag and keep their position, like any node. The frame is the larger
-of the size its content needs and the size the user gave it with the grip, so
+of the size its content needs and the size the user gave it by its edges, so
 dragging a node right or down makes the frame grow, and other nodes are pushed
 aside as for any frame growth. A node cannot be dragged out through the frame's
 left or top edge or into the node's row: the drag stops there. Dragging a node
@@ -69,14 +69,15 @@ removes its line and blanks its uses with `_`, as on the main graph.
 ### Adding a node
 
 The same gestures as on the main graph: the `+` under a selected node (and the
-`+` under a parameter chip, shown while the pointer is over the chip: a click is
-a drop of the chip's edge at the button, a drag draws the chip's edge), Enter,
-double-clicking or dragging out of an output port, and dropping an edge on empty
-space. When the gesture starts from a body node or a parameter chip, or the
-pointer is inside the frame and nothing is selected, the normal component
-browser opens inside the frame and the new line is written into the function.
-The browser offers what is in scope there: the parameters, the body's own
-values, and outside values.
+`+` hanging straight down from a parameter chip, shown while the pointer is over
+the chip or its port band: a click is a drop of the chip's edge at the button, a
+drag draws the chip's edge; and the arrow stub under the pointer on the chip's
+port band, dragged as a component's), Enter, double-clicking or dragging out of
+an output port, and dropping an edge on empty space. When the gesture starts
+from a body node or a parameter chip, or the pointer is inside the frame and
+nothing is selected, the normal component browser opens inside the frame and the
+new line is written into the function. The browser offers what is in scope
+there: the parameters, the body's own values, and outside values.
 
 Where the line goes follows one rule: **adding a component never changes what
 the function returns** (the owner's decision after hand-testing step 4; it
@@ -337,9 +338,9 @@ moved into or out of a function.
 
 ### What stays as it is
 
-- The node's row, the parameter chips, the call picker, the grip, the hidden
-  crossing edges and the host's connection from the bottom border of its box
-  (the frame's, or that of the visualisation attached under it).
+- The node's row, the parameter chips, the call picker, the resizing edges, the
+  hidden crossing edges and the host's connection from the bottom border of its
+  box (the frame's, or that of the visualisation attached under it).
 - Every edit inside the function is an edit of the host's code, so the engine
   runs the host again and answers the selected call again: one run per edit, as
   for an edit to any node. The selected call does not change.

@@ -301,35 +301,58 @@ This is the frame as built in step 3 and approved by the owner.
   an ordinary edge. Each body line is a node (widgets, visualisation, hover),
   stacked below the row with a gap for those edges and the chips' `+` buttons
   (below). Body nodes are edited as any node (see "Connections and editing").
-- **Each parameter chip has an "add component" button**, as a node's output port
-  has: the same `+`, shown while the pointer is over the chip or just below it,
-  hanging inside the frame under the chip and to its right (60 px right of the
-  chip's centre, 34 px below the row), joined to the chip by a short pale curve.
-  A click opens the component browser in the frame with the parameter as the
-  source (as dropping an edge from the chip on the frame at the button does);
-  dragging off it draws an edge from the parameter. Not for `return`, not while
-  an edge is dragged or the browser is open.
+- **Each parameter chip is an output port, as a component's is**, a little
+  smaller. An "add component" button (the component's `+`: the same colours,
+  hover colour and appear animation, radius 8 instead of 10) hangs straight down
+  from the chip on a short straight stem, under the centre of the chip's left
+  round end, as a component's hangs under the component's left end: 24 px from
+  the bottom of the node's row to the button (a component's stem is 55 px). The
+  left end keeps it clear of the edges, which leave the chip's bottom centre,
+  and two chips' buttons are each under their own chip. It shows while the
+  pointer is over the chip, its port band, the stem or the button, whether or
+  not the parameter is used. Along the chip's bottom edge is a port band, as a
+  component's (from 6 px above the chip's bottom edge to 12 px below the row):
+  the pointer there shows a short downward arrow stub under the pointer, the
+  suggested edge a component's port draws, thinner and with a smaller head.
+  Pressing and dragging from it (or from the chip, or off the `+`) draws an edge
+  from the parameter, which starts at the chip as its edges do. A click on the
+  `+` opens the component browser in the frame with the parameter as the source
+  (as dropping an edge from the chip on the frame at the button does); a click
+  on the chip only clears the selection. Not for `return`, not while an edge is
+  dragged or the browser is open.
 - **`return` and the call picker are docked on the frame's bottom edge.**
   `return` is at the right end, its bottom edge on the frame's bottom border (a
-  flat bottom, rounded top corners), as far from the frame's right edge as the
-  node's icon is from the node's left edge. The call picker (`‹ call 2 of 3 ›`,
-  or `not run` / `not found` / `calls not reported`) is quiet text immediately
-  left of it, centred on it, and the failed-calls chip left of that. The edge
-  from what the function returns ends in the top of `return`: from the last body
-  line's node, or, when the last line is the bare name of a line or a parameter,
-  from that line's node or that parameter's chip (the name itself is no node). A
-  function whose last line is an assignment returns nothing and has no such
-  edge. Nothing inside the frame is linked to the frame's output.
+  flat bottom, rounded top corners), clear of the frame's rounded bottom-right
+  corner: its right edge is the corner's radius (16 px) and then as far again as
+  the node's icon is from the node's left edge (20 px in all) from the frame's
+  right edge, so that no part of it pokes out of the curve. It stays there when
+  the corners are square (a visualisation attached). The call picker
+  (`‹ call 2 of 3 ›`, or `not run` / `not found` / `calls not reported`) is
+  quiet text immediately left of it, centred on it, and the failed-calls chip
+  left of that. The edge from what the function returns ends in the top of
+  `return`: from the last body line's node, or, when the last line is the bare
+  name of a line or a parameter, from that line's node or that parameter's chip
+  (the name itself is no node). A function whose last line is an assignment
+  returns nothing and has no such edge. Nothing inside the frame is linked to
+  the frame's output.
 - There is no port dot. The host's edge starts on the frame's bottom border,
   under the node's icon at the bottom left, and hovering the bottom shows the
   node-style port band and the `+` button; `return` and the picker are at the
   opposite end and nothing links them to it.
-- **A grip in the bottom-right corner resizes the frame.** The frame is the
-  larger of its content-fit size and the size the user gave it; dragging the
-  grip sets that size (width and height independently, never below the
-  content-fit size) and a double-click clears it. With a larger frame the row
-  spans the new width, `return` and the picker stay docked bottom right, and
-  other nodes are displaced as for any frame growth.
+- **The frame is resized by its edges, as a visualisation panel is.** There is
+  no grip: the right edge, the bottom edge and the bottom-right corner are
+  invisible handles with the resize cursor (the visualisation's handles,
+  `ResizeHandles`), and the left edge has none (it is the host's). The frame is
+  the larger of its content-fit size and the size the user gave it; dragging an
+  edge sets that size (the right edge the width, the bottom edge the height, the
+  corner both; never below the content-fit size), one drag is one undo step with
+  the nodes it pushes, and a double-click on an edge clears it. The handles are
+  as wide as the visualisation's (6 px) but lie wholly inside the outline,
+  because just outside the bottom edge is the host's output port, which a press
+  must still find; `return`, the call picker and the body nodes are over them,
+  and while an edge is being drawn they are not there at all. With a larger
+  frame the row spans the new width, `return` and the picker stay docked bottom
+  right, and other nodes are displaced as for any frame growth.
 - Edges of other nodes that cross an open frame are hidden inside it.
 - **The host's visualisation is the bottom part of the frame's box.** It is
   attached directly under the frame's bottom edge, at the frame's width and
@@ -337,11 +360,13 @@ This is the frame as built in step 3 and approved by the owner.
   border is the line between the two, and the outline runs on around the
   visualisation, whose bottom corners are rounded. A visualisation wider than
   the frame (its minimum, or a width the user gave it on the closed node) widens
-  the frame. While the frame is open the visualisation has no side handles (the
-  frame's grip sets the width of both; its bottom handle still sets its height),
-  and its saved width is never changed by being shown at the frame's width.
-  `return`, the call picker and the grip stay on the frame's bottom edge, above
-  the visualisation (the grip out of the right edge). The host's output port,
+  the frame. While the frame is open the box has one right edge: the
+  visualisation's right handle, like the frame's, sets the width of both (it has
+  no left handle; its bottom handle still sets its height), the frame's bottom
+  edge, the line between the two, sets the frame's height, and the
+  visualisation's saved width is never changed by being shown at the frame's
+  width, so closing the frame gives it back. `return` and the call picker stay
+  on the frame's bottom edge, above the visualisation. The host's output port,
   its edges and its `+` leave from the bottom of the whole box, and its error
   message hangs under the box, as under a closed node's visualisation. The node,
   its frame, its visualisation and its message count as one box for

@@ -10,36 +10,39 @@ import FrameFailedChip from '@/components/GraphEditor/FrameFailedChip.vue'
 import FrameInputButton from '@/components/GraphEditor/FrameInputButton.vue'
 import FrameInputChip from '@/components/GraphEditor/FrameInputChip.vue'
 import FrameStepper from '@/components/GraphEditor/FrameStepper.vue'
+import { useFrameResize } from '@/components/GraphEditor/frameResize'
 import {
-  ADD_BUTTON_RADIUS,
   FRAME_BORDER_WIDTH,
-  FRAME_GRIP_SIZE,
+  INPUT_BUTTON_RADIUS,
   FRAME_RETURN_INSET,
   RETURN_LABEL,
 } from '$/providers/openedProjects/graph/frameLayout'
-import { usePointer } from '@/composables/events'
+import { useResizeHandles } from '@/components/resizeHandles'
+import ResizeHandles from '@/components/ResizeHandles.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphEditorState } from '@/providers/graphEditorState'
 import { useGraphSelection } from '@/providers/graphSelection'
-import { useEvent } from '@/composables/events'
 import type { UpdateResult } from '$/providers/openedProjects/widgetRegistry'
 import type { AstId } from '@/util/ast/abstract'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watchEffect } from 'vue'
 
 /**
  * An open function frame, attached to its host node (the node spans the frame and is its header,
  * with the lambda's parameters as chips in its row): the frame's border, and docked on its bottom
  * edge the quiet call picker and, at the right end, the `return` chip, which is a port: a value of
- * the function dropped on it becomes what the function returns; a grip in the bottom-right
- * corner resizes it. The body nodes are ordinary graph nodes, drawn by the node layer on the places
- * this frame's layout gives them. The host's value leaves from the host node's own output port, at
- * the bottom left, as when the frame is closed. The host's visualization (drawn by the node) is
- * attached under the frame's bottom edge: the frame's bottom corners are square then, and its
- * bottom border is the line between the two. Under each parameter's chip hangs an "add component"
- * button, shown while the pointer is over the chip or just below it.
+ * the function dropped on it becomes what the function returns. It is resized as a visualization
+ * is, by dragging its right or bottom edge or the corner between them. The body nodes are
+ * ordinary graph nodes, drawn by the node layer on the places this frame's layout gives them. The
+ * host's value leaves from the host node's own output port, at the bottom left, as when the frame
+ * is closed. The host's visualization (drawn by the node) is attached under the frame's bottom
+ * edge: the frame's bottom corners are square then, and its bottom border is the line between the
+ * two. Each parameter's chip is an output port, as a node's: an "add component" button hangs
+ * straight down from it, shown while the pointer is over the chip, its port band or the way down to
+ * the button, and the pointer on the port band (along the chip's bottom edge) shows an arrow stub
+ * under it, from which an edge is dragged.
  */
 const props = defineProps<{ openFrame: OpenFrame }>()
 const emit = defineEmits<{
@@ -154,60 +157,60 @@ const inputs = computed(() =>
     const button = layout.value.inputButtons[index]!
     const buttonRect = Rect.FromCenterSize(
       button,
-      new Vec2(ADD_BUTTON_RADIUS * 2, ADD_BUTTON_RADIUS * 2),
+      new Vec2(INPUT_BUTTON_RADIUS * 2, INPUT_BUTTON_RADIUS * 2),
     ).expand(4)
     return {
       source: input.source.id,
-      chip,
-      start,
       button,
-      // Just below the chip: the pointer leaving the chip downwards towards its button.
-      below: new Rect(
-        new Vec2(chip.left, chip.bottom),
-        new Vec2(chip.width, buttonRect.top - chip.bottom),
-      ),
-      // Where the pointer keeps a shown button: the chip, the room below it and the button.
-      keep: Rect.Bounding(chip, buttonRect),
+      // The stem starts on the row's bottom edge, where the chip's edges start, above the button.
+      stemTop: new Vec2(button.x, start.y),
+      band: layout.value.inputBands[index]!,
+      // Where the pointer shows the button, as a component's port hover area and the approach zone
+      // down to its button do: the chip's column in the row, its port band, the stem and the
+      // button. Each is under its own chip only, so two chips' zones never overlap.
+      zone: Rect.Bounding(chip, layout.value.inputBands[index]!, buttonRect),
     }
   }),
 )
 /**
- * The parameter whose button is shown: the one whose chip, or the room just below it, the pointer
- * is over; it stays while the pointer travels to the button and is over it. Never while an edge is
- * dragged or the component browser is open, as a component's.
+ * The pointer in the scene, for the parameters' buttons and stubs: none while an edge is dragged or
+ * the component browser is open, when a component shows neither.
  */
-const activeInput = ref<number>()
+const pointer = computed(() =>
+  graph.mouseEditedEdge != null || componentBrowserOpened.value ?
+    undefined
+  : (navigator?.sceneMousePos ?? undefined),
+)
+/** The parameter whose button is shown: the one whose zone the pointer is in, or whose button. */
 const overButton = ref<number>()
-watchEffect(() => {
-  const pointer = navigator?.sceneMousePos
-  if (graph.mouseEditedEdge != null || componentBrowserOpened.value || pointer == null) {
-    activeInput.value = undefined
-    return
-  }
-  // A chip under the pointer always takes over. The room below another chip does not while the
-  // pointer is still on its way to the shown button (the button of one chip may hang under the
-  // next chip's column).
-  const onChip = inputs.value.findIndex(({ chip }) => chip.contains(pointer))
-  if (onChip >= 0) {
-    activeInput.value = onChip
-    return
-  }
-  const active = activeInput.value
-  const kept =
-    active != null && (inputs.value[active]?.keep.contains(pointer) || overButton.value === active)
-  if (kept) return
-  const entered = inputs.value.findIndex(({ below }) => below.contains(pointer))
-  activeInput.value = entered >= 0 ? entered : undefined
+const activeInput = computed(() => {
+  const at = pointer.value
+  if (at == null) return undefined
+  const index = inputs.value.findIndex(({ zone }) => zone.contains(at))
+  if (index >= 0) return index
+  return overButton.value != null && overButton.value < inputs.value.length ?
+      overButton.value
+    : undefined
 })
+/**
+ * The parameter whose port band the pointer is on: a stub of its edge is drawn under the pointer
+ * (the suggested edge of a node's output port, `graph.suggestEdgeFromOutput`). A press there is a
+ * press on the chip (the band is part of it, `FrameInputChip`): a drag draws the edge.
+ */
+const bandSource = computed(() => {
+  const at = pointer.value
+  return at && inputs.value.find(({ band }) => band.contains(at))?.source
+})
+graph.suggestEdgeFromOutput(bandSource)
 function createFromParameter(source: AstId, index: number) {
   const button = layout.value.inputButtons[index]
-  activeInput.value = undefined
+  overButton.value = undefined
   if (button) emit('createNodeFromParameter', source, button)
 }
 
 // The dock is on the bottom edge at the right end: its bottom edge is the frame's, and its right
-// edge is the node-icon inset from the frame's right edge. Offsets are from the padding edge, inside
-// the border.
+// edge is clear of the rounded corner (`FRAME_RETURN_INSET` from the frame's right edge). Offsets
+// are from the padding edge, inside the border.
 const dockStyle = {
   right: `${FRAME_RETURN_INSET - FRAME_BORDER_WIDTH}px`,
   bottom: `${-FRAME_BORDER_WIDTH}px`,
@@ -215,114 +218,62 @@ const dockStyle = {
 
 // === Resizing ===
 
-// The grip's hit area is at least `FRAME_GRIP_SIZE` on the screen, whatever the zoom: in scene px it
-// grows as the graph is zoomed out. Only the return chip's inset of it is inside the frame.
-const gripSize = computed(() =>
-  Math.max(FRAME_GRIP_SIZE, FRAME_GRIP_SIZE / (navigator?.scale ?? 1)),
+// As a visualization is resized: by the right edge, the bottom edge and the corner between them
+// (`ResizeHandles`), never by the left edge, which is the host's. With the visualization attached,
+// its right edge continues the frame's (`GraphNode` gives its right handle the frame's width), and
+// the frame's bottom edge is the line between the two.
+const resize = useFrameResize(() => props.openFrame.hostId)
+const handles = useResizeHandles({
+  size: () => layout.value.rect.size,
+  scale: () => navigator?.scale ?? 1,
+})
+handles.onResizingChange((sides) => (sides.right || sides.bottom ? resize.begin() : resize.end()))
+handles.onBoundsChange((bounds, sides) =>
+  resize.step({
+    width: sides.right ? bounds.width : undefined,
+    height: sides.bottom ? bounds.height : undefined,
+  }),
 )
-
-// Out of the bottom-right corner; with the visualization attached under the frame, out of the
-// right edge at the bottom corner instead, beside the visualization (which is drawn over the frame
-// layer and would cover the part below the edge).
-const gripStyle = computed(() => {
-  const size = gripSize.value
-  const outside = -(size - FRAME_RETURN_INSET + FRAME_BORDER_WIDTH)
-  return {
-    width: `${size}px`,
-    height: `${size}px`,
-    right: `${outside}px`,
-    bottom: attached.value ? `${-(size / 2 + FRAME_BORDER_WIDTH)}px` : `${outside}px`,
-  }
-})
-
-// The grip is faint at rest, and clear while the pointer is over the frame or the grip (the frame
-// takes no pointer events itself, so the pointer is followed here).
-const root = useTemplateRef<HTMLElement>('root')
-const pointerOver = ref(false)
-useEvent(window, 'pointermove', (event) => {
-  const rect = root.value?.getBoundingClientRect()
-  if (!rect) return
-  const reach = gripSize.value
-  pointerOver.value =
-    event.clientX >= rect.left &&
-    event.clientX <= rect.right + reach &&
-    event.clientY >= rect.top &&
-    event.clientY <= rect.bottom + reach
-})
-
-const MIN_DRAG_EPSILON = 0.5
-let dragBase: { width: number; height: number } | undefined
-// A resize is one undo step of its own, apart from the one before and after it (the manager merges
-// changes within its capture window): held from the drag's start to its end.
-let releaseUndoStep: (() => void) | undefined
-function endResize() {
-  dragBase = undefined
-  releaseUndoStep?.()
-  releaseUndoStep = undefined
-}
-// A frame closed mid-drag (another client, an undo) removes the grip without a pointer event: the
-// draft and the held step go with it.
-onBeforeUnmount(() => {
-  if (dragBase) graph.setFrameDraftSize(props.openFrame.hostId, undefined)
-  endResize()
-})
-const grip = usePointer((pos, _event, type) => {
-  const host = props.openFrame.hostId
-  const scale = navigator?.scale ?? 1
-  switch (type) {
-    case 'start':
-      releaseUndoStep = module.value.undoManager.holdStep()
-      dragBase = { width: layout.value.rect.width, height: layout.value.rect.height }
-      return
-    case 'move': {
-      if (!dragBase) return
-      const content = layout.value.contentSize
-      graph.setFrameDraftSize(host, {
-        width: Math.max(content.x, dragBase.width + pos.relative.x / scale),
-        height: Math.max(content.y, dragBase.height + pos.relative.y / scale),
-      })
-      return
-    }
-    case 'stop': {
-      const content = layout.value.contentSize
-      const size = layout.value.rect
-      // Back at the content-fit size: automatic again, rather than a user size equal to it.
-      const automatic =
-        Math.abs(size.width - content.x) < MIN_DRAG_EPSILON &&
-        Math.abs(size.height - content.y) < MIN_DRAG_EPSILON
-      graph.setNodeFrameSize(
-        host,
-        automatic ? undefined : { width: size.width, height: size.height },
-      )
-      endResize()
-      return
-    }
-    case 'cancel':
-      graph.setFrameDraftSize(host, undefined)
-      endResize()
-  }
-})
+// A frame closed mid-drag (another client, an undo) removes the handles without a pointer event:
+// the draft and the held step go with it. (This runs before the handles report the drag's end as
+// they unmount, which then finds no drag.)
+onBeforeUnmount(resize.abort)
+// A double-click on an edge makes the frame automatic again: the size that fits its content.
 function resetSize() {
   graph.setNodeFrameSize(props.openFrame.hostId, undefined)
 }
+// While an edge is dragged, a press on the frame's edge is a drop there, not a resize.
+const edgeDragged = computed(() => graph.mouseEditedEdge != null)
 </script>
 
 <template>
   <div
-    ref="root"
     class="GraphFrame define-node-colors"
     :class="{ notRun: notRun || notFound, attached }"
     :style="frameStyle"
     data-testid="function-frame"
     :data-frame-host="openFrame.hostId"
   >
+    <!-- The edges that resize it, first: everything else in the frame is over them. They are not
+         the host's: the pointer does not reach the canvas, and the host is not selected or
+         dragged. -->
+    <div
+      class="resizeHandles"
+      :class="{ edgeDragged }"
+      data-testid="frame-resize-handles"
+      @pointerdown.capture="selection?.deselectAll()"
+      @dblclick.stop="resetSize"
+    >
+      <ResizeHandles right bottom v-on="handles.events" />
+    </div>
     <!-- The call picker stops the pointer from reaching the canvas: the click clears the selection
          as a click on the canvas does, or Delete would act on a node selected before. -->
     <FrameInputButton
       v-for="(input, index) in inputs"
       :key="index"
       :source="input.source"
-      :chipBottom="inFrame(input.start)"
+      :index="index"
+      :stemTop="inFrame(input.stemTop)"
       :center="inFrame(input.button)"
       :visible="activeInput === index"
       @update:hovered="
@@ -372,28 +323,6 @@ function resetSize() {
         testId="frame-return"
       />
     </div>
-    <!-- The grip is in the corner, outside the `return` chip's inset. It is not the host's: the
-         pointer does not reach the canvas, and the host is not selected or dragged. -->
-    <div
-      class="grip"
-      :class="{ over: pointerOver }"
-      data-testid="frame-resize-grip"
-      :style="gripStyle"
-      @pointerdown.capture="selection?.deselectAll()"
-      @dblclick.stop="resetSize"
-      v-on="grip.events"
-    >
-      <!-- Three short diagonal strokes, outside the corner (the part of the grip inside the frame is
-           only the return chip's inset). -->
-      <svg
-        class="gripStrokes"
-        viewBox="0 0 20 20"
-        preserveAspectRatio="xMaxYMax meet"
-        aria-hidden="true"
-      >
-        <path d="M6 17 L17 6 M10 17 L17 10 M14 17 L17 14" />
-      </svg>
-    </div>
   </div>
 </template>
 
@@ -422,6 +351,7 @@ function resetSize() {
 
 .dock {
   position: absolute;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -460,29 +390,32 @@ function resetSize() {
   background: var(--node-group-color, var(--color-node-primary));
 }
 
-.grip {
+.resizeHandles {
+  /* The frame's border box: the handles are measured from its outline. */
   position: absolute;
-  pointer-events: all;
-  cursor: nwse-resize;
-  z-index: 1;
-  color: var(--frame-text-color);
-  opacity: 0.4;
-  transition: opacity 0.15s ease;
-  &.over,
-  &:hover {
-    opacity: 1;
-    color: var(--frame-text-color-active);
+  inset: -2px;
+  z-index: 0;
+  pointer-events: none;
+  /* As wide as a visualization's handles, but all inside the outline: below the frame's bottom
+     edge is the host's output port, whose line and "add component" button must stay pressable. */
+  --resize-handle-inside: calc(
+    var(--visualization-resize-handle-inside) + var(--visualization-resize-handle-outside)
+  );
+  --resize-handle-outside: 0px;
+  /* The corner's handle follows the rounded corner; with the corners square, it fills the corner. */
+  --resize-handle-radius: var(--node-border-radius);
+  &.edgeDragged {
+    display: none;
   }
 }
 
-.gripStrokes {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5px;
-  stroke-linecap: round;
+/* The frame takes no pointer events itself: its handles do (the corner's only on its ring). */
+.resizeHandles :deep(.ResizeHandle:not(.corner)) {
+  pointer-events: auto;
+}
+
+.attached .resizeHandles {
+  --resize-handle-radius: var(--resize-handle-inside);
 }
 
 .notRun .returnChip {

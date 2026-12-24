@@ -107,7 +107,7 @@ test('a frame that goes during a drag leaves no draft behind for when it is open
   const fit = layout().rect.size
   store.setFrameDraftSize(nodeId('host'), { width: fit.x + 300, height: fit.y + 300 })
   await nextTick()
-  // The frame is closed from elsewhere (another client, an undo) while the grip is held.
+  // The frame is closed from elsewhere (another client, an undo) while an edge is held.
   store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
   sync()
   await nextTick()
@@ -117,7 +117,7 @@ test('a frame that goes during a drag leaves no draft behind for when it is open
   expect(layout().rect.size).toEqual(fit)
 })
 
-test('the grip cannot give a size the project would not read: it is clamped, drafted and saved', async () => {
+test('resizing cannot give a size the project would not read: it is clamped, drafted and saved', async () => {
   const { store, nodeId, layout, sync } = setup()
   store.setFrameDraftSize(nodeId('host'), { width: 1e9, height: 300 })
   await nextTick()

@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
+import {
+  INPUT_PORT_BAND_DEPTH,
+  INPUT_PORT_BAND_RISE,
+} from '$/providers/openedProjects/graph/frameLayout'
 import { useGraphSelection } from '@/providers/graphSelection'
 import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
@@ -11,7 +15,10 @@ import type { AstId } from '@/util/ast/abstract'
  * is the function's input, not the node: a click on a chip is not a click on the node (it does not
  * select it, nor start dragging it), and clears the selection, as a click in the frame does. A
  * parameter's chip is its value's output port: dragging from it draws an edge from the parameter,
- * as dragging from a node's output port does. The `return` chip is a port a value is dropped on
+ * as dragging from a node's output port does. Like a node's port it has a band along its bottom
+ * edge (`INPUT_PORT_BAND_RISE` above it to `INPUT_PORT_BAND_DEPTH` below the node's row, part of
+ * the chip): the pointer there shows an arrow stub under it (`GraphFrame`), and a press there is a
+ * press on the chip. The `return` chip is a port a value is dropped on
  * (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
  */
 const selection = useGraphSelection(true)
@@ -55,11 +62,19 @@ function pointermove(event: PointerEvent) {
 function release() {
   press = undefined
 }
+
+// The port band's reach, for the band drawn as part of a parameter's chip.
+const bandStyle = {
+  '--band-rise': `${INPUT_PORT_BAND_RISE}px`,
+  '--band-depth': `${INPUT_PORT_BAND_DEPTH}px`,
+}
 </script>
 
 <template>
   <div
     class="FrameInputChip"
+    :class="{ parameter: source != null }"
+    :style="source != null ? bandStyle : undefined"
     :data-testid="testId"
     :data-input-index="index"
     :data-port="port"
@@ -95,5 +110,20 @@ function release() {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* A parameter's port band, as a node's output port band: from a little above the chip's bottom
+   edge, down through the rest of the node's row under the chip (the chip is centred in it) and
+   `--band-depth` below the row. It takes the pointer as the chip does. */
+.FrameInputChip.parameter {
+  position: relative;
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% - var(--band-rise));
+    height: calc(var(--band-rise) + (var(--node-base-height) - 100%) / 2 + var(--band-depth));
+  }
 }
 </style>

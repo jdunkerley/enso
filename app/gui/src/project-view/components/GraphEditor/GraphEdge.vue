@@ -21,7 +21,7 @@ import { Vec2 } from '@/util/data/vec2'
 import theme from '@/util/theme'
 import { isDef } from '@vueuse/core'
 import { computed, type CSSProperties, ref, useAttrs } from 'vue'
-import { EDGE_ARROW_MARKER_ID } from './GraphEdges.vue'
+import { EDGE_ARROW_MARKER_ID, EDGE_ARROW_SMALL_MARKER_ID } from './GraphEdges.vue'
 
 const selection = useGraphSelection(true)
 const navigator = injectGraphNavigator(true)
@@ -257,8 +257,26 @@ const chipCurve = computed(() => {
   return chipEdgePath(start, target)
 })
 
+/**
+ * The stub on a function frame's parameter chip, as a node's output port draws one: the suggested
+ * edge from the parameter (`graph.outputSuggestedEdge`) while the pointer is on the chip's port band
+ * (`GraphFrame`), a short straight line down from the chip's edge start height to the pointer, where
+ * the arrow head is, at the pointer's x. What of it is in the node's row is behind the node (as a
+ * node's stub is masked by the node). Smaller than a node's: a thinner line and a smaller arrow.
+ */
+const chipStub = computed(() => {
+  if (!isSuggestion.value || !mouseAnchor.value) return undefined
+  if (edge.source == null || !graph.frameInputHosts.has(edge.source)) return undefined
+  const start = sourceOriginPoint.value
+  const end = targetPos.value
+  if (start == null || end == null || !start.isFinite() || !end.isFinite()) return undefined
+  const top = new Vec2(end.x, start.y)
+  return { path: `M ${top.x} ${top.y} L ${end.x} ${end.y}`, points: [top, end] }
+})
+
 /** The edge's bounds in the scene, for its clip paths. */
 const pathBoundingBox = computed(() => {
+  if (chipStub.value) return Rect.FromPoints(...chipStub.value.points)
   if (chipCurve.value) return Rect.FromPoints(...chipCurve.value.points)
   const points = currentJunctionPoints.value?.points
   const origin = sourceOriginPoint.value
@@ -272,6 +290,7 @@ const basePathElements = computed(() => {
 })
 
 const basePath = computed(() => {
+  if (chipStub.value) return chipStub.value.path
   if (chipCurve.value) return chipCurve.value.path
   const pathElements = basePathElements.value
   if (!pathElements) return
@@ -368,7 +387,11 @@ function truncateStrokeToLength(lengthPx: number) {
 const sourceHoverAnimationStyle = computed((): CSSProperties => {
   if (!animateFromSourceHover) return {}
   if (!base.value || !sourceNode.value) return VISIBILITY_HIDDEN
-  const progress = graph.nodeOutputAnimations.get(sourceNode.value)
+  // A function frame's parameter is a port of its own, not of the host node: its port appears with
+  // its "add component" button.
+  const inputProgress =
+    edge.source != null ? graph.frameInputAnimations.get(edge.source) : undefined
+  const progress = inputProgress ?? graph.nodeOutputAnimations.get(sourceNode.value)
   return (
     !progress ? VISIBILITY_HIDDEN
     : progress === 1 ? {}
@@ -427,7 +450,11 @@ const groupAttrs = computed(() => {
   }
 })
 
-const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
+const markerEnd = computed(() =>
+  !arrow ? ''
+  : chipStub.value ? `url(#${EDGE_ARROW_SMALL_MARKER_ID})`
+  : `url(#${EDGE_ARROW_MARKER_ID})`,
+)
 </script>
 
 <template>
@@ -444,7 +471,7 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
           :d="basePath"
           :marker-end="markerEnd"
           class="edge define-node-colors visible"
-          :class="{ ...baseClass, ...colorClasses }"
+          :class="{ ...baseClass, ...colorClasses, stub: chipStub != null }"
           :style="{ ...baseStyle, ...sourceHoverAnimationStyle }"
         />
         <path
@@ -499,6 +526,11 @@ const markerEnd = computed(() => (arrow ? `url(#${EDGE_ARROW_MARKER_ID})` : ''))
 .edge.visible {
   stroke-width: 4;
   stroke-linecap: round;
+}
+
+/* The stub on a parameter chip: a little thinner than a node's. */
+.edge.visible.stub {
+  stroke-width: 3;
 }
 
 .edge.visible.dimmed {
