@@ -73,3 +73,13 @@ test('a label is told from a type name as the lexer tells them: by its first cha
   expect(functionTypeParameters('(\u{10428} : Any) -> Any')).toEqual(['\u{10428}'])
   expect(functionTypeParameters('(Élément : Any) -> Any')).toEqual([undefined])
 })
+
+test("only the standard library's Nothing makes a function optional, not a type of that name elsewhere", () => {
+  expect(functionTypeParameters('(Any -> Any)|Nothing')).toEqual([undefined])
+  expect(functionTypeParameters('(Any -> Any) | Standard.Base.Nothing.Nothing')).toEqual([
+    undefined,
+  ])
+  // A user's own `Nothing` is another type: the argument takes its values too.
+  expect(functionTypeParameters('(Any -> Any) | My.Library.Types.Nothing')).toBeUndefined()
+  expect(functionTypeParameters('My.Library.Types.Nothing | (Any -> Any)')).toBeUndefined()
+})

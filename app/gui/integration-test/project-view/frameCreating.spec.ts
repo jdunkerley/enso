@@ -74,8 +74,24 @@ async function mockCalls(page: Page, calls: Record<string, [name: string, unset:
       locate.graphNodeByBinding(page, binding).locator('.WidgetArgumentName > .name').first(),
     ).toBeVisible()
   }
-  // The old widgets finish leaving (the nodes' widths settle) before anything is pressed.
-  await page.waitForTimeout(600)
+  // The old widgets finish leaving (the nodes' widths settle) before anything is pressed: each
+  // node is as wide as it was a few frames before.
+  const nodes = Object.keys(calls).map((binding) => locate.graphNodeByBinding(page, binding))
+  await expect
+    .poll(async () => {
+      const widths = async () =>
+        Promise.all(nodes.map(async (node) => (await node.boundingBox())?.width))
+      const before = await widths()
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      )
+      const after = await widths()
+      return before.every((width, index) => width != null && width === after[index])
+    })
+    .toBe(true)
 }
 
 const ALL_CALLS: Record<string, [string, number[]]> = {
