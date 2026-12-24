@@ -31,7 +31,7 @@ No gesture exists only inside a frame.
 ### Moving nodes
 
 Body nodes drag and keep their position, like any node. The frame is the larger
-of the size its content needs and the size the user gave it with the grip, so
+of the size its content needs and the size the user gave it by its edges, so
 dragging a node right or down makes the frame grow, and other nodes are pushed
 aside as for any frame growth. A node cannot be dragged out through the frame's
 left or top edge or into the node's row: the drag stops there. Dragging a node
@@ -337,9 +337,9 @@ moved into or out of a function.
 
 ### What stays as it is
 
-- The node's row, the parameter chips, the call picker, the grip, the hidden
-  crossing edges and the host's connection from the bottom border of its box
-  (the frame's, or that of the visualisation attached under it).
+- The node's row, the parameter chips, the call picker, the resizing edges, the
+  hidden crossing edges and the host's connection from the bottom border of its
+  box (the frame's, or that of the visualisation attached under it).
 - Every edit inside the function is an edit of the host's code, so the engine
   runs the host again and answers the selected call again: one run per edit, as
   for an edit to any node. The selected call does not change.

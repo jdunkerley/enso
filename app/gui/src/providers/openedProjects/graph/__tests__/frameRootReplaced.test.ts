@@ -171,7 +171,7 @@ test('an undo that brings an older root back gives the node the frame size of th
   undo.stopCapturing()
   await writeArgument('on_problems', '..Ignore')
   undo.stopCapturing()
-  // The size given by the grip while the argument is there: saved on the root with the argument.
+  // The size given by resizing while the argument is there: saved on the root with the argument.
   store.setNodeFrameSize(host().id, { width: 500, height: 400 })
   await nextTick()
   expect(host().node.frameSize).toEqual({ width: 500, height: 400 })

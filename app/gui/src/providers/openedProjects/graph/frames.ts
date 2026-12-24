@@ -105,7 +105,7 @@ export function useFrames(
   }
 
   /**
-   * The size the user is giving a frame by dragging its grip, before it is saved: it stands for the
+   * The size the user is giving a frame by dragging its edges, before it is saved: it stands for the
    * saved size meanwhile, so the frame (and what it pushes) follows the pointer.
    */
   const draftSizes = shallowReactive(new Map<NodeId, { width: number; height: number }>())
@@ -382,7 +382,7 @@ export function useFrames(
   }
 }
 
-/** A frame size within what is saved: the grip cannot give a size the project would not read. */
+/** A frame size within what is saved: resizing cannot give a size the project would not read. */
 export function clampFrameSize(size: { width: number; height: number }) {
   return {
     width: Math.min(size.width, MAX_FRAME_SIDE),

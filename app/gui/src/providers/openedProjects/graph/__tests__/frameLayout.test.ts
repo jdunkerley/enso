@@ -10,8 +10,7 @@ import {
   CHIP_HEIGHT,
   CONTROLS_GAP,
   DEFAULT_BODY_NODE_SIZE,
-  FRAME_GRIP_OUTSET,
-  FRAME_GRIP_SIZE,
+  FRAME_CORNER_RADIUS,
   FRAME_PADDING_X,
   FRAME_RETURN_INSET,
   HOST_MESSAGE_GAP,
@@ -83,15 +82,18 @@ test("each parameter's add button hangs under its chip, to the right, above the 
   expect(first!.y + ADD_BUTTON_RADIUS).toBeLessThan(layout.body[0]!.y - 9)
 })
 
-test('the return chip is docked on the frame bottom edge at the right end, inset as the icon is', () => {
+test('the return chip is docked on the frame bottom edge at the right end, clear of the corner', () => {
   const layout = frameOf({ body: [{ size: new Vec2(150, 32) }] })
   const chip = layout.returnChip
   expect(chip.width).toBe(chipWidth('return'))
   expect(chip.height).toBe(CHIP_HEIGHT)
-  // Its bottom edge is the frame's, and its right edge is the icon's inset from the frame's right.
+  // Its bottom edge is the frame's, and its right edge is the inset from the frame's right.
   expect(chip.bottom).toBe(layout.rect.bottom)
   expect(layout.rect.right - chip.right).toBe(FRAME_RETURN_INSET)
-  expect(FRAME_RETURN_INSET).toBe(4)
+  // Past the rounded corner's curve (where the bottom edge is still straight), then the icon's
+  // gap: the chip, border included, is inside the frame's outline.
+  expect(FRAME_RETURN_INSET).toBe(FRAME_CORNER_RADIUS + 4)
+  expect(FRAME_RETURN_INSET).toBe(20)
   // The edge from the last body node ends in its top.
   const last = layout.body[0]!
   expect(chip.top).toBeGreaterThan(last.y + 32)
@@ -153,9 +155,14 @@ test("the frame is the larger of what fits its content and the user's size", () 
   expect(smaller.rect.size).toEqual(fit.rect.size)
 })
 
-test("the resize grip hangs out of the corner by the return chip's inset: return cannot cover it", () => {
-  // The part of the grip inside the frame is as wide as the return chip's inset.
-  expect(FRAME_GRIP_SIZE - FRAME_GRIP_OUTSET).toBe(FRAME_RETURN_INSET)
+test("the frame's least width keeps the bottom row: the picker's room, the gap and return", () => {
+  // A narrow node and no body: the bottom row is what sets the width.
+  const layout = frameOf({ hostNode: new Rect(new Vec2(100, 50), new Vec2(60, 32)) })
+  expect(layout.contentSize.x).toBe(
+    FRAME_PADDING_X + 210 + CONTROLS_GAP + chipWidth('return') + FRAME_RETURN_INSET,
+  )
+  // The picker's place still starts inside the left padding, with return where it is docked.
+  expect(layout.returnChip.left - CONTROLS_GAP - 210).toBe(layout.rect.left + FRAME_PADDING_X)
 })
 
 test('an unmeasured body node takes the default size', () => {
@@ -213,7 +220,7 @@ describe("the host's visualization is attached under the frame: one box", () => 
     const layout = frameOf({ hostVisualization: wide })
     expect(layout.rect.width).toBe(wide.x)
     expect(layout.hostVisualization!.width).toBe(wide.x)
-    // It is content: the grip cannot make the frame narrower than it, and back at it the frame is
+    // It is content: resizing cannot make the frame narrower than it, and back at it the frame is
     // automatic again.
     expect(layout.contentSize.x).toBe(wide.x)
     expect(

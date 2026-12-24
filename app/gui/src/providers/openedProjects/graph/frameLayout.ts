@@ -65,17 +65,22 @@ const CREATE_BUTTON_REACH = 75
  */
 const RETURN_GAP = CREATE_BUTTON_REACH + 5
 /**
- * The gap between the node's left edge and its icon (`NODE_CONTENT_PADDING` in `GraphNode.vue`): the
- * `return` chip keeps the same gap from the frame's right edge.
+ * The radius of the frame's corners: the node's (`--node-border-radius`, half of
+ * `--node-base-height`), since the node sits flush in the frame's top-left corner.
  */
-export const FRAME_RETURN_INSET = 4
+export const FRAME_CORNER_RADIUS = 16
 /**
- * The resize grip in the frame's bottom-right corner: a square of this side, hanging
- * `FRAME_GRIP_OUTSET` out of the corner, so that the part inside the frame is the `return` chip's
- * inset and the chip never covers it.
+ * The gap between the node's left edge and its icon (`NODE_CONTENT_PADDING` in `GraphNode.vue`):
+ * where a parameter chip that is not measured yet is estimated to start in the node's row.
  */
-export const FRAME_GRIP_SIZE = 20
-export const FRAME_GRIP_OUTSET = 16
+const NODE_CONTENT_INSET = 4
+/**
+ * From the frame's right edge to the `return` chip's: past the bottom-right corner's curve (the
+ * chip's bottom is the frame's bottom edge, so a chip any nearer pokes out of the rounded corner),
+ * and then the gap between the node's left edge and its icon. The same with the corners square (a
+ * visualization attached under the frame), so that the chip does not move when it is shown.
+ */
+export const FRAME_RETURN_INSET = FRAME_CORNER_RADIUS + NODE_CONTENT_INSET
 /** The largest side of a frame the user can give it: the saved size is read only up to this too. */
 export const MAX_FRAME_SIDE = 20000
 /** The frame's border, inside its rectangle: what the parts docked on its edges are measured past. */
@@ -241,8 +246,8 @@ export interface FrameLayout {
   contentOrigin: Vec2
   /**
    * The `return` chip, docked on the frame's bottom edge at its right end: its bottom edge is the
-   * frame's, and its right edge is the node-icon inset from the frame's right edge. The edge from
-   * the lambda's result ends in the middle of its top edge.
+   * frame's, and its right edge is {@link FRAME_RETURN_INSET} from the frame's right edge, clear of
+   * the rounded corner. The edge from the lambda's result ends in the middle of its top edge.
    */
   returnChip: Rect
   /**
@@ -299,7 +304,7 @@ export function layoutFrame({
   const rowHeight = hostNode.height
   const inputChips = Array.from({ length: inputCount }, (_, index) => {
     const place = inputPlaces?.[index]
-    const left = place?.x ?? FRAME_RETURN_INSET
+    const left = place?.x ?? NODE_CONTENT_INSET
     const width = place?.width ?? chipWidth('')
     return new Rect(origin.add(new Vec2(left, 0)), new Vec2(width, rowHeight))
   })

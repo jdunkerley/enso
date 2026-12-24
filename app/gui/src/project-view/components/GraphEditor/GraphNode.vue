@@ -30,6 +30,7 @@ import GraphNodeComment from '@/components/GraphEditor/GraphNodeComment.vue'
 import GraphNodeMessage from '@/components/GraphEditor/GraphNodeMessage.vue'
 import GraphNodeSubmenu from '@/components/GraphEditor/GraphNodeSubmenu.vue'
 import GraphVisualization from '@/components/GraphEditor/GraphVisualization.vue'
+import { useFrameResize } from '@/components/GraphEditor/frameResize'
 import type { VisualizationResize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import { usePopOutDrag } from '@/components/GraphEditor/popOut/usePopOutDrag'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
@@ -381,6 +382,14 @@ const visualizationPanelTop = computed(() => {
   return frame && frame.rect.bottom - props.node.position.y
 })
 const visualizationAttachedWidth = computed(() => openFrameLayout.value?.rect.width)
+// The attached visualization's right edge is the frame's continued: its right handle resizes the
+// frame, as the frame's own right edge does.
+const frameResize = useFrameResize(nodeId)
+function setFrameWidthResizing(resizing: boolean) {
+  if (resizing) frameResize.begin()
+  else frameResize.end()
+}
+onUnmounted(frameResize.abort)
 /** Where the message starts, from the node's top, when it hangs below a frame's box. */
 const messageStyle = computed(() => {
   const frame = openFrameLayout.value
@@ -773,6 +782,8 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
       v-bind="visualization"
       :panelTop="visualizationPanelTop"
       :attachedWidth="visualizationAttachedWidth"
+      @update:resizingFrameWidth="setFrameWidthResizing"
+      @resizeFrameWidth="frameResize.step({ width: $event })"
       @createNodes="emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />
