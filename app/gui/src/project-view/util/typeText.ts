@@ -95,8 +95,13 @@ function arrowParameters(type: string): (string | undefined)[] | undefined {
   return [...parts.map(parameterLabel), ...(arrowParameters(unwrapBrackets(result)) ?? [])]
 }
 
+/**
+ * Whether the type is the standard library's `Nothing`: written bare or fully qualified. A type of
+ * that name defined elsewhere (`My.Library.Types.Nothing`) is another type.
+ */
 function isNothing(type: string): boolean {
-  return unqualifiedType(unwrapBrackets(type)) === 'Nothing'
+  const name = unwrapBrackets(type)
+  return name === 'Nothing' || name === 'Standard.Base.Nothing.Nothing'
 }
 
 /**

@@ -1,13 +1,12 @@
 /**
  * @file Pinning or resizing the visualization of a function frame's body node lays out its host;
- * the host's own visualization hangs below its frame.
+ * the host's own visualization is attached under its frame.
  */
 import {
   answeredFrameSample,
   callSampleEntry,
   setupFrameStore,
 } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
-import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
@@ -88,8 +87,9 @@ test('the body node is never moved by the layout', () => {
   expect(savedY('roundExpr')).toBeUndefined()
 })
 
-test("the host's own visualization hangs below its open frame, and the node below is pushed clear of both", async () => {
-  const { store, nodeId, savedY } = setup()
+test("the host's own visualization is attached under its open frame, and the node below is pushed clear of both", async () => {
+  const ctx = setup()
+  const { store, nodeId, savedY } = ctx
   // Every part measured: the frame open at load is taken as laid out.
   store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
   await nextTick()
@@ -97,17 +97,22 @@ test("the host's own visualization hangs below its open frame, and the node belo
   const frameBottom = layout().rect.bottom
   expect(savedY('after')).toBeUndefined()
   store.setNodeVisualization(nodeId('host'), { visible: true, height: 200 })
-  // Opening the host's visualization does not move the frame.
+  // The graph database reads the metadata written (the harness does not observe the module).
+  const host = store.db.idFromExternal(nodeId('host'))!
+  store.db.updateMetadata(host, ctx.mod.get(host).nodeMetadata)
+  // Opening the host's visualization does not move the frame: it is attached under it, no gap, at
+  // its width.
   expect(layout().rect.bottom).toBe(frameBottom)
-  expect(layout().hostVisualizationTop).toBe(frameBottom + HOST_VISUALIZATION_GAP)
+  expect(layout().hostVisualization?.top).toBe(frameBottom)
+  expect(layout().hostVisualization?.width).toBe(layout().rect.width)
   const y = savedY('after')
   expect(y).toBeDefined()
-  expect(y!).toBeGreaterThanOrEqual(layout().hostVisualizationTop + 200)
+  expect(y!).toBeGreaterThanOrEqual(frameBottom + 200)
   store.setNodeVisualization(nodeId('host'), { visible: false })
   expect(savedY('after')).toBe(400)
 })
 
-test("the host's edges leave from below its message and visualization, not through them", () => {
+test("the host's edges leave from below its visualization and message, not through them", () => {
   const { store, nodeId, db } = (() => {
     const ctx = setup()
     return { ...ctx, db: ctx.store.db }
@@ -133,7 +138,8 @@ test("the host's edges leave from below its message and visualization, not throu
   // A message wider than the node does not move where the edges start sideways.
   expect(hostSource().center().x).toBe(port.x)
   expect(hostSource().bottom).toBe(layout.bottom)
-  // The visualization under it: the edge starts below the visualization.
+  // The visualization attached under the frame: the port is on its bottom edge, and the edge
+  // starts there, below the message under it.
   db.nodeIdToNode.get(nodeId('host'))!.vis = {
     identifier: null,
     visible: true,
@@ -141,8 +147,35 @@ test("the host's edges leave from below its message and visualization, not throu
     height: 200,
   }
   const after = store.openFrames.get(nodeId('host'))!.layout
-  expect(hostSource().bottom).toBe(after.hostVisualizationTop + 200)
+  expect(after.hostVisualization?.bottom).toBe(after.rect.bottom + 200)
+  expect(hostSource().top).toBe(after.hostVisualization?.bottom)
+  expect(hostSource().bottom).toBe(after.bottom)
+  expect(after.bottom).toBe(after.hostMessageTop + 24)
   expect(hostSource().left).toBeLessThanOrEqual(after.rect.left)
+  // Without the message, the edge starts on the visualization's bottom edge.
+  store.nodeHasMessage.delete(nodeId('host'))
+  expect(hostSource().bottom).toBe(after.rect.bottom + 200)
+})
+
+test("a host's visualization wider than the frame widens it; the frame's extent for the layout leaves it out", () => {
+  const { store, nodeId } = setup()
+  const layout = () => store.openFrames.get(nodeId('host'))!.layout
+  const narrow = layout().rect.width
+  const extent = store.frameSize(nodeId('host'))!
+  store.db.nodeIdToNode.get(nodeId('host'))!.vis = {
+    identifier: null,
+    visible: true,
+    width: narrow + 300,
+    height: 120,
+  }
+  // The frame and the visualization are one box, always as wide.
+  expect(layout().rect.width).toBe(narrow + 300)
+  expect(layout().hostVisualization?.width).toBe(narrow + 300)
+  expect(layout().outline.height).toBe(layout().rect.height + 120)
+  // The extent the displacement adds the visualization to (`nodeBox`) is the frame's alone.
+  expect(store.frameSize(nodeId('host'))).toEqual(extent)
+  // The saved width is the visualization's own, untouched by being shown at the frame's width.
+  expect(store.db.nodeIdToNode.get(nodeId('host'))!.vis?.width).toBe(narrow + 300)
 })
 
 test('a body visualization takes no room while the lambda did not run, as it is not drawn then', () => {

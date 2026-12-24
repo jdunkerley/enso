@@ -68,7 +68,9 @@ removes its line and blanks its uses with `_`, as on the main graph.
 
 ### Adding a node
 
-The same gestures as on the main graph: the `+` under a selected node, Enter,
+The same gestures as on the main graph: the `+` under a selected node (and the
+`+` under a parameter chip, shown while the pointer is over the chip: a click is
+a drop of the chip's edge at the button, a drag draws the chip's edge), Enter,
 double-clicking or dragging out of an output port, and dropping an edge on empty
 space. When the gesture starts from a body node or a parameter chip, or the
 pointer is inside the frame and nothing is selected, the normal component
@@ -76,14 +78,34 @@ browser opens inside the frame and the new line is written into the function.
 The browser offers what is in scope there: the parameters, the body's own
 values, and outside values.
 
-Where the line goes follows the entered-function rule, "the result stays the
-result":
+Where the line goes follows one rule: **adding a component never changes what
+the function returns** (the owner's decision after hand-testing step 4; it
+replaces the first rule, under which a node made from the result became the
+result). Only an explicit action changes it: a value dropped on `return`, an
+edit of the code, the returned line deleted.
 
-- Started from the node that feeds `return`: the new node continues the chain
-  and becomes the result. `item * rate` becomes `scaled = item * rate` and the
-  new last line is `scaled.round`.
+- Started from the node that feeds `return`, a line with no name: the line is
+  given a name where it stands, the new line goes after it, and the function
+  then ends with that bare name, so it returns the same value. From
+  `scaled.round`:
+
+  ```
+  item->
+      scaled = item * rate
+      rounded = scaled.round
+      sum1 = rounded + 2
+      rounded
+  ```
+
+  The returned node stays the same node (its id, place, metadata and
+  visualization); it only gains a name, and `return` is fed by it through the
+  bare name. The new line has a name of its own, like any other line.
+
+- Started from a value the function returns by its name (`rounded` above, or the
+  parameter of `item-> item`): the line goes before that last line.
 - Started from anything else, or from nothing: the line is inserted before the
-  returned line, and `return` is unchanged.
+  returned line, and `return` is unchanged. In a function that returns nothing
+  (its last line is an assignment) it goes at the end.
 
 A one-line lambda (`item-> item * rate`) is rewritten to block form the first
 time it needs a second line.
@@ -211,6 +233,25 @@ After real-engine run 2 and review round 3 of #1005:
   between tokens is not part of it, spacing inside a text is. After a restart an
   edge whose end was lifted to open the browser stays connected.
 
+After the owner's hand test of step 4:
+
+- A new component never changes what the function returns (see the rule at the
+  top of this section). This replaces "continues the result" wherever the notes
+  above use it. A node made from the returned line names that line (a name
+  chosen when the browser opens, replaced by a free one if it was taken
+  meanwhile), goes after it, and the function returns the line by its name. A
+  one-line function becomes a block for it, under the same rules and refusals as
+  for any first line: `item-> item * rate` becomes `scaled = item * rate`, the
+  new line, then `scaled`; `item-> item`, given a line from the `item` chip,
+  becomes the new line and then `item`. Several components created together
+  follow the same rule, whichever of them reads the returned value. One undo
+  removes the whole creation: the new lines, the name and the added last line.
+- The rest is unchanged: the target is still a request decided when the gesture
+  starts and read again when the lines are written; lines that read their source
+  are written only where the name means it, and refused when it is gone. A
+  second creation from the same returned line in one tick reads the line by the
+  name the first gave it and goes before the returned name.
+
 Not built: a node is placed with an estimated width (300 px). A node that turns
 out wider can overlap a neighbour on the same row once measured. In a frame this
 needs a node put at the pointer left of another on its row (a node made from a
@@ -297,7 +338,8 @@ moved into or out of a function.
 ### What stays as it is
 
 - The node's row, the parameter chips, the call picker, the grip, the hidden
-  crossing edges and the host's connection from the frame's bottom border.
+  crossing edges and the host's connection from the bottom border of its box
+  (the frame's, or that of the visualisation attached under it).
 - Every edit inside the function is an edit of the host's code, so the engine
   runs the host again and answers the selected call again: one run per edit, as
   for an edit to any node. The selected call does not change.

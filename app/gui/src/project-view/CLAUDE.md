@@ -275,52 +275,59 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   other. A node is placed with an estimated width (`DEFAULT_NODE_SIZE`); it is
   not placed again once measured (see the spec, "Not built"). `layoutFrame`
   leaves room under the lowest line for its "add component" button
-  (`RETURN_GAP`). The rule is "the result stays the result": nodes made from the
-  value the function returns continue it (the returned line is given a name,
-  chosen when the browser opens, `Usage.sourceName`, and the new line is
-  returned, with no name); any other go before the returned line. A continuation
-  is a **request**: it says which function and which returned expression it
-  continues (`FrameInsertion.lambda`, `.returned`), and `createNodes` reads the
-  function again inside the edit (`functionFrameOf` on the edit's version of the
-  host, then `settleInsertion`). The graph database's frame may be a tick behind
-  (two creations in one handler: the table visualization's "create components")
-  and the browser may have been open while the result changed. Never decide a
-  continuation from `db.getOpenNodeFrame` inside the edit. **A new line reads
-  its source or is not written**: the target says what the nodes are made from
+  (`RETURN_GAP`). The rule is **adding a component never changes what the
+  function returns** (only a drop on `return`, a code edit or deleting the
+  returned line does): new lines go before the returned line, also those made
+  from a value returned by its name. Nodes made from the returned line, which
+  has no name, are `fromResult`: the line is given a name (chosen when the
+  browser opens, `Usage.sourceName`) where it stands, the new lines go after it,
+  and the bare name is appended as the last line (`SettledInsertion`
+  `afterResult`), so the same node feeds `return` through `FrameResult` `name`.
+  Every new line has a name of its own. (`replaceResult`, which makes the last
+  new line the result, is `setFrameResult`'s alone.) `fromResult` is a
+  **request**: it says which function and which returned expression it means
+  (`FrameInsertion.lambda`, `.returned`), and `createNodes` reads the function
+  again inside the edit (`functionFrameOf` on the edit's version of the host,
+  then `settleInsertion`). The graph database's frame may be a tick behind (two
+  creations in one handler: the table visualization's "create components"; the
+  second finds the line named by the first and goes before the returned name)
+  and the browser may have been open while the result changed. Never decide it
+  from `db.getOpenNodeFrame` inside the edit. **A new line reads its source or
+  is not written**: the target says what the nodes are made from
   (`CreationSource`: the name their code reads it by, and the identifier that
   binds it; a returned line has no name yet). Lines that do not read the name go
   before the result and nothing is named. Lines that read it are written only
   where the name means the source: a returned line still there is given the name
-  (continued when still returned; named where it stands, the lines before the
-  result, when not; read by the name it has when named since), and after the
-  lines are inserted `createNodes` checks with the alias analysis of the edit
-  (`graph.usageBindings`) that every reading is bound to the source. A source
-  that is gone, a name another edit took, a line that binds the name again above
-  the new one: the creation is refused with the toast and nothing changes. The
-  same check runs for a node made from a port on the main graph. A read is a
-  **free** occurrence (`freeReads`, the alias analysis of the draft alone): in
-  `item -> item + 1` nothing reads an outer `item`. A name chosen for the
-  returned line that was taken meanwhile is replaced by a free one, in those
-  occurrences only, and not by a name the draft writes. A frame line is given no
-  name written anywhere in the method, bound or read (`graph.namesInMethod`: a
-  name the function reads from outside the method would be shadowed); the same
-  set says whether a chosen name is taken, so another method's locals do not
-  count. `inSameEdit` gets one name fewer than there are nodes when the last one
-  continues the result (it has none). Nothing is written when no expression
-  parses. **A line is looked up among its block's own statements, never by
-  `parent()`** (`statementHolding`): the code editor's change of a line with no
-  name makes a new statement with a new expression and leaves the old ones in
-  the module, still naming the block as their parent, so a draft made from that
-  line is refused (the value is gone), not written onto a statement the block no
-  longer holds. An exception inside the creating edit writes nothing
-  (`ModuleStore.edit` applies an edit only when it returns), is logged, and is
-  told through `onRefused` like any refusal. The target of an open browser is
-  carried over a session replacement (`viewCarryOver.ts`): the frame's function,
-  the source and the continued result, each by its external id and by what it
-  is, because **an external id survives a replacement only for an AST with node
-  metadata** (`module/carryOver.ts`): a lambda, an identifier and a line with no
-  saved place get new ids. The function is the same when it has the id it had or
-  is the same code (`comparableCode`: token by token, text literals verbatim, so
+  (the lines after it, and it returned by that name, when still returned; named
+  where it stands, the lines before the result, when not; read by the name it
+  has when named since), and after the lines are inserted `createNodes` checks
+  with the alias analysis of the edit (`graph.usageBindings`) that every reading
+  is bound to the source. A source that is gone, a name another edit took, a
+  line that binds the name again above the new one: the creation is refused with
+  the toast and nothing changes. The same check runs for a node made from a port
+  on the main graph. A read is a **free** occurrence (`freeReads`, the alias
+  analysis of the draft alone): in `item -> item + 1` nothing reads an outer
+  `item`. A name chosen for the returned line that was taken meanwhile is
+  replaced by a free one, in those occurrences only, and not by a name the draft
+  writes. A frame line is given no name written anywhere in the method, bound or
+  read (`graph.namesInMethod`: a name the function reads from outside the method
+  would be shadowed); the same set says whether a chosen name is taken, so
+  another method's locals do not count. `inSameEdit` gets one name for each new
+  node. Nothing is written when no expression parses. **A line is looked up
+  among its block's own statements, never by `parent()`** (`statementHolding`):
+  the code editor's change of a line with no name makes a new statement with a
+  new expression and leaves the old ones in the module, still naming the block
+  as their parent, so a draft made from that line is refused (the value is
+  gone), not written onto a statement the block no longer holds. An exception
+  inside the creating edit writes nothing (`ModuleStore.edit` applies an edit
+  only when it returns), is logged, and is told through `onRefused` like any
+  refusal. The target of an open browser is carried over a session replacement
+  (`viewCarryOver.ts`): the frame's function, the source and the returned line
+  it is made from, each by its external id and by what it is, because **an
+  external id survives a replacement only for an AST with node metadata**
+  (`module/carryOver.ts`): a lambda, an identifier and a line with no saved
+  place get new ids. The function is the same when it has the id it had or is
+  the same code (`comparableCode`: token by token, text literals verbatim, so
   spacing counts only inside a text). The source is found by its id, else by
   what it was (`CarriedBinding`), never by its name alone: a parameter by its
   place in the function, a node by its name and its expression's code when
@@ -349,24 +356,24 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   with `. round` below), and whenever what was written does not read back as
   meant (`checkFrameBlock`: a block lambda, the same call by callee, argument
   names and values with the function last, and the same lines in the same
-  order). A one-line function continued on its line (`item-> item` becoming
-  `item-> item.round`) is checked the same way and written one space after the
-  arrow (`setRhsSpaced`): `x->x + 1` is `(x->x) + 1`. A new line is indented as
-  its neighbours (`MutableBodyBlock.insert`); indentation is compared in the
-  lexer's columns, a tab being four (`indentColumns` in `ydoc-shared`). A new
-  line's place is saved as a dragged line's is (`graph.newBodyNodePlaces`):
-  never set its absolute position. Paste uses the same target (`pasteTarget` in
-  `GraphEditor.vue`: the frame whose lines are selected, else the one under the
-  pointer); where the pointer is not in that frame the nodes are placed from one
-  `anchor` (where a node made from the selected line goes) plus their copied
-  offsets. Nodes placed together go down until each is clear of every line (at
-  most nodes × lines passes). Pasted nodes' references to each other are renamed
-  in one pass, from the names they were copied with (`afterCreation`), and only
-  after every pasted node has its new name: the nodes come in the order they
-  were selected in, so one may read another that comes after it. For the same
-  reason the lines are written so that each stands below the pasted lines it
-  reads (`inDependencyOrder`); nodes that read none of the others keep their
-  order. **A second press on the port an edge was started from** (`GraphEdges`'s
+  order). A one-line function is never continued on its line: a line made from
+  the parameter `item-> item` returns makes the block `node1 = item.round` /
+  `item`, under the same rules. A new line is indented as its neighbours
+  (`MutableBodyBlock.insert`); indentation is compared in the lexer's columns, a
+  tab being four (`indentColumns` in `ydoc-shared`). A new line's place is saved
+  as a dragged line's is (`graph.newBodyNodePlaces`): never set its absolute
+  position. Paste uses the same target (`pasteTarget` in `GraphEditor.vue`: the
+  frame whose lines are selected, else the one under the pointer); where the
+  pointer is not in that frame the nodes are placed from one `anchor` (where a
+  node made from the selected line goes) plus their copied offsets. Nodes placed
+  together go down until each is clear of every line (at most nodes × lines
+  passes). Pasted nodes' references to each other are renamed in one pass, from
+  the names they were copied with (`afterCreation`), and only after every pasted
+  node has its new name: the nodes come in the order they were selected in, so
+  one may read another that comes after it. For the same reason the lines are
+  written so that each stands below the pasted lines it reads
+  (`inDependencyOrder`); nodes that read none of the others keep their order.
+  **A second press on the port an edge was started from** (`GraphEdges`'s
   `pressedAgainOnPort`: a double click never reaches the port's own handler, the
   edge interaction takes the press) asks for a node from the port, placed as
   with Enter, not at the pointer. The press must hit the port: it is compared
@@ -410,32 +417,51 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   pattern (`updateNodeStructure`, the pattern indexes), and `updateAst` treats a
   pattern that is gone as different from none.
 - **Tidy up** lays out a host with an open frame as one box: its node, its
-  frame, its message and its visualization (`useGraphTidy.tidySize`: the node's
+  frame, its visualization and its message (`useGraphTidy.tidySize`: the node's
   area, which holds all of them once drawn, and the frame's layout down to
   `layout.bottom` until then), so nothing is placed over them. The body nodes
   are left out, and what a lambda captures stays a dependency of the host.
 - **Stacking**: the frame layer (`GraphFrames`, z-index 0) is above the edges'
   overlay (-1) and under the nodes, so an edge crossing the frame never hides
   the stepper or a chip; the frame's tint is faint enough to see it through.
-- **Edges**: a parameter's edges start at its input chip, and the host's value
-  leaves from the host's output port on the frame's **bottom edge**, at the x of
-  the node's own port (`frames.sourceRects`: a zero-height rectangle on the
-  edge, so even a sideways edge starts on it). There is no dot: the port is the
-  node's own band (`GraphNodeOutputPorts` takes the frame's rectangle for a host
-  with an open frame, so the band wraps the whole bottom edge and both corners,
-  and `CreateNodeFromPortButton` hangs from the frame's bottom). It shows by the
-  rules of a node's port, except that hovering the host node does not show it:
-  only the pointer near the frame's bottom edge (its hover area), a dragged
-  suggestion or an unconnected port. The host node shows none of its own. The
-  edge from what the function returns ends in the top of the `return` chip
+- **Edges**: a parameter's edges start at the bottom centre of its input chip
+  (`layout.inputs`, on the row's bottom edge) and are **one cubic curve** each
+  (`chipEdgePath` in `GraphEdge/layout.ts`, used by `GraphEdge` for any edge
+  whose source is a chip: to a port, into `return`, dragged to the pointer): it
+  leaves the chip and reaches the port vertically, so the standard arrow
+  (`orient="0"`) points straight down. There is no stem. Only a target above the
+  chip and close to its column, which one curve cannot reach without doubling
+  back, falls back to the ordinary routing. The host's value leaves from the
+  host's output port on the **bottom edge of its box** (`layout.outline`: the
+  frame, or the visualization attached under it), at the x of the node's own
+  port (`frames.sourceRects`: a zero-height rectangle on the edge, so even a
+  sideways edge starts on it). There is no dot: the port is the node's own band
+  (`GraphNodeOutputPorts` takes `layout.outline` for a host with an open frame,
+  so the band wraps the whole bottom edge and both corners, and
+  `CreateNodeFromPortButton` hangs from it). It shows by the rules of a node's
+  port, except that hovering the host node does not show it: only the pointer
+  near the frame's bottom edge (its hover area), a dragged suggestion or an
+  unconnected port. The host node shows none of its own. The edge from what the
+  function returns ends in the top of the `return` chip
   (`graph.frameOutputEdges`; its end is `graph.frameReturnTargets`, since
   `return` is in no node's row); nothing inside the frame is linked to the
-  host's port. When the host's message (shown in full) or visualization hangs
-  below the frame, the rectangle reaches down past them, so the host's edges
-  never run through them. A parameter chip is its value's output port: pressing
-  it starts an edge (`FrameInputChip`). Other nodes' edges are not routed around
-  a frame: one that runs down the same column (`prices` to a node below the
-  host) passes behind it, as behind any node, and is not the host's edge.
+  host's port. When the host's message (shown in full) hangs below the box, the
+  rectangle reaches down past it, so the host's edges never run through it. A
+  parameter chip is its value's output port: pressing it starts an edge
+  (`FrameInputChip`). Under each chip hangs its **"add component" button**
+  (`FrameInputButton`, drawn by `GraphFrame` at `layout.inputButtons`:
+  `INPUT_BUTTON_OFFSET` from the chip's bottom centre), the look and appear
+  animation of a node's, shown while the pointer (`navigator.sceneMousePos`) is
+  over the chip's column in the row or just below it, and kept while it is in
+  the box from the chip to the button; never while an edge is dragged or the
+  browser is open. It shows whether or not the parameter is used (a node's shows
+  only on an unconnected port). A click emits `createNodeFromParameter` (through
+  `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's centre: the
+  same `CreationTarget` and placement as an edge from the chip dropped there. A
+  drag calls `graph.createEdgeFromOutput` as the chip does. Other nodes' edges
+  are not routed around a frame: one that runs down the same column (`prices` to
+  a node below the host) passes behind it, as behind any node, and is not the
+  host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
@@ -496,9 +522,10 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `frameRowBefore`: the lambda is moved behind its named arguments when it is
   given a second line) (`graph.setFrameInputPlace`, ordinary watcher, post
   flush; a node without an open frame reads nothing). The edges into the body
-  start in a chip's column (`frames.sourceRects`: from the node's top to the
-  bottom of its row). The body nodes start `BODY_TOP_GAP` under the row, stacked
-  in code order. The `return` chip and the call picker (`FrameStepper`, or the
+  start at a chip's bottom centre (`frames.sourceRects`). The body nodes start
+  `BODY_TOP_GAP` under the row (room for the chips' buttons and a clearance
+  above the first node's arrow; the same however many parameters), stacked in
+  code order. The `return` chip and the call picker (`FrameStepper`, or the
   `not run` / `not found` / `calls not reported` labels, with the failed chip
   left of it) are one flex row (`.dock` in `GraphFrame.vue`) docked on the
   frame's bottom edge: `return`'s bottom edge is the frame's, its right edge
@@ -515,25 +542,36 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   the content-fit size (`layout.contentSize`); a double-click clears it. Do not
   put `.stop` on a `pointerdown.capture` handler of an element that also has
   `usePointer`: it stops the target's own bubble-phase listener. There is no
-  output port inside the frame: the port is the band on the bottom edge. Below
-  the frame, in this order: the host's message (`hostMessageTop`,
-  `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP` under the frame; 24px tall, its room
-  kept whether it is shown in full or as an icon, so hovering moves nothing),
-  then the host's own visualization (`hostVisualizationTop`,
-  `HOST_VISUALIZATION_GAP` = 8 under the frame or the message). `layout.bottom`
-  is the bottom of the frame, or of the message when there is one. `GraphNode`
-  draws the message and the visualization there while the frame is open
-  (`GraphVisualization`'s `panelTop`; the message's inline `top`), and as before
-  directly under the node when it is closed. The frame layer is under the nodes,
-  so the node covers the frame's border and tint where they meet.
+  output port inside the frame: the port is the band on the bottom edge of the
+  box. The host's own visualization is **attached under the frame**, the bottom
+  part of the same box (`layout.hostVisualization`: directly under the frame's
+  bottom edge, at its width, left-aligned; `layout.outline` is the two). The
+  layout takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
+  `hostVisualization`) and widens the frame to it (it is part of `contentSize`,
+  so the grip cannot make the frame narrower and saves no size equal to it).
+  `GraphNode` passes `GraphVisualization` the frame's width (`attachedWidth`)
+  and `panelTop` (the frame's bottom): the panel continues the frame's outline
+  (its own border, no top border; the frame's bottom corners are square,
+  `.attached`, and its bottom border is the divider), has only its bottom handle
+  (the width is the frame's grip's; the saved width is never written while
+  open), and the grip hangs out of the frame's right edge beside it (the node
+  layer would cover it below the edge). Under the box the host's message
+  (`hostMessageTop`, `HOST_MESSAGE_GAP` = `NODE_MESSAGE_GAP`; 24px tall, its
+  room kept whether it is shown in full or as an icon, so hovering moves
+  nothing), as under a closed node's visualization. `layout.bottom` is the
+  bottom of the box, or of the message when there is one. Closed, both are drawn
+  as before directly under the node. The frame layer is under the nodes, so the
+  node covers the frame's border and tint where they meet.
 - **One box**: a host with an open frame is one object made of its node, its
-  frame, its message and its visualization. `frames.frameSize` is the extent
-  from the node's top down to `layout.bottom` (frame width by that height), and
-  `displacement.nodeBox` hangs the visualization below it, so the displacement
-  sees the visualization of a host with an open frame appear, change or go like
-  any other. `GraphNode` reports the whole box as the node's rectangle
-  (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
-  view, placement, the MCP areas and tidy up use it.
+  frame, its visualization and its message. `frames.frameSize` is the extent of
+  the node, the frame and the message's room **without the visualization** (laid
+  out with none), and `displacement.nodeBox` adds the visualization's height and
+  takes the wider of the two, which is exactly the drawn box (the frame widens
+  to the visualization), so the displacement sees the visualization of a host
+  with an open frame appear, change or go like any other. `GraphNode` reports
+  the whole box as the node's rectangle (`graph.nodeRects`, so `visibleArea`):
+  selection, dragging, snapping, fit to view, placement, the MCP areas and tidy
+  up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`), the node's natural row
   (`nodeBareSizes` of the host, chips included) and the messages of the body
@@ -578,11 +616,11 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   a body node's value keeps that, as it keeps the type and `methodCall`, so the
   widgets do not change with the step.
 - **The host's message** (an error, a panic or a warning, shown in full or as an
-  icon) hangs under the frame (above, **Frame geometry**); `GraphNode` reports
-  it in `graph.nodeHasMessage`. A message appearing or going changes the frame's
-  extent (`frameSize`) and is laid out like any other growth or shrink; it never
-  moves the frame. `NODE_MESSAGE_GAP` and `NODE_MESSAGE_HEIGHT` repeat what
-  `GraphNodeMessage.vue` and `.afterNode` draw.
+  icon) hangs under the frame's box (above, **Frame geometry**); `GraphNode`
+  reports it in `graph.nodeHasMessage`. A message appearing or going changes the
+  frame's extent (`frameSize`) and is laid out like any other growth or shrink;
+  it never moves the frame. `NODE_MESSAGE_GAP` and `NODE_MESSAGE_HEIGHT` repeat
+  what `GraphNodeMessage.vue` and `.afterNode` draw.
 - **A failed-calls chip** (`FrameFailedChip.vue`, `1 failed`, `2 failed`) sits
   left of the stepper when the accepted sample has `failedCalls > 0`. Display
   only.

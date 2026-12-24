@@ -1036,7 +1036,7 @@ test.describe('Function frames: layout', () => {
     await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
   })
 
-  test("the host's own visualization hangs below its frame and its message", async ({
+  test("the host's own visualization is attached under its frame: one box, the message under it", async ({
     editorPage,
     page,
   }) => {
@@ -1045,33 +1045,55 @@ test.describe('Function frames: layout', () => {
     await frameToggle(result).click()
     await expect(bodyNodes(page)).toHaveCount(2)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
-    await page.waitForTimeout(700)
+    await expect.poll(async () => (await overlap(frame(page), after)).overlaps).toBe(false)
     const afterQuiet = (await box(after)).y
 
     await result.hover()
     await toggleVisualizationButton(result).click()
     const visualization = anyVisualization(result)
     await expect(visualization).toBeVisible()
-    const frameBox = await box(frame(page))
-    const below = async (target: Locator, y: number) => (await box(target)).y >= y
-    await expect.poll(() => below(visualization, frameBox.y + frameBox.height)).toBe(true)
-    expect((await overlap(visualization, frame(page))).overlaps).toBe(false)
+    // Directly under the frame's bottom edge, no gap, at exactly its width, left-aligned with it.
+    const placement = async () => {
+      const f = await box(frame(page))
+      const v = await box(visualization)
+      return {
+        left: Math.round(v.x - f.x),
+        width: Math.round(v.width - f.width),
+        gap: Math.round(v.y - (f.y + f.height)),
+      }
+    }
+    await expect.poll(placement).toEqual({ left: 0, width: 0, gap: 0 })
+    // Its width is the frame's (the frame's grip sets it): only its height has a handle.
+    await expect(visualization.locator('.ResizeHandle.bottom')).toHaveCount(1)
+    await expect(visualization.locator('.ResizeHandle.left, .ResizeHandle.right')).toHaveCount(0)
+    // The host's output port is on the bottom edge of the whole box, below the visualization.
+    const hostId = await result.getAttribute('data-node-id')
+    const port = page.locator(`[data-output-ports-node-id="${hostId}"] .outputPort`)
+    await expect
+      .poll(async () => {
+        const v = await box(visualization)
+        const p = await box(port)
+        return Math.abs(p.y + p.height - (v.y + v.height)) <= 8 && p.width >= v.width
+      })
+      .toBe(true)
     // The node below made room for the visualization.
     await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
     expect((await overlap(frame(page), after)).overlaps).toBe(false)
 
-    // With a message too: the frame, then the message, then the visualization.
+    // A message hangs under the whole box, as under a closed node's visualization.
     await mockExpressionUpdate(page, 'result', {
       payload: { type: 'Panic', message: 'Type error: expected `that` to be Number', trace: [] },
     })
     const message = result.locator('.GraphNodeMessage')
     await expect(message).toBeVisible()
-    const messageBox = await box(message)
-    expect(messageBox.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height)
-    await expect.poll(() => below(visualization, messageBox.y + messageBox.height)).toBe(true)
-    expect((await overlap(message, visualization)).overlaps).toBe(false)
-    await expect.poll(async () => (await overlap(visualization, after)).overlaps).toBe(false)
-    expect((await overlap(message, after)).overlaps).toBe(false)
+    await expect
+      .poll(async () => {
+        const v = await box(visualization)
+        return (await box(message)).y >= v.y + v.height
+      })
+      .toBe(true)
+    expect(await placement()).toEqual({ left: 0, width: 0, gap: 0 })
+    await expect.poll(async () => (await overlap(message, after)).overlaps).toBe(false)
 
     // Hidden again, and the message gone: the node below returns.
     await mockExpressionUpdate(page, 'result', { payload: { type: 'Value' } })
@@ -1080,6 +1102,74 @@ test.describe('Function frames: layout', () => {
     await toggleVisualizationButton(result).click()
     await expect(visualization).toHaveCount(0)
     await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
+  })
+
+  test("a visualization wider than the frame widens it; closed, the node's visualization is as before", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    // The visualization, shown on the closed node, made wider by its right handle.
+    await result.hover()
+    await toggleVisualizationButton(result).click()
+    const visualization = anyVisualization(result)
+    await expect(visualization).toBeVisible()
+    const narrow = await box(visualization)
+    // The handle's part inside the visualization (the rest is clipped by it).
+    const grab = { x: narrow.x + narrow.width - 2, y: narrow.y + narrow.height / 2 }
+    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
+    await page.mouse.move(grab.x, grab.y)
+    await page.mouse.down()
+    await page.mouse.move(grab.x + 150, grab.y, { steps: 5 })
+    await page.mouse.move(grab.x + 300, grab.y, { steps: 5 })
+    await page.mouse.up()
+    await expect
+      .poll(async () => (await box(visualization)).width)
+      .toBeGreaterThan(narrow.width + 250)
+    const closed = await box(visualization)
+
+    // Open: the frame is as wide as the visualization, which is attached under it.
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect
+      .poll(async () => {
+        const f = await box(frame(page))
+        const v = await box(visualization)
+        return [
+          Math.round(f.width - closed.width),
+          Math.round(v.width - f.width),
+          Math.round(v.x - f.x),
+        ]
+      })
+      .toEqual([0, 0, 0])
+
+    // Closed again: the node and its visualization are as they were, at the width it was given.
+    await frameToggle(result).click()
+    await expect(frame(page)).toHaveCount(0)
+    await expect
+      .poll(async () => Math.round((await box(visualization)).width))
+      .toBe(Math.round(closed.width))
+  })
+
+  test("toggling the host's visualization while the frame is open keeps the frame where it is", async ({
+    editorPage,
+    page,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const quiet = await box(frame(page))
+    for (let i = 0; i < 2; i++) {
+      await result.hover()
+      await toggleVisualizationButton(result).click()
+      await expect(anyVisualization(result)).toBeVisible()
+      expect(await box(frame(page))).toEqual(quiet)
+      await result.hover()
+      await toggleVisualizationButton(result).click()
+      await expect(anyVisualization(result)).toHaveCount(0)
+      expect(await box(frame(page))).toEqual(quiet)
+    }
   })
 
   test('a frame, with its controls, is drawn above the edges', async ({ editorPage, page }) => {
@@ -2319,7 +2409,7 @@ test.describe('Function frames: the node is the frame header', () => {
     const nodeBox = await box(node)
     const hostId = await node.getAttribute('data-node-id')
     const bodyId = await bodyNodes(page).first().getAttribute('data-node-id')
-    const paths: { x: number; y: number }[][] = await page
+    const edges: { points: { x: number; y: number }[]; d: string }[] = await page
       .locator(`.GraphEdge[data-source-node-id="${hostId}"][data-target-node-id="${bodyId}"]`)
       .evaluateAll((groups) =>
         groups.map((group) => {
@@ -2331,23 +2421,32 @@ test.describe('Function frames: the node is the frame header', () => {
             const p = path.getPointAtLength((length * i) / 400).matrixTransform(matrix)
             points.push({ x: p.x, y: p.y })
           }
-          return points
+          return { points, d: path.getAttribute('d') ?? '' }
         }),
       )
-    paths.sort((a, b) => a[0]!.x - b[0]!.x)
+    edges.sort((a, b) => a.points[0]!.x - b.points[0]!.x)
     const chips = await Promise.all((await frameInputs(node).all()).map(box))
     chips.sort((a, b) => a.x - b.x)
-    return { paths, chips, rowBottom: nodeBox.y + nodeBox.height }
+    return {
+      paths: edges.map((edge) => edge.points),
+      data: edges.map((edge) => edge.d),
+      chips,
+      rowBottom: nodeBox.y + nodeBox.height,
+    }
   }
 
   /**
-   * Every edge from a parameter is seen to come from its own chip: it leaves the chip's bottom
-   * centre, goes down in view for a clear distance, and only then turns towards its port. Nothing
-   * of it runs sideways behind the node's row.
+   * Every edge from a parameter is seen to come from its own chip: one smooth curve (an SVG cubic,
+   * with no straight segment and no corner) that leaves the chip's bottom centre straight down and
+   * arrives at its port straight down. Nothing of it runs sideways behind the node's row.
    */
   async function expectEdgesAtChips(page: Page, node: Locator, count: number) {
     await expect.poll(async () => (await parameterEdges(page, node)).paths.length).toBe(count)
-    const { paths, chips, rowBottom } = await parameterEdges(page, node)
+    const { paths, data, chips, rowBottom } = await parameterEdges(page, node)
+    for (const d of data) {
+      expect(d, 'one cubic curve').toMatch(/^M [-\d.e]+ [-\d.e]+ C( [-\d.e]+){6}$/)
+      expect(d, 'no line segment, arc or corner').not.toMatch(/[LlHhVvAa]/)
+    }
     expect(chips).toHaveLength(count)
     for (const [index, path] of paths.entries()) {
       const chip = chips[index]!
@@ -2363,26 +2462,29 @@ test.describe('Function frames: the node is the frame header', () => {
           expect(inChip(p.x), 'down under the chip').toBe(true)
         // (b) nothing outside the chip's column is at or above the row's bottom: no sideways run
         // behind the row.
-        if (!inChip(p.x)) expect(p.y, 'no run behind the row').toBeGreaterThan(rowBottom + 10)
+        if (!inChip(p.x)) expect(p.y, 'no run behind the row').toBeGreaterThan(rowBottom)
       }
+      // It leaves the chip and arrives at the port vertically: its first and last steps are
+      // (nearly) straight down.
+      const [a, b] = [path[0]!, path[4]!]
+      const [y, z] = [path[path.length - 5]!, path[path.length - 1]!]
+      expect(b.y - a.y, 'leaves downwards').toBeGreaterThan(0)
+      expect(Math.abs(b.x - a.x), 'leaves vertically').toBeLessThan((b.y - a.y) * 0.2)
+      expect(z.y - y.y, 'arrives downwards').toBeGreaterThan(0)
+      expect(Math.abs(z.x - y.x), 'arrives vertically').toBeLessThan((z.y - y.y) * 0.2)
     }
-    // The connection is seen: just below each chip there is its stem, and no node covers the point
-    // (elements that take no pointer are not in `elementsFromPoint`, so the boxes are compared).
+    // The connection is seen: just below each chip no node covers the edge (elements that take no
+    // pointer are not in `elementsFromPoint`, so the boxes are compared).
     for (const chip of chips) {
-      const seen = await page.evaluate(
-        ({ x, y }) => {
-          const covers = (el: Element) => {
+      const covered = await page.evaluate(
+        ({ x, y }) =>
+          [...document.querySelectorAll('.GraphNode')].some((el) => {
             const r = el.getBoundingClientRect()
             return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-          }
-          return {
-            stem: [...document.querySelectorAll('.stem')].some(covers),
-            node: [...document.querySelectorAll('.GraphNode')].some(covers),
-          }
-        },
+          }),
         { x: chip.x + chip.width / 2, y: rowBottom + 6 },
       )
-      expect(seen).toEqual({ stem: true, node: false })
+      expect(covered, 'the edge below the chip is in view').toBe(false)
     }
   }
 

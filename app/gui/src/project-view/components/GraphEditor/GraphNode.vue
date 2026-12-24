@@ -95,9 +95,9 @@ const nodeExecution = useNodeExecution()
 const nodeId = computed(() => asNodeId(props.node.rootExpr.externalId))
 const primaryApplication = computed(() => props.node.primaryApplication)
 /**
- * The layout of the node's function frame, when it is open. The frame is attached to the node, and
- * the node's message and visualization hang below it: they describe the result of the whole call,
- * which leaves the frame through its output port.
+ * The layout of the node's function frame, when it is open. The frame is attached to the node, the
+ * node's visualization is attached under the frame (one box), and its message hangs below that:
+ * they describe the result of the whole call, which leaves the box through its output port.
  */
 const openFrameLayout = computed(() => graph.openFrames.get(nodeId.value)?.layout)
 /**
@@ -238,8 +238,8 @@ const visibleMessage = computed(() =>
 const hiddenMessage = computed(() =>
   frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
 )
-// Under an open function frame, the message hangs between the frame and the visualization. Its
-// room is kept whether it is shown in full or as an icon (the icon expands when the node is
+// Under an open function frame, the message hangs under the frame's box (its visualization
+// included), as under a closed node's visualization. Its room is kept whether it is shown in full or as an icon (the icon expands when the node is
 // hovered), so the graph store lays out around it and hovering moves nothing.
 watch(
   // Only where the layout reads it (a host with a frame, a line of a body).
@@ -372,12 +372,16 @@ const {
   emit,
   onResizingChange: setVisualizationResizing,
 })
-/** Where the visualization's panel starts, from the node's top, when it hangs below a frame. */
+/**
+ * Where the visualization's panel starts, from the node's top, when the frame is open: directly
+ * under the frame's bottom edge, at the frame's width (the frame is at least as wide as it needs).
+ */
 const visualizationPanelTop = computed(() => {
   const frame = openFrameLayout.value
-  return frame && frame.hostVisualizationTop - props.node.position.y
+  return frame && frame.rect.bottom - props.node.position.y
 })
-/** Where the message starts, from the node's top, when it hangs below a frame. */
+const visualizationAttachedWidth = computed(() => openFrameLayout.value?.rect.width)
+/** Where the message starts, from the node's top, when it hangs below a frame's box. */
 const messageStyle = computed(() => {
   const frame = openFrameLayout.value
   if (!frame) return undefined
@@ -481,9 +485,9 @@ watchEffect(() => {
   const vizWidth = vizInRect ? visualizationWidth.value : 0
   const vizShown = vizInRect ? vizHeight.value : 0
   const frame = openFrameLayout.value
-  // With its function frame open, the node, the frame attached to it, the message under the frame
-  // and the visualization under that are one box: what selection, dragging, snapping, fitting to
-  // the view and tidy up see of the node.
+  // With its function frame open, the node, the frame attached to it, the visualization attached
+  // under the frame and the message under that are one box: what selection, dragging, snapping,
+  // fitting to the view and tidy up see of the node.
   const newRect = new Rect(
     props.node.position,
     hostBoxSize({
@@ -532,7 +536,7 @@ const nodeHeightOverridden = computed(() => props.node.height != null)
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
-    // Open, the visualization hangs below the frame and sizes itself: the node is the frame's width.
+    // Open, the visualization is attached under the frame at its width: the node is the frame's width.
     minWidth: openFrameLayout.value ? undefined : `${visualizationWidth.value ?? 200}px`,
     // With its frame open the node spans the frame: its left, top and right edges are the frame's.
     // Its natural width is measured from its widgets, which keep theirs (see `nodeDomSize`).
@@ -768,6 +772,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
     <GraphVisualization
       v-bind="visualization"
       :panelTop="visualizationPanelTop"
+      :attachedWidth="visualizationAttachedWidth"
       @createNodes="emit('createNodes', $event)"
       @click.capture="setSoleSelected"
     />

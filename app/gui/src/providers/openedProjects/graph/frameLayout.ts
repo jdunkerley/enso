@@ -11,14 +11,13 @@ import { Vec2 } from '@/util/data/vec2'
 export const NODE_MESSAGE_GAP = 5
 export const NODE_MESSAGE_HEIGHT = 24
 /**
- * From the frame's bottom to the host's message under it: as far as a message hangs under a node,
- * whose output port band (up to 6px wide, centred on its outline) the message clears the same way.
+ * From the bottom of the host's box (the frame, or the visualization attached under it) to the
+ * host's message under it: as far as a message hangs under a node, whose output port band (up to
+ * 6px wide, centred on its outline) the message clears the same way.
  */
 export const HOST_MESSAGE_GAP = NODE_MESSAGE_GAP
 /** Inner horizontal padding of the frame, left of the body nodes' indent. */
 export const FRAME_PADDING_X = 16
-/** From the frame's bottom (or the host's message under it) to the host's visualization. */
-export const HOST_VISUALIZATION_GAP = 8
 /** The height of the call picker (and of the labels and the failed chip beside it). */
 export const STEPPER_HEIGHT = 24
 /**
@@ -30,24 +29,21 @@ const CONTROLS_WIDTH = 210
 export const CONTROLS_GAP = 8
 export const CHIP_HEIGHT = 24
 /**
- * How far below the node's row a parameter's edge starts: a short stem (drawn by `GraphFrame`) goes
- * down from the chip's bottom centre to this point, where the ordinary edge routing takes over, so
- * the edge's whole run (its turn towards the port it feeds) is in view below the row, not behind it.
+ * Where a parameter's "add component" button hangs, from the bottom centre of its chip (on the
+ * bottom edge of the node's row) to the button's centre: to the right, so that it is clear of the
+ * edges leaving the chip, and below the row, above the first body node.
  */
-export const FRAME_STEM = 14
+export const INPUT_BUTTON_OFFSET = new Vec2(60, 34)
+/** The radius of an "add component" button (`CreateNodeFromPortButton.vue`). */
+export const ADD_BUTTON_RADIUS = 10
 /**
- * Each further parameter's stem is this much longer than the one before it, so that the edges turn
- * at different heights: two edges from neighbouring chips running the same way do not share a
- * horizontal run (which would hide which chip feeds which port).
+ * Room under the node's row before the first body node: the parameters' "add component" buttons
+ * hang in it ({@link INPUT_BUTTON_OFFSET}, down to the button's bottom), with the same clearance
+ * again above the body node's input arrow (9 px above the node). The edges from the chips are
+ * single curves from the row's bottom edge to the port they feed, which need no more room than
+ * that.
  */
-export const FRAME_STEM_STAGGER = 8
-/**
- * Room under the node's row for the stems and edges from the parameter chips into the first body node:
- * the edge starts `FRAME_STEM` below the row, and the target's arrow is 9 px above the node, so this
- * leaves the edge the `min_approach_height` (32) it needs for a single turn (a shorter one makes it
- * run sideways first, in an S).
- */
-export const BODY_TOP_GAP = 60
+export const BODY_TOP_GAP = INPUT_BUTTON_OFFSET.y + ADD_BUTTON_RADIUS + 16
 /** Room between stacked body nodes for the edges between them. */
 const BODY_GAP = 40
 /** Body nodes are indented, so that an edge from a chip bends into them. */
@@ -111,31 +107,29 @@ const EPS = 1e-6
 
 /**
  * The size of a host node's box as the graph sees it (selection, fitting to the view, tidy up): the
- * node, and with its frame open the frame, the message hanging under it (which may be wider than
- * the frame) and the visualization under that.
+ * node with its visualization, and with its frame open the frame, the visualization attached under
+ * it (both as wide as the frame, see {@link layoutFrame}) and the message hanging under them (which
+ * may be wider than the frame). With the frame open the visualization is the layout's, laid out
+ * from its metadata: the drawn one (`visualizationWidth`, `visualizationHeight`) counts only for a
+ * closed node.
  */
 export function hostBoxSize(options: {
   nodeSize: Vec2
   nodeTop: number
   visualizationWidth: number
   visualizationHeight: number
-  frame: Pick<FrameLayout, 'rect' | 'bottom' | 'hostVisualizationTop'> | undefined
+  frame: Pick<FrameLayout, 'rect' | 'bottom'> | undefined
   messageWidth: number | undefined
 }): Vec2 {
   const { nodeSize, nodeTop, visualizationWidth, visualizationHeight, frame, messageWidth } =
     options
-  const width = Math.max(
-    nodeSize.x,
-    visualizationWidth,
-    frame?.rect.width ?? 0,
-    frame ? (messageWidth ?? 0) : 0,
-  )
-  const height =
-    frame ?
-      (visualizationHeight > 0 ? frame.hostVisualizationTop + visualizationHeight : frame.bottom) -
-      nodeTop
-    : nodeSize.y + visualizationHeight
-  return new Vec2(width, height)
+  if (frame) {
+    return new Vec2(
+      Math.max(nodeSize.x, frame.rect.width, messageWidth ?? 0),
+      frame.bottom - nodeTop,
+    )
+  }
+  return new Vec2(Math.max(nodeSize.x, visualizationWidth), nodeSize.y + visualizationHeight)
 }
 
 /** Width of a chip showing `name`, until it is measured. */
@@ -148,14 +142,20 @@ export interface FrameLayoutInput {
   /**
    * The host node's box in its natural size (the width its row's content needs, not the frame's),
    * without its visualization: with the frame open the node spans the frame and is its header. The
-   * host's visualization hangs below the frame.
+   * host's visualization is attached below the frame.
    */
   hostNode: Rect
   /**
-   * Whether the host has a message. It hangs under the frame, above the host's visualization; its
-   * height is reserved whether or not it is expanded, so hovering the host moves nothing.
+   * Whether the host has a message. It hangs under the frame and the visualization attached to it;
+   * its height is reserved whether or not it is expanded, so hovering the host moves nothing.
    */
   hostMessage?: boolean | undefined
+  /**
+   * The size the host's own visualization is drawn at when it is shown (`visualizationSize`), else
+   * undefined. It is attached under the frame, as the bottom part of the same box: the frame is at
+   * least as wide as it, and it takes the frame's width.
+   */
+  hostVisualization?: Vec2 | undefined
   /** The number of parameter chips: they sit in the node's row. */
   inputCount: number
   /**
@@ -212,12 +212,17 @@ export interface FrameLayout {
   /** From the frame's right edge to the right edge of the call picker's place: left of `return`. */
   controlsRight: number
   /**
-   * One point (an empty rectangle) per parameter chip, where its edges start: the end of the chip's
-   * stem, `FRAME_STEM` below the bottom centre of the chip (the bottom edge of the node's row).
+   * One point (an empty rectangle) per parameter chip, where its edges start: the bottom centre of
+   * the chip, on the bottom edge of the node's row. An edge leaves it downwards, in one curve.
    */
   inputs: Rect[]
-  /** The length of each parameter's stem, from the bottom of its chip to where its edge starts. */
-  inputStems: number[]
+  /**
+   * The column of each parameter chip in the node's row: its left and right edges, from the node's
+   * top to the bottom of the row (the chip's own height is not measured).
+   */
+  inputChips: Rect[]
+  /** The centre of each parameter's "add component" button, under its chip and to the right. */
+  inputButtons: Vec2[]
   /**
    * One position (top-left) per body node: where it is drawn. A node with a saved place is drawn
    * there, or below it when a line above has grown into it (see {@link layoutFrame}).
@@ -240,14 +245,16 @@ export interface FrameLayout {
    * the lambda's result ends in the middle of its top edge.
    */
   returnChip: Rect
-  /** The top of the host's message, under the frame. */
-  hostMessageTop: number
-  /** The top of the host's visualization, under the frame and the host's message. */
-  hostVisualizationTop: number
   /**
-   * The bottom of what hangs from the host above its visualization: the frame, and the host's
-   * message when it has one.
+   * The host's visualization, when it is shown: attached directly under the frame's bottom edge, as
+   * wide as the frame and left-aligned with it.
    */
+  hostVisualization: Rect | undefined
+  /** The frame with the visualization attached under it: one box, with one outline. */
+  outline: Rect
+  /** The top of the host's message, under the frame and its visualization. */
+  hostMessageTop: number
+  /** The bottom of the host's box: the frame, its visualization and the host's message. */
   bottom: number
 }
 
@@ -273,13 +280,16 @@ export interface FrameLayout {
  * the frame's bottom edge, `return` at the right end. The frame is at least as wide as the node's
  * natural content, as its body nodes and as the bottom row, and at least as
  * tall as the body with `return`; the user's size can only make it larger. The host's output port
- * is on the frame's bottom edge, under the node's own port's x; nothing inside the frame is linked
- * to it. The host's message and visualization hang below the frame, in that order: they describe
- * the result of the whole call.
+ * is on the bottom edge of the box, under the node's own port's x; nothing inside the frame is
+ * linked to it. The host's visualization is attached under the frame as the bottom part of the same
+ * box: as wide as the frame, which widens to the visualization when it needs more. The host's
+ * message hangs below the box, as under a closed node's visualization. Both describe the result of
+ * the whole call.
  */
 export function layoutFrame({
   hostNode,
   hostMessage,
+  hostVisualization,
   inputCount,
   inputPlaces,
   body,
@@ -287,18 +297,20 @@ export function layoutFrame({
 }: FrameLayoutInput): FrameLayout {
   const origin = hostNode.pos
   const rowHeight = hostNode.height
-  const stemLength = (index: number) => FRAME_STEM + FRAME_STEM_STAGGER * index
-  const inputs = Array.from({ length: inputCount }, (_, index) => {
+  const inputChips = Array.from({ length: inputCount }, (_, index) => {
     const place = inputPlaces?.[index]
-    // A point below the chip's bottom centre, at the end of its stem: an edge leaves from it and is
-    // routed from there to the port it feeds, as from an output port, all in view under the row.
-    // (A rectangle as wide as the chip would let the edge leave anywhere along it, at the x nearest
-    // its target.)
-    const x = (place?.x ?? FRAME_RETURN_INSET) + (place?.width ?? chipWidth('')) / 2
-    return new Rect(origin.add(new Vec2(x, rowHeight + stemLength(index))), Vec2.Zero)
+    const left = place?.x ?? FRAME_RETURN_INSET
+    const width = place?.width ?? chipWidth('')
+    return new Rect(origin.add(new Vec2(left, 0)), new Vec2(width, rowHeight))
   })
+  // The chip's bottom centre: an edge leaves it downwards and curves to the port it feeds. (A
+  // rectangle as wide as the chip would let the edge leave anywhere along it.)
+  const inputs = inputChips.map(
+    (chip) => new Rect(new Vec2(chip.center().x, chip.bottom), Vec2.Zero),
+  )
+  const inputButtons = inputs.map((input) => input.pos.add(INPUT_BUTTON_OFFSET))
   // Relative to the frame's top edge, which is the node's.
-  const bodyTop = rowHeight + BODY_TOP_GAP + FRAME_STEM_STAGGER * Math.max(0, inputCount - 1)
+  const bodyTop = rowHeight + BODY_TOP_GAP
   const boxSize = ({ size, hasMessage, messageWidth }: FrameLayoutBodyNode) => {
     const node = size ?? DEFAULT_BODY_NODE_SIZE
     return new Vec2(
@@ -346,7 +358,7 @@ export function layoutFrame({
   const bottomRow =
     FRAME_PADDING_X + CONTROLS_WIDTH + CONTROLS_GAP + returnWidth + FRAME_RETURN_INSET
   const contentSize = new Vec2(
-    Math.max(hostNode.width, bodyRight + FRAME_PADDING_X, bottomRow),
+    Math.max(hostNode.width, bodyRight + FRAME_PADDING_X, bottomRow, hostVisualization?.x ?? 0),
     bodyBottom + RETURN_GAP + CHIP_HEIGHT,
   )
   const size = new Vec2(
@@ -358,21 +370,27 @@ export function layoutFrame({
     new Vec2(size.x - FRAME_RETURN_INSET - returnWidth, size.y - CHIP_HEIGHT),
     new Vec2(returnWidth, CHIP_HEIGHT),
   )
-  const hostMessageTop = rect.bottom + HOST_MESSAGE_GAP
-  const bottom = hostMessage ? hostMessageTop + NODE_MESSAGE_HEIGHT : rect.bottom
+  const visualization =
+    hostVisualization &&
+    new Rect(new Vec2(rect.left, rect.bottom), new Vec2(rect.width, hostVisualization.y))
+  const outline = visualization ? Rect.Bounding(rect, visualization) : rect
+  const hostMessageTop = outline.bottom + HOST_MESSAGE_GAP
+  const bottom = hostMessage ? hostMessageTop + NODE_MESSAGE_HEIGHT : outline.bottom
   return {
     rect,
     contentSize,
     controlsTop: rect.bottom - STEPPER_HEIGHT,
     controlsRight: FRAME_RETURN_INSET + returnWidth + CONTROLS_GAP,
     inputs,
-    inputStems: inputs.map((_, index) => stemLength(index)),
+    inputChips,
+    inputButtons,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     places: places.map((place) => place.sub(new Vec2(0, rowHeight))),
     contentOrigin: origin.add(new Vec2(0, rowHeight)),
     returnChip: new Rect(origin.add(returnRelative.pos), returnRelative.size),
+    hostVisualization: visualization,
+    outline,
     hostMessageTop,
-    hostVisualizationTop: bottom + HOST_VISUALIZATION_GAP,
     bottom,
   }
 }

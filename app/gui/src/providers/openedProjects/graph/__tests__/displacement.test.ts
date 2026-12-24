@@ -3,7 +3,6 @@ import {
   nodeBox,
   type NodeChange,
 } from '$/providers/openedProjects/graph/displacement'
-import { HOST_VISUALIZATION_GAP } from '$/providers/openedProjects/graph/frameLayout'
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import { Vec2 } from '@/util/data/vec2'
@@ -240,14 +239,14 @@ test('an open frame is measured from the node top, and widens the box', () => {
   })
 })
 
-test("with a frame open, the host's visualization hangs below the frame", () => {
+test("with a frame open, the host's visualization is attached under the frame, at least as wide", () => {
   const vis = { ...SHOWN, width: 300, height: 150 }
   const viz = visualizationSize(300, 150, 100)
   expect(nodeBox(new Vec2(0, 0), new Vec2(100, 32), vis, new Vec2(240, 132))).toEqual({
     left: 0,
     top: 0,
     right: Math.max(240, viz.x),
-    bottom: 132 + HOST_VISUALIZATION_GAP + viz.y,
+    bottom: 132 + viz.y,
   })
 })
 
@@ -259,7 +258,7 @@ test("a host's visualization opening under an open frame pushes the node below t
   g.change('A', { frame: new Vec2(240, 232) })
   expect(g.y('B')).toBe(300)
   g.change('A', { vis: { ...SHOWN, height: 150 } })
-  expect(g.y('B')).toBeGreaterThanOrEqual(232 + HOST_VISUALIZATION_GAP + 150)
+  expect(g.y('B')).toBeGreaterThanOrEqual(232 + 150)
   g.change('A', { vis: { ...SHOWN, visible: false } })
   expect(g.y('B')).toBe(300)
 })

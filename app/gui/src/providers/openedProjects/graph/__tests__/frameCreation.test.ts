@@ -197,25 +197,74 @@ test('a node created in a block-form body goes before the returned line', async 
   )
 })
 
-test('a node created from the returned node continues it: the line gains a name, the new line is returned', async () => {
+test('a node created from the returned node does not change the result: the line gains a name, the function returns it by that name', async () => {
   const { creation, at, code, nodeId, store, frame } = await frameOf(BLOCK, {
     round: 'gross.round',
   })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
         gross = item * 2
         node1 = gross.round
-        node1.abs`),
+        node2 = node1.abs
+        node1`),
   )
   await nextTick()
-  // The line that was returned is the same node, now named; the new node is what is returned.
+  // The line that was returned is the same node, now named, and still what the function returns:
+  // by its bare name, the edge into `return`, not a node.
+  expect(frame().body.map((line) => line.externalId)).toHaveLength(3)
   expect(frame().body.map((line) => line.externalId)[1]).toBe(returned)
-  expect(frame().result).toMatchObject({ kind: 'node' })
-  expect(frame().output?.expression.code()).toBe('node1.abs')
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'node1' })
+  expect(store.frameOutputEdges.map((edge) => edge.source)).toEqual([
+    store.db.nodeIdToNode.get(returned)?.pattern?.id,
+  ])
+})
+
+test('the node that stays returned keeps its place; the new one is the next line down its column', async () => {
+  const { creation, created, positionOf, nodeId, store, placeOf } = await measuredBlock()
+  const returned = nodeId('round')
+  const before = placeOf('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  creation.createNodes(
+    [{ placement: { type: 'source', node: returned }, expression: 'node1.abs' }],
+    undefined,
+    target,
+  )
+  await nextTick()
+  await nextTick()
+  expect(created).toHaveLength(1)
+  expect(positionOf(created[0]!)).toEqual({ x: before.x, y: before.y + 32 + 40, inFrame: true })
+  expect(placeOf('round')).toEqual(before)
+  expect(positionOf(returned)).toEqual({ ...before.xy(), inFrame: true })
+})
+
+test('nodes created together from the returned node all go after it, and the result stays', async () => {
+  const { creation, at, code, nodeId, store, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  // Only the first reads the returned value: none has to be last.
+  creation.createNodes(
+    [
+      { placement: at(60, 200), expression: 'node1.abs' },
+      { placement: at(60, 260), expression: 'item + 3' },
+    ],
+    undefined,
+    target,
+  )
+  expect(refused).toEqual([])
+  expect(code()).toBe(
+    method(`prices.map item->
+        gross = item * 2
+        node1 = gross.round
+        node2 = node1.abs
+        sum1 = item + 3
+        node1`),
+  )
 })
 
 test('a node created from a line that is not returned, or from a parameter, goes before the returned line', async () => {
@@ -225,7 +274,7 @@ test('a node created from a line that is not returned, or from a parameter, goes
   const gross = nodeId('gross')
   const grossPort = store.db.getNodeFirstOutputPort(gross)
   const fromLine = creation.targetFrom(grossPort, gross)
-  // Neither continues the result; each says what the new node is made from, by its name.
+  // Neither is made from the result; each says what the new node is made from, by its name.
   expect(fromLine).toEqual({
     block: { kind: 'frame', host: hostId },
     insertion: undefined,
@@ -278,19 +327,26 @@ test('a one-line lambda is rewritten to block form when it gets a second line', 
   expect(frame().body.map((line) => line.externalId)[1]).toBe(nodeId('body'))
 })
 
-test('a one-line lambda continued from its expression: the expression is named, the new line returned', async () => {
-  const { creation, at, code, nodeId, store } = await frameOf('prices.map item-> item * 2', {
+test('a one-line lambda added to from its expression: the expression is named, and still returned by that name', async () => {
+  const { creation, at, code, nodeId, store, frame } = await frameOf('prices.map item-> item * 2', {
     body: 'item * 2',
   })
   const body = nodeId('body')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(body), body)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'prod1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'prod1' })
   creation.createNodes([{ placement: at(60, 200), expression: 'prod1.round' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
         prod1 = item * 2
-        prod1.round`),
+        node1 = prod1.round
+        prod1`),
   )
+  await nextTick()
+  expect(frame().body.map((line) => line.externalId)[0]).toBe(body)
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'prod1' })
+  expect(store.frameOutputEdges.map((edge) => edge.source)).toEqual([
+    store.db.nodeIdToNode.get(body)?.pattern?.id,
+  ])
 })
 
 test('the arguments after a one-line lambda are kept: the lambda becomes the last argument', async () => {
@@ -376,28 +432,62 @@ test('in a body that returns a value by name, a new node goes before the name', 
   )
 })
 
-test('a node created from the value returned by name takes the name’s place', async () => {
+test('a node created from the value returned by name goes before the name, which stays returned', async () => {
   const { creation, at, code, nodeId, store, frame } = await frameOf(NAMED, { gross: 'item * 2' })
   const gross = nodeId('gross')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   creation.createNodes([{ placement: at(60, 200), expression: 'gross.round' }], undefined, target)
   expect(code()).toBe(
     method(`prices.map item->
         gross = item * 2
-        gross.round`),
+        node1 = gross.round
+        gross`),
   )
   await nextTick()
-  expect(frame().result).toMatchObject({ kind: 'node' })
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'gross' })
+  expect(store.frameOutputEdges.map((edge) => edge.source)).toEqual([
+    store.db.nodeIdToNode.get(gross)?.pattern?.id,
+  ])
 })
 
-test('a node created from the parameter a pass-through function returns stays on the call’s line', async () => {
-  const { creation, at, code, frame } = await frameOf('prices.map item-> item')
+test('a node created from the parameter a pass-through function returns makes it a block that still returns the parameter', async () => {
+  const { creation, at, code, frame, store } = await frameOf('prices.map item-> item')
   expect(frame().body).toEqual([])
   const target = creation.targetFrom(frame().inputs[0]!.source.id)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, target)
-  expect(code()).toBe(method('prices.map item-> item.round'))
+  expect(code()).toBe(
+    method(`prices.map item->
+        node1 = item.round
+        item`),
+  )
+  await nextTick()
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'item' })
+  // The edge into `return` still starts at the parameter's chip, on the host's row.
+  expect(store.frameOutputEdges.map((edge) => edge.source)).toEqual([frame().inputs[0]!.source.id])
+})
+
+test('a node created from the parameter of a pass-through function before a named argument moves the function last, as any first line does', async () => {
+  const { creation, at, code, frame } = await frameOf(
+    'prices.map (item-> item) on_problems=..Ignore',
+  )
+  const target = creation.targetFrom(frame().inputs[0]!.source.id)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, target)
+  expect(code()).toBe(
+    method(`prices.map on_problems=..Ignore item->
+        node1 = item.round
+        item`),
+  )
+})
+
+test('a node created from the parameter of a pass-through function is refused where the function cannot be a block', async () => {
+  const host = 'prices.map (item-> item) on_problems=..Ignore'
+  const { creation, at, code, frame, refused } = await frameOf(host, {}, { parameters: null })
+  const target = creation.targetFrom(frame().inputs[0]!.source.id)
+  creation.createNodes([{ placement: at(60, 200), expression: 'item.round' }], undefined, target)
+  expect(code()).toBe(method(host))
+  expect(refused).toHaveLength(1)
 })
 
 test('a node created with nothing selected in a pass-through function goes before the returned name', async () => {
@@ -553,7 +643,7 @@ test('nodes created on the graph still go right of a taken place, and where the 
   expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20 })
 })
 
-test('undoing a node that continued the returned line takes the line’s name back, and the graph follows', async () => {
+test('undoing a node made from the returned line takes the line’s name and the returned name back, and the graph follows', async () => {
   const { creation, at, code, nodeId, store, module, hostId } = await frameOf(BLOCK, {
     round: 'gross.round',
   })
@@ -569,9 +659,13 @@ test('undoing a node that continued the returned line takes the line’s name ba
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
   await nextTick()
   expect(bodyIds()).toHaveLength(3)
-  // The line that was returned has a name now, and an output port for it.
+  // The line that was returned has a name now, and an output port for it; it is still returned.
   expect(store.db.nodeIdToNode.get(returned)?.pattern?.code()).toBe('node1')
   expect([...store.db.nodeOutputPorts.lookup(returned)]).toHaveLength(1)
+  expect(store.frameOutputEdges.map((edge) => edge.source)).toEqual([
+    store.db.nodeIdToNode.get(returned)?.pattern?.id,
+  ])
+  // One step: the name, the new line and the returned name go together.
   undo.undo()
   await nextTick()
   await nextTick()
@@ -678,31 +772,35 @@ test('nodes created in the method are unchanged: no target means the method’s 
 
 // --- The target is read again when the lines are written ---
 
-test('two creations from the returned line in one tick: the second goes before the line the first made', async () => {
-  const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
+test('two creations from the returned line in one tick: the second reads the line by the name the first gave it', async () => {
+  const { creation, at, code, nodeId, store, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
   const returned = nodeId('round')
   // Both are asked for in one handler (a visualization's "create components"), with the target
   // decided before either is written; the graph database reads the first only after the tick.
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
   creation.createNodes([{ placement: at(60, 260), expression: 'node1.negate' }], undefined, target)
+  expect(refused).toEqual([])
   expect(code()).toBe(
     method(`prices.map item->
         gross = item * 2
         node1 = gross.round
-        node2 = node1.negate
-        node1.abs`),
+        node2 = node1.abs
+        node3 = node1.negate
+        node1`),
   )
 })
 
-test('a continuation decided before the result changed does not replace the new result', async () => {
+test('a node made from the value returned by name, the result changed since, goes before the new result', async () => {
   const { creation, at, code, nodeId, store, module, frame } = await frameOf(NAMED, {
     gross: 'item * 2',
   })
   const gross = nodeId('gross')
   // The component browser opens from `gross`, which the function returns by name...
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   // ... and another edit (an undo, the code editor, another client) changes the returned line.
   module.edit((edit: Ast.MutableModule) => {
     edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!)
@@ -722,7 +820,7 @@ test('a name chosen for the returned line and taken since is replaced by a free 
   const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   // While the browser is open, another edit binds the name.
   creation.createNodes([
     {
@@ -737,16 +835,17 @@ test('a name chosen for the returned line and taken since is replaced by a free 
   expect(code()).toContain(`prices.map item->
         gross = item * 2
         node2 = gross.round
-        node2.abs`)
+        node3 = node2.abs
+        node2`)
 })
 
-test('a continuation of another function than the frame has now is refused: its source is not there to read', async () => {
+test('a creation from the result of another function than the frame has now is refused: its source is not there to read', async () => {
   const { creation, at, code, nodeId, store, refused, created } = await frameOf(BLOCK, {
     round: 'gross.round',
   })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  assert(target.insertion?.kind === 'continueResult')
+  assert(target.insertion?.kind === 'fromResult')
   const stale = { ...target, insertion: { ...target.insertion, lambda: 'ast:gone' as Ast.AstId } }
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, stale)
   // Written before the result, `node1.abs` would read a name nothing defines.
@@ -756,7 +855,7 @@ test('a continuation of another function than the frame has now is refused: its 
   expect(refused).toHaveLength(1)
 })
 
-// --- The result stays the result unless the new node is made from it ---
+// --- Nothing is named for a node not made from the returned value ---
 
 test('a node created from the returned node whose code does not read it goes before the returned line, which gets no name', async () => {
   const { creation, at, code, nodeId, store, frame } = await frameOf(BLOCK, {
@@ -819,7 +918,7 @@ test.each([
 
 // --- The names `inSameEdit` is given ---
 
-test('`inSameEdit` is given the names of the new nodes that have one: the node that continues the result has none', async () => {
+test('`inSameEdit` is given a name for every new node, also for nodes made from the returned value', async () => {
   const { creation, at, nodeId, store, inFrame } = await frameOf(BLOCK, { round: 'gross.round' })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
@@ -834,7 +933,10 @@ test('`inSameEdit` is given the names of the new nodes that have one: the node t
     (_, given) => names.push([...given]),
     target,
   )
-  expect(names).toEqual([['sum1', 'sum2'], ['node2']])
+  expect(names).toEqual([
+    ['sum1', 'sum2'],
+    ['node2', 'node3'],
+  ])
 })
 
 // --- Undo ---
@@ -959,7 +1061,9 @@ function insertLine(
   const line =
     insertion.kind === 'beforeResult' ?
       Ast.Assignment.new('extra' as Ast.Identifier, Ast.parseExpression('1', edit)!, { edit })
-    : Ast.ExpressionStatement.new(Ast.parseExpression('extra.abs', edit)!, { edit })
+    : Ast.Assignment.new('more' as Ast.Identifier, Ast.parseExpression('extra.abs', edit)!, {
+        edit,
+      })
   const inserted = insertFrameStatements(edit, frame, call, [line], insertion)
   expect(inserted.ok).toBe(true)
   const written = edit.root()!.code()
@@ -1013,15 +1117,27 @@ test('a line added to the function of a call in a deeper block stands with the b
   )
 })
 
-test('the lines that continue a result in a body indented by six stand with the body’s lines', () => {
+test('the lines made from a result in a body indented by six stand with the body’s lines, and so does the returned name', () => {
   expect(
     insertLine(
       'main =\n    result = xs.map item->\n          gross = item * 2\n          gross.round\n    result\n',
-      ['gross = item * 2', 'extra = gross.round', 'extra.abs'],
-      { kind: 'continueResult', binding: 'extra' as Ast.Identifier },
+      ['gross = item * 2', 'extra = gross.round', 'more = extra.abs', 'extra'],
+      { kind: 'afterResult', binding: 'extra' as Ast.Identifier },
     ),
   ).toBe(
-    'main =\n    result = xs.map item->\n          gross = item * 2\n          extra = gross.round\n          extra.abs\n    result\n',
+    'main =\n    result = xs.map item->\n          gross = item * 2\n          extra = gross.round\n          more = extra.abs\n          extra\n    result\n',
+  )
+})
+
+test('the lines made from the result of a one-line lambda under an indented call: the block keeps the result', () => {
+  expect(
+    insertLine(
+      'main =\n    if x then y else\n        result = xs.map a-> a + 1\n        result\n',
+      ['extra = a + 1', 'more = extra.abs', 'extra'],
+      { kind: 'afterResult', binding: 'extra' as Ast.Identifier },
+    ),
+  ).toBe(
+    'main =\n    if x then y else\n        result = xs.map a->\n            extra = a + 1\n            more = extra.abs\n            extra\n        result\n',
   )
 })
 
@@ -1072,16 +1188,16 @@ test('the target of a creation is carried over a session by external ids, and fo
   const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
   const returnedPort = store.db.getNodeFirstOutputPort(returned)!
-  const continuing = creation.targetFrom(returnedPort, returned)
-  assert(continuing.insertion?.kind === 'continueResult')
-  const carried = carryCreationTarget(continuing, store.db)
+  const fromReturned = creation.targetFrom(returnedPort, returned)
+  assert(fromReturned.insertion?.kind === 'fromResult')
+  const carried = carryCreationTarget(fromReturned, store.db)
   expect(carried).toEqual({
     frame: { host: hostId, lambda, code },
     source: { name: 'node1', named: false, binding: undefined },
-    continues: { binding: 'node1', returned, code: 'gross . round' },
+    fromResult: { binding: 'node1', returned, code: 'gross . round' },
   })
   const restored = restoreCreationTarget(carried, store.db)
-  expect(restored).toEqual(continuing)
+  expect(restored).toEqual(fromReturned)
   // The browser is opened from the line again: its edge starts there, its type filters.
   expect(restoredSourcePort(restored!)).toBe(returnedPort)
   // Every draft of a frame says which function it was written in.
@@ -1126,13 +1242,13 @@ test('a carried target is found again in a tree whose ids are new: the function 
   const lost = (n: number) => `00000000-0000-0000-0000-0000000dead${n}` as NodeId
   const code = 'item -> gross = item * 2 gross . round'
   const returned = nodeId('round')
-  const continuing = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  const fromReturned = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   expect(
     restoreCreationTarget(
       {
         frame: { host: hostId, lambda: lost(1), code },
         source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
-        continues: {
+        fromResult: {
           binding: 'node1' as Ast.Identifier,
           returned: lost(2),
           code: 'gross . round',
@@ -1140,7 +1256,7 @@ test('a carried target is found again in a tree whose ids are new: the function 
       },
       store.db,
     ),
-  ).toEqual(continuing)
+  ).toEqual(fromReturned)
   expect(
     restoreCreationTarget({ frame: { host: hostId, lambda: lost(1), code } }, store.db),
   ).toEqual(inFrame)
@@ -1206,7 +1322,7 @@ test('a carried target whose frame holds another function now is no target: the 
   expect(restoreCreationTarget(carried, store.db)).toBeUndefined()
 })
 
-test('a carried draft whose source, or the result it continues, cannot be found again is dropped', async () => {
+test('a carried draft whose source, or the result it is made from, cannot be found again is dropped', async () => {
   const { store, hostId } = await frameOf(BLOCK)
   const lost = '00000000-0000-0000-0000-00000000dead' as NodeId
   const open = store.db.getOpenNodeFrame(hostId)!
@@ -1218,7 +1334,7 @@ test('a carried draft whose source, or the result it continues, cannot be found 
         frame,
         source: { name: 'node1' as Ast.Identifier, named: false, binding: undefined },
         // Neither the id nor the code is the function's result now.
-        continues: { binding: 'node1' as Ast.Identifier, returned: lost, code: 'gross.floor' },
+        fromResult: { binding: 'node1' as Ast.Identifier, returned: lost, code: 'gross.floor' },
       },
       store.db,
     ),
@@ -1279,7 +1395,7 @@ test('a draft made from the returned line that is gone since is refused: nothing
   const returned = nodeId('round')
   // The browser opens from the returned line, which has no name: the draft reads it as `node1`...
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   // ... and another edit replaces the line.
   await otherEdit((edit) =>
     edit.getVersion(returnedExpression(frame())!).replace(Ast.parseExpression('item * 7', edit)!),
@@ -1364,7 +1480,7 @@ test('a draft made from a value returned by name is refused when a later line to
   })
   const gross = nodeId('gross')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(gross), gross)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   // A line that binds the name again is written between the value and the line that returns it.
   await otherEdit((edit) =>
     edit
@@ -1417,7 +1533,7 @@ test('a function whose parameter has the source’s name does not read the sourc
   const { creation, at, code, frame } = await frameOf('prices.map item-> item')
   // From the `item` chip, the user types `-> item + 1`: the draft is a function of its own `item`.
   const target = creation.targetFrom(frame().inputs[0]!.source.id)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   creation.createNodes(
     [{ placement: at(60, 200), expression: 'item -> item + 1' }],
     undefined,
@@ -1436,7 +1552,7 @@ test('a name taken since is replaced where the draft reads the source, by a name
   const { creation, at, code, nodeId, store } = await frameOf(BLOCK, { round: 'gross.round' })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   creation.createNodes([
     {
       placement: { type: 'fixed', position: new Vec2(500, 500) },
@@ -1459,7 +1575,8 @@ test('a name taken since is replaced where the draft reads the source, by a name
   expect(code()).toContain(`prices.map item->
         gross = item * 2
         node3 = gross.round
-        node3 + ((node2 -> node3 + node2) 1) + ((node1 -> node1) 2)`)
+        sum1 = node3 + ((node2 -> node3 + node2) 1) + ((node1 -> node1) 2)
+        node3`)
 })
 
 // --- 5. A new line's name ---
@@ -1488,7 +1605,7 @@ test('the name chosen for the returned line is not one its function reads from o
   )
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node2' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node2' })
 })
 
 test('a name another method uses for a value of its own is free here: the draft keeps the name it was written with', async () => {
@@ -1499,25 +1616,29 @@ test('a name another method uses for a value of its own is free here: the draft 
   )
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
   expect(code()).toContain(`prices.map item->
         gross = item * 2
         node1 = gross.round
-        node1.abs`)
+        node2 = node1.abs
+        node1`)
 })
 
-// --- 7. A one-line function continued on its line ---
+// --- 7. A one-line function that returns its parameter, given a line from it ---
 
-test('a one-line function written without spaces, continued on its line, is still that function', async () => {
+test('a one-line function written without spaces, given a line from its parameter, is a block that still returns the parameter', async () => {
   const { creation, at, code, frame } = await frameOf('prices.map (x->x)')
   const target = creation.targetFrom(frame().inputs[0]!.source.id)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: undefined })
+  expect(target.insertion).toBeUndefined()
   creation.createNodes([{ placement: at(60, 200), expression: 'x + 1' }], undefined, target)
-  // `(x->x + 1)` would be read as `(x->x) + 1`.
-  expect(code()).toBe(method('prices.map (x-> x + 1)'))
+  expect(code()).toBe(
+    method(`prices.map x->
+        sum1 = x + 1
+        x`),
+  )
   await nextTick()
-  expect(frame().bodyAst.code()).toBe('x + 1')
+  expect(frame().result).toMatchObject({ kind: 'name', name: 'x' })
   expect(frame().inputs.map((input) => input.name)).toEqual(['x'])
 })
 
@@ -1720,7 +1841,7 @@ test('a draft made from the returned line that the code editor changed since is 
   })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
-  expect(target.insertion).toMatchObject({ kind: 'continueResult', binding: 'node1' })
+  expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
   // The code editor changes the line: the whole module is synchronized to the new text, and the
   // line, which binds no name, is a new statement with a new expression. The old ones stay in the
   // module, still saying the block is their parent.
@@ -2005,7 +2126,7 @@ function withLostIds(carried: ReturnType<typeof carryCreationTarget>) {
       ...carried.source,
       binding: carried.source.binding && lost(2),
     },
-    continues: carried.continues && { ...carried.continues, returned: lost(3) },
+    fromResult: carried.fromResult && { ...carried.fromResult, returned: lost(3) },
   }
 }
 
