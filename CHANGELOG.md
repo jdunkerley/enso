@@ -7,7 +7,7 @@
   function has its own `+` underneath it, for adding a component that uses it,
   and the inputs' connections are drawn as smooth curves. The component's
   visualization stays attached to the bottom of the open frame, as wide as the
-  frame, rather than hanging separately below it.][NNNN]
+  frame, rather than hanging separately below it.][1012]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -680,7 +680,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1012]: https://github.com/jdunkerley/enso/pull/1012
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
