@@ -41,14 +41,6 @@ The IR itself lives in `engine/runtime-parser`.
   attached to the method or constructor (annotations live in metadata, which
   diagnostics reporting does not walk) at the annotation's location. `lintEnso`
   runs it with `-Werror`, test projects included.
-- **`pass/lint/SignatureParametersCheck`** (`Warning.SignatureParameters`) finds
-  a type signature (a method's or a local's `name : …` line) that lists more
-  parameters than the definition can take. It runs on users' projects, so it
-  reports only what is certain: every value returned is a number, a text or a
-  vector. A result that is a call or a name may be a function, so a surplus
-  there (a stale line, say) goes unreported.
-- **A lint here warns in users' projects too.** When it is not sure, it stays
-  quiet.
 - Pass metadata that goes into IR caches is registered in
   `pass/analyse/PassPersistance.java` with explicit `@Persistable` ids.
 - **`X.type` names X's eigentype in a type position** (a conversion's source, an
@@ -61,6 +53,14 @@ The IR itself lives in `engine/runtime-parser`.
   still builds, but `MethodTypeResolver.findConversion` looks sources up as atom
   types only, so a conversion from a type object is never found statically (no
   inference for `W.from X`, rather than a wrong one).
+- **`pass/lint/SignatureParametersCheck`** (`Warning.SignatureParameters`) finds
+  a type signature (a method's or a local's `name : …` line) that lists more
+  parameters than the definition can take. It runs on users' projects, so it
+  reports only what is certain: every value returned is a number, a text or a
+  vector. A result that is a call or a name may be a function, so a surplus
+  there (a stale line, say) goes unreported.
+- **A lint here warns in users' projects too.** When it is not sure, it stays
+  quiet.
 
 ## Tests
 
