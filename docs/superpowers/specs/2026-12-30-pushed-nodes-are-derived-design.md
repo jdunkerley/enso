@@ -1,8 +1,8 @@
 # Pushed nodes are derived: a node's saved position is its home
 
-Date: 2026-12-30. Status: design, third version, after three reviews. Replaces
-the saved state and the write path of `2026-11-13-node-displacement-design.md`
-("today" below).
+Date: 2026-12-30. Status: approved for planning, after three reviews; both
+questions at the end were answered yes. Replaces the saved state and the write
+path of `2026-11-13-node-displacement-design.md` ("today" below).
 
 ## Decisions
 
@@ -63,28 +63,31 @@ their only writer.
 ## The position value
 
 ```ts
-position: { x, y, h?, contacts?: { id, gap }[], earlier?: { x, y } }
+position: { x, y, h?, home?: true, contacts?: { id, gap }[], earlier?: { x, y } }
 ```
 
-All of it is **one value** under one key, so undo and two clients always give a
-place together with what belongs to it. Places and gaps are whole pixels, gaps
+All of it is **one value** under one key, so undo and two clients never give a
+place with the contacts of another one. Places and gaps are whole pixels, gaps
 rounded down.
 
 **A contact** of N with P says where the user put N relative to something open:
 `gap` is 0 to 32, or `null` for "does not push me".
 
 - Contacts are made only by a drop (below).
-- They go when N is moved, when P is moved, and when P is opened from closed.
+- They go when N is moved, settles or goes back, when P is moved, and when P is
+  opened from closed.
 - In every edit of the layout, a contact also goes if the node it names is gone,
   or is closed and at home.
-- Exception to the last two: N lies on P's bare box. Then the contact stays.
+- Contacts that name a node which settles stay.
 - Undo brings contacts back with the edit that removed them. An id that changes
   (a line really replaced; most code edits keep it) loses them, and N may then
   be pushed.
 
+**`earlier`** is the home a settled node had, for going back.
+
 A plain "does not push me", without a gap, was tried: when the open node later
 grew, a node was newly covered in 13.2% of cases, against 2.7% with the gap and
-19.5% today.
+19.9% today.
 
 ## Drops, settling and going back
 
@@ -95,27 +98,32 @@ where nothing moved writes nothing. Otherwise, in one edit:
    and its earlier home go, and so do the contacts that name it. It counts as
    **placed**.
 2. **Contacts.** Compute the picture. Where a placed node is really pushed, it
-   gets a contact with that pusher: the distance to it as drawn, or `null` if
-   that is negative. Otherwise, where a moved node pushes one that it did not
-   push before the edit, in either direction, that one gets `null`: a pusher
-   moved by hand pushes nothing new, as today. (For a pair that is both, the
-   first rule counts.) Repeat until no push is left to answer.
+   gets a contact with that pusher: the distance from the pusher's drawn edge to
+   the place where the node was **put** (its home, not where it is drawn just
+   now), or `null` if that is negative. Otherwise, where a moved node pushes one
+   that it did not push before the edit, in either direction, that one gets
+   `null`: a pusher moved by hand pushes nothing new, as today. (For a pair that
+   is both, the first rule counts.) Repeat until no push is left to answer.
 3. **Settle.** Look at each node that is not placed and whose **drawn** place
    this edit changed. It settles if it would now
    - lie on a node that it was clear of before, or
-   - be on the other side of a placed node that pushed it before.
+   - be on the other side of a placed node that pushed it before, or
+   - be pushed by a placed node in another direction than before the edit (right
+     instead of down, or down instead of right).
 
    Only a placed node, or one whose drawn place this edit did not change, can be
-   in the way. The one that was drawn highest settles first: its home becomes
-   the place where it was drawn before the edit, or, if that is not free, 32 px
-   below what is there. Its contacts go, its old home is kept as `earlier`
-   (unless it has one), and it now counts as placed. Back to 2, until none is
-   left.
+   in the way, and only of a node that was clear of it before. Of the nodes to
+   settle, the one that was drawn highest goes first. Its home becomes the place
+   where it was drawn before the edit. If that is not free, it goes 32 px to the
+   right of what is in the way if that pushed it right before, else 32 px below
+   it. Its contacts go, its old home is kept as `earlier` (unless it has one),
+   and it now counts as placed. Back to 2, until none is left.
 
-4. **Go back.** Each node that had an `earlier` home before this edit, from the
-   top: if, with that home, it would be drawn exactly there, on nothing, past
-   nothing, and no other node would come to lie on another, it takes it, and
-   `earlier` goes.
+4. **Go back.** Each node that had an `earlier` home before this edit, the one
+   whose earlier home is highest first: if, with that home and no contacts, it
+   would be drawn exactly there, on nothing, past nothing, no other node would
+   come to lie on another, and no placed node would be drawn elsewhere, it takes
+   it. Then its contacts, the contacts that name it, and `earlier` go.
 
 Every round makes a contact smaller, or places one more node for good, or uses
 up an `earlier`. So it ends.
@@ -125,6 +133,11 @@ it. Overlaps that are already there are not repaired.
 
 **Closing or removing a pusher** runs 3 and 4 in the same edit. That replaces
 today's "home taken".
+
+**A return can come much later, and because of another node.** C settled because
+of B, and later X was put on C's earlier home. When X is dragged away, C goes
+home in that edit, though the user did not touch C. And a node may never return:
+homes can overlap one another, and then its earlier home is not free. Accepted.
 
 **An example.** A column of closed nodes at y 0, 70, 140, 210, 280. A is opened:
 B to E are drawn at 214, 278, 342, 406. B is moved 6 px to the right: C, D and E
@@ -145,44 +158,48 @@ A scratch prototype next to today's `relayout`, on random columns (nodes about
 70 px apart, one in ten twice as high, 5 to 40 nodes, 1 to 4 open). It is a
 model, not the store, and random columns are not real projects.
 
-**Drops,** 4,000 of each kind; v2 1,500. "Passes" means that an untouched node
-changes sides with another one. "Largest jump" is the 95th percentile, over the
-drops, of the largest move of an untouched node. A cell is this version / today.
+**Drops,** 4,000 of each kind. "Passes" means that an untouched node changes
+sides with another one. "Largest jump" is the 95th percentile, over the drops,
+of the largest move of an untouched node. Each cell is design / today.
 
-| Dropped                     | An untouched node lands on another | Any new overlap | An untouched node moves | Passes: v2 / v3 / today | Largest jump, px: v2 / v3 / today |
-| --------------------------- | ---------------------------------- | --------------- | ----------------------- | ----------------------- | --------------------------------- |
-| Closed, pushed; up to 60 px | 0 / 0.2%                           | 24.8 / 24.6%    | 35 / 69%                | 29 / 0.4 / 0.7%         | 1003 / 64 / 57                    |
-| Open, pushed; up to 60 px   | 0.1 / 0.3%                         | 27.5 / 26.9%    | 36 / 84%                | 49 / 2.5 / 2.0%         | 950 / 290 / 212                   |
-| Any open; up to 60 px       | 0 / 0.3%                           | 20.6 / 20.9%    | 70 / 90%                | 30 / 2.5 / 2.8%         | 892 / 319 / 189                   |
-| Closed, far                 | 0 / 0.1%                           | 24.4 / 24.4%    | 37 / 38%                | 4.4 / 3.0 / 7.0%        | 96 / 71 / 180                     |
-| Open, far                   | 0.1 / 0.6%                         | 27.8 / 28.2%    | 89 / 90%                | 71 / 68 / 70%           | 707 / 468 / 677                   |
-| Three at once, up to 60 px  | 0.1 / 1.3%                         | 35.2 / 36.2%    | 46 / 72%                | 40 / 2.5 / 2.1%         | 1255 / 219 / 87                   |
-| Three at once, far          | 0.1 / 4.5%                         | 40.4 / 42.9%    | 72 / 73%                | 40 / 35 / 42%           | 745 / 478 / 650                   |
+| Dropped                     | An untouched node lands on another | Any new overlap | An untouched node moves | Passes     | Largest jump, px |
+| --------------------------- | ---------------------------------- | --------------- | ----------------------- | ---------- | ---------------- |
+| Closed, pushed; up to 60 px | 0 / 0.2%                           | 24.8 / 24.6%    | 35 / 69%                | 0.2 / 0.7% | 64 / 57          |
+| Open, pushed; up to 60 px   | 0 / 0.3%                           | 27.4 / 26.9%    | 36 / 84%                | 1.4 / 2.0% | 188 / 212        |
+| Any open; up to 60 px       | 0.1 / 0.3%                         | 20.7 / 20.9%    | 70 / 90%                | 1.4 / 2.8% | 149 / 189        |
+| Closed, far                 | 0 / 0.1%                           | 24.4 / 24.4%    | 37 / 38%                | 3.0 / 7.0% | 71 / 180         |
+| Open, far                   | 0.1 / 0.6%                         | 27.8 / 28.2%    | 89 / 90%                | 68 / 70%   | 469 / 677        |
+| Three at once, up to 60 px  | 0 / 1.3%                           | 35.3 / 36.2%    | 46 / 72%                | 2.0 / 2.1% | 115 / 87         |
+| Three at once, far          | 0.1 / 4.5%                         | 40.4 / 42.9%    | 71 / 73%                | 35 / 42%   | 472 / 650        |
+
+Without the rules for the right side and for a turned push, the largest jumps in
+rows 2, 3 and 6 were 290, 319 and 219 px. A contact that stays while N lies on
+P's bare box was tried and changed no number.
 
 **Whole sessions,** 300 graphs, 40 steps each, at most two nodes open, small
 moves / any moves. At the end everything is closed.
 
-|                                                            | v3 without going back | v3           | Today        |
-| ---------------------------------------------------------- | --------------------- | ------------ | ------------ |
-| Drops where an untouched node moves                        | 8.9 / 8.6%            | 9.7 / 9.9%   | 19.8 / 11.3% |
-| Drops where one passes another                             | 0.2 / 1.8%            | 0.3 / 2.1%   | 0.4 / 4.3%   |
-| Untouched nodes back at their first place                  | 74 / 81%              | **77 / 88%** | 70 / 83%     |
-| Lowest node, px (579 at the start)                         | 914 / 1066            | 912 / 1049   | 903 / 1066   |
-| Overlapping pairs                                          | 1.71 / 0.95           | 1.68 / 0.92  | 1.58 / 0.97  |
-| A column of 10 comes back when the nudged node is put back | 0%                    | **100%**     | 100%         |
+|                                                            | Without going back | Design       | Today        |
+| ---------------------------------------------------------- | ------------------ | ------------ | ------------ |
+| Drops where an untouched node moves                        | 8.9 / 8.6%         | 9.7 / 9.9%   | 19.8 / 11.3% |
+| Drops where one passes another                             | 0.2 / 1.8%         | 0.3 / 2.1%   | 0.4 / 4.3%   |
+| Untouched nodes back at their first place                  | 74 / 81%           | **77 / 87%** | 70 / 83%     |
+| Lowest node, px (579 at the start)                         | 914 / 1066         | 911 / 1051   | 903 / 1066   |
+| Overlapping pairs                                          | 1.71 / 0.95        | 1.71 / 0.92  | 1.58 / 0.97  |
+| A column of 10 comes back when the nudged node is put back | 0%                 | **100%**     | 100%         |
 
 **The targets:**
 
 | Target                                                      | Result                                                                                                |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | 1. A dropped node is drawn where it was dropped             | Met: always, also in 18,000 edits in long runs                                                        |
-| 2. No more new overlaps than today                          | Met for untouched nodes. With the user's own overlaps, two rows of seven are 0.2 and 0.6 points above |
+| 2. No more new overlaps than today                          | Met for untouched nodes. With the user's own overlaps, two rows of seven are 0.2 and 0.5 points above |
 | 3. An untouched node moves no more often than today         | Met in every row                                                                                      |
 | 4. No loops, whatever is saved                              | Met, by the rule, and in 20,000 random graphs with invalid contacts                                   |
 | 5. Undo and redo exact; a drag out and back changes nothing | Met: 14,400 steps on a real `Y.UndoManager`, none wrong; the drag by rule                             |
 | 6. No other home changes                                    | Met: moved, settled and returning nodes only                                                          |
-| 7. No untouched node passes another more often than today   | **Not quite:** two rows of seven are above, by 0.5 and 0.4 points                                     |
-| Largest jump (reported, not a target)                       | **Longer than today** in small moves, most of all of open and of several nodes; shorter in far moves  |
+| 7. No untouched node passes another more often than today   | Met in every row                                                                                      |
+| Largest jump (reported, not a target)                       | Shorter than today in five rows of seven, longer in two (64 against 57 px, 115 against 87 px)         |
 
 **The picture after opening,** 2,000 layouts for each row:
 
@@ -206,14 +223,14 @@ ms in this one.
 1. **Several open nodes** give another picture than today in 6, 13 and 22% of
    layouts with two, three and four open. It no longer depends on the order of
    opening, and has fewer overlaps.
-2. **Undo and redo** always restore the picture. (A size that changed meanwhile
-   counts.)
+2. **Undo and redo** restore the picture, except where a size changed meanwhile
+   or another client edited the same node.
 3. **A node dropped on or beside something open** moves less often when that
-   grows (28%, today 66%), and always comes back when it shrinks.
+   grows (27%, today 66%), and comes back when it shrinks.
 4. **After a small move of a pushed node** its followers stay where they are
    seen (in half of such moves some node settles). They go back once that lands
-   on nothing and passes nothing; today they go back when the pusher closes, and
-   step aside if they must.
+   on nothing, passes nothing and moves no placed node, which can be much later;
+   today they go back when the pusher closes, and step aside if they must.
 5. **A pusher moved past a node's home** lets it go home (#1000), unless it
    would land on something.
 6. **At a threshold** a push can turn from right to down: when something open is
@@ -239,13 +256,21 @@ ms in this one.
   places. Neither writes.
 - **Edits at the same moment.** For each node the last `position` wins as a
   whole. With two random edits merged, two nodes that neither user touched
-  overlapped in 0.5%, and the node dropped last was drawn elsewhere in 13%,
+  overlapped in 0.7%, and the node dropped last was drawn elsewhere in 13%,
   since the other edit opened or moved something next to it. The picture is
   always a valid one. An overlap stays until a user moves something.
 - **A contact is written with the whole position.** So one client's drop beside
   N can beat another client's move of N at the same moment, and N goes back.
-  That is the price of one value. It needs a test, and is as rare as two edits
-  of one node.
+  That is the price of one value.
+- **Undo after both clients wrote the same node at the same moment** can remove
+  the key: `Y.UndoManager` deletes this client's value and does not restore the
+  older one past the other's. (In a small model a position was missing at some
+  time in 326 of 1,500 runs.) The store then **puts the value back that was
+  there before the undo**, off the undo stack. That gave no missing position,
+  and replaced the other client's value in 710 runs. The option
+  `ignoreRemoteMapChanges` also leaves none missing, but replaces the other's
+  value in 1,235, and it would apply to the code too, which the same undo
+  manager holds.
 
 ## The first picture
 
@@ -253,7 +278,7 @@ The function needs sizes, and they are known only after drawing. So the last
 bare size and open size of each open or pushed node are saved with
 `cachedAppearance`: derived data, off the undo stack, read only until the node
 is measured. The saved view and the first fit wait until every node has a size,
-measured or cached. With no cache, nodes jump once when the sizes arrive. A
+measured or cached. With no cache, nodes can jump once when the sizes arrive. A
 frame's size is computed without its host's place (today `layoutOf` takes both).
 
 ## Files
@@ -275,17 +300,26 @@ take the saved place as its home, with the old one as `earlier`.
 | Pushed nodes home again after closing: design / today | 99.9 / 99.7% | 78.1 / 78.2%     |
 | Newly covered when something grows: design / today    | 2.3 / 2.0%   | 4.5 / 1.2%       |
 
-**When it is written:** with the user's first edit of the layout in that method,
-in the same undo step. Nothing is written by a measurement.
+**When it is written:** with the first edit of the layout in that method, by the
+user or by MCP, in the same undo step. Nothing is written by a measurement.
 
 - A position written by the new version carries a mark, `home: true`, in the
   file too, as places in a frame carry `inFrame`. A method is old while one of
   its placed nodes has no mark.
-- For an old method the client solves once, when every node is measured, and
-  keeps the result in memory. Until then it draws the saved positions.
-- The first layout edit writes the solved values of all its nodes, marked, and
-  then does its own work. Undoing it brings the old values back, and the result
-  in memory still fits them.
+- For an old method the client solves once every node is measured, and keeps the
+  result in memory. Until then it draws the saved positions. Nodes that are
+  already marked keep their homes; only the others are solved.
+- Before the result is written it is checked against the present input: the same
+  saved values, the same sizes, the same things open. If something differs, it
+  is solved again.
+- The first layout edit writes the solved values of all unmarked nodes, marked,
+  and then does its own work. Undoing it brings the old values back, and the
+  method is old again.
+- If another client converts the method first, its values are used and the local
+  result is dropped.
+- A first edit by MCP (`move_nodes`, `arrange_nodes`, `layoutTools.ts`) can come
+  before every node is measured. The tool then waits for the measurement within
+  its deadline, and is refused after it, with nothing written.
 - The server does not convert. It keeps `displaced` in the document and writes
   it back as it is, so a method that was never shown or edited keeps its old
   values through every save.
@@ -295,7 +329,14 @@ This is in proportion: one more pure function, one check at the first edit, and
 `displaced` stays in the file format as something only read by the solver.
 
 **An older IDE opening a new file** draws every node at its home, under what is
-open. Nothing is lost. Accepted: there are no older builds in use.
+open. If it saves the file, it strips the mark, the contacts and the earlier
+homes: the homes are then taken for places of an old project, so nodes stay
+under what is open. Accepted: there are no older builds in use.
+
+**The parts of the value** (`home`, `contacts`, `earlier`) belong in
+`normalizePosition` and `positionEquals` (`tree.ts`), in both conversions and
+their comparison (`edits.ts` in ydoc-server), and in the schema
+(`fileFormat.ts`). A part missing in one of them is lost without an error.
 
 ## What reads and writes positions
 
@@ -318,8 +359,8 @@ component browser, scroll bars, MCP reads. (There is no minimap.)
 - **Automatic placement** (`local:autoLayout`, off the undo stack) writes the
   new node's own position only, never another node's.
 - **Left visualization handle:** not a drop. It changes the size and the
-  horizontal home by the same amount, once per gesture. The vertical home and
-  the contacts stay, so a push is never taken for a place.
+  horizontal home by the same amount, once per gesture. The vertical home, the
+  contacts and `earlier` stay as they are, so a push is never taken for a place.
 - **Clipboard:** copies drawn places. Contacts and earlier homes are removed on
   copying and on pasting.
 - **Collapse:** in its one edit, the call and the new output are placed, and the
@@ -375,7 +416,8 @@ size (#879, #1029) needs the same care.
   against today's function until step 3; every layout named in the reviews;
   group drops; widths one pixel either side of each threshold; fractions;
   invalid contacts; the solver on random old states; a cost budget of 5 ms for
-  the function and 10 ms for a drop (500 nodes, 10 open).
+  the function and 10 ms for a drop (500 nodes, 10 open): pick out the nodes
+  that can push first.
 - **Tests, store:** every sequence of up to four actions in four layouts, then
   undo all and redo all, comparing homes and pictures after each step and after
   the 500 ms and 1 s timers, with zero failures; #1020's random sequences
@@ -385,7 +427,8 @@ size (#879, #1029) needs the same care.
 - **Tests, two synced stores:** move against move, close, delete, and a
   contact-only write against a move; sizes one pixel apart; one of them undoing.
 - **No derived writes:** a write of `position` outside an undo step fails the
-  test, except the first placing of a new node.
+  test, except the first placing of a new node and the value put back after an
+  undo.
 - **Files:** save, reload, session replacement, a method that is never shown.
   `carryOver.ts` takes the new value; both cache sanitizers (GUI and `edits.ts`)
   learn the sizes.
@@ -402,17 +445,12 @@ size (#879, #1029) needs the same care.
 - **Contacts made in a middle round** are saved as they are at the end; the rule
   for every edit removes those without a reason.
 
-## Questions for the owner
+## Answered by the owner
 
-1. **Undo and redo will always restore the layout exactly. In return, some
-   crowded graphs, with several things open close together, are arranged
-   differently from today. Is that all right?** Recommended: yes. With one thing
-   open nothing changes.
-2. **When you nudge a node that is pushed down, the nodes below it stay where
-   you see them, even after you close what pushed them. They go back when their
-   old places are free again, for example when you put the node back. Is that
-   all right?** (The example above shows it.) Recommended: yes. If they went
-   back at once, they would jump over the node you moved.
-
-Old projects open with the picture they were saved with, so they are not a
-question.
+1. **Undo and redo restore the layout. In return, some crowded graphs, with
+   several things open close together, are arranged differently from today.**
+   Yes. With one thing open nothing changes, unless nodes already overlap.
+2. **When a pushed node is nudged, the nodes below it stay where they are seen,
+   also after what pushed them is closed, and go back when their old places are
+   free again.** Yes. If they went back at once, they would jump over the moved
+   node.
