@@ -88,7 +88,13 @@ export interface SpareEvent {
   readonly env?: Readonly<Record<string, string | null>>
 }
 
-/** Write the fake executable: a `.bat` on Windows (as the runner expects), a script elsewhere. */
+/**
+ * Write the fake executable: a `.bat` on Windows (as the runner expects), a script elsewhere.
+ *
+ * Never call it again for a directory whose fake may be starting: rewriting a file empties it first,
+ * and a shell or Node that reads its script at that moment runs nothing and exits with 0, without
+ * logging a `start` (#964).
+ */
 export async function fakeSpareEnso(directory: string): Promise<Path> {
   const script = path.join(directory, 'fake-enso.mjs')
   await fs.writeFile(script, FAKE_SPARE_ENSO)
