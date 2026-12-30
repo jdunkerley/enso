@@ -1,6 +1,7 @@
 /** @file The graph store's side of function frames: their layout and where their edges start. */
 import { nodeBox } from '$/providers/openedProjects/graph/displacement'
 import {
+  BODY_ROW_HEIGHT,
   DEFAULT_BODY_NODE_SIZE,
   layoutFrame,
   MAX_FRAME_SIDE,
@@ -84,6 +85,8 @@ export function useFrames(
   bodyNotRun: (hostId: NodeId) => boolean = () => false,
   /** Whether the user is dragging the node: a dragged line pushes no other and is not pushed. */
   isDragged: (id: NodeId) => boolean = () => false,
+  /** The room the edges into the node's argument rows need left of it. */
+  laneWidth: (id: NodeId) => number = () => 0,
 ) {
   /**
    * The measured place of each frame's parameter chips in the host's row (left edge from the node's
@@ -180,10 +183,14 @@ export function useFrames(
       userSize: draftSizes.get(hostId) ?? host.frameSize,
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
+        const node = db.nodeIdToNode.get(id)
+        const bare = bareSize(id)
         return {
           size: nodeSize(id, overrides),
-          bareSize: bareSize(id),
-          position: draftPlaces.get(id) ?? db.nodeIdToNode.get(id)?.framePosition,
+          // Argument rows are growth, as a visualization is: the lines below return when they close.
+          bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
+          position: draftPlaces.get(id) ?? node?.framePosition,
+          laneWidth: laneWidth(id),
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
           dragged: isDragged(id),

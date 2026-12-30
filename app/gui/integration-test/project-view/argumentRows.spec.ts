@@ -5,11 +5,12 @@ import {
   restoreMockMainFile,
   setMockMainFile,
   setMockNodeStates,
+  setMockOpenFrames,
   type MockNodeState,
 } from 'integration-test/mock/lsHandler'
 import { TEXT } from '../actions'
 import * as actions from './actions'
-import { mockMethodCallInfo } from './expressionUpdates'
+import { mockFrameBodyValues, mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
 
 test.afterEach(restoreMockMainFile)
@@ -738,5 +739,96 @@ main =
     await expect(connected).toHaveCount(1)
     await expect.poll(() => pathOf(connected)).toBe(before)
     await expectEndsOnRows(page, node, { d: 'format' })
+  })
+})
+
+test.describe('With a function frame', () => {
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(`from Standard.Base import all
+
+main =
+    prices = [12.5, 8, 20]
+    other = 5
+    result = prices.map item->
+        gross = Data.read_many item format=other
+        gross
+`)
+        setMockOpenFrames([{ binding: 'result', call: 1 }])
+        setMockNodeStates([
+          { binding: 'prices', position: { x: -16, y: 0 } },
+          { binding: 'other', position: { x: 500, y: 0 } },
+          { binding: 'result', position: { x: -16, y: 100 }, argumentRows: true },
+          // As far left as a line of a frame is saved.
+          { binding: 'gross', position: { x: 2, y: 80, inFrame: true }, argumentRows: true },
+        ])
+      },
+    },
+  })
+
+  test('a node with its frame open is on one line, and its rows come back', async ({
+    page,
+    editorPage,
+  }) => {
+    const host = nodeAt(editorPage, 'result')
+    await expect(locate.functionFrame(page)).toHaveCount(1)
+    await expect(locate.argumentRows(host)).toHaveCount(0)
+    await expect(locate.argumentRowsToggle(host)).toHaveCount(0)
+    expect(Math.round((await boxIn(host, host.locator('.nodeBackground'))).height)).toBe(32)
+    // Nor by the shortcut, or with the arrow of a selected node.
+    await host.click({ position: { x: 14, y: 14 } })
+    await expect(host).toBeSelected()
+    await page.keyboard.press('ControlOrMeta+Alt+E')
+    await expect(locate.argumentRowsToggle(host)).toHaveCount(0)
+
+    await locate.frameToggle(host).click()
+    await expect(locate.functionFrame(page)).toHaveCount(0)
+    await expect(locate.argumentRows(host)).toHaveCount(1)
+    await expect(locate.argumentRowsToggle(host)).toHaveCount(1)
+    // The function's own arrow stays on its row.
+    await expect(locate.frameToggle(locate.argumentRows(host))).toHaveCount(1)
+    await locate.frameToggle(host).click()
+    await expect(locate.functionFrame(page)).toHaveCount(1)
+    await expect(locate.argumentRows(host)).toHaveCount(0)
+  })
+
+  test('edges into a body node’s rows arrive from the left, inside the frame', async ({
+    page,
+    editorPage,
+  }) => {
+    await editorPage
+    const node = nodeAt(editorPage, 'gross')
+    await mockFrameBodyValues(page, [
+      {
+        expression: { binding: 'result', expr: 'Data.read_many item format=other' },
+        update: { methodCall: { methodPointer: READ_MANY, notAppliedArguments: [2, 3] } },
+      },
+    ])
+    await expect(locate.argumentRows(node)).toHaveCount(2)
+    const frame = await box(locate.functionFrame(page))
+    // Two lanes, 20 and 14 px, and their margin: the node is drawn that far in.
+    await expect.poll(async () => (await box(node)).x - frame.x).toBe(40)
+    const target = await node.getAttribute('data-node-id')
+    const paths = page.locator(`.GraphEdge[data-target-node-id="${target}"] path.io`)
+    await expect(paths).toHaveCount(2)
+    const leftmost = await paths.evaluateAll((elements) =>
+      (elements as SVGPathElement[]).map((path) => {
+        const toScreen = path.getScreenCTM()!
+        const length = path.getTotalLength()
+        const points = Array.from({ length: 101 }, (_, i) =>
+          path.getPointAtLength((length * i) / 100).matrixTransform(toScreen),
+        )
+        const last = points.at(-1)!
+        return { left: Math.min(...points.map((p) => p.x)), x: last.x, y: last.y }
+      }),
+    )
+    const nodeBox = await box(node)
+    expect(leftmost.map(({ x }) => Math.round(x - nodeBox.x))).toEqual([0, 0])
+    const rows = await Promise.all(
+      ['paths', 'format'].map(async (name) => (await box(locate.argumentRow(node, name))).y + 12),
+    )
+    expect(leftmost.map(({ y }) => Math.round(y)).sort()).toEqual(rows.map(Math.round).sort())
+    for (const { left } of leftmost) expect(left).toBeGreaterThan(frame.x)
   })
 })

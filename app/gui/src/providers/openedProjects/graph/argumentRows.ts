@@ -81,6 +81,13 @@ export function assignLanes(rows: Iterable<ArgumentRow>): Map<PortId, number> {
   return new Map(fromTheTop.map(([id], index) => [id, Math.min(index, MAX_LANES - 1)]))
 }
 
+/** The room beside a node for `lanes` lanes, the outermost one clear of what is left of it. */
+export function lanesWidth(lanes: number): number {
+  return lanes > 0 ? laneOffset(lanes - 1) + LANE_MARGIN : 0
+}
+/** Kept free left of the outermost lane. */
+const LANE_MARGIN = 6
+
 /** How far a lane is from the node's left edge. */
 export function laneOffset(lane: number): number {
   return FIRST_LANE + LANE_GAP * lane

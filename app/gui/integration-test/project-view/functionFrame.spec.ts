@@ -1116,6 +1116,8 @@ test.describe('Function frames: layout', () => {
     await toggleVisualizationButton(result).click()
     const visualization = anyVisualization(result)
     await expect(visualization).toBeVisible()
+    // Selected by the click, the node has its arrow, and is wider for it.
+    await expect(result.getByTestId('toggle-argument-rows')).toBeVisible()
     const narrow = await box(visualization)
     // The handle's part inside the visualization (the rest is clipped by it).
     const grab = { x: narrow.x + narrow.width - 2, y: narrow.y + narrow.height / 2 }

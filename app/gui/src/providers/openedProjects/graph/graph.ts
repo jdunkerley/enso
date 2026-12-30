@@ -1,6 +1,7 @@
 import {
   ARGUMENT_ROWS_KEY,
   assignLanes,
+  lanesWidth,
   savedCallOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
@@ -289,6 +290,8 @@ export function createGraphStore(
   )
   /** The nodes the user is dragging: no layout moves them under the pointer. */
   const draggedNodes = shallowReactive(new Set<NodeId>())
+  /** The room the edges into each open node's rows need left of it: see {@link connectedRows}. */
+  const laneWidths = shallowReactive(new Map<NodeId, number>())
   const frames = useFrames(
     db,
     (id) => nodeState.nodeBareSizes.get(id),
@@ -296,6 +299,7 @@ export function createGraphStore(
     (id) => nodeState.nodeMessageWidths.get(id),
     (hostId) => frameBodyNotRun(hostId),
     (id) => draggedNodes.has(id),
+    (id) => laneWidths.get(id) ?? 0,
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -1436,6 +1440,15 @@ export function createGraphStore(
     for (const node of nodes.values())
       node.lanes = assignLanes([...node.rows.values()].map(({ row }) => row))
     return nodes
+  })
+
+  watchEffect(() => {
+    for (const nodeId of [...laneWidths.keys()])
+      if (!connectedRows.value.has(nodeId)) laneWidths.delete(nodeId)
+    for (const [nodeId, { lanes }] of connectedRows.value) {
+      const width = lanesWidth(Math.max(0, ...[...lanes.values()].map((lane) => lane + 1)))
+      if (laneWidths.get(nodeId) !== width) laneWidths.set(nodeId, width)
+    }
   })
 
   /** The lane beside the node of the edges into one of its rows: 0 is nearest the node. */

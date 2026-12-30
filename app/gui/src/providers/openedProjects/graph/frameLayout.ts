@@ -213,6 +213,11 @@ export interface FrameLayoutBodyNode {
    * no other line until it is dropped.
    */
   dragged?: boolean | undefined
+  /**
+   * The room the edges into the node's argument rows need left of it (`argumentRows.ts`): it is
+   * drawn no nearer the frame's left edge than this. Its place stays as it is.
+   */
+  laneWidth?: number | undefined
 }
 
 /** Where the parts of a frame are, in scene coordinates. */
@@ -299,7 +304,8 @@ export interface FrameLayout {
  * share some width, and `A`'s box as drawn (node, visualization and message) reaches `B` with the
  * gap `B` had below `A`'s row, up to {@link BODY_PUSH_GAP}; `B` is then drawn just that far below
  * `A`'s box. A line drawn lower pushes in turn. Nothing is saved: when `A` shrinks, `B` is drawn at
- * its place again. A dragged line neither pushes nor is pushed. The stacked lines are drawn by the
+ * its place again. A dragged line neither pushes nor is pushed. A line whose arguments are in rows
+ * is drawn right of its place when the lanes of the edges into its rows need the room. The stacked lines are drawn by the
  * same pass, from their places in the stack, so that a frame drawn from saved places equal to the
  * stack's is drawn exactly as the stack is. The `return` chip and the call picker are docked on
  * the frame's bottom edge, `return` at the right end. The frame is at least as wide as the node's
@@ -377,10 +383,15 @@ export function layoutFrame({
     return pos
   })
   const relative = pushGrown(
-    body.map((node, index) => ({
-      rect: new Rect(places[index]!, boxSize(node)),
-      dragged: node.dragged ?? false,
-    })),
+    body.map((node, index) => {
+      const place = places[index]!
+      // A dragged line is under the pointer, wherever that is.
+      const left = node.dragged ? place.x : Math.max(place.x, node.laneWidth ?? 0)
+      return {
+        rect: new Rect(new Vec2(left, place.y), boxSize(node)),
+        dragged: node.dragged ?? false,
+      }
+    }),
   ).map((rect) => {
     assert(rect != null)
     return { rect }

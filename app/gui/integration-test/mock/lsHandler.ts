@@ -187,7 +187,8 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
 let mockNodeStates: MockNodeState[] = []
 export interface MockNodeState {
   binding: string
-  position?: { x: number; y: number }
+  /** For a line of a function frame, its place in the frame, marked as one. */
+  position?: { x: number; y: number; inFrame?: true }
   argumentRows?: boolean
   height?: number
   openCalls?: string[]
