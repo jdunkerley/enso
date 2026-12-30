@@ -72,7 +72,7 @@ type In_Memory_Viz_Source
     # `take` errors on a range that starts past the last row.
     slice self (start : Integer) (count : Integer) -> Viz_Table =
         rows = if start >= self.table.row_count then self.table.remove_all_rows else self.table.take (start.up_to start+count)
-        _wrap (rows)
+        _wrap rows
     sample self (count : Integer) (seed : Integer) -> Viz_Table = _wrap (self.table.take (..Sample count seed=seed))
     supported_operations self -> Vector Text = ["rows", "server_rows", "view_pieces"]
     rename_columns self (names : Vector Text) -> Viz_Table = _wrap (self.table.rename_columns names)
