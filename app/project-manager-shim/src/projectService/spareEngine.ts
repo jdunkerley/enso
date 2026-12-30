@@ -122,8 +122,8 @@ export const SPARE_TREE_KILL_LIMIT_MS = 3000
 
 /**
  * How long a bounded stop then waits for the killed spare's exit. An engine with a 700 MB heap was
- * gone within 0.1 s of its kill on a lightly loaded machine, and within 1.2 s on one with twice as
- * many busy processes as CPUs (#1025).
+ * gone within 0.1 s of its kill on a lightly loaded machine, and nearly always within 1.2 s on
+ * one with twice as many busy processes as CPUs (#1025).
  */
 export const SPARE_KILLED_EXIT_LIMIT_MS = 2000
 
