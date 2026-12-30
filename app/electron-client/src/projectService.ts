@@ -326,7 +326,7 @@ export const SPARE_QUIT_WAIT_MS = 5000
 
 /**
  * Stop the spare engine for good (quit), and wait for it to exit: it exits by itself once its stdin
- * closes, or is killed with its children after {@link SPARE_QUIT_WAIT_MS}.
+ * closes, or is killed with its children after {@link SPARE_QUIT_WAIT_MS} (5 s more at the most).
  */
 export async function stopSpareEngine(): Promise<void> {
   await projectService?.stopSpareEngine({ waitMs: SPARE_QUIT_WAIT_MS })
