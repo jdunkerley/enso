@@ -8,6 +8,9 @@ import { TEXT } from '../actions'
 
 const section = (page: Page) => page.getByTestId('local-secrets-section')
 
+// As in the desktop app, which has the key.
+test.use({ secretsApi: true })
+
 async function screenshot(page: Page, name: string) {
   const dir = process.env.PR_SCREENSHOT_DIR
   if (!dir) return

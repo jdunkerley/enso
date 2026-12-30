@@ -174,7 +174,8 @@ export async function mockLocalApi(page: Page) {
   /** The mocked spare engine. */
   /**
    * The local secrets, as the shim serves them: names and times, never a value. The key's IPC
-   * calls (`window.api.secrets`, `registerMocks`) reach this through `/api/mock-secrets/`.
+   * calls (`window.api.secrets`, which a spec opts into with `secretsApi`) reach this through
+   * `/api/mock-secrets/`.
    */
   const secrets = {
     names: [] as string[],
@@ -720,7 +721,6 @@ export async function mockLocalApi(page: Page) {
     })
     await page.route('/api/mock-secrets/*', async (route, request) => {
       const action = request.url().split('/').at(-1)
-      // The page sends the time, since its clock is not this one.
       if (action === 'rotate') secrets.keyCreated = String(request.postData())
       if (action === 'retry') secrets.keychainUnavailable = false
       if (action === 'reset') secrets.names = []
