@@ -29,6 +29,7 @@ import { useText } from '$/providers/text'
 import { useToasts } from '$/providers/toasts'
 import UpsertSecretModal from '$/secrets/UpsertSecretModal.vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useNow } from '@vueuse/core'
 import { SecretId } from 'enso-common/src/services/Backend'
 import { getMessageOrToString } from 'enso-common/src/utilities/errors'
 import { computed } from 'vue'
@@ -55,13 +56,15 @@ const status = computed(() => statusQuery.data.value ?? null)
 const keyUnusable = computed(
   () => status.value?.state === 'missing' || status.value?.state === 'wrong',
 )
+/** The time, so that a key turning a year old shows while the page stays open. */
+const now = useNow({ interval: 60_000 })
 /** Whether the key is a year old or more, whether or not a reminder was snoozed. */
 const keyIsOld = computed(
   () =>
     status.value?.state === 'ready' &&
     !status.value.keyFromEnvironment &&
     status.value.keyCreated != null &&
-    isKeyDue(status.value.keyCreated, new Date(), null),
+    isKeyDue(status.value.keyCreated, now.value, null),
 )
 /** Whether the key can be rotated here: it is ours, and it works. */
 const canRotate = computed(

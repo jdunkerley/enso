@@ -289,6 +289,27 @@ describe('SecretsSettingsSection', () => {
       expect(document.body.textContent).toContain(getText('secretsKeyOld'))
     })
 
+    test('the banner appears when the key turns a year old while the page is open', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date', 'setInterval', 'clearInterval'],
+        now: new Date('2027-10-18T14:00:00Z'),
+      })
+      try {
+        fake.status = {
+          state: 'ready',
+          keyCreated: '2026-10-18T14:02:11Z',
+          keyFromEnvironment: false,
+        }
+        await mountSection()
+        expect(document.body.textContent).not.toContain(getText('secretsKeyOld'))
+        vi.advanceTimersByTime(60 * 60 * 1000)
+        await flushPromises()
+        expect(document.body.textContent).toContain(getText('secretsKeyOld'))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     test('Rotate key asks first, then rotates and refetches the status', async () => {
       await mountSection()
       const user = userEvent.setup()
