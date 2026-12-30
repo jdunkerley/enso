@@ -130,8 +130,8 @@ class RuntimeRenameCachedModuleTest
     Files.writeString(context.libPath, libCode)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
-    val contextId = UUID.randomUUID()
-    val requestId = UUID.randomUUID()
+    val contextId                                            = UUID.randomUUID()
+    val requestId                                            = UUID.randomUUID()
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
     context.receive shouldEqual Some(
       Api.Response(requestId, Api.CreateContextResponse(contextId))
@@ -157,7 +157,7 @@ class RuntimeRenameCachedModuleTest
     context.send(
       Api.Request(UUID.randomUUID(), Api.StartBackgroundProcessing())
     )
-    val lib = context.languageContext.findModule("Enso_Test.Test.Lib").get
+    val lib      = context.languageContext.findModule("Enso_Test.Test.Lib").get
     val deadline = System.currentTimeMillis() + 30000
     while (!hasCache(lib) && System.currentTimeMillis() < deadline) {
       Thread.sleep(20)
