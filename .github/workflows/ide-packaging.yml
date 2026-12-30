@@ -123,18 +123,20 @@ env:
 # Build IDE` label. A pull request to any other base (stacked on another branch) always builds it,
 # as develop's backend may lack the base's changes.
 # `find-backend` (`tools/ci/find-backend.mjs`) picks the newest develop run whose `backend-linux`
-# artifact is unexpired, whose commit is an ancestor of the commit being packaged (`github.sha`: on
-# a pull request its merge commit, which `package-ide` checks out, so the backend is never newer
-# than the GUI), which is a run of this repository (not a fork's branch named `develop`), which also
-# has `backend-windows`, and whose engine files are those of the commit being packaged. Without the
-# last condition a pull request packaged before develop's newest run had its artifacts got an engine
-# older than its GUI's base (#774). The engine files are the ones `engine-changed-files.yml` gates
-# on: the script reads that workflow's lists. The search reaches back only as far as the first 100
-# `backend-linux` artifacts (any branch) and the first 30 develop candidates among them. When none
-# qualifies, `build-backend` builds it; otherwise `package-ide` downloads from that run.
-# `build_backend` is declared on `workflow_dispatch` too, with a default: an undeclared input is
-# null, and in an expression `null == false` is true (both coerce to 0), which would skip the build
-# on a hand-started run.
+# artifact is unexpired, which is a push run of the IDE workflow (a pull request from develop reports
+# develop's sha for a build of its merge commit) in this repository (not a fork's branch named
+# `develop`), whose commit is an ancestor of the commit being packaged (`github.sha`: on a pull
+# request its merge commit, which `package-ide` checks out, so the backend is never newer than the
+# GUI), which also has `backend-windows`, and between whose commit and the one being packaged nothing
+# the backend is built from differs. Without that last condition a pull request packaged before
+# develop's newest run had its artifacts got an engine older than its GUI's base (#774). What the
+# backend is built from is what forces a build: the files `engine-changed-files.yml` gates on, and
+# those of `backend_changed` in `ide-changed-files.yml`; the script reads both workflows' lists.
+# The search reaches back only as far as the first 100 `backend-linux` artifacts (any branch) and the
+# first 30 develop candidates among them. When none qualifies, `build-backend` builds it; otherwise
+# `package-ide` downloads from that run. `build_backend` is declared on `workflow_dispatch` too, with
+# a default: an undeclared input is null, and in an expression `null == false` is true (both coerce
+# to 0), which would skip the build on a hand-started run.
 
 # Note [macOS Packaging On Request]
 # =================================

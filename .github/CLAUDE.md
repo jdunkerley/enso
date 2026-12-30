@@ -118,11 +118,11 @@ settings. Every workflow is hand-written YAML (build simplification;
   `ide-changed-files.yml`: the root `package.json`, `pnpm-lock.yaml`,
   `pnpm-workspace.yaml`, and `ide-packaging.yml`) gets `build_backend: false`,
   and `ide-packaging.yml` downloads the `backend-<os>` artifacts of the newest
-  develop run of `ide-pull-request.yml` whose commit is an ancestor of the
-  commit being packaged (the PR's merge commit) and has the same engine files
-  (`find-backend`, `tools/ci/find-backend.mjs`, which reads the lists of
-  `engine-changed-files.yml`; #774). It builds the backend when no run
-  qualifies. Any of those changes, a PR to another base branch (stacked), or the
+  push run of `ide-pull-request.yml` on develop whose commit is an ancestor of
+  the commit being packaged (the PR's merge commit) with none of those files
+  different (`find-backend`, `tools/ci/find-backend.mjs`, which reads both
+  lists; #774). It builds the backend when no run qualifies. Any of those
+  changes in the PR, a PR to another base branch (stacked), or the
   `CI: Build IDE` label builds it too; develop and releases always do. The
   engine bundle holds no app code since the engine-hosted ydoc server went, so
   the ydoc packages are not on the list.

@@ -64,7 +64,8 @@ jobs:
       # The backend build (`buildEngineBundle`, in `ide-packaging.yml`) reads no app sources since
       # the engine-hosted ydoc server went: the ydoc server runs in Node, in the IDE package. What it
       # reads outside the engine paths are the manifests (its `pnpm install` of the build scripts)
-      # and `ide-packaging.yml`, which are not on the engine gate.
+      # and `ide-packaging.yml`, which are not on the engine gate. `tools/ci/find-backend.mjs` reads
+      # this step's lists too (by its `id`), to tell whether develop's backend is current.
       - name: Get files the backend build reads
         id: backend-changed-files
         uses: step-security/changed-files@v45

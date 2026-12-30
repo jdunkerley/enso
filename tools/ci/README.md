@@ -3,11 +3,16 @@
 Scripts that the GitHub workflows run:
 
 - `find-backend.mjs` — picks the develop run whose backend IDE packaging can
-  reuse (#774): one at an ancestor of the commit being packaged with no
-  difference in the files `engine-changed-files.yml` gates on. It runs outside
-  Actions too: `REPO=<owner>/<name> HEAD_SHA=<sha> node tools/ci/find-backend.mjs`.
-  Those patterns must be ones git's `:(glob)` pathspecs read alike (no `!`, no
-  braces); `find-backend.test.mjs` checks them.
+  reuse (#774): a push run at an ancestor of the commit being packaged with no
+  difference in what the backend is built from, the lists of
+  `engine-changed-files.yml` and of `backend_changed` in
+  `ide-changed-files.yml`. Those patterns must be ones git's `:(glob)` pathspecs
+  read alike (no `!`, no braces); `find-backend.test.mjs` checks them. It runs
+  outside Actions too:
+  `REPO=<owner>/<name> HEAD_SHA=<sha> node tools/ci/find-backend.mjs`. There it
+  fetches nothing (a `--depth` fetch cuts a shallow clone's history, for every
+  worktree of it), so it compares only candidates whose commits the clone already
+  has, and prints the `git fetch` command for the others.
 - `windows-installer-smoke.ps1` — installs the Windows installer silently,
   checks it is registered and starts, then uninstalls it (IDE packaging, #251).
   It refuses to run where an Enso is already installed.
