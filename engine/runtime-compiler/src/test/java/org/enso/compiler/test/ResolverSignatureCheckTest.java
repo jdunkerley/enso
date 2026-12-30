@@ -23,63 +23,82 @@ public class ResolverSignatureCheckTest {
           .withModifiedCompilerConfig(cfg -> cfg.isLintingDisabled(false))
           .build();
 
-  /** A stand-in for `Standard.Base.Metadata.Widget`, which the mock context does not have. */
-  private static final String PRELUDE =
+  private static final String IMPORTS =
       """
-      type Widget
-          Text_Input
-          Single_Choice values
-
-          of that = that
-
-      type Locale
-          Value
-
-      type Nothing
-
-      type Text
+      import Standard.Base.Data.Text.Text
+      import Standard.Base.Metadata.Widget
       """;
+
+  private static final String PRELUDE =
+      IMPORTS
+          + """
+
+          type Locale
+              Value
+
+          type Nothing
+          """;
 
   private int compiled = 0;
 
+  private void createLibraries() {
+    // Stand-ins for the standard library's types, under their own names.
+    compilerCtx.createModule(
+        QualifiedName.fromString("Standard.Base.Metadata"),
+        """
+        type Widget
+            Text_Input
+            Single_Choice values
+
+            of that = that
+        """);
+    compilerCtx.createModule(
+        QualifiedName.fromString("Standard.Base.Data.Text"),
+        """
+        type Text
+        """);
+    compilerCtx.createModule(
+        QualifiedName.fromString("local.Proj.Helpers"),
+        IMPORTS
+            + """
+
+            type Nothing
+
+            w t (right = Nothing) = t
+
+            misspelt t (rihgt = Nothing) = t
+
+            shadowing t (rihgt = Nothing) = (rihgt = Nothing) -> t
+
+            type Helper
+                Value
+
+                w t (right = Nothing) -> Widget = t
+
+                misspelt t (rihgt = Nothing) -> Widget = t
+
+                configured flag t -> Widget = t
+
+                member self t (rihgt = Nothing) -> Widget = t
+
+                factory (first = 1) (second = 2) -> Widget = first
+
+                on_line : Widget -> Widget -> Widget
+                on_line t (rihgt = Nothing) = t
+
+                adder a b = a
+            """);
+  }
+
   private List<String> warnings(String code) {
-    compiled++;
-    if (compiled == 1) {
-      compilerCtx.createModule(
-          QualifiedName.fromString("local.Proj.Helpers"),
-          """
-          type Nothing
+    return warningsOf("local.Proj.Main" + (compiled + 1), PRELUDE + code);
+  }
 
-          w t (right = Nothing) = t
-
-          misspelt t (rihgt = Nothing) = t
-
-          type Widget
-
-          shadowing t (rihgt = Nothing) = (rihgt = Nothing) -> t
-
-          type Helper
-              Value
-
-              w t (right = Nothing) -> Widget = t
-
-              misspelt t (rihgt = Nothing) -> Widget = t
-
-              configured flag t -> Widget = t
-
-              member self t (rihgt = Nothing) -> Widget = t
-
-              factory (first = 1) (second = 2) -> Widget = first
-
-              on_line : Widget -> Widget -> Widget
-              on_line t (rihgt = Nothing) = t
-
-              adder a b = a
-          """);
+  private List<String> warningsOf(String module, String code) {
+    if (compiled++ == 0) {
+      createLibraries();
     }
-    var mod =
-        compilerCtx.createModule(
-            QualifiedName.fromString("local.Proj.Main" + compiled), PRELUDE + code);
+    var mod = compilerCtx.createModule(QualifiedName.fromString(module), code);
     compilerCtx.getCompiler().run(mod);
     var found = new ArrayList<String>();
     mod.getIr()
@@ -303,6 +322,91 @@ public class ResolverSignatureCheckTest {
     assertThat(warnings(there), is(empty()));
     var lambda = joinOn("(t-> (rihgt = Nothing)-> (rihgt = Nothing)-> t)");
     assertThat(warnings(lambda), is(empty()));
+  }
+
+  @Test
+  public void moduleMethodIsNotTakenForATypeMemberOfItsName() {
+    var code =
+        IMPORTS
+            + """
+
+            type Shop
+                Value rows
+
+                names self prefix suffix = prefix + suffix
+
+                @name names
+                pick self name = name
+
+            names t -> Widget = Widget.Text_Input
+            """;
+    assertThat(warningsOf("local.Proj.Shop", code), is(empty()));
+  }
+
+  @Test
+  public void moduleMethodBesideATypeMemberOfItsNameIsStillChecked() {
+    var code =
+        IMPORTS
+            + """
+
+            type Shop
+                Value rows
+
+                names self = self.rows
+
+                @name names
+                pick self name = name
+
+            names t (rihgt = Nothing) -> Widget = t
+            """;
+    var found = warningsOf("local.Proj.Shop", code);
+    assertThat(found, hasSize(1));
+    assertThat(found.get(0), containsString("`rihgt`"));
+  }
+
+  @Test
+  public void searchTypedByItsFullNameIsAccepted() {
+    var code = "\n_w t (search : Standard.Base.Data.Text.Text = \"\") = t\n" + joinOn("_w");
+    assertThat(warnings(code), is(empty()));
+  }
+
+  @Test
+  public void searchTypedByAnotherTypeWarns() {
+    var code = "\n_w t (search : Locale = \"\") = t\n" + joinOn("_w");
+    assertThat(warnings(code), hasSize(1));
+  }
+
+  @Test
+  public void aProjectsOwnWidgetIsNotTheLibrarys() {
+    var code =
+        """
+        type Widget
+
+        type H
+            Value
+
+            make t (rihgt = Nothing) -> Widget = t
+
+        @right H.make
+        f t right = 0
+        """;
+    assertThat(warningsOf("local.Proj.Own", code), is(empty()));
+  }
+
+  @Test
+  public void widgetNamedByItsFullNameIsTheLibrarys() {
+    var code =
+        """
+
+        type H
+            Value
+
+            make t (rihgt = Nothing) -> Standard.Base.Metadata.Widget = t
+
+        @right H.make
+        f t right = 0
+        """;
+    assertThat(warnings(code), hasSize(1));
   }
 
   @Test

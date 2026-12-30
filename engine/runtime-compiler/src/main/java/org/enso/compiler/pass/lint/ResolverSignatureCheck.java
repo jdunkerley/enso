@@ -24,9 +24,11 @@ import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.pass.IRProcessingPass;
 import org.enso.compiler.pass.MiniIRPass;
 import org.enso.compiler.pass.MiniPassFactory;
+import org.enso.compiler.pass.analyse.BindingAnalysis$;
 import org.enso.compiler.pass.resolve.GenericAnnotations$;
 import org.enso.compiler.pass.resolve.GlobalNames$;
 import org.enso.compiler.pass.resolve.MethodCalls$;
+import org.enso.compiler.pass.resolve.MethodDefinitions;
 import org.enso.compiler.pass.resolve.ModuleAnnotations;
 import org.enso.compiler.pass.resolve.TypeSignatures;
 import org.enso.compiler.pass.resolve.TypeSignatures$;
@@ -56,6 +58,9 @@ import scala.collection.immutable.Seq;
  */
 public final class ResolverSignatureCheck implements MiniPassFactory {
   public static final ResolverSignatureCheck INSTANCE = new ResolverSignatureCheck();
+
+  private static final String TEXT = "Standard.Base.Data.Text.Text";
+  private static final String WIDGET = "Standard.Base.Metadata.Widget";
 
   static final String COMPUTED =
       "Write a resolver as a lambda or a reference to a method, so its parameters can be checked.";
@@ -89,14 +94,48 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
    * @param name its name
    * @param type its ascribed type, as source, or {@code null}
    * @param dflt its default value, or {@code null}
+   * @param scope the module it is written in, which `type` is resolved in
    */
-  record Parameter(String name, Expression type, Expression dflt) {
-    static Parameter of(DefinitionArgument arg) {
+  record Parameter(String name, Expression type, Expression dflt, Module scope) {
+    static Parameter of(DefinitionArgument arg, Module scope) {
       return new Parameter(
           arg.name().name(),
           arg.ascribedType().isDefined() ? arg.ascribedType().get() : null,
-          arg.defaultValue().isDefined() ? arg.defaultValue().get() : null);
+          arg.defaultValue().isDefined() ? arg.defaultValue().get() : null,
+          scope);
     }
+  }
+
+  /** Whether a type written somewhere is a given one, as far as can be told. */
+  private enum Matches {
+    YES,
+    NO,
+    UNKNOWN
+  }
+
+  /**
+   * Whether `written`, a type as written in the module `scope`, is the type of the qualified name
+   * `qualifiedName`. The name is looked up in the module's bindings, which every module has by the
+   * time a module is linted, so the answer does not depend on the order of compilation.
+   */
+  private static Matches isType(Expression written, Module scope, String qualifiedName) {
+    if (!(written instanceof Name name)) {
+      return Matches.NO;
+    }
+    var spelled = name.showCode().strip();
+    if (spelled.equals(qualifiedName)) {
+      return Matches.YES;
+    }
+    var meta = scope.passData().get(BindingAnalysis$.MODULE$);
+    if (meta.isDefined() && meta.get() instanceof BindingsMap bindings) {
+      var found =
+          bindings.resolveQualifiedName(ScalaConversions.asScala(List.of(spelled.split("\\."))));
+      if (found.isRight()
+          && found.toOption().get().head() instanceof BindingsMap.ResolvedType type) {
+        return type.qualifiedName().toString().equals(qualifiedName) ? Matches.YES : Matches.NO;
+      }
+    }
+    return Matches.UNKNOWN;
   }
 
   private static final class Mini extends MiniIRPass {
@@ -228,7 +267,7 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
     for (var i = 1; i < open.size(); i++) {
       var p = open.get(i);
       if (p.name().equals("search")) {
-        var typeOk = p.type() == null || p.type().showCode().strip().equals("Text");
+        var typeOk = p.type() == null || isType(p.type(), p.scope(), TEXT) != Matches.NO;
         var defaultOk = p.dflt() instanceof Literal.Text t && t.text().isEmpty();
         if (!typeOk || !defaultOk) {
           texts.add(
@@ -314,7 +353,7 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
         }
         var params = new ArrayList<Parameter>();
         for (var arg : arguments) {
-          params.add(Parameter.of(arg));
+          params.add(Parameter.of(arg, ctx.ir()));
         }
         return params;
       }
@@ -476,14 +515,16 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
       }
       var pointer = ref.typePointer();
       if (typeName == null) {
-        if (pointer.isDefined() && !isModuleName(pointer.get(), module)) {
+        // A method with a type pointer is a type's, unless the pointer names the module itself. The
+        // spelling cannot tell the two apart where a type has its module's name.
+        if (pointer.isDefined() && !namesModule(pointer.get(), module)) {
           continue;
         }
       } else if (!pointer.isDefined()
           || !pointer.get().name().equals(typeName)
           || !isStatic(args)) {
         continue;
-      } else if (!(bind instanceof Method.Explicit explicit && declaresWidget(explicit))) {
+      } else if (!(bind instanceof Method.Explicit explicit && declaresWidget(explicit, ir))) {
         return null;
       }
       if (repeatsAName(args)) {
@@ -491,7 +532,7 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
       }
       var params = new ArrayList<Parameter>();
       for (var arg : args) {
-        params.add(Parameter.of(arg));
+        params.add(Parameter.of(arg, ir));
       }
       if (!params.isEmpty() && params.get(0).name().equals("self")) {
         params.remove(0);
@@ -502,22 +543,23 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
   }
 
   /**
-   * Whether a method says it gives a {@code Widget}, on its signature line or in front of its body.
-   * A type's method that does not may be any function used as an annotation's value.
+   * Whether a method of the module `scope` says it gives the standard library's {@code Widget}, on
+   * its signature line or in front of its body. A type's method that does not may be any function
+   * used as an annotation's value.
    */
-  private static boolean declaresWidget(Method.Explicit method) {
+  private static boolean declaresWidget(Method.Explicit method, Module scope) {
     var expr = method.body();
-    if (signatureOf(method) instanceof Type.Function line && isWidget(line.result())
-        || isWidget(signatureOf(method))) {
+    if (signatureOf(method) instanceof Type.Function line && isWidget(line.result(), scope)
+        || isWidget(signatureOf(method), scope)) {
       return true;
     }
     while (true) {
-      if (isWidget(signatureOf(expr))) {
+      if (isWidget(signatureOf(expr), scope)) {
         return true;
       }
       switch (expr) {
         case Type.Ascription ascription -> {
-          return isWidget(ascription.signature());
+          return isWidget(ascription.signature(), scope);
         }
         case Function.Lambda lambda -> expr = lambda.body();
         case Application.Force force -> expr = force.target();
@@ -537,9 +579,8 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
         : null;
   }
 
-  private static boolean isWidget(Expression type) {
-    return type instanceof Name name
-        && (name.name().equals("Widget") || name.name().endsWith(".Widget"));
+  private static boolean isWidget(Expression type, Module scope) {
+    return type != null && isType(type, scope, WIDGET) == Matches.YES;
   }
 
   /** A static method takes a synthetic {@code self}; an instance method declares its own. */
@@ -549,7 +590,6 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
         && self.synthetic();
   }
 
-  /** Whether a method's type pointer names the module itself (a module method written `M.f`). */
   /**
    * The module being compiled.
    *
@@ -558,10 +598,14 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
    */
   private record Context(org.enso.pkg.QualifiedName name, Module ir) {}
 
-  private static boolean isModuleName(
+  /** Whether a method's type pointer names `module` itself (a module method written `M.f`). */
+  private static boolean namesModule(
       Name pointer, org.enso.compiler.context.CompilerContext.Module module) {
-    var simple = module.getName().item();
-    return pointer.name().equals(simple) || pointer.name().equals(module.getName().toString());
+    var meta = pointer.passData().get(MethodDefinitions.INSTANCE);
+    return meta.isDefined()
+        && meta.get() instanceof BindingsMap.Resolution res
+        && res.target() instanceof BindingsMap.ResolvedModule named
+        && named.qualifiedName().equals(module.getName());
   }
 
   private static BindingsMap.ResolvedModuleMethod moduleMethodOf(Name.Literal name) {
