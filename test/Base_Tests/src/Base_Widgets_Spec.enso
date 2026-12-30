@@ -95,6 +95,16 @@ add_specs suite_builder =
             (labels dates) . should_contain "d/M/yyyy (e.g. 14/3/2012)"
             (labels dates) . should_not_contain "Yes|No (Boolean)"
             (labels make_format_chooser) . should_contain "Yes|No (Boolean)"
+        group_builder.specify "make_format_chooser's French option shows a formatted date and writes the quoted pattern (#971)" <|
+            check widget example pattern =
+                option = widget.values.find o-> o.label.starts_with "<Date/Time> - with Locale"
+                option.label . should_equal "<Date/Time> - with Locale (e.g. "+example+")"
+                option.value . should_equal "(Date_Time_Formatter.from_simple_pattern "+pattern.pretty+" locale=Locale.france)"
+            date_only = make_format_chooser include_number=False include_date_time=False include_time=False include_boolean=False
+            check date_only "14/3/2012" "d/M/yyyy"
+            date_time_only = make_format_chooser include_number=False include_date=False include_time=False include_boolean=False
+            check date_time_only "14 mars 2012 15:09" "d MMMM yyyy HH:mm"
+            check make_format_chooser "14 mars 2012 15:09" "d MMMM yyyy HH:mm"
 
 main filter=Nothing =
     suite = Test.build suite_builder->
