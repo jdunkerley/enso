@@ -10,6 +10,7 @@ import {
   lazyKeyringEntries,
   RESET_BLOCKED_BY_KEYCHAIN,
   resetSecrets,
+  retrySecretsKey,
   rotateSecretsKey,
   SecretsKeySource,
   type KeyringEntryLike,
@@ -204,6 +205,54 @@ describe('SecretsKeySource', () => {
     expect(keyring.setPassword).not.toHaveBeenCalled()
     expect(keyring.items.get('secrets-key')).toBe(stored)
     expect(keySource.current()).toBeNull()
+  })
+})
+
+describe('retrySecretsKey', () => {
+  /** A source whose first read of the keychain fails, and whose keychain then works. */
+  async function unreadable() {
+    const keyring = new FakeKeyring()
+    const realGetPassword = keyring.getPassword
+    keyring.getPassword = () => {
+      throw new Error('The keychain is locked.')
+    }
+    const keySource = source(keyring, { fileHasSecrets: true })
+    await rejection(keySource.initialise())
+    return { keyring, keySource, unlock: () => (keyring.getPassword = realGetPassword) }
+  }
+
+  test('reads the key once the keychain can be read, and refreshes the spare engine', async () => {
+    const { keyring, keySource, unlock } = await unreadable()
+    const key = randomBytes(32)
+    keyring.items.set('secrets-key', encodeKey(key))
+    unlock()
+    const afterKeyChange = vi.fn(async () => {})
+    await retrySecretsKey({ keySource, afterKeyChange })
+    expect(keySource.keychainUnavailable).toBe(false)
+    expect(keySource.current()).toEqual(key)
+    expect(keyring.setPassword).not.toHaveBeenCalled()
+    expect(afterKeyChange).toHaveBeenCalledOnce()
+  })
+
+  test('a keychain still unreadable is only logged, and nothing is written', async () => {
+    const { keyring, keySource } = await unreadable()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const afterKeyChange = vi.fn(async () => {})
+    await retrySecretsKey({ keySource, afterKeyChange })
+    expect(keySource.keychainUnavailable).toBe(true)
+    expect(keyring.setPassword).not.toHaveBeenCalled()
+    expect(afterKeyChange).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  test('does nothing while the keychain can be read', async () => {
+    const keyring = new FakeKeyring()
+    const keySource = source(keyring)
+    await keySource.initialise()
+    const reads = keyring.accounts.length
+    await retrySecretsKey({ keySource })
+    expect(keyring.accounts.length).toBe(reads)
   })
 })
 

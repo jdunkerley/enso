@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => ({
   copyKey: vi.fn(),
   reset: vi.fn(),
   rotate: vi.fn(),
+  retry: vi.fn(),
   projects: [] as { state: { status: string }; nextTask: undefined }[],
   show: vi.fn(),
 }))
@@ -64,10 +65,11 @@ beforeEach(() => {
   fake.copyKey.mockResolvedValue(true)
   fake.reset.mockResolvedValue(undefined)
   fake.rotate.mockResolvedValue(undefined)
+  fake.retry.mockResolvedValue(undefined)
   fake.projects = []
   vi.stubGlobal('api', {
     ...window.api,
-    secrets: { copyKey: fake.copyKey, reset: fake.reset, rotate: fake.rotate },
+    secrets: { copyKey: fake.copyKey, reset: fake.reset, rotate: fake.rotate, retry: fake.retry },
   })
   useModals().closeAll()
 })
@@ -257,6 +259,27 @@ describe('SecretsSettingsSection', () => {
     expect(findButton(getText('secretsReset'))).toBeUndefined()
     expect(findButton(getText('newSecret'))).toBeUndefined()
     expect(findButton(getText('secretsCopyKey'))).toBeUndefined()
+  })
+
+  test('Try again reads the keychain again and shows the secrets once it can', async () => {
+    fake.status = { state: 'unavailable', keyFromEnvironment: false }
+    fake.retry.mockImplementation(() => {
+      fake.status = {
+        state: 'ready',
+        keyCreated: '2026-10-18T14:02:11Z',
+        keyFromEnvironment: false,
+      }
+      return Promise.resolve()
+    })
+    await mountSection()
+    expect(findButton(getText('newSecret'))).toBeUndefined()
+    const user = userEvent.setup()
+    await user.click(button(getText('tryAgain')))
+    await flushPromises()
+    expect(fake.retry).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(findButton(getText('newSecret'))).toBeDefined())
+    expect(row('x').textContent).toContain('x')
+    expect(findButton(getText('tryAgain'))).toBeUndefined()
   })
 
   test('a ready key has no Reset button', async () => {

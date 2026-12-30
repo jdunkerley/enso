@@ -358,6 +358,26 @@ export function resetSecrets(options: SecretsActionOptions): Promise<void> {
 }
 
 /**
+ * `secrets.retry`: read the keychain again after it could not be read, say once it has been
+ * unlocked. A failure is only logged, as at start-up: the status stays `unavailable`, and the
+ * keychain's own message never reaches the renderer. Deletes nothing.
+ */
+export function retrySecretsKey(
+  options: Pick<SecretsActionOptions, 'keySource' | 'afterKeyChange'>,
+): Promise<void> {
+  return queued(async () => {
+    if (!options.keySource.keychainUnavailable) return
+    try {
+      await options.keySource.initialise()
+    } catch (error) {
+      console.error('Failed to read the local secrets key from the keychain:', error)
+      return
+    }
+    await options.afterKeyChange?.()
+  })
+}
+
+/**
  * A keychain entry factory whose native module is loaded by `load` on the first entry, not before:
  * a module that fails to load then fails that call (which start-up catches and logs), rather than
  * the whole app at start-up. The load is attempted once; a failure is remembered.

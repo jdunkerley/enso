@@ -5,7 +5,8 @@
  * the key is missing or does not fit the secrets file, a message with a reset; and, for a key made
  * on this computer, a button to rotate it (with a note once it is over a year old). If the names or the
  * status cannot be read, it says so, rather than looking like there are no secrets. A keychain that
- * could not be read gets its own message and no reset: the key may be there all along.
+ * could not be read gets its own message, **Try again** and no reset: the key may be there all
+ * along.
  *
  * Values only ever go one way: into the secrets file. The only thing that comes back is the key,
  * and only through Electron main, which writes it to the clipboard.
@@ -188,6 +189,17 @@ async function askRotate() {
   if (answer === 'confirm') rotate.mutate()
 }
 
+/** Read the keychain again; the button shows as loading meanwhile. */
+async function retryKeychain() {
+  try {
+    await window.api?.secrets.retry()
+  } catch (error) {
+    showError(error)
+  } finally {
+    await refetch()
+  }
+}
+
 async function askReset() {
   const answer = await modals.ask(ConfirmDeleteModal, {
     cannotUndo: true,
@@ -235,6 +247,9 @@ async function askReset() {
     </Text>
     <Text v-if="status?.keyFromEnvironment">{{ getText('secretsKeyFromEnvironment') }}</Text>
     <ButtonGroup class="grow-0">
+      <Button v-if="keychainUnavailable" size="small" variant="outline" @press="retryKeychain">
+        {{ getText('tryAgain') }}
+      </Button>
       <Button
         v-if="!keyUnusable && !keychainUnavailable"
         size="small"
