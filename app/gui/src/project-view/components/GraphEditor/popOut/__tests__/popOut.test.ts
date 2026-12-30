@@ -215,6 +215,24 @@ describe('popOutCode', () => {
       Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
     )
   })
+  const TEXT = 'Standard.Base.Data.Text.Text'
+  const hasDelimited = (t: string, n: string) => t === DELIMITED_FORMAT && n === 'Delimited'
+  test.each([
+    `(${TEXT} | ${DELIMITED_FORMAT})`,
+    `${TEXT} | (Standard.Base.Data.Numbers.Integer | ${DELIMITED_FORMAT})`,
+    `Standard.Base.Data.Vector.Vector (${TEXT} | Standard.Base.Any.Any) | ${DELIMITED_FORMAT}`,
+    `((item : ${TEXT}) -> (${TEXT} | ${TEXT})) | ${DELIMITED_FORMAT}`,
+  ])('a member of the union %s is found', (union) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, union, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test('a union inside brackets of an applied type is not the type expected', () => {
+    const e = Ast.parseExpression('..Delimited')!
+    const vector = `Standard.Base.Data.Vector.Vector (${TEXT} | ${DELIMITED_FORMAT})`
+    expect(popOutCode(e, vector, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+  })
   test('neither a resolution nor a specific type: Err', () => {
     const e = Ast.parseExpression("..Delimited ','")!
     expect(popOutCode(e, 'Any', noInfo, has, printType)).toEqual(Err('..Delimited'))

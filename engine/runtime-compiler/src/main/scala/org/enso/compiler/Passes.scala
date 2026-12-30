@@ -18,6 +18,7 @@ import org.enso.compiler.pass.lint.{
   PrivateBuiltinMethodsCheck,
   ResolverSignatureCheck,
   ShadowedPatternFields,
+  SignatureParametersCheck,
   UnusedBindings
 }
 import org.enso.compiler.pass.optimise.{
@@ -112,6 +113,7 @@ class Passes(config: CompilerConfig) {
               PrivateBuiltinMethodsCheck.INSTANCE,
               ArgumentDisplayCheck.INSTANCE,
               ResolverSignatureCheck.INSTANCE,
+              SignatureParametersCheck.INSTANCE,
               NoSelfInStatic,
               NoDuplicateSelfInMethodCalls.INSTANCE
             )

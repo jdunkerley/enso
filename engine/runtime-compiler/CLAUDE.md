@@ -41,6 +41,14 @@ The IR itself lives in `engine/runtime-parser`.
   attached to the method or constructor (annotations live in metadata, which
   diagnostics reporting does not walk) at the annotation's location. `lintEnso`
   runs it with `-Werror`, test projects included.
+- **`pass/lint/SignatureParametersCheck`** (`Warning.SignatureParameters`) finds
+  a type signature (a method's or a local's `name : …` line) that lists more
+  parameters than the definition takes; the suggestion database and `docs/api`
+  would read the surplus as a returned function. The IR flattens `A -> (B -> C)`
+  into `A -> B -> C`, so it reads the source for brackets: write a returned
+  function's type in brackets. Where everything the definition returns is a
+  lambda or a method name (`.to_text`), the lambdas' parameters are compared
+  with the surplus instead, which also catches a wrong bracketed type.
 - Pass metadata that goes into IR caches is registered in
   `pass/analyse/PassPersistance.java` with explicit `@Persistable` ids.
 - **`X.type` names X's eigentype in a type position** (a conversion's source, an

@@ -1561,14 +1561,14 @@ final class TreeToIr {
             Option<String> label = Option.empty();
             var labelName = parameterLabel(param);
             if (labelName != null) {
-              if (!isParameterLabel(app.getLhs())) {
-                yield translateSyntaxError(app.getLhs(), Syntax.InvalidParameterLabel.UPPER_CASE);
+              var error = parameterLabelError(app.getLhs());
+              if (error != null) {
+                yield translateSyntaxError(app.getLhs(), error);
               }
               label = Option.apply(labelName.name());
               param = ((Operator.Binary) param).right().value();
             }
-            var resultName = parameterLabel(body);
-            if (resultName != null && isParameterLabel(app.getRhs())) {
+            if (parameterLabel(body) != null) {
               yield translateSyntaxError(
                   app.getRhs(), Syntax.InvalidParameterLabel.NOT_A_PARAMETER);
             }
@@ -1588,7 +1588,7 @@ final class TreeToIr {
               args = join(param, nil());
               labels = label.isEmpty() ? nil() : join(label, nil());
             }
-            yield new Type.Function(args, body, labels, null, meta());
+            yield new Type.Function(args, body, labels, getIdentifiedLocation(app), meta());
           }
           default -> {
             var lhs = translateTypeCallArgument(app.getLhs());
@@ -2360,14 +2360,15 @@ final class TreeToIr {
   }
 
   /**
-   * Whether the name ascribed in {@code tree}, {@code (item : Integer)}, is spelled as a label: the
-   * parser classifies it as a variable name, not as a type or constructor name. A leading
-   * underscore is a variable name ({@code _item}); an upper-case letter, including one outside the
-   * Basic Multilingual Plane, is a type name. See Note [Named Parameters In Function Types].
+   * What is wrong with the name ascribed in {@code tree}, {@code (item : Integer)}, as a label, or
+   * {@code null} when it is one: a name the parser classifies as a variable name, not as a type or
+   * constructor name. A leading underscore is a variable name ({@code _item}); an upper-case
+   * letter, including one outside the Basic Multilingual Plane, is a type name. See Note [Named
+   * Parameters In Function Types].
    *
-   * @param tree the parameter (or result) of a function type, as parsed
+   * @param tree the parameter of a function type, as parsed
    */
-  private static boolean isParameterLabel(Tree tree) {
+  private static Syntax.InvalidParameterLabel parameterLabelError(Tree tree) {
     // In a type, `item : Integer` is usually an operator application of `:`.
     var name =
         switch (maybeManyParensed(tree)) {
@@ -2382,7 +2383,10 @@ final class TreeToIr {
     while (maybeManyParensed(name) instanceof Tree.Call call) {
       name = call.getValue();
     }
-    return maybeManyParensed(name) instanceof Tree.Ident id && !id.getToken().isTypeOrConstructor();
+    if (maybeManyParensed(name) instanceof Tree.Ident id) {
+      return id.getToken().isTypeOrConstructor() ? Syntax.InvalidParameterLabel.UPPER_CASE : null;
+    }
+    return Syntax.InvalidParameterLabel.NOT_A_NAME;
   }
 
   /** {@code count} parameters without a label. */
