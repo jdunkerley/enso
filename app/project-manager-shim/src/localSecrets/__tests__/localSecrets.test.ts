@@ -285,6 +285,28 @@ describe('errors', () => {
   })
 })
 
+test('a file that is not an object, or of a newer version, is reported with its path', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, '[]')
+  await expect(storeFor(FIXTURE_KEY).list()).rejects.toThrow(
+    `The local secrets file is not a JSON object: ${file}`,
+  )
+  await fs.writeFile(file, JSON.stringify({ version: 2, secrets: {} }))
+  await expect(storeFor(FIXTURE_KEY).list()).rejects.toThrow(
+    `The local secrets file was written by a newer version of Enso: ${file}`,
+  )
+})
+
+test('a file with more after its object is refused, and left as it is', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  const text = '{"version": 1, "secrets": {}} hunter2-made-up'
+  await fs.writeFile(file, text)
+  await expect(storeFor(FIXTURE_KEY).create('a', 'v')).rejects.toThrow(
+    `The secrets file is not valid JSON: ${file}`,
+  )
+  expect(await fs.readFile(file, 'utf8')).toBe(text)
+})
+
 test('a file that is not JSON is reported without quoting it', async () => {
   await fs.mkdir(path.dirname(file), { recursive: true })
   // Made up: what a wrong `ENSO_SECRETS_FILE` might point at.

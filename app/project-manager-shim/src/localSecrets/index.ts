@@ -20,6 +20,10 @@ export { decodeKey, encodeKey, keyId }
 export const SECRET_PATH_PREFIX = 'secret://'
 
 const VERSION = 1
+/** What follows the secrets file's name in a temporary file of either store. */
+const TEMPORARY_SUFFIX = /^\.(?:[0-9a-f-]{36}\.)?tmp$/
+/** How old a temporary file is before it is taken for a killed writer's. */
+const TEMPORARY_MAX_AGE_MILLIS = 30_000
 const MAX_NAME_LENGTH = 200
 
 export type SecretsErrorKind =
@@ -287,11 +291,12 @@ export class LocalSecrets {
     })
   }
 
-  /** Delete the file. Only Electron main calls this (never over HTTP). */
+  /** Delete the file, and any temporary files. Only Electron main calls this (never over HTTP). */
   async reset(): Promise<void> {
     await this.#withLock(async (assertHeld) => {
       await assertHeld()
       await fs.rm(this.#filePath, { force: true })
+      await this.#removeTemporaryFiles(0)
     })
   }
 
@@ -354,11 +359,13 @@ export class LocalSecrets {
       // wrong `ENSO_SECRETS_FILE`), and this reaches the log and the GUI.
       throw new Error(`The secrets file is not valid JSON: ${this.#filePath}`)
     }
-    if (!isRecord(root)) throw new Error('The local secrets file is not a JSON object.')
+    if (!isRecord(root)) {
+      throw new Error(`The local secrets file is not a JSON object: ${this.#filePath}`)
+    }
     if (typeof root.version === 'number' && root.version > VERSION) {
       throw new LocalSecretsError(
         'NEWER_VERSION',
-        'The local secrets file was written by a newer version of Enso.',
+        `The local secrets file was written by a newer version of Enso: ${this.#filePath}`,
       )
     }
     return root
@@ -404,11 +411,33 @@ export class LocalSecrets {
     }
   }
 
+  /**
+   * Remove the temporary files at least `age` milliseconds old, which a killed writer left. Call it
+   * holding the lock. A failure is only logged: it is no reason to fail a write.
+   */
+  async #removeTemporaryFiles(age: number): Promise<void> {
+    const directory = path.dirname(this.#filePath)
+    const base = path.basename(this.#filePath)
+    try {
+      for (const name of await fs.readdir(directory)) {
+        if (!name.startsWith(base) || !TEMPORARY_SUFFIX.test(name.slice(base.length))) continue
+        const temporary = path.join(directory, name)
+        if (age > 0 && Date.now() - (await fs.stat(temporary)).mtimeMs < age) continue
+        await removeQuietly(temporary)
+      }
+    } catch (error) {
+      console.warn(`Could not look for temporary files beside ${this.#filePath}:`, error)
+    }
+  }
+
   /** Run `action` holding both the in-process queue and the cross-process lock file. */
   #withLock<T>(action: (assertHeld: () => Promise<void>) => Promise<T>): Promise<T> {
     return serialised(this.#filePath, async () => {
       await fs.mkdir(path.dirname(path.resolve(this.#filePath)), { recursive: true })
-      return await withLockFile(`${this.#filePath}.lock`, action)
+      return await withLockFile(`${this.#filePath}.lock`, async (assertHeld) => {
+        await this.#removeTemporaryFiles(TEMPORARY_MAX_AGE_MILLIS)
+        return await action(assertHeld)
+      })
     })
   }
 }

@@ -15,6 +15,8 @@ const TAKEOVER_SUFFIX = '.takeover'
 const REFUSED_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 /** With the delay growing by 20 ms each time, just over a second in all. */
 const ATTEMPTS = 11
+/** How long refusals may go on unbroken before the wait for the lock gives up with the last one. */
+const REFUSAL_LIMIT_MILLIS = 1_000
 
 /** The tokens of the locks this process could not remove, by lock path. */
 const abandoned = new Map<string, string>()
@@ -36,6 +38,14 @@ const abandoned = new Map<string, string>()
  * lock of this process's that could not be removed is remembered by its token, so that its next
  * write removes it (by the same takeover steps) rather than waiting for it to go stale.
  *
+ * A lock or takeover file whose token could not be written is left where it is: by then it may be
+ * another writer's, and without a whole token there is nothing to show that it is not. It goes stale
+ * like any other, so writes wait, and time out, for those 30 s.
+ *
+ * The ten seconds cover the whole wait, the retries made within it included, and a lock that comes
+ * free after them is not taken. A refusal that goes on for about a second, such as a folder that
+ * may not be written to, ends the wait sooner, with that refusal.
+ *
  * What is left, none of it closed by a file of this kind:
  * - A check and the removal or rename after it are two calls. A writer that stalls for over 30 s
  *   between the two is not noticed; nor, in the same gap, is a lock or takeover file replaced.
@@ -44,14 +54,20 @@ const abandoned = new Map<string, string>()
  * - A version of either store from before this protocol ignores `<file>.lock.takeover`, and neither
  *   keeps a token nor checks before it writes, so beside one the old races remain. */
 
-/** Run `attempt`, and again while another program's hold on a file refuses it. */
-async function retryRefused<T>(attempt: () => Promise<T>): Promise<T> {
+/** Whether `error` is a file being refused, as while another program holds it. */
+const isRefusal = (error: unknown) => REFUSED_CODES.has(errorCode(error) ?? '')
+
+const sleep = (millis: number) => new Promise((resolve) => setTimeout(resolve, millis))
+
+/** Run `attempt`, and again while it is refused, but not past `deadline`. */
+async function retryRefused<T>(attempt: () => Promise<T>, deadline = Infinity): Promise<T> {
   for (let count = 1; ; count += 1) {
     try {
       return await attempt()
     } catch (error) {
-      if (!REFUSED_CODES.has(errorCode(error) ?? '') || count >= ATTEMPTS) throw error
-      await new Promise((resolve) => setTimeout(resolve, 20 * count))
+      const pause = 20 * count
+      if (!isRefusal(error) || count >= ATTEMPTS || Date.now() + pause > deadline) throw error
+      await sleep(pause)
     }
   }
 }
@@ -67,10 +83,10 @@ async function contentOf(file: string): Promise<string | undefined> {
 }
 
 /** Remove `file` if `isStill` says it may be, asking again before every attempt. */
-function removeIf(file: string, isStill: () => Promise<boolean>): Promise<void> {
+function removeIf(file: string, isStill: () => Promise<boolean>, deadline?: number): Promise<void> {
   return retryRefused(async () => {
     if (await isStill()) await fs.rm(file, { force: true })
-  })
+  }, deadline)
 }
 
 /** Remove a file, logging rather than throwing on failure. */
@@ -85,7 +101,10 @@ export async function removeQuietly(filePath: string): Promise<void> {
 /** A token for one acquisition of a lock or takeover file. */
 const newToken = () => `${process.pid} ${crypto.randomUUID()}`
 
-/** Create `file` exclusively with `content`; `false` when it already exists. */
+/**
+ * Create `file` exclusively with `content`; `false` when it already exists. A file whose content
+ * could not be written is left (Note [The Secrets Lock]).
+ */
 async function createExclusively(file: string, content: string): Promise<boolean> {
   let handle: fs.FileHandle
   try {
@@ -96,32 +115,16 @@ async function createExclusively(file: string, content: string): Promise<boolean
   }
   try {
     await handle.writeFile(content)
-  } catch (error) {
+  } finally {
     await handle.close()
-    await removeQuietly(file)
-    throw error
   }
-  await handle.close()
   return true
 }
 
-/**
- * {@link createExclusively}, but `false` too for a refused create, unless this is the `last`
- * attempt: Windows refuses a file whose deletion, by another writer's release, is still pending.
- */
-async function tryCreate(file: string, content: string, last = false): Promise<boolean> {
-  try {
-    return await createExclusively(file, content)
-  } catch (error) {
-    if (last || !REFUSED_CODES.has(errorCode(error) ?? '')) throw error
-    return false
-  }
-}
-
 /** How long ago `file` was written, in milliseconds, or `undefined` when there is none. */
-async function ageOf(file: string): Promise<number | undefined> {
+async function ageOf(file: string, deadline: number): Promise<number | undefined> {
   try {
-    return Date.now() - (await retryRefused(() => fs.stat(file))).mtimeMs
+    return Date.now() - (await retryRefused(() => fs.stat(file), deadline)).mtimeMs
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return undefined
     throw error
@@ -136,46 +139,51 @@ async function isDeadLock(lockPath: string, age: number): Promise<boolean> {
 }
 
 /** Remove a takeover file a crash left behind, if it is still the one and still old. */
-async function removeCrashedTakeover(takeover: string): Promise<void> {
-  try {
-    const seen = await contentOf(takeover)
-    await removeIf(takeover, async () => {
-      const age = await ageOf(takeover)
+async function removeCrashedTakeover(takeover: string, deadline: number): Promise<void> {
+  const seen = await retryRefused(() => contentOf(takeover), deadline)
+  await removeIf(
+    takeover,
+    async () => {
+      const age = await ageOf(takeover, deadline)
       return age !== undefined && age > STALE_LOCK_MILLIS && (await contentOf(takeover)) === seen
-    })
-  } catch (error) {
-    console.warn(`Could not remove ${takeover}:`, error)
-  }
+    },
+    deadline,
+  )
 }
 
 /**
  * Remove the lock if nobody holds it (Note [The Secrets Lock]). Returns whether it is worth trying
  * to take the lock again at once.
  */
-async function removeDeadLock(lockPath: string): Promise<boolean> {
-  const age = await ageOf(lockPath)
+async function removeDeadLock(lockPath: string, deadline: number): Promise<boolean> {
+  const age = await ageOf(lockPath, deadline)
   if (age === undefined) return true
-  if (!(await retryRefused(() => isDeadLock(lockPath, age)))) return false
+  if (!(await retryRefused(() => isDeadLock(lockPath, age), deadline))) return false
   const takeover = lockPath + TAKEOVER_SUFFIX
   const token = newToken()
-  if (!(await tryCreate(takeover, token))) {
+  if (!(await createExclusively(takeover, token))) {
     // Another waiter is at it, or one that crashed left the file behind.
-    await removeCrashedTakeover(takeover)
+    await removeCrashedTakeover(takeover, deadline)
     return false
   }
   try {
     // Looked at again: the lock seen may have been taken over already, and this one be new.
-    const seen = await retryRefused(() => contentOf(lockPath))
-    await removeIf(lockPath, async () => {
-      const current = await ageOf(lockPath)
-      return (
-        current !== undefined &&
-        (await isDeadLock(lockPath, current)) &&
-        (await contentOf(lockPath)) === seen
-      )
-    })
+    const seen = await retryRefused(() => contentOf(lockPath), deadline)
+    await removeIf(
+      lockPath,
+      async () => {
+        const current = await ageOf(lockPath, deadline)
+        return (
+          current !== undefined &&
+          (await isDeadLock(lockPath, current)) &&
+          (await contentOf(lockPath)) === seen
+        )
+      },
+      deadline,
+    )
   } finally {
-    await removeIf(takeover, async () => (await contentOf(takeover)) === token).catch((error) =>
+    const ours = async () => (await contentOf(takeover)) === token
+    await removeIf(takeover, ours, deadline).catch((error) =>
       console.warn(`Could not remove ${takeover}:`, error),
     )
   }
@@ -193,6 +201,32 @@ async function release(lockPath: string, token: string): Promise<void> {
   }
 }
 
+/** Create the lock file with `token`, waiting up to 10 s (Note [The Secrets Lock]). */
+async function acquire(lockPath: string, token: string): Promise<void> {
+  const deadline = Date.now() + LOCK_TIMEOUT_MILLIS
+  const timedOut = () => new Error(`Timed out waiting for ${lockPath}`)
+  let refusedSince: number | undefined
+  for (;;) {
+    let atOnce = false
+    try {
+      if (await createExclusively(lockPath, token)) {
+        if (Date.now() <= deadline) return
+        await release(lockPath, token)
+        throw timedOut()
+      }
+      atOnce = await removeDeadLock(lockPath, deadline)
+      refusedSince = undefined
+    } catch (error) {
+      // Windows refuses a file whose deletion, by another writer's release, is still pending.
+      if (!isRefusal(error)) throw error
+      refusedSince ??= Date.now()
+      if (Date.now() - refusedSince >= REFUSAL_LIMIT_MILLIS || Date.now() > deadline) throw error
+    }
+    if (Date.now() > deadline) throw timedOut()
+    if (!atOnce) await sleep(LOCK_RETRY_MILLIS)
+  }
+}
+
 /**
  * Run `action` holding the lock file at `lockPath`, waiting up to 10 s for another holder. The
  * caller keeps the writers of this process apart itself; the file is against other processes.
@@ -203,16 +237,7 @@ export async function withLockFile<T>(
   action: (assertHeld: () => Promise<void>) => Promise<T>,
 ): Promise<T> {
   const token = newToken()
-  const deadline = Date.now() + LOCK_TIMEOUT_MILLIS
-  for (;;) {
-    // Looked at before the attempt, so that there is one more after the deadline has passed.
-    const last = Date.now() > deadline
-    if (await tryCreate(lockPath, token, last)) break
-    if (last) throw new Error(`Timed out waiting for ${lockPath}`)
-    if (!(await removeDeadLock(lockPath))) {
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MILLIS))
-    }
-  }
+  await acquire(lockPath, token)
   abandoned.delete(lockPath)
   const assertHeld = async () => {
     if ((await retryRefused(() => contentOf(lockPath))) !== token) {

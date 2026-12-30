@@ -12,7 +12,7 @@ import { decodeKey, LocalSecrets } from '../index.js'
 
 /** A call to hold: the first one `matches` picks reports `reached` and waits for `open`. */
 interface Gate {
-  readonly call: 'stat' | 'rename' | 'readFile' | 'writeFile'
+  readonly call: 'stat' | 'rename' | 'readFile' | 'writeFile' | 'open'
   /** Whether it waits before the call runs, or after it (the caller then sees the older state). */
   readonly when: 'before' | 'after'
   readonly matches: (file: string) => boolean
@@ -30,6 +30,8 @@ const fake = vi.hoisted(() => ({
   cannotRename: (_file: string): boolean => false,
   /** Whether creating this file is refused, as while another writer's deletion of it is pending. */
   cannotCreate: (_file: string): boolean => false,
+  /** What happens as writing into this newly created file fails; `undefined` if it does not. */
+  tokenWriteFails: (_file: string): (() => void) | undefined => undefined,
   /** Whether a look at this file finds nothing there. */
   isMissing: (_file: string): boolean => false,
 }))
@@ -72,8 +74,20 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       fake.cannotRead(String(file)) ?
         refuse('EBUSY', file)
       : held('readFile', file, () => actual.readFile(file, encoding)),
-    open: (file: string, flags?: string) =>
-      fake.cannotCreate(String(file)) ? refuse('EPERM', file) : actual.open(file, flags),
+    open: async (file: string, flags?: string) => {
+      if (fake.cannotCreate(String(file))) return refuse('EPERM', file)
+      const meanwhile = fake.tokenWriteFails(String(file))
+      if (meanwhile === undefined) {
+        return held('open', file, () => actual.open(file, flags))
+      }
+      // The file is made, and the write into it fails.
+      await (await actual.open(file, flags)).close()
+      const writeFile = () => {
+        meanwhile()
+        return refuse('ENOSPC', file)
+      }
+      return { writeFile, close: () => Promise.resolve() }
+    },
     writeFile: (file: string, data: string, options?: Parameters<typeof actual.writeFile>[2]) =>
       held('writeFile', file, () => actual.writeFile(file, data, options)),
     rm: (file: string, options?: Parameters<typeof actual.rm>[1]) =>
@@ -108,6 +122,7 @@ afterEach(async () => {
   fake.cannotRename = () => false
   fake.isMissing = () => false
   fake.cannotCreate = () => false
+  fake.tokenWriteFails = () => undefined
   vi.useRealTimers()
   vi.restoreAllMocks()
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -362,14 +377,96 @@ describe('a create that is refused for a moment', () => {
     await storeFor(KEY).create('a', 'value-a')
     expect(await fs.readdir(root)).toEqual(['secrets.json'])
   })
+})
 
-  test('for good fails the write with that reason, after the wait', async () => {
-    fake.cannotCreate = (f) => f === `${file}.lock`
+/* The interleaving: A creates the file and stalls while writing its token; B takes it over; A's
+ * write then fails. Without a whole token there is no saying whose the file is. */
+describe('a token that could not be written', () => {
+  test.each(['lock', 'lock.takeover'])('leaves the %s file, which may be another', async (name) => {
+    const target = `${file}.${name}`
+    await fs.writeFile(`${file}.lock`, 'the stalled writer')
+    await age(`${file}.lock`)
+    if (name === 'lock') rmSync(target)
+    let failed = false
+    fake.tokenWriteFails = (f) => {
+      if (f !== target || failed) return undefined
+      failed = true
+      // B's file, where A's was.
+      return () => {
+        rmSync(target)
+        writeFileSync(target, 'the next writer')
+      }
+    }
+    await expect(storeFor(KEY).create('a', 'value-a')).rejects.toThrow('ENOSPC')
+    expect(await fs.readFile(target, 'utf8')).toBe('the next writer')
+  })
+})
+
+describe('a create refused for good', () => {
+  test.each(['lock', 'lock.takeover'])('of the %s file fails soon, with why', async (name) => {
+    const target = `${file}.${name}`
+    if (name === 'lock.takeover') {
+      await fs.writeFile(`${file}.lock`, 'the stalled writer')
+      await age(`${file}.lock`)
+    }
+    let attempts = 0
+    fake.cannotCreate = (f) => f === target && ++attempts > 0
+    const started = Date.now()
+    await expect(storeFor(KEY).create('a', 'value-a')).rejects.toThrow('EPERM')
+    expect(Date.now() - started).toBeLessThan(4_000)
+    // Not in a spin: about one every 50 ms.
+    expect(attempts).toBeLessThan(30)
+  })
+})
+
+describe('the ten seconds a write waits', () => {
+  /* The interleaving: the lock is freed only after the wait is over. */
+  test('a lock that comes free after them is not taken', async () => {
+    const lock = `${file}.lock`
+    await fs.writeFile(lock, 'someone else')
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    const trying = hold('before', 'open', (f) => f === lock)
     const pending = storeFor(KEY).create('a', 'value-a')
     pending.catch(() => undefined)
-    await sleep(100)
+    await trying.atGate
+    rmSync(lock)
     vi.setSystemTime(Date.now() + 11_000)
-    await expect(pending).rejects.toThrow('EPERM')
+    trying.release()
+    await expect(pending).rejects.toThrow('Timed out waiting for')
+    expect(await fs.readdir(root)).toEqual([])
   })
+
+  test('end the retries made within them', async () => {
+    const lock = `${file}.lock`
+    await fs.writeFile(lock, 'the stalled writer')
+    await age(lock)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    let attempts = 0
+    fake.cannotRemove = (f) => {
+      if (f !== lock) return false
+      attempts += 1
+      // Each attempt takes 4 s: the third ends after the ten.
+      vi.setSystemTime(Date.now() + 4_000)
+      return true
+    }
+    await expect(storeFor(KEY).create('a', 'value-a')).rejects.toThrow('EPERM')
+    expect(attempts).toBe(3)
+  })
+})
+
+test('temporary files a killed writer left are removed by a write, and by Reset', async () => {
+  const left = `${file}.0f8fad5b-d9cb-469f-a165-70867728950e.tmp`
+  // What versions before this one named it.
+  const shared = `${file}.tmp`
+  const fresh = `${file}.7c9e6679-7425-40de-944b-e07fc1f90ae7.tmp`
+  const another = `${file}.backup.tmp`
+  for (const written of [left, shared, fresh, another]) await fs.writeFile(written, '')
+  for (const old of [left, shared, another]) await age(old)
+  const names = (...files: string[]) => files.map((f) => path.basename(f)).sort()
+
+  await storeFor(KEY).create('a', 'value-a')
+  expect((await fs.readdir(root)).sort()).toEqual(names(file, fresh, another))
+
+  await storeFor(KEY).reset()
+  expect(await fs.readdir(root)).toEqual(names(another))
 })
