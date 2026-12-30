@@ -1089,7 +1089,7 @@ final class TruffleCompilerContext implements CompilerContext {
    * For a module's `BindingsMap` that is expensive: the new map converts all its imports and
    * exported symbols to concrete modules when it is first used, and a module is asked for its
    * bindings by each phase (import and export resolution, stubs, code generation) and by each
-   * lookup of a name it exports. A run of a small project converted the maps of 213 modules 1,534
+   * lookup of a name it exports. A run of a small project converted the maps of 213 modules 1,944
    * times (#1060).
    *
    * So wherever a module gets its IR, that one entry is marked to be kept once read, and all
