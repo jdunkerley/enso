@@ -127,6 +127,10 @@ export default defineConfig({
             '--disable-system-font-check',
             '--disable-font-subpixel-positioning',
             '--disable-lcd-text',
+            // Raster whole tiles. With partial raster, an anti-aliased curve on the edge of a
+            // repainted area came out one colour level different from the same curve painted as
+            // part of a larger one, so a screenshot depended on what had repainted before it (#982).
+            '--disable-partial-raster',
           ],
         },
   },
