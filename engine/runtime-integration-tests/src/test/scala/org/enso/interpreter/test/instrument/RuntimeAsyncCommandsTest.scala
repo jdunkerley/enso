@@ -1011,8 +1011,19 @@ class RuntimeAsyncCommandsTest
   /** What an [[encounter]] of a compilation and the guest thread gave. */
   private case class Encounter(
     compiledOnGuest: Seq[String],
-    failures: Seq[String]
-  )
+    failures: Seq[String],
+    completed: Boolean
+  ) {
+
+    /** What the guest thread did comes first: a compilation there can also
+      * hold up the job's, and the execution after it.
+      */
+    def shouldBeOfTheJobAlone(): Unit = {
+      compiledOnGuest shouldBe empty
+      failures shouldBe empty
+      completed shouldBe true
+    }
+  }
 
   /** Aborts the execution there is, by a recompute, while the metadata of the
     * nodes waits to be compiled: that compilation then takes the lock. Stops
@@ -1049,6 +1060,7 @@ class RuntimeAsyncCommandsTest
     val guestDone       = new CountDownLatch(1)
     val compiledOnGuest = new ConcurrentLinkedQueue[String]()
     val failures        = new ConcurrentLinkedQueue[String]()
+    var completed       = false
     def stopJob(): Unit =
       if (jobStopped.getCount > 0) {
         jobStopped.countDown()
@@ -1065,6 +1077,7 @@ class RuntimeAsyncCommandsTest
       observing("org.enso.compiler.phase.ImportResolver") { message =>
         if (message == s"ANALYZE of $main") {
           if (onGuestThread) {
+            val _ = compiledOnGuest.add(message)
             guestParsed.countDown()
             val _ = comesToHold(jobTyped.getCount == 0)
           } else if (parsed) stopJob()
@@ -1094,12 +1107,16 @@ class RuntimeAsyncCommandsTest
           jobStopped.await(30, TimeUnit.SECONDS) shouldBe true
           release
           released.countDown()
-          receiveCompletion(contextId)
+          completed = completes(contextId)
         }
       }
     }
     import scala.jdk.CollectionConverters._
-    Encounter(compiledOnGuest.asScala.toSeq, failures.asScala.toSeq)
+    Encounter(
+      compiledOnGuest.asScala.toSeq,
+      failures.asScala.toSeq,
+      completed
+    )
   }
 
   /** Opens a program that computes `x`, prints `started` and then waits for the
@@ -1180,13 +1197,13 @@ class RuntimeAsyncCommandsTest
       ) shouldBe true
   }
 
-  /** Receives until an execution completes. */
-  private def receiveCompletion(contextId: UUID): Unit =
+  /** Receives until an execution completes, and says whether one did. */
+  private def completes(contextId: UUID): Boolean =
     Iterator
       .continually(context.receiveWithTimeout(30))
       .takeWhile(_.isDefined)
       .flatten
-      .contains(context.executionComplete(contextId)) shouldBe true
+      .contains(context.executionComplete(contextId))
 
   private def withLatch(body: CountDownLatch => Unit): Unit = {
     val latch = new CountDownLatch(1)
@@ -1226,9 +1243,8 @@ class RuntimeAsyncCommandsTest
         comesToHold(doesJobWaitIn("executeProgram")) shouldBe true
 
         // the first execution ends, and the guest thread takes what is next
-        val met = encounter(contextId, idMap, parsed)(latch.countDown())
-        met.failures shouldBe empty
-        met.compiledOnGuest shouldBe empty
+        encounter(contextId, idMap, parsed)(latch.countDown())
+          .shouldBeOfTheJobAlone()
     }
 
   // the same for a visualization the execution evaluates at its end: its
@@ -1275,10 +1291,8 @@ class RuntimeAsyncCommandsTest
           doesJobWaitIn("evaluateVisualizationFunction")
         ) shouldBe true
 
-        val met =
-          encounter(contextId, idMap, parsed = true)(busy.countDown())
-        met.failures shouldBe empty
-        met.compiledOnGuest shouldBe empty
+        encounter(contextId, idMap, parsed = true)(busy.countDown())
+          .shouldBeOfTheJobAlone()
       } finally busy.countDown()
   }
 
@@ -1287,7 +1301,7 @@ class RuntimeAsyncCommandsTest
   it should "keep the compilation lock until the compilation of an aborted execution ends" in {
     val contextId         = UUID.randomUUID()
     val (contents, idMap) = startWaitingProgram(contextId)
-    receiveCompletion(contextId)
+    completes(contextId) shouldBe true
 
     val guestStopped = new CountDownLatch(1)
     val guestGoes    = new CountDownLatch(1)
@@ -1350,7 +1364,7 @@ class RuntimeAsyncCommandsTest
           doesJobWaitIn("awaitEnd") || !besideIt.isEmpty || !failures.isEmpty
         ) shouldBe true
         guestGoes.countDown()
-        receiveCompletion(contextId)
+        completes(contextId) shouldBe true
       }
     }
     besideIt.toArray.toSeq shouldBe empty
