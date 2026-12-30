@@ -125,7 +125,7 @@ describe('runGit', () => {
     await runGit('somewhere', ['status'], { env: { GIT_INDEX_FILE: 'idx' }, input: 'in' })
     const [command, args, options] = vi.mocked(runCommand).mock.calls[0]!
     expect(command).toEqual(expect.any(String))
-    expect(args).toEqual(['-c', 'core.quotepath=false', 'status'])
+    expect(args).toEqual(['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false', 'status'])
     expect(options?.cwd).toBe('somewhere')
     expect(options?.input).toBe('in')
     expect(options?.env?.GIT_TERMINAL_PROMPT).toBe('0')
@@ -143,6 +143,10 @@ describe('runGit', () => {
       'GIT_COMMON_DIR',
       'GIT_NAMESPACE',
       'GIT_PREFIX',
+      'GIT_LITERAL_PATHSPECS',
+      'GIT_GLOB_PATHSPECS',
+      'GIT_NOGLOB_PATHSPECS',
+      'GIT_ICASE_PATHSPECS',
     ]
     const saved = names.map((name) => [name, process.env[name]] as const)
     await findGit()

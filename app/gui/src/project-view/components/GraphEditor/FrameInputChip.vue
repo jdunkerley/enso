@@ -4,9 +4,11 @@ import {
   INPUT_PORT_BAND_DEPTH,
   INPUT_PORT_BAND_RISE,
 } from '$/providers/openedProjects/graph/frameLayout'
+import { useGraphEditorState } from '@/providers/graphEditorState'
 import { useGraphSelection } from '@/providers/graphSelection'
 import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
+import { computed, ref } from 'vue'
 
 /**
  * A chip of a function frame: one of the lambda's parameters, in the host node's row (the
@@ -15,11 +17,11 @@ import type { AstId } from '@/util/ast/abstract'
  * is the function's input, not the node: a click on a chip is not a click on the node (it does not
  * select it, nor start dragging it), and clears the selection, as a click in the frame does. A
  * parameter's chip is its value's output port: dragging from it draws an edge from the parameter,
- * as dragging from a node's output port does. Like a node's port it has a band along its bottom
- * edge (`INPUT_PORT_BAND_RISE` above it to `INPUT_PORT_BAND_DEPTH` below the node's row, part of
- * the chip): the pointer there shows an arrow stub under it (`GraphFrame`), and a press there is a
- * press on the chip. The `return` chip is a port a value is dropped on
- * (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
+ * as dragging from a node's output port does. Like a node's port it has a band along the bottom edge
+ * of the node's row (the frame layout's `inputBands`). The band is part of the chip, though in a row
+ * of several lines it may be well below it: the pointer there shows an arrow stub under it
+ * (`GraphFrame`), and a press there is a press on the chip. The `return` chip is a port a value is
+ * dropped on (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
  */
 const selection = useGraphSelection(true)
 const graph = useGraphStore()
@@ -32,8 +34,16 @@ const props = withDefaults(
     source?: AstId | undefined
     /** The port the chip is, when values are dropped on it (`return`). */
     port?: PortId | undefined
+    /** The top of the parameter's port band from the chip's top; no band until it is known. */
+    bandTop?: number | undefined
   }>(),
-  { testId: 'frame-input', index: undefined, source: undefined, port: undefined },
+  {
+    testId: 'frame-input',
+    index: undefined,
+    source: undefined,
+    port: undefined,
+    bandTop: undefined,
+  },
 )
 
 /** How far, in screen px, a press moves before it is a drag that draws an edge. */
@@ -63,18 +73,34 @@ function release() {
   press = undefined
 }
 
-// The port band's reach, for the band drawn as part of a parameter's chip.
-const bandStyle = {
-  '--band-rise': `${INPUT_PORT_BAND_RISE}px`,
-  '--band-depth': `${INPUT_PORT_BAND_DEPTH}px`,
-}
+/**
+ * The pointer is on the port band: a stub of the parameter's edge is drawn under it (the suggested
+ * edge of a node's output port), not while an edge is dragged or the component browser is open. The
+ * band is an element of the chip, so the stub is shown exactly where a press starts an edge.
+ */
+const bandHovered = ref(false)
+const { componentBrowserOpened } = useGraphEditorState()
+graph.suggestEdgeFromOutput(() =>
+  bandHovered.value && graph.mouseEditedEdge == null && !componentBrowserOpened.value ?
+    props.source
+  : undefined,
+)
+
+// The port band, for the band drawn as part of a parameter's chip.
+const bandStyle = computed(() =>
+  props.source != null && props.bandTop != null ?
+    {
+      // It is placed from inside the chip's border.
+      top: `calc(${props.bandTop}px - var(--chip-border))`,
+      height: `${INPUT_PORT_BAND_RISE + INPUT_PORT_BAND_DEPTH}px`,
+    }
+  : undefined,
+)
 </script>
 
 <template>
   <div
     class="FrameInputChip"
-    :class="{ parameter: source != null }"
-    :style="source != null ? bandStyle : undefined"
     :data-testid="testId"
     :data-input-index="index"
     :data-port="port"
@@ -84,12 +110,21 @@ const bandStyle = {
     @lostpointercapture="release"
     @mousedown.stop
     @click.stop
-    v-text="name"
-  />
+  >
+    {{ name
+    }}<span
+      v-if="bandStyle"
+      class="band"
+      :style="bandStyle"
+      @pointerenter="bandHovered = true"
+      @pointerleave="bandHovered = false"
+    />
+  </div>
 </template>
 
 <style scoped>
 .FrameInputChip {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -104,7 +139,8 @@ const bandStyle = {
     var(--node-group-color, var(--color-node-primary)) 30%,
     rgb(16, 24, 32)
   );
-  border: 1px solid var(--node-group-color, var(--color-node-primary));
+  --chip-border: 1px;
+  border: var(--chip-border) solid var(--node-group-color, var(--color-node-primary));
   color: white;
   font-family: var(--font-code);
   font-size: 12px;
@@ -112,18 +148,11 @@ const bandStyle = {
   white-space: nowrap;
 }
 
-/* A parameter's port band, as a node's output port band: from a little above the chip's bottom
-   edge, down through the rest of the node's row under the chip (the chip is centred in it) and
-   `--band-depth` below the row. It takes the pointer as the chip does. */
-.FrameInputChip.parameter {
-  position: relative;
-  &::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc(100% - var(--band-rise));
-    height: calc(var(--band-rise) + (var(--node-base-height) - 100%) / 2 + var(--band-depth));
-  }
+/* A parameter's port band, as a node's output port band. It takes the pointer as the chip does; what
+   is between the two in a tall row is the node's. */
+.band {
+  position: absolute;
+  left: 0;
+  right: 0;
 }
 </style>

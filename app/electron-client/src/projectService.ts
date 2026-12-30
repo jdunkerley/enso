@@ -122,6 +122,11 @@ export function getLocalSecrets(): LocalSecrets {
  */
 export const keyringEntries = lazyKeyringEntries(async () => {
   const { Entry } = await import('@napi-rs/keyring')
+  // The bundle keeps a CommonJS module that threw while loading, and hands a second import its
+  // empty exports: only a restart loads it again.
+  if (typeof Entry !== 'function') {
+    throw new Error('The keychain module failed to load earlier. Restart Enso.')
+  }
   return (account) => new Entry('Enso', account, { linux: { store: 'secret-service' } })
 })
 
@@ -326,7 +331,7 @@ export const SPARE_QUIT_WAIT_MS = 5000
 
 /**
  * Stop the spare engine for good (quit), and wait for it to exit: it exits by itself once its stdin
- * closes, or is killed with its children after {@link SPARE_QUIT_WAIT_MS}.
+ * closes, or is killed with its children after {@link SPARE_QUIT_WAIT_MS} (5 s more at the most).
  */
 export async function stopSpareEngine(): Promise<void> {
   await projectService?.stopSpareEngine({ waitMs: SPARE_QUIT_WAIT_MS })

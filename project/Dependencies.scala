@@ -344,6 +344,8 @@ object Dependencies {
   val scalaLibrary = Seq(
     "org.scala-lang" % "scala-library" % scalacVersion
   )
+  // Held: only Akka needs this, through `ssl-config-core` 0.4.3, which is built
+  // against 1.1.2, and Akka is frozen - see Note [Akka Is Frozen].
   val scalaParserCombinatorsVersion = "1.1.2"
   // Held: this is Akka's own dependency (1.0.0), and Akka is frozen - see
   // Note [Akka Is Frozen].
@@ -546,7 +548,6 @@ object Dependencies {
   val scalameterVersion       = "0.21"
   val scalatestVersion        = "3.2.20"
   val sqliteVersion           = "3.53.4.0"
-  val tikaVersion             = "2.4.1"
   val typesafeConfigVersion   = "1.4.9"
   val junitVersion            = "4.13.2"
   val junitIfVersion          = "0.13.3"
@@ -557,7 +558,7 @@ object Dependencies {
   // httpclient and httpcore are versioned separately upstream (4.5.x / 4.4.x).
   val httpClientVersion      = "4.5.14"
   val httpCoreVersion        = "4.4.16"
-  val apacheArrowVersion     = "14.0.1"
+  val apacheArrowVersion     = "20.0.0"
   val `snowflakeJDBCVersion` = "4.0.1"
   val mssqlserverJDBCVersion = "13.6.0.jre11"
   // The Azure SDK brings its own Netty classes; `std-microsoft` pairs them with

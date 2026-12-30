@@ -17,6 +17,8 @@
 
 # C2 compiles the engine's own Java, not Graal-as-JIT (JVMCI), which opens a project faster.
 # Truffle guest code still compiles through libgraal. See #518.
+# Correctness needs it too: Graal 25.5.5.0.3 miscompiles TreeToIr, and patterns lose their
+# fields (#860).
 -XX:-UseJVMCICompiler
 
 # Graal's pre-25.3 inliner: 25.3+ priority inlining doubled JIT CPU while a project

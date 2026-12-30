@@ -15,7 +15,7 @@ on:
       build_backend:
         description: >-
           Build the backend. When false, the packaging uses the backend of the newest develop run
-          whose commit is an ancestor of the commit being packaged.
+          that matches the commit being packaged, and builds it when there is none.
         required: false
         type: boolean
         default: true
@@ -81,7 +81,8 @@ on:
       build_backend:
         description: >-
           Build the backend. When false (a PR that changes no engine file), the packaging uses the
-          backend of the newest develop run whose commit is an ancestor of the commit being packaged (the PR's merge commit).
+          backend of the newest develop run that matches the commit being packaged (the PR's merge
+          commit), and builds it when there is none.
         type: boolean
         default: true
       open_perf:
@@ -106,6 +107,8 @@ env:
 # - `package-ide` runs unless the run is cancelled or `gui-build` failed. A failed backend leaves
 #   the other platform's packaging running; the failed platform's own packaging leg then fails at
 #   "Download backend".
+# - `build-backend` needs `find-backend`, which is skipped when the backend is to be built, so its
+#   condition starts with `!cancelled()` too.
 # - A failed `gui-build` skips its dependents (both platforms), rather than letting them run and
 #   fail at their download steps, which would show one root failure as several red jobs.
 # The Linux legs wait for the slower Windows ones, which does not lengthen the run: the Windows legs
@@ -119,14 +122,21 @@ env:
 # (`backend_changed` in `ide-changed-files.yml`: the manifests and this file), or carries the `CI:
 # Build IDE` label. A pull request to any other base (stacked on another branch) always builds it,
 # as develop's backend may lack the base's changes.
-# `find-backend` picks the newest develop run whose `backend-linux` artifact is unexpired, whose
-# commit is an ancestor of the commit being packaged (`github.sha`: on a pull request its merge
-# commit, which `package-ide` checks out, so the backend is never newer than the GUI), which is a run
-# of this repository (not a fork's branch named `develop`), and which also has `backend-windows`.
+# `find-backend` (`tools/ci/find-backend.mjs`) picks the newest develop run whose `backend-linux`
+# artifact is unexpired, which is a push run of the IDE workflow (a pull request from develop reports
+# develop's sha for a build of its merge commit) in this repository (not a fork's branch named
+# `develop`), whose commit is an ancestor of the commit being packaged (`github.sha`: on a pull
+# request its merge commit, which `package-ide` checks out, so the backend is never newer than the
+# GUI), which also has `backend-windows`, and between whose commit and the one being packaged nothing
+# the backend is built from differs. Without that last condition a pull request packaged before
+# develop's newest run had its artifacts got an engine older than its GUI's base (#774). What the
+# backend is built from is what forces a build: the files `engine-changed-files.yml` gates on, and
+# those of `backend_changed` in `ide-changed-files.yml`; the script reads both workflows' lists.
 # The search reaches back only as far as the first 100 `backend-linux` artifacts (any branch) and the
-# first 30 develop candidates among them. `package-ide` downloads from that run. `build_backend` is declared on
-# `workflow_dispatch` too, with a default: an undeclared input is null, and in an expression
-# `null == false` is true (both coerce to 0), which would skip the build on a hand-started run.
+# first 30 develop candidates among them. When none qualifies, `build-backend` builds it; otherwise
+# `package-ide` downloads from that run. `build_backend` is declared on `workflow_dispatch` too, with
+# a default: an undeclared input is null, and in an expression `null == false` is true (both coerce
+# to 0), which would skip the build on a hand-started run.
 
 # Note [macOS Packaging On Request]
 # =================================
@@ -161,8 +171,12 @@ jobs:
   # calls at once (Note [Install The Rust Toolchain Before sbt] in `.github/actions/setup-jvm`).
   build-backend:
     name: Build Backend (${{ matrix.os }}, amd64)
-    # `!= false`, not `== true`: see Note [Reusing Develop's Backend].
-    if: ${{ inputs.build_backend != false }}
+    needs: [find-backend]
+    # Built when asked for, or when `find-backend` found none to reuse. `!= false`, not `== true`:
+    # see Note [Reusing Develop's Backend].
+    if: >-
+      ${{ !cancelled() && needs.find-backend.result != 'failure'
+          && (inputs.build_backend != false || needs.find-backend.outputs.run-id == '') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -240,31 +254,19 @@ jobs:
     outputs:
       run-id: ${{ steps.find.outputs.run-id }}
     steps:
+      # The commit being packaged, without history: the script fetches the candidates it compares.
+      - name: Checking out the repository
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            .github/workflows
+            tools/ci
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
-        run: |
-          candidates=$(gh api -X GET "repos/$REPO/actions/artifacts" -f name=backend-linux -f per_page=100 \
-            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "develop" and .workflow_run.head_repository_id == .workflow_run.repository_id)
-                   | "\(.workflow_run.id) \(.workflow_run.head_sha)"] | .[:30] | .[]')
-          while read -r run_id sha; do
-            [ -n "$run_id" ] || continue
-            # Only pull-request runs of the IDE workflow build a backend (release.yml also runs on develop).
-            path=$(gh api "repos/$REPO/actions/runs/$run_id" --jq .path) || continue
-            [ "$path" = ".github/workflows/ide-pull-request.yml" ] || continue
-            status=$(gh api "repos/$REPO/compare/$sha...$HEAD_SHA" --jq .status) || continue
-            case "$status" in ahead|identical) ;; *) continue ;; esac
-            windows=$(gh api "repos/$REPO/actions/runs/$run_id/artifacts" \
-              --jq '[.artifacts[] | select(.name == "backend-windows" and (.expired | not))] | length') || continue
-            [ "$windows" -ge 1 ] || continue
-            echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-            echo "Backend not built: no engine or backend build files changed. Using develop run [$run_id](https://github.com/$REPO/actions/runs/$run_id) at \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          done <<< "$candidates"
-          echo "::error::No develop backend whose commit is an ancestor of $HEAD_SHA (the commit being packaged). Merge develop into the branch, or add the 'CI: Build IDE' label to build one."
-          exit 1
+        run: node tools/ci/find-backend.mjs
 
   gui-build:
     name: GUI build (linux, amd64)
@@ -334,7 +336,7 @@ jobs:
     name: Package New IDE (${{ matrix.os }}, amd64)
     needs: [build-backend, find-backend, gui-build]
     # See Note [Platform Legs Run Despite The Other Platform's Failure]. `find-backend` is skipped
-    # when the backend is built; when it ran and failed, there is no backend to package.
+    # when the backend is to be built; when it ran and failed, there is no backend to package.
     if: ${{ !cancelled() && needs.gui-build.result == 'success' && needs.find-backend.result != 'failure' }}
     runs-on: ${{ matrix.runner }}
     # 45 for the package tests; only a run that measures gets more (the measuring steps have
@@ -375,7 +377,7 @@ jobs:
         with:
           name: backend-${{ matrix.os }}
           path: dist/backend
-          # develop's run when `find-backend` ran, otherwise this one.
+          # develop's run when `find-backend` found one, otherwise this one.
           run-id: ${{ needs.find-backend.outputs.run-id || github.run_id }}
           github-token: ${{ github.token }}
       - run: |-
