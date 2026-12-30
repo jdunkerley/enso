@@ -4855,6 +4855,24 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Waits until an attach waits for a compilation to let go of the lock. */
+  private def awaitAttachWaitsForCompilation(): Unit = {
+    def isWaiting: Boolean =
+      Thread.getAllStackTraces.values.stream.anyMatch { stack =>
+        val frames = stack.map(e => s"${e.getClassName}.${e.getMethodName}")
+        frames.exists(_.endsWith("ReentrantReadWriteLock$ReadLock.tryLock")) &&
+        frames.exists(_.contains("UpsertVisualizationJob.runImpl"))
+      }
+    val deadline = System.nanoTime() + 30000000000L
+    while (!isWaiting) {
+      if (System.nanoTime() > deadline) fail("No attach waits for the lock")
+      Thread.sleep(5)
+    }
+  }
+
+  private val schedulerLogger =
+    "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+
   /** The program's whole id map, not executed: what the IDE sends when it
     * writes the nodes' metadata.
     */
@@ -4966,7 +4984,7 @@ class RuntimeCallSampleTest
           )
         )
         // the attaches look the expression up while the module is half compiled
-        Thread.sleep(300)
+        awaitAttachWaitsForCompilation()
         release()
         val received = ListBuffer[Api.Response]()
         drainWithOutcomes(contextId, received, attached :+ inFrame: _*)
@@ -5130,7 +5148,7 @@ class RuntimeCallSampleTest
         awaitAttachesFindCompilationLockTaken(1) {
           attached = sendAttach(contextId, addedId, "x -> x.to_text")
         }
-        Thread.sleep(300)
+        awaitAttachWaitsForCompilation()
         // the nodes' metadata, as the IDE writes it after the edit
         context.send(
           Api.Request(
@@ -5180,10 +5198,17 @@ class RuntimeCallSampleTest
     visualizationTexts(received.toList, vis) shouldEqual Seq("16")
   }
 
-  // the environment is of the whole runtime; the context that changes it
-  // clears its own values only, and a panic leaves no value to tell by
-  it should "run for a body visualization after another context changed the execution environment" in {
-    val last   = "if Output.is_enabled then item else Panic.throw \"off\""
+  // the environment is of the whole runtime: whichever context changes it, a
+  // value computed in the old one is not shown as one of the new; a panic
+  // leaves no value to tell by
+  for (
+    (kind, off, failed) <- Seq(
+      ("a host that failed", "Panic.throw \"off\"", 1),
+      ("a host that succeeded", "0", 0)
+    )
+  )
+  it should s"run for a body visualization after another context changed the execution environment ($kind)" in {
+    val last   = s"if Output.is_enabled then item else $off"
     val lambda = s"item->\n        gross = item.to_text\n        $last"
     val program = new Program(
       s"""    prices = [12.5, 8, 20]
@@ -5201,7 +5226,10 @@ class RuntimeCallSampleTest
     val contextId = UUID.randomUUID()
     openAndPush(program, contextId)
     briefs(setCallSamples(contextId, program.id("lambda") -> 1)) shouldEqual
-    Seq(sampled(program.id("lambda"), 1, 1, 1, Some(1)))
+    Seq(
+      if (failed == 1) sampled(program.id("lambda"), 1, 1, 1, Some(1))
+      else sampled(program.id("lambda"), 1, 3)
+    )
     furtherRuns(contextId)
 
     val other = UUID.randomUUID()
@@ -5255,14 +5283,91 @@ class RuntimeCallSampleTest
     withCompilationHeld("AFTER_STATIC_PASSES") { (awaitHeld, release) =>
       sendMetadataEdit(program)
       awaitHeld()
-      val vis = sendAttach(contextId, program.id("last"), "x -> x.to_text")
-      // longer than an attach waits for the lock
-      Thread.sleep(3000)
+      val gaveUp    = new java.util.concurrent.CountDownLatch(1)
+      var vis: UUID = null
+      observing(schedulerLogger) { message =>
+        if (
+          message.startsWith("Job UpsertVisualizationJob") &&
+          message.contains("finished in")
+        ) gaveUp.countDown()
+      } {
+        awaitAttachesFindCompilationLockTaken(1) {
+          vis = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+        }
+        awaitAttachWaitsForCompilation()
+        gaveUp.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+      }
       release()
       val received = ListBuffer[Api.Response]()
       drainWithOutcomes(contextId, received, vis)
       visualizationFailures(received.toList, vis) should have size 1
     }
+  }
+
+  // a run asked for together with the compilation can overtake it when more
+  // than one job runs at once: it shows the old value, and the compilation then
+  // drops the sample, with no run to come
+  it should "ask for the run of a new value only when it is compiled" in {
+    context.close()
+    startContext(sequential = false, parallelism = 2)
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    val isRunAsked = new java.util.concurrent.atomic.AtomicBoolean()
+    withCompilationHeld() { (awaitHeld, release) =>
+      val commandEnded = new java.util.concurrent.CountDownLatch(1)
+      observing(schedulerLogger) { message =>
+        if (message.startsWith("Submitting job: ExecuteJob")) {
+          isRunAsked.set(true)
+        }
+      } {
+        observing("org.enso.interpreter.instrument.command.Command") {
+          message =>
+            if (
+              message.contains("SetExpressionValueCmd") &&
+              message.endsWith("finished.")
+            ) commandEnded.countDown()
+        } {
+          context.send(
+            Api.Request(
+              Api.SetExpressionValueNotification(
+                context.pkg.mainFile,
+                Seq(
+                  model.TextEdit(
+                    model.Range(
+                      program.position("gross + 1", 8),
+                      program.position("gross + 1", 9)
+                    ),
+                    "5"
+                  )
+                ),
+                UUID.randomUUID(),
+                "5"
+              )
+            )
+          )
+          awaitHeld()
+          commandEnded.await(
+            60,
+            java.util.concurrent.TimeUnit.SECONDS
+          ) shouldBe true
+        }
+        isRunAsked.get shouldBe false
+      }
+      release()
+    }
+    receiveExecution(contextId)
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("21")
+    executionsIn(received.toList) shouldEqual 0
   }
 
   it should "answer a visualization of a body expression that only the metadata gave an id" in {
@@ -5317,7 +5422,7 @@ class RuntimeCallSampleTest
             )
           )
         )
-        Thread.sleep(500)
+        awaitAttachWaitsForCompilation()
         val requestId = UUID.randomUUID()
         context.send(
           Api.Request(requestId, Api.DestroyContextRequest(contextId))
