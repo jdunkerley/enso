@@ -6,7 +6,8 @@
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import {
   EnsoRunner,
@@ -21,6 +22,8 @@ import { Path, UUID } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { fakeSpareEnso, isAlive, spareEvents } from './fakeSpareEngine.js'
 import { SPARE_OPEN_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 let root: string
 let log: string
@@ -136,6 +139,22 @@ test('an open takes a matching spare and writes it the line', async () => {
   expect(runner.spareState).toBe('none')
   await runner.closeProject(Path(project))
 })
+
+// The runner gives the spare its own clock, which must not be the wall clock either.
+test('a wall clock that steps back leaves the notice its times', async () => {
+  startSpare('k1')
+  const wallClock = Date.now.bind(Date)
+  const stepped = vi.spyOn(Date, 'now').mockImplementation(() => wallClock() - 3_600_000)
+  onTestFinished(() => stepped.mockRestore())
+  await vi.waitFor(() => expect(runner.spareState).toBe('ready'), { timeout: 10_000 })
+  const project = path.join(root, 'C')
+  const logSink = sink()
+  await runner.openProject(Path(project), 'id-c', undefined, undefined, logSink, jvm('k1'))
+  expect(logSink.notices).toEqual([
+    expect.stringMatching(/^Engine: pre-started spare used \(started \d[^-]*$/),
+  ])
+  await runner.closeProject(Path(project))
+}, 30_000)
 
 test("the spare's spawn environment never carries the line's variables", async () => {
   vi.stubEnv('LANGUAGE_SERVER_CHANNEL_TOKEN', 'inherited')

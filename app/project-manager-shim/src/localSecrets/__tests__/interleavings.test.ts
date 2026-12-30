@@ -7,8 +7,11 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { readValueForTests } from '../crypto.js'
 import { decodeKey, LocalSecrets } from '../index.js'
+
+allowForRealIo()
 
 /** A call to hold: the first one `matches` picks reports `reached` and waits for `open`. */
 interface Gate {

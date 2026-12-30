@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { renameWithRetry, serialised } from '../../localMetadata/jsonFile.js'
 import {
   carryLocalState,
@@ -22,6 +23,8 @@ import {
   type SamplesManifest,
   type SamplesUpdateResult,
 } from '../index.js'
+
+allowForRealIo()
 
 let root: string
 let bundled: string

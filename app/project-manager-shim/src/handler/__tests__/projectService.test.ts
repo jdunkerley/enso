@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { createProject, readProjectJson } from '../../localMetadata/__tests__/testUtils.js'
 import { LocalMetadata } from '../../localMetadata/index.js'
 import { readPackageLabels } from '../../localMetadata/packageYaml.js'
@@ -15,6 +16,8 @@ import type { Runner } from '../../projectService/ensoRunner.js'
 import { ProjectService } from '../../projectService/index.js'
 import { LocalSamples } from '../../samples/index.js'
 import { handleProjectServiceRequest } from '../projectService.js'
+
+allowForRealIo()
 
 let root: string
 let server: http.Server
