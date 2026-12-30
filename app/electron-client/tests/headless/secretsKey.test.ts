@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   lazyKeyringEntries,
   RESET_BLOCKED_BY_CHANGED_KEY,
+  RESET_BLOCKED_BY_EMPTY_VARIABLE,
   RESET_BLOCKED_BY_KEYCHAIN,
   RESET_BLOCKED_BY_VARIABLE,
   resetSecrets,
@@ -930,10 +931,11 @@ describe('rotation', () => {
   /* A mistyped variable looks like a lost key, and the secrets are fine. */
   describe('reset while ENSO_SECRETS_KEY is set', () => {
     test.each([
-      ['not a key', 'hunter2 is not a key!', 'invalid'],
-      ['another key', encodeKey(randomBytes(32)), 'key'],
-      ['empty', '', 'empty'],
-    ] as const)('is refused when it is %s, and deletes nothing', async (_, value, holds) => {
+      ['not a key', 'hunter2 is not a key!', 'invalid', RESET_BLOCKED_BY_VARIABLE],
+      ['another key', encodeKey(randomBytes(32)), 'key', RESET_BLOCKED_BY_VARIABLE],
+      // The key comes from the keychain then, so the words must not say otherwise.
+      ['empty', '', 'empty', RESET_BLOCKED_BY_EMPTY_VARIABLE],
+    ] as const)('is refused when it is %s, and deletes nothing', async (_, value, holds, why) => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const before = await fs.readFile(file, 'utf8')
       const items = [...keyring.items]
@@ -948,11 +950,12 @@ describe('rotation', () => {
       const afterKeyChange = vi.fn(async () => {})
       await expect(
         resetSecrets({ keySource, store, hasRunningProjects: async () => false, afterKeyChange }),
-      ).rejects.toThrow(RESET_BLOCKED_BY_VARIABLE)
+      ).rejects.toThrow(why)
       expect(await fs.readFile(file, 'utf8')).toBe(before)
       expect([...keyring.items]).toEqual(items)
       expect(afterKeyChange).not.toHaveBeenCalled()
-      if (value !== '') expect(RESET_BLOCKED_BY_VARIABLE).not.toContain(value)
+      if (value !== '') expect(why).not.toContain(value)
+      else expect(why).toContain('ENSO_SECRETS_KEY is set but empty')
     })
 
     test('an unset variable is nothing of the kind', () => {

@@ -52,6 +52,11 @@ export const RESET_BLOCKED_BY_VARIABLE =
   'Your secrets key is set by ENSO_SECRETS_KEY, so your secrets cannot be reset. ' +
   'Correct or remove the variable and restart Enso.'
 
+/** As {@link RESET_BLOCKED_BY_VARIABLE}, for an empty one: the key is the keychain's then. */
+export const RESET_BLOCKED_BY_EMPTY_VARIABLE =
+  'ENSO_SECRETS_KEY is set but empty, so your secrets cannot be reset. ' +
+  'Remove the empty variable and restart Enso.'
+
 /** The keychain account of the master key. The service is always `Enso`. */
 export const SECRETS_KEY_ACCOUNT = 'secrets-key'
 /** The keychain account of a rotation's new key, until the rotation completes. */
@@ -453,7 +458,9 @@ export function rotateSecretsKey(options: SecretsActionOptions): Promise<void> {
 export function resetSecrets(options: SecretsActionOptions): Promise<void> {
   return queued(async () => {
     if (await options.hasRunningProjects()) throw new Error(RESET_BLOCKED_BY_PROJECTS)
-    if (options.keySource.variable != null) throw new Error(RESET_BLOCKED_BY_VARIABLE)
+    const { variable } = options.keySource
+    if (variable === 'empty') throw new Error(RESET_BLOCKED_BY_EMPTY_VARIABLE)
+    if (variable != null) throw new Error(RESET_BLOCKED_BY_VARIABLE)
     // Before the file goes: a keychain that could not be read may hold the right key.
     options.keySource.assertKeychainReadable()
     try {

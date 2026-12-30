@@ -362,6 +362,7 @@ describe('SecretsSettingsSection', () => {
     // The variable may only be mistyped: nothing offers to delete the secrets.
     ['invalidVariable', []],
     ['wrongVariable', []],
+    ['emptyVariable', []],
     ['unavailable', ['tryAgain']],
   ] as const)('a %s key offers only its own buttons', async (state, offered) => {
     fake.status = { state, keyCreated: '2026-10-18T14:02:11Z', keyFromEnvironment: false }
@@ -393,6 +394,14 @@ describe('SecretsSettingsSection', () => {
     expect(getText(messageId)).toContain('ENSO_SECRETS_KEY')
     // Said once, by the message.
     expect(document.body.textContent).not.toContain(getText('secretsKeyFromEnvironment'))
+  })
+
+  test('an empty variable is said to be empty, and the key to be the keychain one', async () => {
+    fake.status = { state: 'emptyVariable', keyFromEnvironment: false }
+    await mountSection()
+    expect(document.body.textContent).toContain(getText('secretsKeyVariableEmpty'))
+    expect(getText('secretsKeyVariableEmpty')).toContain('set but empty')
+    expect(getText('secretsKeyVariableEmpty')).toContain('keychain')
   })
 
   test('a damaged key says so, and its confirmation says to repair it first', async () => {

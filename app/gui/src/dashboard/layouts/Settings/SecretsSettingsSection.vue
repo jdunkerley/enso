@@ -69,6 +69,8 @@ const keyProblem = computed(() => {
       return { message: 'secretsKeyVariableInvalid', offersReset: false } as const
     case 'wrongVariable':
       return { message: 'secretsKeyVariableWrong', offersReset: false } as const
+    case 'emptyVariable':
+      return { message: 'secretsKeyVariableEmpty', offersReset: false } as const
     default:
       return null
   }

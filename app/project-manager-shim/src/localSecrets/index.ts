@@ -63,6 +63,11 @@ const VARIABLE_IS_NOT_A_KEY =
 const VARIABLE_DOES_NOT_FIT =
   'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, and it does not fit ' +
   'your saved secrets. Correct or remove the variable and restart Enso.'
+/** The key is the keychain's then, so the words are its own. */
+const VARIABLE_IS_EMPTY =
+  'ENSO_SECRETS_KEY is set but empty, so Enso uses the key in your keychain, and that key is ' +
+  'missing, damaged or does not fit your saved secrets. To be able to reset your secrets, ' +
+  'remove the empty variable and restart Enso.'
 /** The error for a file or value made with another key. */
 const wrongKey = () =>
   new LocalSecretsError('WRONG_KEY', 'The local secrets file was created with a different key.')
@@ -97,6 +102,8 @@ export type LocalSecretsStatus =
    */
   | { readonly state: 'invalidVariable' }
   | { readonly state: 'wrongVariable' }
+  /** `ENSO_SECRETS_KEY` is set but empty, and the keychain's key, used then, is lost. */
+  | { readonly state: 'emptyVariable' }
 
 /** What `ENSO_SECRETS_KEY` holds, when it is set: a key, text that is not one, or nothing. */
 export type KeyVariable = 'key' | 'invalid' | 'empty'
@@ -267,9 +274,10 @@ export class LocalSecrets {
    */
   async status(): Promise<LocalSecretsStatus> {
     if (this.#getKey() == null && this.#isKeyUnavailable()) return { state: 'unavailable' }
+    // Before the file is read, so that an unreadable one does not hide it.
+    if (this.#keyVariable() === 'invalid') return { state: 'invalidVariable' }
     const { root, key } = await this.#readWithKey()
     // Before `empty`: with no secrets either, nothing can be saved until the key is put right.
-    if (this.#keyVariable() === 'invalid') return { state: 'invalidVariable' }
     if (key == null && this.#isKeyDamaged()) return this.#lost('damaged')
     if (root == null || Object.keys(secretsOf(root)).length === 0) return { state: 'empty' }
     if (key == null) return this.#lost('missing')
@@ -290,6 +298,7 @@ export class LocalSecrets {
   #lost(state: 'damaged' | 'missing' | 'wrong'): LocalSecretsStatus {
     const variable = this.#keyVariable()
     if (variable == null) return { state }
+    if (variable === 'empty') return { state: 'emptyVariable' }
     return { state: variable === 'key' ? 'wrongVariable' : 'invalidVariable' }
   }
 
@@ -406,6 +415,7 @@ export class LocalSecrets {
   #variableFault(): string | undefined {
     const variable = this.#keyVariable()
     if (variable == null) return undefined
+    if (variable === 'empty') return VARIABLE_IS_EMPTY
     return variable === 'key' ? VARIABLE_DOES_NOT_FIT : VARIABLE_IS_NOT_A_KEY
   }
 

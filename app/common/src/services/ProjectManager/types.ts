@@ -290,6 +290,8 @@ export type LocalSecretsStatus = (
   /** The key is no use and `ENSO_SECRETS_KEY` is set: put it right; never reset. */
   | { readonly state: 'invalidVariable' }
   | { readonly state: 'wrongVariable' }
+  /** `ENSO_SECRETS_KEY` is set but empty, and the keychain's key, used then, is lost. */
+  | { readonly state: 'emptyVariable' }
 ) & { readonly keyFromEnvironment: boolean }
 
 /**

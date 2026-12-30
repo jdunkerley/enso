@@ -454,10 +454,23 @@ describe('a key that is no use while ENSO_SECRETS_KEY is set', () => {
     ['missing', null, false],
     ['damaged', null, true],
     ['wrong', OTHER_KEY, false],
-  ] as const)('an empty one with a %s keychain key is not a key', async (_, key, damaged) => {
-    await storeFor(FIXTURE_KEY).create('a', 'b')
-    expect(await store(key, 'empty', damaged).status()).toEqual({ state: 'invalidVariable' })
-    await expect(store(key, 'empty', damaged).create('c', 'd')).rejects.toThrow(NOT_A_KEY)
+  ] as const)(
+    'an empty one with a %s keychain key has words of its own',
+    async (_, key, damaged) => {
+      await storeFor(FIXTURE_KEY).create('a', 'b')
+      expect(await store(key, 'empty', damaged).status()).toEqual({ state: 'emptyVariable' })
+      await expect(store(key, 'empty', damaged).create('c', 'd')).rejects.toThrow(
+        'ENSO_SECRETS_KEY is set but empty, so Enso uses the key in your keychain, and that key is ' +
+          'missing, damaged or does not fit your saved secrets. To be able to reset your secrets, ' +
+          'remove the empty variable and restart Enso.',
+      )
+    },
+  )
+
+  test('a value that is not a key is said even when the file cannot be read', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, '{ not JSON')
+    expect(await store(null, 'invalid').status()).toEqual({ state: 'invalidVariable' })
   })
 
   test('a key that works is ready, whatever the variable holds', async () => {
