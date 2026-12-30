@@ -171,6 +171,65 @@ public class LocalSecretStoreTest {
   }
 
   @Test
+  public void aFileThatIsNotJsonIsReportedWithoutQuotingIt() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    // Made up: what a wrong ENSO_SECRETS_FILE might point at.
+    Files.writeString(file, "hunter2-made-up");
+    var s = store(file, FIXTURE_KEY);
+    for (var call :
+        List.<org.junit.function.ThrowingRunnable>of(
+            s::list, () -> s.read("a"), () -> s.create("a", "v"), () -> s.delete("a"))) {
+      var error = assertThrows(java.io.IOException.class, call);
+      assertEquals("The secrets file is not valid JSON: " + file, error.getMessage());
+      assertNull(error.getCause());
+    }
+    assertEquals("hunter2-made-up", Files.readString(file));
+  }
+
+  /*
+   * The interleaving: the writer takes the lock, stalls for over 30 s and is taken over; it must
+   * not then replace the file. The clock is read under the lock, so it stands for the stall.
+   */
+  @Test
+  public void aWriterWhoseLockWasTakenOverBeforeItCommittedWritesNothing() throws Exception {
+    var directory = tmp.newFolder("taken").toPath();
+    var file = directory.resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("first", "1");
+    var before = Files.readString(file);
+    var lock = directory.resolve("secrets.json.lock");
+    var takenOver =
+        new Clock() {
+          @Override
+          public Instant instant() {
+            try {
+              Files.writeString(lock, "the next writer");
+            } catch (java.io.IOException e) {
+              throw new java.io.UncheckedIOException(e);
+            }
+            return clock.instant();
+          }
+
+          @Override
+          public ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(ZoneId zone) {
+            return this;
+          }
+        };
+    var s = new LocalSecretStore(file, LocalSecretStore.decodeKey(FIXTURE_KEY), takenOver);
+    var error = assertThrows(java.io.IOException.class, () -> s.create("a", "v"));
+    assertTrue(error.getMessage(), error.getMessage().startsWith("Could not lock "));
+    assertEquals(before, Files.readString(file));
+    assertEquals("the next writer", Files.readString(lock));
+    try (var left = Files.list(directory)) {
+      assertEquals(2, left.count());
+    }
+  }
+
+  @Test
   public void aStaleLockIsTakenOver() throws Exception {
     var file = tmp.getRoot().toPath().resolve("secrets.json");
     var lock = file.resolveSibling("secrets.json.lock");

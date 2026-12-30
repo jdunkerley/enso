@@ -3,6 +3,7 @@ package org.enso.base.enso_cloud;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
 import com.fasterxml.jackson.core.util.Separators;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -206,7 +208,7 @@ final class LocalSecretStore {
     }
     SecretsLockFile.run(
         file.resolveSibling(file.getFileName() + ".lock"),
-        () -> {
+        hold -> {
           var now =
               DateTimeFormatter.ISO_INSTANT.format(clock.instant().truncatedTo(ChronoUnit.SECONDS));
           var root = readRoot();
@@ -227,16 +229,19 @@ final class LocalSecretStore {
             root.put("keyCreated", now);
           }
           mutation.apply(root, now);
-          var tmp = file.resolveSibling(file.getFileName() + ".tmp");
+          // A name of its own: a writer that was taken over must not write into its successor's.
+          var tmp = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
           try {
             Files.write(
                 tmp,
                 (MAPPER.writer(PRINTER).writeValueAsString(root) + "\n")
                     .getBytes(StandardCharsets.UTF_8));
+            hold.check();
             try {
               Files.move(
                   tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
+              hold.check();
               Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
           } finally {
@@ -253,7 +258,15 @@ final class LocalSecretStore {
     } catch (NoSuchFileException e) {
       return null;
     }
-    if (!(MAPPER.readTree(bytes) instanceof ObjectNode root)) {
+    JsonNode parsed;
+    try {
+      parsed = MAPPER.readTree(bytes);
+    } catch (IOException e) {
+      // Not the parser's message, and no cause: it quotes the file, which may hold anything (a
+      // wrong ENSO_SECRETS_FILE).
+      throw new IOException("The secrets file is not valid JSON: " + file);
+    }
+    if (!(parsed instanceof ObjectNode root)) {
       throw new IOException("The local secrets file is not a JSON object.");
     }
     if (root.path("version").asInt(VERSION) > VERSION) {
