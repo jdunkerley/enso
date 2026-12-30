@@ -259,6 +259,27 @@ test.describe('Rows of a nested call', () => {
   })
 })
 
+test.describe('A long first line', () => {
+  useNodes(
+    [{ binding: 'data', argumentRows: true }],
+    MAIN.replace(
+      "Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning",
+      "[10, 20, 30, 40].fold init=5 function='x'",
+    ),
+  )
+
+  test('leaves the values next to their names', async ({ editorPage }) => {
+    await editorPage
+    const node = nodeAt(editorPage, 'data')
+    const rows = locate.argumentRows(node)
+    await expect(rows).toHaveCount(2)
+    await settled(node)
+    const name = await boxIn(node, rows.nth(1).getByTestId('argument-row-name'))
+    const value = await boxIn(node, rows.nth(1).getByTestId('argument-row-value'))
+    expect(Math.round(value.x - (name.x + name.width))).toBe(12)
+  })
+})
+
 test.describe('A text editor in a row', () => {
   useNodes(
     [{ binding: 'data', argumentRows: true }],

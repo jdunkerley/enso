@@ -560,7 +560,8 @@ export const widgetDefinition = defineWidget(
 .argumentRows {
   --rows-indent: 0px;
   display: grid;
-  grid-template-columns: repeat(3, max-content);
+  /* What is wider than its row's columns (the call's own line) widens the last one only. */
+  grid-template-columns: max-content max-content minmax(max-content, 1fr);
   grid-auto-rows: minmax(var(--node-port-height), auto);
   row-gap: 4px;
   justify-content: start;
