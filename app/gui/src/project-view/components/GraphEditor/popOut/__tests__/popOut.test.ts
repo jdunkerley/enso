@@ -270,6 +270,25 @@ describe('popOutCode', () => {
       Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
     )
   })
+  test.each([
+    `${DELIMITED_FORMAT} & ${TEXT}`,
+    `${TEXT} & ${DELIMITED_FORMAT}`,
+    `(${DELIMITED_FORMAT} & ${TEXT}) | ${VECTOR}`,
+    `${VECTOR} ${TEXT} & (${TEXT} & ${DELIMITED_FORMAT})`,
+    `(${TEXT} -> ${TEXT}) & ${DELIMITED_FORMAT} ${TEXT}`,
+  ])('the type of the intersection %s with the constructor is used', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test.each([`${TEXT} & ${VECTOR}`, `(${TEXT} -> ${TEXT} & ${DELIMITED_FORMAT}) | ${VECTOR}`])(
+    'no type of %s is confirmed to have the constructor',
+    (type) => {
+      const e = Ast.parseExpression('..Delimited')!
+      expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+    },
+  )
   test('neither a resolution nor a specific type: Err', () => {
     const e = Ast.parseExpression("..Delimited ','")!
     expect(popOutCode(e, 'Any', noInfo, has, printType)).toEqual(Err('..Delimited'))
