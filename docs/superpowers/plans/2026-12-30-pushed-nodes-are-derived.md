@@ -99,7 +99,8 @@ One function for one edit, whatever it does:
   `open`.
 - `placed` maps the moved and the new nodes to the places where they were put.
 - It returns what the edit changes, by node: home, contacts and earlier home.
-  The map is empty when nothing changes.
+  (`layoutEdit` is on the branch `feat/layout-edit`, on top of step 1.) The map
+  is empty when nothing changes.
 
 Nodes settle and go back when something was placed, closed or removed; an edit
 that only opens or enlarges settles nothing. The `null` contact for what a moved

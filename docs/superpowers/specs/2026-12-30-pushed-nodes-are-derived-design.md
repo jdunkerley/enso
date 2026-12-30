@@ -118,7 +118,10 @@ where nothing moved writes nothing. Otherwise, in one edit:
    where it was drawn before the edit. If that is not free, it goes 32 px to the
    right of what is in the way if that pushed it right before, else 32 px below
    it. Its contacts go, its old home is kept as `earlier` (unless it has one),
-   and it now counts as placed. Back to 2, until none is left.
+   and it now counts as placed. Back to 2, until none is left. (A long column
+   would take a round for each node. So a round goes on while each next node
+   down has to settle as well, and ends at the first that has not; that gave the
+   same results.)
 
 4. **Go back.** Each node that had an `earlier` home before this edit, the one
    whose earlier home is highest first: if, with that home and no contacts, it
