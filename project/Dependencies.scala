@@ -344,6 +344,8 @@ object Dependencies {
   val scalaLibrary = Seq(
     "org.scala-lang" % "scala-library" % scalacVersion
   )
+  // Held: only Akka needs this, through `ssl-config-core` 0.4.3, which is built
+  // against 1.1.2, and Akka is frozen - see Note [Akka Is Frozen].
   val scalaParserCombinatorsVersion = "1.1.2"
   // Held: this is Akka's own dependency (1.0.0), and Akka is frozen - see
   // Note [Akka Is Frozen].
