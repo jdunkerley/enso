@@ -53,6 +53,22 @@ describe('ConfirmDeleteModal', () => {
     expect(byTestId('alert-dialog-confirm')!.textContent!.trim()).toBe('Remove')
   })
 
+  test('with `losesData`, it opens on Cancel, so that Enter deletes nothing', async () => {
+    const store = setup()
+    const onConfirm = vi.fn()
+    const answer = store.ask(ConfirmDeleteModal, {
+      actionText: 'delete it',
+      losesData: true,
+      onConfirm,
+    })
+    await flushPromises()
+    expect(document.activeElement).toBe(byTestId('alert-dialog-cancel'))
+    await userEvent.setup().keyboard('{Enter}')
+    await flushPromises()
+    await expect(answer).resolves.toBe('dismiss')
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
   test('confirming runs onConfirm, resolves the ask, and the modal leaves the stack', async () => {
     const store = setup()
     const onConfirm = vi.fn()
