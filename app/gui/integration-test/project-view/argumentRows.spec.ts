@@ -1,4 +1,5 @@
 /** @file A node's arguments in rows (#879): layout, opening and closing, edges, making room. */
+import { axeBuilder, waitForAnimationsToSettle } from 'integration-test/accessibility'
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
@@ -122,6 +123,13 @@ async function settled(node: Locator) {
       return same
     })
     .toBe(true)
+}
+
+/** The ids of the accessibility rules axe finds broken in the element. */
+async function axeRules(page: Page, selector: string): Promise<string[]> {
+  await waitForAnimationsToSettle(page)
+  const { violations } = await axeBuilder(page).include(selector).analyze()
+  return violations.map(({ id }) => id)
 }
 
 /** Every number is within a pixel of the others. */
@@ -507,6 +515,30 @@ test.describe('Opening a nested call', () => {
     await expect(names).toHaveText(['path', 'on_problems'])
   })
 
+  test('the arrows are reached with Tab, and axe finds nothing a closed node does not have', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'nested')
+    const selector = `[data-node-id="${await node.getAttribute('data-node-id')}"]`
+    const path = locate.argumentRow(node, 'path')
+    const own = locate.argumentRowsToggle(node).first()
+    const nested = locate.argumentRowsToggle(path)
+    await nested.click()
+    await expect(locate.argumentRows(node)).toHaveCount(4)
+    await own.focus()
+    for (let i = 0; i < 12 && !(await locate.containsFocus(nested)); i++)
+      await page.keyboard.press('Tab')
+    await expect(nested).toBeFocused()
+
+    const open = await axeRules(page, selector)
+    await own.click()
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    const closed = await axeRules(page, selector)
+    expect(open.filter((rule) => !closed.includes(rule))).toEqual([])
+  })
+
   test('a call in an operator chain has no arrow', async ({ page, editorPage }) => {
     await answerCalls(page)
     const node = nodeAt(editorPage, 'chained')
@@ -711,6 +743,99 @@ main =
       await expectEndsOnRows(page, node, TARGET_ROWS)
     })
   }
+
+  test('a selected node’s name and menu are at its first line, clear of every edge end', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'target')
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(node).toBeSelected()
+    const menu = locate.componentMenu(node)
+    await expect(menu).toBeVisible()
+    await settled(node)
+    const name = await boxIn(node, node.locator('.binding'))
+    expect(name.y + name.height / 2).toBeCloseTo(16, 0)
+    // As far down as on a node of one line.
+    const more = await boxIn(node, menu.getByRole('button', { name: 'More' }))
+    expect(more.y + more.height / 2).toBeCloseTo(16, 0)
+    // The name stands clear of the menu.
+    expect(name.x + name.width).toBeLessThanOrEqual(more.x)
+
+    const { x } = await box(node)
+    const target = await node.getAttribute('data-node-id')
+    for (const row of Object.values(TARGET_ROWS)) {
+      const { y } = await box(locate.argumentRow(node, row))
+      const at = (dx: number) =>
+        page.evaluate(
+          ({ x, y, target }) => {
+            const found = document.elementFromPoint(x, y)
+            if (found?.closest('.ComponentMenu')) return 'menu'
+            if (found?.closest('[data-testid="row-input-arrow"]')) return 'arrow'
+            const edge = found?.closest('.GraphEdge')
+            return edge?.getAttribute('data-target-node-id') === target ? 'edge' : 'other'
+          },
+          { x: x + dx, y: y + 12, target },
+        )
+      expect(await at(12), `the arrow of ${row}`).toBe('arrow')
+      expect(await at(-4), `the edge into ${row}`).not.toBe('menu')
+    }
+    // The end of the highest is the edge's own, and a press there is on it.
+    const highest = await box(locate.argumentRow(node, 'paths'))
+    await page.mouse.click(x - 4, highest.y + 12)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+  })
+
+  test('an open node edited in the component browser: cancelled, committed and undone', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'target')
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+    // In the scene: the browser pans the view to fit.
+    const places = () =>
+      Promise.all(
+        ['target', 'closed'].map((name) =>
+          nodeAt(editorPage, name).evaluate((el) => {
+            const { transform, height } = getComputedStyle(el)
+            return { transform, height }
+          }),
+        ),
+      )
+    const before = await places()
+    const edit = async () => {
+      await locate.graphNodeIcon(node as locate.Node).click({ modifiers: ['ControlOrMeta'] })
+      await expect(locate.componentBrowser(page)).toBeVisible()
+      await expect(locate.componentBrowserInput(page)).toBeFocused()
+    }
+
+    await edit()
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toHaveCount(0)
+    await expect(locate.argumentRows(node)).toHaveCount(4)
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+    expect(await places()).toEqual(before)
+
+    // The last argument is taken away: its line goes, and its edge.
+    await edit()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('Data.read_many a format=b return=c')
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(locate.componentBrowser(page)).toHaveCount(0)
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(3)
+    await expectEndsOnRows(page, node, { a: 'paths', b: 'format', c: 'return' })
+
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(locate.argumentRows(node)).toHaveCount(4)
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+    await page.keyboard.press('Escape')
+    await expect.poll(places).toEqual(before)
+  })
 
   test('an edge dragged over a row is drawn as it is once dropped there', async ({
     page,

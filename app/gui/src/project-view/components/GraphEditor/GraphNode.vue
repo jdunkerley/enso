@@ -2,6 +2,8 @@
 export const NODE_CONTENT_PADDING = 4
 export const NODE_CONTENT_PADDING_PX = `${NODE_CONTENT_PADDING}px`
 const MENU_CLOSE_TIMEOUT_MS = 300
+/** How far down the menu of a node of one line reaches (`ComponentMenu.vue`: 36px below it). */
+const MENU_BOTTOM_FROM_NODE_TOP = 32 + 36
 </script>
 
 <script setup lang="ts">
@@ -287,6 +289,17 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 
 const expanded = toRef(() => props.node.isExpanded)
 const inRows = computed(() => graph.isInRows(nodeId.value))
+/**
+ * The menu hangs from the node's first line, and its lower arm is where the edge into the first row
+ * ends: with an edge there, the menu stands further left.
+ */
+const menuClearsEdge = computed(
+  () =>
+    inRows.value &&
+    graph
+      .rowEnds(nodeId.value)
+      .some(({ row }) => row.entryY != null && row.entryY < MENU_BOTTOM_FROM_NODE_TOP),
+)
 
 const menuVisible = computed(() => menuEnabledByHover.value || detailedView.value)
 const menuFull = ref(false)
@@ -586,6 +599,8 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
     frameNoValues: frameValuesHidden.value,
+    inRows: inRows.value,
+    menuClearsEdge: menuClearsEdge.value,
   }
 })
 
@@ -935,6 +950,31 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
   z-index: var(--z-index-component-menu);
   &.partial {
     z-index: 1;
+  }
+}
+
+/* In rows, what stands beside the node stands beside its first line. */
+.inRows {
+  > .binding,
+  > .statuses,
+  > .overrideRecordButton {
+    bottom: auto;
+    height: var(--node-base-height);
+  }
+  > .ComponentMenu {
+    /* As far below the first line as below a node of one line. */
+    top: calc(var(--node-base-height) + 36px - var(--outer-diameter));
+    bottom: auto;
+  }
+}
+/* The least that puts the menu clear of the end of an edge (its last 10px) into the first row. */
+.menuClearsEdge {
+  --menu-shift: 42px;
+  > .ComponentMenu {
+    left: calc(-36px - var(--menu-shift));
+  }
+  &.menuVisible > .binding {
+    margin-right: calc(50px + var(--menu-shift));
   }
 }
 
