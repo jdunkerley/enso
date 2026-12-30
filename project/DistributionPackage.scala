@@ -308,17 +308,18 @@ object DistributionPackage {
    * (as in CI) passed, while re-indexing only some libraries, or finding `Base`
    * in the per-user IR cache, failed, and failed again when repeated.
    *
-   * The process also gets a data directory of its own (`createStdLibsIndexes` in
-   * `build.sbt`), so that a build neither depends on nor deletes from the
+   * The process also gets a data directory of its own (`extraEnvForStdLibIndexes`
+   * in `build.sbt`), so that a build neither depends on nor deletes from the
    * per-user IR caches, which all checkouts share.
    */
 
-  /** The options in an engine package's `jvm.options`: one per line, without
-    * blank lines and `#` comments, as `JvmOptions` (`engine/runner`) reads it.
+  /** The options in an engine package's `jvm.options`: one per line, trimmed and
+    * without a byte order mark, blank lines and `#` comments, as `JvmOptions`
+    * (`engine/runner`) reads it.
     */
   private def engineJvmOptions(engineRoot: File): Seq[String] =
     IO.readLines(engineRoot / "jvm.options")
-      .map(_.trim)
+      .map(_.trim.stripPrefix("\uFEFF").trim)
       .filterNot(line => line.isEmpty || line.startsWith("#"))
 
   private object FileOnlyFilter extends sbt.io.FileFilter {

@@ -360,12 +360,26 @@ ThisBuild / javacOptions ++= Seq(
   "-proc:full"        // Annotation processing is enabled
 )
 
+/* Note [Forked JVMs Compile Java With C2]
+ * ========================================
+ * The launchers compile the engine's Java with C2 (`-XX:-UseJVMCICompiler` in
+ * distribution/engine/jvm.options): Graal 25.5.5.0.3 as the JIT miscompiles
+ * `TreeToIr.translatePattern` (#860). Every JVM the build forks gets the same
+ * option, so that the tests run what ships (#1059). It is set for `ThisBuild`, so
+ * that a new test project has it without asking. Truffle still compiles guest
+ * code, with libgraal: the option leaves JVMCI on.
+ *
+ * The benchmarks take it off again (`javaOptions --= productJitOptions`): their
+ * results are compared with older runs, which used Graal.
+ */
+val productJitOptions = Seq("-XX:-UseJVMCICompiler")
+
 ThisBuild / javaOptions ++= Seq(
   // Truffle calls terminally deprecated methods from sun.misc.Unsafe in JDK24.
   // This removes the warnings at runtime.
   // TODO: Remove this until JDK 26
   "--sun-misc-unsafe-memory-access=allow"
-)
+) ++ productJitOptions
 
 ThisBuild / scalacOptions ++= Seq(
   "-deprecation",                       // Emit warning and location for usages of deprecated APIs.
@@ -1821,7 +1835,9 @@ lazy val searcher = project
   .configs(Benchmark)
   .settings(
     inConfig(Benchmark)(Defaults.testSettings),
-    Benchmark / fork := true
+    Benchmark / fork := true,
+    // Note [Forked JVMs Compile Java With C2]
+    Benchmark / javaOptions --= productJitOptions
   )
   .dependsOn(`polyglot-api`)
   .dependsOn(testkit % Test)
@@ -2223,6 +2239,8 @@ lazy val `language-server` = (project in file("engine/language-server"))
     inConfig(Compile)(truffleRunOptionsSettings),
     inConfig(Benchmark)(Defaults.testSettings),
     bench := (Benchmark / test).value,
+    // Note [Forked JVMs Compile Java With C2]
+    Benchmark / javaOptions --= productJitOptions,
     libraryDependencies += "com.storm-enroute" %% "scalameter" % scalameterVersion % "bench",
     testFrameworks ++= List(
       new TestFramework("org.scalameter.ScalaMeterFramework")
@@ -3107,6 +3125,8 @@ lazy val `runtime-benchmarks` =
       },
       javaOptions ++= benchOnlyOptions,
       javaOptions += "-Xss16M",
+      // Note [Forked JVMs Compile Java With C2]
+      javaOptions --= productJitOptions,
       run / fork := true,
       run / connectInput := true,
       bench := Def
@@ -3992,6 +4012,9 @@ lazy val `std-benchmarks` = (project in file("std-bits/benchmarks"))
       "-J-Dpolyglot.engine.WarnInterpreterOnly=false",
       "-J--sun-misc-unsafe-memory-access=allow"
     ),
+    // The annotation processor runs Enso inside the compiler's JVM.
+    // Note [Forked JVMs Compile Java With C2]
+    Compile / javacOptions ++= productJitOptions.map("-J" + _),
     Compile / javaOptions ++= Seq(
       // Force killing of alive threads once a benchmark is finished.
       "-Djmh.shutdownTimeout=0"
@@ -4050,6 +4073,8 @@ lazy val `std-benchmarks` = (project in file("std-bits/benchmarks"))
     },
     javaOptions ++= testLogProviderOptions,
     javaOptions ++= benchOnlyOptions,
+    // Note [Forked JVMs Compile Java With C2]
+    javaOptions --= productJitOptions,
     // Note [Standard Library Benchmarks Exit On OOM]
     // An OutOfMemoryError in a JMH worker thread does not stop the run: the uncaught-exception
     // handler runs out of memory too, and the JVM then hangs until the job is cancelled (3 hours
