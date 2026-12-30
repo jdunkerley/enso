@@ -3780,7 +3780,6 @@ lazy val `distribution-manager` = project
     scalaModuleDependencySetting,
     // Note [JPMS Compile order]
     compileOrder := CompileOrder.ScalaThenJava,
-    resolvers += Resolver.bintrayRepo("gn0s1s", "releases"),
     libraryDependencies ++= Seq(
       "com.typesafe.scala-logging" %% "scala-logging" % scalaLoggingVersion,
       "org.yaml"                    % "snakeyaml"     % snakeyamlVersion,
@@ -4369,7 +4368,6 @@ lazy val `runtime-version-manager` = project
     scalaModuleDependencySetting,
     mixedJavaScalaProjectSetting,
     annotationProcSetting,
-    resolvers += Resolver.bintrayRepo("gn0s1s", "releases"),
     libraryDependencies ++= Seq(
       "com.typesafe.scala-logging" %% "scala-logging"    % scalaLoggingVersion,
       "org.apache.commons"          % "commons-compress" % commonsCompressVersion,
