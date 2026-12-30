@@ -29,9 +29,9 @@ caches and visualizations.
 - A job waits on its own thread, holding its locks, for the **guest tasks** it
   submits (`ExecutionService`). An abort interrupts that wait and the job lets
   go of its locks, so a guest task that can compile a module must not outlive
-  it: wait for one with `GuestTask.await`, never with a bare `get()`
-  (Note [An Aborted Job Compiles Nothing], #1001). A program that is already
-  running still goes on without the locks (#996).
+  it: wait for one with `GuestTask.await`, never with a bare `get()` (Note [An
+  Aborted Job Compiles Nothing], #1001). A program that is already running still
+  goes on without the locks (#996).
 - Not every command needs a job: `StartBackgroundProcessingCmd` calls
   `JobControlPlane.startBackgroundJobs()` directly. Before adding a `Job`
   subclass, check something will actually submit it.

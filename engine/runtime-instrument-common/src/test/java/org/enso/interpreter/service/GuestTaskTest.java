@@ -162,7 +162,6 @@ public class GuestTaskTest {
 
     assertSame(error, assertThrows(ExecutionException.class, task::await).getCause());
     assertSame(
-        error,
-        assertThrows(ExecutionException.class, GuestTask.failed(error)::await).getCause());
+        error, assertThrows(ExecutionException.class, GuestTask.failed(error)::await).getCause());
   }
 }

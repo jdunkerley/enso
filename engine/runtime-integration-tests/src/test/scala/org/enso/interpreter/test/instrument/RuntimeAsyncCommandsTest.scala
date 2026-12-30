@@ -1269,7 +1269,10 @@ class RuntimeAsyncCommandsTest
               Api.VisualizationConfiguration(
                 contextId,
                 Api.VisualizationExpression
-                  .ModuleMethod(Api.MethodPointer(main, main, "show"), Vector()),
+                  .ModuleMethod(
+                    Api.MethodPointer(main, main, "show"),
+                    Vector()
+                  ),
                 main
               )
             )
