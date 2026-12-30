@@ -918,7 +918,7 @@ export function createGraphStore(
             return [id, bare ? { bare } : {}]
           }),
         ),
-        // That way, a node pushes nothing new.
+        // With a layout of its own already there, a node pushes nothing new.
         [...sizes.values()].some((size) => size != null),
       )
       for (const [id, size] of sizes) rowsRelayout.record(id, isInRows(id) ? size : undefined)
