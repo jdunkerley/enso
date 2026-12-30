@@ -294,7 +294,27 @@ describe('lazyKeyringEntries', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
-  test('a module that fails to load leaves no key, and is not retried', async () => {
+  test('a failed load is not remembered, so that Try again loads it anew', async () => {
+    const keyring = new FakeKeyring()
+    const load = vi
+      .fn<() => Promise<(account: string) => KeyringEntryLike>>()
+      .mockRejectedValueOnce(new Error('Cannot find module keyring.win32-x64-msvc.node'))
+      .mockResolvedValue(keyring.syncEntry)
+    const keySource = new SecretsKeySource({
+      env: {},
+      entry: lazyKeyringEntries(load),
+      fileKeyId: async () => null,
+      fileHasSecrets: async () => false,
+    })
+    await rejection(keySource.initialise())
+    expect(keySource.keychainUnavailable).toBe(true)
+    await retrySecretsKey({ keySource })
+    expect(keySource.keychainUnavailable).toBe(false)
+    expect(keySource.current()).not.toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  test('a module that fails to load leaves no key', async () => {
     const load = vi.fn(() =>
       Promise.reject(new Error('Cannot find module keyring.win32-x64-msvc.node')),
     )
@@ -308,8 +328,6 @@ describe('lazyKeyringEntries', () => {
     expect(keySource.current()).toBeNull()
     expect(keySource.exportKey()).toBeNull()
     expect(keySource.keychainUnavailable).toBe(true)
-    await expect(keySource.initialise()).rejects.toThrow('Cannot find module')
-    expect(load).toHaveBeenCalledTimes(1)
   })
 })
 

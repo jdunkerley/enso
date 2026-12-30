@@ -169,8 +169,10 @@ desktop binary (AppImage/DMG/exe + installer).
   kernel keyring, which the engine cannot read. The module is loaded lazily
   (`lazyKeyringEntries`, a dynamic `import()` that esbuild inlines), so a native
   module that fails to load only leaves the app without a key; keep it out of
-  any top-level `import`. Tests use a fake keyring only: never touch the real
-  `Enso` / `secrets-key` item.
+  any top-level `import`. A failed load is not remembered, but the bundle keeps
+  a CommonJS module that threw, so in the packaged app only a restart loads it
+  again. Tests use a fake keyring only: never touch the real `Enso` /
+  `secrets-key` item.
 
 ## Build
 
