@@ -594,23 +594,15 @@ export function createGraphStore(
       const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
       if (!metadata) continue
       const oldPos = metadata.get('position')
-      // A node that lost its saved position keeps its height too (see `GraphDb.lostPlaces`).
-      const height = oldPos ? oldPos.h : db.nodeIdToNode.get(nodeId)?.height
-      const newPos = normalizePosition({ ...position.xy(), h: height })
+      const newPos = scenePosition(position, oldPos ?? db.lastPlace(nodeId))
       if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
     }
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
   }
 
-  /**
-   * Save the places of nodes whose saved position an undo removed (see `GraphDb.lostPlaces`), as a
-   * part of the user's layout edit. Call it first in the edit: what the edit writes goes over it.
-   */
-  function saveLostPlaces(edit?: MutableModule, except?: ReadonlySet<NodeId>) {
-    writeNodePositions(
-      [...db.lostPlaces()].filter(([id]) => !except?.has(id)),
-      edit,
-    )
+  /** A saved position in the scene, with the saved height of `saved`. */
+  function scenePosition(position: Vec2, saved: NodePositionMetadata | undefined) {
+    return normalizePosition({ ...position.xy(), h: saved?.h })
   }
 
   /** A saved place in a frame (marked as one), with the saved height of `saved`. */
@@ -621,6 +613,16 @@ export function createGraphStore(
   /** A place in a frame as the GUI saves it: clear of the frame's left border and of the row. */
   function clampBodyPlace(place: Vec2): Vec2 {
     return new Vec2(Math.max(BODY_MIN_X, place.x), Math.max(0, place.y))
+  }
+
+  /**
+   * Save the places of nodes whose saved position an undo removed (see `GraphDb.lostPlaces`), as a
+   * part of the user's layout edit. Call it first in the edit: what the edit writes goes over it.
+   */
+  function saveLostPlaces(edit?: MutableModule, except?: ReadonlySet<NodeId>) {
+    for (const [id, saved] of db.lostPlaces())
+      if (!except?.has(id))
+        module.mutableNodeMetadata(db.idFromExternal(id), edit)?.set('position', { ...saved })
   }
 
   /**

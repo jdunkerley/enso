@@ -158,22 +158,22 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `inFrame: true` (also in the file); every reader ignores a position whose
   marker does not match the node's block (`bodyPositionFromMetadata`,
   `scenePositionFromMetadata`), so write a body place only through `framePlace`
-  and a scene position only through `writeNodePositions` in `graph.ts`;
-  `position` in memory is absolute (`frames.ts` lays it out from
-  `Node.framePosition`, and `setNodePosition` converts back and puts the node
-  there at once). `layoutFrame` takes the places as input and stacks the lines
-  without one below them; the first place saved in a frame saves its other
-  lines' places too, so nothing jumps. The file keeps a node's metadata only
-  with its position (`nodeMetadataToFile`), so any other metadata set on a line
-  with no place (height, colour, display mode: `graph.setNodeMetadata`) saves
-  the places first, in the same update; a visualization is kept by the file's
-  `(0, 0)` placeholder. A frame no one edited saves nothing and is stacked in
-  code order. A saved `(0, 0)` is no place (the file's placeholder for a node
-  with a visualization and no position, `nodeMetadataToFile`): the GUI never
-  saves an `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for
-  layout must still skip body nodes (`node.frameHost != null`): displacement,
-  tidy up, the appearance cache, collapsing (a body node counts as its host) and
-  the MCP tools do. `getIdentDefiningNode` finds the nodes of the graph only;
+  and a scene position only through `scenePosition` in `graph.ts`; `position` in
+  memory is absolute (`frames.ts` lays it out from `Node.framePosition`, and
+  `setNodePosition` converts back and puts the node there at once).
+  `layoutFrame` takes the places as input and stacks the lines without one below
+  them; the first place saved in a frame saves its other lines' places too, so
+  nothing jumps. The file keeps a node's metadata only with its position
+  (`nodeMetadataToFile`), so any other metadata set on a line with no place
+  (height, colour, display mode: `graph.setNodeMetadata`) saves the places
+  first, in the same update; a visualization is kept by the file's `(0, 0)`
+  placeholder. A frame no one edited saves nothing and is stacked in code order.
+  A saved `(0, 0)` is no place (the file's placeholder for a node with a
+  visualization and no position, `nodeMetadataToFile`): the GUI never saves an
+  `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for layout must
+  still skip body nodes (`node.frameHost != null`): displacement, tidy up, the
+  appearance cache, collapsing (a body node counts as its host) and the MCP
+  tools do. `getIdentDefiningNode` finds the nodes of the graph only;
   `GraphDb.resolveIdentifier(ident, block)` says what a name means where the
   lines of a block read it (a line of the frame, then its parameters, then the
   graph's nodes), and the component browser looks names and types up with it.
