@@ -174,8 +174,10 @@ settings. Every workflow is hand-written YAML (build simplification;
   and the IDE's backend), so that one ~830 MB entry per OS serves them all: the
   repository's Actions cache is capped at 10 GB. Give a distinct key only to
   jobs that resolve different dependencies. Only `develop` saves the cache, and
-  a job that merely reuses another's passes `cache-save: "false"` (formatting,
-  enso4igv and the stdlib tests restore the `engine` entry). The key hashes only
+  a job that merely reuses another's passes `cache-save: "false"` (enso4igv and
+  the stdlib tests restore the `engine` entry). `formatting.yml` has its own,
+  `formatting-<hash of .scalafmt.conf>`: the `engine` entry lacks scalafmt,
+  which was then downloaded on every run (#982). The key hashes only
   `build.sbt`, `project/*.sbt`, `project/Dependencies.scala` and
   `project/build.properties` (Note [The sbt Dependency Cache Key]). The Linux
   stdlib tests also cache GraalPy's pip wheels, `~/.cache/pip-graalpy`

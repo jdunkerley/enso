@@ -24,11 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # GraalVM and sbt at the versions pinned in `build-config.yaml` (`toolchain:`).
+      # A cache entry of this job's own, not the `engine` one: the job that saves that one never
+      # runs scalafmt, so scalafmt (the version `.scalafmt.conf` names, hence its hash in the key)
+      # was downloaded on every run, and a failed download failed every project's check (#982). The
+      # formatting tools and the build's plugins are about 250 MB.
       - name: Set up the JVM toolchain
         uses: ./.github/actions/setup-jvm
         with:
-          cache-key: engine
-          cache-save: "false"
+          cache-key: formatting-${{ hashFiles('.scalafmt.conf') }}
       - name: Check Code Formatting
         run: |
           sbt "scalafmtCheckAll; javafmtCheckAll; scalafmtSbtCheck"
