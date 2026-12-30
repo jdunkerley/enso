@@ -407,6 +407,28 @@ describe('SecretsSettingsSection', () => {
       expect(fake.show).toHaveBeenCalledWith(getText('secretsKeyRotated'), { type: 'success' })
     })
 
+    test('the old-key note goes once the key is rotated', async () => {
+      fake.status = { state: 'ready', keyCreated: YEAR_OLD, keyFromEnvironment: false }
+      fake.rotate.mockImplementation(async () => {
+        // Made after the page read the time, as a real rotation is.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        fake.status = {
+          state: 'ready',
+          keyCreated: new Date().toISOString(),
+          keyFromEnvironment: false,
+        }
+      })
+      await mountSection()
+      expect(document.body.textContent).toContain(getText('secretsKeyOld'))
+      const user = userEvent.setup()
+      await user.click(button(getText('secretsRotateKey')))
+      await vi.waitFor(dialog)
+      await user.click(button(getText('secretsRotateKey'), dialog()))
+      await vi.waitFor(() =>
+        expect(document.body.textContent).not.toContain(getText('secretsKeyOld')),
+      )
+    })
+
     test('Rotate key is disabled, and says why, while a project is open', async () => {
       fake.projects = [{ state: { status: 'initialized' }, nextTask: undefined }]
       await mountSection()

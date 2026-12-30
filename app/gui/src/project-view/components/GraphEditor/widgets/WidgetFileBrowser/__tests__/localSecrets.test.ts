@@ -11,6 +11,7 @@ import { useText } from '$/providers/text'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import {
   useBrowserTypeInfo,
+  useCurrentPath,
   useSetPath,
   withBrowserItems,
   type BrowserItem,
@@ -18,6 +19,9 @@ import {
 import { widgetDefinition as selectionWidget } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
 import type { CustomDropdownItem } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
 import { Ast } from '@/util/ast'
+import type { MethodPointer } from '@/util/methodPointer'
+import { ProjectPath } from '@/util/projectPath'
+import type { Identifier, QualifiedName } from '@/util/qualifiedName'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
@@ -197,6 +201,38 @@ describe('useLocalSecretItems', () => {
       ),
     )
     expect(codes).toEqual([])
+  })
+
+  test('choosing another secret replaces only the path of the one that is set', () => {
+    const base = 'Standard.Base' as QualifiedName
+    const secretGet: MethodPointer = {
+      module: ProjectPath.create(base, 'Enso_Cloud.Enso_Secret' as QualifiedName),
+      definedOnType: ProjectPath.create(
+        base,
+        'Enso_Cloud.Enso_Secret.Enso_Secret' as QualifiedName,
+      ),
+      name: 'get' as Identifier,
+    }
+    const argument = Ast.parseExpression("(Enso_Secret.get 'secret://db')")!
+    const call = Ast.unwrapGroups(argument) as Ast.App
+    const currentPath = useCurrentPath({
+      typeInfo: { types: { file: false, directory: false, secret: true }, rawPath: null },
+      input: argument,
+      getMethodPointer: (id) => (id === call.id ? secretGet : undefined),
+    })
+    const setPath = useSetPath({
+      currentPath,
+      preferRawPath: false,
+      portId: argument.id,
+      addMissingConstructorImports: () => true,
+    })
+    const update = setPath('secret', 'secret://warehouse', Ast.MutableModule.Transient())
+    expect((update.portUpdate as { value: Ast.Expression }).value.code()).toBe(
+      "'secret://warehouse'",
+    )
+    // The text literal is what is replaced, so the call around it stays as written.
+    expect(update.portUpdate.origin).toBe(call.argument.id)
+    expect(update.edit).toBeUndefined()
   })
 
   test('a file argument shows no secret items', async () => {

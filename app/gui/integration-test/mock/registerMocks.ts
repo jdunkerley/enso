@@ -99,6 +99,17 @@ async function mockElectronApi(page: Page, jvmAotTrainingStatus: JvmAotTrainingS
             projectManagement: {
               setOpenProjectHandler: () => {},
             },
+            // The key's calls; `mockLocalApi` keeps the state they change.
+            secrets: {
+              copyKey: () => Promise.resolve(true),
+              reset: async () => void (await fetch('/api/mock-secrets/reset', { method: 'POST' })),
+              rotate: async () =>
+                void (await fetch('/api/mock-secrets/rotate', {
+                  method: 'POST',
+                  body: new Date().toISOString(),
+                })),
+              retry: async () => void (await fetch('/api/mock-secrets/retry', { method: 'POST' })),
+            },
             versionInfo: {
               version: 'MOCK-version',
               build: 'MOCK-build',
