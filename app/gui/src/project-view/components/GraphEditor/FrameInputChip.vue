@@ -7,6 +7,7 @@ import {
 import { useGraphSelection } from '@/providers/graphSelection'
 import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
+import { computed } from 'vue'
 
 /**
  * A chip of a function frame: one of the lambda's parameters, in the host node's row (the
@@ -16,10 +17,10 @@ import type { AstId } from '@/util/ast/abstract'
  * select it, nor start dragging it), and clears the selection, as a click in the frame does. A
  * parameter's chip is its value's output port: dragging from it draws an edge from the parameter,
  * as dragging from a node's output port does. Like a node's port it has a band along its bottom
- * edge (`INPUT_PORT_BAND_RISE` above it to `INPUT_PORT_BAND_DEPTH` below the node's row, part of
- * the chip): the pointer there shows an arrow stub under it (`GraphFrame`), and a press there is a
- * press on the chip. The `return` chip is a port a value is dropped on
- * (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
+ * edge (`INPUT_PORT_BAND_RISE` above it to `INPUT_PORT_BAND_DEPTH` below the node's row, which is
+ * `rowHeight` high; the band is part of the chip): the pointer there shows an arrow stub under it
+ * (`GraphFrame`), and a press there is a press on the chip. The `return` chip is a port a value is
+ * dropped on (`port`): the hover tracking finds it by its `data-port`, as it finds a node's ports.
  */
 const selection = useGraphSelection(true)
 const graph = useGraphStore()
@@ -32,8 +33,16 @@ const props = withDefaults(
     source?: AstId | undefined
     /** The port the chip is, when values are dropped on it (`return`). */
     port?: PortId | undefined
+    /** The height of the node's row the chip is in, once measured (the frame's layout reads it too). */
+    rowHeight?: number | undefined
   }>(),
-  { testId: 'frame-input', index: undefined, source: undefined, port: undefined },
+  {
+    testId: 'frame-input',
+    index: undefined,
+    source: undefined,
+    port: undefined,
+    rowHeight: undefined,
+  },
 )
 
 /** How far, in screen px, a press moves before it is a drag that draws an edge. */
@@ -64,10 +73,11 @@ function release() {
 }
 
 // The port band's reach, for the band drawn as part of a parameter's chip.
-const bandStyle = {
+const bandStyle = computed(() => ({
   '--band-rise': `${INPUT_PORT_BAND_RISE}px`,
   '--band-depth': `${INPUT_PORT_BAND_DEPTH}px`,
-}
+  '--row-height': props.rowHeight != null ? `${props.rowHeight}px` : 'var(--node-base-height)',
+}))
 </script>
 
 <template>
@@ -123,7 +133,7 @@ const bandStyle = {
     left: 0;
     right: 0;
     top: calc(100% - var(--band-rise));
-    height: calc(var(--band-rise) + (var(--node-base-height) - 100%) / 2 + var(--band-depth));
+    height: calc(var(--band-rise) + (var(--row-height) - 100%) / 2 + var(--band-depth));
   }
 }
 </style>

@@ -3125,3 +3125,64 @@ test.describe('Function frames: one toggle, whatever the widgets are doing', () 
     }
   }
 })
+
+test.describe('Function frames: a host row taller than a plain node', () => {
+  test.afterEach(restoreMockMainFile)
+  test.use({
+    setupApi: {
+      local: () =>
+        setMockMainFile(
+          [
+            'from Standard.Base import all',
+            '',
+            'main =',
+            '    prices = [12.5, 8, 20]',
+            '    result = prices.map item->',
+            '        gross = item * 2',
+            '        gross.round',
+            '',
+          ].join('\n'),
+        ),
+    },
+  })
+
+  const box = async (target: Locator) => (await target.boundingBox())!
+
+  test("an input's port band reaches below the row, and a drag from there draws an edge", async ({
+    editorPage,
+    page,
+  }) => {
+    const node = editorPage.locateNodes('result')
+    await frameToggle(node).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    const chip = frameInputs(node)
+    const plainRow = (await box(node)).height
+    // A widget of the row grows, as a multi-line one is: the row is 40 px taller, the chip centred.
+    await frameToggle(node).evaluate(
+      (el, height) => (el.style.height = `${height}px`),
+      plainRow + 40,
+    )
+    await expect.poll(async () => (await box(node)).height).toBeGreaterThanOrEqual(plainRow + 40)
+    const row = await box(node)
+    const chipBox = await box(chip)
+    expect(Math.abs(chipBox.y + chipBox.height / 2 - (row.y + row.height / 2))).toBeLessThanOrEqual(
+      1,
+    )
+    const x = chipBox.x + chipBox.width / 2
+    // From under the chip to 12 px below the row (`INPUT_PORT_BAND_DEPTH`) it is the chip.
+    const onChip = (y: number) =>
+      chip.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, { x, y })
+    const bottom = row.y + row.height
+    await expect.poll(() => onChip(bottom + 10)).toBe(true)
+    expect(await onChip(chipBox.y + chipBox.height + 5)).toBe(true)
+    expect(await onChip(bottom + 14)).toBe(false)
+    // A press there starts an edge from the parameter.
+    await page.mouse.move(x, bottom + 9)
+    await page.mouse.down()
+    await page.mouse.move(x + 20, bottom + 40, { steps: 5 })
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+  })
+})
