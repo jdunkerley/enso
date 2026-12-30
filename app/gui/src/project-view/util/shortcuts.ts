@@ -407,6 +407,28 @@ function isNonAsciiCharacter(key: string): boolean {
   return [...key].length === 1 && key.charCodeAt(0) > 0x7f
 }
 
+/**
+ * The letter of a key that types another character with AltGr. On Windows Ctrl+Alt is AltGr: on a UK
+ * keyboard Ctrl+Alt+E is "é", and Chromium then reports neither Ctrl nor Alt. The character is no
+ * letter a binding can name, so Ctrl+Alt and the letter on the key are meant. (A text field that has
+ * the focus takes such a key first: `isFieldKey`.)
+ */
+function altGraphLetter(event: Event): string | undefined {
+  if (!(event instanceof KeyboardEvent) || !event.getModifierState('AltGraph')) return undefined
+  return isNonAsciiCharacter(event.key) ? letterOfKey(event) : undefined
+}
+
+function letterOfKey(event: KeyboardEvent): string | undefined {
+  return event.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
+}
+
+/** The modifiers a binding names for the event: AltGr is Ctrl+Alt (see {@link altGraphLetter}). */
+export function keybindModifierFlags(event: EventWithModifiers & Event): ModifierFlags {
+  const flags = modifierFlagsForEvent(event)
+  const altGraph = RAW_MODIFIER_FLAG.Ctrl | RAW_MODIFIER_FLAG.Alt
+  return (altGraphLetter(event) != null ? flags | altGraph : flags) as ModifierFlags
+}
+
 function eventKey(event: KeyboardEvent): Key_ {
   // On OS X, the `option` modifier causes keys to be interpreted as language-specific alternative
   // characters. Ideally, we would identify the key pressed if `option` were not held, since we
@@ -420,11 +442,10 @@ function eventKey(event: KeyboardEvent): Key_ {
   // numeric order).
   const digit = physicalDigit(event)
   if (digit != null) return digit as Key_
-  // Likewise a letter key that types another character with Alt: on Windows, Ctrl+Alt is AltGr, and
-  // on a UK keyboard Ctrl+Alt+E is "é". The character is no letter a binding can name, so the letter
-  // on the key is meant. (A text field that has the focus takes such a key first: `isFieldKey`.)
-  const letter = event.altKey ? event.code.match(/^Key([A-Z])$/)?.[1] : undefined
-  if (letter != null && isNonAsciiCharacter(event.key)) return letter.toLowerCase() as Key_
+  // Likewise a letter key that types another character with Alt, or with AltGr.
+  const letter =
+    event.altKey && isNonAsciiCharacter(event.key) ? letterOfKey(event) : altGraphLetter(event)
+  if (letter != null) return letter as Key_
   // If the physical key is not a digit, we use the `key` field, which respects the user's layout.
   return event.key.toLowerCase() as Key_
 }
@@ -432,10 +453,11 @@ function eventKey(event: KeyboardEvent): Key_ {
 /**
  * The key of a keyboard event as a `defineKeybinds` handler names it, when that differs from
  * `event.key`: a digit key is its digit whatever the modifiers make of it (`Shift+2` is `2`, not
- * `@`). For capturing a new binding that such a handler is to match.
+ * `@`), and a letter key its letter with AltGr. For capturing a new binding that such a handler is to
+ * match (its modifiers are {@link keybindModifierFlags}).
  */
-export function keybindKeyOverride(event: Pick<KeyboardEvent, 'code'>): string | undefined {
-  return physicalDigit(event)
+export function keybindKeyOverride(event: KeyboardEvent): string | undefined {
+  return physicalDigit(event) ?? altGraphLetter(event)
 }
 
 function makeHandler<BindingName extends PropertyKey>(
@@ -449,7 +471,7 @@ function makeHandler<BindingName extends PropertyKey>(
   ): (event: Event_) => boolean {
     return (event) => {
       const { keyboardShortcuts, mouseShortcuts, bindingsOptions } = getLookups()
-      const eventModifierFlags = modifierFlagsForEvent(event)
+      const eventModifierFlags = keybindModifierFlags(event)
       const keybinds =
         event instanceof KeyboardEvent ? keyboardShortcuts[eventKey(event)]?.[eventModifierFlags]
           // Chrome sometimes sends `keydown` which is not of type `KeyboardEvent`. For now, we

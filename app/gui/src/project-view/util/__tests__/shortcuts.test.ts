@@ -238,10 +238,31 @@ test.each([
   expect(open).toHaveBeenCalledTimes(expected)
 })
 
+// What Chromium on Windows sends for Ctrl+Alt+E on a UK keyboard: Ctrl+Alt is AltGr there, and with
+// a character typed neither of the two is reported.
+const ALT_GRAPH_E = { key: 'é', code: 'KeyE', modifierAltGraph: true }
+
 test.each([
-  { code: 'Digit2', expected: '2' },
-  { code: 'KeyA', expected: undefined },
-  { code: 'Numpad2', expected: undefined },
-])('keybindKeyOverride($code) is $expected', ({ code, expected }) => {
-  expect(keybindKeyOverride({ code })).toBe(expected)
+  ['Mod+Alt+E', ALT_GRAPH_E, 1],
+  ['Mod+Alt+Shift+E', { ...ALT_GRAPH_E, key: 'É', shiftKey: true }, 1],
+  ['Mod+Alt+E', { ...ALT_GRAPH_E, key: 'É', shiftKey: true }, 0],
+  ['E', ALT_GRAPH_E, 0],
+  // AltGr typed an ASCII character, or none: it is that key.
+  ['Mod+Alt+Q', { key: '@', code: 'KeyQ', modifierAltGraph: true }, 0],
+  ['Mod+Alt+E', { key: 'é', code: 'KeyE' }, 0],
+] as const)('%s and AltGr: %o', (binding, init, expected) => {
+  const open = vi.fn()
+  const keybinds = defineKeybinds(`alt-graph-${Math.random()}`, { open: [binding] })
+  keybinds.handler({ open })(new KeyboardEvent('keydown', init))
+  // `Mod` is Cmd on a Mac, where Ctrl+Alt is no AltGr.
+  expect(open).toHaveBeenCalledTimes(modKeyProp === 'ctrlKey' ? expected : 0)
+})
+
+test.each([
+  { code: 'Digit2', key: '@', expected: '2' },
+  { code: 'KeyA', key: 'a', expected: undefined },
+  { code: 'Numpad2', key: '2', expected: undefined },
+  { ...ALT_GRAPH_E, expected: 'e' },
+])('keybindKeyOverride($code, $key) is $expected', ({ expected, ...init }) => {
+  expect(keybindKeyOverride(new KeyboardEvent('keydown', init))).toBe(expected)
 })
