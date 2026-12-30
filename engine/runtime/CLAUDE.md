@@ -83,6 +83,11 @@ and links the required Graal/Truffle background reading.
 - **A library's bindings cache is read once per context**, by
   `TruffleCompilerContext.libraryBindings`, which import resolution and module
   loading share; see Note [One Bindings Cache Read Per Library].
+- **A cached module's `BindingsMap` is read once.** Other metadata of IR loaded
+  from a cache is deserialised again by every `MetadataStorage.get`; that one
+  entry is kept once read (`keepOnceRead`), because each new map converts all
+  its symbols again. See Note [A Cached Module's Bindings Map Is Read Once] in
+  `TruffleCompilerContext`.
 - **Some library failures are remembered, and only an import's are reported.**
   `DefaultPackageRepository` keeps a failed download, and a library the edition
   does not define (unless the project prefers local libraries), until
