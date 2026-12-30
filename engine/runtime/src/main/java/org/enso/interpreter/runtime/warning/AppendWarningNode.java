@@ -132,8 +132,9 @@ public abstract class AppendWarningNode extends Node {
       return withWarnings;
     }
     var maxWarns = withWarnings.maxWarnings;
+    var room = maxWarns - mapSizeNode.execute(withWarnings.warnings);
     var warnsMap =
-        mapInsertAllNode.executeInsertAll(frame, withWarnings.warnings, newWarnsMap, maxWarns);
+        mapInsertAllNode.executeInsertAll(frame, withWarnings.warnings, newWarnsMap, room);
     var isLimitReached = mapSizeNode.execute(warnsMap) >= maxWarns;
     return new WithWarnings(withWarnings.value, withWarnings.maxWarnings, isLimitReached, warnsMap);
   }
