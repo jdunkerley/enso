@@ -1,6 +1,7 @@
 private
 
 from Standard.Base import all
+import Standard.Base.Errors.Common.Index_Out_Of_Bounds
 
 import Standard.Table.In_Memory_Column.In_Memory_Column
 import Standard.Table.In_Memory_Table.In_Memory_Table
@@ -24,7 +25,7 @@ type DB_Viz_Source
     select_columns self (names : Vector Text) -> Viz_Table = Viz_Table.from (self.table.select_columns names reorder=True error_on_missing_columns=False on_problems=..Ignore)
     # `take` errors on a range that starts past the last row.
     slice self (start : Integer) (count : Integer) -> Viz_Table =
-        rows = if start >= self.table.row_count then self.table.remove_all_rows else self.table.take (start.up_to start+count)
+        rows = self.table.take (start.up_to start+count) . catch Index_Out_Of_Bounds _-> self.table.remove_all_rows
         Viz_Table.from rows
     sample self (count : Integer) _ -> Viz_Table = Viz_Table.from (self.table.read (..First count))
     supported_operations self -> Vector Text = if Nothing == self.spatial then [] else ["spatial"]

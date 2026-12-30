@@ -51,4 +51,3 @@ add_specs suite_builder =
             json = Geo_Map.process_to_json_text db_table . parse_json
             json.get "df_latitude" . length . should_equal 15000
             json.get "df_longitude" . length . should_equal 15000
-

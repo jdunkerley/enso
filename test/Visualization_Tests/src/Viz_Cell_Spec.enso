@@ -44,7 +44,8 @@ add_specs suite_builder =
             Viz_Cell.render_value [] . should_equal "[]"
             Viz_Cell.render_value [[1, 2], "a"] . should_equal "[[… 2 items], a]"
             Viz_Cell.render_value [1, 2].to_array . should_equal "[1, 2]"
-            Viz_Cell.render_value (Dictionary.from_vector [["a", 1], ["b", [1, 2]]]) . should_equal "{a: 1, b: [… 2 items]}"
+            Viz_Cell.render_value (Dictionary.from_vector [["a", 1]]) . should_equal "{a: 1}"
+            Viz_Cell.render_value (Dictionary.from_vector [["b", [1, 2]]]) . should_equal "{b: [… 2 items]}"
             ## A dictionary's order is not fixed, so only the cut is checked.
             long = Viz_Cell.render_value (Dictionary.from_vector (1.up_to 7 . map i-> [i, i]))
             long . split ", " . length . should_equal 6
