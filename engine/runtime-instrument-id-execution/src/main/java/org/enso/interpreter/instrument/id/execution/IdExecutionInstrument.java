@@ -321,19 +321,28 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        *
        * The call has to be the one the loop would have made: with the caller's
        * info and with the warnings of the called function. A panic of the call
-       * is reported and unwound with as a panic of any other expression.
+       * is caught here, reported, and unwound with as a PanicSentinel, like the
+       * panic of any other expression.
+       *
+       * Several bindings can see one event: the runs of two contexts that show
+       * the same function share its code, and a run's binding is not limited to
+       * the run's thread. Each reports the value, but only the first makes the
+       * call; the others get its outcome from the exception (callOnce).
        *
        * Running in place takes stack, so it must not happen in every iteration
        * of a tail recursion. The exception goes on to the innermost loop, with
        * nothing reported, in a recursive call of the entered function (as for
        * every other event) and while this node already runs a call in place.
        * That call reports the final value of the recursion. So at most one call
-       * per node is on the stack, however deep the recursion.
+       * per node and binding is on the stack, however deep the recursion.
        *
-       * Limit: only a guest exception (AbstractTruffleException) can be handed
-       * on. Truffle logs anything else an instrument throws, such as a
-       * StackOverflowError or a thread interrupt, and the tail call then goes on
-       * to the caller's loop. An interrupted thread is interrupted again there
+       * Limit: an instrument cannot throw into the program. Truffle logs every
+       * exception that leaves an event node, a guest exception too, and only
+       * lets an unwind and a ThreadDeath through. That is why a panic is unwound
+       * with as a value. An exception of the call that is not a guest exception,
+       * such as a StackOverflowError or a thread interrupt, has no such value:
+       * it is logged, and the tail call goes on to the caller's loop, which
+       * makes the call again. An interrupted thread is interrupted again there
        * (Note [A Thread Interrupt Is Sticky] in ThreadManager).
        */
 
@@ -353,7 +362,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         Object result;
         runsTailCall = true;
         try {
-          result = tailCall.call(frame, EnsoContext.get(this).currentState());
+          result = tailCall.callOnce(frame, EnsoContext.get(this).currentState());
         } catch (PanicSentinel sentinel) {
           result = sentinel;
         } catch (AbstractTruffleException ex) {

@@ -1,6 +1,7 @@
 package org.enso.interpreter.runtime.control;
 
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import org.enso.interpreter.node.callable.dispatch.LoopingCallOptimiserNodeGen;
@@ -25,6 +26,11 @@ public class TailCallException extends ControlFlowException {
    * @see org.enso.interpreter.runtime.warning.WithWarnings#warnings
    */
   private final EnsoHashMap warnings;
+
+  /** The outcome of {@link #callOnce}: a value, or the exception it threw. Null before the call. */
+  private Object result;
+
+  private AbstractTruffleException failure;
 
   /**
    * Creates a new exception containing the necessary data to continue computation.
@@ -98,13 +104,29 @@ public class TailCallException extends ControlFlowException {
    * Makes the call, and the tail calls it ends in, as the loop that catches this exception would.
    * This is the slow path, for code outside of the interpreter's nodes that needs the value.
    *
+   * <p>The call is made once: when it has returned or thrown a guest exception, calling this method
+   * again has the same outcome without running anything. Whoever calls it must not let this
+   * exception go on to the loop.
+   *
    * @param frame the frame to call from
    * @param state the state to pass to the function
    * @return the result of the call, with the warnings of the called function
    */
   @CompilerDirectives.TruffleBoundary
-  public Object call(MaterializedFrame frame, State state) {
-    return LoopingCallOptimiserNodeGen.getUncached()
-        .executeDispatch(frame, function, callerInfo, state, arguments, warnings);
+  public Object callOnce(MaterializedFrame frame, State state) {
+    if (failure != null) {
+      throw failure;
+    }
+    if (result == null) {
+      try {
+        result =
+            LoopingCallOptimiserNodeGen.getUncached()
+                .executeDispatch(frame, function, callerInfo, state, arguments, warnings);
+      } catch (AbstractTruffleException ex) {
+        failure = ex;
+        throw ex;
+      }
+    }
+    return result;
   }
 }

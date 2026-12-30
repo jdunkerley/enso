@@ -5,14 +5,16 @@ import org.enso.interpreter.test.Metadata
 import org.enso.common.LanguageInfo
 import org.enso.common.RuntimeOptions
 import org.enso.polyglot.RuntimeServerInfo
-import org.enso.polyglot.runtime.Runtime.Api
+import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
 import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
+import org.scalatest.concurrent.Eventually.{eventually, timeout}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import java.io.ByteArrayOutputStream
+import java.io.{ByteArrayOutputStream, PipedInputStream, PipedOutputStream}
 import java.util.UUID
+import scala.concurrent.duration._
 
 /** Identified calls in tail position of the function the IDE shows: the
   * program must run them once, and the IDE must still get their values
@@ -29,9 +31,12 @@ class RuntimeTailCallTest
 
   var context: TestContext = _
 
-  class TestContext(packageName: String)
+  /** @param parallelism how many runs may go on at once */
+  class TestContext(packageName: String, parallelism: Int = 1)
       extends InstrumentTestContext(packageName) {
     val out: ByteArrayOutputStream = new ByteArrayOutputStream()
+    // what is written here is the program's standard input
+    val in: PipedOutputStream = new PipedOutputStream()
     val context: Context =
       Context
         .newBuilder(LanguageInfo.ID)
@@ -50,10 +55,13 @@ class RuntimeTailCallTest
           RuntimeOptions.DISABLE_IR_CACHES,
           InstrumentTestContext.DISABLE_IR_CACHE
         )
+        .option(RuntimeOptions.JOB_PARALLELISM, parallelism.toString)
+        .option(RuntimeOptions.GUEST_PARALLELISM, parallelism.toString)
         .option(RuntimeServerInfo.ENABLE_OPTION, "true")
         .option(RuntimeOptions.INTERACTIVE_MODE, "true")
         .option(RuntimeOptions.EDITION_OVERRIDE, "0.0.0-dev")
         .out(out)
+        .in(new PipedInputStream(in))
         .logHandler(System.err)
         .serverTransport(runtimeServerEmulator.makeServerTransport)
         .build()
@@ -81,9 +89,10 @@ class RuntimeTailCallTest
 
   /** What one run printed and reported. */
   private class Run(
+    val contextId: UUID,
     val out: List[String],
     val responses: List[Api.Response],
-    ids: Map[String, UUID]
+    val ids: Map[String, UUID]
   ) {
 
     /** The updates of an expression that carry a value, in order. */
@@ -157,17 +166,32 @@ class RuntimeTailCallTest
       context.consumeOut
       push(contextId, Api.StackItem.LocalCall(ids(call)))
     }
-    new Run(context.consumeOut, responses, ids)
+    new Run(contextId, context.consumeOut, responses, ids)
   }
 
   /** Pushes a stack item and returns the responses of the run it starts. */
   private def push(
     contextId: UUID,
     item: Api.StackItem
-  ): List[Api.Response] = {
-    context.send(
-      Api.Request(UUID.randomUUID(), Api.PushContextRequest(contextId, item))
+  ): List[Api.Response] =
+    responsesTo(Api.PushContextRequest(contextId, item))
+
+  /** Runs the program of a run again, with the values that run cached. */
+  private def runAgain(run: Run): Run = {
+    val responses = responsesTo(
+      Api.RecomputeContextRequest(run.contextId, None, None, Seq())
     )
+    new Run(run.contextId, context.consumeOut, responses, run.ids)
+  }
+
+  /** Sends a request and returns the responses of the run it starts. */
+  private def responsesTo(request: ApiRequest): List[Api.Response] = {
+    context.send(Api.Request(UUID.randomUUID(), request))
+    untilRunEnds()
+  }
+
+  /** The responses up to the end of a run. */
+  private def untilRunEnds(): List[Api.Response] =
     Iterator
       .continually(context.receiveWithTimeout(60))
       .map(_.getOrElse(fail("the run did not end")))
@@ -177,7 +201,6 @@ class RuntimeTailCallTest
         case _                                          => true
       }
       .toList
-  }
 
   private def times(n: Int, line: String): List[String] = List.fill(n)(line)
 
@@ -382,6 +405,128 @@ class RuntimeTailCallTest
       case Api.ExpressionUpdate.Payload.Value(Some(warnings), _) =>
         warnings.count shouldEqual 1
       case other => fail(s"expected a value with a warning, got $other")
+    }
+  }
+
+  it should "report the panic of a tail-called function with a warning, not cached" in {
+    val call = "@Tail_Call f 1"
+    // the panic leaves `g` as an exception; with an id, as a panic sentinel
+    for (panicId <- Seq(Seq(), Seq("Panic.throw 'boom'"))) {
+      val first = run(
+        s"""from Standard.Base import all
+           |
+           |main =
+           |    g x =
+           |        IO.println "called"
+           |        if x == 1 then Panic.throw 'boom' else 0
+           |    f = Warning.attach "warn" g
+           |    $call
+           |""".stripMargin,
+        call +: panicId
+      )
+      first.out shouldEqual times(1, "called")
+      first.updateOf(call).payload shouldBe a[
+        Api.ExpressionUpdate.Payload.Panic
+      ]
+      val second = runAgain(first)
+      second.out shouldEqual times(1, "called")
+      second.updateOf(call).payload shouldBe a[
+        Api.ExpressionUpdate.Payload.Panic
+      ]
+    }
+  }
+
+  it should "catch the panic of a tail call in a case on a value with a warning" in {
+    val call   = "@Tail_Call fail x"
+    val caught = "Panic.catch Any (g 1) (_-> 'caught')"
+    val result = run(
+      s"""from Standard.Base import all
+         |
+         |fail x = Panic.throw "boom "+x.to_text
+         |
+         |main =
+         |    g x = case Warning.attach "warn" x of
+         |        1 -> $call
+         |        _ -> 0
+         |    result = $caught
+         |    IO.println result
+         |""".stripMargin,
+      Seq(call, caught)
+    )
+    result.out shouldEqual times(1, "caught")
+    result.updateOf(call).payload shouldBe a[
+      Api.ExpressionUpdate.Payload.Panic
+    ]
+    result.typeOf(caught) shouldEqual Some(Vector(ConstantsGen.TEXT))
+  }
+
+  // the two runs share the code, so the binding of each sees the events of both
+  it should "run a tail call once per run when two contexts run main at once" in {
+    context.close()
+    context = new TestContext("Test", parallelism = 2)
+    context.init()
+    val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
+
+    val call     = "@Tail_Call work 20"
+    val metadata = new Metadata
+    val code =
+      s"""from Standard.Base import all
+         |
+         |work x =
+         |    IO.println "called"
+         |    x + 1
+         |
+         |main =
+         |    IO.println "started"
+         |    IO.readln
+         |    $call
+         |""".stripMargin.replace("\r\n", "\n")
+    val callId   = metadata.addItem(code.lastIndexOf(call), call.length)
+    val contents = metadata.appendToCode(code)
+    val mainFile = context.writeMain(contents)
+    val contexts = Seq(UUID.randomUUID(), UUID.randomUUID())
+    for (contextId <- contexts) {
+      context.send(
+        Api.Request(UUID.randomUUID(), Api.CreateContextRequest(contextId))
+      )
+    }
+    context.send(
+      Api.Request(UUID.randomUUID(), Api.OpenFileRequest(mainFile, contents))
+    )
+    val main = Api.StackItem.ExplicitCall(
+      Api.MethodPointer(moduleName, moduleName, "main"),
+      None,
+      Vector()
+    )
+    for (contextId <- contexts) {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.PushContextRequest(contextId, main)
+        )
+      )
+    }
+    // both runs are in `main` before either makes the call
+    eventually(timeout(60.seconds)) {
+      context.out.toString.linesIterator.toList shouldEqual times(2, "started")
+    }
+
+    val responses = contexts.flatMap { _ =>
+      // lets one run go on, and waits for its end
+      context.in.write("\n".getBytes)
+      context.in.flush()
+      untilRunEnds()
+    }
+    context.consumeOut shouldEqual times(2, "started") ++ times(2, "called")
+    for (contextId <- contexts) {
+      val types = for {
+        Api.Response(_, Api.ExpressionUpdates(`contextId`, updates)) <-
+          responses
+        update <- updates
+        if update.expressionId == callId
+        expressionType <- update.expressionType
+      } yield expressionType.visibleType
+      types should contain(Vector(ConstantsGen.INTEGER))
     }
   }
 
