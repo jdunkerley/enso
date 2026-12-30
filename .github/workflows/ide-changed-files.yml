@@ -57,6 +57,7 @@ jobs:
             build.sbt
             .jvmopts
             git-clean.mjs
+            tools/ci/find-backend.mjs
             .github/**
           files_ignore: |
             **/*.md
