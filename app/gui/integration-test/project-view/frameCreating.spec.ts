@@ -9,11 +9,14 @@ import { restoreMockMainFile, setMockMainFile } from 'integration-test/mock/lsHa
 import * as actions from 'integration-test/project-view/actions'
 import * as locate from 'integration-test/project-view/locate'
 import {
+  argumentNames,
   frameBodyNodes as bodyNodes,
+  frameCreateButton as createButton,
   functionFrame as frame,
   frameInputs,
   frameStepper,
   frameToggle,
+  frameReturnEdge as returnEdge,
 } from 'integration-test/project-view/locate'
 import { mockMethodCallInfo } from './expressionUpdates'
 
@@ -70,28 +73,11 @@ async function mockCalls(page: Page, calls: Record<string, [name: string, unset:
       notAppliedArguments,
     })
     // The node draws its arguments' names once the call is known.
-    await expect(
-      locate.graphNodeByBinding(page, binding).locator('.WidgetArgumentName > .name').first(),
-    ).toBeVisible()
+    await expect(argumentNames(locate.graphNodeByBinding(page, binding)).first()).toBeVisible()
   }
-  // The old widgets finish leaving (the nodes' widths settle) before anything is pressed: each
-  // node is as wide as it was a few frames before.
-  const nodes = Object.keys(calls).map((binding) => locate.graphNodeByBinding(page, binding))
-  await expect
-    .poll(async () => {
-      const widths = async () =>
-        Promise.all(nodes.map(async (node) => (await node.boundingBox())?.width))
-      const before = await widths()
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      )
-      const after = await widths()
-      return before.every((width, index) => width != null && width === after[index])
-    })
-    .toBe(true)
+  // The old widgets have left and the new ones are at their size before anything is pressed.
+  for (const binding of Object.keys(calls))
+    await expect(locate.transitioningParts(locate.graphNodeByBinding(page, binding))).toHaveCount(0)
 }
 
 const ALL_CALLS: Record<string, [string, number[]]> = {
@@ -101,13 +87,6 @@ const ALL_CALLS: Record<string, [string, number[]]> = {
   problems: ['map', [1]],
   written: ['map', []],
 }
-
-/** The `+` of an empty function argument of `node`. */
-const createButton = (node: Locator) => node.getByTestId('frame-create')
-/** The names of the arguments `node` shows, left to right. */
-const argumentNames = (node: Locator) => node.locator('.WidgetArgumentName > .name')
-/** The edge into `return`, as drawn. */
-const returnEdge = (page: Page) => page.getByTestId('frame-return-edge')
 
 const boxOf = async (target: Locator) => (await target.boundingBox())!
 const centreOf = async (target: Locator) => {
@@ -250,7 +229,7 @@ test.describe('an empty function argument', () => {
     // Nor do the nodes with no call at all.
     await expect(createButton(locate.graphNodeByBinding(page, 'prices'))).toHaveCount(0)
     // Every other `+` of the graph is of an empty function argument: one per such node.
-    await expect(page.getByTestId('frame-create')).toHaveCount(4)
+    await expect(createButton(page)).toHaveCount(4)
   })
 
   test('a node can be added to the new function with the gestures of the graph', async ({
