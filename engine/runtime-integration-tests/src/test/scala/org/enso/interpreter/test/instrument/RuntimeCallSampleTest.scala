@@ -4,6 +4,7 @@ import org.apache.commons.io.output.TeeOutputStream
 import org.enso.common.{LanguageInfo, RuntimeOptions}
 import org.enso.interpreter.runtime.`type`.ConstantsGen
 import org.enso.interpreter.test.Metadata
+import org.enso.logger.ObservedMessage
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.debugger.IdExecutionService
 import org.enso.polyglot.runtime.Runtime.Api
@@ -12,6 +13,7 @@ import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.slf4j.LoggerFactory
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -2471,12 +2473,13 @@ class RuntimeCallSampleTest
         ("lambda", lambda, lambda),
         ("gross", "item * rate", "item * rate"),
         ("pause", "pause = await_latch prices", "await_latch prices"),
-        ("after", "after = plus_one rate", "plus_one rate")
+        ("after", "after = plus_one rate", "plus_one rate"),
+        ("y", "y = x + 1", "x + 1")
       ),
       header =
         "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
       trailer =
-        "\nplus_one x = x + 1\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+        "\nplus_one x =\n    y = x + 1\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
     )
   }
 
@@ -2586,42 +2589,170 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Runs `body` while `handle` gets every message the scheduler logs, on the
+    * thread that logs it.
+    */
+  private def onSchedulerMessage(
+    handle: String => Unit
+  )(body: => Unit): Unit = {
+    val logger = LoggerFactory.getLogger(
+      "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+    ) match {
+      case logger: ch.qos.logback.classic.Logger => logger
+      case other =>
+        fail(s"Expected a logback logger, got ${other.getClass}")
+    }
+    val previousLevel = logger.getLevel
+    val observing = ObservedMessage.observe(
+      logger,
+      { message: ObservedMessage => handle(message.getFormattedMessage) }
+    )
+    logger.setLevel(ch.qos.logback.classic.Level.TRACE)
+    try body
+    finally {
+      logger.setLevel(previousLevel)
+      observing.close()
+    }
+  }
+
+  /** Runs `body` with another time after which an aborted job is cancelled. */
+  private def withLateCancellationAfter(millis: Int)(body: => Unit): Unit = {
+    context.close()
+    System.setProperty("enso.jobs.forceInterruptTimeout", millis.toString)
+    try {
+      startContext(sequential = false)
+      body
+    } finally System.clearProperty("enso.jobs.forceInterruptTimeout")
+  }
+
+  private def completions(
+    contextId: UUID
+  )(responses: Seq[Api.Response]): Int =
+    responses.count(_ == Api.Response(Api.ExecutionComplete(contextId)))
+
+  /** Asks for a run of the shown function, by a visualization of an unknown
+    * expression. During a Live run it waits in the queue: one job at a time.
+    */
+  private def queueRun(contextId: UUID): Unit = {
+    sendAttach(contextId, UUID.randomUUID(), "x -> x.to_text")
+    Thread.sleep(300)
+  }
+
+  /** Enters `plus_one`, which aborts the queued runs and asks for one. */
+  private def enter(contextId: UUID, program: Program): Unit = {
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.LocalCall(program.id("after"))
+        )
+      )
+    )
+    Thread.sleep(300)
+  }
+
+  /** Leaves it, which aborts the queued runs and asks for one of `main`. */
+  private def leave(contextId: UUID): Unit = {
+    context.send(
+      Api.Request(UUID.randomUUID(), Api.PopContextRequest(contextId))
+    )
+    Thread.sleep(300)
+  }
+
   // the pop finds the run of `main` that the push aborted still in the queue,
   // and so asks for no other (Note [An Aborted Job Can Be Needed Again] in
   // JobExecutionEngine)
-  it should "run a function returned to during a Live run that outlasts the late cancellation" in {
-    context.close()
-    System.setProperty("enso.jobs.forceInterruptTimeout", "3000")
-    try {
-      startContext(sequential = false)
-      val program   = pausableProgram
-      val contextId = UUID.randomUUID()
-      def completed(responses: Seq[Api.Response]): Int =
-        responses.count(
-          _ == Api.Response(Api.ExecutionComplete(contextId))
-        )
+  it should "run a function returned to during a Live run that outlasts the late cancellation" in
+  withLateCancellationAfter(3000) {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val received = duringLiveRun(program, contextId) {
+      queueRun(contextId)
+      enter(contextId, program)
+      leave(contextId)
+      Thread.sleep(3700)
+    }(completions(contextId)(_) >= 2)
+    // the Live run and the one of the pop
+    completions(contextId)(received) shouldEqual 2
+  }
+
+  it should "run a function returned to at the very moment of the late cancellation" in
+  withLateCancellationAfter(3000) {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val timedOut  = new java.util.concurrent.CountDownLatch(1)
+    val goesOn    = new java.util.concurrent.CountDownLatch(1)
+    // holds the thread that cancels between finding that a job took too long
+    // and cancelling it
+    onSchedulerMessage { message =>
+      if (message.startsWith("Timeout is reached")) {
+        timedOut.countDown()
+        val _ = goesOn.await(20, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    } {
       val received = duringLiveRun(program, contextId) {
-        // asks for a run, which waits for the Live one: one job at a time
-        sendAttach(contextId, UUID.randomUUID(), "x -> x.to_text")
-        Thread.sleep(300)
-        context.send(
-          Api.Request(
-            UUID.randomUUID(),
-            Api.PushContextRequest(
-              contextId,
-              Api.StackItem.LocalCall(program.id("after"))
-            )
-          )
-        )
-        Thread.sleep(300)
-        context.send(
-          Api.Request(UUID.randomUUID(), Api.PopContextRequest(contextId))
-        )
-        Thread.sleep(4000)
-      }(completed(_) >= 2)
-      // the Live run and the one of the pop
-      completed(received) shouldEqual 2
-    } finally System.clearProperty("enso.jobs.forceInterruptTimeout")
+        queueRun(contextId)
+        enter(contextId, program)
+        timedOut.await(
+          20,
+          java.util.concurrent.TimeUnit.SECONDS
+        ) shouldBe true
+        leave(contextId)
+        goesOn.countDown()
+        Thread.sleep(500)
+      }(completions(contextId)(_) >= 2)
+      completions(contextId)(received) shouldEqual 2
+    }
+  }
+
+  it should "cancel a job that was needed again once it is aborted again" in
+  withLateCancellationAfter(3000) {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val received = duringLiveRun(program, contextId) {
+      queueRun(contextId)
+      enter(contextId, program)
+      leave(contextId)
+      enter(contextId, program)
+      Thread.sleep(3700)
+    }(completions(contextId)(_) >= 2)
+    // the Live run and the one of the second push; not the one of `main`
+    completions(contextId)(received) shouldEqual 2
+  }
+
+  it should "give a job aborted again its whole time" in
+  withLateCancellationAfter(6000) {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val received = duringLiveRun(program, contextId) {
+      queueRun(contextId)
+      enter(contextId, program)
+      leave(contextId)
+      Thread.sleep(3900)
+      enter(contextId, program)
+      // past the time of the first abort, not past that of the last
+      Thread.sleep(2700)
+    }(completions(contextId)(_) >= 2)
+    // the Live run, the one of `main`, and the one of the second push
+    completions(contextId)(received) shouldEqual 3
+  }
+
+  it should "run a function entered again in the frame it is shown in" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    duringLiveRun(program, contextId) {
+      enter(contextId, program)
+      leave(contextId)
+      enter(contextId, program)
+    }(completions(contextId)(_) >= 2)
+    // the frame shown has the value: no run is needed for it
+    val vis       = sendAttach(contextId, program.id("y"), "x -> x.to_text")
+    val (runs, y) = drainFor(contextId)
+    visualizationTexts(y, vis) shouldEqual Seq("3")
+    runs shouldEqual 0
   }
 
   // === Visualizations of body expressions ==================================
