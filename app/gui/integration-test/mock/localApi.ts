@@ -187,6 +187,8 @@ export async function mockLocalApi(page: Page) {
     keychainUnavailable: false,
     /** The keychain's item for the key is not a key, until a reset. */
     keyDamaged: false,
+    /** The state for a key that is no use while `ENSO_SECRETS_KEY` is set. */
+    variableState: undefined as 'invalidVariable' | 'wrongVariable' | undefined,
   }
 
   /** The mocked spare engine. */
@@ -718,9 +720,10 @@ export async function mockLocalApi(page: Page) {
       const state =
         secrets.keychainUnavailable ? { state: 'unavailable' }
         : secrets.keyDamaged ? { state: 'damaged' }
+        : secrets.variableState != null ? { state: secrets.variableState }
         : secrets.names.length === 0 ? { state: 'empty' }
         : { state: 'ready', keyCreated: secrets.keyCreated }
-      return toJSONRPCResult({ ...state, keyFromEnvironment: false })
+      return toJSONRPCResult({ ...state, keyFromEnvironment: secrets.variableState != null })
     })
     await page.route('/api/mock-secrets/*', async (route, request) => {
       const action = request.url().split('/').at(-1)

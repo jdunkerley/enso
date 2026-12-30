@@ -24,7 +24,13 @@
  * before that counts as unreadable. No part of an item's value is shown or logged.
  */
 import { randomBytes } from 'node:crypto'
-import { decodeKey, encodeKey, keyId, type LocalSecrets } from 'project-manager-shim/localSecrets'
+import {
+  decodeKey,
+  encodeKey,
+  keyId,
+  type KeyVariable,
+  type LocalSecrets,
+} from 'project-manager-shim/localSecrets'
 
 /** Why a reset is refused while the keychain cannot be read. */
 export const RESET_BLOCKED_BY_KEYCHAIN =
@@ -37,6 +43,14 @@ export const RESET_BLOCKED_BY_KEYCHAIN =
  */
 export const RESET_BLOCKED_BY_CHANGED_KEY =
   'The key in your keychain has changed, so nothing was reset.'
+
+/**
+ * Why a reset is refused while `ENSO_SECRETS_KEY` is set: a mistyped value looks like a lost key,
+ * and the secrets are fine once it is put right.
+ */
+export const RESET_BLOCKED_BY_VARIABLE =
+  'Your secrets key is set by ENSO_SECRETS_KEY, so your secrets cannot be reset. ' +
+  'Correct or remove the variable and restart Enso.'
 
 /** The keychain account of the master key. The service is always `Enso`. */
 export const SECRETS_KEY_ACCOUNT = 'secrets-key'
@@ -85,6 +99,8 @@ export interface SecretsKeySourceOptions {
 /** The master key's source: the environment, or the keychain. */
 export class SecretsKeySource {
   readonly fromEnvironment: boolean
+  /** What `ENSO_SECRETS_KEY` holds, when it is set: an empty one leaves the key to the keychain. */
+  readonly variable: KeyVariable | undefined
   readonly #options: SecretsKeySourceOptions
   #key: Buffer | null = null
   #keychainUnavailable = false
@@ -95,13 +111,17 @@ export class SecretsKeySource {
     this.#options = options
     const fromEnvironment = options.env[SECRETS_KEY_VARIABLE]
     this.fromEnvironment = fromEnvironment != null && fromEnvironment !== ''
+    let variable: KeyVariable | undefined = fromEnvironment == null ? undefined : 'empty'
     if (this.fromEnvironment) {
       try {
         this.#key = decodeKey(fromEnvironment!)
+        variable = 'key'
       } catch (error) {
+        variable = 'invalid'
         console.error(`${SECRETS_KEY_VARIABLE} is set but is not a valid secrets key:`, error)
       }
     }
+    this.variable = variable
   }
 
   /**
@@ -427,12 +447,13 @@ export function rotateSecretsKey(options: SecretsActionOptions): Promise<void> {
 
 /**
  * `secrets.reset`: delete the file and the key, then create a new key, unless an engine is running,
- * the keychain cannot be read, or the key can be used after all. The last two are looked at again
- * with the file's lock held, just before the file goes.
+ * `ENSO_SECRETS_KEY` is set, the keychain cannot be read, or the key can be used after all. The last
+ * two are looked at again with the file's lock held, just before the file goes.
  */
 export function resetSecrets(options: SecretsActionOptions): Promise<void> {
   return queued(async () => {
     if (await options.hasRunningProjects()) throw new Error(RESET_BLOCKED_BY_PROJECTS)
+    if (options.keySource.variable != null) throw new Error(RESET_BLOCKED_BY_VARIABLE)
     // Before the file goes: a keychain that could not be read may hold the right key.
     options.keySource.assertKeychainReadable()
     try {

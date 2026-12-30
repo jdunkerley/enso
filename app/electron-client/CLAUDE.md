@@ -173,8 +173,11 @@ desktop binary (AppImage/DMG/exe + installer).
   `initialise()`, which settles a rotation, is not for there. While
   `unavailable`, IPC `secrets.retry` (Settings' **Try again**) runs
   `initialise()` again; it never deletes `secrets-key`, and only logs a failure.
-  Use `new Entry('Enso', account, { linux: { store: 'secret-service' } })`,
-  never `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
+  While `ENSO_SECRETS_KEY` is set, empty included, `secrets.reset` refuses: a
+  mistyped value looks like a lost key. An empty one still leaves the key to the
+  keychain. Use
+  `new Entry('Enso', account, { linux: { store: 'secret-service' } })`, never
+  `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
   credential), and without the pinned Linux store the default falls back to the
   kernel keyring, which the engine cannot read. The module is loaded lazily
   (`lazyKeyringEntries`, a dynamic `import()` that esbuild inlines), so a native

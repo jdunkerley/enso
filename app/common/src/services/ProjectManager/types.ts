@@ -287,6 +287,9 @@ export type LocalSecretsStatus = (
   /** The keychain's item for the key is not a key: only a reset, or repairing it, helps. */
   | { readonly state: 'damaged' }
   | { readonly state: 'wrong' }
+  /** The key is no use and `ENSO_SECRETS_KEY` is set: put it right; never reset. */
+  | { readonly state: 'invalidVariable' }
+  | { readonly state: 'wrongVariable' }
 ) & { readonly keyFromEnvironment: boolean }
 
 /**

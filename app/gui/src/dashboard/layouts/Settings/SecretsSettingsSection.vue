@@ -3,7 +3,8 @@
  * @file The Local tab's Secrets section: the names of the local secrets (never a value), with
  * buttons to create one, change a value or delete one; a button to copy the secrets key; and, when
  * the key is missing, damaged or does not fit the secrets file, a message with a reset (the only
- * states that offer one: a reset deletes every secret); and, for a key made
+ * states that offer one: a reset deletes every secret, and none does while `ENSO_SECRETS_KEY` is
+ * set, which may only be mistyped); and, for a key made
  * on this computer, a button to rotate it (with a note once it is over a year old). If the names or the
  * status cannot be read, it says so, rather than looking like there are no secrets. A keychain that
  * could not be read gets its own message, **Try again** and no reset: the key may be there all
@@ -55,20 +56,24 @@ const statusQuery = useQuery({
 })
 const secrets = computed(() => listQuery.data.value ?? [])
 const status = computed(() => statusQuery.data.value ?? null)
-/** What to say when the key is lost, or `null` when it is not: the states Reset is for. */
-const lostKeyMessage = computed(() => {
+/** What to say of a key that does not work, or `null`, and whether to offer Reset for it. */
+const keyProblem = computed(() => {
   switch (status.value?.state) {
     case 'missing':
-      return 'secretsKeyMissing'
+      return { message: 'secretsKeyMissing', offersReset: true } as const
     case 'wrong':
-      return 'secretsKeyWrong'
+      return { message: 'secretsKeyWrong', offersReset: true } as const
     case 'damaged':
-      return 'secretsKeyDamaged'
+      return { message: 'secretsKeyDamaged', offersReset: true } as const
+    case 'invalidVariable':
+      return { message: 'secretsKeyVariableInvalid', offersReset: false } as const
+    case 'wrongVariable':
+      return { message: 'secretsKeyVariableWrong', offersReset: false } as const
     default:
       return null
   }
 })
-const keyUnusable = computed(() => lostKeyMessage.value != null)
+const keyUnusable = computed(() => keyProblem.value != null)
 /** The time, so that a key turning a year old shows while the page stays open. */
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 60_000) })
 /** Whether the key is a year old or more, whether or not a reminder was snoozed. */
@@ -234,8 +239,8 @@ async function askReset() {
     <Text v-else-if="keychainUnavailable" testId="local-secrets-keychain-unavailable">
       {{ getText('secretsKeychainUnavailable') }}
     </Text>
-    <Text v-else-if="lostKeyMessage != null" testId="local-secrets-key-lost">
-      {{ getText(lostKeyMessage) }}
+    <Text v-else-if="keyProblem != null" testId="local-secrets-key-lost">
+      {{ getText(keyProblem.message) }}
     </Text>
     <Text v-else-if="secrets.length === 0 && listQuery.isSuccess.value">
       {{ getText('secretsNone') }}
@@ -261,7 +266,9 @@ async function askReset() {
     <Text v-if="keyIsOld" testId="local-secrets-key-old">
       {{ getText('secretsKeyOld') }}
     </Text>
-    <Text v-if="status?.keyFromEnvironment">{{ getText('secretsKeyFromEnvironment') }}</Text>
+    <Text v-if="status?.keyFromEnvironment && !keyUnusable">
+      {{ getText('secretsKeyFromEnvironment') }}
+    </Text>
     <ButtonGroup class="grow-0">
       <Button v-if="keychainUnavailable" size="small" variant="outline" @press="retryKeychain">
         {{ getText('tryAgain') }}
@@ -291,7 +298,7 @@ async function askReset() {
       >
         {{ getText('secretsRotateKey') }}
       </Button>
-      <Button v-if="keyUnusable" size="small" variant="outline" @press="askReset">
+      <Button v-if="keyProblem?.offersReset" size="small" variant="outline" @press="askReset">
         {{ getText('secretsReset') }}
       </Button>
     </ButtonGroup>

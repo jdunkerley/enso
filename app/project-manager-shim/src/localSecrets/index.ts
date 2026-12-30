@@ -56,6 +56,13 @@ const damagedKey = () =>
     'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
       'Repair or restore the key, then restart Enso, or reset your secrets in Settings.',
   )
+/** What to say of a key that is no use while `ENSO_SECRETS_KEY` is set. */
+const VARIABLE_IS_NOT_A_KEY =
+  'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, which is not a key. ' +
+  'Correct or remove the variable and restart Enso.'
+const VARIABLE_DOES_NOT_FIT =
+  'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, and it does not fit ' +
+  'your saved secrets. Correct or remove the variable and restart Enso.'
 /** The error for a file or value made with another key. */
 const wrongKey = () =>
   new LocalSecretsError('WRONG_KEY', 'The local secrets file was created with a different key.')
@@ -84,6 +91,15 @@ export type LocalSecretsStatus =
   | { readonly state: 'damaged' }
   /** Secrets under another key. */
   | { readonly state: 'wrong' }
+  /**
+   * As `missing`, `damaged` or `wrong`, or a value that is not a key, while `ENSO_SECRETS_KEY` is
+   * set. It may only be mistyped, so nothing may be reset: the variable is to be put right.
+   */
+  | { readonly state: 'invalidVariable' }
+  | { readonly state: 'wrongVariable' }
+
+/** What `ENSO_SECRETS_KEY` holds, when it is set: a key, text that is not one, or nothing. */
+export type KeyVariable = 'key' | 'invalid' | 'empty'
 
 export interface LocalSecretsOptions {
   readonly filePath: string
@@ -92,6 +108,8 @@ export interface LocalSecretsOptions {
   readonly isKeyUnavailable?: () => boolean
   /** Whether the key's source holds something that is not a key. */
   readonly isKeyDamaged?: () => boolean
+  /** What `ENSO_SECRETS_KEY` holds, or `undefined` when it is not set. */
+  readonly keyVariable?: () => KeyVariable | undefined
   readonly now?: () => Date
 }
 
@@ -171,6 +189,7 @@ export class LocalSecrets {
   readonly #getKey: () => Buffer | null
   readonly #isKeyUnavailable: () => boolean
   readonly #isKeyDamaged: () => boolean
+  readonly #keyVariable: () => KeyVariable | undefined
   readonly #now: () => Date
 
   /**
@@ -181,6 +200,7 @@ export class LocalSecrets {
     this.#getKey = options.getKey
     this.#isKeyUnavailable = options.isKeyUnavailable ?? (() => false)
     this.#isKeyDamaged = options.isKeyDamaged ?? (() => false)
+    this.#keyVariable = options.keyVariable ?? (() => undefined)
     this.#now = options.now ?? (() => new Date())
     registerTestReader(this, (name) => this.#readValue(name))
   }
@@ -248,11 +268,12 @@ export class LocalSecrets {
   async status(): Promise<LocalSecretsStatus> {
     if (this.#getKey() == null && this.#isKeyUnavailable()) return { state: 'unavailable' }
     const { root, key } = await this.#readWithKey()
-    // Before `empty`: with no secrets either, nothing can be saved until the key is reset.
-    if (key == null && this.#isKeyDamaged()) return { state: 'damaged' }
+    // Before `empty`: with no secrets either, nothing can be saved until the key is put right.
+    if (this.#keyVariable() === 'invalid') return { state: 'invalidVariable' }
+    if (key == null && this.#isKeyDamaged()) return this.#lost('damaged')
     if (root == null || Object.keys(secretsOf(root)).length === 0) return { state: 'empty' }
-    if (key == null) return { state: 'missing' }
-    if (keyId(key) !== root.keyId) return { state: 'wrong' }
+    if (key == null) return this.#lost('missing')
+    if (keyId(key) !== root.keyId) return this.#lost('wrong')
     if (typeof root.keyCreated === 'string') return { state: 'ready', keyCreated: root.keyCreated }
     const keyCreated = await this.#withLock(async (assertHeld) => {
       const current = await this.#readRoot()
@@ -263,6 +284,13 @@ export class LocalSecrets {
       return created
     })
     return keyCreated == null ? { state: 'empty' } : { state: 'ready', keyCreated }
+  }
+
+  /** The status for a key that is lost: none that offers a reset while the variable is set. */
+  #lost(state: 'damaged' | 'missing' | 'wrong'): LocalSecretsStatus {
+    const variable = this.#keyVariable()
+    if (variable == null) return { state }
+    return { state: variable === 'key' ? 'wrongVariable' : 'invalidVariable' }
   }
 
   /**
@@ -353,7 +381,7 @@ export class LocalSecrets {
     if (key == null) throw this.#noKey()
     const entry = root == null ? undefined : getOwn(secretsOf(root), name)
     if (root == null || !isRecord(entry)) throw notFound(name)
-    if (keyId(key) !== root.keyId) throw wrongKey()
+    if (keyId(key) !== root.keyId) throw this.#otherKey()
     try {
       return decrypt(key, name, { nonce: String(entry.nonce), value: String(entry.value) })
     } catch {
@@ -363,7 +391,22 @@ export class LocalSecrets {
 
   /** The error for a write or read with no key. */
   #noKey() {
+    const fault = this.#variableFault()
+    if (fault != null) return new LocalSecretsError('LOCKED', fault)
     return this.#isKeyDamaged() ? damagedKey() : locked()
+  }
+
+  /** The error for a key the file was not written with. */
+  #otherKey() {
+    const fault = this.#variableFault()
+    return fault == null ? wrongKey() : new LocalSecretsError('WRONG_KEY', fault)
+  }
+
+  /** What is wrong with `ENSO_SECRETS_KEY`, for a key that is no use, or `undefined` when unset. */
+  #variableFault(): string | undefined {
+    const variable = this.#keyVariable()
+    if (variable == null) return undefined
+    return variable === 'key' ? VARIABLE_DOES_NOT_FIT : VARIABLE_IS_NOT_A_KEY
   }
 
   /** Read the file as parsed, or `null` when it does not exist. Refuses a newer version. */
@@ -406,7 +449,7 @@ export class LocalSecrets {
         root = { version: VERSION, keyId: keyId(key), keyCreated: now, secrets: {} }
       } else if (keyId(key) !== root.keyId) {
         // Note [An Empty File Adopts The Current Key]
-        if (Object.keys(secretsOf(root)).length !== 0) throw wrongKey()
+        if (Object.keys(secretsOf(root)).length !== 0) throw this.#otherKey()
         root.keyId = keyId(key)
         root.keyCreated = now
       }

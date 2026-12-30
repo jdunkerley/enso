@@ -359,6 +359,9 @@ describe('SecretsSettingsSection', () => {
     ['missing', ['secretsReset']],
     ['wrong', ['secretsReset']],
     ['damaged', ['secretsReset']],
+    // The variable may only be mistyped: nothing offers to delete the secrets.
+    ['invalidVariable', []],
+    ['wrongVariable', []],
     ['unavailable', ['tryAgain']],
   ] as const)('a %s key offers only its own buttons', async (state, offered) => {
     fake.status = { state, keyCreated: '2026-10-18T14:02:11Z', keyFromEnvironment: false }
@@ -379,6 +382,18 @@ describe('SecretsSettingsSection', () => {
     await vi.waitFor(dialog)
     return user
   }
+
+  test.each([
+    ['invalidVariable', 'secretsKeyVariableInvalid'],
+    ['wrongVariable', 'secretsKeyVariableWrong'],
+  ] as const)('%s names the variable, and says to correct it', async (state, messageId) => {
+    fake.status = { state, keyFromEnvironment: true }
+    await mountSection()
+    expect(document.body.textContent).toContain(getText(messageId))
+    expect(getText(messageId)).toContain('ENSO_SECRETS_KEY')
+    // Said once, by the message.
+    expect(document.body.textContent).not.toContain(getText('secretsKeyFromEnvironment'))
+  })
 
   test('a damaged key says so, and its confirmation says to repair it first', async () => {
     fake.status = { state: 'damaged', keyFromEnvironment: false }
