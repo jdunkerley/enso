@@ -256,7 +256,19 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   before line matching: `x = call` typed again as `total = call` and `x = 0`).
   Every line's identity and state are read before any line is changed
   (`linesBeforeSync`), since one edit may exchange two lines' expressions. A
-  line that binds no name is not covered. Anything else written into a node's
+  line that binds no name is an `ExpressionStatement`, which shares its span
+  with its expression. Unchanged ones are matched by span; an edited one is the
+  old line of the same block whose own code (`ownCode`: not its documentation,
+  not the lines of a function in it) it was edited from: it has the start of
+  what the edit kept of that code, and nothing of another line's. In doubt the
+  line is new (`isDoubtful`): two lines merged, a line of which nothing is kept,
+  one of two like lines where the other is gone, one with a new line that starts
+  as the old one did in its body or above the rest of its code. The lines in a
+  body are matched before their host, so that they are not taken for it. A node
+  that loses its place is better than one that takes another's. A line that gets
+  a name, or loses it, keeps its id only with an expression left as it was. An
+  expression that stops being a line gives up its node state with its id.
+  `syncToCodeLines.test.ts` lists the cases. Anything else written into a node's
   metadata in the same edit as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
@@ -315,13 +327,13 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   another method's locals do not count. `inSameEdit` gets one name for each new
   node. Nothing is written when no expression parses. **A line is looked up
   among its block's own statements, never by `parent()`** (`statementHolding`):
-  the code editor's change of a line with no name makes a new statement with a
-  new expression and leaves the old ones in the module, still naming the block
-  as their parent, so a draft made from that line is refused (the value is
-  gone), not written onto a statement the block no longer holds. An exception
-  inside the creating edit writes nothing (`ModuleStore.edit` applies an edit
-  only when it returns), is logged, and is told through `onRefused` like any
-  refusal. The target of an open browser is carried over a session replacement
+  the code editor's replacement of a line makes a new statement with a new
+  expression and leaves the old ones in the module, still naming the block as
+  their parent, so a draft made from that line is refused (the value is gone),
+  not written onto a statement the block no longer holds. An exception inside
+  the creating edit writes nothing (`ModuleStore.edit` applies an edit only when
+  it returns), is logged, and is told through `onRefused` like any refusal. The
+  target of an open browser is carried over a session replacement
   (`viewCarryOver.ts`): the frame's function, the source and the returned line
   it is made from, each by its external id and by what it is, because **an
   external id survives a replacement only for an AST with node metadata**
