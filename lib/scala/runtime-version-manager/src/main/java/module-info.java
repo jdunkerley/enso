@@ -1,10 +1,9 @@
 module org.enso.runtime.version.manager {
-  // Needed for `org.apache.tika.core` automatic module.
+  // Nothing here uses it, but it puts `java.sql` in the engine's boot layer,
+  // where the JDBC drivers of the standard libraries need it.
   requires java.sql;
   requires scala.library;
   requires org.apache.commons.compress;
-  // Automatic module
-  requires org.apache.tika.core;
   requires org.slf4j;
   requires org.enso.cli;
   requires org.enso.distribution;
