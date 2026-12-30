@@ -20,6 +20,7 @@ import java.util.{Collections, UUID}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{
   CancellationException,
+  ConcurrentHashMap,
   ExecutorService,
   ScheduledExecutorService,
   TimeUnit
@@ -66,6 +67,12 @@ final class JobExecutionEngine(
   val progressTimingCollector: ProgressTimingCollector =
     new ProgressTimingCollector(jobExecutor)
 
+  /** How long an aborted job may go on, in milliseconds, before it is
+    * cancelled. The property is for tests, which cannot wait that long.
+    */
+  private val forceInterruptTimeout: Long =
+    java.lang.Long.getLong("enso.jobs.forceInterruptTimeout", 50 * 1000L)
+
   private val MaxJobLimit =
     Integer.MAX_VALUE // Temporary solution to avoid jobs being dropped
 
@@ -106,7 +113,6 @@ final class JobExecutionEngine(
   // and, if not, are interrupted.
   private class ForceJobCancellations(val pendingJobs: Seq[(Long, RunningJob)])
       extends Runnable {
-    private val forceInterruptTimeout: Long = 50 * 1000
 
     override def run(): Unit = {
       pendingJobs.sortBy(_._1).foreach {
@@ -128,6 +134,12 @@ final class JobExecutionEngine(
               runningJob.id
             )
           } catch {
+            case _: TimeoutException if neededAgain.contains(runningJob.id) =>
+              // Note [An Aborted Job Can Be Needed Again]
+              logger.debug(
+                "Not cancelling job {}: it was asked for again.",
+                runningJob.id
+              )
             case _: TimeoutException =>
               val msg = runningJob.job match {
                 case _: ExecuteJob =>
@@ -164,6 +176,8 @@ final class JobExecutionEngine(
       runningJob.job.mayInterruptIfRunning && softAbortFirst || !runningJob.job
         .hasStarted()
     if (delayJobCancellation) {
+      // what was asked for before this abort no longer counts
+      neededAgain.remove(runningJob.id)
       Some(runningJob)
     } else {
       runningJob.future.cancel(runningJob.job.mayInterruptIfRunning)
@@ -213,7 +227,9 @@ final class JobExecutionEngine(
           // RuntimeVisualizationsTest waits for these three messages, and for
           // `Submitting job:` in `runInternal`; keep it in step when
           // rewording them.
-          if (duplicates.exists(coversJobsRequestedNow)) {
+          val covering = duplicates.filter(coversJobsRequestedNow)
+          if (covering.nonEmpty) {
+            covering.foreach(running => neededAgain.add(running.id))
             logger.trace("Skipping duplicate job [{}].", job)
             return Future.successful(null.asInstanceOf[A])
           }
@@ -269,6 +285,25 @@ final class JobExecutionEngine(
    * context now needs, and that execution's passes cover what the waiting
    * job was for.
    */
+
+  /* Note [An Aborted Job Can Be Needed Again]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * An abort does not cancel a job that has not started
+   * (`maybeForceCancelRunningJob`): the job stays in the queue, runs when its
+   * turn comes, and is cancelled only if it has not ended
+   * `forceInterruptTimeout` after the abort. Meanwhile it covers an equal
+   * job requested after the abort (Note [A Duplicate Must Not Drop A Needed
+   * Job]), which is dropped. The late cancellation then took away the only
+   * job there was: entering a function and leaving it while a long Live run
+   * held the queue left the context without a run, and its visualizations and
+   * call samples without an answer until the next edit (#987). So a job that
+   * covered a request since its last abort is not cancelled by that abort
+   * any more. A later abort makes it cancellable again.
+   */
+
+  /** The jobs that covered a request since they were last aborted. */
+  private val neededAgain: util.Set[UUID] =
+    ConcurrentHashMap.newKeySet[UUID]()
 
   /** Jobs to run once the running job of the given id has ended. Guarded by
     * `this`.
@@ -436,6 +471,7 @@ final class JobExecutionEngine(
           throw err
       } finally {
         val next = JobExecutionEngine.this.synchronized {
+          neededAgain.remove(jobId)
           val cancelled = runningJobsRef
             .get()
             .exists(running =>

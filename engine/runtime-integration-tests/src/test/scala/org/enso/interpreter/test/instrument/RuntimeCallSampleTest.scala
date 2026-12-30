@@ -34,9 +34,14 @@ class RuntimeCallSampleTest
 
   /** @param sequential whether commands run one after another; a command can
     *                   interrupt a running execution only when they do not
+    * @param parallelism how many regular jobs run at once; the language
+    *                    server allows one per processor
     */
-  class TestContext(packageName: String, sequential: Boolean = true)
-      extends InstrumentTestContext(packageName) {
+  class TestContext(
+    packageName: String,
+    sequential: Boolean = true,
+    parallelism: Int    = 1
+  ) extends InstrumentTestContext(packageName) {
 
     val out: ByteArrayOutputStream    = new ByteArrayOutputStream()
     val logOut: ByteArrayOutputStream = new ByteArrayOutputStream()
@@ -55,6 +60,7 @@ class RuntimeCallSampleTest
           RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION,
           sequential.toString
         )
+        .option(RuntimeOptions.JOB_PARALLELISM, parallelism.toString)
         .option(RuntimeOptions.ENABLE_PROJECT_SUGGESTIONS, "false")
         .option(RuntimeOptions.ENABLE_PROGRESS_REPORT, "false")
         .option(RuntimeOptions.ENABLE_GLOBAL_SUGGESTIONS, "false")
@@ -74,8 +80,8 @@ class RuntimeCallSampleTest
 
   override protected def beforeEach(): Unit = startContext(sequential = true)
 
-  private def startContext(sequential: Boolean): Unit = {
-    context = new TestContext("Test", sequential)
+  private def startContext(sequential: Boolean, parallelism: Int = 1): Unit = {
+    context = new TestContext("Test", sequential, parallelism)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -135,8 +141,8 @@ class RuntimeCallSampleTest
     val contents: String = metadata.appendToCode(code)
 
     /** The 0-based line and column of the first occurrence of `text`. */
-    def position(text: String): model.Position = {
-      val at     = code.indexOf(lf(text))
+    def position(text: String, offset: Int = 0): model.Position = {
+      val at     = code.indexOf(lf(text)) + offset
       val before = code.substring(0, at)
       model.Position(
         before.count(_ == '\n'),
@@ -2443,6 +2449,181 @@ class RuntimeCallSampleTest
     bodyRuns should be <= 40
   }
 
+  // === What is asked for during a Live run (#987) ===========================
+
+  /** The map program with a binding after the host, `pause`, that prints
+    * `pause` and waits for the latch `cs-pause`, if there is one, and one,
+    * `after`, that calls a method of the module.
+    */
+  private def pausableProgram: Program = {
+    val lambda = "item->\n        gross = item * rate\n        gross + 1"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_latch prices
+         |    after = plus_one rate
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("rate", "rate = 2", "2"),
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * rate", "item * rate"),
+        ("pause", "pause = await_latch prices", "await_latch prices"),
+        ("after", "after = plus_one rate", "plus_one rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nplus_one x = x + 1\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+    )
+  }
+
+  /** Opens the program with call 2 selected, holds a Live run of it in
+    * `pause`, runs `during` and lets the run go on.
+    *
+    * @param answered whether what was received has what the test waits for; it
+    *                 fails if that never comes
+    * @return what was received from `during` on, until `answered` and then
+    *         until nothing came for two seconds
+    */
+  private def duringLiveRun(program: Program, contextId: UUID)(
+    during: => Unit
+  )(answered: List[Api.Response] => Boolean): List[Api.Response] = {
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+    withLatches("cs-pause") { latches =>
+      context.out.reset()
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(
+              Api.InvalidatedExpressions.Expressions(
+                Vector(program.id("pause")),
+                "test"
+              )
+            ),
+            Some(Api.ExecutionEnvironment.Live()),
+            Seq()
+          )
+        )
+      )
+      awaitOutput("pause")
+      during
+      latches("cs-pause").countDown()
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(answered(received.toList))
+      received.toList ++ drainFor(contextId)._2
+    }
+  }
+
+  // the language server lets as many jobs run at once as there are processors
+  for (parallelism <- Seq(1, 8)) {
+    it should s"answer the last of the selections made during a Live run ($parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val lambdaId  = program.id("lambda")
+      var last      = 0L
+      val received = duringLiveRun(program, contextId) {
+        for (call <- Seq(3, 1, 3)) {
+          last = sendCallSamples(contextId, lambdaId -> call)._2
+          Thread.sleep(100)
+        }
+      }(sampleUpdates(_).exists(_.revision == last))
+      // two of the runs can start after the last selection: both answer it
+      sampleUpdates(received)
+        .filter(_.revision == last)
+        .flatMap(_.samples)
+        .map(brief)
+        .distinct shouldEqual Seq(sampled(lambdaId, 3, 3))
+    }
+
+    it should s"run the last of the edits made during a Live run ($parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program     = pausableProgram
+      val contextId   = UUID.randomUUID()
+      var after: UUID = null
+      val received = duringLiveRun(program, contextId) {
+        for (rate <- Seq("3", "4", "5")) {
+          editFile(
+            program.position("rate = 2", 7),
+            program.position("rate = 2", 8),
+            rate
+          )
+          Thread.sleep(100)
+        }
+        after = sendAttach(contextId, program.id("after"), "x -> x.to_text")
+      }(visualizationTexts(_, after).contains("6"))
+      visualizationTexts(received, after).last shouldEqual "6"
+      sampleUpdates(received).last.samples.map(brief) shouldEqual
+      Seq(sampled(program.id("lambda"), 2, 3))
+    }
+
+    it should s"evaluate every visualization attached during a Live run ($parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val attached  = ListBuffer[UUID]()
+      val received = duringLiveRun(program, contextId) {
+        for (name <- Seq("rate", "after", "pause")) {
+          attached += sendAttach(contextId, program.id(name), "x -> x.to_text")
+          Thread.sleep(100)
+        }
+      }(got => attached.forall(visualizationTexts(got, _).nonEmpty))
+      attached.toSeq
+        .map(visualizationTexts(received, _).lastOption) shouldEqual
+      Seq(Some("2"), Some("3"), Some("[12.5, 8, 20]"))
+    }
+  }
+
+  // the pop finds the run of `main` that the push aborted still in the queue,
+  // and so asks for no other (Note [An Aborted Job Can Be Needed Again] in
+  // JobExecutionEngine)
+  it should "run a function returned to during a Live run that outlasts the late cancellation" in {
+    context.close()
+    System.setProperty("enso.jobs.forceInterruptTimeout", "3000")
+    try {
+      startContext(sequential = false)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      def completed(responses: Seq[Api.Response]): Int =
+        responses.count(
+          _ == Api.Response(Api.ExecutionComplete(contextId))
+        )
+      val received = duringLiveRun(program, contextId) {
+        // asks for a run, which waits for the Live one: one job at a time
+        sendAttach(contextId, UUID.randomUUID(), "x -> x.to_text")
+        Thread.sleep(300)
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.PushContextRequest(
+              contextId,
+              Api.StackItem.LocalCall(program.id("after"))
+            )
+          )
+        )
+        Thread.sleep(300)
+        context.send(
+          Api.Request(UUID.randomUUID(), Api.PopContextRequest(contextId))
+        )
+        Thread.sleep(4000)
+      }(completed(_) >= 2)
+      // the Live run and the one of the pop
+      completed(received) shouldEqual 2
+    } finally System.clearProperty("enso.jobs.forceInterruptTimeout")
+  }
+
   // === Visualizations of body expressions ==================================
 
   // Note [A Body Visualization Is Served From The Stored Sample]
@@ -4051,9 +4232,9 @@ class RuntimeCallSampleTest
   }
 
   /** Runs a test with latches under the given names, always released. */
-  private def withLatches(names: String*)(
-    body: Map[String, java.util.concurrent.CountDownLatch] => Unit
-  ): Unit = {
+  private def withLatches[T](names: String*)(
+    body: Map[String, java.util.concurrent.CountDownLatch] => T
+  ): T = {
     val latches =
       names.map(n => n -> new java.util.concurrent.CountDownLatch(1)).toMap
     latches.foreach { case (n, l) => System.getProperties.put(n, l) }

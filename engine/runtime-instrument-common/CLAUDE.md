@@ -14,7 +14,10 @@ caches and visualizations.
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).
-  A visualization deferred after an execution's last pass relies on this.
+  A visualization deferred after an execution's last pass relies on this. An
+  aborted job that has not started stays in the queue, and is spared its late
+  cancellation once it has covered a newer request (Note [An Aborted Job Can Be
+  Needed Again], #987).
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just
