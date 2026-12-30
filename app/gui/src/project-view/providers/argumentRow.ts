@@ -42,6 +42,8 @@ export const [provideArgumentRow, injectArgumentRow] = createContextStore(
 interface CallRowsContext {
   /** The call's own expression. */
   callId: Readonly<Ref<AstId | undefined>>
+  /** The called function, as it is written, without what it is called on. */
+  name: Readonly<Ref<string>>
   /** Whether its arguments are in rows. */
   rows: Readonly<Ref<boolean>>
   /** The call is the node's outermost. */
@@ -84,8 +86,8 @@ export function useRowsLayout(
   const entries = shallowRef<ReadonlyMap<string, number>>(new Map())
   const measured = ref(0)
   const observed = new Set<Element>()
-  const observer =
-    typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => measure())
+  /** Made when the first row is: most calls never have any. */
+  let observer: ResizeObserver | undefined
 
   function observe(elements: ReadonlySet<Element>) {
     for (const element of [...observed]) {
@@ -95,6 +97,7 @@ export function useRowsLayout(
     }
     for (const element of elements) {
       if (observed.has(element)) continue
+      if (typeof ResizeObserver !== 'undefined') observer ??= new ResizeObserver(() => measure())
       observer?.observe(element)
       observed.add(element)
     }

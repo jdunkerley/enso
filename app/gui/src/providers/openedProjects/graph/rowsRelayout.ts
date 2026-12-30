@@ -100,8 +100,11 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
   function openNodes(): Set<NodeId> {
     const ids = new Set([...pending.keys(), ...deps.openNodes()])
     for (const id of ids) seenOpen.add(id)
-    for (const id of seenOpen)
+    for (const id of seenOpen) {
+      if (ids.has(id)) continue
       if (deps.isOpen(id) === false && deps.measuredSize(id) == null) ids.add(id)
+      else seenOpen.delete(id)
+    }
     return ids
   }
 

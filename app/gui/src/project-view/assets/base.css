@@ -309,6 +309,7 @@
 /* An argument with no known name: a value only. */
 .argumentRow:not(.named) {
   grid-column: 3;
+  justify-self: start;
 }
 .argumentRow {
   /* The rows are 4 px apart: a port's area for dropping an edge meets the next one's. */

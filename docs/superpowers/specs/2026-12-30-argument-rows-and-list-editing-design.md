@@ -195,10 +195,10 @@ does not change, and it goes back when the lanes are gone.
   the existing `displayMode`: that one collapses text and table editors, and
   defaults to `expanded`. The two are independent.
 - **Nested call or list:** widget metadata on its own expression, under the key
-  `ArgumentRows`, as the table editor keeps its column widths. It is stored only
-  when it differs from the default (a list open, a call closed), and removed
-  when it is the default again; removing a key needs a small addition next to
-  `setWidgetMetadata`.
+  `ArgumentRows`, as the table editor keeps its column widths. It is stored once
+  the user has opened or closed it, and kept when it is the default again
+  (`{ open: false }` for a call): Yjs cannot always bring a removed key back, so
+  undo would lose a step.
 - Whether something is drawn in rows is computed from the saved choices and the
   table above; it is never saved itself.
 - The pop-up's state is local to the client and not saved.

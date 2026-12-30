@@ -320,7 +320,9 @@ test('a step is released when the graph is left', async () => {
 test('opened and closed again before it is drawn: one step, and nothing is laid out', async () => {
   const { nodes, relayout, layouts, toggle, held } = setup()
   await toggle(true, A)
+  expect(held()).toBe(1)
   await toggle(false, A)
+  expect(held()).toBe(1)
   expect(nodes.get(A)!.open).toBe(false)
   await vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS)
   expect(held()).toBe(0)

@@ -45,7 +45,7 @@ import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier } from '@/util/qualifiedName'
 import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
-import { computed, nextTick, toRef, useTemplateRef, watchEffect } from 'vue'
+import { computed, nextTick, ref, toRef, useTemplateRef, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -180,8 +180,14 @@ const layout =
     () => tree?.rootElement,
     () => rows.value,
   )
+const callName = computed(() => {
+  let called: Ast.Ast = Ast.unwrapGroups(props.input.value)
+  while (called instanceof Ast.App) called = Ast.unwrapGroups(called.function)
+  return called instanceof Ast.PropertyAccess ? called.rhs.code() : called.code()
+})
 provideCallRows({
   callId: toRef(() => props.input.value.id),
+  name: callName,
   rows,
   outermost,
   toggle: toggleRows,
@@ -196,6 +202,8 @@ watchEffect((onCleanup) => {
   onCleanup(() => nodeShowsArguments.delete(id))
 })
 
+/** The node was put on one line with the keyboard: its arrow stays while it has the focus. */
+const keepToggle = ref(false)
 /**
  * The arrow after a call on one line. The node's own shows while the node is selected, as the ＋
  * does (in rows it is always there, on the first line: `WidgetApplication.vue`); a nested call's
@@ -203,7 +211,7 @@ watchEffect((onCleanup) => {
  */
 const showToggle = computed(() => {
   if (rows.value || !showsPrefixArgument.value) return false
-  if (heldInRows.value) return true
+  if (heldInRows.value || keepToggle.value) return true
   return (
     outermost.value &&
     !!tree?.showDetails &&
@@ -215,7 +223,10 @@ const showToggle = computed(() => {
 function toggleRows() {
   if (nodeId.value == null) return
   const open = !rows.value
-  const focused = root.value?.contains(document.activeElement) ?? false
+  const active = document.activeElement
+  const focused =
+    active?.matches('[data-testid="toggle-argument-rows"]') && root.value?.contains(active)
+  keepToggle.value = !open && !!focused
   if (outermost.value) graph.value.setArgumentRows([nodeId.value], open)
   else graph.value.setCallRows(nodeId.value, props.input.value.id, open)
   // The arrow is drawn in another place now. The first inside the call is its own: on its first
@@ -536,7 +547,13 @@ export const widgetDefinition = defineWidget(
       :nested="nested"
       @pick="insertParameter"
     />
-    <ArgumentRowsToggle v-if="showToggle" :open="false" @toggle="toggleRows" />
+    <ArgumentRowsToggle
+      v-if="showToggle"
+      :open="false"
+      :callName="callName"
+      @toggle="toggleRows"
+      @blur="keepToggle = false"
+    />
   </div>
 </template>
 

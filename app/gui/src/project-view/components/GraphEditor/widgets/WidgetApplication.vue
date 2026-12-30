@@ -149,6 +149,7 @@ export const widgetDefinition = defineWidget(
       <ArgumentRowsToggle
         v-if="call && rows"
         open
+        :callName="call.name.value"
         :atNodeEnd="!nestedHead"
         @toggle="call.toggle()"
       />

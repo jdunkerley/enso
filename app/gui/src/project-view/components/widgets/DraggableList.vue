@@ -410,7 +410,8 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
       animate: dropInfo != null || draggedIndex != null,
       [`axis-${axis}`]: true,
       horizontalScroll,
-      handlesHidden: !props.showHandles,
+      keepsHandlesRoom: props.keepHandlesRoom,
+      handlesHidden: props.keepHandlesRoom && !props.showHandles,
     }"
     :css="dropInfo != null || draggedIndex != null"
     @pointerdown="
@@ -639,8 +640,8 @@ div {
   }
 }
 
-.handleWrapper,
-.iconWrapper {
+.keepsHandlesRoom .handleWrapper,
+.keepsHandlesRoom .iconWrapper {
   transition: opacity 0.2s ease-in-out;
   .handlesHidden & {
     opacity: 0;

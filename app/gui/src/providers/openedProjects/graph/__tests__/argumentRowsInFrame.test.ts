@@ -42,8 +42,11 @@ async function setup() {
     { open: true, call: 1 },
     (mod, id) => {
       mod.get(id('host')).mutableNodeMetadata().set('position', { x: 0, y: 0 })
-      const place = (name: 'first' | 'second', x: number, y: number) =>
-        mod.get(id(name)).mutableNodeMetadata().set('position', { x, y, inFrame: true })
+      const place = (name: 'first' | 'second', x: number, y: number) => {
+        const metadata = mod.get(id(name)).mutableNodeMetadata()
+        metadata.set('position', { x, y, inFrame: true })
+        metadata.set('argumentRows', true)
+      }
       place('first', 2, 60)
       place('second', 2, 140)
     },

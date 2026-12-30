@@ -112,17 +112,21 @@ function sceneScale(node: Locator): Promise<number> {
 }
 const nodeAt = (editorPage: EditorPageActions, name: string) => editorPage.locateNodes(name)
 
-/** Wait until the box of `locator` in its node stops changing. */
+/** Wait until the box of `locator` in its node has not changed for a while (half a second). */
 async function settled(node: Locator) {
-  let last: Box | undefined
+  let last: string | undefined
+  let same = 0
   await expect
-    .poll(async () => {
-      const now = await box(node)
-      const same = last != null && JSON.stringify(last) === JSON.stringify(now)
-      last = now
-      return same
-    })
-    .toBe(true)
+    .poll(
+      async () => {
+        const now = JSON.stringify(await box(node))
+        same = now === last ? same + 1 : 0
+        last = now
+        return same
+      },
+      { intervals: [100] },
+    )
+    .toBeGreaterThanOrEqual(5)
 }
 
 /** The ids of the accessibility rules axe finds broken in the element. */
@@ -277,6 +281,31 @@ test.describe('A long first line', () => {
     const name = await boxIn(node, rows.nth(1).getByTestId('argument-row-name'))
     const value = await boxIn(node, rows.nth(1).getByTestId('argument-row-value'))
     expect(Math.round(value.x - (name.x + name.width))).toBe(12)
+  })
+})
+
+test.describe('Arguments of a function that is not known', () => {
+  useNodes(
+    [{ binding: 'data', argumentRows: true }],
+    MAIN.replace(
+      "Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning",
+      "unknown 'a' 'a longer text' named='c'",
+    ),
+  )
+
+  test('have their values in the values’ column, and the arrow says whose they are', async ({
+    editorPage,
+  }) => {
+    await editorPage
+    const node = nodeAt(editorPage, 'data')
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    await settled(node)
+    const texts = await boxesIn(node, node.getByTestId('widget-text-content'))
+    expect(texts).toHaveLength(3)
+    expectAligned(texts.map(({ x }) => x))
+    await expect(locate.argumentRowsToggle(node)).toHaveAccessibleName(
+      'Arguments of unknown in rows',
+    )
   })
 })
 
@@ -456,6 +485,64 @@ test.describe('Opening and closing', () => {
     await page.keyboard.press('Space')
     await expect(locate.argumentRows(node)).toHaveCount(0)
     await expect(node.locator('.GraphVisualization')).toHaveCount(0)
+  })
+
+  test('clicked, the arrow does not take the keys of the graph', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    await select(node)
+    await locate.argumentRowsToggle(node).click()
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+    await page.keyboard.press('Space')
+    await expect(node.locator('.GraphVisualization')).toHaveCount(1)
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+  })
+
+  test('closed from the keyboard, a node that is not selected keeps the focus', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    await select(node)
+    const arrow = locate.argumentRowsToggle(node)
+    await arrow.click()
+    await actions.clickAtBackground(page)
+    await expect(node).not.toBeSelected()
+    await arrow.focus()
+    await page.keyboard.press('Enter')
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await expect(arrow).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+    // Left alone, a closed node that is not selected shows none.
+    await page.keyboard.press('Enter')
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await actions.clickAtBackground(page)
+    await expect(arrow).toHaveCount(0)
+  })
+
+  test('something else written in an open node lets the nodes below it back', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    await select(node)
+    await locate.argumentRowsToggle(node).click()
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    await expect.poll(async () => (await box(node)).height).toBe(120)
+    await locate.graphNodeIcon(node as locate.Node).click({ modifiers: ['ControlOrMeta'] })
+    await expect(locate.componentBrowserInput(page)).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('42')
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await expect(locate.componentBrowser(page)).toHaveCount(0)
+    // It is as any other node: its saved height is its own again.
+    await expect.poll(async () => (await box(node)).height).toBe(90)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    await expect.poll(async () => (await box(node)).height).toBe(120)
   })
 
   test('the menu opens and closes the node, which gets its saved height back', async ({
@@ -719,6 +806,7 @@ main =
   test('a closed node keeps its edges from above', async ({ page, editorPage }) => {
     await answer(page)
     const node = nodeAt(editorPage, 'closed')
+    await expect.poll(async () => (await pathsInto(page, node)).length).toBe(2)
     await expect(node.getByTestId('row-input-arrow')).toHaveCount(0)
     const top = (await box(node)).y
     for (const path of await pathsInto(page, node)) {

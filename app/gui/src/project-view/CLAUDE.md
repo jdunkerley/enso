@@ -697,22 +697,27 @@ node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
   (`$/providers/openedProjects/graph/argumentRows.ts`) is the one rule for what
   is drawn in rows: only inside a call that is in rows itself, never while a
   function frame hangs from the node (the saved state stays). Ask
-  `graph.isInRows(nodeId)`, not the metadata. Change it with `setArgumentRows`,
+  `graph.isInRows(nodeId)`, not the metadata; for the size and the place of a
+  node ask `graph.drawsInRows(nodeId)`, since an open node keeps its state while
+  something that is no call is written in it. Change it with `setArgumentRows`,
   `toggleArgumentRows` or `setCallRows`, which make room in the same undo step.
   `displayMode` ("Expand Component") is something else.
 - **Rows.** `WidgetFunction` lays a call out as a grid; the call on one line and
   in rows is the same elements (`display: contents` wrappers), so that toggling
-  remounts no widget. The styles are in `base.css`, scoped to stop at the row's
-  name. `providers/argumentRow.ts` tells the widgets inside which row they are
-  on, and measures every row of a node with one observer (`useRowsLayout`):
-  `entryY` is the middle of the row's first line, in scene px from the node's
-  top. A drop-down opens under the row's value (`useRowAnchor`).
+  keeps the widgets of the values and what is being typed in them. The arrow is
+  drawn anew, and an argument that shows only on a selected node comes with the
+  rows. The styles are in `base.css`, scoped to stop at the row's name.
+  `providers/argumentRow.ts` tells the widgets inside which row they are on, and
+  measures every row of a node with one observer (`useRowsLayout`): `entryY` is
+  the middle of the row's first line, in scene px from the node's top. A
+  drop-down opens under the row's value (`useRowAnchor`).
 - **Edges.** An edge into a row comes down beside the node and in from the left
   (`GraphEdge/rowLayout.ts`), to the row and not to the port. `assignLanes`
   gives the highest connected row the lane nearest the node, four at most; the
   rows after that share the last. The inner arrows (`RowInputArrows.vue`) are
-  what a pointer finds there. An edge dragged onto a row previews in its lane.
-  In a frame the lanes widen the line's place (`frameLayout.ts`, `laneWidth`).
+  what a pointer finds there. An edge dragged onto a row previews in its lane,
+  but only connected rows make room for lanes: the drop target must not move. In
+  a frame the lanes widen the line's place (`frameLayout.ts`, `laneWidth`).
 - **Size.** An open node ignores its saved height. `graph.nodeBareSizes` has the
   measured size and `graph.nodeMeasuredInRows` how the node was drawn then: a
   size is only that of the rows once the two agree.
@@ -725,12 +730,13 @@ node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
   frame lays its frame out instead.
 - **Sizes taken as laid out, moving nothing:** the size after an undo or redo
   (`restored`), unless the node has made room off the undo stack, which these do
-  not bring back; a node that was not opened here (loaded, or opened by another
-  client), also while the rest of its rows arrive (`ARRIVAL_MS` after its first
-  measurement; an edit of the code ends that); and the width that only selecting
-  a node adds (`useSizesWithoutSelection`), so selecting never moves anything. A
-  node closed by an undo lets its neighbours go once it is measured on one line:
-  it may be wider there than in rows.
+  not bring back; the size of a node that left the graph and is back at it (the
+  user entered a function); a node that was not opened here (loaded, or opened
+  by another client), also while the rest of its rows arrive (`ARRIVAL_MS` after
+  its first measurement; an edit of the code ends that); and the width that only
+  selecting a node adds (`useSizesWithoutSelection`), so selecting never moves
+  anything. A node closed by an undo lets its neighbours go once it is measured
+  on one line: it may be wider there than in rows.
 - **Limit** (a frame's too): after such later growth, undo can skip a move of a
   node it pushed.
 - **A closed nested call saves `{ open: false }`**, it does not remove the key:

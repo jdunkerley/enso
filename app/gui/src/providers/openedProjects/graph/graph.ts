@@ -890,8 +890,9 @@ export function createGraphStore(
 
   /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
   function* openNodes(): Generator<NodeId> {
+    // Most nodes are closed: nothing else of them is read, so that a change of it says nothing here.
     for (const [id, node] of db.nodeIdToNode.entries())
-      if (node.frameHost == null && node.position.isFinite() && drawsInRows(id)) yield id
+      if (drawsInRows(id) && node.frameHost == null && node.position.isFinite()) yield id
   }
 
   /**
@@ -1535,9 +1536,12 @@ export function createGraphStore(
    */
   const draggedOverPort = ref<PortId>()
 
+  /** Whether any node is open: else no edge goes into a row. */
+  const hasRows = computed(() => [...db.nodeIdToNode.values()].some((node) => node.argumentRows))
   /** The rows of each open node that an edge goes into, or is being dragged over. */
   const connectedRows = computed(() => {
     const nodes = new Map<NodeId, { rows: Map<PortId, RowEnd>; lanes: Map<PortId, number> }>()
+    if (!hasRows.value) return nodes
     const add = (port: PortId, edge: ConnectedEdge | undefined) => {
       const row = getPortRow(port)
       const nodeId = row && getPortNodeId(port)
