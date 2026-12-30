@@ -78,6 +78,9 @@ row alone), `size` (with what is open on it), `open`, `fixed?`,
 - 20,000 random graphs with any contacts, invalid ones included: every place is
   finite, and none is above or left of its home.
 - The nodes that can push are picked out first: the bench is within the budget.
+  **Measured in #1067:** about 1 ms with 10 open, and 24 to 34 ms with 100 open
+  in dense columns. That is outside the budget's case; step 9c looks at it again
+  in the app.
 
 **What could go wrong:** the random columns must be those of the spec (about 70
 px apart, one in ten twice as high). Keep the generator in
@@ -102,6 +105,10 @@ Nodes settle and go back when something was placed, closed or removed; an edit
 that only opens or enlarges settles nothing. The `null` contact for what a moved
 pusher newly reaches is only for nodes that are in `before`: a new node with
 something open makes room.
+
+The two directions are treated apart when settling looks at who pushes whom: the
+pushes of both together can form a cycle (A pushes B down, B pushes C right, C
+pushes A down is possible), those of one direction cannot.
 
 Two calls for one edit cannot express a collapse (`collapseNodes.ts` removes
 nodes and places the call and the output) or a paste of open nodes: the second

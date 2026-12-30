@@ -224,10 +224,10 @@ moves / any moves. At the end everything is closed.
 What is left in the last column: an open node that is itself pushed right can
 cover one that was not in line at home. Accepted.
 
-**Cost,** 500 nodes: the function takes 0.8 ms with 10 open and 24 ms with 100
-in dense columns. A drop that compares only the nodes whose place changed took
-1.2 ms (median, 10 open) in the reviewer's prototype; comparing all pairs took
-200 ms in this one.
+**Cost,** 500 nodes: the function takes 0.8 ms with 10 open and 24 to 34 ms with
+100 in dense columns. A drop that compares only the nodes whose place changed
+took 1.2 ms (median, 10 open) in the reviewer's prototype; comparing all pairs
+took 200 ms in this one.
 
 ## What the user will see differently
 
@@ -300,8 +300,9 @@ takes both).
 
 ## Files
 
-**New files:** the position value as above. A contact that names its own node or
-none, or has a gap outside 0 to 32, is dropped on load.
+**New files:** the position value as above. A contact with a gap outside 0 to 32
+is dropped on load. One that names no node, or its own, does nothing, and goes
+with the next layout edit.
 
 **Old projects keep their picture.** Homes alone gave the same picture in 87% of
 layouts with three nodes opened, and in 40% after nodes were moved close to open
