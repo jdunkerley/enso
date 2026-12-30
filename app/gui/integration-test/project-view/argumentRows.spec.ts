@@ -379,7 +379,8 @@ test.describe('A node on one line', () => {
   }) => {
     await answerCalls(page)
     await expect(nodeAt(editorPage, 'data').getByText('on_problems')).toBeVisible()
-    await expect(nodeAt(editorPage, 'nested').getByText('read_many')).toBeVisible()
+    // (Drawn twice for a moment, when the engine's answer changes the widget that draws it.)
+    await expect(nodeAt(editorPage, 'nested').getByText('read_many')).toHaveCount(1)
     await expect(page.getByTestId('argument-row')).toHaveCount(0)
     expect((await box(nodeAt(editorPage, 'data'))).height).toBe(90)
   })
@@ -563,7 +564,7 @@ test.describe('Opening a nested call', () => {
   test('a call in an operator chain has no arrow', async ({ page, editorPage }) => {
     await answerCalls(page)
     const node = nodeAt(editorPage, 'chained')
-    await expect(node.getByText('read_many')).toBeVisible()
+    await expect(node.getByText('read_many')).toHaveCount(1)
     await expect(locate.argumentRowsToggle(node)).toHaveCount(1)
   })
 })
@@ -660,12 +661,13 @@ main =
 
   /** Every edge into `node` ends on its left border at the middle of its row's first line. */
   async function expectEndsOnRows(page: Page, node: Locator, bySource: Record<string, string>) {
-    const scale = await sceneScale(node)
     for (const [from, name] of Object.entries(bySource)) {
-      const row = await box(locate.argumentRow(node, name))
-      const { x } = await box(node)
       await expect
         .poll(async () => {
+          // All read anew each time: the view may still be panning.
+          const scale = await sceneScale(node)
+          const row = await box(locate.argumentRow(node, name))
+          const { x } = await box(node)
           const [path] = await pathsInto(page, node, from)
           if (!path) return [NaN, NaN]
           return [Math.abs(end(path).x - x), Math.abs(end(path).y - (row.y + 12 * scale))]
