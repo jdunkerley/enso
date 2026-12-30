@@ -346,6 +346,33 @@ test('two bounded stops at once kill a spare once, and the grace timer not at al
   await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
 })
 
+test('a bounded stop waits for a kill in progress, also when the spare itself has exited', async () => {
+  const real = vi.mocked(killTree).getMockImplementation()!
+  let finishKill = () => {}
+  const finished = new Promise<void>((resolve) => (finishKill = resolve))
+  // The engine is gone, and the kill of its tree still has work to do.
+  vi.mocked(killTree).mockImplementationOnce(async (...args) => {
+    await real(...args)
+    await finished
+  })
+  const engine = spare({ stopGraceMs: 100, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const pid = await fakePid(1)
+  // Replaced, so that only the grace period's kill is under way.
+  engine.start(spawnOf('k2'))
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
+  let settled = false
+  const stopped = engine.stop('quitting', { waitMs: WAIT_MS }).then(() => (settled = true))
+  // The second spare exits by itself: only the first one's kill is left.
+  await closedByStdin(await fakePid(2))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  expect(settled).toBe(false)
+  expect(engine.alive).toBe(true)
+  finishKill()
+  await stopped
+  expect(engine.alive).toBe(false)
+})
+
 test('a bounded stop joins the kill that the grace period has begun', async () => {
   const real = vi.mocked(killTree).getMockImplementation()!
   let release!: () => void

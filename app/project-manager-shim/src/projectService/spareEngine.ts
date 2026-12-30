@@ -157,7 +157,10 @@ interface Running {
 /** A stopped spare that has not exited yet. */
 interface Stopping {
   readonly child: ChildProcess
-  /** Settles on its exit, or when it turns out never to have started. */
+  /**
+   * Settles on its exit (once its kill, if any, has been carried out too), or when it turns out
+   * never to have started.
+   */
   readonly exited: Promise<void>
   /** Kills it after the grace period, unless a bounded stop takes over. */
   readonly graceTimer: NodeJS.Timeout
@@ -359,8 +362,11 @@ export class SpareEngine {
       // A child that never started reports 'error' and no 'exit'. From one that did start, 'error'
       // means that a kill failed: it still runs.
       if (child.pid == null) child.once('error', () => resolve())
-    }).then(() => {
+    }).then(async () => {
       clearTimeout(stopped.graceTimer)
+      // The kill may still be ending the engine's children, which can hold its files too: the spare
+      // is gone, for every stop, when that is done as well.
+      await stopped.killed
       this.stopping.delete(child)
     })
     const stopped: Stopping = {
@@ -380,7 +386,8 @@ export class SpareEngine {
   /**
    * Kill a stopped spare that is still running `waitedMs` after its stop, with its tree. Once per
    * spare: a quit stops it twice, and each `taskkill` is slow and goes by a process id that may have
-   * been reused since. Settles when the kill has been carried out, within `treeKillLimitMs`.
+   * been reused since. Settles, and never rejects, when the kill has been carried out, within
+   * `treeKillLimitMs`.
    */
   private killStopped(stopped: Stopping, waitedMs: number): Promise<void> {
     const { child } = stopped
@@ -389,7 +396,11 @@ export class SpareEngine {
       await settlesWithin(killTree(child, 'Spare engine'), this.treeKillLimitMs)
       // A kill of the tree that is still not done, or failed, must not leave the engine holding its
       // files: end its own process, which is immediate. Does nothing to one that is already gone.
-      child.kill('SIGKILL')
+      try {
+        child.kill('SIGKILL')
+      } catch (error) {
+        this.log(`${pidPhrase(child)}could not be killed: ${String(error)}`)
+      }
     })())
   }
 
