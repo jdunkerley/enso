@@ -114,14 +114,17 @@ export function useRowsLayout(
     observe(new Set([element, ...rows]))
     const rootRect = root.getBoundingClientRect()
     // The scale the node is drawn at now, rather than the navigator's, which may be ahead of it.
-    const scale = rootRect.width / root.offsetWidth
+    // (`offsetWidth` is rounded to a whole pixel, which is too coarse here.)
+    const scale = rootRect.width / parseFloat(getComputedStyle(root).width)
     if (!(scale > 0) || !Number.isFinite(scale)) return
     const found = new Map<string, number>()
     for (const row of rows) {
       const top = (row.getBoundingClientRect().top - rootRect.top) / scale
-      found.set(row.getAttribute(ARGUMENT_ROW_ATTRIBUTE)!, top + LINE_HEIGHT / 2)
+      // To a hundredth: what is left over is the rounding of the zoom.
+      const entryY = Math.round((top + LINE_HEIGHT / 2) * 100) / 100
+      found.set(row.getAttribute(ARGUMENT_ROW_ATTRIBUTE)!, entryY)
     }
-    // Closer than this is the rounding of another zoom, not a move.
+    // Closer than this it is another zoom's rounding, not a move.
     const same =
       found.size === entries.value.size &&
       [...found].every(([id, y]) => Math.abs((entries.value.get(id) ?? NaN) - y) < 0.1)

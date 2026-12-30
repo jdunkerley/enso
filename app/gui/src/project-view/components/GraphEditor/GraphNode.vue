@@ -36,6 +36,7 @@ import { usePopOutDrag } from '@/components/GraphEditor/popOut/usePopOutDrag'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
+import RowInputArrows from '@/components/GraphEditor/RowInputArrows.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
@@ -843,6 +844,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
         />
       </div>
     </ContextMenuTrigger>
+    <RowInputArrows v-if="inRows" :nodeId="nodeId" />
     <div class="statuses">
       <SvgIcon v-if="hiddenMessage" v-bind="hiddenMessage" />
     </div>

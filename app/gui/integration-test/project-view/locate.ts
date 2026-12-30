@@ -129,9 +129,11 @@ export function argumentRows(node: Locator) {
 }
 /** The line of the argument named `name`, at any depth. */
 export function argumentRow(node: Locator, name: string) {
-  return argumentRows(node).filter({
-    has: node.page().getByTestId('argument-row-name').getByText(name, { exact: true }),
-  })
+  // The innermost line around the name: a nested call's lines are inside the line that holds it.
+  return node
+    .getByTestId('argument-row-name')
+    .getByText(name, { exact: true })
+    .locator('xpath=ancestor::*[@data-testid="argument-row"][1]')
 }
 /** The parameter's name on a line, with what stands beside it. */
 export function argumentRowName(row: Locator) {

@@ -1,4 +1,6 @@
 /** @file Which calls of a node are drawn with their arguments in rows. */
+import type { ArgumentRow } from '@/providers/argumentRow'
+import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 
 /** The key of the widget metadata holding whether a nested call is in rows. */
@@ -57,4 +59,29 @@ export function holdingCall(call: Ast.Ast): Ast.AstId | undefined {
     if (!(outer instanceof Ast.App) || outer.function.id !== whole.id) return whole.id
     whole = outer
   }
+}
+
+// === Lanes ===
+
+/** The most lanes beside a node: the rows below the one with the last lane share it. */
+export const MAX_LANES = 4
+/** From a node's left edge to its nearest lane. */
+export const FIRST_LANE = 20
+/** Between two lanes. */
+export const LANE_GAP = 14
+
+/**
+ * The lane of each connected row: 0 is nearest the node. The highest row has it and each lower row
+ * the next one out, so that edges from above do not cross at the node.
+ */
+export function assignLanes(rows: Iterable<ArgumentRow>): Map<PortId, number> {
+  const heights = new Map<PortId, number>()
+  for (const { id, entryY } of rows) if (entryY != null) heights.set(id, entryY)
+  const fromTheTop = [...heights].sort(([, a], [, b]) => a - b)
+  return new Map(fromTheTop.map(([id], index) => [id, Math.min(index, MAX_LANES - 1)]))
+}
+
+/** How far a lane is from the node's left edge. */
+export function laneOffset(lane: number): number {
+  return FIRST_LANE + LANE_GAP * lane
 }

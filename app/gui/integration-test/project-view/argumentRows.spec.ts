@@ -104,7 +104,9 @@ async function boxIn(node: Locator, locator: Locator): Promise<Box> {
   return (await boxesIn(node, locator))[0]!
 }
 function sceneScale(node: Locator): Promise<number> {
-  return node.evaluate((el) => el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth)
+  return node.evaluate(
+    (el) => el.getBoundingClientRect().width / parseFloat(getComputedStyle(el).width),
+  )
 }
 const nodeAt = (editorPage: EditorPageActions, name: string) => editorPage.locateNodes(name)
 
@@ -509,5 +511,232 @@ test.describe('Opening a nested call', () => {
     const node = nodeAt(editorPage, 'chained')
     await expect(node.getByText('read_many')).toBeVisible()
     await expect(locate.argumentRowsToggle(node)).toHaveCount(1)
+  })
+})
+
+test.describe('Edges into rows', () => {
+  const EDGES_MAIN = `from Standard.Base import all
+
+main =
+    a = 1
+    b = 2
+    c = 3
+    d = 4
+    target = Data.read_many a format=b return=c on_problems=d
+    listed = Data.read [a, b]
+    held = Data.read (Data.read_many a format=b)
+    closed = Data.read_many a format=b
+    free = Data.read_many 'x' format=Auto_Detect
+`
+  const AT: Record<string, { x: number; y: number }> = {
+    // Right of the target, above it, left of it and below it. Both `a` and `b` are right of the
+    // lanes of `listed` and `held`.
+    a: { x: 700, y: 0 },
+    b: { x: 180, y: 0 },
+    c: { x: -300, y: 0 },
+    d: { x: 700, y: 560 },
+    target: { x: 200, y: 200 },
+    listed: { x: -300, y: 300 },
+    held: { x: -300, y: 450 },
+    closed: { x: 200, y: 700 },
+    free: { x: 200, y: 900 },
+  }
+  const OPEN = ['target', 'listed', 'held', 'free']
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(EDGES_MAIN)
+        setMockNodeStates([
+          // The editor fixture waits for the first node to be at x = -16.
+          ...Object.entries(AT).map(([binding, { x, y }]) => ({
+            binding,
+            position: { x: x - 716, y },
+            argumentRows: OPEN.includes(binding),
+          })),
+        ])
+      },
+    },
+  })
+
+  async function answer(page: Page) {
+    const all = { methodPointer: READ_MANY, notAppliedArguments: [] }
+    await mockMethodCallInfo(page, 'target', all)
+    await mockMethodCallInfo(page, 'listed', { methodPointer: READ, notAppliedArguments: [1, 2] })
+    await mockMethodCallInfo(page, 'held', { methodPointer: READ, notAppliedArguments: [1, 2] })
+    await mockMethodCallInfo(
+      page,
+      { binding: 'held', expr: 'Data.read_many a format=b' },
+      { methodPointer: READ_MANY, notAppliedArguments: [2, 3] },
+    )
+    await mockMethodCallInfo(page, 'closed', { ...all, notAppliedArguments: [2, 3] })
+    await mockMethodCallInfo(page, 'free', { ...all, notAppliedArguments: [2, 3] })
+  }
+
+  interface Point {
+    x: number
+    y: number
+  }
+  /** Points along the edges from the node `from` into `node`, from each source, on the screen. */
+  async function pathsInto(page: Page, node: Locator, from?: string): Promise<Point[][]> {
+    const target = await node.getAttribute('data-node-id')
+    const source =
+      from != null ?
+        await locate.graphNodeByBinding(page, from).getAttribute('data-node-id')
+      : undefined
+    const filter = source != null ? `[data-source-node-id="${source}"]` : ''
+    return page
+      .locator(`.GraphEdge[data-target-node-id="${target}"]${filter} path.io`)
+      .evaluateAll((paths) =>
+        (paths as SVGPathElement[]).map((path) => {
+          const length = path.getTotalLength()
+          const toScreen = path.getScreenCTM()!
+          return Array.from({ length: 201 }, (_, i) => {
+            const { x, y } = path.getPointAtLength((length * i) / 200).matrixTransform(toScreen)
+            return { x, y }
+          })
+        }),
+      )
+  }
+  const end = (path: Point[]) => path.at(-1)!
+  /** Where the path runs down (or up) beside the node before it goes into the row. */
+  const lane = (path: Point[]) => {
+    const { x, y } = end(path)
+    return Math.min(...path.filter((p) => p.x < x && Math.abs(p.y - y) > 14).map((p) => p.x))
+  }
+
+  /** Every edge into `node` ends on its left border at the middle of its row's first line. */
+  async function expectEndsOnRows(page: Page, node: Locator, bySource: Record<string, string>) {
+    const scale = await sceneScale(node)
+    for (const [from, name] of Object.entries(bySource)) {
+      const row = await box(locate.argumentRow(node, name))
+      const { x } = await box(node)
+      await expect
+        .poll(async () => {
+          const [path] = await pathsInto(page, node, from)
+          if (!path) return [NaN, NaN]
+          return [Math.abs(end(path).x - x), Math.abs(end(path).y - (row.y + 12 * scale))]
+        })
+        .toEqual([expect.closeTo(0, 0), expect.closeTo(0, 0)])
+    }
+  }
+  const TARGET_ROWS = { a: 'paths', b: 'format', c: 'return', d: 'on_problems' }
+
+  test('end at their rows, from the left, each in its own lane', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'target')
+    await expect(locate.argumentRows(node)).toHaveCount(4)
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(4)
+    const { x } = await box(node)
+    const [a, b, c, d] = await Promise.all(
+      ['a', 'b', 'c', 'd'].map(async (from) => (await pathsInto(page, node, from))[0]!),
+    )
+    // The highest row is nearest the node, and each next one 14 px further out.
+    expect(x - lane(a!)).toBeCloseTo(20, 0)
+    expect(x - lane(b!)).toBeCloseTo(34, 0)
+    expect(x - lane(d!)).toBeCloseTo(62, 0)
+    // From a source left of the lanes: straight down from it, one turn.
+    expect(lane(c!)).toBeLessThan(x - 200)
+    const down = c!.filter((p) => p.x < lane(c!) + 1)
+    expect(down.length).toBeGreaterThan(20)
+  })
+
+  test('two ports on one line, and the items of a list, share the line’s edge end', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    for (const [name, row] of [
+      ['held', 'path'],
+      ['listed', 'path'],
+    ] as const) {
+      const node = nodeAt(editorPage, name)
+      await expect(locate.argumentRows(node)).toHaveCount(1)
+      await expectEndsOnRows(page, node, { a: row, b: row })
+      const paths = await pathsInto(page, node)
+      expect(paths).toHaveLength(2)
+      expectAligned(paths.map(lane))
+      await expect(node.getByTestId('row-input-arrow')).toHaveCount(1)
+    }
+  })
+
+  test('a closed node keeps its edges from above', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'closed')
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(0)
+    const top = (await box(node)).y
+    for (const path of await pathsInto(page, node)) {
+      expect(end(path).y).toBeLessThan(top)
+      expect(end(path).x).toBeGreaterThan((await box(node)).x + 10)
+    }
+  })
+
+  test('the ends stay on the rows at another zoom, and when a line above grows', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'target')
+    await expect(locate.argumentRows(node)).toHaveCount(4)
+    await locate.graphEditor(page).hover({ position: { x: 500, y: 60 } })
+    await page.keyboard.down('ControlOrMeta')
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 100)
+    await page.keyboard.up('ControlOrMeta')
+    await expect.poll(() => sceneScale(node)).toBeLessThan(0.9)
+    await settled(node)
+    await expectEndsOnRows(page, node, TARGET_ROWS)
+
+    // The nested call of `held` is put in rows: the line of its second argument is a new one.
+    const held = nodeAt(editorPage, 'held')
+    await locate.argumentRowsToggle(locate.argumentRow(held, 'path')).click()
+    await expect(locate.argumentRows(held)).toHaveCount(3)
+    await expectEndsOnRows(page, held, { a: 'paths', b: 'format' })
+    await locate.argumentRowsToggle(held).first().click()
+    await expect(held.getByTestId('row-input-arrow')).toHaveCount(0)
+  })
+
+  for (const where of ['near its end', 'on the arrow in the node'] as const) {
+    test(`a press ${where} disconnects the edge`, async ({ page, editorPage }) => {
+      await answer(page)
+      const node = nodeAt(editorPage, 'target')
+      await expectEndsOnRows(page, node, TARGET_ROWS)
+      const { x, y } = end((await pathsInto(page, node, 'b'))[0]!)
+      if (where === 'near its end') await page.mouse.click(x - 5, y)
+      else await page.mouse.click(x + 12, y)
+      await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(0)
+      // Cancelled, it is where it was.
+      await expectEndsOnRows(page, node, TARGET_ROWS)
+    })
+  }
+
+  test('an edge dragged over a row is drawn as it is once dropped there', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'free')
+    await expect(locate.argumentRows(node)).toHaveCount(2)
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(0)
+    const port = await locate.outputPortCoordinates(page, nodeAt(editorPage, 'd') as locate.Node)
+    await page.mouse.click(port.x, port.y)
+    const row = locate.argumentRow(node, 'format')
+    const { x, y, width } = await box(locate.argumentRowValue(row))
+    await page.mouse.move(x + width / 2, y + 12)
+    const dragged = page.getByTestId('mouse-edited-edge')
+    const pathOf = (edge: Locator) => edge.locator('path.visible').first().getAttribute('d')
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(1)
+    await expect
+      .poll(() => dragged.getAttribute('data-target-node-id'))
+      .toBe(await node.getAttribute('data-node-id'))
+    const before = await pathOf(dragged)
+    await page.mouse.click(x + width / 2, y + 12)
+    await expect(dragged).toHaveCount(0)
+    const target = await node.getAttribute('data-node-id')
+    const connected = page.locator(`.GraphEdge[data-target-node-id="${target}"]`)
+    await expect(connected).toHaveCount(1)
+    await expect.poll(() => pathOf(connected)).toBe(before)
+    await expectEndsOnRows(page, node, { d: 'format' })
   })
 })

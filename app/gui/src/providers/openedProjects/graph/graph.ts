@@ -1,4 +1,8 @@
-import { ARGUMENT_ROWS_KEY, savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
+import {
+  ARGUMENT_ROWS_KEY,
+  assignLanes,
+  savedCallOpen,
+} from '$/providers/openedProjects/graph/argumentRows'
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
@@ -1407,6 +1411,43 @@ export function createGraphStore(
     return getPortPrimaryInstance(id)?.rect.value
   }
 
+  /**
+   * The port an edge being dragged is over, when it takes that edge: what is drawn for it is what
+   * is drawn once it is dropped there.
+   */
+  const draggedOverPort = ref<PortId>()
+
+  /** The rows of each open node that an edge goes into, or is being dragged over. */
+  const connectedRows = computed(() => {
+    const nodes = new Map<NodeId, { rows: Map<PortId, RowEnd>; lanes: Map<PortId, number> }>()
+    const add = (port: PortId, edge: ConnectedEdge | undefined) => {
+      const row = getPortRow(port)
+      const nodeId = row && getPortNodeId(port)
+      if (row == null || nodeId == null) return
+      const { rows } = map.setIfUndefined(nodes, nodeId, () => ({
+        rows: new Map<PortId, RowEnd>(),
+        lanes: new Map<PortId, number>(),
+      }))
+      // Of the edges into one row the last is drawn over the others.
+      rows.set(row.id, { row, edge: edge ?? rows.get(row.id)?.edge })
+    }
+    for (const edge of connectedEdges.value) add(edge.target, edge)
+    if (draggedOverPort.value != null) add(draggedOverPort.value, undefined)
+    for (const node of nodes.values())
+      node.lanes = assignLanes([...node.rows.values()].map(({ row }) => row))
+    return nodes
+  })
+
+  /** The lane beside the node of the edges into one of its rows: 0 is nearest the node. */
+  function rowLane(nodeId: NodeId, row: PortId): number | undefined {
+    return connectedRows.value.get(nodeId)?.lanes.get(row)
+  }
+
+  /** The rows of the node that edges go into, with the edge drawn over the others at each. */
+  function rowEnds(nodeId: NodeId): RowEnd[] {
+    return [...(connectedRows.value.get(nodeId)?.rows.values() ?? [])]
+  }
+
   /** The line a drawn port is on; `undefined` on the node's first line or a closed node. */
   function getPortRow(id: PortId): ArgumentRow | undefined {
     return getPortPrimaryInstance(id)?.row.value
@@ -1980,6 +2021,9 @@ export function createGraphStore(
     removePortInstance,
     getPortRelativeRect,
     getPortRow,
+    draggedOverPort,
+    rowLane,
+    rowEnds,
     isInRows,
     canOpenRows,
     setArgumentRows,
@@ -2024,6 +2068,13 @@ export type Edge = ConnectedEdge | UnconnectedEdge
 export interface ConnectedEdge {
   source: AstId
   target: PortId
+}
+
+/** Where edges go into a row of an open node. */
+export interface RowEnd {
+  row: ArgumentRow
+  /** The edge drawn over the others; `undefined` when one is only dragged over the row. */
+  edge: ConnectedEdge | undefined
 }
 
 /** Equality function for {@link ConnectedEdge}. */

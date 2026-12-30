@@ -1,9 +1,11 @@
 import {
   ARGUMENT_ROWS_KEY,
+  assignLanes,
   holdingCall,
   inRows,
   savedCallOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
+import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 import { expect, test } from 'vitest'
 
@@ -64,4 +66,22 @@ test.each([
   })
   const id = holdingCall(call!)
   expect(id && root.module.get(id).code()).toBe(holder)
+})
+
+const rowAt = (n: number) => ({
+  id: `r${n}` as PortId,
+  entryY: n * 28,
+})
+
+test('lanes: the highest row is nearest the node, and the fifth shares the fourth', () => {
+  const lanes = assignLanes([5, 3, 1, 4, 2].map((n) => rowAt(n)))
+  expect([1, 2, 3, 4, 5].map((n) => lanes.get(rowAt(n).id))).toEqual([0, 1, 2, 3, 3])
+})
+
+test('lanes: ports on one line share its lane, and a line not measured yet has none', () => {
+  const lanes = assignLanes([rowAt(2), rowAt(1), rowAt(2), { ...rowAt(3), entryY: undefined }])
+  expect([...lanes]).toEqual([
+    [rowAt(1).id, 0],
+    [rowAt(2).id, 1],
+  ])
 })
