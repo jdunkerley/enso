@@ -2,6 +2,7 @@
  * @file Rare states of a project or its repository that must not stop saving, lose a version or
  * leave a change half made.
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
@@ -258,14 +259,16 @@ describe('a commit made through a temporary index', () => {
       await writeFiles(root, { 'B/staged.txt': 'only staged' })
       await git(root, 'add', '--', 'B/staged.txt')
       const blob = await git(root, 'rev-parse', ':B/staged.txt')
-      // `gc --auto` runs once `objects/17` holds more than one object; `hash-object` fills it.
-      const loose = path.join(path.dirname(root), 'loose')
-      const files = Array.from({ length: 2000 }, (_, i) => path.join(loose, `${i}`))
-      await writeFiles(loose, Object.fromEntries(files.map((_, i) => [`${i}`, `loose ${i}`])))
-      await runCommand('git', ['hash-object', '-w', '--stdin-paths'], {
-        cwd: root,
-        input: files.join('\n'),
-      })
+      // `gc --auto` runs once `objects/17` holds more than one object.
+      const inSeventeen = (content: string) =>
+        createHash('sha1')
+          .update(`blob ${content.length}\0${content}`)
+          .digest('hex')
+          .startsWith('17')
+      const loose = Array.from({ length: 5000 }, (_, i) => `loose ${i}`)
+      for (const content of loose.filter(inSeventeen).slice(0, 2)) {
+        await runCommand('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: content })
+      }
       for (const [key, value] of [
         ['gc.auto', '1'],
         ['gc.autoDetach', 'false'],

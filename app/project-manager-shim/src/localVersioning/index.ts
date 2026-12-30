@@ -812,6 +812,202 @@ function refusalMessage({ lost, changedLinks }: RestoreCheck): string {
   return `This version cannot be restored. ${reasons.join(' ')}`
 }
 
+/**
+ * Why conflicts stop the repository at `repoRoot`, as `git stash apply` leaves them, or `null`.
+ * Like a merge, they stop every project: git commits nothing while there are any.
+ */
+async function conflictReason(repoRoot: string): Promise<string | null> {
+  const unmerged = (await runGit(repoRoot, ['ls-files', '-u', '-z'], { queueKey: repoRoot }))
+    .split('\0')
+    .filter((entry) => entry !== '')
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  if (unmerged.length === 0) return null
+  return `Some files have conflicts that are not resolved yet: ${namesOf([...new Set(unmerged)])}. Resolve them and tell git that they are resolved, and saving works again.`
+}
+
+/**
+ * The files of `relative` (now at `folder` on disk) that git holds a staged copy of, with other
+ * content than `HEAD`, and that have changed again since: a save would keep only what is on disk, and
+ * the staged copy would be in no version. Line endings, file modes and times make no difference, nor
+ * does a file added with intent only, or one no longer tracked. `staged` is every file of
+ * `relative` that has something staged.
+ */
+async function stagedThenEdited(
+  repoRoot: string,
+  relative: string,
+  folder: string,
+): Promise<{ readonly edited: readonly string[]; readonly staged: readonly string[] }> {
+  const run = (args: readonly string[], input?: string) =>
+    runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
+  const changes = (
+    await run([
+      'diff',
+      '--cached',
+      '--raw',
+      '--no-abbrev',
+      '--no-renames',
+      '--ita-invisible-in-index',
+      '-z',
+      '--',
+      ...projectPathspecs(relative),
+    ])
+  ).split('\0')
+  const edited: string[] = []
+  const inIndex: string[] = []
+  const compare: { file: string; blob: string; onDisk: string }[] = []
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const [, mode, saved, staged, status] = changes[i]!.slice(1).split(' ')
+    const file = changes[i + 1]!
+    inIndex.push(file)
+    if (status === 'D' || mode === GITLINK_MODE || saved === staged) continue
+    const onDisk = path.join(folder, relative === '.' ? file : file.slice(relative.length + 1))
+    const stat = await entryAt(onDisk).catch(() => null)
+    if (stat?.isSymbolicLink() && mode === SYMLINK_MODE) {
+      const target = await fs.readlink(onDisk)
+      if ((await run(['hash-object', '--no-filters', '--stdin'], target)).trim() !== staged)
+        edited.push(file)
+    } else if (stat?.isFile() && !/[\r\n]/.test(onDisk)) {
+      compare.push({ file, blob: staged!, onDisk })
+    } else edited.push(file)
+  }
+  if (compare.length === 0) return { edited, staged: inIndex }
+  // As the bytes are, in one process; then, for those that differ, as `add` would store them.
+  const input = compare.map(({ onDisk }) => `${onDisk}\n`).join('')
+  const hashes = (await run(['hash-object', '--no-filters', '--stdin-paths'], input)).split('\n')
+  for (const [index, { file, blob, onDisk }] of compare.entries()) {
+    if (hashes[index]?.trim() === blob) continue
+    const converted = await run(['hash-object', `--path=${file}`, '--', onDisk])
+    if (converted.trim() !== blob) edited.push(file)
+  }
+  return { edited, staged: inIndex }
+}
+
+/** The message for {@link stagedThenEdited} files, or `null` when there are none. */
+function stagedReason(files: readonly string[]): string | null {
+  if (files.length === 0) return null
+  return `Some files were staged (made ready to commit in git) and then changed again: ${namesOf(files)}. Commit or unstage them, so that neither copy is lost, and saving works again.`
+}
+
+/** Unstage `files` (repository-relative). */
+async function unstage(repoRoot: string, files: readonly string[]): Promise<void> {
+  if (files.length === 0) return
+  await runGit(repoRoot, ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+    queueKey: repoRoot,
+    input: files.map((file) => `${literal(file)}\0`).join(''),
+  })
+}
+
+/** A pattern for `file` (repository-relative) in an ignore file, matching it and nothing else. */
+function ignorePattern(file: string): string {
+  return `/${file.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ')}`
+}
+
+/**
+ * The files git ignores in the project now, which a restore of the tree `source` leaves where they
+ * are, and which the ignore rules would no longer cover afterwards: the next save would add them.
+ * Git is asked with the rules as they will be, laid out in an empty folder: the version's
+ * `.gitignore` files (and any ignored one of the project's, which stays), those of the folders above
+ * the project, and the repository's and user's own. `excludable` says whether listing the files in
+ * `.git/info/exclude` would keep them ignored; a rule that takes them back by name outranks it.
+ */
+async function exposedByRestoring(
+  repoRoot: string,
+  relative: string,
+  source: string,
+): Promise<{ readonly files: readonly string[]; readonly excludable: boolean }> {
+  const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+  const split = (output: string) => output.split('\0').filter((line) => line !== '')
+  const prefix = relative === '.' ? '' : `${relative}/`
+  const fold = (await ignoresCase(repoRoot)) ? foldCase : (file: string) => file
+  const ignored = split(
+    await run([
+      'ls-files',
+      '-z',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--',
+      ...projectPathspecs(relative),
+    ]),
+  )
+  if (ignored.length === 0) return { files: [], excludable: false }
+  /** The version's files, project-relative, with their blobs. */
+  const version = new Map(
+    split(await run(['ls-tree', '-r', '-z', source])).map((line) => {
+      const tab = line.indexOf('\t')
+      return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2]!]
+    }),
+  )
+  const inVersion = new Set([...version.keys()].map((file) => fold(`${prefix}${file}`)))
+  const candidates = ignored.filter((file) => !inVersion.has(fold(file)))
+  if (candidates.length === 0) return { files: [], excludable: false }
+
+  const isRules = (file: string) => file === '.gitignore' || file.endsWith('/.gitignore')
+  const rules = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-ignore-'))
+  try {
+    const tree = path.join(rules, 'tree')
+    await fs.mkdir(tree)
+    const place = async (file: string, content: Buffer) => {
+      const target = path.join(tree, ...file.split('/'))
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.writeFile(target, content)
+    }
+    const copy = async (file: string) => {
+      const content = await fs.readFile(path.join(repoRoot, file)).catch(() => null)
+      if (content != null) await place(file, content)
+    }
+    const segments = relative === '.' ? [] : relative.split('/')
+    for (let depth = 0; depth < segments.length; depth++) {
+      await copy([...segments.slice(0, depth), '.gitignore'].join('/'))
+    }
+    for (const file of candidates.filter(isRules)) await copy(file)
+    for (const [file, blob] of version) {
+      if (!isRules(file)) continue
+      const content = await runGit(repoRoot, ['cat-file', 'blob', blob], {
+        queueKey: repoRoot,
+        encoding: 'latin1',
+      })
+      await place(`${prefix}${file}`, Buffer.from(content, 'latin1'))
+    }
+    const gitDirectory = (await run(['rev-parse', '--absolute-git-dir'])).trim()
+    /** Those of `files` the rules laid out ignore, with `config` over the user's. */
+    const ignoredBy = async (files: readonly string[], config: readonly string[]) => {
+      const output = await runGit(
+        tree,
+        [...config, 'check-ignore', '--no-index', '-z', '--stdin'],
+        {
+          queueKey: repoRoot,
+          env: { GIT_DIR: gitDirectory, GIT_WORK_TREE: tree },
+          input: files.map((file) => `${file}\0`).join(''),
+        },
+      ).catch((error: unknown) => {
+        // Exit code 1: none of them is ignored.
+        if (error instanceof CommandError && error.code === 1) return ''
+        throw error
+      })
+      return new Set(split(output))
+    }
+    const stillIgnored = await ignoredBy(candidates, [])
+    const files = candidates.filter((file) => !stillIgnored.has(file))
+    if (files.length === 0) return { files, excludable: false }
+    const extra = path.join(rules, 'exclude')
+    await fs.writeFile(extra, files.map((file) => `${ignorePattern(file)}\n`).join(''))
+    const excluded = await ignoredBy(files, ['-c', `core.excludesFile=${extra}`])
+    return { files, excludable: excluded.size === files.length }
+  } finally {
+    await fs.rm(rules, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+}
+
+/** The message of the error for a restore that would expose ignored files. */
+function exposedFilesMessage(files: readonly string[], excludable: boolean): string {
+  const help =
+    excludable ?
+      'Move them out of the project, or list them in .git/info/exclude (a private ignore file that a restore does not change)'
+    : 'Move them out of the project'
+  return `This version cannot be restored: its ignore rules (.gitignore) are older, and these files, which git leaves alone now, would be saved from then on: ${namesOf(files)}. ${help}, then restore again.`
+}
+
 /** `p` relative to `repoRoot` (resolving links first), with `/` separators; `.` for the root. */
 async function repoRelative(repoRoot: string, p: string): Promise<string> {
   const relative = path.relative(await fs.realpath(repoRoot), await realpathOrParent(p))
@@ -987,6 +1183,12 @@ export interface LocalVersioningOptions {
  */
 export class VersionSaveError extends Error {}
 
+/**
+ * Files stop a save or a restore until the user deals with them: unresolved conflicts, or contents
+ * staged and then edited again. A repository in the middle of a merge or the like is a plain error.
+ */
+export class FilesWaitError extends Error {}
+
 /** The message of the error thrown for an operation on a repository that is not enabled. */
 export function notEnabledMessage(repoRoot: string): string {
   return `Versioning is not enabled for the repository at ${repoRoot}.`
@@ -1035,6 +1237,14 @@ export class LocalVersioning {
         '--',
         ...projectPathspecs(relative),
       ])
+      // Only a file changed both in the index and since (`XY`, neither blank) can be one that waits.
+      const changedTwice = changes.split('\n').some((line) => /^[^ ?][^ ]/.test(line))
+      const waiting =
+        blocked ??
+        (await conflictReason(repoRoot)) ??
+        (changedTwice ?
+          stagedReason((await stagedThenEdited(repoRoot, relative, projectPath)).edited)
+        : null)
       let lastVersion: VersionSummary | null = null
       if (
         await run(['rev-parse', '--verify', '--quiet', 'HEAD']).then(
@@ -1063,7 +1273,7 @@ export class LocalVersioning {
         repoRoot,
         changed: changes.trim() !== '',
         lastVersion,
-        blocked,
+        blocked: waiting,
         enabled,
         optedOut,
       }
@@ -1176,7 +1386,7 @@ export class LocalVersioning {
       const oldRoot = await this.repositoryOf(oldPath)
       if (oldRoot == null) return
       if (repoRoot == null || (await repositoryKey(repoRoot)) !== (await repositoryKey(oldRoot))) {
-        await this.commitMoveOut(oldRoot, oldPath)
+        await this.commitMoveOut(oldRoot, oldPath, newPath)
         return
       }
       await exclusive(repoRoot, async () => {
@@ -1190,6 +1400,7 @@ export class LocalVersioning {
           [oldPath, newPath],
           typeof message === 'string' ? message : message(moved),
           [`${MOVED_FROM_TRAILER}: ${moved.from}`],
+          newPath,
         )
       })
     }
@@ -1203,7 +1414,7 @@ export class LocalVersioning {
   }
 
   /** Commit the removal of the project that was at `oldPath`, moved out of `repoRoot`. */
-  private async commitMoveOut(repoRoot: string, oldPath: string): Promise<void> {
+  private async commitMoveOut(repoRoot: string, oldPath: string, newPath: string): Promise<void> {
     await exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return
       // Something is (still, or again) at the old path: there is no removal to record.
@@ -1221,6 +1432,10 @@ export class LocalVersioning {
         .split('\0')
         .some((entry) => entry.startsWith(GITLINK_MODE) && entry.endsWith(`\t${relative}`))
       if (isSubmodule) return
+      const waiting =
+        (await conflictReason(repoRoot)) ??
+        stagedReason((await stagedThenEdited(repoRoot, relative, newPath)).edited)
+      if (waiting != null) throw new FilesWaitError(waiting)
       // Through the index, not `add`: the removal may be staged already, and `add` looks past files
       // marked unchanged or outside a sparse checkout. A tracked `.enso` has left too.
       // Only a temporary index changes until the commit is made, so a failure leaves the user's.
@@ -1259,11 +1474,13 @@ export class LocalVersioning {
 
   /**
    * {@link commit} for automatic saves (a close): when there is no repository, git is not
-   * installed, or the repository is not enabled, nothing is recorded and `id` is `null`.
+   * installed, or the repository is not enabled, nothing is recorded and `id` is `null`. With
+   * `quietWhenFilesWait` that is so for a {@link FilesWaitError} too: `status` shows it meanwhile.
    */
   async commitIfEnabled(
     paths: readonly string[],
     message: string,
+    options: { readonly quietWhenFilesWait?: boolean } = {},
   ): Promise<{ readonly id: string | null }> {
     const first = paths[0]
     if (first == null) return { id: null }
@@ -1271,19 +1488,33 @@ export class LocalVersioning {
     if (repoRoot == null) return { id: null }
     return exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return { id: null }
-      return this.commitIn(repoRoot, paths, message)
+      try {
+        return await this.commitIn(repoRoot, paths, message)
+      } catch (error) {
+        if (options.quietWhenFilesWait === true && error instanceof FilesWaitError) {
+          return { id: null }
+        }
+        throw error
+      }
     })
   }
 
-  /** {@link commit} without the lock; `trailers` form the message's last paragraph. */
+  /**
+   * {@link commit} without the lock; `trailers` form the message's last paragraph. For a move,
+   * `movedTo` is where the files of the first path are now.
+   */
   private async commitIn(
     repoRoot: string,
     paths: readonly string[],
     message: string,
     trailers: readonly string[] = [],
+    movedTo?: string,
   ): Promise<{ readonly id: string | null }> {
     const blocked = await blockedReason(repoRoot)
     if (blocked != null) throw new Error(blocked)
+    const conflicts = await conflictReason(repoRoot)
+    if (conflicts != null) throw new FilesWaitError(conflicts)
+    let undo: (() => Promise<void>) | undefined
     try {
       const allRelatives = await Promise.all(paths.map((p) => repoRelative(repoRoot, p)))
       const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
@@ -1303,6 +1534,35 @@ export class LocalVersioning {
         if ((await exists(paths[i]!)) || (await isTracked(relative))) toAdd.push(relative)
       }
       if (toAdd.length === 0) return { id: null }
+      const stagedBefore = new Set<string>()
+      for (const [i, relative] of allRelatives.entries()) {
+        if (!toAdd.includes(relative)) continue
+        const folder = i === 0 && movedTo != null ? movedTo : paths[i]!
+        const { edited, staged } = await stagedThenEdited(repoRoot, relative, folder)
+        const waiting = stagedReason(edited)
+        if (waiting != null) throw new FilesWaitError(waiting)
+        for (const file of staged) stagedBefore.add(file)
+      }
+      const stagedFiles = async () =>
+        (
+          await run([
+            'diff',
+            '--cached',
+            '--name-only',
+            '--no-renames',
+            '-z',
+            '--',
+            ...toAdd.map(literal),
+          ])
+        )
+          .split('\0')
+          .filter((file) => file !== '')
+      /** A failed save leaves nothing of its own staged, where it would pass for the user's. */
+      undo = async () =>
+        unstage(
+          repoRoot,
+          (await stagedFiles()).filter((file) => !stagedBefore.has(file)),
+        )
       const ignoreCase = await ignoresCase(repoRoot)
       const renamed = ignoreCase ? await unstageCaseRenames(repoRoot, toAdd) : []
       // `add` rejects an exclude pathspec that matches an ignored folder, so unstage `.enso` afterwards.
@@ -1361,6 +1621,9 @@ export class LocalVersioning {
       // Still under the lock, so HEAD is this commit.
       return { id: (await run(['rev-parse', 'HEAD'])).trim() }
     } catch (error) {
+      await undo?.().catch((unstageError: unknown) =>
+        console.error(`Failed to unstage what a save staged in ${repoRoot}:`, unstageError),
+      )
       throw lockMessage(error) != null ? new Error(lockMessage(error)!) : error
     }
   }
@@ -1575,6 +1838,11 @@ export class LocalVersioning {
       ) => runGit(repoRoot, args, { queueKey: repoRoot, ...options })
       const moved = version.relativePath !== relative
       // Every precondition is checked before anything in the work tree or index changes.
+      const waiting =
+        (await blockedReason(repoRoot)) ??
+        (await conflictReason(repoRoot)) ??
+        stagedReason((await stagedThenEdited(repoRoot, relative, projectPath)).edited)
+      if (waiting != null) throw new FilesWaitError(waiting)
       if (moved && (relative === '.' || version.relativePath === '.'))
         throw new Error('A version from another path cannot be restored at the repository root.')
       const source = version.relativePath === '.' ? `${id}^{tree}` : `${id}:${version.relativePath}`
@@ -1589,6 +1857,9 @@ export class LocalVersioning {
       const check = await checkRestore(run, repoRoot, projectPath, relative, source)
       if (check.lost.length > 0 || check.changedLinks.length > 0)
         throw new Error(refusalMessage(check))
+      const exposed = await exposedByRestoring(repoRoot, relative, source)
+      if (exposed.files.length > 0)
+        throw new Error(exposedFilesMessage(exposed.files, exposed.excludable))
       const saved = await this.commitIn(repoRoot, [projectPath], 'Saved before restore')
       // `add` leaves some changes out without saying so (outside a sparse checkout, for one).
       // What is in a submodule is not the restore's to change.
@@ -1702,7 +1973,7 @@ export class LocalVersioning {
     if (repoRoot == null) return false
     return exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return false
-      return (await blockedReason(repoRoot)) == null
+      return ((await blockedReason(repoRoot)) ?? (await conflictReason(repoRoot))) == null
     })
   }
 

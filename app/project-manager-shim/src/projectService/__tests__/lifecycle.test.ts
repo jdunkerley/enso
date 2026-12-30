@@ -205,6 +205,18 @@ describe('versioning on close', { timeout: 30_000 }, () => {
     )
   })
 
+  test('files that wait for the user leave the close quiet', async () => {
+    await versioning.init(root)
+    await createProject(path.join(root, 'A'), 'id-1')
+    await fs.writeFile(path.join(root, 'A', 'x.txt'), 'staged')
+    await git(root, 'add', '--', 'A/x.txt')
+    await fs.writeFile(path.join(root, 'A', 'x.txt'), 'edited since')
+    running = true
+    await service.openProject(UUID('id-1'), Path(root))
+    expect(await service.closeProject(UUID('id-1'), Path(root))).toEqual({})
+    expect(await git(root, 'rev-list', '--all')).toBe('')
+  })
+
   /** Resolves once a timer is pending (with fake timers), so the timeout has started. */
   async function waitForTimer() {
     const deadline = Date.now() + 3_000

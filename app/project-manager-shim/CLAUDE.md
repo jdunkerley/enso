@@ -1001,6 +1001,30 @@ Two things keep the restore itself to what was checked:
 `runGit` sets `submodule.recurse=false` over the user's configuration: with it,
 `restore --worktree` writes inside submodules.
 
+### Files that wait for the user
+
+Two states stop a save and a restore before anything changes, with a
+`FilesWaitError` that names the files:
+
+- **Unresolved conflicts** (`git stash apply`), anywhere in the repository, as a
+  merge in progress does: git commits nothing while there are any.
+- **Contents staged and then edited again** (`stagedThenEdited`), in the paths
+  being saved only: `add` would replace the staged copy, which no version holds.
+  Line endings, modes and times make no difference, nor does `add -N` or a
+  staged removal.
+
+`status` reports them as `blocked`, which the GUI shows as for a merge (saving
+off, the reason in its tooltip). The close hook stays quiet about them
+(`quietWhenFilesWait`), while `commit-if-enabled` still rejects, so an edition
+switch does not go ahead without its version. So that the app's own work never
+reads as the user's, a save that fails unstages what it staged.
+
+A restore is also refused when it would bring back older ignore rules under
+which the next save would add a file that is ignored now (`exposedByRestoring`):
+git is asked with the rules as they will be, laid out in an empty folder. The
+message says to move the files, and, when it would work, to list them in
+`.git/info/exclude`.
+
 ### Renames by case only
 
 On a file system that ignores case (Windows, macOS; git's `core.ignorecase`),
@@ -1106,11 +1130,8 @@ at the first failure, not the ones after it.
   `package.yaml` added by a merge commit; the whole history is then listed.
 - At a move boundary `log` follows first parents only (`<move commit>^`): a move
   recorded in a merge commit follows its first parent.
-- Not handled (#1039, awaiting a decision): a restore can bring back an older
-  `.gitignore`, and the next save then commits a file it no longer ignores;
-  contents staged and then edited again are not in any version; conflict markers
-  left by `git stash apply` are saved, and the conflict marked resolved; an edit
-  made while a restore runs can be overwritten.
+- An edit made while a restore runs can be overwritten; this is accepted
+  (#1039), as nothing short of swapping folders would close the gap.
 
 ## Engine logs (`src/engineLogs/`)
 

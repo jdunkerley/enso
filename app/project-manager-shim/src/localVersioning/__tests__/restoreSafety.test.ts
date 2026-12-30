@@ -182,33 +182,15 @@ describe('files git ignores', () => {
     })
   })
 
-  test('are never removed by the .gitignore an older version brings back', async () => {
-    await withRepo(async (root, versioning, a) => {
-      await writeFiles(a, { '.gitignore': '*.log\n' })
-      const first = await save(versioning, a)
-      const moved = await moveToC(root, versioning)
-      await writeFiles(moved, { '.gitignore': '*.log\n*.csv\n', 'data.csv': 'mine' })
-      await versioning.restore(moved, first)
-      expect(await read(path.join(moved, '.gitignore'))).toBe('*.log\n')
-      expect(await read(path.join(moved, 'data.csv'))).toBe('mine')
-    })
-  })
-
   test.each([false, true])(
-    'are never committed by a restore that stops ignoring them (moved: %s)',
+    'stop a restore whose older .gitignore would not ignore them (moved: %s)',
     async (move) => {
       await withRepo(async (root, versioning, a) => {
         await writeFiles(a, { '.gitignore': '*.log\n' })
         const first = await save(versioning, a)
         const project = move ? await moveToC(root, versioning) : a
-        const name = path.basename(project)
         await writeFiles(project, { '.gitignore': '*.csv\n', 'private.csv': 'secret' })
-        const { id } = await versioning.restore(project, first)
-        // The restored version is the version's tree, and nothing else.
-        expect(await git(root, 'rev-parse', `${id}:${name}`)).toBe(
-          await git(root, 'rev-parse', `${first}:A`),
-        )
-        expect(await git(root, 'status', '--porcelain', '--', name)).toBe(`?? ${name}/private.csv`)
+        await expectRefused(root, versioning, project, first, 'private.csv')
         expect(await read(path.join(project, 'private.csv'))).toBe('secret')
       })
     },
