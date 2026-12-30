@@ -546,7 +546,6 @@ object Dependencies {
   val scalameterVersion       = "0.21"
   val scalatestVersion        = "3.2.20"
   val sqliteVersion           = "3.53.4.0"
-  val tikaVersion             = "2.4.1"
   val typesafeConfigVersion   = "1.4.9"
   val junitVersion            = "4.13.2"
   val junitIfVersion          = "0.13.3"
