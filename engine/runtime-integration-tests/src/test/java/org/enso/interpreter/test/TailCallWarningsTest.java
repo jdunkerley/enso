@@ -7,8 +7,12 @@ import static org.junit.Assert.assertTrue;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.interop.InteropLibrary;
+import java.util.ArrayList;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.enso.common.MethodNames;
 import org.enso.common.RuntimeOptions;
 import org.enso.interpreter.node.callable.dispatch.LoopingCallOptimiserNodeGen;
@@ -34,6 +38,8 @@ public class TailCallWarningsTest {
           .build();
 
   private static Value module;
+  private static Value warnedFunction;
+  private static Value textsOfValue;
 
   @BeforeClass
   public static void initModule() {
@@ -67,6 +73,52 @@ public class TailCallWarningsTest {
                 g = warned "g" (x-> Warning.attach "result" x*2)
                 f = warned "f" (x-> @Tail_Call g x+1)
                 @Tail_Call f x
+
+            direct x =
+                h = warned "h" (x-> x * 2)
+                f = warned "f" (x-> @Tail_Call h x)
+                f x
+
+            direct_in_branch x =
+                h = warned "h" (x-> x * 2)
+                f = warned "f" (x-> @Tail_Call h x)
+                if x == 1 then f x else 0
+
+            type Cell
+                Value v
+
+                doubled self =
+                    h = warned "h" (x-> x * 2)
+                    @Tail_Call h self.v
+
+            direct_method x =
+                cell = warned "cell" (Cell.Value x)
+                cell.doubled
+
+            Cell.from (that:Integer) =
+                h = warned "h" Cell.Value
+                @Tail_Call h that
+
+            direct_conversion x =
+                number = warned "number" x
+                Cell.from number
+
+            chain x =
+                k = warned "k" (x-> x * 2)
+                h = warned "h" (x-> @Tail_Call k x)
+                g = warned "g" (x-> h x)
+                f = warned "f" (x-> g x)
+                f x
+
+            many_direct x =
+                g = many "g" (x-> x * 2) 8
+                f = many "f" (x-> @Tail_Call g x) 8
+                f x
+
+            hop_to_distinct f own x = @Tail_Call f own x
+
+            shared_first_hop =
+                warned "shared" (own-> x-> @Tail_Call own x)
 
             failing x =
                 g = warned "g" (x-> Error.throw "failed "+x.to_text)
@@ -102,11 +154,15 @@ public class TailCallWarningsTest {
                 result = fn x
                 result
             """);
+    warnedFunction = eval("name-> warned name (x-> x * 2)");
+    textsOfValue = eval("value-> texts value");
   }
 
   @AfterClass
   public static void disposeModule() {
     module = null;
+    warnedFunction = null;
+    textsOfValue = null;
   }
 
   private static Value eval(String expression) {
@@ -115,7 +171,10 @@ public class TailCallWarningsTest {
 
   /** The texts of the warnings of an expression's value. */
   private static Set<String> warningsOf(String expression) {
-    var texts = eval("texts (" + expression + ")");
+    return textsOf(eval("texts (" + expression + ")"));
+  }
+
+  private static Set<String> textsOf(Value texts) {
     var result = new TreeSet<String>();
     for (var i = 0L; i < texts.getArraySize(); i++) {
       assertTrue("Each warning is there once", result.add(texts.getArrayElement(i).asString()));
@@ -143,6 +202,66 @@ public class TailCallWarningsTest {
   @Test
   public void warningsOfTheHopsAndOfTheResult() {
     assertEquals(Set.of("f", "g", "result"), warningsOf("call warned_result 1"));
+  }
+
+  // without @Tail_Call: the tail call of `f` leaves through the call `f x`, which has warnings too
+  @Test
+  public void aCallInTailPosition() {
+    assertEquals(Set.of("f", "h"), warningsOf("call direct 1"));
+    assertEquals(2, eval("call direct 1").asInt());
+  }
+
+  @Test
+  public void aCallInABranch() {
+    assertEquals(Set.of("f", "h"), warningsOf("call direct_in_branch 1"));
+  }
+
+  @Test
+  public void aMethodOfAValueWithAWarning() {
+    assertEquals(Set.of("cell", "h"), warningsOf("call direct_method 1"));
+  }
+
+  @Test
+  public void aConversionOfAValueWithAWarning() {
+    assertEquals(Set.of("number", "h"), warningsOf("call direct_conversion 1"));
+  }
+
+  @Test
+  public void callsInTailPositionOfEachOther() {
+    assertEquals(Set.of("f", "g", "h", "k"), warningsOf("call chain 1"));
+  }
+
+  @Test
+  public void aCallInTailPositionOverTheLimit() {
+    assertEquals(LIMIT, warningsOf("call many_direct 1").size());
+    assertTrue(eval("Warning.limit_reached (call many_direct 1)").asBoolean());
+  }
+
+  // both threads start from the warnings of the same function
+  @Test
+  public void twoThreadsDoNotSeeEachOthersWarnings() throws Exception {
+    var hop = eval("f-> own-> x-> call (hop_to_distinct f own) x");
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      for (var round = 0; round < 2000; round++) {
+        var shared = eval("shared_first_hop");
+        var start = new CyclicBarrier(2);
+        var results = new ArrayList<Future<Set<String>>>();
+        for (var name : new String[] {"a", "b"}) {
+          var own = warnedFunction.execute(name);
+          results.add(
+              executor.submit(
+                  () -> {
+                    start.await();
+                    return textsOf(textsOfValue.execute(hop.execute(shared, own, 1)));
+                  }));
+        }
+        assertEquals("round " + round, Set.of("a", "shared"), results.get(0).get());
+        assertEquals("round " + round, Set.of("b", "shared"), results.get(1).get());
+      }
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
