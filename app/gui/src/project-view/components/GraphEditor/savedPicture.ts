@@ -25,21 +25,30 @@ export interface SavedNode extends Omit<PlacedNode, 'home'> {
  * pushes it gets a smaller gap or none; otherwise its saved place becomes its home. A gap only gets
  * smaller and a home is replaced once, so there is an end, with every node where it was saved.
  */
-export function solveSavedPicture(nodes: readonly SavedNode[]): Map<string, NodePlace> {
+export function solveSavedPicture(saved: readonly SavedNode[]): Map<string, NodePlace> {
+  const nodes = saved.map((node) =>
+    isFinitePoint(node.saved) ? node : { ...node, saved: UNPLACED },
+  )
   const solved = new Map(nodes.map((node) => [node.id, { ...node, home: firstHome(node) }]))
   const unmarked = nodes
     .filter(({ marked }) => !marked)
     .sort((a, b) => a.saved.y - b.saved.y || a.saved.x - b.saved.x || (a.id < b.id ? -1 : 1))
-  for (;;) {
+  for (let round = 0; ; round++) {
     const { places, pushes } = derivePushes([...solved.values()])
-    const wrong = unmarked.find(({ id, saved }) => !isSamePlace(places.get(id), saved))
-    if (!wrong) break
-    const node = solved.get(wrong.id)!
-    const canBePushedThere = node.home.x <= node.saved.x && node.home.y <= node.saved.y
-    const tooFar = pushes.filter((push) => push.of === wrong.id && isBeyond(push, node))
-    if (canBePushedThere && tooFar.length > 0)
-      solved.set(node.id, { ...node, contacts: weakened(node, tooFar, places, solved) })
-    else solved.set(node.id, { ...node, home: node.saved, earlier: node.home })
+    const wrong = unmarked.filter(({ id, saved }) => !isSamePlace(places.get(id), saved))
+    if (wrong.length === 0) break
+    const change = ({ id }: SavedNode) => {
+      const node = solved.get(id)!
+      const canBePushedThere = node.home.x <= node.saved.x && node.home.y <= node.saved.y
+      const tooFar = pushes.filter((push) => push.of === id && isBeyond(push, node))
+      return canBePushedThere && tooFar.length > 0 ?
+          { ...node, contacts: weakened(node, tooFar, places, solved) }
+        : { ...node, home: node.saved, earlier: node.home }
+    }
+    const changed = (round < SINGLE_ROUNDS ? wrong.slice(0, 1) : independent(wrong, pushes)).map(
+      change,
+    )
+    for (const node of changed) solved.set(node.id, node)
   }
   return new Map(
     unmarked.map(({ id }) => {
@@ -51,11 +60,29 @@ export function solveSavedPicture(nodes: readonly SavedNode[]): Map<string, Node
 
 type Solved = SavedNode & PlacedNode
 
+/**
+ * So many rounds change one node each, which keeps the most homes. A large graph with many moved nodes
+ * can take hundreds of rounds, of a few milliseconds each: the later ones change all the nodes they can.
+ */
+const SINGLE_ROUNDS = 50
+const UNPLACED: Point = { x: Infinity, y: Infinity }
+
+/** The wrong nodes that no other wrong node pushes; the topmost one, if there is none. */
+function independent(wrong: readonly SavedNode[], pushes: readonly Push[]): readonly SavedNode[] {
+  const ids = new Set(wrong.map(({ id }) => id))
+  const pushed = new Set(pushes.filter(({ by }) => ids.has(by)).map(({ of }) => of))
+  const free = wrong.filter(({ id }) => !pushed.has(id))
+  return free.length > 0 ? free : wrong.slice(0, 1)
+}
+
+function isFinitePoint({ x, y }: Point): boolean {
+  return Number.isFinite(x) && Number.isFinite(y)
+}
+
 /** Where the solution begins. A node that is not where the push put it was moved by something else. */
 function firstHome({ saved, marked, displaced }: SavedNode): Point {
   if (marked || !displaced || !isSamePlace(saved, displaced.at)) return saved
-  const { x, y } = displaced.home
-  return Number.isFinite(x) && Number.isFinite(y) ? displaced.home : saved
+  return isFinitePoint(displaced.home) ? displaced.home : saved
 }
 
 /** Whether the push takes the node past its saved place, by a pixel or more. */

@@ -114,6 +114,32 @@ describe('an old layout', () => {
     expect(places.unplaced).toMatchObject({ home: at(Infinity, Infinity), contacts: [] })
   })
 
+  test('the topmost node is looked at first: the ones below it may then be right', () => {
+    // `a` was moved off the place that its push gave it; `b` is where the push of `a` put it.
+    const nodes = [
+      saved('p', 100, 0),
+      saved('a', 100, 120, { ...OPEN, displaced: { home: at(100, 80), at: at(100, 120) } }),
+      saved('b', 150, 320, { ...OPEN, displaced: { home: at(150, 200), at: at(150, 320) } }),
+    ]
+    const { a, b } = solve(...nodes)
+    expect(a).toMatchObject({ home: at(100, 120), earlier: at(100, 80) })
+    expect(b).toEqual({ home: at(150, 200), contacts: [{ id: 'a', gap: 18 }], earlier: undefined })
+  })
+
+  test('a saved place that is no number is none', () => {
+    const { a, n } = solve(saved('a', NaN, 0, OPEN), saved('n', 0, 70), saved('b', 0, -Infinity))
+    expect(a).toEqual({ home: at(Infinity, Infinity), contacts: [], earlier: undefined })
+    expect(n).toMatchObject({ home: at(0, 70), contacts: [] })
+  })
+
+  test('a gap is a whole number, and never keeps more distance than there was', () => {
+    const contactBelow = (bottom: number, y: number) =>
+      solve(saved('p', 0, 0, { open: true, size: at(200, bottom) }), saved('n', 0, y)).n!.contacts
+    expect(contactBelow(181.6, 190)).toEqual([{ id: 'p', gap: 8 }])
+    expect(contactBelow(182, 182)).toEqual([{ id: 'p', gap: 0 }])
+    expect(contactBelow(182.4, 182)).toEqual([{ id: 'p', gap: null }])
+  })
+
   test('marked nodes are not solved, but push the others', () => {
     const home = saved('m', 0, 70, { marked: true, contacts: [{ id: 'p', gap: 5 }] })
     const nodes = [saved('p', 0, 0, OPEN), home, saved('n', 0, 214)]
@@ -126,13 +152,15 @@ describe('an old layout', () => {
   })
 })
 
+/** `RUNS=2000` for the long run. */
 const RUNS = Number(process.env['RUNS'] ?? 300)
+const TIME_LIMIT = 5_000 + 20 * RUNS
 
 /** A graph as today's layout leaves it, and as it is read from the file. */
 function oldGraph(
   random: SeededRandom,
   steps: 'opened' | 'opened and moved',
-  makeNodes = randomColumns,
+  makeNodes: (random: SeededRandom) => PushNode[] = randomColumns,
 ) {
   const { int } = random
   const nodes: PushNode[] = makeNodes(random)
@@ -174,74 +202,94 @@ function closeAllToday(today: LayoutNode[], nodes: readonly PlacedNode[]): Layou
 }
 
 describe.each(['opened', 'opened and moved'] as const)('random old graphs, %s', (steps) => {
-  test('look as they were saved, and nodes go home as often as today', () => {
-    const random = seededRandom(44)
-    let pushed = 0
-    const home = { derived: 0, today: 0 }
+  test(
+    'look as they were saved, and nodes go home as often as today',
+    () => {
+      const random = seededRandom(44)
+      let pushed = 0
+      const home = { derived: 0, today: 0 }
+      for (let run = 0; run < RUNS; run++) {
+        const { read, today } = oldGraph(random, steps)
+        const nodes = converted(read)
+        const picture = drawn(nodes)
+        for (const { id, saved } of read)
+          expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
+        const after = drawn(closeAll(nodes))
+        const afterToday = todaysPlaces(closeAllToday(today, nodes))
+        for (const { id, displaced } of read) {
+          if (!displaced) continue
+          pushed++
+          if (isSamePlace(after.get(id), displaced.home)) home.derived++
+          if (isSamePlace(afterToday.get(id), displaced.home)) home.today++
+        }
+      }
+      if (process.env['RUNS']) console.log(steps, home, 'of', pushed)
+      expect(pushed).toBeGreaterThan(RUNS)
+      expect(home.derived / pushed).toBeGreaterThan(home.today / pushed - 0.01)
+    },
+    TIME_LIMIT,
+  )
+
+  test(
+    'half converted, keep the homes of the marked nodes, and the places of the others',
+    () => {
+      const random = seededRandom(45)
+      for (let run = 0; run < RUNS; run++) {
+        const { read } = oldGraph(random, steps)
+        const places = solveSavedPicture(read)
+        const half = read.map((node) => {
+          if (random.random() < 0.5) return node
+          const { home, contacts, earlier } = places.get(node.id)!
+          return { ...node, saved: home, contacts, earlier, marked: true }
+        })
+        const nodes = converted(half)
+        const picture = drawn(nodes)
+        for (const [i, { id, marked, saved }] of half.entries())
+          if (marked) expect(nodes[i]!.home).toEqual(saved)
+          else expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
+      }
+    },
+    TIME_LIMIT,
+  )
+})
+
+test(
+  'a crowd looks as it was saved too, in whatever order its nodes are read',
+  () => {
+    const random = seededRandom(46)
     for (let run = 0; run < RUNS; run++) {
-      const { read, today } = oldGraph(random, steps)
-      const nodes = converted(read)
-      const picture = drawn(nodes)
+      const { read } = oldGraph(random, 'opened and moved', randomCrowd)
+      const picture = drawn(converted(read))
       for (const { id, saved } of read)
         expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
-      const after = drawn(closeAll(nodes))
-      const afterToday = todaysPlaces(closeAllToday(today, nodes))
-      for (const { id, displaced } of read) {
-        if (!displaced) continue
-        pushed++
-        if (isSamePlace(after.get(id), displaced.home)) home.derived++
-        if (isSamePlace(afterToday.get(id), displaced.home)) home.today++
-      }
+      const reversed = Object.fromEntries(solveSavedPicture([...read].reverse()))
+      expect(reversed, `run ${run}`).toEqual(Object.fromEntries(solveSavedPicture(read)))
     }
-    if (process.env['RUNS']) console.log(steps, home, 'of', pushed)
-    expect(pushed).toBeGreaterThan(RUNS)
-    expect(home.derived / pushed).toBeGreaterThan(home.today / pushed - 0.01)
-  })
+  },
+  TIME_LIMIT,
+)
 
-  test('half converted, keep the homes of the marked nodes, and the places of the others', () => {
-    const random = seededRandom(45)
-    for (let run = 0; run < RUNS; run++) {
-      const { read } = oldGraph(random, steps)
-      const places = solveSavedPicture(read)
-      const half = read.map((node) => {
-        if (random.random() < 0.5) return node
-        const { home, contacts, earlier } = places.get(node.id)!
-        return { ...node, saved: home, contacts, earlier, marked: true }
-      })
-      const nodes = converted(half)
-      const picture = drawn(nodes)
-      for (const [i, { id, marked, saved }] of half.entries())
-        if (marked) expect(nodes[i]!.home).toEqual(saved)
-        else expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
-    }
+test('500 nodes that all have to be changed are solved in a moment', () => {
+  // Each was pushed by something that is gone. A round for each node would draw the graph 500 times.
+  const read = Array.from({ length: 500 }, (_, i) => {
+    const place = at((i % 5) * 300, 70 * i)
+    const displaced = { home: at(place.x, place.y - 10), at: place }
+    return saved(`${i}`, place.x, place.y, { displaced, ...(i % 25 === 0 ? OPEN : {}) })
   })
-})
-
-test('a crowd looks as it was saved too, in whatever order its nodes are read', () => {
-  const random = seededRandom(46)
-  for (let run = 0; run < RUNS; run++) {
-    const { read } = oldGraph(random, 'opened and moved', randomCrowd)
-    const picture = drawn(converted(read))
-    for (const { id, saved } of read)
-      expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
-    const reversed = Object.fromEntries(solveSavedPicture([...read].reverse()))
-    expect(reversed, `run ${run}`).toEqual(Object.fromEntries(solveSavedPicture(read)))
+  const timeOf = (action: () => void) => {
+    const start = performance.now()
+    action()
+    return performance.now() - start
   }
-})
-
-test('500 nodes with 10 open are solved in a moment', () => {
-  const random = seededRandom(6)
-  const nodes = randomColumns(random, 500)
-  let today = todaysNodes(nodes)
-  const all = nodes.map((n, i) => (i % 50 === 0 ? opened(n, randomContent(random)) : n))
-  for (const { id, open, size } of all) if (open) today = resizeToday(today, id, size)
-  const read = all.map(({ home: _, ...node }, i) => {
-    const { pos, displaced } = today[i]!
-    return { ...node, saved: pos, displaced, marked: false }
+  let nodes: PlacedNode[] = []
+  const time = timeOf(() => (nodes = converted(read)))
+  const picture = drawn(nodes)
+  for (const { id, saved } of read) expect(isSamePlace(picture.get(id), saved), id).toBe(true)
+  // Compared with the time to draw the graph, which a busy machine makes longer as well.
+  const drawnTwoHundredTimes = timeOf(() => {
+    for (let i = 0; i < 200; i++) drawn(nodes)
   })
-  const start = performance.now()
-  solveSavedPicture(read)
-  const time = performance.now() - start
-  if (process.env['RUNS']) console.log('500 nodes solved in', time.toFixed(0), 'ms')
-  expect(time).toBeLessThan(2000)
+  if (process.env['RUNS'])
+    console.log('500 nodes:', time, 'ms, drawn 200 times:', drawnTwoHundredTimes)
+  expect(time).toBeLessThan(drawnTwoHundredTimes)
 })
