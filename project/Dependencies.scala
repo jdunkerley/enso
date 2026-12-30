@@ -552,7 +552,7 @@ object Dependencies {
   val junitVersion            = "4.13.2"
   val junitIfVersion          = "0.13.3"
   val hamcrestVersion         = "1.3"
-  val netbeansApiVersion      = "RELEASE180"
+  val netbeansApiVersion      = "RELEASE320"
   val opencvVersion           = "4.9.0-0"
   val fansiVersion            = "0.5.1"
   // httpclient and httpcore are versioned separately upstream (4.5.x / 4.4.x).

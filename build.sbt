@@ -2921,7 +2921,7 @@ lazy val `runtime-integration-tests` =
             (`text-buffer` / javaModuleName).value,
             (`semver` / javaModuleName).value,
             "truffle.tck.tests",
-            "org.openide.util.lookup.RELEASE180",
+            "org.openide.util.lookup.RELEASE320",
             "ch.qos.logback.classic",
             (`logging-service-logback` / Compile / javaModuleName).value,
             (`logging-service-logback` / Test / javaModuleName).value
