@@ -73,18 +73,21 @@ async function setup() {
   const undo = module.undoManager.manager
   /** What `joined` measures while it is in rows, its nested call on one line. */
   let openSize = OPEN
+  /** Whether the rows are drawn: only a call that shows an argument has any. */
+  const drawnInRows = (name: Name) =>
+    store.isInRows(nodeId(name)) && store.nodeShowsArguments.get(nodeId(name))
   const nestedOpen = () => savedCallOpen(mod.get(id('nested')))
   const rowsSize = () => (nestedOpen() ? openSize.add(new Vec2(0, 56)) : openSize)
   const joined = nodeId('joined')
   const measure = (name: Name, size: Vec2) => {
     // What `GraphNode` reports: the size, and how the node was drawn when it was measured.
-    store.nodeMeasuredInRows.set(nodeId(name), store.isInRows(nodeId(name)))
+    store.nodeMeasuredInRows.set(nodeId(name), drawnInRows(name))
     store.nodeBareSizes.set(nodeId(name), size)
   }
   /** Draw and measure what has changed. */
   const settle = async () => {
     await nextTick()
-    measure('joined', store.isInRows(joined) ? rowsSize() : LINE)
+    measure('joined', drawnInRows('joined') ? rowsSize() : LINE)
     measure('gross', store.isInRows(nodeId('gross')) ? new Vec2(160, 88) : new Vec2(160, 32))
     await nextTick()
     await nextTick()
@@ -354,6 +357,36 @@ test(
     }
   },
 )
+
+test('an open node that is no call any more lets its neighbours back; undone, they are pushed again', async () => {
+  const { store, joined, module, step, toggle, undoStep, redoStep, state, clear } = await setup()
+  const closed = state()
+  await toggle(true)
+  const opened = state()
+  const setCall = (isCall: boolean) =>
+    isCall ? store.nodeShowsArguments.add(joined) : store.nodeShowsArguments.delete(joined)
+  await step(() => {
+    setCall(false)
+    module.edit((edit: Ast.MutableModule) => {
+      edit
+        .getVersion(store.db.nodeIdToNode.get(joined)!.rootExpr)
+        .updateValue(() => Ast.parseExpression('42', edit)!)
+      return { ok: true, value: undefined }
+    })
+  })
+  // The choice is kept, for when it is a call again.
+  expect(state()).toMatchObject({ below: closed.below, right: closed.right, open: true })
+  setCall(true)
+  await undoStep()
+  expect(state()).toEqual(opened)
+  expect(clear()).toBe(true)
+  setCall(false)
+  await redoStep()
+  expect(state().below).toEqual(closed.below)
+  setCall(true)
+  await undoStep()
+  expect(state()).toEqual(opened)
+})
 
 test('a node opened by another client moves nothing here', async () => {
   const { store, joined, module, mod, state, step } = await setup()

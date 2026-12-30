@@ -91,6 +91,31 @@ test('a line with a connected row stands clear of the frame’s edge while it is
   expect(saved('first')).toBe(2)
 })
 
+test('an edge dragged over a row has its lane, and moves nothing until it is dropped', async () => {
+  const { store, nodeId, mod, id, x } = await setup()
+  let literal: Ast.AstId | undefined
+  Ast.visitRecursive(mod.get(id('second')), (ast) => {
+    if (ast instanceof Ast.NumericLiteral) literal = ast.id
+  })
+  assert(literal != null)
+  store.addPortInstance(
+    literal,
+    new PortViewInstance(
+      shallowRef(new Rect(Vec2.Zero, new Vec2(20, 24))),
+      ref(undefined),
+      nodeId('second'),
+      () => Ok(),
+      ref<ArgumentRow | undefined>({ id: literal, entryY: 44 }),
+    ),
+  )
+  await nextTick()
+  expect(x('second')).toBe(2)
+  store.draggedOverPort = literal
+  await nextTick()
+  expect(store.rowLane(nodeId('second'), literal)).toBe(0)
+  expect(x('second')).toBe(2)
+})
+
 test('a drag of a shifted line starts where it is drawn and saves where it is dropped', async () => {
   const { store, nodeId, x, saved } = await setup()
   const first = nodeId('first')

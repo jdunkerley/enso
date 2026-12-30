@@ -249,6 +249,31 @@ test('opened again by undoing its closing, it is where the graph stands', async 
   expect(relayout.laidOutSize(A)).toEqual(ROWS)
 })
 
+test('a node that leaves the graph and comes back at its size moves nothing', async () => {
+  const { nodes, relayout, layouts, toggle, measure } = setup()
+  await toggle(true, A)
+  await measure(A, ROWS)
+  // The user enters a function, and comes back.
+  const node = nodes.get(A)!
+  nodes.delete(A)
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(5000)
+  layouts.length = 0
+  nodes.set(A, { ...node, size: undefined })
+  await nextTick()
+  await measure(A, ROWS)
+  expect(layouts).toEqual([])
+  expect(relayout.laidOutSize(A)).toEqual(ROWS)
+  // At another size it is laid out for the difference.
+  nodes.delete(A)
+  await nextTick()
+  layouts.length = 0
+  nodes.set(A, { ...node, size: undefined })
+  await nextTick()
+  await measure(A, new Vec2(200, 148))
+  expect(layouts).toEqual([{ sizes: { a: new Vec2(200, 148) }, old: { a: ROWS }, how: 'derived' }])
+})
+
 test('closed by an undo, what it still pushes is released', async () => {
   const { relayout, layouts, toggle, measure, restore } = setup()
   await toggle(true, A)
@@ -328,4 +353,17 @@ test('a width that only selecting changes pushes nothing, wider or narrower', as
   await vi.advanceTimersByTimeAsync(2 * SELECTION_SETTLE_MS)
   await measure(A, new Vec2(300, 148))
   expect(layouts.map(({ sizes }) => sizes['a'])).toEqual([new Vec2(200, 148), new Vec2(260, 148)])
+})
+
+test('a width that an edit makes right after a selection is the node’s own', async () => {
+  const { nodes, relayout, layouts, toggle, measure } = setup()
+  await toggle(true, A)
+  await measure(A, ROWS)
+  layouts.length = 0
+  nodes.get(A)!.selected = true
+  await nextTick()
+  await measure(A, new Vec2(240, 120))
+  relayout.edited()
+  await measure(A, new Vec2(400, 120))
+  expect(layouts.map(({ sizes }) => sizes['a'])).toEqual([new Vec2(360, 120)])
 })

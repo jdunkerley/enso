@@ -853,7 +853,7 @@ export function createGraphStore(
       const laidOut = rowsRelayout.laidOutSize(id)
       const size = laidOut ?? bareSizeOf(id)
       // Laid out for its rows, but not yet for any size of them: it grows from one line.
-      return laidOut == null && size && isInRows(id) && layingOutRows?.has(id) ?
+      return laidOut == null && size && drawsInRows(id) && layingOutRows?.has(id) ?
           new Vec2(size.x, BODY_ROW_HEIGHT)
         : size
     },
@@ -891,7 +891,7 @@ export function createGraphStore(
   /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
   function* openNodes(): Generator<NodeId> {
     for (const [id, node] of db.nodeIdToNode.entries())
-      if (node.frameHost == null && node.position.isFinite() && isInRows(id)) yield id
+      if (node.frameHost == null && node.position.isFinite() && drawsInRows(id)) yield id
   }
 
   /**
@@ -901,7 +901,7 @@ export function createGraphStore(
   function bareSizeOf(id: NodeId): Vec2 | undefined {
     const size = nodeState.nodeBareSizes.get(id)
     if (!size || !nodeState.nodeMeasuredInRows.get(id)) return size
-    return isInRows(id) && openingFrame !== id ? size : new Vec2(size.x, BODY_ROW_HEIGHT)
+    return drawsInRows(id) && openingFrame !== id ? size : new Vec2(size.x, BODY_ROW_HEIGHT)
   }
 
   /**
@@ -921,7 +921,7 @@ export function createGraphStore(
         // With a layout of its own already there, a node pushes nothing new.
         [...sizes.values()].some((size) => size != null),
       )
-      for (const [id, size] of sizes) rowsRelayout.record(id, isInRows(id) ? size : undefined)
+      for (const [id, size] of sizes) rowsRelayout.record(id, drawsInRows(id) ? size : undefined)
       return moved
     } finally {
       layingOutRows = undefined
@@ -931,9 +931,9 @@ export function createGraphStore(
   // An open node makes room as an open frame does, for all of its own size: see `useRowsRelayout`.
   const rowsRelayout = useRowsRelayout({
     openNodes,
-    isOpen: (id) => (db.nodeIdToNode.has(id) ? isInRows(id) : undefined),
+    isOpen: (id) => (db.nodeIdToNode.has(id) ? drawsInRows(id) : undefined),
     measuredSize: (id) =>
-      nodeState.nodeMeasuredInRows.get(id) === isInRows(id) ?
+      nodeState.nodeMeasuredInRows.get(id) === drawsInRows(id) ?
         nodeState.nodeBareSizes.get(id)
       : undefined,
     isSettled: (id) => {
@@ -995,6 +995,14 @@ export function createGraphStore(
    */
   function isInRows(nodeId: NodeId): boolean {
     return db.nodeIdToNode.get(nodeId)?.argumentRows === true && db.getOpenNodeFrame(nodeId) == null
+  }
+
+  /**
+   * Whether the node has rows: it is open, and it is a call that shows an argument. An open node
+   * keeps its choice while something else is written in it, and is laid out as any other then.
+   */
+  function drawsInRows(nodeId: NodeId): boolean {
+    return isInRows(nodeId) && nodeState.nodeShowsArguments.get(nodeId)
   }
 
   /**
@@ -1551,7 +1559,10 @@ export function createGraphStore(
   watchEffect(() => {
     for (const nodeId of [...laneWidths.keys()])
       if (!connectedRows.value.has(nodeId)) laneWidths.delete(nodeId)
-    for (const [nodeId, { lanes }] of connectedRows.value) {
+    for (const [nodeId, { rows }] of connectedRows.value) {
+      // Not for an edge that is only dragged over a row: the node would move from under it.
+      const connected = [...rows.values()].flatMap(({ row, edge }) => (edge ? [row] : []))
+      const lanes = assignLanes(connected)
       const width = lanesWidth(Math.max(0, ...[...lanes.values()].map((lane) => lane + 1)))
       if (laneWidths.get(nodeId) !== width) laneWidths.set(nodeId, width)
     }
@@ -2144,6 +2155,7 @@ export function createGraphStore(
     rowLane,
     rowEnds,
     isInRows,
+    drawsInRows,
     canOpenRows,
     setArgumentRows,
     toggleArgumentRows,

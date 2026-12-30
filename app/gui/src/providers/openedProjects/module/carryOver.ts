@@ -1,4 +1,5 @@
 /** @file What a module carries over a replacement of its ydoc server session, and how it is put back. */
+import { ARGUMENT_ROWS_KEY } from '$/providers/openedProjects/graph/argumentRows'
 import { equalityDeep } from 'lib0/function'
 import { type Ast, type MutableAst, type NodeMetadataFields, printWithSpans } from 'ydoc-shared/ast'
 import { applyTextEdits, textChangeToEdits } from 'ydoc-shared/util/data/text'
@@ -21,7 +22,10 @@ export type CarriedNodeMetadata = Pick<
   | 'frameCall'
   | 'frameSize'
   | 'argumentRows'
->
+> & {
+  /** Whether a nested call is in rows: the call's `ArgumentRows` widget metadata. */
+  callRows?: unknown
+}
 const CARRIED_METADATA_KEYS = [
   'position',
   'visualization',
@@ -32,7 +36,7 @@ const CARRIED_METADATA_KEYS = [
   'frameCall',
   'frameSize',
   'argumentRows',
-] as const satisfies readonly (keyof CarriedNodeMetadata)[]
+] as const satisfies readonly (keyof NodeMetadataFields)[]
 
 /**
  * An AST that had node metadata when the snapshot was taken. It is found again by its external id,
@@ -183,6 +187,11 @@ function carriedMetadata(ast: Ast): CarriedNodeMetadata | undefined {
       any = true
     }
   }
+  const callRows = ast.widgetMetadata(ARGUMENT_ROWS_KEY)
+  if (callRows != null) {
+    metadata.callRows = callRows
+    any = true
+  }
   return any ? metadata : undefined
 }
 
@@ -282,6 +291,7 @@ function normalized(metadata: CarriedNodeMetadata): CarriedNodeMetadata {
   for (const key of CARRIED_METADATA_KEYS) {
     if (metadata[key] != null) Object.assign(result, { [key]: metadata[key] })
   }
+  if (metadata.callRows != null) result.callRows = metadata.callRows
   return result
 }
 
@@ -311,6 +321,9 @@ export function applySavedAsts(
       for (const key of CARRIED_METADATA_KEYS)
         Object.assign(metadata, { [key]: change.metadata[key] })
       change.node.setNodeMetadata(metadata)
+      const { callRows } = change.metadata
+      if (callRows != null) change.node.setWidgetMetadata(ARGUMENT_ROWS_KEY, callRows)
+      else change.node.mutableWidgetsMetadata().delete(ARGUMENT_ROWS_KEY)
     }
   }
   return changes.filter((change) => change.metadata != null).length

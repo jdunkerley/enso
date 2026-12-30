@@ -294,7 +294,7 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 })
 
 const expanded = toRef(() => props.node.isExpanded)
-const inRows = computed(() => graph.isInRows(nodeId.value))
+const inRows = computed(() => graph.drawsInRows(nodeId.value))
 /**
  * The menu hangs from the node's first line, and its lower arm is where the edge into the first row
  * ends: with an edge there, the menu stands further left.
@@ -849,7 +849,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :conditionalPorts="props.node.conditionalPorts"
           :showDetails="detailedView"
           :expanded="expanded"
-          :argumentRows="inRows"
+          :argumentRows="graph.isInRows(nodeId)"
         />
         <ResizeHandles
           v-if="isExpanded && !openFrameLayout && !inRows"

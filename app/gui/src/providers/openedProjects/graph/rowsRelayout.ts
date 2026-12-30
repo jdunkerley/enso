@@ -89,6 +89,9 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
     return !movedOffStack.has(id) && Date.now() - restoredAt <= RESTORED_MS + waited
   }
 
+  /** The size nodes were laid out with when they left the graph: the user entered a function. */
+  const left = new Map<NodeId, Vec2>()
+
   const seenOpen = new Set<NodeId>()
   /**
    * The open nodes, and those that are no longer but not measured on one line yet: how wide they are
@@ -112,10 +115,18 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
     layOut(changes) {
       const moving = new Map<NodeId, Vec2 | undefined>()
       for (const [id, size] of changes) {
-        const old = relayout.laidOutSize(id)
+        let old = relayout.laidOutSize(id)
+        if (size == null && old && deps.isOpen(id) === undefined) left.set(id, old)
+        else if (size && !old && left.has(id)) {
+          // Back: the nodes around it are where they were.
+          old = left.get(id)!
+          relayout.record(id, old)
+          left.delete(id)
+        }
         const isWhereItStands =
           size != null &&
-          (isRestored(id, old, size) ||
+          ((old != null && near(old, size)) ||
+            isRestored(id, old, size) ||
             (old != null && !arrival.hasEnded(id) && arrival.isArriving(id, old, size)))
         if (isWhereItStands) relayout.record(id, size)
         else moving.set(id, size)
@@ -201,6 +212,7 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
         const old = laidOutSize(id) ?? deps.measuredSize(id)
         const earlier = pending.get(id)?.action
         pending.set(id, { old, open, action })
+        left.delete(id)
         // Taken over from an action not drawn yet: the steps overlap, and are one.
         earlier?.nodes.delete(id)
         if (earlier?.nodes.size === 0) finish(earlier)
@@ -209,7 +221,10 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
     /** To be called when an undo or redo has changed the graph. */
     restored: () => void (restoredAt = Date.now()),
     /** The user changed the code: what is measured from here on is theirs. */
-    edited: arrival.endAll,
+    edited() {
+      arrival.endAll()
+      sizes.endSelecting()
+    },
   }
 }
 
@@ -287,6 +302,10 @@ function useSizesWithoutSelection(
         node.extraWidth = measured.x - node.size.x
       node.size = new Vec2(measured.x - node.extraWidth, measured.y)
       return node.size
+    },
+    /** What changes from here on is not for the selection. */
+    endSelecting() {
+      for (const node of nodes.values()) node.changedAt = -Infinity
     },
   }
 }
