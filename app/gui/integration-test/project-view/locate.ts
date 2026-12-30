@@ -120,6 +120,31 @@ export function frameToggle(node: Locator) {
 export function frameSummary(node: Locator) {
   return node.getByTestId('frame-summary')
 }
+
+// === Argument rows ===
+
+/** The arguments of a node, or of a call in it, that are drawn on a line each. */
+export function argumentRows(node: Locator) {
+  return node.getByTestId('argument-row')
+}
+/** The line of the argument named `name`, at any depth. */
+export function argumentRow(node: Locator, name: string) {
+  return argumentRows(node).filter({
+    has: node.page().getByTestId('argument-row-name').getByText(name, { exact: true }),
+  })
+}
+/** The parameter's name on a line, with what stands beside it. */
+export function argumentRowName(row: Locator) {
+  return row.getByTestId('argument-row-name').first()
+}
+/** The argument's value on a line. */
+export function argumentRowValue(row: Locator) {
+  return row.getByTestId('argument-row-value').first()
+}
+/** The arrows that open and close argument rows: the node's own comes first when it is open. */
+export function argumentRowsToggle(node: Locator) {
+  return node.getByTestId('toggle-argument-rows')
+}
 /** Whether the element with the keyboard focus is inside one of `locator`'s elements. */
 export function containsFocus(locator: Locator): Promise<boolean> {
   return locator.evaluateAll((elements) =>

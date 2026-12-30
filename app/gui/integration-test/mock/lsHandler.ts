@@ -179,10 +179,51 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
   }
 }
 
+/**
+ * What the project's metadata holds for the nodes of the mock project, as `binding`: where a node
+ * is, whether its arguments are in rows, the height the user gave it, and which of its nested calls
+ * (by their code) are open. As with {@link setMockOpenFrames}, it is set once the code is read.
+ */
+let mockNodeStates: MockNodeState[] = []
+export interface MockNodeState {
+  binding: string
+  position?: { x: number; y: number }
+  argumentRows?: boolean
+  height?: number
+  openCalls?: string[]
+}
+
+/** Give the nodes of the mock project this saved state when it loads, until restored. */
+export function setMockNodeStates(states: MockNodeState[]) {
+  mockNodeStates = states
+}
+
+function applyMockNodeStates(mod: Ast.MutableModule) {
+  const root = mod.root()
+  if (!root) return
+  const byBinding = new Map(mockNodeStates.map((state) => [state.binding, state]))
+  const lines: [Ast.AstId, MockNodeState][] = []
+  Ast.visitRecursive(root, (ast) => {
+    const state = ast instanceof Ast.Assignment ? byBinding.get(ast.pattern.code()) : undefined
+    if (state && ast instanceof Ast.Assignment) lines.push([ast.expression.id, state])
+  })
+  for (const [id, { position, argumentRows, height, openCalls }] of lines) {
+    const expression = mod.get(id)
+    const metadata = expression.mutableNodeMetadata()
+    if (position) metadata.set('position', { ...position, ...(height ? { h: height } : {}) })
+    if (argumentRows) metadata.set('argumentRows', true)
+    Ast.visitRecursive(expression, (ast) => {
+      if (openCalls?.includes(ast.code()) && ast instanceof Ast.App)
+        mod.get(ast.id).setWidgetMetadata('ArgumentRows', { open: true })
+    })
+  }
+}
+
 /** Serve the standard mock `Main.enso`, no declared types and no load failures again. */
 export function restoreMockMainFile() {
   mainFileOverride = undefined
   mockOpenFrames = []
+  mockNodeStates = []
   mockPublicTypes = []
   mockLoadFailures = []
   mockEditionCheck = undefined
@@ -1753,7 +1794,10 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
     if (fileContents) {
       const mod = new Ast.MutableModule(doc)
       mod.syncToCode(fileContents)
-      if (room === 'mock-Main.enso') applyMockOpenFrames(mod)
+      if (room === 'mock-Main.enso') {
+        applyMockOpenFrames(mod)
+        applyMockNodeStates(mod)
+      }
       mockModuleDocs.add(doc)
       if (room === 'mock-Main.enso') {
         // An edit of the code (not of metadata) is an execution of the contexts that sample.

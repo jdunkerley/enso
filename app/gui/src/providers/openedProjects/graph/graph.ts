@@ -42,6 +42,7 @@ import { useCallbackRegistry } from '$/utils/data/callbacks'
 import { proxyRefs, useWatchContext } from '$/utils/reactivity'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
 import { inferPrefixFromAst, typeToPrefix } from '@/composables/nodeCreation'
+import type { ArgumentRow } from '@/providers/argumentRow'
 import { portAstId, type PortId } from '@/providers/portInfo'
 import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -154,6 +155,8 @@ export class PortViewInstance {
     public expectedType: Ref<Typename | undefined>,
     public nodeId: NodeId,
     public onUpdate: UpdateHandler,
+    /** The line of its open node the port is on; `undefined` on the first line, or on one line. */
+    public row: Readonly<Ref<ArgumentRow | undefined>> = ref(undefined),
   ) {
     markRaw(this)
   }
@@ -889,6 +892,14 @@ export function createGraphStore(
     })
   }
 
+  /**
+   * Whether the node's arguments are drawn in rows: it is open, and no function frame hangs from it
+   * (a frame hangs from the node's single line).
+   */
+  function isInRows(nodeId: NodeId): boolean {
+    return db.nodeIdToNode.get(nodeId)?.argumentRows === true && db.getOpenNodeFrame(nodeId) == null
+  }
+
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
     setNodeMetadata(
       nodeId,
@@ -1339,6 +1350,11 @@ export function createGraphStore(
    */
   function getPortRelativeRect(id: PortId): Rect | undefined {
     return getPortPrimaryInstance(id)?.rect.value
+  }
+
+  /** The line a drawn port is on; `undefined` on the node's first line or a closed node. */
+  function getPortRow(id: PortId): ArgumentRow | undefined {
+    return getPortPrimaryInstance(id)?.row.value
   }
 
   function getPortExpectedType(id: PortId): Typename | undefined {
@@ -1908,6 +1924,8 @@ export function createGraphStore(
     addPortInstance,
     removePortInstance,
     getPortRelativeRect,
+    getPortRow,
+    isInRows,
     getPortExpectedType,
     getPortNodeId,
     getOutputPortNodeId,

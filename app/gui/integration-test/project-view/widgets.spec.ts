@@ -2551,7 +2551,8 @@ test.describe('Kind picker', () => {
   const list = (page: Page) => new DropDownLocator(page.locator('body'))
   /** The argument's name, and the chip directly after it (in front of the value). */
   const argumentName = (node: Locator) => node.locator('.WidgetArgumentName > .name')
-  const chipAfterName = (node: Locator) => node.locator('.WidgetArgumentName > .name + .KindChip')
+  const chipAfterName = (node: Locator) =>
+    node.locator('.WidgetArgumentName > .name + .value > .KindChip')
 
   test('Integer | Nothing: unselected shows only the icon, which does not open anything', async ({
     editorPage,

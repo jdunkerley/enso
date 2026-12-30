@@ -1,5 +1,5 @@
 /** @file Which calls of a node are drawn with their arguments in rows. */
-import type { Ast } from '@/util/ast'
+import { Ast } from '@/util/ast'
 
 /** The key of the widget metadata holding whether a nested call is in rows. */
 export const ARGUMENT_ROWS_KEY = 'ArgumentRows'
@@ -33,4 +33,28 @@ export function inRows(context: RowContext): boolean {
 export function savedCallOpen(ast: Ast.Ast): boolean {
   const state = ast.widgetMetadata(ARGUMENT_ROWS_KEY)
   return typeof state === 'object' && state != null && 'open' in state && state.open === true
+}
+
+/**
+ * The call that `call` is an argument of, written there directly (parentheses and a type annotation
+ * aside): the expression of the whole call. `undefined` for anything held by something else: a
+ * list, an operator, another call's `self`. Those are drawn on one line, and so is what they hold.
+ */
+export function holdingCall(call: Ast.Ast): Ast.AstId | undefined {
+  let held = call
+  let holder = held.parent()
+  while (
+    holder instanceof Ast.Group ||
+    (holder instanceof Ast.TypeAnnotated && holder.expression.id === held.id)
+  ) {
+    held = holder
+    holder = holder.parent()
+  }
+  if (!(holder instanceof Ast.App) || holder.argument.id !== held.id) return undefined
+  let whole: Ast.App = holder
+  for (;;) {
+    const outer = whole.parent()
+    if (!(outer instanceof Ast.App) || outer.function.id !== whole.id) return whole.id
+    whole = outer
+  }
 }

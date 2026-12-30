@@ -19,6 +19,7 @@ import { useKindImports } from '@/components/GraphEditor/widgets/WidgetKindPicke
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
+import { injectArgumentRow } from '@/providers/argumentRow'
 import type { PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
@@ -28,6 +29,7 @@ import { isAstId, MutableModule } from 'ydoc-shared/ast'
 const props = defineProps(widgetProps(widgetDefinition))
 const project = useCurrentProject()
 const tree = injectWidgetTree()
+const argumentRow = injectArgumentRow(true)
 
 function doEdit(editFn: (ast: Ast.MutableVector, edit: Ast.MutableModule) => void) {
   project.module.value.edit((edit) => {
@@ -218,6 +220,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
       :items="value"
       axis="x"
       :showHandles="tree.showDetails"
+      :keepHandlesRoom="argumentRow?.row.value != null"
       :getKey="(ast) => ast.id"
       dragMimeType="application/x-enso-ast-node"
       :toPlainText="Ast.serializeExpression"

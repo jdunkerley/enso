@@ -1,5 +1,6 @@
 import {
   ARGUMENT_ROWS_KEY,
+  holdingCall,
   inRows,
   savedCallOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
@@ -44,4 +45,23 @@ test('a nested call is open only when saved so; anything malformed is closed', (
   call.deleteWidgetMetadata(ARGUMENT_ROWS_KEY)
   expect(savedCallOpen(call)).toBe(false)
   expect(call.widgetsMetadata().has(ARGUMENT_ROWS_KEY)).toBe(false)
+})
+
+test.each([
+  ['an argument', 'f (g x) y', 'f (g x) y'],
+  ['a named argument of a longer call', 'f 1 on=(g x) by=2', 'f 1 on=(g x) by=2'],
+  ['an argument of a nested call', 'f 1 (h (g x) 2)', 'h (g x) 2'],
+  ['an annotated argument', 'f (g x : Text) y', 'f (g x : Text) y'],
+  ['an item of a list', 'f [g x]', undefined],
+  ['an operand', 'f (1 + (g x))', undefined],
+  ['the self of a method', '(g x).f y', undefined],
+  ['a call held by nothing', 'g x', undefined],
+])('the call that holds %s', (_name, code, holder) => {
+  const root = Ast.parseExpression(code, Ast.MutableModule.Transient())!
+  let call: Ast.Ast | undefined
+  Ast.visitRecursive(root, (ast) => {
+    if (ast.code() === 'g x' && ast instanceof Ast.App) call = ast
+  })
+  const id = holdingCall(call!)
+  expect(id && root.module.get(id).code()).toBe(holder)
 })

@@ -1,0 +1,353 @@
+/** @file A node's arguments in rows (#879): layout, opening and closing, edges, making room. */
+import type EditorPageActions from 'integration-test/actions/EditorPageActions'
+import { expect, test, type Locator, type Page } from 'integration-test/base'
+import {
+  restoreMockMainFile,
+  setMockMainFile,
+  setMockNodeStates,
+  type MockNodeState,
+} from 'integration-test/mock/lsHandler'
+import * as actions from './actions'
+import { mockMethodCallInfo } from './expressionUpdates'
+import * as locate from './locate'
+
+test.afterEach(restoreMockMainFile)
+
+const NESTED_CALL = "Data.read_many 'a.csv' format=Auto_Detect"
+const MAIN = `from Standard.Base import all
+
+main =
+    data = Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning
+    short = Data.read 'a.csv'
+    nested = Data.read (${NESTED_CALL}) on_problems=Report_Warning
+    chained = Data.read ('a' + (Data.read_many 'b.csv')) on_problems=Report_Warning
+    below = 5
+`
+
+const READ = {
+  module: 'Standard.Base.Data',
+  definedOnType: 'Standard.Base.Data',
+  name: 'read',
+} as const
+const READ_MANY = { ...READ, name: 'read_many' } as const
+
+const PLACES: Record<string, { x: number; y: number }> = {
+  // The editor fixture waits for the first node to be at x = -16, where it is placed when unsaved.
+  data: { x: -16, y: 0 },
+  short: { x: 900, y: 0 },
+  nested: { x: -16, y: 400 },
+  chained: { x: 900, y: 400 },
+  below: { x: -16, y: 900 },
+}
+
+/** Open the project with these nodes' saved state on top of a fixed place for each. */
+function useNodes(states: Omit<MockNodeState, 'position'>[], main = MAIN) {
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(main)
+        setMockNodeStates(
+          Object.entries(PLACES).map(([binding, position]) => ({
+            position,
+            ...states.find((state) => state.binding === binding),
+            binding,
+          })),
+        )
+      },
+    },
+  })
+}
+
+/** What the engine reports for the calls. */
+async function answerCalls(page: Page) {
+  await mockMethodCallInfo(page, 'data', { methodPointer: READ, notAppliedArguments: [] })
+  await mockMethodCallInfo(page, 'short', { methodPointer: READ, notAppliedArguments: [1, 2] })
+  await mockMethodCallInfo(page, 'nested', { methodPointer: READ, notAppliedArguments: [1] })
+  await mockMethodCallInfo(
+    page,
+    { binding: 'nested', expr: NESTED_CALL },
+    { methodPointer: READ_MANY, notAppliedArguments: [2, 3] },
+  )
+  await mockMethodCallInfo(page, 'chained', { methodPointer: READ, notAppliedArguments: [1] })
+}
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+async function box(locator: Locator): Promise<Box> {
+  const box = await locator.boundingBox()
+  expect(box).not.toBeNull()
+  return box!
+}
+/** The boxes of `locator`, relative to the node's top-left corner, in scene px. */
+async function boxesIn(node: Locator, locator: Locator): Promise<Box[]> {
+  const scale = await sceneScale(node)
+  const origin = await box(node)
+  const boxes: Box[] = []
+  for (const item of await locator.all()) {
+    const { x, y, width, height } = await box(item)
+    boxes.push({
+      x: (x - origin.x) / scale,
+      y: (y - origin.y) / scale,
+      width: width / scale,
+      height: height / scale,
+    })
+  }
+  return boxes
+}
+async function boxIn(node: Locator, locator: Locator): Promise<Box> {
+  await expect(locator).toHaveCount(1)
+  return (await boxesIn(node, locator))[0]!
+}
+function sceneScale(node: Locator): Promise<number> {
+  return node.evaluate((el) => el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth)
+}
+const nodeAt = (editorPage: EditorPageActions, name: string) => editorPage.locateNodes(name)
+
+/** Wait until the box of `locator` in its node stops changing. */
+async function settled(node: Locator) {
+  let last: Box | undefined
+  await expect
+    .poll(async () => {
+      const now = await box(node)
+      const same = last != null && JSON.stringify(last) === JSON.stringify(now)
+      last = now
+      return same
+    })
+    .toBe(true)
+}
+
+/** Every number is within a pixel of the others. */
+function expectAligned(numbers: number[]) {
+  expect(Math.max(...numbers) - Math.min(...numbers)).toBeLessThanOrEqual(1)
+}
+
+test.describe('Rows of an open node', () => {
+  useNodes([
+    { binding: 'data', argumentRows: true, height: 90 },
+    { binding: 'short', argumentRows: true },
+    { binding: 'chained', argumentRows: true },
+    { binding: 'nested', argumentRows: true },
+  ])
+
+  test('each argument has a line, names and values in a column each', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    const rows = locate.argumentRows(node)
+    await expect(rows.getByTestId('argument-row-name')).toHaveText([
+      'path',
+      'format',
+      'on_problems',
+    ])
+    await expect(locate.argumentRowValue(locate.argumentRow(node, 'format'))).toContainText(
+      'Auto_Detect',
+    )
+    const boxes = await boxesIn(node, rows)
+    // The first line of the node is 32 px, its text 24 px high in the middle of it.
+    expect(boxes.map(({ y }) => Math.round(y))).toEqual([32, 60, 88])
+    expect(boxes.map(({ height }) => Math.round(height))).toEqual([24, 24, 24])
+    const names = await boxesIn(node, rows.getByTestId('argument-row-name'))
+    const values = await boxesIn(node, rows.getByTestId('argument-row-value'))
+    expectAligned(names.map(({ x }) => x))
+    expectAligned(values.map(({ x }) => x))
+    // The value column is as far as the longest name.
+    expect(values[0]!.x).toBeGreaterThan(names[2]!.x + names[2]!.width - 1)
+    // A saved height is for one line only: the node fits its rows.
+    expect(Math.round((await boxIn(node, node.locator('.nodeBackground'))).height)).toBe(120)
+  })
+
+  test('the ＋ has a line of its own, and selecting moves nothing', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    const rows = locate.argumentRows(node)
+    await expect(rows).toHaveCount(1)
+    const plus = actions.addArgumentButtons(node)
+    await expect(plus).toHaveCount(1)
+    const before = { node: await box(node), rows: await boxesIn(node, rows) }
+    const plusBox = await boxIn(node, plus)
+    expect(plusBox.y).toBeGreaterThanOrEqual(before.rows[0]!.y + 24 + 4)
+    expect(plusBox.y + plusBox.height).toBeLessThanOrEqual(before.node.height)
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(node).toBeSelected()
+    await settled(node)
+    expect((await box(node)).height).toBe(before.node.height)
+    expect((await boxesIn(node, rows)).map(({ y }) => y)).toEqual(before.rows.map(({ y }) => y))
+    expect(await boxIn(node, plus)).toEqual(plusBox)
+  })
+
+  test('a nested call, and an operator chain, stay on one line', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    for (const name of ['nested', 'chained']) {
+      const node = nodeAt(editorPage, name)
+      const rows = locate.argumentRows(node)
+      await expect(rows.getByTestId('argument-row-name')).toHaveText(['path', 'on_problems'])
+      expect((await boxesIn(node, rows)).map(({ height }) => Math.round(height))).toEqual([24, 24])
+    }
+    await expect(locate.argumentRow(nodeAt(editorPage, 'nested'), 'path')).toContainText(
+      'read_many',
+    )
+  })
+
+  test('a drop-down opens under its value', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    const value = locate.argumentRowValue(locate.argumentRow(node, 'on_problems'))
+    await value.click()
+    const list = page.locator('.DropdownWidget')
+    await expect(list).toBeVisible()
+    const valueBox = await box(value)
+    await expect
+      .poll(async () => {
+        const listBox = await box(list)
+        // Kept within the node, a list wider than its value starts a little left of it.
+        const middle = valueBox.x + valueBox.width / 2
+        const covers = listBox.x < middle && middle < listBox.x + listBox.width
+        return covers && listBox.y >= valueBox.y + valueBox.height
+      })
+      .toBe(true)
+  })
+})
+
+test.describe('Rows of a nested call', () => {
+  useNodes([{ binding: 'nested', argumentRows: true, openCalls: [NESTED_CALL] }])
+
+  test('its arguments are lines under its name, further right', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'nested')
+    const rows = locate.argumentRows(node)
+    await expect(rows.getByTestId('argument-row-name')).toHaveText([
+      'path',
+      'paths',
+      'format',
+      'on_problems',
+    ])
+    const [path, paths, format, onProblems] = await boxesIn(
+      node,
+      rows.getByTestId('argument-row-name'),
+    )
+    expect(path!.y).toBeLessThan(paths!.y)
+    expect(Math.round(paths!.y - path!.y)).toBe(28)
+    expect(Math.round(format!.y - paths!.y)).toBe(28)
+    expectAligned([paths!.x, format!.x])
+    expect(paths!.x).toBeGreaterThan(path!.x + 20)
+    // The call's own ＋ comes between its last argument and the node's next one.
+    const plus = await boxIn(node, actions.addArgumentButtons(locate.argumentRow(node, 'path')))
+    expect(plus.y).toBeGreaterThan(format!.y)
+    expect(plus.y).toBeLessThan(onProblems!.y)
+    expectAligned([path!.x, onProblems!.x])
+  })
+})
+
+test.describe('A text editor in a row', () => {
+  useNodes(
+    [{ binding: 'data', argumentRows: true }],
+    MAIN.replace(
+      "Data.read 'a.csv' format=Auto_Detect",
+      "Data.read 'a.csv\\nb.csv' format=Auto_Detect",
+    ),
+  )
+
+  test('makes its line taller and pushes the lines after it down', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    const rows = locate.argumentRows(node)
+    await expect(rows).toHaveCount(3)
+    await expect.poll(async () => (await boxesIn(node, rows))[0]!.height).toBeGreaterThan(30)
+    const boxes = await boxesIn(node, rows)
+    expect(Math.round(boxes[1]!.y)).toBe(Math.round(boxes[0]!.y + boxes[0]!.height + 4))
+  })
+})
+
+test.describe('What selection shows', () => {
+  useNodes(
+    [
+      { binding: 'data', argumentRows: true },
+      { binding: 'short', argumentRows: true },
+    ],
+    MAIN.replace(
+      "Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning",
+      'Data.peek_at',
+    ).replace("short = Data.read 'a.csv'", "short = Data.read ['a.csv', 'b.csv']"),
+  )
+
+  test('a list keeps the room of its handles, which only fade in', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    const items = node.getByTestId('list-item-content')
+    await expect(items).toHaveCount(2)
+    await expect(node.getByRole('button', { name: 'Remove item' })).toHaveCount(0)
+    await settled(node)
+    const before = { node: await box(node), items: await boxesIn(node, items) }
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(node).toBeSelected()
+    await expect(node.getByRole('button', { name: 'Remove item' })).toHaveCount(2)
+    await settled(node)
+    expect(await box(node)).toEqual(before.node)
+    expect(await boxesIn(node, items)).toEqual(before.items)
+  })
+
+  test('an argument shown only on a selected node always has its line', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const argument = (name: string) => ({
+      name,
+      reprType: 'Standard.Base.Data.Numbers.Integer',
+      isSuspended: false,
+      hasDefault: true,
+      defaultValue: '0',
+    })
+    await editorPage.mockSuggestion({
+      type: 'method',
+      module: 'Standard.Base.Data',
+      name: 'peek_at',
+      isStatic: true,
+      arguments: [argument('peek'), argument('skip')],
+      selfType: 'Standard.Base.Data',
+      returnType: 'Standard.Base.Any.Any',
+      documentation: ' ---\narguments:\n  peek: selected\n---\nA method with a selected argument.',
+      annotations: [],
+    })
+    await mockMethodCallInfo(page, 'data', {
+      methodPointer: { ...READ, name: 'peek_at' },
+      notAppliedArguments: [0, 1],
+    })
+    const node = nodeAt(editorPage, 'data')
+    const names = locate.argumentRows(node).getByTestId('argument-row-name')
+    await expect(node).not.toBeSelected()
+    await expect(names).toHaveText(['peek'])
+    const height = (await box(node)).height
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(node).toBeSelected()
+    await expect(names).toHaveText(['peek'])
+    expect((await box(node)).height).toBe(height)
+  })
+})
+
+test.describe('A node on one line', () => {
+  useNodes([
+    { binding: 'data', height: 90 },
+    { binding: 'nested', openCalls: [NESTED_CALL] },
+  ])
+
+  test('has no rows, keeps its saved height, and does not open a nested call', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    await expect(nodeAt(editorPage, 'data').getByText('on_problems')).toBeVisible()
+    await expect(nodeAt(editorPage, 'nested').getByText('read_many')).toBeVisible()
+    await expect(page.getByTestId('argument-row')).toHaveCount(0)
+    expect((await box(nodeAt(editorPage, 'data'))).height).toBe(90)
+  })
+})

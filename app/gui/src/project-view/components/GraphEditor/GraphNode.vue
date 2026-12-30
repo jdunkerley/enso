@@ -285,6 +285,7 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 })
 
 const expanded = toRef(() => props.node.isExpanded)
+const inRows = computed(() => graph.isInRows(nodeId.value))
 
 const menuVisible = computed(() => menuEnabledByHover.value || detailedView.value)
 const menuFull = ref(false)
@@ -540,8 +541,9 @@ function useRecomputation() {
  * takes the size of the largest resizable widget present. If the user resizes the node, and the node is in expanded
  * mode, the specified height overrides any widget preferences.
  */
-const nodeHeightOverride = computed(() => props.node.height)
-const nodeHeightOverridden = computed(() => props.node.height != null)
+// The height is that of a node on one line: in rows the node fits its content.
+const nodeHeightOverride = computed(() => (inRows.value ? undefined : props.node.height))
+const nodeHeightOverridden = computed(() => nodeHeightOverride.value != null)
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
@@ -819,8 +821,13 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :conditionalPorts="props.node.conditionalPorts"
           :showDetails="detailedView"
           :expanded="expanded"
+          :argumentRows="inRows"
         />
-        <ResizeHandles v-if="isExpanded && !openFrameLayout" bottom v-on="resizeHandles.events" />
+        <ResizeHandles
+          v-if="isExpanded && !openFrameLayout && !inRows"
+          bottom
+          v-on="resizeHandles.events"
+        />
         <div
           v-if="popOutGhost"
           class="popOutGhost"
