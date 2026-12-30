@@ -47,7 +47,11 @@ export function enginePathspecs(gate) {
   return [...specs('files', 'top,glob'), ...specs('files_ignore', 'top,exclude,glob')]
 }
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+/** A command's output. A diff or an API answer can pass Node's default 1 MB limit. */
+const output = (command, args, cwd) =>
+  execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim()
+
+const git = (cwd, ...args) => output('git', args, cwd)
 
 /** The engine files that differ between two commits, a renamed one under both paths. */
 export function engineChanges(cwd, from, to, pathspecs) {
@@ -94,7 +98,7 @@ function main() {
   const { REPO: repo, HEAD_SHA: head, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env
   if (!repo || !head) throw new Error('REPO and HEAD_SHA must be set')
   const root = process.cwd()
-  const api = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8' }))
+  const api = (...args) => JSON.parse(output('gh', ['api', ...args]))
   // Read before the search, so that a gate this cannot read fails the job.
   const pathspecs = enginePathspecs(readFileSync(path.join(root, ENGINE_GATE), 'utf8'))
   const shallow = git(root, 'rev-parse', '--is-shallow-repository') === 'true'
@@ -110,7 +114,10 @@ function main() {
   const probes = {
     workflowOf: (runId) => api(`repos/${repo}/actions/runs/${runId}`).path,
     isAncestor: (sha) =>
-      ['ahead', 'identical'].includes(api(`repos/${repo}/compare/${sha}...${head}`).status),
+      // Only the status: the whole answer lists every commit and file between the two.
+      ['ahead', 'identical'].includes(
+        output('gh', ['api', `repos/${repo}/compare/${sha}...${head}`, '--jq', '.status']),
+      ),
     hasWindows: (runId) =>
       api(`repos/${repo}/actions/runs/${runId}/artifacts`).artifacts.some(
         (a) => a.name === 'backend-windows' && !a.expired,
