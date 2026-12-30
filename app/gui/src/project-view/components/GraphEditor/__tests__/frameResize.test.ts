@@ -106,6 +106,14 @@ test('a drag stops at the content, and the frame is automatic there', () => {
   expect(save.mock.calls).toEqual([[HOST, undefined]])
 })
 
+test('a side dragged to the content does not clear the other, saved smaller than the content', () => {
+  host.frameSize = { width: 300, height: 60 }
+  const resize = startResize()
+  resize.step({ width: 20 })
+  resize.end()
+  expect(save.mock.calls).toEqual([[HOST, { width: 200, height: 60 }]])
+})
+
 test('a drag that ends where it began saves nothing', () => {
   host.frameSize = { width: 300, height: 150 }
   const resize = startResize()

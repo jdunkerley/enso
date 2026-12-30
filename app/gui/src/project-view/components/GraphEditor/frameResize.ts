@@ -15,10 +15,10 @@ const MIN_DRAG_EPSILON = 0.5
  * saved (`graph.setNodeFrameSize`). A side that is not dragged is saved as it is saved at that
  * moment, not as it was at the press: another client may have changed it during the drag. The frame
  * is never smaller than its content (which includes the attached visualization's width), and a size
- * equal to the content is not saved: the frame is automatic again. The drag is one undo step of its own, the nodes it pushes included (the
- * manager merges changes within its capture window): held from `begin` to `end` or `abort`. A
- * press that never moves saves nothing, nor does a drag that ends at the size it began at (a
- * cancelled one).
+ * equal to the content is not saved: the frame is automatic again. The drag is one undo step of its
+ * own, the nodes it pushes included (the manager merges changes within its capture window): held
+ * from `begin` to `end` or `abort`. A press that never moves saves nothing, nor does a drag that
+ * ends at the size it began at (a cancelled one).
  *
  * The frame's own handles (`GraphFrame`) and the attached visualization's right handle, which is
  * the frame's right edge continued (`GraphNode`), use one each.
@@ -85,9 +85,11 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
     if (moved && layout && !back) {
       const content = layout.contentSize
       const size = draggedSize(ended, content)
-      // Back at the content-fit size: automatic again, rather than a user size equal to it.
+      // Back at the content-fit size: automatic again, rather than a user size equal to it. A side
+      // saved smaller than the content is a size the user gave (the content has grown for now).
       const automatic =
-        size.width - content.x < MIN_DRAG_EPSILON && size.height - content.y < MIN_DRAG_EPSILON
+        Math.abs(size.width - content.x) < MIN_DRAG_EPSILON &&
+        Math.abs(size.height - content.y) < MIN_DRAG_EPSILON
       graph.setNodeFrameSize(host, automatic ? undefined : size)
     } else {
       graph.setFrameDraftSize(host, undefined)
