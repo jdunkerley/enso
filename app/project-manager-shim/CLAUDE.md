@@ -936,14 +936,21 @@ removal at the old path, in the old repository, if that is enabled:
 trailer. The removal is made in a temporary index (`commitStaged`), not by
 `add`, so it is recorded when it was staged already and for files marked
 `assume-unchanged` or `skip-worktree`; a tracked `.enso` leaves with the
-project, and in a sparse checkout so do files that were never on disk. The real
-index changes only once the commit is made. Nothing is committed where the
-project went (its next save does that), when something is still at the old path,
-or when the old path is a submodule.
+project, and in a sparse checkout so do files that were never on disk. The files
+leave the real index whether or not there was anything to commit (a project that
+was never committed, say), so that the user's next commit cannot hold them.
+Nothing is committed where the project went (its next save does that), when
+something is still at the old path, or when the old path is a submodule.
+
+The new index is prepared while the move out holds git's own `index.lock`, and
+is renamed into place after `HEAD` has moved (`replaceIndex`): if the index is
+locked, nothing is recorded, and only that last rename can fail after the commit
+(the warning then says that the move was recorded).
 
 `log` and `status`'s `lastVersion` skip such a commit (`isMoveOut`): one with
-that trailer whose only changes within the project's path are removals under a
-path a trailer names. A later save squashed into it therefore stays a version.
+that trailer in which the project is not. A later save squashed into it
+therefore stays a version. A project at the repository root is never absent, so
+there the commit must only remove what is in a folder a trailer names.
 
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
@@ -1073,10 +1080,10 @@ new one as an alias (`will not add file alias`). So (#641):
   repository's lock until it ends, so later operations on that repository wait
   for it. That is the accepted cost.
 - IDE commits and notes are automatic snapshots, so the user's configuration for
-  hand-written commits never applies: `--no-verify` (skips `pre-commit` and
-  `commit-msg`), `-c core.hooksPath=<null device>` (no hook at all runs,
-  `post-commit` and auto-push hooks included) and `-c commit.gpgsign=false` (no
-  signing prompt).
+  hand-written commits never applies: `-c commit.cleanup=whitespace` (a line
+  starting with `#` stays), `--no-verify` (skips `pre-commit` and `commit-msg`),
+  `-c core.hooksPath=<null device>` (no hook at all runs, `post-commit` and
+  auto-push hooks included) and `-c commit.gpgsign=false` (no signing prompt).
 - A merge, rebase, cherry-pick, revert or bisect in progress blocks versioning
   (`blocked` in `status`; `commit` rejects). One `git rev-parse --git-path …`
   call finds every state's file.

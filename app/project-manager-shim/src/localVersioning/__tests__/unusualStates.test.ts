@@ -7,12 +7,18 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
+import { renameWithRetry } from '../../localMetadata/jsonFile.js'
 import { runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
 vi.setConfig({ testTimeout: 30_000 })
+
+vi.mock('../../localMetadata/jsonFile.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../localMetadata/jsonFile.js')>()
+  return { ...actual, renameWithRetry: vi.fn(actual.renameWithRetry) }
+})
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -219,19 +225,21 @@ describe('a commit made through a temporary index', () => {
     })
   })
 
-  test('never undoes a commit made while a move out is recorded', async () => {
+  // A move out holds git's lock on the index, so nothing that takes it can commit meanwhile.
+  test('never undoes a commit made without the index while a move out is recorded', async () => {
     await withRepo(async (root, versioning, a) => {
       await save(versioning, a)
       const outside = path.join(path.dirname(root), 'A')
       await fs.rename(a, outside)
-      await meanwhile(
-        commits,
-        () => byHand(root),
-        async () => {
-          expect(await versioning.commitMove(a, outside, 'Moved')).toBeTruthy()
-        },
-      )
-      await expectKept(root)
+      const commitTree = async () => {
+        const id = await git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'by hand')
+        await git(root, 'update-ref', 'HEAD', id)
+      }
+      await meanwhile(commits, commitTree, async () => {
+        expect(await versioning.commitMove(a, outside, 'Moved')).toBeTruthy()
+      })
+      expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
+      expect(await git(root, 'diff', '--cached', '--name-only')).toBe('')
     })
   })
 
@@ -250,6 +258,18 @@ describe('a commit made through a temporary index', () => {
       await swapped(versioning, a)
       await save(versioning, a, message)
       expect(await written()).toEqual(usual)
+    })
+  })
+
+  test('keeps lines starting with # even where git is told to strip them', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'commit.cleanup', 'strip')
+      const subject = async () => git(root, 'log', '-1', '--format=%s')
+      await save(versioning, a, '# as usual')
+      expect(await subject()).toBe('# as usual')
+      await swapped(versioning, a)
+      await save(versioning, a, '# through the index')
+      expect(await subject()).toBe('# through the index')
     })
   })
 
@@ -334,6 +354,62 @@ describe('a move out of the repository', () => {
         before: () => git(root, 'sparse-checkout', 'set', '--no-cone', '/*', '!/A/data/'),
       })
       await expectRecorded(root)
+    })
+  })
+
+  test.each([false, true])(
+    'of a project that was never committed leaves nothing staged (repository with a commit: %s)',
+    async (committed) => {
+      await withRepo(async (root, versioning, a) => {
+        if (committed) await save(versioning, path.join(root, 'B'))
+        await git(root, 'add', '--', 'A')
+        const outside = path.join(path.dirname(root), 'A')
+        await fs.rename(a, outside)
+        expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
+        expect(await git(root, 'ls-files', '--', 'A')).toBe('')
+      })
+    },
+  )
+
+  test('while git has the index locked is not recorded, and nothing is left staged', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await save(versioning, a)
+      const head = await git(root, 'rev-parse', 'HEAD')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      const lock = path.join(root, '.git', 'index.lock')
+      await fs.writeFile(lock, '')
+      expect(await versioning.commitMove(a, outside, 'Moved')).toContain('index.lock')
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
+      // Someone else's lock is left alone.
+      await fs.rm(lock)
+      expect(await git(root, 'diff', '--cached', '--name-only')).toBe('')
+    })
+  })
+
+  test('whose index cannot be updated says that it was recorded', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await save(versioning, a)
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      vi.mocked(renameWithRetry).mockRejectedValueOnce(new Error('held open'))
+      expect(await versioning.commitMove(a, outside, 'Moved')).toMatch(/was recorded.*held open/)
+      expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
+      await expect(fs.access(path.join(root, '.git', 'index.lock'))).rejects.toBeDefined()
+    })
+  })
+
+  test('leaves a deletion elsewhere in a squashed commit a version of the root project', async () => {
+    await withRepo(async (root, versioning) => {
+      await writeFiles(root, { 'package.yaml': 'name: Root\n', 'A Copy/x.txt': 'x' })
+      await versioning.commit([root], 'root first')
+      await moveOut(root, versioning, {})
+      await fs.rm(path.join(root, 'A Copy', 'x.txt'))
+      await versioning.commit([root], 'root second')
+      const messages = await git(root, 'log', '-2', '--reverse', '--format=%B')
+      await git(root, 'reset', '-q', '--soft', 'HEAD~2')
+      await git(root, 'commit', '-q', '-m', messages)
+      expect((await versioning.log(root))[0]?.id).toBe(await git(root, 'rev-parse', 'HEAD'))
     })
   })
 
