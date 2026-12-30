@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -375,7 +376,7 @@ describe('a damaged key', () => {
     new LocalSecrets({ filePath: file, getKey: () => null, isKeyDamaged: () => true })
   const MESSAGE =
     'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
-    'Repair or restore the key, or reset your secrets in Settings.'
+    'Repair or restore the key, then restart Enso, or reset your secrets in Settings.'
 
   test('is its own state, with secrets or without', async () => {
     expect(await damaged().status()).toEqual({ state: 'damaged' })
@@ -436,6 +437,21 @@ describe('reset and fileKeyId', () => {
     await store.reset()
     await expect(fs.access(file)).rejects.toThrow()
     await store.reset()
+  })
+})
+
+/** What the engine's `LocalSecretStore.decodeKey` is tested with too. */
+const KEY_TEXTS: { accepted: string[]; rejected: string[] } = JSON.parse(
+  readFileSync(path.join(REPO_ROOT, 'test/fixtures/local-secrets/key-texts.json'), 'utf8'),
+)
+
+describe('what counts as a key', () => {
+  test.each(KEY_TEXTS.accepted)('%j is one', (text) => {
+    expect(decodeKey(text)).toEqual(FIXTURE_KEY)
+  })
+
+  test.each(KEY_TEXTS.rejected)('%j is not one', (text) => {
+    expect(() => decodeKey(text)).toThrow('The secrets key')
   })
 })
 

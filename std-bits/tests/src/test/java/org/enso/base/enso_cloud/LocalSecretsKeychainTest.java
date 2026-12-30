@@ -49,7 +49,8 @@ public class LocalSecretsKeychainTest {
 
   private static final String DAMAGED =
       "The secrets key in your keychain is damaged. Your saved secrets cannot be read without it."
-          + " Repair or restore the key, or reset your secrets in Enso's Settings.";
+          + " Repair or restore the key, then restart Enso, or reset your secrets in Enso's"
+          + " Settings.";
 
   @Test
   public void anEmptyItemIsNoKey() {
@@ -67,6 +68,34 @@ public class LocalSecretsKeychainTest {
       assertEquals(DAMAGED, error.getMessage());
       assertNull(error.getCause());
     }
+  }
+
+  /* The app's `decodeKey` is tested with the same texts. */
+  @Test
+  public void theAppAndTheEngineAgreeOnWhatIsAKey() throws Exception {
+    var texts =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(LocalSecretStoreTest.FIXTURES.resolve("key-texts.json").toFile());
+    var key = LocalSecretStore.decodeKey(FIXTURE_KEY);
+    var wrong = new ArrayList<String>();
+    for (var text : texts.get("accepted")) {
+      try {
+        assertArrayEquals(key, LocalSecretStore.decodeKey(text.asText()));
+      } catch (IllegalArgumentException e) {
+        wrong.add("refused " + text);
+      }
+    }
+    for (var text : texts.get("rejected")) {
+      try {
+        LocalSecretStore.decodeKey(text.asText());
+        wrong.add("accepted " + text);
+      } catch (IllegalArgumentException e) {
+        // As it should be.
+      }
+    }
+    assertEquals(List.of(), wrong);
+    assertEquals(14, texts.get("accepted").size());
+    assertEquals(16, texts.get("rejected").size());
   }
 
   /* The app's keyring library fails to read such an item, so it is unreadable, not damaged. */

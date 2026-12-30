@@ -54,7 +54,7 @@ const damagedKey = () =>
   new LocalSecretsError(
     'DAMAGED_KEY',
     'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
-      'Repair or restore the key, or reset your secrets in Settings.',
+      'Repair or restore the key, then restart Enso, or reset your secrets in Settings.',
   )
 /** The error for a file or value made with another key. */
 const wrongKey = () =>
