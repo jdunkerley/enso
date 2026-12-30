@@ -121,6 +121,17 @@ const SECRETS_BLOCKED_BY_PROJECTS = {
   reset: 'Close open projects to reset your secrets.',
 } as const
 
+/**
+ * Whether `error` is main refusing `secrets.reset` because the key can be used after all; it mirrors
+ * `RESET_BLOCKED_BY_READABLE_KEY` in `app/electron-client/src/secretsKey.ts`.
+ */
+export function isSecretsKeyReadableAgain(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.endsWith('Your secrets key can be read now, so nothing was reset.')
+  )
+}
+
 /** Whether `error` is main refusing `secrets[action]` because a project is running. */
 export function isSecretsBlockedByProjects(
   error: unknown,
