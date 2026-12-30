@@ -147,15 +147,18 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
   private static EnsoHashMap mergeWarnings(EnsoHashMap collected, EnsoHashMap added) {
     var limit = EnsoContext.get(null).getWarningsLimit();
     var size = HashMapSizeNode.getUncached();
+    if (size.execute(collected) >= limit) {
+      return collected;
+    }
     var insert = HashMapInsertNode.getUncached();
     var interop = InteropLibrary.getUncached();
     for (var warning : Warning.fromMapToArray(added)) {
-      if (size.execute(collected) >= limit) {
-        break;
-      }
       var id = warning.getSequenceId();
       if (!interop.isHashEntryExisting(collected, id)) {
         collected = insert.execute(null, collected, id, warning);
+        if (size.execute(collected) >= limit) {
+          break;
+        }
       }
     }
     return collected;

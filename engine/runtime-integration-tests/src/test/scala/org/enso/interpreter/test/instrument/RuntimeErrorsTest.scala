@@ -2858,4 +2858,110 @@ class RuntimeErrorsTest
     )
   }
 
+  /** Runs a `main` that catches the panic of a call, and returns what the
+    * caller of `Panic.catch` got.
+    *
+    * The panic is raised by an expression with an id, so the instrument turns
+    * it into a `PanicSentinel` value; the call has to hand that value on to
+    * `Panic.catch` as it is.
+    *
+    * @param definitions the lines of `main` before the call
+    * @param call the call that panics
+    */
+  private def caughtPanicOf(definitions: String, call: String): List[String] = {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val metadata   = new Metadata
+    val panic      = "Panic.throw \"boom\""
+    val catching   = s"Panic.catch Any ($call) (_-> 'caught')"
+    val code =
+      "from Standard.Base import all\n\nmain =\n" +
+      definitions.linesIterator.map("    " + _ + "\n").mkString +
+      s"    result = $catching\n" +
+      "    IO.println result\n"
+    for (snippet <- Seq(panic, catching)) {
+      metadata.addItem(code.indexOf(snippet), snippet.length)
+    }
+    val contents = metadata.appendToCode(code)
+    val mainFile = context.writeMain(contents)
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    Iterator
+      .continually(context.receiveWithTimeout(60))
+      .map(_.getOrElse(fail("the run did not end")))
+      .exists {
+        case Api.Response(_, Api.ExecutionComplete(_)) => true
+        case Api.Response(_, Api.ExecutionFailed(_, r)) =>
+          fail(s"the run failed: $r")
+        case _ => false
+      } shouldBe true
+    context.consumeOut
+  }
+
+  private val panickingFunction =
+    """g x = if x == 1 then Panic.throw "boom" else 0
+      |f = Warning.attach "w" g""".stripMargin.replace("\r\n", "\n")
+
+  it should "catch a panic of a function without a warning" in {
+    caughtPanicOf(panickingFunction, "g 1") shouldEqual List("caught")
+  }
+
+  it should "catch a panic of a function with a warning" in {
+    caughtPanicOf(panickingFunction, "f 1") shouldEqual List("caught")
+  }
+
+  it should "catch a panic of a function with a warning called through others" in {
+    val hops = "\nh x =\n    y = f x\n    y\nk x =\n    y = h x\n    y"
+    caughtPanicOf(panickingFunction + hops, "k 1") shouldEqual List("caught")
+  }
+
+  it should "catch a panic of a function with a warning reached by one tail call" in {
+    val hops = "\nh x = @Tail_Call f x"
+    caughtPanicOf(panickingFunction + hops, "h 1") shouldEqual List("caught")
+  }
+
+  it should "catch a panic of a function with a warning reached by two tail calls" in {
+    val hops = "\nh x = @Tail_Call f x\nk x = @Tail_Call h x"
+    caughtPanicOf(panickingFunction + hops, "k 1") shouldEqual List("caught")
+  }
+
+  it should "catch a panic of a method called on a value with a warning" in {
+    val function = "g x = if x == 1 then Panic.throw \"boom\" else 0"
+    caughtPanicOf(
+      function,
+      "(Warning.attach \"w\" 1) |> g"
+    ) shouldEqual List("caught")
+  }
+
+  it should "catch a panic in a branch of a case on a value with a warning" in {
+    val function =
+      """g x = case Warning.attach "w" x of
+        |    1 -> Panic.throw "boom"
+        |    _ -> 0""".stripMargin.replace("\r\n", "\n")
+    caughtPanicOf(function, "g 1") shouldEqual List("caught")
+  }
+
 }

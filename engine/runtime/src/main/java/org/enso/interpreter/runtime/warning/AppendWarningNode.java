@@ -20,6 +20,7 @@ import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeAtNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNode;
 import org.enso.interpreter.runtime.error.DataflowError;
+import org.enso.interpreter.runtime.error.PanicSentinel;
 
 @GenerateUncached
 public abstract class AppendWarningNode extends Node {
@@ -214,7 +215,12 @@ public abstract class AppendWarningNode extends Node {
     return obj instanceof WithWarnings;
   }
 
+  /**
+   * Errors take no warnings. That includes the value the instrument gives an expression that
+   * panicked: wrapped in warnings, it would no longer be seen as a panic, and {@code Panic.catch}
+   * would miss it.
+   */
   static boolean isError(Object obj) {
-    return obj instanceof DataflowError;
+    return obj instanceof DataflowError || obj instanceof PanicSentinel;
   }
 }
