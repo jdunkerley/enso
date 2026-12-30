@@ -285,6 +285,27 @@ describe('errors', () => {
   })
 })
 
+test('a file that is not JSON is reported without quoting it', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  // Made up: what a wrong `ENSO_SECRETS_FILE` might point at.
+  await fs.writeFile(file, 'hunter2-made-up')
+  const store = storeFor(FIXTURE_KEY)
+  for (const call of [
+    () => store.list(),
+    () => store.status(),
+    () => store.create('a', 'v'),
+    () => store.update('a', 'v'),
+    () => store.delete('a'),
+    () => store.fileKeyId(),
+    () => store.rotate(FIXTURE_KEY, OTHER_KEY),
+  ]) {
+    const error = (await rejection(call())) as Error
+    expect(error.message).toBe(`The secrets file is not valid JSON: ${file}`)
+    expect(error.cause).toBeUndefined()
+  }
+  expect(await fs.readFile(file, 'utf8')).toBe('hunter2-made-up')
+})
+
 describe('status', () => {
   test('empty with no file, and with no secrets', async () => {
     expect(await storeFor(FIXTURE_KEY).status()).toEqual({ state: 'empty' })

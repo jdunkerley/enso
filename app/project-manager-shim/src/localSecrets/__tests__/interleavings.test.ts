@@ -2,6 +2,7 @@
  * @file Races of the secrets store, each replayed in one fixed order: a file system call is held,
  * before or after it runs, so that the other party acts on exactly the state in between.
  */
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -11,7 +12,7 @@ import { decodeKey, LocalSecrets } from '../index.js'
 
 /** A call to hold: the first one `matches` picks reports `reached` and waits for `open`. */
 interface Gate {
-  readonly call: 'stat' | 'rename' | 'readFile'
+  readonly call: 'stat' | 'rename' | 'readFile' | 'writeFile'
   /** Whether it waits before the call runs, or after it (the caller then sees the older state). */
   readonly when: 'before' | 'after'
   readonly matches: (file: string) => boolean
@@ -23,6 +24,12 @@ const fake = vi.hoisted(() => ({
   gates: [] as Gate[],
   /** Whether removing this file fails, as on Windows while another program holds it. */
   cannotRemove: (_file: string): boolean => false,
+  /** Whether reading this file is refused, as under a sharing violation. */
+  cannotRead: (_file: string): boolean => false,
+  /** Whether renaming onto this file is refused. */
+  cannotRename: (_file: string): boolean => false,
+  /** Whether a look at this file finds nothing there. */
+  isMissing: (_file: string): boolean => false,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -47,16 +54,26 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     await gate!.open
     return result()
   }
+  const refuse = (code: string, file: unknown) =>
+    Promise.reject(Object.assign(new Error(`${code}: ${String(file)}`), { code }))
   return {
     ...actual,
-    stat: (file: string) => held('stat', file, () => actual.stat(file)),
-    rename: (from: string, to: string) => held('rename', to, () => actual.rename(from, to)),
+    stat: (file: string) =>
+      fake.isMissing(String(file)) ?
+        refuse('ENOENT', file)
+      : held('stat', file, () => actual.stat(file)),
+    rename: (from: string, to: string) =>
+      fake.cannotRename(String(to)) ?
+        refuse('EPERM', to)
+      : held('rename', to, () => actual.rename(from, to)),
     readFile: (file: string, encoding: BufferEncoding) =>
-      held('readFile', file, () => actual.readFile(file, encoding)),
+      fake.cannotRead(String(file)) ?
+        refuse('EBUSY', file)
+      : held('readFile', file, () => actual.readFile(file, encoding)),
+    writeFile: (file: string, data: string, options?: Parameters<typeof actual.writeFile>[2]) =>
+      held('writeFile', file, () => actual.writeFile(file, data, options)),
     rm: (file: string, options?: Parameters<typeof actual.rm>[1]) =>
-      fake.cannotRemove(String(file)) ?
-        Promise.reject(Object.assign(new Error(`EPERM: ${file}`), { code: 'EPERM' }))
-      : actual.rm(file, options),
+      fake.cannotRemove(String(file)) ? refuse('EPERM', file) : actual.rm(file, options),
   }
 })
 
@@ -83,6 +100,10 @@ beforeEach(async () => {
 afterEach(async () => {
   fake.gates.length = 0
   fake.cannotRemove = () => false
+  fake.cannotRead = () => false
+  fake.cannotRename = () => false
+  fake.isMissing = () => false
+  vi.useRealTimers()
   vi.restoreAllMocks()
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
@@ -216,4 +237,111 @@ describe('a status read while the key is rotated', () => {
     await rotation
     expect(await value).toBe('value-a')
   })
+})
+
+/** Make `file` look as if it was left a minute ago. */
+async function age(file: string) {
+  const old = new Date(Date.now() - 60_000)
+  await fs.utimes(file, old, old)
+}
+
+/** A predicate that is true once, for `target`, running `meanwhile` as it is. */
+function once(target: string, meanwhile: () => void) {
+  let done = false
+  return (f: string) => {
+    if (f !== target || done) return false
+    done = true
+    meanwhile()
+    return true
+  }
+}
+
+/* Between two attempts of a refused removal, time passes: the file may be somebody else's by the
+ * second one. */
+describe('a removal that is refused once', () => {
+  test('in a release, does not remove the lock another writer has taken since', async () => {
+    const lock = `${file}.lock`
+    fake.cannotRemove = once(lock, () => writeFileSync(lock, 'the next writer'))
+    await storeFor(KEY).create('a', 'value-a')
+    expect(await fs.readFile(lock, 'utf8')).toBe('the next writer')
+  })
+
+  test('in a takeover, does not remove the lock another writer has taken since', async () => {
+    const lock = `${file}.lock`
+    await fs.writeFile(lock, 'the stalled writer')
+    await age(lock)
+    let atItsRelease: string | undefined
+    let released!: Promise<void>
+    fake.cannotRemove = once(lock, () => {
+      writeFileSync(lock, 'the next writer')
+      released = sleep(300).then(() => {
+        atItsRelease = existsSync(lock) ? readFileSync(lock, 'utf8') : 'removed'
+        rmSync(lock, { force: true })
+      })
+    })
+    await storeFor(KEY).create('a', 'value-a')
+    await released
+    expect(atItsRelease).toBe('the next writer')
+  })
+
+  test('of the takeover file, does not remove one another waiter has made since', async () => {
+    const lock = `${file}.lock`
+    const takeover = `${lock}.takeover`
+    await fs.writeFile(lock, 'the stalled writer')
+    await age(lock)
+    fake.cannotRemove = once(takeover, () => writeFileSync(takeover, 'another waiter'))
+    await storeFor(KEY).create('a', 'value-a')
+    expect(await fs.readFile(takeover, 'utf8')).toBe('another waiter')
+  })
+})
+
+test('a release whose reads of the lock are refused for a moment still removes it', async () => {
+  const lock = `${file}.lock`
+  let refusals = 3
+  // Only once the secrets file is in place, so that it is the release that is refused.
+  fake.cannotRead = (f) => f === lock && existsSync(file) && refusals-- > 0
+  await storeFor(KEY).create('a', 'value-a')
+  expect(await fs.readdir(root)).toEqual(['secrets.json'])
+})
+
+/* The interleaving: A takes the lock and reads the file, then stalls for over 30 s; B takes the
+ * lock over and writes; A goes on. A must not replace B's file with what it made from the old. */
+describe('a writer taken over before it committed', () => {
+  test('writes nothing, and says so', async () => {
+    await storeFor(KEY).create('first', 'value')
+    const first = await otherProcessStore(KEY)
+    const second = await otherProcessStore(KEY)
+    const aStalls = hold('before', 'writeFile', (f) => f.endsWith('.tmp'))
+    const a = first.create('a', 'value-a')
+    a.catch(() => undefined)
+    await aStalls.atGate
+    await age(`${file}.lock`)
+    await second.create('b', 'value-b')
+    aStalls.release()
+    await expect(a).rejects.toThrow('Could not lock')
+    expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['b', 'first'])
+    expect(await fs.readdir(root)).toEqual(['secrets.json'])
+  })
+
+  test('nor on a later attempt of a rename that was refused', async () => {
+    const lock = `${file}.lock`
+    await storeFor(KEY).create('first', 'value')
+    const before = await fs.readFile(file, 'utf8')
+    fake.cannotRename = once(file, () => writeFileSync(lock, 'the next writer'))
+    await expect(storeFor(KEY).create('a', 'value-a')).rejects.toThrow('Could not lock')
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+    expect((await fs.readdir(root)).sort()).toEqual(['secrets.json', 'secrets.json.lock'])
+  })
+})
+
+test('a lock that looks gone on every look still times out', async () => {
+  await fs.writeFile(`${file}.lock`, 'someone else')
+  fake.isMissing = (f) => f === `${file}.lock`
+  // Only the clock is faked: the wait compares Date.now() with its 10 s deadline.
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+  const pending = storeFor(KEY).create('a', 'value-a')
+  pending.catch(() => undefined)
+  await sleep(100)
+  vi.setSystemTime(Date.now() + 11_000)
+  await expect(pending).rejects.toThrow('Timed out waiting for')
 })

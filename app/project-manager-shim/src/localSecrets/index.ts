@@ -7,6 +7,7 @@
  * "updated"}}}`. Values are AES-256-GCM encrypted with the secret name as the AAD. This class never
  * returns a decrypted value: the app only lists, creates, updates and deletes.
  */
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { errorCode, isRecord, renameWithRetry, serialised } from '../localMetadata/jsonFile.js'
@@ -234,12 +235,12 @@ export class LocalSecrets {
     if (key == null) return { state: 'missing' }
     if (keyId(key) !== root.keyId) return { state: 'wrong' }
     if (typeof root.keyCreated === 'string') return { state: 'ready', keyCreated: root.keyCreated }
-    const keyCreated = await this.#withLock(async () => {
+    const keyCreated = await this.#withLock(async (assertHeld) => {
       const current = await this.#readRoot()
       if (current == null) return null
       if (typeof current.keyCreated === 'string') return current.keyCreated
       const created = timestamp(this.#now())
-      await this.#writeRoot(withKey(current, current.keyId, created))
+      await this.#writeRoot(withKey(current, current.keyId, created), assertHeld)
       return created
     })
     return keyCreated == null ? { state: 'empty' } : { state: 'ready', keyCreated }
@@ -256,7 +257,7 @@ export class LocalSecrets {
    * caller's `getKey` returns `newKey` before any write queued behind the rotation runs.
    */
   async rotate(oldKey: Buffer, newKey: Buffer, onReplaced?: () => void): Promise<void> {
-    await this.#withLock(async () => {
+    await this.#withLock(async (assertHeld) => {
       const now = timestamp(this.#now())
       const root = (await this.#readRoot()) ?? {
         version: VERSION,
@@ -281,14 +282,17 @@ export class LocalSecrets {
         setOwn(rotated, name, { ...entry, ...encrypt(newKey, name, value) })
       }
       setOwn(root, 'secrets', rotated)
-      await this.#writeRoot(withKey(root, keyId(newKey), now))
+      await this.#writeRoot(withKey(root, keyId(newKey), now), assertHeld)
       onReplaced?.()
     })
   }
 
   /** Delete the file. Only Electron main calls this (never over HTTP). */
   async reset(): Promise<void> {
-    await this.#withLock(() => fs.rm(this.#filePath, { force: true }))
+    await this.#withLock(async (assertHeld) => {
+      await assertHeld()
+      await fs.rm(this.#filePath, { force: true })
+    })
   }
 
   /** The `keyId` the file was written with, or `null` when there is no file. */
@@ -342,7 +346,14 @@ export class LocalSecrets {
       if (errorCode(error) === 'ENOENT') return null
       throw error
     }
-    const root: unknown = JSON.parse(text)
+    let root: unknown
+    try {
+      root = JSON.parse(text)
+    } catch {
+      // Not the parser's message, and no cause: it quotes the file, which may hold anything (a
+      // wrong `ENSO_SECRETS_FILE`), and this reaches the log and the GUI.
+      throw new Error(`The secrets file is not valid JSON: ${this.#filePath}`)
+    }
     if (!isRecord(root)) throw new Error('The local secrets file is not a JSON object.')
     if (typeof root.version === 'number' && root.version > VERSION) {
       throw new LocalSecretsError(
@@ -354,7 +365,7 @@ export class LocalSecrets {
   }
 
   async #write(mutate: (key: Buffer, root: Json, now: string) => void): Promise<void> {
-    await this.#withLock(async () => {
+    await this.#withLock(async (assertHeld) => {
       // Read the key under the lock: a rotation ahead of this write may have replaced it.
       const key = this.#getKey()
       if (key == null) throw locked()
@@ -369,7 +380,7 @@ export class LocalSecrets {
         root.keyCreated = now
       }
       mutate(key, root, now)
-      await this.#writeRoot(root)
+      await this.#writeRoot(root, assertHeld)
     })
   }
 
@@ -381,18 +392,20 @@ export class LocalSecrets {
    * every save with `WRONG_KEY`. With one secret or more, a mismatch stays `WRONG_KEY`. The Java
    * `LocalSecretStore` does the same. */
 
-  async #writeRoot(root: Json): Promise<void> {
-    const temporaryPath = `${this.#filePath}.tmp`
+  /** Replace the file, if `assertHeld` still passes just before each attempt to. */
+  async #writeRoot(root: Json, assertHeld: () => Promise<void>): Promise<void> {
+    // A name of its own: a writer that was taken over must not write into its successor's.
+    const temporaryPath = `${this.#filePath}.${crypto.randomUUID()}.tmp`
     try {
       await fs.writeFile(temporaryPath, JSON.stringify(root, null, 2) + '\n')
-      await renameWithRetry(temporaryPath, this.#filePath)
+      await renameWithRetry(temporaryPath, this.#filePath, assertHeld)
     } finally {
       await removeQuietly(temporaryPath)
     }
   }
 
   /** Run `action` holding both the in-process queue and the cross-process lock file. */
-  #withLock<T>(action: () => Promise<T>): Promise<T> {
+  #withLock<T>(action: (assertHeld: () => Promise<void>) => Promise<T>): Promise<T> {
     return serialised(this.#filePath, async () => {
       await fs.mkdir(path.dirname(path.resolve(this.#filePath)), { recursive: true })
       return await withLockFile(`${this.#filePath}.lock`, action)
