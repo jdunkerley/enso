@@ -1039,8 +1039,7 @@ object ProgramExecutionSupport {
       }
     } catch {
       case e: InterruptedException =>
-        // the job was aborted while it waited for the guest thread: it ends
-        // here and lets go of its locks
+        // Note [An Interrupted Visualization Is Not A Failure]
         throw e
       case e: Exception if isTaskInterrupted || interruptOf(e).isDefined =>
         // Note [An Interrupted Visualization Is Not A Failure]
@@ -1085,6 +1084,10 @@ object ProgramExecutionSupport {
    * execution ends as interrupted. On a job thread, which runs no guest task, an
    * interrupt in the chain is dropped without a report, as a bare
    * `ThreadInterruptedException` already was.
+   *
+   * An `InterruptedException` is something else: the job itself was aborted
+   * while it waited for the guest thread. It is always thrown on, so that the
+   * job ends and lets go of its locks.
    */
 
   /** Whether the current thread runs a guest task that has been interrupted. */
