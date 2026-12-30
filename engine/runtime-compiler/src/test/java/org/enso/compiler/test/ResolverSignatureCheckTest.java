@@ -358,6 +358,8 @@ public class ResolverSignatureCheckTest {
                 pick self name = name
 
             names t (rihgt = Nothing) -> Widget = t
+
+            type Nothing
             """;
     var found = warningsOf("local.Proj.Shop", code);
     assertThat(found, hasSize(1));
@@ -380,6 +382,8 @@ public class ResolverSignatureCheckTest {
   public void aProjectsOwnWidgetIsNotTheLibrarys() {
     var code =
         """
+        type Nothing
+
         type Widget
 
         type H
