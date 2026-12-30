@@ -21,7 +21,11 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -129,22 +133,106 @@ public final class ExecutionService {
   public CompletionStage<FunctionCallInstrumentationNode.FunctionCall> prepareFunctionCall(
       Module module, String typeName, String methodName)
       throws TypeNotFoundException, MethodNotFoundException {
-    return submitExecution(
-        () -> {
-          ModuleScope scope = module.compileScope(context);
-          Type type = scope.getType(typeName, false);
-          if (type == null) {
-            throw new TypeNotFoundException(module.getName().toString(), typeName);
-          }
-          Function function = scope.lookupMethodDefinition(type, methodName);
-          if (function == null) {
-            throw new MethodNotFoundException(module.getName().toString(), type, methodName);
-          }
-          Object[] arguments =
-              MAIN_METHOD.equals(methodName) ? new Object[] {} : new Object[] {type};
-          return new FunctionCallInstrumentationNode.FunctionCall(
-              function, State.create(context), arguments);
-        });
+    return submitExecution(() -> findFunctionCall(module, typeName, methodName));
+  }
+
+  /** Finds a method to call, compiling its module first if that is needed. On a guest thread. */
+  private FunctionCallInstrumentationNode.FunctionCall findFunctionCall(
+      Module module, String typeName, String methodName) {
+    ModuleScope scope = module.compileScope(context);
+    Type type = scope.getType(typeName, false);
+    if (type == null) {
+      throw new TypeNotFoundException(module.getName().toString(), typeName);
+    }
+    Function function = scope.lookupMethodDefinition(type, methodName);
+    if (function == null) {
+      throw new MethodNotFoundException(module.getName().toString(), type, methodName);
+    }
+    Object[] arguments = MAIN_METHOD.equals(methodName) ? new Object[] {} : new Object[] {type};
+    return new FunctionCallInstrumentationNode.FunctionCall(
+        function, State.create(context), arguments);
+  }
+
+  /* Note [An Aborted Job Compiles Nothing]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A module is compiled under the compilation lock, which a job takes on its own thread. Guest
+   * code runs on the guest thread, and the job waits for it there. Aborting a job interrupts that
+   * wait, and the job lets go of its locks; the guest task it had asked for stayed in the queue.
+   * When the guest thread came to it, the task compiled its module with nobody holding the lock
+   * for it. After two quick steps of a function frame that happened while an EnsureCompiledJob
+   * compiled the same module for the nodes' metadata: the two ran the compiler's passes over one
+   * IR, the job's compilation failed ("Unexpected FrameAnalysisMeta associated with IR", #1001),
+   * and with it went the invalidation of the caches that follows it.
+   *
+   * So what an aborted job asked for does not outlive its locks where it can compile:
+   *
+   *   - a task that the guest thread has not started never starts (`await`, and
+   *     `awaitFunctionCall` for the function an execution calls). A visualization's modules are
+   *     compiled before its expression is evaluated, so one that has started finds them compiled;
+   *   - an execution looks up the function it calls in a guest task of its own, which the job waits
+   *     for before it asks for the execution. That task compiles the module if it has to, so once
+   *     it has started, an aborted job keeps its locks until it has ended. A compilation is short,
+   *     and whoever wants the lock would otherwise compile beside it.
+   *
+   * A program that is already running when its job is aborted goes on without the locks (#996).
+   */
+
+  /**
+   * Waits, on a job's thread, for a guest task. If the job is aborted meanwhile, a task that has
+   * not started never does; one that has started goes on (Note [An Aborted Job Compiles Nothing]).
+   *
+   * @param task the guest task
+   * @return its result
+   */
+  public <T> T await(CompletionStage<T> task) throws InterruptedException, ExecutionException {
+    var future = task.toCompletableFuture();
+    try {
+      return future.get();
+    } catch (InterruptedException ex) {
+      // a cancelled task is skipped when its turn comes
+      future.cancel(false);
+      throw ex;
+    }
+  }
+
+  /**
+   * Finds the function an execution calls, in a guest task, and waits for it. If the job is aborted
+   * meanwhile, a task that has not started never does, and one that has started is waited for (Note
+   * [An Aborted Job Compiles Nothing]).
+   */
+  private FunctionCallInstrumentationNode.FunctionCall awaitFunctionCall(
+      Module module, String typeName, String methodName)
+      throws InterruptedException, ExecutionException {
+    // set by the guest thread when it starts the task, or by the job to keep it from doing so
+    var taken = new AtomicBoolean();
+    var task =
+        submitExecution(
+                () -> {
+                  if (!taken.compareAndSet(false, true)) {
+                    throw new CancellationException("The job was aborted");
+                  }
+                  return findFunctionCall(module, typeName, methodName);
+                })
+            .toCompletableFuture();
+    try {
+      return task.get();
+    } catch (InterruptedException ex) {
+      if (!taken.compareAndSet(false, true)) {
+        awaitEnd(task);
+      }
+      throw ex;
+    }
+  }
+
+  /** Waits until a task has ended, however it ends, whatever interrupts the waiting thread. */
+  private static void awaitEnd(CompletableFuture<?> task) {
+    while (!task.isDone()) {
+      try {
+        task.get();
+      } catch (InterruptedException | ExecutionException | CancellationException ignored) {
+        // the caller reports the interrupt that made it wait here
+      }
+    }
   }
 
   public void initializeLanguageServerConnection(Endpoint endpoint) {
@@ -362,6 +450,8 @@ public final class ExecutionService {
    * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null}
    * @param guardCacheOrNull wraps the run's cache, or {@code null}
    * @return computation of execution
+   * @throws InterruptedException if the calling job is aborted before the execution is submitted
+   *     (Note [An Aborted Job Compiles Nothing])
    */
   public CompletionStage<Object> execute(
       String moduleName,
@@ -386,30 +476,33 @@ public final class ExecutionService {
           MethodNotFoundException,
           ModuleNotFoundException,
           UnsupportedMessageException,
-          UnsupportedTypeException {
+          UnsupportedTypeException,
+          InterruptedException {
     Module module =
         context.findModule(moduleName).orElseThrow(() -> new ModuleNotFoundException(moduleName));
-    CompletionStage<FunctionCallInstrumentationNode.FunctionCall> callFuture =
-        prepareFunctionCall(module, typeName, methodName);
-    return callFuture.thenCompose(
-        call ->
-            execute(
-                visualizationHolder,
-                module,
-                call,
-                cache,
-                methodCallsCache,
-                syncState,
-                nextExecutionItem,
-                envOrNull,
-                expressionExecutionState,
-                progressTimingCollector,
-                funCallCallback,
-                onComputedCallback,
-                onCachedCallback,
-                onExecutedVisualizationCallback,
-                callSampleRunOrNull,
-                guardCacheOrNull));
+    FunctionCallInstrumentationNode.FunctionCall call;
+    try {
+      call = awaitFunctionCall(module, typeName, methodName);
+    } catch (ExecutionException ex) {
+      return CompletableFuture.failedFuture(ex.getCause());
+    }
+    return execute(
+        visualizationHolder,
+        module,
+        call,
+        cache,
+        methodCallsCache,
+        syncState,
+        nextExecutionItem,
+        envOrNull,
+        expressionExecutionState,
+        progressTimingCollector,
+        funCallCallback,
+        onComputedCallback,
+        onCachedCallback,
+        onExecutedVisualizationCallback,
+        callSampleRunOrNull,
+        guardCacheOrNull);
   }
 
   /**

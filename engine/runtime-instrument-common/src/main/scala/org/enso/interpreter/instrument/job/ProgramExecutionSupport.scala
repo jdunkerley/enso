@@ -253,7 +253,8 @@ object ProgramExecutionSupport {
 
     // ensure it is finished
     try {
-      pendingResult.toCompletableFuture.get()
+      // Note [An Aborted Job Compiles Nothing] in ExecutionService
+      ctx.executionService.await(pendingResult)
     } catch {
       case error: Throwable
           if callSampleRun != null && !isInterruption(error) =>
@@ -1177,7 +1178,7 @@ object ProgramExecutionSupport {
       } else {
         makeCall.get()
       }
-      val visualizationResult = pending.toCompletableFuture.get()
+      val visualizationResult = ctx.executionService.await(pending)
       logger.trace(
         "Visualization {} on expression {} resulted in {}",
         visualization.id,

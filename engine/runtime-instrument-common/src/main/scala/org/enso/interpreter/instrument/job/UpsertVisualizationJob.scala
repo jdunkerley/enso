@@ -716,7 +716,8 @@ object UpsertVisualizationJob {
           argumentExpression,
           "evaluate args"
         )
-      pending.toCompletableFuture.get()
+      // Note [An Aborted Job Compiles Nothing] in ExecutionService
+      ctx.executionService.await(pending)
     }.toEither.left.flatMap {
       case _: ThreadInterruptedException
           if retryCount < MaxEvaluationRetryCount =>
@@ -801,7 +802,8 @@ object UpsertVisualizationJob {
             "InFrame visualization expression reached module-scope evaluator"
           )
       }
-      pending.toCompletableFuture.get()
+      // Note [An Aborted Job Compiles Nothing] in ExecutionService
+      ctx.executionService.await(pending)
     }.toEither.left.flatMap {
       case _: ThreadInterruptedException
           if retryCount < MaxEvaluationRetryCount =>
