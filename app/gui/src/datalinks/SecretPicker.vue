@@ -15,9 +15,7 @@ import { useBackends } from '$/providers/backends'
 import { useCreateLocalSecret, useLocalSecretsQuery } from '$/providers/localSecrets'
 import { useModals } from '$/providers/modals'
 import { useText } from '$/providers/text'
-import { useToasts } from '$/providers/toasts'
 import UpsertSecretModal from '$/secrets/UpsertSecretModal.vue'
-import { getMessageOrToString } from 'enso-common/src/utilities/errors'
 import { computed } from 'vue'
 
 const { value, readOnly = false } = defineProps<{
@@ -30,7 +28,6 @@ const emit = defineEmits<{ change: [path: string] }>()
 
 const { getText } = useText()
 const modals = useModals()
-const toasts = useToasts()
 const backends = useBackends()
 const secretsQuery = useLocalSecretsQuery(() => backends.localBackend)
 const createSecret = useCreateLocalSecret(() => backends.localBackend)
@@ -66,11 +63,7 @@ function select(index: number | null) {
       onCreate: (name: string, secretValue: string) =>
         createSecret.mutate(
           { name, value: secretValue },
-          {
-            onSuccess: (path: string) => emit('change', path),
-            onError: (error: unknown) =>
-              toasts.show(getMessageOrToString(error), { type: 'error' }),
-          },
+          { onSuccess: (path: string) => emit('change', path) },
         ),
     })
   }

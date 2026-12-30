@@ -153,8 +153,7 @@ const rotate = useMutation({
 
 function newSecret() {
   modals.open(UpsertSecretModal, {
-    onCreate: (name: string, value: string) =>
-      create.mutate({ name, value }, { onError: showError }),
+    onCreate: (name: string, value: string) => create.mutate({ name, value }),
   })
 }
 

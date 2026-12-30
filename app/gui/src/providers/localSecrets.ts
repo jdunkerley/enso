@@ -5,8 +5,10 @@
  * Both take the local backend, since the Settings page gets it from its context and the rest of
  * the app from {@link useBackends}. With no backend, the list is empty and nothing is fetched.
  */
+import { useToasts } from '$/providers/toasts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { LocalBackend } from 'enso-common/src/services/LocalBackend'
+import { getMessageOrToString } from 'enso-common/src/utilities/errors'
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 
 /** The cache key under which every local-secrets query lives, so one invalidation covers them. */
@@ -23,11 +25,16 @@ export function useLocalSecretsQuery(backend: MaybeRefOrGetter<LocalBackend | nu
 }
 
 /**
- * Create a local secret. The mutation resolves to the new secret's `secret://` path, and refreshes
- * the secrets queries once it settles.
+ * Create a local secret. The mutation resolves to the new secret's `secret://` path, shows a
+ * failure as a toast, and refreshes the secrets queries once it settles.
+ *
+ * The toast is here rather than in a `mutate` call's options, which are dropped when the caller has
+ * unmounted by then. A caller's own `onSuccess` is rightly dropped: there is nothing left to select
+ * into.
  */
 export function useCreateLocalSecret(backend: MaybeRefOrGetter<LocalBackend | null | undefined>) {
   const queryClient = useQueryClient()
+  const toasts = useToasts()
   return useMutation({
     mutationFn: async ({ name, value }: { name: string; value: string }) => {
       const local = toValue(backend)
@@ -35,6 +42,7 @@ export function useCreateLocalSecret(backend: MaybeRefOrGetter<LocalBackend | nu
       await local.createSecret({ name, value, parentDirectoryId: null })
       return `secret://${name}`
     },
+    onError: (error) => toasts.show(getMessageOrToString(error), { type: 'error' }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: LOCAL_SECRETS_KEY }),
   })
 }

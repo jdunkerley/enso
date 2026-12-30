@@ -21,7 +21,7 @@ import { Ast } from '@/util/ast'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { computed, defineComponent, h, type ComputedRef } from 'vue'
+import { computed, defineComponent, h, ref, type ComputedRef } from 'vue'
 import { useLocalSecretItems } from '../localSecrets'
 
 const fake = vi.hoisted(() => ({
@@ -29,7 +29,10 @@ const fake = vi.hoisted(() => ({
   names: [] as string[],
   listSecrets: vi.fn(),
   createSecret: vi.fn(),
+  show: vi.fn(),
 }))
+
+vi.mock('$/providers/toasts', () => ({ useToasts: () => ({ show: fake.show }) }))
 
 vi.mock('$/providers/backends', async () => {
   const { mockBackends } = await import('$/utils/testing/mountWithProviders')
@@ -51,6 +54,7 @@ beforeEach(() => {
   fake.names = ['db', 'warehouse']
   fake.listSecrets.mockReset()
   fake.createSecret.mockReset()
+  fake.show.mockReset()
   fake.listSecrets.mockImplementation(() =>
     Promise.resolve(
       fake.names.map((name) => ({ name, id: `local:${name}`, path: `secret://${name}` })),
@@ -92,7 +96,8 @@ async function mountItems(kind: 'Secret_Browse' | 'File_Browse') {
     codes.push((update.portUpdate as { value: Ast.Expression }).value.code())
   }
   let items!: ComputedRef<CustomDropdownItem[]>
-  const Host = defineComponent({
+  const shown = ref(true)
+  const Items = defineComponent({
     setup() {
       const typeInfo = useBrowserTypeInfo({
         reprType: undefined,
@@ -102,12 +107,33 @@ async function mountItems(kind: 'Secret_Browse' | 'File_Browse') {
         typeInfo.value.types.secret ? 'secret' : 'file',
       )
       items = useLocalSecretItems({ dialogKind, setPath })
-      return () => h(ModalHost)
+      return () => null
     },
   })
-  await mountWithProviders(Host)
+  // The dialog is the app's, so it outlives the widget that opened it.
+  await mountWithProviders(() => h('div', [shown.value ? h(Items) : null, h(ModalHost)]))
   await flushPromises()
-  return { items, codes }
+  const unmountItems = async () => {
+    shown.value = false
+    await flushPromises()
+  }
+  return { items, codes, unmountItems }
+}
+
+/** Fill in the New secret dialog and press Create. */
+async function createInDialog(name: string) {
+  const user = userEvent.setup()
+  const dialogInput = (text: string) =>
+    document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
+  await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
+  await user.type(dialogInput(getText('secretNamePlaceholder'))!, name)
+  await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
+  await user.click(
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+      (b) => b.textContent.trim() === getText('create'),
+    )!,
+  )
+  await flushPromises()
 }
 
 const labels = (items: readonly CustomDropdownItem[]) => items.map((item) => item.label)
@@ -146,18 +172,7 @@ describe('useLocalSecretItems', () => {
   test('New secret… creates through the backend, then sets its path', async () => {
     const { items, codes } = await mountItems('Secret_Browse')
     click(items.value, getText('newSecretItem'))
-    const user = userEvent.setup()
-    const dialogInput = (text: string) =>
-      document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
-    await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
-    await user.type(dialogInput(getText('secretNamePlaceholder'))!, 'fresh')
-    await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
-    await user.click(
-      [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
-        (b) => b.textContent.trim() === getText('create'),
-      )!,
-    )
-    await flushPromises()
+    await createInDialog('fresh')
     expect(fake.createSecret).toHaveBeenCalledExactlyOnceWith({
       name: 'fresh',
       value: 'v',
@@ -165,6 +180,23 @@ describe('useLocalSecretItems', () => {
     })
     await vi.waitFor(() => expect(codes).toEqual(["(Enso_Secret.get 'secret://fresh')"]))
     await vi.waitFor(() => expect(labels(items.value)).toContain('fresh'))
+  })
+
+  test('a failed create is reported even if the widget has gone meanwhile', async () => {
+    let fail!: (error: Error) => void
+    fake.createSecret.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    const { items, codes, unmountItems } = await mountItems('Secret_Browse')
+    click(items.value, getText('newSecretItem'))
+    await createInDialog('fresh')
+    await unmountItems()
+    fail(new Error('A secret with the name "fresh" already exists.'))
+    await vi.waitFor(() =>
+      expect(fake.show).toHaveBeenCalledExactlyOnceWith(
+        'A secret with the name "fresh" already exists.',
+        { type: 'error' },
+      ),
+    )
+    expect(codes).toEqual([])
   })
 
   test('a file argument shows no secret items', async () => {

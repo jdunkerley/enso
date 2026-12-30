@@ -11,12 +11,10 @@ import { useBackends } from '$/providers/backends'
 import { useCreateLocalSecret, useLocalSecretsQuery } from '$/providers/localSecrets'
 import { useModals } from '$/providers/modals'
 import { useText } from '$/providers/text'
-import { useToasts } from '$/providers/toasts'
 import UpsertSecretModal from '$/secrets/UpsertSecretModal.vue'
 import type { ToValue } from '$/utils/reactivity'
 import type { BrowserItem } from '@/components/GraphEditor/widgets/WidgetFileBrowser/browsableTypes'
 import type { CustomDropdownItem } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
-import { getMessageOrToString } from 'enso-common/src/utilities/errors'
 import { computed, toValue, type ComputedRef } from 'vue'
 
 /** @returns Dropdown items for picking or creating a local secret. */
@@ -29,7 +27,6 @@ export function useLocalSecretItems({
 }): ComputedRef<CustomDropdownItem[]> {
   const { getText } = useText()
   const modals = useModals()
-  const toasts = useToasts()
   const backends = useBackends()
   // Only an argument that takes a secret lists them.
   const backend = () => (toValue(dialogKind) === 'secret' ? backends.localBackend : null)
@@ -41,11 +38,7 @@ export function useLocalSecretItems({
       onCreate: (name: string, value: string) =>
         createSecret.mutate(
           { name, value },
-          {
-            onSuccess: (path: string) => setPath('secret', path),
-            onError: (error: unknown) =>
-              toasts.show(getMessageOrToString(error), { type: 'error' }),
-          },
+          { onSuccess: (path: string) => setPath('secret', path) },
         ),
     })
   }
