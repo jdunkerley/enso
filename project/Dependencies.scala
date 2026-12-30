@@ -557,7 +557,7 @@ object Dependencies {
   // httpclient and httpcore are versioned separately upstream (4.5.x / 4.4.x).
   val httpClientVersion      = "4.5.14"
   val httpCoreVersion        = "4.4.16"
-  val apacheArrowVersion     = "14.0.1"
+  val apacheArrowVersion     = "20.0.0"
   val `snowflakeJDBCVersion` = "4.0.1"
   val mssqlserverJDBCVersion = "13.6.0.jre11"
   // The Azure SDK brings its own Netty classes; `std-microsoft` pairs them with
