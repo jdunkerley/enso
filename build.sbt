@@ -4977,8 +4977,10 @@ lazy val `jline-wrapper` = project
         "org/jline/nativ/Linux/x86_64/libjlinenative.so" -> PolyglotLib(
           LinuxAMD64
         ),
+        // JLine turns the platform's `.dylib` name back into `.jnilib`.
         "org/jline/nativ/Mac/arm64/libjlinenative.jnilib" -> PolyglotLib(
-          MacOSArm64
+          MacOSArm64,
+          keepExtension = true
         ),
         "org/jline/nativ/Windows/x86_64/jlinenative.dll" -> PolyglotLib(
           WindowsAMD64
