@@ -21,11 +21,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -130,7 +126,7 @@ public final class ExecutionService {
     return context;
   }
 
-  public CompletionStage<FunctionCallInstrumentationNode.FunctionCall> prepareFunctionCall(
+  public GuestTask<FunctionCallInstrumentationNode.FunctionCall> prepareFunctionCall(
       Module module, String typeName, String methodName)
       throws TypeNotFoundException, MethodNotFoundException {
     return submitExecution(() -> findFunctionCall(module, typeName, methodName));
@@ -166,74 +162,20 @@ public final class ExecutionService {
    *
    * So what an aborted job asked for does not outlive its locks where it can compile:
    *
-   *   - a task that the guest thread has not started never starts (`await`, and
-   *     `awaitFunctionCall` for the function an execution calls). A visualization's modules are
-   *     compiled before its expression is evaluated, so one that has started finds them compiled;
+   *   - a task that the guest thread has not started never starts (`GuestTask.await`; the check is
+   *     the first thing the task itself does). A visualization's modules are compiled before its
+   *     expression is evaluated, so one that has started finds them compiled;
    *   - an execution looks up the function it calls in a guest task of its own, which the job waits
    *     for before it asks for the execution. That task compiles the module if it has to, so once
-   *     it has started, an aborted job keeps its locks until it has ended. A compilation is short,
-   *     and whoever wants the lock would otherwise compile beside it.
+   *     it has started, an aborted job keeps its locks until it has ended (`GuestTask.awaitEnd`).
+   *     Whoever wants the lock would otherwise compile beside it.
+   *
+   * There is no bound on how long that takes: compiling a module compiles what it imports, and an
+   * import can load a library, or download it. Until then everything that needs the context's or
+   * the compilation lock for writing waits: an edit, a push, destroying the context.
    *
    * A program that is already running when its job is aborted goes on without the locks (#996).
    */
-
-  /**
-   * Waits, on a job's thread, for a guest task. If the job is aborted meanwhile, a task that has
-   * not started never does; one that has started goes on (Note [An Aborted Job Compiles Nothing]).
-   *
-   * @param task the guest task
-   * @return its result
-   */
-  public <T> T await(CompletionStage<T> task) throws InterruptedException, ExecutionException {
-    var future = task.toCompletableFuture();
-    try {
-      return future.get();
-    } catch (InterruptedException ex) {
-      // a cancelled task is skipped when its turn comes
-      future.cancel(false);
-      throw ex;
-    }
-  }
-
-  /**
-   * Finds the function an execution calls, in a guest task, and waits for it. If the job is aborted
-   * meanwhile, a task that has not started never does, and one that has started is waited for (Note
-   * [An Aborted Job Compiles Nothing]).
-   */
-  private FunctionCallInstrumentationNode.FunctionCall awaitFunctionCall(
-      Module module, String typeName, String methodName)
-      throws InterruptedException, ExecutionException {
-    // set by the guest thread when it starts the task, or by the job to keep it from doing so
-    var taken = new AtomicBoolean();
-    var task =
-        submitExecution(
-                () -> {
-                  if (!taken.compareAndSet(false, true)) {
-                    throw new CancellationException("The job was aborted");
-                  }
-                  return findFunctionCall(module, typeName, methodName);
-                })
-            .toCompletableFuture();
-    try {
-      return task.get();
-    } catch (InterruptedException ex) {
-      if (!taken.compareAndSet(false, true)) {
-        awaitEnd(task);
-      }
-      throw ex;
-    }
-  }
-
-  /** Waits until a task has ended, however it ends, whatever interrupts the waiting thread. */
-  private static void awaitEnd(CompletableFuture<?> task) {
-    while (!task.isDone()) {
-      try {
-        task.get();
-      } catch (InterruptedException | ExecutionException | CancellationException ignored) {
-        // the caller reports the interrupt that made it wait here
-      }
-    }
-  }
 
   public void initializeLanguageServerConnection(Endpoint endpoint) {
     var notificationHandler = new InteractiveMode(endpoint);
@@ -269,7 +211,7 @@ public final class ExecutionService {
    *     written back, or {@code null} (Note [A Superseded Run Writes No Cache] in CallSampleGuard)
    * @return computation of call to a function
    */
-  public CompletionStage<Object> execute(
+  public GuestTask<Object> execute(
       VisualizationHolder visualizationHolder,
       Module module,
       FunctionCallInstrumentationNode.FunctionCall call,
@@ -453,7 +395,7 @@ public final class ExecutionService {
    * @throws InterruptedException if the calling job is aborted before the execution is submitted
    *     (Note [An Aborted Job Compiles Nothing])
    */
-  public CompletionStage<Object> execute(
+  public GuestTask<Object> execute(
       String moduleName,
       String typeName,
       String methodName,
@@ -482,9 +424,9 @@ public final class ExecutionService {
         context.findModule(moduleName).orElseThrow(() -> new ModuleNotFoundException(moduleName));
     FunctionCallInstrumentationNode.FunctionCall call;
     try {
-      call = awaitFunctionCall(module, typeName, methodName);
+      call = prepareFunctionCall(module, typeName, methodName).awaitEnd();
     } catch (ExecutionException ex) {
-      return CompletableFuture.failedFuture(ex.getCause());
+      return GuestTask.failed(ex.getCause());
     }
     return execute(
         visualizationHolder,
@@ -540,7 +482,7 @@ public final class ExecutionService {
    * @param context human-readable explanation for triggering evaluation
    * @return a computation representing the evaluation of an expression
    */
-  public CompletionStage<Object> evaluateExpression(
+  public GuestTask<Object> evaluateExpression(
       Module module, String expression, String context) {
     LOGGER.trace("evaluateExpression in {} code ({}): {}", module.getName(), context, expression);
     return submitExecution(() -> invoke.getCallTarget().call(module, expression));
@@ -569,7 +511,7 @@ public final class ExecutionService {
    * @param argument the argument applied to the function
    * @return computation of a function call
    */
-  public CompletionStage<Object> callFunction(Object fn, Object argument) {
+  public GuestTask<Object> callFunction(Object fn, Object argument) {
     return submitExecution(
         () -> {
           var callArgs =
@@ -590,7 +532,7 @@ public final class ExecutionService {
    * @param arguments the sequence of arguments applied to the function
    * @return the computation of a function call
    */
-  public CompletionStage<Object> callFunctionWithInstrument(
+  public GuestTask<Object> callFunctionWithInstrument(
       VisualizationHolder visualizationHolder,
       RuntimeCache cache,
       RuntimeCache executionCache,
@@ -658,7 +600,7 @@ public final class ExecutionService {
    * @param t an exception to analyze
    * @return computation that infers the message from an exception
    */
-  public CompletionStage<Optional<Object>> getDiagnosticOutcome(Throwable t) {
+  public GuestTask<Optional<Object>> getDiagnosticOutcome(Throwable t) {
     return submitExecution(
         () -> {
           if (t instanceof AbstractTruffleException ex) {
@@ -695,7 +637,7 @@ public final class ExecutionService {
    * @param value node to compute
    * @return computation that infers the type of a value
    */
-  public CompletionStage<Object> typeOfValue(Object value) {
+  public GuestTask<Object> typeOfValue(Object value) {
     return submitExecution(() -> TypeOfNode.getUncached().findTypeOrError(value));
   }
 
@@ -852,7 +794,7 @@ public final class ExecutionService {
    * @param panic the panic to display
    * @return a computation of a human-readable version of an exception
    */
-  public CompletionStage<String> getExceptionMessage(AbstractTruffleException panic) {
+  public GuestTask<String> getExceptionMessage(AbstractTruffleException panic) {
     return submitExecution(() -> computeExceptionMessage(panic));
   }
 
@@ -886,7 +828,7 @@ public final class ExecutionService {
     throw (E) ex;
   }
 
-  private <T> CompletionStage<T> submitExecutionWithCacheAccess(
+  private <T> GuestTask<T> submitExecutionWithCacheAccess(
       RuntimeCache cache, java.util.function.Function<RuntimeCache.Mutable, T> action) {
     // let's assume the submitException knows how to "upgrade" access to cache to a mutable one
     var cacheMut = (RuntimeCache.Mutable) cache;
@@ -901,13 +843,13 @@ public final class ExecutionService {
    * @param fun a generic operation involving a mutable cache
    * @return result of the operation
    */
-  public <T, S> CompletionStage<S> submitExecutionWithCacheAccess(
+  public <T, S> GuestTask<S> submitExecutionWithCacheAccess(
       RuntimeCache cache, T v, BiFunction<RuntimeCache.Mutable, T, S> fun) {
     return submitExecutionWithCacheAccess(cache, (cacheMut) -> fun.apply(cacheMut, v));
   }
 
-  private <T> CompletionStage<T> submitExecution(Supplier<T> action) {
-    return context.getThreadManager().submit(action);
+  private <T> GuestTask<T> submitExecution(Supplier<T> action) {
+    return GuestTask.submit(context.getThreadManager()::submit, action);
   }
 
   private static final class ExecuteRootNode extends RootNode {

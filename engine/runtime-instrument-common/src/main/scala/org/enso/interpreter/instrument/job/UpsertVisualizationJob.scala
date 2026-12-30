@@ -717,7 +717,7 @@ object UpsertVisualizationJob {
           "evaluate args"
         )
       // Note [An Aborted Job Compiles Nothing] in ExecutionService
-      ctx.executionService.await(pending)
+      pending.await()
     }.toEither.left.flatMap {
       case _: ThreadInterruptedException
           if retryCount < MaxEvaluationRetryCount =>
@@ -776,14 +776,17 @@ object UpsertVisualizationJob {
   )(implicit
     ctx: RuntimeContext
   ): Either[EvaluationFailure, AnyRef] =
-    Try {
-      val pending = expression match {
+    Try[AnyRef] {
+      // Note [An Aborted Job Compiles Nothing] in ExecutionService
+      expression match {
         case Api.VisualizationExpression.Text(_, expression, _) =>
-          ctx.executionService.evaluateExpression(
-            expressionModule,
-            expression,
-            "evaluate visualization function"
-          )
+          ctx.executionService
+            .evaluateExpression(
+              expressionModule,
+              expression,
+              "evaluate visualization function"
+            )
+            .await()
         case Api.VisualizationExpression.ModuleMethod(
               Api.MethodPointer(_, definedOnType, name),
               _
@@ -794,7 +797,7 @@ object UpsertVisualizationJob {
               QualifiedName.fromString(definedOnType).item,
               name
             )
-            .thenApply(f => f.asInstanceOf[AnyRef])
+            .await()
         case _: Api.VisualizationExpression.InFrame =>
           // InFrame is handled via the oneshot short-circuit in `runImpl`
           // and never reaches the module-scope evaluation path.
@@ -802,8 +805,6 @@ object UpsertVisualizationJob {
             "InFrame visualization expression reached module-scope evaluator"
           )
       }
-      // Note [An Aborted Job Compiles Nothing] in ExecutionService
-      ctx.executionService.await(pending)
     }.toEither.left.flatMap {
       case _: ThreadInterruptedException
           if retryCount < MaxEvaluationRetryCount =>
