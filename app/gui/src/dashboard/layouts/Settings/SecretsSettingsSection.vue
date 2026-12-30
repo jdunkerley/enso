@@ -18,7 +18,7 @@ import ButtonGroup from '$/components/Button/ButtonGroup.vue'
 import Text from '$/components/Text/Text.vue'
 import CopySecretsKeyModal from '$/dashboard/layouts/Settings/CopySecretsKeyModal.vue'
 import { isKeyDue } from '$/composables/secretsKeyReminder'
-import { isSecretsBlockedByProjects, isSecretsKeyReadableAgain } from '$/electronApi'
+import { isSecretsBlockedByProjects, isSecretsKeyChanged } from '$/electronApi'
 import {
   LOCAL_SECRETS_KEY,
   useCreateLocalSecret,
@@ -142,8 +142,8 @@ const reset = useMutation({
   onError: (error) => {
     if (isSecretsBlockedByProjects(error, 'reset')) {
       toasts.show(getText('secretsResetCloseProjects'), { type: 'error' })
-    } else if (isSecretsKeyReadableAgain(error)) {
-      toasts.show(getText('secretsResetKeyReadable'), { type: 'error' })
+    } else if (isSecretsKeyChanged(error)) {
+      toasts.show(getText('secretsResetKeyChanged'), { type: 'error' })
     } else {
       showError(error)
     }

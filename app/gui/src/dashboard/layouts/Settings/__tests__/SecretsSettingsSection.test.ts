@@ -406,7 +406,7 @@ describe('SecretsSettingsSection', () => {
     expect(dialog().textContent).not.toContain(getText('secretsResetDamagedWarning'))
   })
 
-  test('a reset refused because the key can be read again says so and shows it', async () => {
+  test('a reset refused because the key has changed says so and shows the new state', async () => {
     fake.status = { state: 'damaged', keyFromEnvironment: false }
     fake.reset.mockImplementation(() => {
       fake.status = {
@@ -417,7 +417,7 @@ describe('SecretsSettingsSection', () => {
       // As Electron delivers main's rejection to the renderer.
       return Promise.reject(
         new Error(
-          "Error invoking remote method 'secrets-reset': Error: Your secrets key can be read now, so nothing was reset.",
+          "Error invoking remote method 'secrets-reset': Error: The key in your keychain has changed, so nothing was reset.",
         ),
       )
     })
@@ -425,7 +425,7 @@ describe('SecretsSettingsSection', () => {
     const user = await openReset()
     await user.click(button(getText('secretsReset'), dialog()))
     await flushPromises()
-    expect(fake.show).toHaveBeenCalledExactlyOnceWith(getText('secretsResetKeyReadable'), {
+    expect(fake.show).toHaveBeenCalledExactlyOnceWith(getText('secretsResetKeyChanged'), {
       type: 'error',
     })
     await vi.waitFor(() => expect(findButton(getText('newSecret'))).toBeDefined())

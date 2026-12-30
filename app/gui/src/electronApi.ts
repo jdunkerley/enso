@@ -122,13 +122,13 @@ const SECRETS_BLOCKED_BY_PROJECTS = {
 } as const
 
 /**
- * Whether `error` is main refusing `secrets.reset` because the key can be used after all; it mirrors
- * `RESET_BLOCKED_BY_READABLE_KEY` in `app/electron-client/src/secretsKey.ts`.
+ * Whether `error` is main refusing `secrets.reset` because the keychain holds another key now; it
+ * mirrors `RESET_BLOCKED_BY_CHANGED_KEY` in `app/electron-client/src/secretsKey.ts`.
  */
-export function isSecretsKeyReadableAgain(error: unknown): boolean {
+export function isSecretsKeyChanged(error: unknown): boolean {
   return (
     error instanceof Error &&
-    error.message.endsWith('Your secrets key can be read now, so nothing was reset.')
+    error.message.endsWith('The key in your keychain has changed, so nothing was reset.')
   )
 }
 

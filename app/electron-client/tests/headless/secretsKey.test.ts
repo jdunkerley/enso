@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import {
   lazyKeyringEntries,
+  RESET_BLOCKED_BY_CHANGED_KEY,
   RESET_BLOCKED_BY_KEYCHAIN,
-  RESET_BLOCKED_BY_READABLE_KEY,
   resetSecrets,
   retrySecretsKey,
   rotateSecretsKey,
@@ -409,7 +409,12 @@ describe('rotation', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'secrets-rotation-'))
     file = path.join(root, 'secrets.json')
     keyring = new FakeKeyring()
-    store = new LocalSecrets({ filePath: file, getKey: () => keySource.current() })
+    store = new LocalSecrets({
+      filePath: file,
+      getKey: () => keySource.current(),
+      isKeyUnavailable: () => keySource.keychainUnavailable,
+      isKeyDamaged: () => keySource.keyDamaged,
+    })
     keySource = newSource()
     await keySource.initialise()
     await store.create('a', 'first')
@@ -827,7 +832,7 @@ describe('rotation', () => {
     ])('a %s key that has been restored is refused, and taken up', async (_, item) => {
       await lose(item)
       keyring.items.set('secrets-key', original)
-      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
       await expectNothingDeleted()
       expect(encodeKey(keySource.current()!)).toBe(original)
       expect(keyring.items.get('secrets-key')).toBe(original)
@@ -837,7 +842,7 @@ describe('rotation', () => {
       await lose('damaged')
       const another = encodeKey(randomBytes(32))
       keyring.items.set('secrets-key', another)
-      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
       await expectNothingDeleted()
       expect(keyring.items.get('secrets-key')).toBe(another)
     })
@@ -845,30 +850,64 @@ describe('rotation', () => {
     test('a wrong key that has been put right is refused', async () => {
       await lose(encodeKey(randomBytes(32)))
       keyring.items.set('secrets-key', original)
-      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
       await expectNothingDeleted()
     })
 
     test('a pending item that fits the file refuses it', async () => {
       await lose('damaged')
       keyring.items.set('secrets-key-next', original)
-      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
-      // The pending key is promoted, as at a start.
-      expect(keyring.items.get('secrets-key')).toBe(original)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
+      // The pending key is used, and both items are left for the next start to settle.
+      expect(encodeKey(keySource.current()!)).toBe(original)
+      expect(keyring.items.get('secrets-key')).toBe('damaged')
+      expect(keyring.items.get('secrets-key-next')).toBe(original)
       await expectNothingDeleted()
     })
 
-    test('a keychain that can no longer be read refuses it', async () => {
-      await lose('damaged')
+    /* A key read earlier, a wrong one included, must not go on looking like the state: Settings
+     * would offer the reset again, and no Try again. */
+    test.each([
+      ['damaged', 'damaged'],
+      ['missing', null],
+      ['wrong', encodeKey(randomBytes(32))],
+    ])('a keychain that can no longer be read refuses it, for a %s key', async (_, item) => {
+      await lose(item)
       const realGetPassword = keyring.getPassword
       keyring.getPassword = () => {
         throw new Error('The keychain is locked.')
       }
       await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_KEYCHAIN)
       expect(keySource.keychainUnavailable).toBe(true)
+      expect(keySource.current()).toBeNull()
+      expect((await store.status()).state).toBe('unavailable')
       expect(await fs.readFile(file, 'utf8')).toBe(before)
       keyring.getPassword = realGetPassword
-      expect(keyring.items.get('secrets-key')).toBe('damaged')
+      expect(keyring.items.get('secrets-key') ?? null).toBe(item)
+    })
+
+    test('a refused reset changes no keychain item, a pending one included', async () => {
+      await lose('damaged')
+      const pending = encodeKey(randomBytes(32))
+      keyring.items.set('secrets-key-next', pending)
+      // One read of the pending item fails, in the look made under the lock.
+      const realGetPassword = keyring.getPassword
+      let failures = 1
+      keyring.getPassword = (account) => {
+        if (account === 'secrets-key-next' && failures-- > 0) {
+          throw new Error('The keychain is locked.')
+        }
+        return realGetPassword(account)
+      }
+      keyring.setPassword.mockClear()
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_KEYCHAIN)
+      expect([...keyring.items]).toEqual([
+        ['secrets-key', 'damaged'],
+        ['secrets-key-next', pending],
+      ])
+      expect(keyring.setPassword).not.toHaveBeenCalled()
+      expect(keySource.keyDamaged).toBe(true)
+      expect(await fs.readFile(file, 'utf8')).toBe(before)
     })
 
     /* The interleaving: the reset is asked for, waits for the file's lock, and the key is restored
@@ -882,7 +921,7 @@ describe('rotation', () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
       keyring.items.set('secrets-key', original)
       await fs.rm(lock)
-      await expect(result).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expect(result).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
       await expectNothingDeleted()
     })
   })

@@ -481,7 +481,7 @@
   "secretsKeyDamaged": "The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. Reset secrets deletes them for good.",
   "secretsResetDamagedActionText": "delete every secret for good and start with a new key",
   "secretsResetDamagedWarning": "The stored key is damaged, and your saved secrets cannot be read without it. If you can repair or restore the key (from a backup of your keychain, say), do that first and then restart Enso.",
-  "secretsResetKeyReadable": "Your secrets key can be read now, so nothing was reset.",
+  "secretsResetKeyChanged": "The key in your keychain has changed, so nothing was reset.",
   "secretsReset": "Reset secrets",
   "secretsResetActionText": "delete every secret and start with a new key",
   "secretsResetCloseProjects": "Close open projects to reset your secrets.",
