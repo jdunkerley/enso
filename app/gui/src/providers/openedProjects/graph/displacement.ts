@@ -116,8 +116,13 @@ export function createDisplacement(deps: DisplacementDeps) {
     return { nodes, oldBoxes, present }
   }
 
-  function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule) {
+  /** Returns whether a node moved. */
+  function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule): boolean {
+    const before = new Map(nodes.map((node) => [node.id, node.pos]))
+    let moved = false
     for (const [id, placement] of relayout(nodes, changes)) {
+      const old = before.get(id)
+      if (old?.x !== placement.pos.x || old?.y !== placement.pos.y) moved = true
       deps.write(
         id as NodeId,
         {
@@ -127,19 +132,20 @@ export function createDisplacement(deps: DisplacementDeps) {
         edit,
       )
     }
+    return moved
   }
 
   /**
    * Lay out around nodes that are about to change. Call this before writing the change. With
    * `adds` false the nodes were moved by hand: what they pushed is released and nothing new is
    * pushed. A node already gone from the graph (removed by undo or another client while its frame
-   * was open) is a removal: what it pushed is released.
+   * was open) is a removal: what it pushed is released. Returns whether a node moved.
    */
   function afterChange(
     updates: ReadonlyMap<NodeId, NodeChange>,
     adds: boolean,
     edit?: MutableModule,
-  ) {
+  ): boolean {
     const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
     const changes = [...updates.keys()]
       .flatMap((id): Change[] => {
@@ -149,7 +155,7 @@ export function createDisplacement(deps: DisplacementDeps) {
       })
       // Top to bottom, so the result does not depend on the order of a selection.
       .sort((a, b) => a.old.top - b.old.top)
-    apply(nodes, changes, edit)
+    return apply(nodes, changes, edit)
   }
 
   return {

@@ -88,3 +88,47 @@ test('undo after a frame is closed and reopened brings a node dropped on it back
   await page.keyboard.press('ControlOrMeta+z')
   await expect(frame).toHaveCount(0)
 })
+
+test('a frame with a visualization in its body, opened, undone and redone, stays clear of the node below', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const host = locate.graphNodeByBinding(page, 'result')
+  const total = locate.graphNodeByBinding(page, 'total')
+  const frame = locate.functionFrame(page).first()
+  const line = locate.frameBodyNodes(page).first()
+  const open = async () => {
+    await expect(locate.frameBodyNodes(page)).toHaveCount(4)
+    await expect(locate.anyVisualization(line)).toBeVisible()
+  }
+  await locate.frameToggle(host).click()
+  await expect(locate.frameBodyNodes(page)).toHaveCount(4)
+  await line.hover()
+  await locate.toggleVisualizationButton(line).click()
+  await open()
+  await locate.frameToggle(host).click()
+  await expect(frame).toHaveCount(0)
+  await pause(page)
+  const closedY = (await boxOf(total)).y
+
+  // Opened with estimated sizes, then laid out with its measured ones: all one step.
+  await locate.frameToggle(host).click()
+  await open()
+  const gap = async () => {
+    const box = await boxOf(frame)
+    return (await boxOf(total)).y - (box.y + box.height)
+  }
+  await expect.poll(gap).toBeGreaterThan(0)
+  await pause(page)
+  const openY = (await boxOf(total)).y
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(frame).toHaveCount(0)
+  await expect.poll(async () => Math.round((await boxOf(total)).y)).toBe(Math.round(closedY))
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await open()
+  await expect.poll(async () => Math.round((await boxOf(total)).y)).toBe(Math.round(openY))
+  await pause(page)
+  expect(Math.round((await boxOf(total)).y)).toBe(Math.round(openY))
+  expect(await gap()).toBeGreaterThan(0)
+})

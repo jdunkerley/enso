@@ -1,4 +1,11 @@
-import { holdUndoStep, redoAbove, undoAbove } from '$/providers/openedProjects/module/undoHold'
+import {
+  canContinueUndoStep,
+  continueUndoStep,
+  holdUndoStep,
+  redoAbove,
+  undoAbove,
+  type UndoStep,
+} from '$/providers/openedProjects/module/undoHold'
 import type { ProjectStore } from '$/providers/openedProjects/project'
 import { ConditionVariable } from '$/utils/ConditionVariable'
 import { proxyRefs } from '$/utils/reactivity'
@@ -222,6 +229,21 @@ export async function createModuleStore(
       holdStep(): () => void {
         const manager = moduleModel.value?.undoManager
         return manager ? holdUndoStep(manager) : () => {}
+      },
+      /** The last step of the undo stack (read at call time). */
+      topStep(): UndoStep | undefined {
+        return moduleModel.value?.undoManager.undoStack.at(-1)
+      },
+      /** Whether {@link continueStep} can add to the step. */
+      canContinueStep(step: UndoStep): boolean {
+        const manager = moduleModel.value?.undoManager
+        return manager != null && canContinueUndoStep(manager, step)
+      },
+      /** Make the derived writes (`local:derivedMetadata`) of `f` part of the step. */
+      continueStep(step: UndoStep, f: () => void): void {
+        const manager = moduleModel.value?.undoManager
+        if (manager == null) return f()
+        continueUndoStep(manager, step, 'local:derivedMetadata', f)
       },
       /**
        * Undo the top step, unable to reach the `floor` lowest steps of the stack (`undoAbove` in

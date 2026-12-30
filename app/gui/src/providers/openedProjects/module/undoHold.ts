@@ -81,3 +81,36 @@ export function holdUndoStep(manager: Y.UndoManager): () => void {
     manager.stopCapturing()
   }
 }
+
+/** One step of a manager's undo stack. */
+export type UndoStep = Y.UndoManager['undoStack'][number]
+
+/** Whether changes can still be added to `step`: it is the last one, and nothing is undone. */
+export function canContinueUndoStep(manager: Y.UndoManager, step: UndoStep): boolean {
+  return manager.undoStack.at(-1) === step && manager.redoStack.length === 0
+}
+
+/**
+ * Add the changes `f` makes with the origin `origin` to `step`, however long ago it was made (see
+ * {@link canContinueUndoStep}). What the user does next is as separate from the step as before.
+ */
+export function continueUndoStep(
+  manager: Y.UndoManager,
+  step: UndoStep,
+  origin: unknown,
+  f: () => void,
+): void {
+  if (!canContinueUndoStep(manager, step)) return f()
+  const { lastChange, captureTimeout } = manager
+  const tracked = manager.trackedOrigins.has(origin)
+  manager.lastChange = Date.now()
+  manager.captureTimeout = Number.POSITIVE_INFINITY
+  if (!tracked) manager.addTrackedOrigin(origin)
+  try {
+    f()
+  } finally {
+    if (!tracked) manager.removeTrackedOrigin(origin)
+    manager.captureTimeout = captureTimeout
+    manager.lastChange = lastChange
+  }
+}

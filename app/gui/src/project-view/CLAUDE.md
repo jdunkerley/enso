@@ -618,27 +618,37 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   so releases what the frame pushed) is laid out by `frameRelayout.ts`: at once
   when the frame grows, after `FRAME_SHRINK_SETTLE_MS` when it shrinks (a widget
   settling, say), only once every part is measured, and in a
-  `local:derivedMetadata` batch (view state, not an undo step). A size equal to
-  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
-  fixed, so a frame growing mid-drag does not pull a node from under the
-  pointer. That set is local to the client: another client laying out a growing
-  frame can move a node this one is dragging (the drag then lets go of it), and
-  a frame that grew over a node during a drag that is cancelled is not laid out
-  again until its size next changes. A frame this client has not laid out (open
-  when the project was loaded, or opened by another client or by undo) takes its
-  first measured size as laid out and moves nothing, so loading a project never
-  pushes a node the user placed; only a size change seen in this session, or the
-  user opening the frame, displaces. Two cases count as the user's own layout
-  all the same, and lay out the first measured size as growth (`frameRelayout`'s
+  `local:derivedMetadata` batch (view state, not an undo step of its own).
+  **What a frame pushes belongs to the undo step that opened it**
+  (`frameOpeningSteps.ts`): while that step is the last one, later layouts of
+  the frame are added to it (`undoManager.continueStep`), since `Y.UndoManager`
+  does not restore a value an untracked write has replaced: undo would skip the
+  steps around it, and redo would open the frame over its neighbours. After any
+  other step, or a position written off the undo stack, they are ordinary
+  derived writes. A size equal to the one laid out writes nothing. Nodes being
+  dragged (`setNodesDragged`) are fixed, so a frame growing mid-drag does not
+  pull a node from under the pointer. That set is local to the client: another
+  client laying out a growing frame can move a node this one is dragging (the
+  drag then lets go of it), and a frame that grew over a node during a drag that
+  is cancelled is not laid out again until its size next changes. A frame this
+  client has not laid out (open when the project was loaded, or opened by
+  another client or by undo) takes its first measured size (opened again by undo
+  or redo: the largest it was laid out with, so that settling widgets push
+  nothing) as laid out and moves nothing, so loading a project never pushes a
+  node the user placed; only a size change seen in this session, or the user
+  opening the frame, displaces. Three cases count as the user's own layout all
+  the same, and lay out the first measured size as growth (`frameRelayout`'s
   `toLayOut` marks): a host that was laid out in this session and is away for a
   moment (its line edited into something that is not a node and retyped: it
   comes back with the same id and `frame.open` set) after its neighbours were
   released, if it is back within `FRAME_RETURN_MEMORY_MS` (5 minutes) and its
-  frame was not closed meanwhile; and a frame opened where it could not be sized
-  yet (the host not placed, so `frames.frameSize` is undefined), through
-  `setNodeFrame`. A host that stays away or is removed for good still releases
-  its neighbours. Each client lays out for itself; the writes agree, except
-  around a node one client is dragging (above).
+  frame was not closed meanwhile; a frame closed by an undo that left nodes
+  pushed (its layout was not all in the step), when redo opens it; and a frame
+  opened where it could not be sized yet (the host not placed, so
+  `frames.frameSize` is undefined), through `setNodeFrame`. A host that stays
+  away or is removed for good still releases its neighbours. Each client lays
+  out for itself; the writes agree, except around a node one client is dragging
+  (above).
 - **A body node's method call** is also read from the `functionSchema` of the
   value the engine reported (a partially applied function). The view that hides
   a body node's value keeps that, as it keeps the type and `methodCall`, so the

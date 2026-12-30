@@ -1,4 +1,8 @@
-import { holdUndoStep } from '$/providers/openedProjects/module/undoHold'
+import {
+  canContinueUndoStep,
+  continueUndoStep,
+  holdUndoStep,
+} from '$/providers/openedProjects/module/undoHold'
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
 
@@ -56,4 +60,27 @@ test('releasing restores the timeout, and a second release does nothing', () => 
   manager.captureTimeout = 500
   release()
   expect(manager.captureTimeout).toBe(500)
+})
+
+test('a derived change continued into a step is undone and redone with it', () => {
+  const { map, manager } = setup()
+  map.set('a', 1)
+  const step = manager.undoStack.at(-1)!
+  const derived = (key: string) => map.doc!.transact(() => map.set(key, 2), 'derived')
+  continueUndoStep(manager, step, 'derived', () => derived('a'))
+  expect(manager.undoStack.length).toBe(1)
+  expect(manager.captureTimeout).toBe(0)
+  // Only then: a derived change by itself is still no step, and the next change is one of its own.
+  derived('b')
+  expect(manager.undoStack.length).toBe(1)
+  map.set('c', 1)
+  expect(manager.undoStack.length).toBe(2)
+  expect(canContinueUndoStep(manager, step)).toBe(false)
+  manager.undo()
+  // Something is undone: a change now would drop it from the redo stack.
+  expect(canContinueUndoStep(manager, step)).toBe(false)
+  manager.undo()
+  expect([...map.keys()]).toEqual(['b'])
+  manager.redo()
+  expect(map.get('a')).toBe(2)
 })

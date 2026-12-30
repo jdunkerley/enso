@@ -2,6 +2,11 @@ import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parse
 import { createGraphStore } from '$/providers/openedProjects/graph/graph'
 import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import {
+  canContinueUndoStep,
+  continueUndoStep,
+  type UndoStep,
+} from '$/providers/openedProjects/module/undoHold'
+import {
   ComputedValueRegistry,
   type ExpressionInfo,
 } from '$/providers/openedProjects/project/computedValueRegistry'
@@ -18,11 +23,11 @@ import type { Identifier } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { vi } from 'vitest'
-import { type EffectScope, effectScope, onScopeDispose, reactive, shallowReactive } from 'vue'
+import { effectScope, onScopeDispose, reactive, shallowReactive, type EffectScope } from 'vue'
 import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
 import type { CallSampleEntry, UnavailableReason } from 'ydoc-shared/languageServerTypes'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
-import type { ExternalId, Origin } from 'ydoc-shared/yjsModel'
+import { localUserActionOrigins, type ExternalId, type Origin } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
 const pointer: MethodPointer = {
@@ -122,6 +127,16 @@ function methodOf(root: Ast.Ast | undefined) {
   return func
 }
 
+/** The part of `ModuleStore.undoManager` the graph store uses. */
+function undoManagerOf(manager: Y.UndoManager | undefined) {
+  return {
+    topStep: () => manager?.undoStack.at(-1),
+    canContinueStep: (step: UndoStep) => manager != null && canContinueUndoStep(manager, step),
+    continueStep: (step: UndoStep, f: () => void) =>
+      manager ? continueUndoStep(manager, step, 'local:derivedMetadata', f) : f(),
+  }
+}
+
 /** The module store of {@link setupFrameStore} without `live`: edits run on the parsed module. */
 function staticModule(
   ast: Ast.MutableBodyBlock,
@@ -133,6 +148,7 @@ function staticModule(
   return {
     root: ast,
     ast: mod,
+    undoManager: undoManagerOf(undefined),
     source: { text: code, getSpan },
     observe: () => () => {},
     edit: vi.fn((f: (edit: Ast.MutableModule) => unknown) => f(mod)),
@@ -152,6 +168,8 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
   new Ast.MutableModule(doc).applyEdit(parsed)
   const cleanups: (() => void)[] = []
   const mod = reactiveModule(doc, (f) => cleanups.push(f))
+  const manager = new Y.UndoManager([doc.getMap('nodes')])
+  for (const origin of localUserActionOrigins) manager.addTrackedOrigin(origin)
   const source = SourceDocument.Empty(reactive)
   const observers = new Set<(update: Ast.ModuleUpdate) => void>()
   const handle = mod.observe((update) => {
@@ -165,8 +183,11 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
     }),
   )
   return {
-    /** The module's document: the app's undo manager tracks its `nodes` map. */
+    /** The module's document. */
     doc,
+    /** The app's undo manager: the module's `nodes` map, the user's actions. */
+    manager,
+    undoManager: undoManagerOf(manager),
     get root() {
       return mod.root() as Ast.MutableBodyBlock
     },

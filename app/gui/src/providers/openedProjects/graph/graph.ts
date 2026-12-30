@@ -6,6 +6,7 @@ import {
   type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
+import { useOpeningSteps } from '$/providers/openedProjects/graph/frameOpeningSteps'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
@@ -323,6 +324,7 @@ export function createGraphStore(
   if (module.root) {
     db.updateExternalIds(module.root)
   }
+  const openingSteps = useOpeningSteps(module.undoManager)
   const unobserveModule = module.observe((update) => {
     if (
       module.root &&
@@ -339,6 +341,7 @@ export function createGraphStore(
       changes: Ast.NodeMetadata
     }[]
     for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes)
+    openingSteps.onUpdate(update)
   })
   onScopeDispose(unobserveModule)
 
@@ -834,14 +837,16 @@ export function createGraphStore(
    * Lay out around nodes about to change (see `displacement.afterChange`), recording the frame
    * sizes the layout was given.
    */
-  function layOut(changes: ReadonlyMap<NodeId, NodeChange>) {
-    displacement.afterChange(changes, true)
+  function layOut(changes: ReadonlyMap<NodeId, NodeChange>): boolean {
+    const moved = displacement.afterChange(changes, true)
     for (const [id, change] of changes)
       if ('frame' in change) frameRelayout.record(id, change.frame)
+    return moved
   }
 
   // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
-  // one opened does. The layout follows from the measurements: it is not a step to undo.
+  // one opened does. The layout follows from the measurements: it is not a step to undo of its own,
+  // but part of the step that opened the frame while that can be (see `useOpeningSteps`).
   const frameRelayout = useFrameRelayout({
     openHosts: () => frames.openFrames.value.keys(),
     isMeasured: frames.isMeasured,
@@ -850,11 +855,23 @@ export function createGraphStore(
       return host != null && !host.frame?.open
     },
     frameSize: (hostId) => frames.frameSize(hostId),
-    layOut: (sizes) =>
-      module.batchEdits(
-        () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
-        'local:derivedMetadata',
-      ),
+    layOut: (sizes) => {
+      const write = (hosts: [NodeId, Vec2 | undefined][]) => {
+        let moved = false
+        module.batchEdits(() => {
+          moved = layOut(new Map(hosts.map(([id, frame]) => [id, { frame }])))
+        }, 'local:derivedMetadata')
+        return moved
+      }
+      const [joining, others] = partition(
+        sizes,
+        ([id, size]) => size != null && openingSteps.canContinue(id),
+      )
+      let moved = false
+      if (joining.length > 0) openingSteps.continue(joining[0]![0], () => (moved = write(joining)))
+      if (others.length > 0) moved = write(others) || moved
+      return moved
+    },
   })
 
   /**
@@ -1060,6 +1077,7 @@ export function createGraphStore(
         }
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { open: frame.open })
       })
+      if (openChanges && frame.open) openingSteps.opened(nodeId)
     }
     if (frame.call !== (node.frame?.call ?? 1)) {
       module.batchEdits(() => {
@@ -1104,7 +1122,10 @@ export function createGraphStore(
       return result instanceof Promise ? result.then(mark) : mark(result)
     })
     const written = (result: UpdateResult) => {
-      if (result.ok) frameRelayout.expectLayout(nodeId)
+      if (result.ok) {
+        frameRelayout.expectLayout(nodeId)
+        openingSteps.opened(nodeId)
+      }
       return result
     }
     return result instanceof Promise ? result.then(written) : written(result)
@@ -1239,7 +1260,11 @@ export function createGraphStore(
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
-    displacement.afterRemoval(ids, edit)
+    const removed = [...ids]
+    displacement.afterRemoval(removed, edit)
+    // What their frames pushed is released in this step: undone, it brings the pushed nodes back
+    // with the host, and nothing is left to lay out.
+    for (const id of removed) frameRelayout.record(id, undefined)
   }
 
   function updateNodeRect(nodeId: NodeId, rect: Rect) {
