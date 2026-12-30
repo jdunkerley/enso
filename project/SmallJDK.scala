@@ -17,6 +17,8 @@ object SmallJDK {
     "jdk.crypto.ec",
     "jdk.httpserver",
     "jdk.localedata",
+    // `io.helidon.webclient.api` requires it.
+    "jdk.net",
     // jlink on GraalVM 25.0.1 pulled these three in transitively; 25.5 does not.
     "java.sql",
     "java.transaction.xa",

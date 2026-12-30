@@ -635,6 +635,9 @@ lazy val componentModulesPaths =
     (`engine-runner-common` / Compile / exportedModuleBin).value,
     (`fansi-wrapper` / Compile / exportedModuleBin).value,
     (`filewatcher` / Compile / exportedModuleBin).value,
+    // `org.jline.nativ`, which `org.jline.terminal` requires: `jlineNative` is
+    // excluded above in favour of this jar without the native libraries.
+    (`jline-wrapper` / thinJarOutput).value,
     (`json-rpc-server` / Compile / exportedModuleBin).value,
     (`language-server` / Compile / exportedModuleBin).value,
     (`language-server-deps-wrapper` / Compile / exportedModuleBin).value,
@@ -2921,7 +2924,7 @@ lazy val `runtime-integration-tests` =
             (`text-buffer` / javaModuleName).value,
             (`semver` / javaModuleName).value,
             "truffle.tck.tests",
-            "org.openide.util.lookup.RELEASE180",
+            "org.openide.util.lookup.RELEASE320",
             "ch.qos.logback.classic",
             (`logging-service-logback` / Compile / javaModuleName).value,
             (`logging-service-logback` / Test / javaModuleName).value
@@ -6084,11 +6087,9 @@ lazy val createEnginePackageNoIndex =
   taskKey[Unit]("Creates the engine distribution package")
 createEnginePackageNoIndex := {
   val modulesToCopy = componentModulesPaths.value
-  val extraJars     = (`jline-wrapper` / thinJarOutput).value
   val nativeLibsDir = (`jline-wrapper` / extractedFilesDir).value
   val nativeLibs    = listRecursively(nativeLibsDir)
   val allFilesToCopy = modulesToCopy ++
-    Seq(extraJars) ++
     nativeLibs
 
   val root            = engineDistributionRoot.value
