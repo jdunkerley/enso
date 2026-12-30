@@ -35,7 +35,13 @@ export class CommandError extends Error {
 export function runCommand(
   command: string,
   args: readonly string[],
-  options?: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv; readonly input?: string },
+  options?: {
+    readonly cwd?: string
+    readonly env?: NodeJS.ProcessEnv
+    readonly input?: string
+    /** How standard output is decoded (UTF-8 by default); `latin1` keeps every byte. */
+    readonly encoding?: 'latin1'
+  },
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = childProcess.spawn(command, args as string[], {
@@ -73,7 +79,7 @@ export function runCommand(
     })
 
     child.on('close', (code) => {
-      const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const stdout = Buffer.concat(stdoutChunks).toString(options?.encoding ?? 'utf8')
       const stderr = Buffer.concat(stderrChunks).toString('utf8')
 
       if (code === 0) {

@@ -13,6 +13,11 @@ import { versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 // Real git processes, as in `localVersioning.test.ts`.
 vi.setConfig({ testTimeout: 30_000 })
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, lstat: vi.fn(actual.lstat) }
+})
+
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
   return { ...actual, runGit: vi.fn(actual.runGit) }
@@ -276,6 +281,28 @@ describe('a repository inside the project', () => {
     })
   })
 
+  test('keeps its uncommitted edits, whatever submodule.recurse says', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const lib = path.join(a, 'lib')
+      await writeFiles(lib, { 'code.txt': 'one' })
+      await makeRepository(lib)
+      const modules = '[submodule "A/lib"]\npath = A/lib\nurl = ./lib\n'
+      await writeFiles(root, { '.gitmodules': modules })
+      await git(root, '-c', 'advice.addEmbeddedRepo=false', 'add', '--', '.gitmodules', 'A/lib')
+      await git(root, 'commit', '-q', '-m', 'a submodule')
+      await git(root, 'submodule', 'absorbgitdirs')
+      await git(root, 'config', 'submodule.A/lib.url', 'unused')
+      await git(root, 'config', 'submodule.recurse', 'true')
+      const first = await save(versioning, a)
+      await writeFiles(lib, { 'code.txt': 'two' })
+      await git(lib, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-q', '-a', '-m', 'two')
+      await save(versioning, a)
+      await writeFiles(lib, { 'code.txt': 'mine' })
+      await versioning.restore(a, first)
+      expect(await read(path.join(lib, 'code.txt'))).toBe('mine')
+    })
+  })
+
   test('is not replaced over an ignored file', async () => {
     await withRepo(async (root, versioning, a) => {
       await writeFiles(a, { 'lib/code.txt': 'code' })
@@ -289,6 +316,99 @@ describe('a repository inside the project', () => {
       await expectRefused(root, versioning, a, withRepository, 'lib')
       expect(await read(path.join(a, 'lib'))).toBe('mine')
     })
+  })
+})
+
+describe('files git checks out with other bytes', () => {
+  /** `A` saved with `files` under CRLF checkout, then ignored; returns that first version. */
+  async function crlfIgnored(
+    root: string,
+    versioning: LocalVersioning,
+    files: Record<string, string>,
+  ) {
+    await git(root, 'config', 'core.autocrlf', 'true')
+    return thenIgnored(root, versioning, files, '*.csv')
+  }
+
+  test('do not stop a restore that would write the same bytes', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const first = await crlfIgnored(root, versioning, { 'x.csv': 'one\r\n' })
+      await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
+      await versioning.restore(a, first)
+      expect(await read(path.join(a, 'x.csv'))).toBe('one\r\n')
+    })
+  })
+
+  test('stop one that would write other bytes', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const first = await crlfIgnored(root, versioning, { 'x.csv': 'one\r\n' })
+      await writeFiles(a, { 'x.csv': 'one\r\nmine\r\n' })
+      await expectRefused(root, versioning, a, first, 'x.csv')
+    })
+  })
+
+  test('stop a restore when there are too many to compare one by one', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const files = Object.fromEntries(
+        Array.from({ length: 101 }, (_, i) => [`data/${i}.csv`, `${i}\r\n`]),
+      )
+      const first = await crlfIgnored(root, versioning, files)
+      await expectRefused(root, versioning, a, first, 'data/')
+    })
+  })
+})
+
+describe('what the save before a restore leaves out', () => {
+  test('a changed file outside the sparse checkout is kept', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'data/x.csv': 'old' })
+      const first = await save(versioning, a)
+      await writeFiles(a, { 'data/x.csv': 'two' })
+      await save(versioning, a)
+      await git(root, 'sparse-checkout', 'set', '--no-cone', '/*', '!/A/data/')
+      await writeFiles(a, { 'data/x.csv': 'mine' })
+      await expect(versioning.restore(a, first)).rejects.toThrow('data/x.csv')
+      expect(await read(path.join(a, 'data', 'x.csv'))).toBe('mine')
+    })
+  })
+
+  // Only Linux takes a name that is not UTF-8.
+  test.runIf(process.platform === 'linux')('a name that is not UTF-8 stays as it is', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const name = Buffer.concat([
+        Buffer.from(`${a}/caf`),
+        Buffer.from([0xe9]),
+        Buffer.from('.csv'),
+      ])
+      await fs.writeFile(name, 'old')
+      const first = await save(versioning, a)
+      await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
+      await save(versioning, a)
+      const listed = () => git(root, '-c', 'core.quotepath=true', 'ls-files', '--', 'A')
+      const before = await git(root, 'rev-parse', 'HEAD')
+      await expect(versioning.restore(a, first)).rejects.toThrow('.csv')
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(before)
+      expect(await fs.readFile(name, 'utf8')).toBe('old')
+      expect(await listed()).toContain('A/caf\\351.csv')
+    })
+  })
+})
+
+test('a restore reads each folder of the project once, not once per file in it', async () => {
+  await withRepo(async (_root, versioning, a) => {
+    const files = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`deep/er/${i}.txt`, `${i}`]),
+    )
+    await writeFiles(a, files)
+    const first = await save(versioning, a)
+    await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
+    await save(versioning, a)
+    vi.mocked(fs.lstat).mockClear()
+    await versioning.restore(a, first)
+    const folder = path.join(a, 'deep')
+    const reads = vi.mocked(fs.lstat).mock.calls.filter(([file]) => String(file) === folder)
+    // Once to check, and once more where the spelling on disk is matched to the index's.
+    expect(reads.length).toBeLessThanOrEqual(2)
   })
 })
 
@@ -338,11 +458,62 @@ describe('a linked folder', () => {
       })
     })
 
+    /** Check out with CRLF line endings, as Git for Windows does by default. */
+    const useCrlf = (root: string) => git(root, 'config', 'core.autocrlf', 'true')
+
+    test('says that the link has to be taken out of the project folder', async () => {
+      await withJunction({ 'x.txt': 'old' }, async (_root, versioning, a, outside, first) => {
+        await writeFiles(outside, { 'x.txt': 'new' })
+        await save(versioning, a)
+        await expect(versioning.restore(a, first)).rejects.toThrow(
+          /through the link data. Take it out of the project folder/,
+        )
+      })
+    })
+
+    test('lets an unchanged tracked file behind it through, however it is checked out', async () => {
+      await withRepo(async (root, versioning, a) => {
+        await useCrlf(root)
+        const outside = path.join(path.dirname(root), 'data')
+        await writeFiles(outside, { 'x.txt': 'one\r\n' })
+        await linkFolder(outside, path.join(a, 'data'))
+        const first = await save(versioning, a)
+        await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
+        await save(versioning, a)
+        await versioning.restore(a, first)
+        expect(await read(path.join(outside, 'x.txt'))).toBe('one\r\n')
+      })
+    })
+
+    test('has nothing written through it, even content git would convert', async () => {
+      await withRepo(async (root, versioning, a) => {
+        await useCrlf(root)
+        const outside = path.join(path.dirname(root), 'data')
+        await writeFiles(outside, { 'x.txt': 'one\n' })
+        await linkFolder(outside, path.join(a, 'data'))
+        const first = await save(versioning, a)
+        await git(root, 'rm', '-r', '-q', '--cached', '--', 'A/data')
+        await fs.appendFile(path.join(root, '.gitignore'), 'data\n')
+        await git(root, 'commit', '-q', '-m', 'ignored')
+        await versioning.restore(a, first)
+        expect(await read(path.join(outside, 'x.txt'))).toBe('one\n')
+      })
+    })
+
+    test('has no file behind it renamed to the version spelling', async () => {
+      await withJunction({ 'Sales.txt': 'x' }, async (_root, versioning, a, outside, first) => {
+        await fs.rename(path.join(outside, 'Sales.txt'), path.join(outside, 'sales.txt'))
+        await save(versioning, a)
+        await versioning.restore(a, first)
+        expect(await fs.readdir(outside)).toEqual(['sales.txt'])
+      })
+    })
+
     test('never has a saved file behind it overwritten', async () => {
       await withJunction({ 'x.txt': 'old' }, async (root, versioning, a, outside, first) => {
         await writeFiles(outside, { 'x.txt': 'new' })
         await save(versioning, a)
-        await expectRefused(root, versioning, a, first, 'data/x.txt')
+        await expectRefused(root, versioning, a, first, 'link data')
         expect(await read(path.join(outside, 'x.txt'))).toBe('new')
       })
     })
@@ -352,7 +523,7 @@ describe('a linked folder', () => {
       await withJunction(files, async (root, versioning, a, outside, first) => {
         await fs.rm(path.join(outside, 'z.txt'))
         await save(versioning, a)
-        await expectRefused(root, versioning, a, first, 'data/z.txt')
+        await expectRefused(root, versioning, a, first, 'link data')
         await expect(fs.access(path.join(outside, 'z.txt'))).rejects.toBeDefined()
       })
     })
@@ -362,7 +533,7 @@ describe('a linked folder', () => {
         await writeFiles(outside, { 'y.txt': 'y' })
         await save(versioning, a)
         const moved = await moveToC(root, versioning)
-        await expectRefused(root, versioning, moved, first, 'data/y.txt')
+        await expectRefused(root, versioning, moved, first, 'link data')
         expect((await fs.lstat(path.join(moved, 'data'))).isSymbolicLink()).toBe(true)
         expect(await read(path.join(moved, 'data', 'x.txt'))).toBe('x')
         expect(await read(path.join(outside, 'y.txt'))).toBe('y')

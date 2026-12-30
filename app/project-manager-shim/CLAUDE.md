@@ -823,15 +823,15 @@ commit), never retried silently.
 
 ### How git is run
 
-`runGit` adds `-c core.quotepath=false`, `GIT_TERMINAL_PROMPT=0` and
-`GIT_OPTIONAL_LOCKS=0` (read-only commands such as `status` must not take the
-index lock just to refresh it; commands that change the index take it anyway),
-and drops inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
-`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
-`GIT_NAMESPACE`, `GIT_PREFIX` and the `GIT_*_PATHSPECS` switches (which would
-change what a pathspec matches) (a caller's own `env`, such as `exportAt`'s
-`GIT_INDEX_FILE`, still applies). `findGit` caches only a git it found, so
-installing git while the IDE runs needs no restart.
+`runGit` adds `-c core.quotepath=false`, `-c submodule.recurse=false`,
+`GIT_TERMINAL_PROMPT=0` and `GIT_OPTIONAL_LOCKS=0` (read-only commands such as
+`status` must not take the index lock just to refresh it; commands that change
+the index take it anyway), and drops inherited `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+`GIT_COMMON_DIR`, `GIT_NAMESPACE`, `GIT_PREFIX` and the `GIT_*_PATHSPECS`
+switches (which would change what a pathspec matches) (a caller's own `env`,
+such as `exportAt`'s `GIT_INDEX_FILE`, still applies). `findGit` caches only a
+git it found, so installing git while the IDE runs needs no restart.
 
 **Every path from data reaches git as a literal pathspec**: `literal(p)` gives
 `:(literal)<p>`, `excludeEnso(p)` gives `:(exclude,literal)<p>/.enso`, and
@@ -929,15 +929,29 @@ is reset to `HEAD` for the project (no deletion stays staged).
 ### A restore never loses a file
 
 When a restore cannot be sure that a file is saved in a version, it refuses,
-naming the file, before anything is committed or changed (`lostByRestoring`).
-`Saved before restore` is not sure to keep a file git ignores, one in a
-repository inside the project (submodules included), or one marked
-`assume-unchanged` or `skip-worktree`, so writing over or removing such a file
-refuses the restore. The one exception: a regular file whose raw bytes are the
-version's (`hash-object --no-filters`, one process for all of them) is written,
-as it loses nothing. Nothing is created, changed or removed through a junction,
-which lies outside the project (a junction is a folder to Git for Windows and a
-symbolic link is a file, so the check asks git).
+naming the file, before anything is committed or changed (`checkRestore`).
+
+- `Saved before restore` is not sure to keep a file git ignores, one in a
+  repository inside the project (submodules included), one marked
+  `assume-unchanged` or `skip-worktree`, or one whose name is not UTF-8 (git's
+  answer comes back as text, and the restore commit would rename it). Writing
+  over or removing such a file refuses the restore.
+- The one exception: a regular file that already holds what the version has for
+  it, so nothing is lost. Its raw bytes are the version's
+  (`hash-object --no-filters`, one process for all of them), or, where they
+  differ, what git would check out (`cat-file --filters`, as with a CRLF
+  checkout; one process each, so above `MAX_FILTERED_COMPARISONS` they all
+  refuse).
+- Nothing is created, changed or removed through a junction, which lies outside
+  the project (a junction is a folder to Git for Windows and a symbolic link is
+  a file, so the check asks git). The message names the link and says to take it
+  out of the project. Where the files behind one are already as the version has
+  them, the junction is left out of the work tree step (`keptLinks`), so git
+  writes nothing through it, and `matchIndexSpelling` renames nothing behind it.
+
+`add` can leave a change out without saying so (a file outside a sparse
+checkout), so after `Saved before restore` a `status` must find nothing left in
+the project (submodule contents aside), or the restore stops there.
 
 Two things keep the restore itself to what was checked:
 
@@ -949,6 +963,9 @@ Two things keep the restore itself to what was checked:
   which holds the version's tree: `add -A` would take files that the restored
   `.gitignore` no longer ignores. Such a file stays untracked, and the next save
   adds it.
+
+`runGit` sets `submodule.recurse=false` over the user's configuration: with it,
+`restore --worktree` writes inside submodules.
 
 ### Renames by case only
 
@@ -980,11 +997,10 @@ new one as an alias (`will not add file alias`). So (#641):
   the index is reset to `HEAD` for the project, so no half-restore stays staged.
   `clean`'s paths go in batches of at most 24,000 characters (it has no
   `--pathspec-from-file`).
-- Names are compared by one folding (`foldCase`, lower case): narrower than
-  NTFS's or APFS's, so a name it misses is at worst not matched, never matched
-  to another file; where several entries fold alike, the one the path opens
-  (same `dev`/`ino`) is taken. No Unicode normalisation (macOS NFD names are not
-  matched, which is safe).
+- Names are compared by one folding (`foldCase`, lower case), which is no file
+  system's own rule (see its comment); where several entries fold alike, the one
+  the path opens (same `dev`/`ino`) is taken. No Unicode normalisation (macOS
+  NFD names are not matched, which is safe).
 - The samples' update (`changedBundleFiles`) names a bundle file by the spelling
   it has on disk, so the check for changed files outside the saved version
   matches it to the file git tracks, and `replaceInPlace` renames a folder kept
