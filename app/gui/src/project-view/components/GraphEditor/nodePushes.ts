@@ -69,8 +69,8 @@ export function derivePushes(nodes: readonly PushNode[]): {
   const usable = nodes.filter(isUsable)
   const down = pushAlong('down', usable, () => false)
   // One of two nodes in each other's way moves, not both.
-  const pushedDown = new Set(down.pushes.map((push) => pairKey(push.by, push.of)))
-  const right = pushAlong('right', usable, (by, of) => pushedDown.has(pairKey(of.id, by.id)))
+  const downTo = pushesByTarget(down.pushes)
+  const right = pushAlong('right', usable, (by, of) => downTo.get(by.id)?.has(of.id) ?? false)
   const places = new Map<string, Point>()
   for (const { id, home } of nodes)
     places.set(id, {
@@ -155,7 +155,7 @@ function usableGap(gap: number | undefined): number {
 }
 
 /** Whether the node has a place and a size. Without them it neither pushes nor is pushed. */
-function isUsable({ home, bare, size }: PushNode): boolean {
+export function isUsable({ home, bare, size }: PushNode): boolean {
   return Number.isFinite(home.x) && Number.isFinite(home.y) && isSize(bare) && isSize(size)
 }
 
@@ -163,6 +163,15 @@ function isSize({ x, y }: Point): boolean {
   return x > 0 && y > 0 && Number.isFinite(x) && Number.isFinite(y)
 }
 
-function pairKey(by: string, of: string): string {
-  return JSON.stringify([by, of])
+/** The directions of the pushes: first by the node that is pushed, then by the one that pushes it. */
+export function pushesByTarget(
+  pushes: readonly Push[],
+): ReadonlyMap<string, ReadonlyMap<string, PushDirection>> {
+  const byTarget = new Map<string, Map<string, PushDirection>>()
+  for (const { by, of, dir } of pushes) {
+    let toTarget = byTarget.get(of)
+    if (!toTarget) byTarget.set(of, (toTarget = new Map()))
+    toTarget.set(by, dir)
+  }
+  return byTarget
 }
