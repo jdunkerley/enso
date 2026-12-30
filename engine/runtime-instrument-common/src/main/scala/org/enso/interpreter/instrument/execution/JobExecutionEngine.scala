@@ -348,12 +348,20 @@ final class JobExecutionEngine(
    * `runInternal`, and at most one such job waits per running job. It is
    * never run beside the equal job, and it takes its locks as any job does.
    *
-   * A waiting job carries the stack it was asked for. So it is dropped when
-   * the job it waits for was cancelled, and by every abort that covers it
-   * (push, pop, destroy, recompute, edit, stop), whether or not the running
-   * job itself can be cancelled: whoever aborts schedules the execution the
-   * context now needs, and that execution's passes cover what the waiting
-   * job was for.
+   * A waiting job is dropped by every abort that covers it (push, pop,
+   * destroy, recompute, edit, stop), whether or not the running job itself can
+   * be cancelled: whoever aborts schedules the execution the context now
+   * needs, and that execution's passes cover what the waiting job was for.
+   *
+   * It is not dropped because the job it waits for was cancelled. The abort
+   * that cancels that job drops, in the same step, the jobs that wait then, so
+   * one that waits when the job ends was asked for since. That happens when an
+   * aborted job is cancelled late (Note [An Aborted Job Can Be Needed Again]):
+   * a refused push had aborted it and asked for nothing in its place, and an
+   * attach that came to wait for it was never answered.
+   *
+   * A waiting job carries the stack it was asked for, so it does not run once
+   * its context shows other frames, or is gone (`isStillShown`).
    */
 
   /* Note [An Aborted Job Can Be Needed Again]
@@ -391,6 +399,16 @@ final class JobExecutionEngine(
     * `this`.
     */
   private val runAfter = new util.HashMap[UUID, Job[_]]()
+
+  /** Whether the frames a job runs are still those its context shows. */
+  private def isStillShown(job: Job[_]): Boolean =
+    job match {
+      case job: ExecuteJob =>
+        runtimeContext.contextManager.getAllContexts
+          .get(job.contextId)
+          .exists(_.toList == job.stack)
+      case _ => true
+    }
 
   /** Drops the jobs waiting in [[runAfter]] that `drop` selects. */
   private def dropFollowers(reason: String, drop: Job[_] => Boolean): Unit =
@@ -553,11 +571,6 @@ final class JobExecutionEngine(
       } finally {
         val next = JobExecutionEngine.this.synchronized {
           dueCancellations.remove(jobId)
-          val cancelled = runningJobsRef
-            .get()
-            .exists(running =>
-              running.id == jobId && running.future.isCancelled
-            )
           val remaining =
             runningJobsRef.updateAndGet(_.filterNot(_.id == jobId))
           logger.trace(
@@ -565,17 +578,17 @@ final class JobExecutionEngine(
             queueName,
             remaining.size
           )
-          val follower = Option(runAfter.remove(jobId))
-          if (cancelled) {
-            follower.foreach(
+          Option(runAfter.remove(jobId)).filter { follower =>
+            val shown = isStillShown(follower)
+            if (!shown) {
               logger.debug(
-                "Dropping job [{}]: job {}, which it waited for, was cancelled.",
-                _,
+                "Dropping job [{}], which waited for job {}: its frames are not shown any more.",
+                follower,
                 jobId
               )
-            )
-            None
-          } else follower
+            }
+            shown
+          }
         }
         next.foreach { nextJob =>
           logger.debug(
@@ -609,7 +622,7 @@ final class JobExecutionEngine(
   override def abortAllExcept(
     reason: String,
     ignoredJobs: Class[_ <: Job[_]]*
-  ): Unit = {
+  ): Unit = synchronized {
     dropFollowers(reason, job => !ignoredJobs.contains(job.getClass))
     val allJobs = runningJobsRef.updateAndGet(_.filterNot(_.future.isCancelled))
     val cancellableJobs = allJobs
@@ -636,7 +649,7 @@ final class JobExecutionEngine(
     reason: String,
     softAbortFirst: Boolean,
     toAbort: Class[_ <: Job[_]]*
-  ): Unit = {
+  ): Unit = synchronized {
     dropFollowers(
       reason,
       job =>
@@ -668,7 +681,7 @@ final class JobExecutionEngine(
     contextId: UUID,
     reason: String,
     accept: java.util.function.Function[Job[_], java.lang.Boolean]
-  ): Unit = {
+  ): Unit = synchronized {
     dropFollowers(
       reason,
       job => job.contextIds.contains(contextId) && accept.apply(job)
