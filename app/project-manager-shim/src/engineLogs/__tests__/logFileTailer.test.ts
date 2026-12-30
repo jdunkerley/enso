@@ -6,12 +6,28 @@ import { LogFileTailer } from '../logFileTailer.js'
 
 /** Lets a test make the tailer's `open` fail; every other call goes to the real module. */
 const failOpen = vi.hoisted(() => ({ error: undefined as Error | undefined }))
+/** Lets a test choose the file id and creation time that `stat` reports, as Node would. */
+const fakeStat = vi.hoisted(() => ({
+  file: undefined as { ino: bigint; birthtimeNs: bigint } | undefined,
+}))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
     open: ((...args: Parameters<typeof actual.open>) =>
       failOpen.error ? Promise.reject(failOpen.error) : actual.open(...args)) as typeof actual.open,
+    stat: (async (...args: Parameters<typeof actual.stat>) => {
+      const stat = await actual.stat(...args)
+      if (fakeStat.file == null) return stat
+      const { ino, birthtimeNs } = fakeStat.file
+      const birthtimeMs = birthtimeNs / 1_000_000n
+      return Object.assign(
+        stat,
+        args[1]?.bigint ?
+          { ino, birthtimeNs, birthtimeMs }
+        : { ino: Number(ino), birthtimeMs: Number(birthtimeMs) },
+      )
+    }) as typeof actual.stat,
   }
 })
 
@@ -96,6 +112,39 @@ describe('LogFileTailer', () => {
     await fs.writeFile(file, 'after roll, a longer first line\n')
     await t.poll()
     expect(lines).toEqual(['before roll', 'after roll, a longer first line'])
+  })
+
+  describe('a new file is told apart from the old one', () => {
+    afterEach(() => {
+      fakeStat.file = undefined
+    })
+
+    /** Read one line, put a longer file in its place, and report the ids given for each. */
+    async function replace(
+      before: NonNullable<typeof fakeStat.file>,
+      after: NonNullable<typeof fakeStat.file>,
+    ) {
+      const file = path.join(dir, 'a.log')
+      fakeStat.file = before
+      await fs.writeFile(file, 'before roll\n')
+      const t = follow(file)
+      await t.poll()
+      fakeStat.file = after
+      await fs.writeFile(file, 'after roll, a longer first line\n')
+      await t.poll()
+      expect(lines).toEqual(['before roll', 'after roll, a longer first line'])
+    }
+
+    // NTFS ids are 64-bit, and file tunnelling gives the new file the old creation time.
+    test('when the two ids are one number as doubles, and the creation times match', async () => {
+      const ino = 1n << 60n
+      await replace({ ino, birthtimeNs: 1_000_000n }, { ino: ino + 1n, birthtimeNs: 1_000_000n })
+    })
+
+    // Linux may give a deleted file's inode to the next file created.
+    test('when the new file has the id of the old one', async () => {
+      await replace({ ino: 7n, birthtimeNs: 1_000_000n }, { ino: 7n, birthtimeNs: 5_000_000n })
+    })
   })
 
   test('emits the partial last line of a rolled file before the new file', async () => {
