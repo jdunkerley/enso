@@ -102,6 +102,14 @@ interface Correspondence {
   keptLines: Map<AstId, Line>
 }
 
+/** The range without the line breaks, and the spaces between them, that the text in it ends in. */
+function withoutEndingBreaks({ from, to }: SourceRange, text: string): SourceRange {
+  let end = to
+  for (let at = to; at > from && (text[at - 1] === '\n' || text[at - 1] === ' '); at--)
+    if (text[at - 1] === '\n') end = at - 1
+  return SourceRange.unsafeFromBounds(from, end)
+}
+
 /** The source range of each tree. */
 function spansById(spans: NodeSpanMap): Map<AstId, SourceRange> {
   const byId = new Map<AstId, SourceRange>()
@@ -193,7 +201,13 @@ function calculateCorrespondence(
   const candidates = new Map<AstId, Ast>()
   const allSpansBefore = Array.from(astSpans.keys(), sourceRangeFromKey)
   const spansBeforeAndAfter = applyTextEditsToSpans(textEdits, allSpansBefore).map(
-    ([before, after]) => [before, trimEnd(after, codeAfter)] satisfies [any, any],
+    ([before, after]) => {
+      // Where the last line of a tree was deleted, the line break before it can be left. It belongs
+      // to the line that follows now: with it, the kept code would be that of a bigger tree.
+      const endsInBreak = codeBefore[before.to - 1] === '\n'
+      const kept = endsInBreak ? after : withoutEndingBreaks(after, codeAfter)
+      return [before, trimEnd(kept, codeAfter)] satisfies [any, any]
+    },
   )
   const partAfterToAstBefore = new Map<SourceRangeKey, Ast>()
   const unnamedLineSpans = new Map<Ast, SourceRange>()
@@ -225,15 +239,17 @@ function calculateCorrespondence(
     if (lineAfter instanceof ExpressionStatement) toSync.set(lineBefore.id, lineAfter)
   }
   for (const [astAfter, partsAfter] of astsMatchingPartsAfter) {
-    for (const partAfter of partsAfter) {
-      const astBefore = partAfterToAstBefore.get(sourceRangeKey(partAfter))!
-      if (astBefore.typeName === astAfter.typeName) {
-        ;(newSpans.get(astAfter.id)!.length === partAfter.length ? toSync : candidates).set(
-          astBefore.id,
-          astAfter,
-        )
-        break
-      }
+    // Of several old trees of its type, one in another (a method's block, and that of a function in
+    // it, of which the edit moved a line out), the new tree is the outer one, which has more code.
+    let kept: { ast: Ast; length: number } | undefined
+    for (const part of partsAfter) {
+      const ast = partAfterToAstBefore.get(sourceRangeKey(part))!
+      if (ast.typeName === astAfter.typeName && part.length > (kept?.length ?? -1))
+        kept = { ast, length: part.length }
+    }
+    if (kept) {
+      const isAll = newSpans.get(astAfter.id)!.length === kept.length
+      ;(isAll ? toSync : candidates).set(kept.ast.id, astAfter)
     }
   }
 
@@ -261,6 +277,22 @@ function calculateCorrespondence(
     }
   }
 
+  const newToOld = new Map<AstId, AstId>()
+  for (const [oldId, newAst] of toSync) newToOld.set(newAst.id, oldId)
+  /**
+   * Whether more of a block's lines come from other blocks than from the one given: a function put
+   * around lines, the first of which ends in a function, holds all the kept code of that function's
+   * block, and is not that block.
+   */
+  const isMostlyOfOthers = (block: BodyBlock, blockBefore: AstId) => {
+    let balance = 0
+    for (const { id } of block.statements()) {
+      const line = newToOld.get(id)
+      if (line != null) balance += ast.module.get(line).parentId === blockBefore ? -1 : 1
+    }
+    return balance > 0
+  }
+
   // Apply any non-optimal span matches from `candidates`, if the nodes involved were not matched during
   // movement-matching.
   for (const [beforeId, after] of candidates) {
@@ -268,8 +300,10 @@ function calculateCorrespondence(
     // The kept code of a line without a name may be its documentation alone, or be merged with
     // another line's: such lines are left to line matching.
     if (after instanceof ExpressionStatement) continue
+    if (after instanceof BodyBlock && isMostlyOfOthers(after, beforeId)) continue
     if (after.typeName === ast.module.get(beforeId).typeName) {
       toSync.set(beforeId, after)
+      newToOld.set(after.id, beforeId)
     }
   }
 
@@ -286,8 +320,6 @@ function calculateCorrespondence(
   // - the old line's expression is not matched to a tree outside the new line: an expression that
   //   went to another line (`x = call` typed again as `total = call` and `x = 0`) takes its
   //   identity and state with it, as it does by the rules above.
-  const newToOld = new Map<AstId, AstId>()
-  for (const [oldId, newAst] of toSync) newToOld.set(newAst.id, oldId)
   /** The key of an unmatched line: the block it is in (as the old tree's block) and its pattern. */
   const lineKey = (oldBlock: AstId, line: Assignment) => `${oldBlock}:${line.pattern.code()}`
   const unmatchedOldLines = new Map<string, Assignment[]>()
@@ -306,9 +338,9 @@ function calculateCorrespondence(
   /**
    * The block of the old tree that the block `block` of the new tree is. A block is its owner's
    * (a method's body, a function's): where the owner is matched and has one block, it is that one,
-   * whatever the block itself is matched to. Lines moved across the border of a block (the last
-   * line of a function's body dedented into the method) can leave the bigger block matched to the
-   * smaller one's old tree, as the nearest tree of its type that holds the kept code.
+   * whether the block itself is matched or not. Lines moved across the border of a block (the last
+   * line of a function's body dedented into the method) leave the function's block without a match,
+   * as the kept code of it is in two blocks.
    */
   const blockBefore = (block: Ast): AstId | undefined => {
     // The root of the new tree takes the place of the root of the old one.

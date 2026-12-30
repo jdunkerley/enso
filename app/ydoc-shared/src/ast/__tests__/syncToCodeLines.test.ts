@@ -7,7 +7,7 @@ import { spanMapToIdMap } from '../idMap'
 import { MutableModule } from '../mutableModule'
 import { parseModule, setExternalIds } from '../parse'
 import { printWithSpans } from '../print'
-import { type Ast, Assignment, ExpressionStatement, visitRecursive } from '../tree'
+import { type Ast, App, Assignment, BodyBlock, ExpressionStatement, visitRecursive } from '../tree'
 
 type Line = Assignment | ExpressionStatement
 
@@ -562,4 +562,92 @@ describe('Edits of one line by two clients at once', () => {
   test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
     expect(merged('foo 1', 'foo 2', 'x = foo 1', higher)).toEqual(['foo 1 => x = foo 2']),
   )
+})
+
+// A tree in a tree of its type: the bigger one must not get the identity of the smaller one. Another
+// client's change of the smaller one would replace what the bigger one holds.
+describe('Trees of one type in one another keep their identities', () => {
+  /** The trees of a type, outermost first, by the first token of what they hold. */
+  function trees(root: Ast | undefined, type: typeof BodyBlock | typeof App) {
+    assert(root != null)
+    const found: Ast[] = []
+    visitRecursive(root, (ast) => {
+      if (ast instanceof type) found.push(ast)
+      return true
+    })
+    return found
+  }
+  const BODY = 'r = xs.map i->\n        bar 2\n        d\n    foo\n    y = 2'
+
+  test.each([
+    ['the last line of the body deleted', BODY.replace('\n        d', '')],
+    ['the first line of the body deleted', BODY.replace('\n        bar 2', '')],
+    ['a line of the body changed', BODY.replace('bar 2', 'bar 3')],
+    ['a line added at the end of the body', BODY.replace('d\n', 'd\n        e\n')],
+    ['the line after the body indented', BODY.replace('    foo', '        foo')],
+    ['the line after the body deleted', BODY.replace('\n    foo', '')],
+    ['the last lines of the method deleted', BODY.replace('\n    foo\n    y = 2', '')],
+  ])('the blocks of a method and of a function in it: %s', (_, after) => {
+    const edit = parseModule(method(BODY)).module.edit()
+    const before = trees(edit.root(), BodyBlock).map((block) => block.id)
+    expect(before).toHaveLength(3)
+    edit.syncToCode(method(after))
+    // The module's block, the method's and the function's.
+    expect(trees(edit.root(), BodyBlock).map((block) => block.id)).toEqual(before)
+  })
+
+  test('the last line of the body of a function dedented: the method keeps its block', () => {
+    const edit = parseModule(method(BODY)).module.edit()
+    const [ofModule, ofMethod, ofFunction] = trees(edit.root(), BodyBlock).map(({ id }) => id)
+    edit.syncToCode(method(BODY.replace('        d', '    d')))
+    const after = trees(edit.root(), BodyBlock).map(({ id }) => id)
+    expect(after.slice(0, 2)).toEqual([ofModule, ofMethod])
+    // What the edit kept of the function's block is in two blocks: it is neither.
+    expect(after).not.toContain(ofFunction)
+  })
+
+  test('a function put around the lines of a method: its body is not that of a function in it', () => {
+    const edit = parseModule(method(BODY)).module.edit()
+    const [ofModule, ofMethod, ofFunction] = trees(edit.root(), BodyBlock).map(({ id }) => id)
+    // The new header is like the one below it, and a diff keeps that of the old one.
+    const wrapped = `r = xs.map i->\n        ${BODY.replaceAll('\n', '\n    ')}`
+    edit.syncToCode(method(wrapped))
+    const after = trees(edit.root(), BodyBlock)
+    expect(after).toHaveLength(4)
+    expect(after.slice(0, 2).map(({ id }) => id)).toEqual([ofModule, ofMethod])
+    expect(after[2]!.id).not.toBe(ofFunction)
+  })
+
+  test('two clients change the body of one function: the rest of the method stays', () => {
+    const base = new Y.Doc()
+    new MutableModule(base).syncToCode(method(BODY))
+    for (const higher of [0, 1]) {
+      const docs = [BODY.replace('\n        d', ''), BODY.replace('        d', '        7')].map(
+        (after, i) => {
+          const doc = new Y.Doc()
+          Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
+          doc.clientID = i === higher ? 2 : 1
+          new MutableModule(doc).syncToCode(method(after))
+          return doc
+        },
+      )
+      Y.applyUpdateV2(docs[0]!, Y.encodeStateAsUpdateV2(docs[1]!))
+      const code = new MutableModule(docs[0]!).root()!.code()
+      for (const line of ['first = 0', 'r = xs.map i->', 'bar 2', 'foo', 'y = 2', 'last'])
+        expect(code).toContain(line)
+    }
+  })
+
+  test.each([
+    { before: 'x = foo 1 2 3', after: 'x = foo 2 3' },
+    { before: 'x = foo 1 2 3', after: 'x = foo 1 3' },
+    { before: 'x = foo 1 2 3', after: 'x = foo 1 2' },
+    { before: 'x = foo (bar 1) 2', after: 'x = foo (bar 1 2)' },
+  ])('calls: $before to $after', ({ before, after }) => {
+    const edit = parseModule(method(before)).module.edit()
+    const call = trees(edit.root(), App)[0]!.id
+    edit.syncToCode(method(after))
+    expect(edit.root()!.code()).toBe(method(after))
+    expect(trees(edit.root(), App)[0]!.id).toBe(call)
+  })
 })
