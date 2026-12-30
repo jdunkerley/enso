@@ -130,6 +130,34 @@ public class LocalSecretStoreTest {
   }
 
   @Test
+  public void updateKeepsTheCreationTime() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("a", "1");
+    var later = Clock.fixed(Instant.parse("2027-01-02T03:04:05Z"), ZoneOffset.UTC);
+    new LocalSecretStore(file, LocalSecretStore.decodeKey(FIXTURE_KEY), later).update("a", "2");
+    var entry =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(Files.readString(file))
+            .path("secrets")
+            .path("a");
+    assertEquals("2026-10-18T14:02:11Z", entry.path("created").asText());
+    assertEquals("2027-01-02T03:04:05Z", entry.path("updated").asText());
+  }
+
+  @Test
+  public void deleteOfAMissingNameLeavesTheFile() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var s = store(file, FIXTURE_KEY);
+    s.create("a", "1");
+    var before = Files.readString(file);
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.delete("missing")).kind());
+    assertEquals(before, Files.readString(file));
+    assertFalse(Files.exists(file.resolveSibling("secrets.json.lock")));
+  }
+
+  @Test
   public void updateAndDeleteWithNoFileCreateNothing() throws Exception {
     var directory = tmp.getRoot().toPath().resolve("enso");
     var s = store(directory.resolve("secrets.json"), FIXTURE_KEY);

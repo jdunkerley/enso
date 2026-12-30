@@ -107,10 +107,69 @@ const dialogInput = (placeholder: string) =>
 
 describe('SecretsSettingsSection', () => {
   test('lists the names, and no value', async () => {
+    // Even a backend that sent values with the names would not have them shown.
+    fake.listSecrets.mockResolvedValue([
+      { name: 'x', id: 'local:x', path: 'secret://x', value: 'hunter2' },
+      { name: 'y', id: 'local:y', path: 'secret://y', value: 'hunter2' },
+    ])
     await mountSection()
     expect(row('x').textContent).toContain('x')
     expect(row('y').textContent).toContain('y')
-    expect(document.body.textContent).not.toContain('hunter2')
+    expect(document.body.innerHTML).not.toContain('hunter2')
+  })
+
+  test.each([
+    ['newSecret', 'create', fake.createSecret],
+    ['secretsChangeValue', 'update', fake.updateSecret],
+  ] as const)(
+    'a value typed for %s is nowhere in the page afterwards',
+    async (open, submit, sent) => {
+      await mountSection()
+      const user = userEvent.setup()
+      await user.click(button(getText(open), open === 'newSecret' ? document : row('x')))
+      await vi.waitFor(dialog)
+      if (open === 'newSecret') {
+        await user.type(dialogInput(getText('secretNamePlaceholder')), 'z')
+        await user.type(dialogInput(getText('secretValuePlaceholder')), 'hunter2')
+      } else {
+        await user.type(dialogInput(getText('secretValueHidden')), 'hunter2')
+      }
+      await user.click(button(getText(submit), dialog()))
+      await flushPromises()
+      expect(sent).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+      expect(document.body.innerHTML).not.toContain('hunter2')
+      expect([...document.querySelectorAll('input')].map((input) => input.value)).not.toContain(
+        'hunter2',
+      )
+      expect(JSON.stringify(fake.show.mock.calls)).not.toContain('hunter2')
+    },
+  )
+
+  test.each([
+    ['newSecret', 'create', fake.createSecret],
+    ['secretsChangeValue', 'update', fake.updateSecret],
+    ['delete', 'delete', fake.deleteLocalSecret],
+  ] as const)('a failed %s is shown as a toast, once', async (open, submit, sent) => {
+    sent.mockRejectedValue(new Error('The local secrets file could not be written.'))
+    await mountSection()
+    const user = userEvent.setup()
+    await user.click(button(getText(open), open === 'newSecret' ? document : row('x')))
+    await vi.waitFor(dialog)
+    if (open === 'newSecret') {
+      await user.type(dialogInput(getText('secretNamePlaceholder')), 'z')
+      await user.type(dialogInput(getText('secretValuePlaceholder')), 'v')
+    } else if (open === 'secretsChangeValue') {
+      await user.type(dialogInput(getText('secretValueHidden')), 'v')
+    }
+    await user.click(button(getText(submit), dialog()))
+    await flushPromises()
+    await vi.waitFor(() =>
+      expect(fake.show).toHaveBeenCalledExactlyOnceWith(
+        'The local secrets file could not be written.',
+        { type: 'error' },
+      ),
+    )
   })
 
   test('says so when there are no secrets', async () => {
