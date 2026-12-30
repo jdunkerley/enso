@@ -262,12 +262,14 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   not the lines of a function in it) it was edited from: it has the start of
   what the edit kept of that code, and nothing of another line's. In doubt the
   line is new (`isDoubtful`): two lines merged, a line of which nothing is kept,
-  one of two like lines where the other is gone. A node that loses its place is
-  better than one that takes another's. A line that gets a name, or loses it,
-  keeps its id only with an expression left as it was. An expression that stops
-  being a line gives up its node state with its id. `syncToCodeLines.test.ts`
-  lists the cases. Anything else written into a node's metadata in the same edit
-  as an argument needs the same care.
+  one of two like lines where the other is gone, one with a new line that starts
+  as the old one did in its body or above the rest of its code. The lines in a
+  body are matched before their host, so that they are not taken for it. A node
+  that loses its place is better than one that takes another's. A line that gets
+  a name, or loses it, keeps its id only with an expression left as it was. An
+  expression that stops being a line gives up its node state with its id.
+  `syncToCodeLines.test.ts` lists the cases. Anything else written into a node's
+  metadata in the same edit as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the
