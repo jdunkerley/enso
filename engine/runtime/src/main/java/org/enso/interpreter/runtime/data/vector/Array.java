@@ -247,7 +247,7 @@ final class Array extends BuiltinObject {
           // do that in the same creation order.
           var warnings = Warning.fromMapToArray(itemWarnsMap);
           Arrays.sort(warnings, Comparator.comparing(Warning::getSequenceId));
-          for (int i = 0; i < Math.min(warnings.length, warnLimit); i++) {
+          for (int i = 0; i < Math.min(warnings.length, warnLimit - warnsCnt); i++) {
             var warn = warnings[i];
             var wrappedWarn = Warning.wrapMapError(warningsLib, warn, itemIdx);
             warnsSet =

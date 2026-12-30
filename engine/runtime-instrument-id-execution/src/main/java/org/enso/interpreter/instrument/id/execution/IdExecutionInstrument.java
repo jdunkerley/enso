@@ -22,6 +22,7 @@ import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -79,6 +80,50 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     // run to the next; its nodes then observe only the thread of the run that uses it
     private final boolean kept;
     private volatile Thread owner;
+
+    /* Note [Where The Enter Times Are Kept]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The execution time of an expression is counted from when it was entered.
+     * That time cannot be a field of the event node:
+     *
+     * - In a recursion the expression is entered again before it returns.
+     * - Truffle makes new event nodes for an expression whose code changes, also
+     *   while it runs. The first call of a function with a warning does that
+     *   (InvokeCallableNode inserts the node that makes the call), and the new
+     *   event node, which reports the value, was never entered.
+     * - Several threads can be in one expression.
+     *
+     * So the binding keeps a stack of the entered expressions for each thread.
+     * An expression left without a value, by an interrupt for example, stays on
+     * it until one entered before it returns.
+     */
+    private record Entered(Node node, long time) {}
+
+    private final ThreadLocal<ArrayDeque<Entered>> entered =
+        ThreadLocal.withInitial(ArrayDeque::new);
+
+    @CompilerDirectives.TruffleBoundary
+    private void enter(Node node) {
+      entered.get().push(new Entered(node, timer.getTime()));
+    }
+
+    /**
+     * Takes an expression off the stack of the entered ones.
+     *
+     * @param node the expression
+     * @return when it was entered, or -1 if it was not
+     */
+    @CompilerDirectives.TruffleBoundary
+    private long leave(Node node) {
+      var stack = entered.get();
+      for (var entry : stack) {
+        if (entry.node() == node) {
+          while (stack.pop() != entry) {}
+          return entry.time();
+        }
+      }
+      return -1;
+    }
 
     /**
      * Creates a new event node factory.
@@ -203,7 +248,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private class IdExecutionEventNode extends ExecutionEventNode {
 
       private final EventContext context;
-      private long nanoTimeElapsed = 0;
 
       /**
        * Creates a new event node for instrumentation.
@@ -232,7 +276,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           throw context.createUnwind(result);
         }
         setExecutionEnvironment(info);
-        nanoTimeElapsed = timer.getTime();
+        enter(context.getInstrumentedNode());
       }
 
       /**
@@ -247,11 +291,13 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isOtherRun()) {
           return;
         }
-        nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
+        var leaveTime = timer.getTime();
         if (!isTopFrame(entryCallTarget)) {
           return;
         }
         Node node = context.getInstrumentedNode();
+        var enterTime = leave(node);
+        var elapsedTime = enterTime < 0 ? -1 : leaveTime - enterTime;
 
         if (node instanceof FunctionCallInstrumentationNode functionCallInstrumentationNode
             && result instanceof FunctionCallInstrumentationNode.FunctionCall) {
@@ -259,7 +305,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
               new NodeInfo(
                   functionCallInstrumentationNode.getId(),
                   result,
-                  nanoTimeElapsed,
+                  elapsedTime,
                   frame == null ? null : frame.materialize(),
                   node);
           Object cachedResult = callbacks.onFunctionReturn(info);
@@ -272,7 +318,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
               new NodeInfo(
                   expressionNode.getId(),
                   result,
-                  nanoTimeElapsed,
+                  elapsedTime,
                   frame == null ? null : frame.materialize(),
                   node);
           callbacks.updateCachedResult(info);
@@ -540,6 +586,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       }
       var thread = Thread.currentThread();
       callbacks.current = runCallbacks;
+      // what an interrupted run of the session left on this thread
+      factory.entered.remove();
       factory.owner = thread;
       counters.owner = thread;
       return true;

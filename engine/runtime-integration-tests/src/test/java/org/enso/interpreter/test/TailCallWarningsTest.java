@@ -91,6 +91,8 @@ public class TailCallWarningsTest {
                     h = warned "h" (x-> x * 2)
                     @Tail_Call h self.v
 
+                doubled_plainly self = @Tail_Call double self.v
+
             direct_method x =
                 cell = warned "cell" (Cell.Value x)
                 cell.doubled
@@ -102,6 +104,11 @@ public class TailCallWarningsTest {
             direct_conversion x =
                 number = warned "number" x
                 Cell.from number
+
+            symbol_and_self x =
+                m = warned "m" (.doubled_plainly)
+                cell = warned "cell" (Cell.Value x)
+                @Tail_Call m cell
 
             chain x =
                 k = warned "k" (x-> x * 2)
@@ -119,6 +126,49 @@ public class TailCallWarningsTest {
 
             shared_first_hop =
                 warned "shared" (own-> x-> @Tail_Call own x)
+
+            double x = x * 2
+
+            is_one x = x == 1
+
+            in_case x = case warned "c" x of
+                1 -> @Tail_Call double x
+                _ -> 0
+
+            in_if x = if warned "c" x==1 then @Tail_Call double x else 0
+
+            in_else x = if warned "c" x==2 then 0 else @Tail_Call double x
+
+            in_if_without_else x = if warned "c" x==1 then @Tail_Call double x
+
+            in_and x = (warned "c" x==1) && (@Tail_Call is_one x)
+
+            in_or x = (warned "c" x==2) || (@Tail_Call is_one x)
+
+            in_nested x =
+                h = warned "h" double
+                case warned "outer" x of
+                    1 -> case warned "inner" x of
+                        1 -> if warned "if" x==1 then @Tail_Call h x else 0
+                        _ -> 0
+                    _ -> 0
+
+            in_a_fallthrough x = case warned "outer" x of
+                2 -> 0
+                _ -> if warned "if" x==1 then @Tail_Call double x else 0
+
+            without_warnings x = case x of
+                1 -> if x==1 then @Tail_Call double x else 0
+                _ -> 0
+
+            many_in_case x =
+                h = many "h" double 8
+                case many "c" x 8 of
+                    1 -> @Tail_Call h x
+                    _ -> 0
+
+            loop_in_if zero n = if n == zero then "end" else
+                @Tail_Call loop_in_if zero n-1
 
             failing x =
                 g = warned "g" (x-> Error.throw "failed "+x.to_text)
@@ -226,6 +276,12 @@ public class TailCallWarningsTest {
     assertEquals(Set.of("number", "h"), warningsOf("call direct_conversion 1"));
   }
 
+  // #1035
+  @Test
+  public void aMethodSymbolAndItsSelfArgument() {
+    assertEquals(Set.of("m", "cell"), warningsOf("call symbol_and_self 1"));
+  }
+
   @Test
   public void callsInTailPositionOfEachOther() {
     assertEquals(Set.of("f", "g", "h", "k"), warningsOf("call chain 1"));
@@ -235,6 +291,50 @@ public class TailCallWarningsTest {
   public void aCallInTailPositionOverTheLimit() {
     assertEquals(LIMIT, warningsOf("call many_direct 1").size());
     assertTrue(eval("Warning.limit_reached (call many_direct 1)").asBoolean());
+  }
+
+  // the branch leaves by a tail call, before `case` or `if` has a result to put the warnings on
+  @Test
+  public void aBranchOfACase() {
+    assertEquals(Set.of("c"), warningsOf("call in_case 1"));
+    assertEquals(2, eval("call in_case 1").asInt());
+  }
+
+  @Test
+  public void aBranchOfAnIf() {
+    assertEquals(Set.of("c"), warningsOf("call in_if 1"));
+    assertEquals(2, eval("call in_if 1").asInt());
+    assertEquals(Set.of("c"), warningsOf("call in_else 1"));
+    assertEquals(Set.of("c"), warningsOf("call in_if_without_else 1"));
+  }
+
+  @Test
+  public void theRightSideOfALogicalOperator() {
+    assertEquals(Set.of("c"), warningsOf("call in_and 1"));
+    assertEquals(Set.of("c"), warningsOf("call in_or 1"));
+    assertTrue(eval("call in_or 1").asBoolean());
+  }
+
+  @Test
+  public void nestedBranches() {
+    assertEquals(Set.of("outer", "inner", "if", "h"), warningsOf("call in_nested 1"));
+    assertEquals(Set.of("outer", "if"), warningsOf("call in_a_fallthrough 1"));
+  }
+
+  @Test
+  public void aBranchWithoutAWarning() {
+    assertFalse(ctxRule.unwrapValue(eval("call without_warnings 1")) instanceof WithWarnings);
+  }
+
+  @Test
+  public void aBranchOverTheLimit() {
+    assertEquals(LIMIT, warningsOf("call many_in_case 1").size());
+    assertTrue(eval("Warning.limit_reached (call many_in_case 1)").asBoolean());
+  }
+
+  @Test
+  public void aConditionWithAWarningInEveryIteration() {
+    assertEquals(Set.of("zero"), warningsOf("loop_in_if (warned 'zero' 0) 10000"));
   }
 
   // both threads start from the warnings of the same function

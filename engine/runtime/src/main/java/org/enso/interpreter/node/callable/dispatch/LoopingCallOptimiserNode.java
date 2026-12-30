@@ -1,15 +1,12 @@
 package org.enso.interpreter.node.callable.dispatch;
 
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.dsl.Cached;
-import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.FrameSlotKind;
-import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
@@ -62,7 +59,10 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
    * without @Tail_Call, `f` runs right there; when its body ends in a tail
    * call, that exception leaves through the call of `f` too, which adds the
    * warnings of `f` (the constructor of TailCallException that takes an
-   * origin).
+   * origin). So do a method of a value with a warning, a `case` on one, and a
+   * builtin with one among its arguments (`if` on a condition with a warning):
+   * whatever adds warnings to the result of something that can end in a tail
+   * call has to add them to that exception as well.
    *
    * An iteration whose tail call carries no warnings, nearly every one, only
    * reads a field of the exception. Hash maps are merged only when a second
@@ -98,7 +98,7 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
       Object[] arguments,
       EnsoHashMap warnings,
       @Cached(value = "createLoopNode()", uncached = "createUncachedLoopNode()") LoopNode loopNode,
-      @Shared("appendWarning") @Cached AppendWarningNode appendWarningNode) {
+      @Cached AppendWarningNode appendWarningNode) {
     RepeatedCallNode repeatedCallNode = (RepeatedCallNode) loopNode.getRepeatingNode();
     VirtualFrame frame = repeatedCallNode.createFrame();
     repeatedCallNode.setNextCall(frame, function, callerInfo, arguments);
@@ -110,30 +110,6 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
     return allWarnings == null
         ? result
         : appendWarningNode.executeAppend(null, result, allWarnings);
-  }
-
-  @Specialization(replaces = "cachedDispatch")
-  @CompilerDirectives.TruffleBoundary
-  public Object uncachedDispatch(
-      MaterializedFrame frame,
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      EnsoHashMap warnings,
-      @Cached ExecuteCallNode executeCallNode,
-      @Shared("appendWarning") @Cached AppendWarningNode appendWarningNode) {
-    while (true) {
-      try {
-        Object result = executeCallNode.executeCall(frame, function, callerInfo, state, arguments);
-        return warnings == null ? result : appendWarningNode.executeAppend(null, result, warnings);
-      } catch (TailCallException e) {
-        function = e.getFunction();
-        callerInfo = e.getCallerInfo();
-        arguments = e.getArguments();
-        warnings = TailCallException.mergeWarnings(warnings, e.getWarnings());
-      }
-    }
   }
 
   /**
