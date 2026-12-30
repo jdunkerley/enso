@@ -1,9 +1,12 @@
 /** @file Which node each line is after a text edit: identities and node state across `syncToCode`. */
 import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
-import type { MutableModule } from '../mutableModule'
-import { parseModule } from '../parse'
+import { spanMapToIdMap } from '../idMap'
+import { MutableModule } from '../mutableModule'
+import { parseModule, setExternalIds } from '../parse'
+import { printWithSpans } from '../print'
 import { type Ast, Assignment, ExpressionStatement, visitRecursive } from '../tree'
 
 type Line = Assignment | ExpressionStatement
@@ -211,12 +214,20 @@ describe('Lines without a name are not taken for one another', () => {
   test('a line deleted next to an edited one, the diff keeping some of each: neither', () =>
     expect(byDiff('foo 1\n    bar 2', 'bor 2')).not.toContain('foo 1 => bor 2'))
 
+  test('one of two like lines deleted, the other edited: a diff cannot tell which', () => {
+    expect(byDiff('foo 1\n    foo 1', 'foo 3')).toEqual(['new => foo 3'])
+    expect(byDiff('foo\n    foo c->\n        bar 2', 'zoo')).toEqual(['new => zoo'])
+  })
+
   test('a line added next to an edited one', () => {
     expect(byEdits('foo 1', 'bar 2\n    foo 3', ['foo 1', 'bar 2\n    foo 3'])).toEqual([
       'new => bar 2',
       'new => foo 3',
     ])
-    expect(byEdits('foo 1', 'bar 2\n    foo 3', ['', 'bar 2\n    '], ['1', '3'])).toBeDefined()
+    expect(byEdits('foo 1', 'bar 2\n    foo 3', ['', 'bar 2\n    '], ['1', '3'])).toEqual([
+      'new => bar 2',
+      'foo 1 => foo 3',
+    ])
   })
 
   test('one of two identical lines edited', () => {
@@ -330,4 +341,152 @@ describe('The host of a function keeps its identity when a line crosses the end 
     expect(byDiff(outer(inside), outer(outside))).toEqual(all)
     expect(byDiff(outer(outside), outer(inside))).toEqual(all)
   })
+})
+
+describe('A line is known by its own code, not by that of the lines in it', () => {
+  const host = (line: string) => `xs.map i->\n        ${line}`
+  const inner = 'foo c->\n        d = c\n        d'
+  const indented = 'foo c->\n            d = c\n            d'
+
+  test('a function put around a host does not take its identity', () => {
+    // Nor does the host keep it: its lines are indented too, and it is in another block.
+    const expected = ['new => xs.map i->', 'new => foo c->', 'd = c => d = c', 'd => d']
+    expect(byDiff(inner, host(indented))).toEqual(expected)
+    // The header typed, and the lines indented one by one, in one update.
+    expect(
+      byEdits(
+        inner,
+        host(indented),
+        ['', 'xs.map i->\n        '],
+        ['        d = c', '            d = c'],
+        ['        d', '            d'],
+      ),
+    ).toEqual(expected)
+  })
+
+  test('a function put around two lines, one of them edited: it is neither', () => {
+    const lines = byDiff('foo 1\n    bar 2', `${host('foo 1')}\n        bar 3`)
+    expect(lines.slice(0, 2)).toEqual(['new => xs.map i->', 'foo 1 => foo 1'])
+    expect(['new => bar 3', 'bar 2 => bar 3']).toContain(lines[2])
+  })
+
+  test('a function that starts with the line’s own word put around it', () => {
+    expect(byDiff('foo', 'foo c->\n        foo')).toEqual(['new => foo c->', 'foo => foo'])
+    expect(byDiff('foo 1', 'foo c->\n        foo 8')[0]).toBe('new => foo c->')
+  })
+
+  test('a function put around a line that is given a name', () =>
+    expect(byDiff('foo 1', host('x = foo 1'))).toEqual(['new => xs.map i->', 'foo 1 => x = foo 1']))
+
+  test('a function taken from around an edited line: the line does not take its identity', () => {
+    expect(byEdits(host('foo 1'), 'foo 2', ['xs.map i->\n        ', ''], ['1', '2'])).not.toContain(
+      'xs.map i-> => foo 2',
+    )
+    expect(byDiff(host('foo 1'), 'foo 2')).not.toContain('xs.map i-> => foo 2')
+  })
+})
+
+describe('Documentation does not tell whose line it is', () => {
+  test('a documented line deleted above an edited one with similar documentation', () => {
+    const before = '## Load the sales\n    foo 1\n    ## Load the prices\n    bar 2'
+    expect(byDiff(before, '## Load the prices\n    bar 3')).toEqual(['bar 2 => bar 3'])
+  })
+
+  test('a line turned into the documentation of the edited one below it', () => {
+    expect(byDiff('foo 1\n    bar 2', '## foo 1\n    bar 3')).toEqual(['bar 2 => bar 3'])
+    expect(byEdits('foo 1\n    bar 2', '## foo 1\n    bar 3', ['', '## '], ['2', '3'])).toEqual([
+      'bar 2 => bar 3',
+    ])
+  })
+
+  test('a documented line merged with the next', () =>
+    expect(byDiff('## d\n    foo 1\n    bar 2', '## d\n    foo 1 bar 2')).toEqual([
+      'new => foo 1 bar 2',
+    ]))
+
+  test('the documented code replaced', () =>
+    expect(byEdits('## d\n    foo 1', '## d\n    bar 2', ['foo 1', 'bar 2'])).toEqual([
+      'new => bar 2',
+    ]))
+})
+
+test('Two lines merged, with a new copy of the second one below: the merged line is neither', () =>
+  expect(
+    byEdits(
+      'foo 1\n    bar 2\n    c',
+      'foo 1 bar 2\n    bar 2\n    c',
+      ['\n    ', ' '],
+      ['\n    c', '\n    bar 2\n    c'],
+    )[0],
+  ).toBe('new => foo 1 bar 2'))
+
+/** Replace the first `from` in the module's code. */
+function replaceIn(edit: MutableModule, from: string, to: string) {
+  const start = edit.root()!.code().indexOf(from)
+  assert(start >= 0)
+  const range = SourceRange.unsafeFromBounds(start, start + from.length)
+  edit.applyTextEdits([SourceRangeEdit.replace(range, to)])
+}
+
+test('An expression that was a line does not bring its position to a new line', () => {
+  const edit = parseModule(method('foo 1')).module.edit()
+  const line = nodeLines(edit.root())[1]!
+  const id = line.expression.externalId
+  edit.getVersion(line.expression).mutableNodeMetadata().set('position', { x: 5, y: 6 })
+  edit.syncToCode(method('(foo 1)'))
+  replaceIn(edit, 'foo 1)', '0)\n    foo 1')
+  const [, first, second] = nodeLines(edit.root())
+  expect([first!, second!].map(label)).toEqual(['(0)', 'foo 1'])
+  expect(first!.expression.externalId).toBe(id)
+  expect(first!.expression.nodeMetadata.get('position')).toEqual({ x: 5, y: 6 })
+  expect(second!.expression.nodeMetadata.get('position')).toBeUndefined()
+})
+
+test('Documentation added to a loaded line: no two ranges are saved with one id', () => {
+  const edit = parseModule(method('foo 1')).module.edit()
+  // Loading a file gives the line and its expression the id of the range they share.
+  const spans = printWithSpans(edit.root()!).info
+  setExternalIds(edit, spans, spanMapToIdMap(spans))
+  const id = nodeLines(edit.root())[1]!.expression.externalId
+  edit.syncToCode(method('## doc\n    foo 1'))
+  expect(nodeLines(edit.root())[1]!.expression.externalId).toBe(id)
+  const saved = [...spanMapToIdMap(printWithSpans(edit.root()!).info).entries()]
+  expect(new Set(saved.map(([, savedId]) => savedId)).size).toBe(saved.length)
+})
+
+// Two clients edit the same state, and each gets the other's edit. Where both change one field, the
+// one with the higher Yjs client id wins.
+describe('Edits of one line by two clients at once', () => {
+  function merged(before: string, a: string, b: string, higher: 'a' | 'b') {
+    const base = new Y.Doc()
+    const module = new MutableModule(base)
+    module.syncToCode(method(before))
+    const line = nodeLines(module.root())[1]!
+    const id = line.expression.externalId
+    const client = (code: string, clientID: number) => {
+      const doc = new Y.Doc()
+      Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
+      doc.clientID = clientID
+      new MutableModule(doc).syncToCode(method(code))
+      return doc
+    }
+    const docA = client(a, higher === 'a' ? 2 : 1)
+    const docB = client(b, higher === 'b' ? 2 : 1)
+    Y.applyUpdateV2(docA, Y.encodeStateAsUpdateV2(docB))
+    const root = new MutableModule(docA).root()!
+    // Printing checks that the parent of every tree is the tree it is in.
+    root.code()
+    return nodeLines(root)
+      .slice(1, -1)
+      .map((line) => `${line.expression.externalId === id ? before : 'new'} => ${label(line)}`)
+  }
+
+  test('one puts it in parentheses, the other gives it a name', () => {
+    expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'a')).toEqual(['foo 1 => (foo 1)'])
+    expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'b')).toHaveLength(1)
+  })
+
+  test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
+    expect(merged('foo 1', 'foo 2', 'x = foo 1', higher)).toEqual(['foo 1 => x = foo 2']),
+  )
 })

@@ -5,11 +5,11 @@ import {
   applyTextEdits,
   applyTextEditsToSpans,
   enclosingSpans,
+  SourceRange,
   sourceRangeFromKey,
   sourceRangeKey,
   textChangeToEdits,
   trimEnd,
-  type SourceRange,
   type SourceRangeEdit,
   type SourceRangeEditDesc,
   type SourceRangeKey,
@@ -87,32 +87,63 @@ export function syncToCode(ast: MutableAst, code: string, metadataSource?: Modul
   applyTextEditsToAst(ast, textEdits, metadataSource ?? ast.module)
 }
 
+/** A line that is a node: a value with a name, or without one. */
+type Line = Assignment | ExpressionStatement
+
 /** Which trees after a text edit are trees there were before it. */
 interface Correspondence {
   /** For each kept tree, by its id, the new tree it is to be made equal to. */
   toSync: Map<AstId, Ast>
   /**
-   * The lines of `toSync` that are the nodes they were, whichever expression they have now, by the
-   * ids of their statements. See {@link linesBeforeSync}.
+   * The old lines that are nodes still, whichever expression they have now, by the ids their
+   * statements have after the sync: the old id of one in `toSync`, the new id of another. See
+   * {@link linesBeforeSync}.
    */
-  keptLines: Set<AstId>
+  keptLines: Map<AstId, Line>
 }
 
 /**
- * The positions in the new code of the characters of `range` in the old code that the edits kept.
+ * The part of the code that belongs to a statement and to no other line: not its documentation, nor
+ * the body of a function in it, which holds lines of its own.
+ */
+function ownCode(statement: Ast, spans: Map<AstId, SourceRange>): SourceRange[] {
+  const first =
+    statement instanceof Assignment ? statement.pattern
+    : statement instanceof ExpressionStatement ? statement.expression
+    : statement
+  let ranges = [
+    SourceRange.unsafeFromBounds(spans.get(first.id)!.from, spans.get(statement.id)!.to),
+  ]
+  visitRecursive(statement, (ast) => {
+    if (!(ast instanceof BodyBlock)) return true
+    const body = spans.get(ast.id)!
+    ranges = ranges.flatMap((range) => range.exclude(body))
+    return false
+  })
+  return ranges
+}
+
+/** Whether a position is in any of the ranges. */
+function isInRanges(position: number, ranges: SourceRange[]) {
+  return ranges.some(({ from, to }) => from <= position && position < to)
+}
+
+/**
+ * The positions in the new code of the characters of `ranges` in the old code that the edits kept.
  * Whitespace is left out: a space kept between two replaced words says nothing of a line.
  */
 function keptCharacters(
   codeBefore: string,
   textEdits: SourceRangeEditDesc[],
-  range: SourceRange,
+  ranges: SourceRange[],
 ): number[] {
-  const positions: number[] = []
+  const kept: number[] = []
   let offset = 0
   let unedited = 0
   const keepUntil = (end: number) => {
-    for (let at = Math.max(unedited, range.from); at < Math.min(end, range.to); at++)
-      if (codeBefore[at]!.trim()) positions.push(at + offset)
+    for (const range of ranges)
+      for (let at = Math.max(unedited, range.from); at < Math.min(end, range.to); at++)
+        if (codeBefore[at]!.trim()) kept.push(at + offset)
   }
   for (const edit of textEdits) {
     keepUntil(edit.from)
@@ -120,7 +151,7 @@ function keptCharacters(
     offset += edit.lengthChange
   }
   keepUntil(codeBefore.length)
-  return positions
+  return kept
 }
 
 /** Find nodes in the input `ast` that should be treated as equivalents of nodes in `parsedRoot`. */
@@ -174,8 +205,10 @@ function calculateCorrespondence(
     const { from, to } = oldSpans.get(lineBefore.id)!
     if (codeBefore.slice(from, to) !== codeAfter.slice(span.from, span.to)) continue
     if (lineBefore.expression.typeName !== astAfter.typeName) continue
-    toSync.set(lineBefore.expression.id, astAfter)
     const lineAfter = astAfter.parent()
+    if (!(lineAfter instanceof Assignment || lineAfter instanceof ExpressionStatement)) continue
+    if (lineAfter.expression.id !== astAfter.id) continue
+    toSync.set(lineBefore.expression.id, astAfter)
     if (lineAfter instanceof ExpressionStatement) toSync.set(lineBefore.id, lineAfter)
   }
   for (const [astAfter, partsAfter] of astsMatchingPartsAfter) {
@@ -219,6 +252,9 @@ function calculateCorrespondence(
   // movement-matching.
   for (const [beforeId, after] of candidates) {
     if (oldIdsMatched.has(beforeId) || newIdsMatched.has(after.id)) continue
+    // The kept code of a line without a name may be its documentation alone, or be merged with
+    // another line's: such lines are left to line matching.
+    if (after instanceof ExpressionStatement) continue
     if (after.typeName === ast.module.get(beforeId).typeName) {
       toSync.set(beforeId, after)
     }
@@ -303,31 +339,23 @@ function calculateCorrespondence(
   }
 
   // Line matching without a name: a line that binds nothing has only its place and its code to be
-  // known by. An unmatched one is the old line whose code it was edited from:
+  // known by, its own code (see `ownCode`). An unmatched one is the old line it was edited from:
   // - both are lines without a name, in the same block (see `blockBefore`);
-  // - the new line has the start of the kept code of the old one: where a line was split, the first
-  //   part is the line;
-  // - it has code of no other unmatched line of the block: two lines merged into one, or what a
-  //   diff keeps of a deleted line and of the edited one next to it, could be either;
+  // - the new line has the start of what the edit kept of the old one: where a line was split, the
+  //   first part is the line; where it went into the body of a new function, the function is not;
+  // - it has code of no other line. Two lines merged into one, or what a diff keeps of a deleted
+  //   line and of the edited one next to it, could be either. That holds for a line that is matched
+  //   too: it can be matched to a copy of it elsewhere;
   // - neither line's identity is elsewhere (see `keepsIdentity`).
-  interface EditedLine {
-    line: Ast
-    kept: number[]
+  // Whatever is in doubt is a new line: a node that loses its place is better than one that takes
+  // the place of another.
+  const keptLines = new Map<AstId, Line>()
+  /** The statement of a block that a tree is in, or is. */
+  const statementOf = (tree: Ast) => {
+    let at: Ast | undefined = tree
+    while (at != null && !(at.parent() instanceof BodyBlock)) at = at.parent()
+    return at
   }
-  const editedLines = new Map<AstId, EditedLine[]>()
-  /** The unmatched lines of a block of the old tree that the edit kept some of, and what it kept. */
-  const editedLinesOf = (oldBlock: AstId) =>
-    map.setIfUndefined(editedLines, oldBlock, (): EditedLine[] => {
-      const block = ast.module.get(oldBlock)
-      if (!(block instanceof BodyBlock)) return []
-      return [...block.statements()]
-        .filter((line) => !toSync.has(line.id))
-        .map((line) => ({
-          line,
-          kept: keptCharacters(codeBefore, textEdits, oldSpans.get(line.id)!),
-        }))
-        .filter(({ kept }) => kept.length > 0)
-    })
   /**
    * Whether the new line may take the identity of the old one. It may not where the old line's
    * expression went to another line, or the new line's expression came from one: the identity goes
@@ -335,7 +363,7 @@ function calculateCorrespondence(
    */
   const keepsIdentity = (oldLine: ExpressionStatement, newLine: ExpressionStatement) => {
     const expressionNow = toSync.get(oldLine.expression.id)
-    if (expressionNow != null && !isWithin(expressionNow, newLine)) return false
+    if (expressionNow != null && statementOf(expressionNow)?.id !== newLine.id) return false
     const expressionBefore = newToOld.get(newLine.expression.id)
     if (expressionBefore == null || expressionBefore === oldLine.expression.id) return true
     const source = ast.module.get(expressionBefore).parent()
@@ -343,40 +371,102 @@ function calculateCorrespondence(
     if (source.expression.id !== expressionBefore) return true
     return source instanceof Assignment && toSync.has(source.id)
   }
-  // A line is visited before the lines in it, whose block is found by what the line is matched to.
-  visitRecursive(parsedRoot, (newLine) => {
-    if (!(newLine instanceof ExpressionStatement) || newToOld.has(newLine.id)) return true
-    if (newLine.id === parsedRoot.id) return true
-    const block = newLine.parent()
+  interface OldStatement {
+    statement: Ast
+    /** Its own code. */
+    code: SourceRange[]
+    /** The positions in the new code of what the edit kept of its own code. */
+    kept: number[]
+  }
+  const oldStatements: OldStatement[] = []
+  /**
+   * Whether the code that a new line kept of an old one, `kept` characters, may be there by chance.
+   * The edits may be those of a diff, which keeps any characters that two texts have in common.
+   */
+  const isDoubtful = (
+    oldLine: ExpressionStatement,
+    newLine: ExpressionStatement,
+    kept: number,
+  ): boolean => {
+    // A function put around the line, and starting with the same word: the line is either.
+    const firstWord = (line: Line) => /^[\w.]+/.exec(line.expression.code())?.[0]
+    const word = firstWord(oldLine)
+    let isInBody = false
+    visitRecursive(newLine, (inner) => {
+      if (inner.id !== newLine.id && inner instanceof ExpressionStatement)
+        isInBody ||= !newToOld.has(inner.id) && firstWord(inner) === word
+      return true
+    })
+    if (isInBody) return true
+    // Another line of the block is gone altogether: the new line may be that one, edited or all
+    // replaced. It is taken for the old line only if that one starts with another word, and most of
+    // the code is kept.
+    const isGone = ({ statement, kept }: OldStatement) =>
+      statement.parentId === oldLine.parentId && !toSync.has(statement.id) && kept.length === 0
+    const gone = oldStatements.filter(isGone)
+    if (gone.length === 0) return false
+    const isAlike = ({ statement }: OldStatement) =>
+      (statement instanceof Assignment || statement instanceof ExpressionStatement) &&
+      firstWord(statement) === word
+    if (gone.some(isAlike)) return true
+    const size = (code: string, ranges: SourceRange[]) =>
+      ranges.reduce((sum, { from, to }) => sum + code.slice(from, to).replace(/\s/g, '').length, 0)
+    const smaller = Math.min(
+      size(codeBefore, ownCode(oldLine, oldSpans)),
+      size(codeAfter, ownCode(newLine, newSpans)),
+    )
+    return kept * 2 < smaller
+  }
+  const newLines: ExpressionStatement[] = []
+  visitRecursive(parsedRoot, (newAst) => {
+    if (newAst instanceof ExpressionStatement && !newToOld.has(newAst.id)) newLines.push(newAst)
+    return true
+  })
+  if (newLines.length > 0)
+    visitRecursive(ast, (oldAst) => {
+      if (oldAst.id !== ast.id && oldAst.parent() instanceof BodyBlock) {
+        const code = ownCode(oldAst, oldSpans)
+        const kept = keptCharacters(codeBefore, textEdits, code)
+        oldStatements.push({ statement: oldAst, code, kept })
+      }
+      return true
+    })
+  for (const newLine of newLines) {
+    const block = newLine.id === parsedRoot.id ? undefined : newLine.parent()
     const oldBlock = block && blockBefore(block)
-    if (oldBlock == null) return true
-    const { from, to } = newSpans.get(newLine.id)!
-    const isInLine = (position: number) => from <= position && position < to
-    const sources = editedLinesOf(oldBlock).filter(({ kept }) => kept.some(isInLine))
-    if (sources.length !== 1) return true
-    const { line: oldLine, kept } = sources[0]!
-    if (!(oldLine instanceof ExpressionStatement) || !isInLine(kept[0]!)) return true
-    if (!keepsIdentity(oldLine, newLine)) return true
-    toSync.set(oldLine.id, newLine)
-    newToOld.set(newLine.id, oldLine.id)
+    if (oldBlock == null) continue
+    const code = ownCode(newLine, newSpans)
+    const isInLine = (position: number) => isInRanges(position, code)
+    const sources = oldStatements.filter(({ kept }) => kept.some(isInLine))
+    if (sources.length !== 1) continue
+    const { statement: oldLine, kept } = sources[0]!
+    if (!(oldLine instanceof ExpressionStatement)) continue
+    if (toSync.has(oldLine.id) || oldLine.parentId !== oldBlock) continue
+    if (!isInLine(kept[0]!)) continue
+    if (!keepsIdentity(oldLine, newLine)) continue
+    if (isDoubtful(oldLine, newLine, kept.filter(isInLine).length)) continue
     const { expression: oldExpression } = oldLine
     const { expression: newExpression } = newLine
-    if (
-      oldExpression.typeName === newExpression.typeName &&
-      !toSync.has(oldExpression.id) &&
-      !newToOld.has(newExpression.id)
-    ) {
+    if (oldExpression.typeName === newExpression.typeName && !newToOld.has(newExpression.id)) {
+      // It may be matched to a part of the new expression (`foo 1` in `foo 1 2`). The line's
+      // expression is the whole: then nothing but its fields changes, whatever is edited around it.
+      const part = toSync.get(oldExpression.id)
+      if (part != null) newToOld.delete(part.id)
       toSync.set(oldExpression.id, newExpression)
       newToOld.set(newExpression.id, oldExpression.id)
     }
-    return true
-  })
+    // The old statement is kept only with its expression. An old expression that is now inside the
+    // new one gets another parent, and so must the block's line: were the statement kept, another
+    // client that gives the same expression a name at the same time would change the line alone,
+    // and the merged expression could be left with a parent that is not in the tree.
+    if (newToOld.get(newExpression.id) === oldExpression.id) toSync.set(oldLine.id, newLine)
+    else keptLines.set(newLine.id, oldLine)
+  }
 
-  const keptLines = new Set<AstId>()
   for (const [idBefore, astAfter] of toSync.entries()) {
     const astBefore = ast.module.get(idBefore)
     assert(astBefore.typeName === astAfter.typeName)
-    if (astBefore instanceof Assignment) keptLines.add(idBefore)
+    if (astBefore instanceof Assignment) keptLines.set(idBefore, astBefore)
     // Movement matching pairs equal statements and equal expressions separately, so with several
     // equal lines a statement may be matched to one and its expression to another.
     if (
@@ -384,7 +474,7 @@ function calculateCorrespondence(
       astAfter instanceof ExpressionStatement &&
       keepsIdentity(astBefore, astAfter)
     )
-      keptLines.add(idBefore)
+      keptLines.set(idBefore, astBefore)
   }
   return { toSync, keptLines }
 }
@@ -431,7 +521,7 @@ function syncTree(
       if (child.parentId !== parentId) child.fields.set('parent', parentId)
     }
   }
-  const linesBefore = linesBeforeSync(keptLines, edit, metadataSource)
+  const linesBefore = linesBeforeSync(keptLines, metadataSource)
   const parentId = target.fields.get('parent')
   assertDefined(parentId)
   const parent = edit.get(parentId)
@@ -454,17 +544,14 @@ function syncTree(
   visitRecursive(newRoot, (ast) => {
     const syncFieldsFrom = toSync.get(ast.id)
     const editAst = edit.getVersion(ast)
-    if (syncFieldsFrom) {
-      syncFields(editAst, syncFieldsFrom, childSplicerFor(ast.id))
-      const before = linesBefore.get(ast.id)
-      if (
-        before &&
-        (editAst instanceof MutableAssignment || editAst instanceof MutableExpressionStatement)
-      )
-        transfers.push({ line: editAst, before })
-    } else {
-      rewriteRefs(editAst, childSplicerFor(ast.id))
-    }
+    if (syncFieldsFrom) syncFields(editAst, syncFieldsFrom, childSplicerFor(ast.id))
+    else rewriteRefs(editAst, childSplicerFor(ast.id))
+    const before = linesBefore.get(ast.id)
+    if (
+      before &&
+      (editAst instanceof MutableAssignment || editAst instanceof MutableExpressionStatement)
+    )
+      transfers.push({ line: editAst, before })
     return true
   })
   // Each line keeps its identity and its node state, whichever expression it now has. Every line
@@ -481,8 +568,18 @@ function syncTree(
   const lineExpressions = new Set(transfers.map(({ line }) => line.expression.id))
   for (const { before } of transfers) {
     const outgoing = edit.tryGet(before.expression)
-    if (outgoing && !lineExpressions.has(outgoing.id) && outgoing.externalId === before.identity)
+    if (outgoing && !lineExpressions.has(outgoing.id) && outgoing.externalId === before.identity) {
       outgoing.setExternalId(newExternalId())
+      // The state is the line's too. Left on the expression, it would put a node on top of this one
+      // when a later edit makes a line of the expression.
+      syncNodeMetadata(outgoing.mutableNodeMetadata(), {})
+    }
+  }
+  // A statement without a name has its expression's id once it is loaded from a file, as the two
+  // have one span. With documentation the spans differ, and the saved ids would hold that id twice.
+  for (const { line } of transfers) {
+    if (line instanceof MutableExpressionStatement && line.fields.get('docLine') != null)
+      if (line.externalId === line.expression.externalId) line.setExternalId(newExternalId())
   }
 }
 
@@ -500,15 +597,12 @@ interface LineBefore {
  * expression), and that line would then read what the first one wrote.
  */
 function linesBeforeSync(
-  keptLines: Set<AstId>,
-  edit: MutableModule,
+  keptLines: Map<AstId, Line>,
   metadataSource: Module,
 ): Map<AstId, LineBefore> {
   const lines = new Map<AstId, LineBefore>()
-  for (const lineId of keptLines) {
-    const line = edit.tryGet(lineId)
-    if (!(line instanceof Assignment || line instanceof ExpressionStatement)) continue
-    const expression = metadataSource.tryGet(line.fields.get('expression').node)
+  for (const [lineId, line] of keptLines) {
+    const expression = metadataSource.tryGet(line.expression.id)
     if (expression == null) continue
     lines.set(lineId, {
       expression: expression.id,
