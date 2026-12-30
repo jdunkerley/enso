@@ -678,8 +678,9 @@ Jackson). The format, crypto (AES-256-GCM, AAD = name), lock file
 - Writes take the in-process `serialised` queue and the cross-process lock file,
   re-read inside the lock, write a temporary file of their own
   (`<file>.<uuid>.tmp`), check the lock is still theirs and rename it over the
-  file. Never quote the file's contents in an error: it reaches the log and the
-  GUI (`ENSO_SECRETS_FILE` may point at anything).
+  file. Each write also removes temporary files a killed writer left (over 30 s
+  old; Reset removes all). Never quote the file's contents in an error: it
+  reaches the log and the GUI (`ENSO_SECRETS_FILE` may point at anything).
 - Reads take neither, except that a key that does not fit the file is read
   again, with the file, in the queue: a rotation changes one and then the other.
 - The races are tested in `__tests__/interleavings.test.ts`, which holds a file
