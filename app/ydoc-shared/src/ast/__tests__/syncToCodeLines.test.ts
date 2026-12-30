@@ -214,6 +214,19 @@ describe('Lines without a name are not taken for one another', () => {
   test('a line deleted next to an edited one, the diff keeping some of each: neither', () =>
     expect(byDiff('foo 1\n    bar 2', 'bor 2')).not.toContain('foo 1 => bor 2'))
 
+  test('a line inserted above an edited one that starts as it does: a diff cannot tell which', () => {
+    expect(byDiff('data.sort 1', 'data.filter 5\n    data.sort 2')).toEqual([
+      'new => data.filter 5',
+      'new => data.sort 2',
+    ])
+    expect(byDiff('data.sort 1', 'data.filter 5\n    x = data.sort 2')[0]).toBe(
+      'new => data.filter 5',
+    )
+    expect(byDiff('xs.map i->\n        i + 1', 'xs.length\n    xs.map i->\n        i + 2')[0]).toBe(
+      'new => xs.length',
+    )
+  })
+
   test('one of two like lines deleted, the other edited: a diff cannot tell which', () => {
     expect(byDiff('foo 1\n    foo 1', 'foo 3')).toEqual(['new => foo 3'])
     expect(byDiff('foo\n    foo c->\n        bar 2', 'zoo')).toEqual(['new => zoo'])
@@ -295,6 +308,37 @@ describe('Lines of nested blocks', () => {
       'd = i + 1 => d = i + 1',
       'd * 2 => d * 3',
     ]))
+
+  test.each([
+    ['xs.map x->', 'xs.map y->', 'y + 1', 'y + 2'],
+    ['if a then', 'if b then', 'c 1', 'c 2'],
+    ['if a then', 'if b then', 'if c then d', 'if e then d'],
+  ])('a line edited in the body of %s, which holds %s', (outer, inner, line, edited) => {
+    const code = (inner: string, line: string) =>
+      [outer, `        ${inner}`, `            ${line}`].join('\n')
+    const typed = inner.replace(/[yb]/, 'z')
+    expect(byDiff(code(inner, line), code(inner, edited))).toEqual([
+      `${outer} => ${outer}`,
+      `${inner} => ${inner}`,
+      `${line} => ${edited}`,
+    ])
+    // The line that starts as its host does.
+    expect(byDiff(code(inner, line), code(typed, line))).toEqual([
+      `${outer} => ${outer}`,
+      `${inner} => ${typed}`,
+      `${line} => ${line}`,
+    ])
+  })
+
+  test('lines that start with no word are not alike', () => {
+    expect(byDiff('[1, 2].map i->\n        -1', '[1, 2].map i->\n        -2')).toEqual([
+      '[1, 2].map i-> => [1, 2].map i->',
+      '-1 => -2',
+    ])
+    expect(byEdits('[1, 2, 3]\n    "abc"', '[1, 2, 4]', ['3', '4'], ['\n    "abc"', ''])).toEqual([
+      '[1, 2, 3] => [1, 2, 4]',
+    ])
+  })
 
   test('equal lines of the method and of the body, the one of the body edited', () =>
     expect(
@@ -442,16 +486,34 @@ test('An expression that was a line does not bring its position to a new line', 
   expect(second!.expression.nodeMetadata.get('position')).toBeUndefined()
 })
 
-test('Documentation added to a loaded line: no two ranges are saved with one id', () => {
-  const edit = parseModule(method('foo 1')).module.edit()
-  // Loading a file gives the line and its expression the id of the range they share.
+/** The code as loaded from a file: a line without a name has the id of its expression, as they share a range. */
+function loaded(code: string) {
+  const edit = parseModule(code).module.edit()
   const spans = printWithSpans(edit.root()!).info
   setExternalIds(edit, spans, spanMapToIdMap(spans))
+  return edit
+}
+/** Check that no two ranges would be saved with one id. */
+function expectUniqueSavedIds(edit: MutableModule) {
+  const saved = [...spanMapToIdMap(printWithSpans(edit.root()!).info).entries()]
+  expect(new Set(saved.map(([, id]) => id)).size).toBe(saved.length)
+}
+
+test('Documentation added to a loaded line: no two ranges are saved with one id', () => {
+  const edit = loaded(method('foo 1'))
   const id = nodeLines(edit.root())[1]!.expression.externalId
   edit.syncToCode(method('## doc\n    foo 1'))
   expect(nodeLines(edit.root())[1]!.expression.externalId).toBe(id)
-  const saved = [...spanMapToIdMap(printWithSpans(edit.root()!).info).entries()]
-  expect(new Set(saved.map(([, savedId]) => savedId)).size).toBe(saved.length)
+  expectUniqueSavedIds(edit)
+})
+
+test('A loaded line moved, then documented: no two ranges are saved with one id', () => {
+  const host = 'data.each r->\n        '
+  const edit = loaded(method(host + 'rate\n        rate 1'))
+  edit.syncToCode(method(host + 'rate 1\n    rate'))
+  expectUniqueSavedIds(edit)
+  edit.syncToCode(method(host + 'rate 1\n    ## doc\n    rate'))
+  expectUniqueSavedIds(edit)
 })
 
 // Two clients edit the same state, and each gets the other's edit. Where both change one field, the
