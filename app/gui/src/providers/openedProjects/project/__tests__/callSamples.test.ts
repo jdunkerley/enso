@@ -7,7 +7,7 @@ import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { AbortScope } from '@/util/net'
 import { ProjectPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { YjsChannel } from 'ydoc-channel'
 import { LanguageServer } from 'ydoc-shared/languageServer'
 import type {
@@ -994,6 +994,113 @@ test('a selection made after the set that started a run is recomputed when a rem
   await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
   await elapse(1000)
   expect(recomputes(ctx)).toBe(1)
+})
+
+/**
+ * `LAMBDA` is stepped away from and back, so that it needs a recompute, and a second frame opens
+ * before that set is acknowledged: the set with the second one fails.
+ */
+async function recomputeNeededWhileTheNextSetFails(ctx: Ctx) {
+  await answered(ctx, 1)
+  ctx.holdAcks()
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+  ctx.context.setCallSample(OTHER, 1)
+  ctx.releaseAck()
+}
+
+test.each([
+  { failure: 'keeps failing', code: -32603, message: /did not answer/ },
+  { failure: 'is refused', code: 2008, message: /refused/ },
+])('a set that $failure does not hold up the recompute of a selection taken before', (c) =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 1000, skip: 2, code: c.code } })
+    await recomputeNeededWhileTheNextSetFails(ctx)
+    await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
+    // The engine holds the set it took: it answers under that revision.
+    ctx.notify('executionContext/callSamples', {
+      contextId: ctx.context.id,
+      revision: ctx.sampleRequests()[1]!.revision,
+      samples: [entry(LAMBDA, 1, 3)],
+    })
+    await vi.waitFor(() => expect(state(ctx)?.state).toBe('sampled'))
+    await exhaustRetries()
+    expect(recomputes(ctx)).toBe(1)
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
+    expect(ctx.context.callsNotReported(OTHER)).toMatch(c.message)
+  }),
+)
+
+test('when the set and the recompute both keep failing, every frame that waits says so', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 1000, skip: 2 }, failRecompute: 1000 })
+    await recomputeNeededWhileTheNextSetFails(ctx)
+    await exhaustRetries()
+    expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/did not answer/)
+    expect(ctx.context.callsNotReported(OTHER)).toMatch(/did not answer/)
+    // Each was tried as often as it would have been alone: once, once more by the synchronisation
+    // that opening the second frame queued, and 8 retries.
+    expect(recomputes(ctx)).toBe(10)
+    expect(ctx.sampleRequests()).toHaveLength(2 + 10)
+    await exhaustRetries()
+    expect(recomputes(ctx)).toBe(10)
+    expect(ctx.sampleRequests()).toHaveLength(2 + 10)
+  }))
+
+test('a set that goes through after the recompute was given up on is answered', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 3, skip: 2 }, failRecompute: 1000 })
+    await recomputeNeededWhileTheNextSetFails(ctx)
+    await exhaustRetries()
+    // The engine took the second frame's selection in the end.
+    expect(ctx.sampleRequests()).toHaveLength(2 + 4)
+    expect(lastRequest(ctx).selections).toHaveLength(2)
+    replay(ctx, 1)
+    await vi.waitFor(() => expect(state(ctx)?.state).toBe('sampled'))
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
+  }))
+
+describe('a frame closes while another one waits for the answer of a run', () => {
+  /** Two frames, the second one's run under way; returns the set that started it. */
+  async function secondFrameWaits(ctx: Ctx) {
+    await answered(ctx, 1)
+    await complete(ctx)
+    ctx.context.setCallSample(OTHER, 1)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+    await elapse(50)
+  }
+  async function closeFirst(ctx: Ctx) {
+    ctx.context.setCallSample(LAMBDA, null)
+    await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(OTHER, 1)]))
+    await elapse(1000)
+  }
+  const complete = async (ctx: Ctx) => {
+    ctx.notify('executionContext/executionComplete', { contextId: ctx.context.id })
+    await elapse(50)
+  }
+
+  test('that was interrupted: it is over without an answer, and one recompute asks again', async () => {
+    const ctx = setup()
+    await secondFrameWaits(ctx)
+    // An interrupted run completes and sends no call samples.
+    await complete(ctx)
+    await closeFirst(ctx)
+    expect(recomputes(ctx)).toBe(1)
+  })
+
+  test('that is still to come: the end of an older run says nothing of it', async () => {
+    const ctx = setup()
+    await secondFrameWaits(ctx)
+    ctx.notify('executionContext/callSamples', {
+      contextId: ctx.context.id,
+      revision: ctx.sampleRequests()[0]!.revision,
+      samples: [entry(LAMBDA, 1, 3)],
+    })
+    await complete(ctx)
+    await closeFirst(ctx)
+    expect(recomputes(ctx)).toBe(0)
+  })
 })
 
 test('a connection lost while a synchronisation is queued: the context is created again', async () => {
