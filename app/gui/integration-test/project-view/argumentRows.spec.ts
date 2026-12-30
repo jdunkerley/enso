@@ -1122,6 +1122,8 @@ main =
     await answer(page)
     const nested = nodeAt(editorPage, 'nested')
     await expect(locate.argumentRows(nested)).toHaveCount(2)
+    // The marks of the nested call's two queries, which the mock never answers, make it wider too.
+    await expect(nested.getByTestId('widget-query-note-loading')).toHaveCount(2)
     await settled(nested)
     const width = (await box(nested)).width
     await nested.click({ position: { x: 14, y: 14 } })
