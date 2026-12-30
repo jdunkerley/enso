@@ -49,8 +49,9 @@ export function resetGitCache(): void {
 
 /**
  * Inherited variables that would point git at another repository, index or object store (set, for
- * example, when the IDE is started from a git hook or an editor's terminal). They are never passed
- * on; a caller that needs one (`exportAt`'s `GIT_INDEX_FILE`) passes it in `options.env`.
+ * example, when the IDE is started from a git hook or an editor's terminal), or change what our
+ * pathspecs match. They are never passed on; a caller that needs one (`exportAt`'s
+ * `GIT_INDEX_FILE`) passes it in `options.env`.
  */
 const REPOSITORY_VARIABLES: readonly string[] = [
   'GIT_DIR',
@@ -61,6 +62,11 @@ const REPOSITORY_VARIABLES: readonly string[] = [
   'GIT_COMMON_DIR',
   'GIT_NAMESPACE',
   'GIT_PREFIX',
+  // `icase` would make a project's path match a sibling's; the others break `:(exclude,literal)`.
+  'GIT_LITERAL_PATHSPECS',
+  'GIT_GLOB_PATHSPECS',
+  'GIT_NOGLOB_PATHSPECS',
+  'GIT_ICASE_PATHSPECS',
 ]
 
 /** `process.env` without {@link REPOSITORY_VARIABLES}. */

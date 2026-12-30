@@ -143,6 +143,10 @@ describe('runGit', () => {
       'GIT_COMMON_DIR',
       'GIT_NAMESPACE',
       'GIT_PREFIX',
+      'GIT_LITERAL_PATHSPECS',
+      'GIT_GLOB_PATHSPECS',
+      'GIT_NOGLOB_PATHSPECS',
+      'GIT_ICASE_PATHSPECS',
     ]
     const saved = names.map((name) => [name, process.env[name]] as const)
     await findGit()

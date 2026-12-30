@@ -828,7 +828,8 @@ commit), never retried silently.
 index lock just to refresh it; commands that change the index take it anyway),
 and drops inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
-`GIT_NAMESPACE` and `GIT_PREFIX` (a caller's own `env`, such as `exportAt`'s
+`GIT_NAMESPACE`, `GIT_PREFIX` and the `GIT_*_PATHSPECS` switches (which would
+change what a pathspec matches) (a caller's own `env`, such as `exportAt`'s
 `GIT_INDEX_FILE`, still applies). `findGit` caches only a git it found, so
 installing git while the IDE runs needs no restart.
 
@@ -911,10 +912,11 @@ added the root `package.yaml`.
 A move **out of** a repository (to another one, or to none) commits only the
 removal at the old path, in the old repository, if that is enabled:
 `Moved <name> out of the repository`, with an `Enso-Moved-Out: <old path>`
-trailer. `log` and `status`'s `lastVersion` skip that commit (it holds nothing
-to restore), so a project moved back keeps its history. Nothing is committed
-where the project went (its next save does that), when something is still at the
-old path, or when the old path is a submodule.
+trailer. `log` and `status`'s `lastVersion` skip any commit with that trailer,
+whatever path it names (`isMoveOut`): it is nobody's version, and a project
+moved back keeps its history. Nothing is committed where the project went (its
+next save does that), when something is still at the old path, or when the old
+path is a submodule.
 
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
@@ -926,14 +928,27 @@ is reset to `HEAD` for the project (no deletion stays staged).
 
 ### A restore never loses a file
 
-`Saved before restore` cannot keep a file git ignores (or one in a repository
-inside the project), so `restore` looks first (`unsavedFilesReplacedBy`): when
-the version's tree would overwrite such a file with other content, or remove one
-that stands where it has a folder or a file, the restore is refused, naming the
-files, before anything is committed or changed. Neither restore cleans the whole
-project (`removeLeftOvers`): the restored `.gitignore` may no longer ignore a
-file that no version holds. A junction is a folder to Git for Windows and a
-symbolic link is a file, so the check asks git.
+When a restore cannot be sure that a file is saved in a version, it refuses,
+naming the file, before anything is committed or changed (`lostByRestoring`).
+`Saved before restore` is not sure to keep a file git ignores, one in a
+repository inside the project (submodules included), or one marked
+`assume-unchanged` or `skip-worktree`, so writing over or removing such a file
+refuses the restore. The one exception: a regular file whose raw bytes are the
+version's (`hash-object --no-filters`, one process for all of them) is written,
+as it loses nothing. Nothing is created, changed or removed through a junction,
+which lies outside the project (a junction is a folder to Git for Windows and a
+symbolic link is a file, so the check asks git).
+
+Two things keep the restore itself to what was checked:
+
+- Neither route cleans the whole project (`removeLeftOvers`): the restored
+  `.gitignore` may no longer ignore a file that no version holds. `clean` is
+  never given a gitlink, which would empty the folder, and the emptied-folder
+  sweep stops at a link (`rmdir` removes a junction whatever its target holds).
+- `Restored version from …` is committed from the index alone (`commitIndexIn`),
+  which holds the version's tree: `add -A` would take files that the restored
+  `.gitignore` no longer ignores. Such a file stays untracked, and the next save
+  adds it.
 
 ### Renames by case only
 

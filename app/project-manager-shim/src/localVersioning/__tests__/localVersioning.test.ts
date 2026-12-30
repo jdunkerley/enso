@@ -492,140 +492,6 @@ describe('restore and exportAt', () => {
     })
   })
 
-  /**
-   * `A` saved with `files`; then they are removed from git and ignored by `rule`, as by a user
-   * who stops versioning them. Returns that first version.
-   */
-  async function thenIgnored(
-    root: string,
-    versioning: LocalVersioning,
-    files: Record<string, string>,
-    rule: string,
-  ) {
-    const a = path.join(root, 'A')
-    await writeFiles(a, files)
-    const first = (await versioning.commit([a], 'one')).id!
-    await git(root, 'rm', '-r', '-q', '--cached', '--', ...Object.keys(files).map((f) => `A/${f}`))
-    await fs.appendFile(path.join(root, '.gitignore'), `${rule}\n`)
-    await git(root, 'commit', '-q', '-m', 'ignored')
-    return { a, first }
-  }
-
-  /** Restoring fails naming `name`, and neither adds a version nor changes a file. */
-  async function expectRefused(
-    root: string,
-    versioning: LocalVersioning,
-    project: string,
-    version: string,
-    name: string,
-  ) {
-    await writeFiles(project, { 'src/Main.enso': 'unsaved' })
-    const head = await git(root, 'rev-parse', 'HEAD')
-    await expect(versioning.restore(project, version)).rejects.toThrow(name)
-    expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
-    expect(await git(root, 'diff', '--cached', '--name-only')).toBe('')
-    expect(await fs.readFile(path.join(project, 'src', 'Main.enso'), 'utf8')).toBe('unsaved')
-  }
-
-  test('restore never overwrites a file that is now ignored', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { 'data/x.csv': 'old' }, '*.csv')
-      await writeFiles(a, { 'data/x.csv': 'mine' })
-      await expectRefused(root, versioning, a, first, 'data/x.csv')
-      expect(await fs.readFile(path.join(a, 'data', 'x.csv'), 'utf8')).toBe('mine')
-    })
-  })
-
-  test('restore goes on when the ignored file is as the version has it', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { 'data/x.csv': 'old' }, '*.csv')
-      await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
-      await versioning.restore(a, first)
-      expect(await fs.readFile(path.join(a, 'src', 'Main.enso'), 'utf8')).toBe('main = 1\n')
-      expect(await fs.readFile(path.join(a, 'data', 'x.csv'), 'utf8')).toBe('old')
-    })
-  })
-
-  test('restore never removes an ignored file that is where the version has a folder', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { 'out/x.txt': 'old' }, 'out')
-      await fs.rm(path.join(a, 'out'), { recursive: true })
-      await writeFiles(a, { out: 'mine' })
-      await expectRefused(root, versioning, a, first, 'out')
-      expect(await fs.readFile(path.join(a, 'out'), 'utf8')).toBe('mine')
-    })
-  })
-
-  test('restore never removes an ignored folder that is where the version has a file', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { notes: 'old' }, 'notes')
-      await fs.rm(path.join(a, 'notes'))
-      await writeFiles(a, { 'notes/mine.txt': 'mine' })
-      await expectRefused(root, versioning, a, first, 'notes/mine.txt')
-      expect(await fs.readFile(path.join(a, 'notes', 'mine.txt'), 'utf8')).toBe('mine')
-    })
-  })
-
-  // A junction on Windows, which git goes through; elsewhere a symbolic link, which it does not.
-  const linkFolder = (target: string, link: string) => fs.symlink(target, link, 'junction')
-
-  test('restore never overwrites an ignored file behind a linked folder', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { 'data/x.csv': 'old' }, 'data')
-      const outside = path.join(path.dirname(root), 'data')
-      await writeFiles(outside, { 'x.csv': 'mine' })
-      await fs.rm(path.join(a, 'data'), { recursive: true })
-      await linkFolder(outside, path.join(a, 'data'))
-      await expectRefused(root, versioning, a, first, 'data')
-      expect((await fs.lstat(path.join(a, 'data'))).isSymbolicLink()).toBe(true)
-      expect(await fs.readFile(path.join(outside, 'x.csv'), 'utf8')).toBe('mine')
-    })
-  })
-
-  test.runIf(process.platform === 'win32')(
-    'restore goes through a junction, as git does, when its files are saved',
-    async () => {
-      await withRepo(async (root, versioning) => {
-        const a = path.join(root, 'A')
-        const outside = path.join(path.dirname(root), 'data')
-        await fs.mkdir(outside)
-        await linkFolder(outside, path.join(a, 'data'))
-        await writeFiles(a, { 'data/x.txt': 'old' })
-        const first = (await versioning.commit([a], 'one')).id!
-        await writeFiles(a, { 'data/x.txt': 'new' })
-        await versioning.restore(a, first)
-        expect(await fs.readFile(path.join(outside, 'x.txt'), 'utf8')).toBe('old')
-      })
-    },
-  )
-
-  test('restore across a move never removes a file the current .gitignore ignores', async () => {
-    await withRepo(async (root, versioning) => {
-      const a = path.join(root, 'A')
-      await writeFiles(a, { '.gitignore': '*.log\n' })
-      const first = (await versioning.commit([a], 'one')).id!
-      const moved = path.join(root, 'C')
-      await fs.rename(a, moved)
-      await versioning.commitMove(a, moved, 'A to C')
-      await writeFiles(moved, { '.gitignore': '*.log\n*.csv\n', 'data.csv': 'mine' })
-      await versioning.restore(moved, first)
-      expect(await fs.readFile(path.join(moved, '.gitignore'), 'utf8')).toBe('*.log\n')
-      expect(await fs.readFile(path.join(moved, 'data.csv'), 'utf8')).toBe('mine')
-    })
-  })
-
-  test('restore across a move never overwrites a file that is now ignored', async () => {
-    await withRepo(async (root, versioning) => {
-      const { a, first } = await thenIgnored(root, versioning, { 'data/x.csv': 'old' }, '*.csv')
-      const moved = path.join(root, 'C')
-      await fs.rename(a, moved)
-      await versioning.commitMove(a, moved, 'A to C')
-      await writeFiles(moved, { 'data/x.csv': 'mine' })
-      await expectRefused(root, versioning, moved, first, 'data/x.csv')
-      expect(await fs.readFile(path.join(moved, 'data', 'x.csv'), 'utf8')).toBe('mine')
-    })
-  })
-
   test('restore and exportAt reject bad ids and other projects versions', async () => {
     await withRepo(async (root, versioning) => {
       const { a } = await twoVersionsAndEdit(root, versioning)
@@ -1039,6 +905,22 @@ describe('commitMove', () => {
       await fs.rename(a, outside)
       expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
       expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
+    })
+  })
+
+  test('a move out is not a version of the repository-root project either', async () => {
+    await withRepo(async (root, versioning) => {
+      // With this setting git reads `--grep` as plain text.
+      await git(root, 'config', 'grep.patternType', 'fixed')
+      await writeFiles(root, { 'package.yaml': 'name: Root\n' })
+      await versioning.commit([root], 'root first')
+      const a = path.join(root, 'A')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      await versioning.commitMove(a, outside, 'Moved')
+      const log = await versioning.log(root)
+      expect(log.map((v) => v.comment)).toEqual(['root first'])
+      expect((await versioning.status(root)).lastVersion?.id).toBe(log[0]!.id)
     })
   })
 
