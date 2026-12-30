@@ -49,9 +49,7 @@ const items = computed<Item[]>(() => {
   if (current != null && current !== '' && !secrets.some((s) => s.path === current)) {
     secrets.push({ label: current, path: current })
   }
-  return disabled.value ? secrets : (
-      [...secrets, { label: getText('datalinkNewSecret'), path: null }]
-    )
+  return disabled.value ? secrets : [...secrets, { label: getText('newSecretItem'), path: null }]
 })
 const selectedIndex = computed(() => {
   const index = items.value.findIndex((item) => item.path != null && item.path === value)

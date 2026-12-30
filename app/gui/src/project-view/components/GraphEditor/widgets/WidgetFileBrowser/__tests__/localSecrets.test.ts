@@ -117,12 +117,23 @@ const click = (items: readonly CustomDropdownItem[], label: string) =>
 describe('useLocalSecretItems', () => {
   test("a Secret_Browse argument's dropdown lists the local secrets and New secret…", async () => {
     const { items } = await mountItems('Secret_Browse')
-    expect(labels(items.value)).toEqual(['db', 'warehouse', getText('datalinkNewSecret')])
+    expect(labels(items.value)).toEqual(['db', 'warehouse', getText('newSecretItem')])
     expect(items.value.at(-1)!.icon).toBe('key_add')
     // The items give the argument a dropdown, which a secret-only argument had none of before.
     const input = withBrowserItems(WidgetInput.FromAst(Ast.parseExpression('x')!), items.value)
     expect(selectionWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)).toBe(
       Score.Perfect,
+    )
+  })
+
+  test('a list that cannot be read says why, beside New secret…, and can be tried again', async () => {
+    fake.listSecrets.mockRejectedValueOnce(new Error('unreadable file'))
+    const { items } = await mountItems('Secret_Browse')
+    const failure = getText('secretsLoadFailed', 'unreadable file')
+    await vi.waitFor(() => expect(labels(items.value)).toEqual([failure, getText('newSecretItem')]))
+    click(items.value, failure)
+    await vi.waitFor(() =>
+      expect(labels(items.value)).toEqual(['db', 'warehouse', getText('newSecretItem')]),
     )
   })
 
@@ -134,7 +145,7 @@ describe('useLocalSecretItems', () => {
 
   test('New secret… creates through the backend, then sets its path', async () => {
     const { items, codes } = await mountItems('Secret_Browse')
-    click(items.value, getText('datalinkNewSecret'))
+    click(items.value, getText('newSecretItem'))
     const user = userEvent.setup()
     const dialogInput = (text: string) =>
       document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)

@@ -1,7 +1,8 @@
 /**
  * @file The file browser widget's local secret items: for an argument that takes an `Enso_Secret`,
  * one item per local secret, which sets the argument to `Enso_Secret.get` of its `secret://` path,
- * and **New secret…**, which opens the create dialog and then sets the path of what it made.
+ * and **New secret…**, which opens the create dialog and then sets the path of what it made. When
+ * the secrets cannot be listed, an item says why, and listing is tried again when it is pressed.
  *
  * Only names and paths are listed; nothing here reads a secret's value. With no local backend (the
  * browser build) there are no items.
@@ -55,9 +56,21 @@ export function useLocalSecretItems({
       label: secret.name,
       onClick: () => setPath('secret', secret.path),
     }))
+    const error = secretsQuery.error.value
+    const failure: CustomDropdownItem[] =
+      error == null ?
+        []
+      : [
+          {
+            label: getText('secretsLoadFailed', error.message),
+            icon: 'warning',
+            onClick: () => void secretsQuery.refetch(),
+          },
+        ]
     return [
+      ...failure,
       ...secrets,
-      { label: getText('datalinkNewSecret'), icon: 'key_add', onClick: openCreateDialog },
+      { label: getText('newSecretItem'), icon: 'key_add', onClick: openCreateDialog },
     ]
   })
 }
