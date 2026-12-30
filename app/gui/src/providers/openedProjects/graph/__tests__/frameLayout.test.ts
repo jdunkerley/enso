@@ -114,12 +114,33 @@ test("each parameter's port band runs along its chip's bottom edge and below the
   expect(band0!.right).toBe(chip0!.right)
   expect(band1!.left).toBe(chip1!.left)
   expect(band1!.right).toBe(chip1!.right)
-  // From a little above the chip's bottom edge (the chip is centred in the row) to below the row.
-  expect(band0!.top).toBe(HOST.center().y + CHIP_HEIGHT / 2 - INPUT_PORT_BAND_RISE)
+  // From a little above the row's bottom edge (over the end of the chip, in a row of one line) to
+  // below it.
+  expect(band0!.top).toBe(HOST.bottom - INPUT_PORT_BAND_RISE)
+  expect(band0!.top).toBe(HOST.center().y + CHIP_HEIGHT / 2 - 6)
   expect(band0!.bottom).toBe(HOST.bottom + INPUT_PORT_BAND_DEPTH)
   // The arrow stub under the pointer (its head 6.75 px tall) ends above the button.
   const buttonTop = layout.inputButtons[0]!.y - INPUT_BUTTON_RADIUS
   expect(band0!.bottom + 6.75).toBeLessThan(buttonTop)
+})
+
+test('a port band is at the bottom of a tall row, wherever in the row its chip was measured', () => {
+  const tall = new Rect(HOST.pos, new Vec2(HOST.width, 96))
+  const layout = frameOf({
+    hostNode: tall,
+    inputCount: 3,
+    inputPlaces: [
+      { x: 60, width: 48, top: 4 },
+      { x: 112, width: 48, top: 36 },
+      { x: 164, width: 48 },
+    ],
+  })
+  for (const band of layout.inputBands) {
+    expect(band.top).toBe(tall.bottom - INPUT_PORT_BAND_RISE)
+    expect(band.bottom).toBe(tall.bottom + INPUT_PORT_BAND_DEPTH)
+  }
+  // From the top of each chip, which draws it; not known for one that is not measured.
+  expect(layout.inputBandTops).toEqual([82, 50, undefined])
 })
 
 test('the return chip is docked on the frame bottom edge at the right end, clear of the corner', () => {

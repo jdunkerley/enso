@@ -147,6 +147,26 @@ export function argumentRowValue(row: Locator) {
 export function argumentRowsToggle(node: Locator) {
   return node.getByTestId('toggle-argument-rows')
 }
+/** The `+` of a node's empty function argument, which creates the function. */
+export function frameCreateButton(node: Page | Locator) {
+  return node.getByTestId('frame-create')
+}
+/** The edges into the `return` chips of the open frames, as drawn. */
+export function frameReturnEdge(page: Page) {
+  return page.getByTestId('frame-return-edge')
+}
+/** The names of the arguments a node shows, left to right. */
+export function argumentNames(node: Locator) {
+  return node.locator('.WidgetArgumentName > .name')
+}
+/** The parts of a node that are growing in or shrinking out (`SizeTransition`). */
+export function transitioningParts(node: Locator) {
+  return node.locator('[data-transitioning]')
+}
+/** A handle that resizes `container` (a frame, a visualization) by an edge, not by a corner. */
+export function resizeHandle(container: Locator, side: 'left' | 'right' | 'bottom') {
+  return container.getByTestId(`resize-handle-${side}`)
+}
 /** Whether the element with the keyboard focus is inside one of `locator`'s elements. */
 export function containsFocus(locator: Locator): Promise<boolean> {
   return locator.evaluateAll((elements) =>

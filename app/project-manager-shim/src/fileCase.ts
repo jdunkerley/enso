@@ -9,8 +9,8 @@ import { renameWithRetry } from './localMetadata/jsonFile.js'
 
 /**
  * A name folded for comparing names that differ only in case. The one folding used here and by
- * local versioning: lower case, which is narrower than some file systems' (no `ß` ~ `SS`), so a
- * name it misses is at worst not matched, never matched to another file.
+ * local versioning: lower case, which is no file system's own rule. It misses pairs that some treat
+ * as one name (`ß` and `SS`), and joins the odd pair that some keep apart (`ẞ` and `ß`).
  */
 export function foldCase(name: string): string {
   return name.toLowerCase()

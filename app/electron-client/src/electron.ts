@@ -22,7 +22,7 @@ import {
   refreshSpareEngine,
   stopSpareEngine,
 } from '@/projectService'
-import { resetSecrets, rotateSecretsKey } from '@/secretsKey'
+import { resetSecrets, retrySecretsKey, rotateSecretsKey } from '@/secretsKey'
 import { initUpdaterIpc } from '@/updaterIpc'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { download } from 'electron-dl'
@@ -186,6 +186,9 @@ export function initIpc(
     clipboard.writeText(key)
     return true
   })
+  ipcMain.handle(Channel.secretsRetry, () =>
+    retrySecretsKey({ keySource: getSecretsKeySource(), afterKeyChange: refreshSpareEngine }),
+  )
   // Both refuse while an engine runs: it holds the old key and could write under it afterwards.
   ipcMain.handle(Channel.secretsReset, () =>
     resetSecrets({

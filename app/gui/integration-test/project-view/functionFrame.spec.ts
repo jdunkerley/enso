@@ -35,8 +35,10 @@ import {
   frameStepper,
   frameSummary,
   frameToggle,
+  resizeHandle,
   selectedNodes,
   toggleVisualizationButton,
+  transitioningParts,
 } from 'integration-test/project-view/locate'
 import { mockExpressionUpdate, mockFrameBodyValues, mockMethodCallInfo } from './expressionUpdates'
 import { DELETE_KEY } from './keyboard'
@@ -1066,9 +1068,9 @@ test.describe('Function frames: layout', () => {
     await expect.poll(placement).toEqual({ left: 0, width: 0, gap: 0 })
     // Its width is the frame's: its right handle sets the frame's width, its bottom handle its
     // height, and it has no left handle (the frame's left edge is the host's).
-    await expect(visualization.locator('.ResizeHandle.bottom:not(.corner)')).toHaveCount(1)
-    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
-    await expect(visualization.locator('.ResizeHandle.left')).toHaveCount(0)
+    await expect(resizeHandle(visualization, 'bottom')).toBeVisible()
+    await expect(resizeHandle(visualization, 'right')).toBeVisible()
+    await expect(resizeHandle(visualization, 'left')).toHaveCount(0)
     // The host's output port is on the bottom edge of the whole box, below the visualization.
     const hostId = await result.getAttribute('data-node-id')
     const port = page.locator(`[data-output-ports-node-id="${hostId}"] .outputPort`)
@@ -1126,7 +1128,7 @@ test.describe('Function frames: layout', () => {
     const narrow = await box(visualization)
     // The handle's part inside the visualization (the rest is clipped by it).
     const grab = { x: narrow.x + narrow.width - 2, y: narrow.y + narrow.height / 2 }
-    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
+    await expect(resizeHandle(visualization, 'right')).toBeVisible()
     await page.mouse.move(grab.x, grab.y)
     await page.mouse.down()
     await page.mouse.move(grab.x + 150, grab.y, { steps: 5 })
@@ -2808,31 +2810,29 @@ test.describe('Function frames: the node is the frame header', () => {
     page,
   }) => {
     await openResult(page, editorPage)
-    await expect(frame(page).getByTestId('frame-resize-grip')).toHaveCount(0)
-    await expect(frame(page).locator('.grip, .gripStrokes')).toHaveCount(0)
     const { frame: f, right, bottom, corner } = await edges(page)
-    // What is under each press point, and its cursor.
+    // What is under each press point, and its cursor: the edges' handles, nothing over them (a grip).
     const at = (point: { x: number; y: number }) =>
       page.evaluate(({ x, y }) => {
         const el = document.elementFromPoint(x, y)
         return {
           handle:
             el?.closest('[data-testid="frame-resize-handles"]') != null ?
-              (el.closest('.ResizeHandle')?.getAttribute('class') ?? '')
+              (el.closest('[data-testid^="resize-handle-"]')?.getAttribute('data-testid') ?? '')
             : null,
           cursor: el ? getComputedStyle(el).cursor : null,
         }
       }, point)
     expect(await at(right)).toEqual({
-      handle: expect.stringContaining('right'),
+      handle: 'resize-handle-right',
       cursor: 'ew-resize',
     })
     expect(await at(bottom)).toEqual({
-      handle: expect.stringContaining('bottom'),
+      handle: 'resize-handle-bottom',
       cursor: 'ns-resize',
     })
     expect(await at(corner)).toEqual({
-      handle: expect.stringContaining('corner'),
+      handle: 'resize-handle-bottom-right',
       cursor: 'nwse-resize',
     })
     // No handle on the left edge (it is the host's), nor outside the outline.
@@ -2942,8 +2942,8 @@ test.describe('Function frames: the node is the frame header', () => {
     // The panel's right edge sets the width of both. (Its handle is the visualization's: 3 px each
     // side of the padding edge, of which the panel's clipping keeps the 3 px inside its 2 px
     // border.)
-    await expect(visualization.locator('.ResizeHandle.right:not(.corner)')).toHaveCount(1)
-    await expect(visualization.locator('.ResizeHandle.left')).toHaveCount(0)
+    await expect(resizeHandle(visualization, 'right')).toBeVisible()
+    await expect(resizeHandle(visualization, 'left')).toHaveCount(0)
     await drag(
       page,
       { x: vizFit.x + vizFit.width - 3.5, y: vizFit.y + vizFit.height / 2 },
@@ -2968,7 +2968,7 @@ test.describe('Function frames: the node is the frame header', () => {
     expect(Math.round((await box(visualization)).height)).toBe(Math.round(vizFit.height))
     // The panel's bottom handle sets its height, and not the frame's.
     const v = await box(visualization)
-    await expect(visualization.locator('.ResizeHandle.bottom:not(.corner)')).toHaveCount(1)
+    await expect(resizeHandle(visualization, 'bottom')).toBeVisible()
     await drag(page, { x: v.x + 40, y: v.y + v.height - 3.5 }, { x: 0, y: 50 })
     await expect
       .poll(async () => Math.round((await box(visualization)).height - vizFit.height))
@@ -3132,3 +3132,105 @@ test.describe('Function frames: one toggle, whatever the widgets are doing', () 
     }
   }
 })
+
+/** Hosts whose rows are of different heights, by the argument before the function. */
+const BAND_ROWS = {
+  'one line': 'prices.map',
+  'a text of five lines': "prices.fold 'one\\ntwo\\nthree\\nfour\\nfive'",
+  'a table editor': 'prices.fold (Table.input [["A", ["1", "2", "3"]]])',
+}
+
+for (const [name, call] of Object.entries(BAND_ROWS)) {
+  test.describe(`Function frames: the port band of a chip in a row with ${name}`, () => {
+    test.afterEach(restoreMockMainFile)
+    test.use({
+      setupApi: {
+        local: () =>
+          setMockMainFile(
+            [
+              'from Standard.Base import all',
+              'from Standard.Table import all',
+              '',
+              'main =',
+              '    prices = [12.5, 8, 20]',
+              `    result = ${call} item->`,
+              '        gross = item * 2',
+              '        gross.round',
+              '',
+            ].join('\n'),
+          ),
+      },
+    })
+
+    const box = async (target: Locator) => (await target.boundingBox())!
+
+    test('below the chip, the arrow is shown exactly where a press starts an edge', async ({
+      editorPage,
+      page,
+    }) => {
+      // Every press waits for the app to answer.
+      test.slow()
+      await editorPage
+      const node = editorPage.locateNodes('result')
+      if (name === 'a table editor') {
+        await mockMethodCallInfo(
+          page,
+          { binding: 'result', expr: 'Table.input [["A", ["1", "2", "3"]]]' },
+          {
+            methodPointer: {
+              module: 'Standard.Table.Table',
+              definedOnType: 'Standard.Table.Table.Table',
+              name: 'input',
+            },
+            notAppliedArguments: [],
+          },
+        )
+        await expect(node.locator('.WidgetTableEditor')).toBeVisible()
+      }
+      await frameToggle(node).click()
+      await expect(frame(page)).toHaveCount(1)
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      await page.mouse.move(5, 5)
+      await expect(transitioningParts(node)).toHaveCount(0)
+      const row = await box(node)
+      const chip = await box(frameInputs(node))
+      const bottom = row.y + row.height
+      if (name === 'one line') expect(row.height).toBeCloseTo(32, 0)
+      else expect(row.height).toBeGreaterThan(60)
+
+      const arrow = page.getByTestId('output-suggested-edge')
+      const edge = page.getByTestId('mouse-edited-edge')
+      const x = chip.x + chip.width * 0.7
+      const shown: number[] = []
+      const starts: number[] = []
+      // From inside the chip's end (a press on the chip itself starts an edge anywhere) to well
+      // below the band.
+      for (let y = Math.round(chip.y + chip.height) + 2; y < bottom + 26; y += 4) {
+        await page.mouse.move(x, y, { steps: 2 })
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+        if ((await arrow.count()) > 0) shown.push(Math.round(y - bottom))
+        await page.mouse.down()
+        await page.mouse.move(x + 12, y, { steps: 3 })
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+        if ((await edge.count()) > 0) starts.push(Math.round(y - bottom))
+        await page.keyboard.press('Escape')
+        await page.mouse.up()
+        await expect(edge).toHaveCount(0)
+        await page.mouse.move(5, 5)
+      }
+      expect(starts).toEqual(shown)
+      // Along the row's bottom edge, and nowhere in the empty row above it.
+      expect(shown.length).toBeGreaterThanOrEqual(3)
+      for (const y of shown) {
+        expect(y).toBeGreaterThanOrEqual(-11)
+        expect(y).toBeLessThanOrEqual(12)
+      }
+      // The presses beside the band were cancelled drags of the node: it is where it was.
+      expect((await box(node)).y).toBeCloseTo(row.y, 0)
+    })
+  })
+}

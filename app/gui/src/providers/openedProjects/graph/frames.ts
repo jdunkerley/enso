@@ -99,7 +99,7 @@ export function useFrames(
   function setInputPlace(hostId: NodeId, index: number, place: InputPlace | undefined) {
     const old = inputPlaces.get(hostId)
     const was = old?.get(index)
-    if (was?.x === place?.x && was?.width === place?.width) return
+    if (was?.x === place?.x && was?.width === place?.width && was?.top === place?.top) return
     const places = new Map(old)
     if (place == null) places.delete(index)
     else places.set(index, place)
@@ -397,8 +397,12 @@ export function clampFrameSize(size: { width: number; height: number }) {
   }
 }
 
-/** Where a parameter chip is in its host's row: its left edge from the node's left, and its width. */
+/**
+ * Where a parameter chip is in its host's row: its left and top edges from the node's, and its
+ * width.
+ */
 export interface InputPlace {
   x: number
   width: number
+  top?: number | undefined
 }

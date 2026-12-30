@@ -23,6 +23,8 @@ export const test = base.extend<{
   featureFlags: Partial<FeatureFlags>
   /** The JDK AOT cache training's status when the page loads (`registerMocks`); `idle` by default. */
   jvmAotTrainingStatus: JvmAotTrainingStatus
+  /** Whether the page has `window.api.secrets`, as the desktop app does (`registerMocks`). */
+  secretsApi: boolean
   setupApi: {
     local?: (api: MockLocalApi) => void
     addDefaultProject?: boolean
@@ -38,6 +40,7 @@ export const test = base.extend<{
 }>({
   featureFlags: [{}, { option: true }],
   jvmAotTrainingStatus: ['idle', { option: true }],
+  secretsApi: [false, { option: true }],
   setupApi: [{}, { option: true }],
   cloudRequests: [
     async ({ page }, use) => {
@@ -63,10 +66,10 @@ export const test = base.extend<{
     setupApi.local?.(api)
     return use(api)
   },
-  drivePage: async ({ page, localApi, featureFlags, jvmAotTrainingStatus }, use) => {
+  drivePage: async ({ page, localApi, featureFlags, jvmAotTrainingStatus, secretsApi }, use) => {
     // Only make sure that the local API mock is registered; the spec uses it through `localApi`.
     const _ = { localApi }
-    await registerMocks(page, featureFlags, { jvmAotTrainingStatus })
+    await registerMocks(page, featureFlags, { jvmAotTrainingStatus, secretsApi })
     await page.goto('/')
     await waitForAppLoaded(page)
     await use(new DrivePageActions(page, {}))

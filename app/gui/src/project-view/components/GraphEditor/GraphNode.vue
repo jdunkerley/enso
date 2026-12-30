@@ -168,8 +168,8 @@ watch(
 
 providePopoverRoot(rootNode)
 
-// The parameter chips of an open frame are in this node's row: where each is (from the node's left,
-// and how wide) is where the edges into the body start, and is read off the DOM when the row's
+// The parameter chips of an open frame are in this node's row: where each is (from the node's left
+// and top, and how wide) is where the edges into the body start and its port band is, and is read off the DOM when the row's
 // content changes. Nothing here is read by a synchronous watcher.
 const frameInputCount = computed(() => graph.openFrames.get(nodeId.value)?.frame.inputs.length ?? 0)
 // The parameters' names, in order: a rename or a reorder moves the chips with the count unchanged.
@@ -197,7 +197,7 @@ function measureFrameChips() {
   // A node without an open frame (nearly every node) has nothing to measure, and reads no DOM.
   if (count === 0 && measuredChips === 0) return
   const root = rootNode.value
-  const left = root?.getBoundingClientRect().left ?? 0
+  const { left, top } = root?.getBoundingClientRect() ?? { left: 0, top: 0 }
   for (let index = 0; index < Math.max(count, measuredChips); index++) {
     const chip = index < count ? root?.querySelector(`[data-input-index="${index}"]`) : null
     if (chip == null) {
@@ -208,6 +208,7 @@ function measureFrameChips() {
     graph.setFrameInputPlace(nodeId.value, index, {
       x: (rect.left - left) / scale.value,
       width: rect.width / scale.value,
+      top: (rect.top - top) / scale.value,
     })
   }
   measuredChips = count

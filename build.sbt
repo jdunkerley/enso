@@ -4726,6 +4726,9 @@ lazy val `std-tests` = project
     commands += WithDebugCommand.withDebug,
     Test / fork := true,
     Test / javaOptions ++= testAssertions,
+    // Truffle's SLF4J provider, also on this classpath, throws outside an engine context, so
+    // any code under test that logs would fail.
+    Test / javaOptions += "-Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider",
     autoScalaLibrary := false,
     Compile / compile / compileInputs := (Compile / compile / compileInputs)
       .dependsOn(SPIHelpers.ensureSPIConsistency)
