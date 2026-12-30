@@ -3,11 +3,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { JvmAotCache } from '../../jvmAot/index.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import type { EngineLaunch, Runner } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 const OPTIONS = ['-XX:AOTCache=/c/enso.aot', '-Xlog:aot=warning,cds=warning:file="/c/use.log"']
 

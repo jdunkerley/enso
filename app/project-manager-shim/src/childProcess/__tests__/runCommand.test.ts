@@ -1,5 +1,8 @@
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { CommandError, runCommand } from '../runCommand.js'
+
+allowForRealIo()
 
 describe('runCommand', () => {
   test('collects stdout', async () => {

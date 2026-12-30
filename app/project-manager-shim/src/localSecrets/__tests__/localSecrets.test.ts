@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { readValueForTests } from '../crypto.js'
 import {
   decodeKey,
@@ -14,6 +15,8 @@ import {
   type SecretsErrorKind,
 } from '../index.js'
 import { withLockFile } from '../lockFile.js'
+
+allowForRealIo()
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..')
 const JAVA_FIXTURE = path.join(REPO_ROOT, 'test/fixtures/local-secrets/java-written.json')

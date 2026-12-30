@@ -2,6 +2,9 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
+
+allowForRealIo()
 
 const linkFails = vi.hoisted(() => ({ code: undefined as string | undefined }))
 vi.mock('node:fs/promises', async (importOriginal) => {
