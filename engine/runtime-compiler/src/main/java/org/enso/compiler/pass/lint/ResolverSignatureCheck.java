@@ -520,6 +520,7 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
           return isWidget(ascription.signature());
         }
         case Function.Lambda lambda -> expr = lambda.body();
+        case Application.Force force -> expr = force.target();
         case org.enso.compiler.core.ir.Expression.Block block when block.expressions().isEmpty() ->
             expr = block.returnValue();
         default -> {

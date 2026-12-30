@@ -259,6 +259,24 @@ public class ResolverSignatureCheckTest {
   }
 
   @Test
+  public void widgetReturnTypeIsReadInFrontOfABlockToo() {
+    var code =
+        """
+
+        type H
+            Value
+
+            misspelt t (rihgt = Nothing) -> Widget =
+                x = t
+                x
+
+        @right H.misspelt
+        f t right = 0
+        """;
+    assertThat(warnings(code), hasSize(1));
+  }
+
+  @Test
   public void annotationThatNamesNoParameterIsNotChecked() {
     var code =
         """
@@ -317,7 +335,7 @@ public class ResolverSignatureCheckTest {
         @right _w
         f t right = 0
 
-        @right _w
+        @other _w
         g t other = 0
         """;
     var found = warnings(code);
