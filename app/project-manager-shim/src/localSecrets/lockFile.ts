@@ -105,10 +105,23 @@ async function createExclusively(file: string, content: string): Promise<boolean
   return true
 }
 
+/**
+ * {@link createExclusively}, but `false` too for a refused create, unless this is the `last`
+ * attempt: Windows refuses a file whose deletion, by another writer's release, is still pending.
+ */
+async function tryCreate(file: string, content: string, last = false): Promise<boolean> {
+  try {
+    return await createExclusively(file, content)
+  } catch (error) {
+    if (last || !REFUSED_CODES.has(errorCode(error) ?? '')) throw error
+    return false
+  }
+}
+
 /** How long ago `file` was written, in milliseconds, or `undefined` when there is none. */
 async function ageOf(file: string): Promise<number | undefined> {
   try {
-    return Date.now() - (await fs.stat(file)).mtimeMs
+    return Date.now() - (await retryRefused(() => fs.stat(file))).mtimeMs
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return undefined
     throw error
@@ -145,7 +158,7 @@ async function removeDeadLock(lockPath: string): Promise<boolean> {
   if (!(await retryRefused(() => isDeadLock(lockPath, age)))) return false
   const takeover = lockPath + TAKEOVER_SUFFIX
   const token = newToken()
-  if (!(await createExclusively(takeover, token))) {
+  if (!(await tryCreate(takeover, token))) {
     // Another waiter is at it, or one that crashed left the file behind.
     await removeCrashedTakeover(takeover)
     return false
@@ -191,10 +204,14 @@ export async function withLockFile<T>(
 ): Promise<T> {
   const token = newToken()
   const deadline = Date.now() + LOCK_TIMEOUT_MILLIS
-  while (!(await createExclusively(lockPath, token))) {
-    const atOnce = await removeDeadLock(lockPath)
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${lockPath}`)
-    if (!atOnce) await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MILLIS))
+  for (;;) {
+    // Looked at before the attempt, so that there is one more after the deadline has passed.
+    const last = Date.now() > deadline
+    if (await tryCreate(lockPath, token, last)) break
+    if (last) throw new Error(`Timed out waiting for ${lockPath}`)
+    if (!(await removeDeadLock(lockPath))) {
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MILLIS))
+    }
   }
   abandoned.delete(lockPath)
   const assertHeld = async () => {

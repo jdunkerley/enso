@@ -28,6 +28,8 @@ const fake = vi.hoisted(() => ({
   cannotRead: (_file: string): boolean => false,
   /** Whether renaming onto this file is refused. */
   cannotRename: (_file: string): boolean => false,
+  /** Whether creating this file is refused, as while another writer's deletion of it is pending. */
+  cannotCreate: (_file: string): boolean => false,
   /** Whether a look at this file finds nothing there. */
   isMissing: (_file: string): boolean => false,
 }))
@@ -70,6 +72,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       fake.cannotRead(String(file)) ?
         refuse('EBUSY', file)
       : held('readFile', file, () => actual.readFile(file, encoding)),
+    open: (file: string, flags?: string) =>
+      fake.cannotCreate(String(file)) ? refuse('EPERM', file) : actual.open(file, flags),
     writeFile: (file: string, data: string, options?: Parameters<typeof actual.writeFile>[2]) =>
       held('writeFile', file, () => actual.writeFile(file, data, options)),
     rm: (file: string, options?: Parameters<typeof actual.rm>[1]) =>
@@ -103,6 +107,7 @@ afterEach(async () => {
   fake.cannotRead = () => false
   fake.cannotRename = () => false
   fake.isMissing = () => false
+  fake.cannotCreate = () => false
   vi.useRealTimers()
   vi.restoreAllMocks()
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -344,4 +349,27 @@ test('a lock that looks gone on every look still times out', async () => {
   await sleep(100)
   vi.setSystemTime(Date.now() + 11_000)
   await expect(pending).rejects.toThrow('Timed out waiting for')
+})
+
+/* Windows answers EPERM, not EEXIST, to creating a file whose deletion is still pending. */
+describe('a create that is refused for a moment', () => {
+  test.each(['lock', 'lock.takeover'])('of the %s file is waited out', async (suffix) => {
+    const target = `${file}.${suffix}`
+    await fs.writeFile(`${file}.lock`, 'the stalled writer')
+    await age(`${file}.lock`)
+    let refusals = 2
+    fake.cannotCreate = (f) => f === target && refusals-- > 0
+    await storeFor(KEY).create('a', 'value-a')
+    expect(await fs.readdir(root)).toEqual(['secrets.json'])
+  })
+
+  test('for good fails the write with that reason, after the wait', async () => {
+    fake.cannotCreate = (f) => f === `${file}.lock`
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    const pending = storeFor(KEY).create('a', 'value-a')
+    pending.catch(() => undefined)
+    await sleep(100)
+    vi.setSystemTime(Date.now() + 11_000)
+    await expect(pending).rejects.toThrow('EPERM')
+  })
 })
