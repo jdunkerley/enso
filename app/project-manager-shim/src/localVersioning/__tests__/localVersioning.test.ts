@@ -806,11 +806,20 @@ describe('commitMove', () => {
     })
   })
 
-  /** `A` saved, then moved to `target`, outside its repository (`root`), and recorded. */
-  async function moveOut(root: string, versioning: LocalVersioning, target: string) {
+  /**
+   * `A` and `B` saved, then `A` moved to `target`, outside its repository (`root`), and recorded.
+   * `edit` runs between the saves and the move.
+   */
+  async function moveOut(
+    root: string,
+    versioning: LocalVersioning,
+    target: string,
+    edit = async () => {},
+  ) {
     const a = path.join(root, 'A')
     await versioning.commit([a], 'A first')
     await versioning.commit([path.join(root, 'B')], 'B first')
+    await edit()
     await fs.rename(a, target)
     expect(await versioning.commitMove(a, target, 'Moved')).toBeUndefined()
     return a
@@ -819,10 +828,15 @@ describe('commitMove', () => {
   test('moving a project out of its repository commits the removal there', async () => {
     await withRepo(async (root, versioning) => {
       const outside = path.join(path.dirname(root), 'A')
-      await writeFiles(root, { 'B/src/Main.enso': 'b-edit' })
-      await moveOut(root, versioning, outside)
+      await moveOut(root, versioning, outside, async () => {
+        await writeFiles(root, { 'B/src/Main.enso': 'b-edit', 'B/staged.txt': 'staged' })
+        await git(root, 'add', 'B/staged.txt')
+      })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
-      // Only the project that left: B's files are as they were, committed or not.
+      // Only the project that left: B's changes are as they were, staged or not.
+      expect(await git(root, 'status', '--porcelain', '--', 'B')).toBe(
+        'M B/src/Main.enso\nA  B/staged.txt',
+      )
       expect(await git(root, 'show', '--name-status', '--format=', 'HEAD')).toBe(
         'D\tA/package.yaml\nD\tA/src/Main.enso',
       )
