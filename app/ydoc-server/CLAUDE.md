@@ -73,6 +73,19 @@ This server:
 - The LS is authoritative for file contents at rest — Yjs is authoritative only
   while a session is live. On reconnect, the server may need to re-seed the Yjs
   doc from LS state; see `languageServerSession.ts`.
+- **No listener of a shared doc's `update` event may throw.** Yjs emits that
+  event before it has finished the transaction, and after an exception it emits
+  none for that doc again: no later edit is saved or passed on to another
+  client, until the session ends. `trySyncRemoteUpdates` therefore catches what
+  writing the module as text throws, keeps `hasUnsentEdits` (the next edit that
+  can be written carries the unsent ones), and a flush refuses meanwhile.
+- **Edits are concurrent with one person too.** `reload()` applies the changed
+  file to the session's own copy of the module, which does not have the GUI's
+  edits that arrive while the file is read. Merging two edits can leave the tree
+  in a state that cannot be printed; `MutableModule.applyUpdate` repairs it
+  (Note [One Owner For Each Node] in `ydoc-shared/src/ast/ownership.ts`), and
+  the repair (origin `'treeRepair'`) goes to the shared doc as the file's
+  changes do.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**

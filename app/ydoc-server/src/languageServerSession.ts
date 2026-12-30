@@ -477,6 +477,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * and ends up `Synchronized` again, so a flush compares this count instead of watching the state.
    */
   droppedEdits = 0
+  /**
+   * Whether edits are in this copy of the module that could not be turned into an edit of the file.
+   * They are sent with the next one that can; until then, nothing may be reported as saved.
+   */
+  hasUnsentEdits = false
   cleanup = (): void => {}
   private readonly sharedDoc: Y.Doc
 
@@ -499,7 +504,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
 
     const onRemoteUpdate = this.queueRemoteUpdate.bind(this)
     const onLocalUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin === 'file') Y.applyUpdate(sharedDoc, update, this)
+      // The file's changes, and the repair of a tree they were merged into (Note [One Owner For
+      // Each Node] in `ydoc-shared/ast/ownership.ts`).
+      if (origin === 'file' || origin === 'treeRepair') Y.applyUpdate(sharedDoc, update, this)
     }
     const onFileModified = this.handleFileModified.bind(this)
     const onFileRemoved = this.handleFileRemoved.bind(this)
@@ -651,11 +658,18 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     const moduleUpdate = syncModule.applyUpdate(update, 'remote')
     if (moduleUpdate && this.syncedContent) {
       const synced = splitFileContents(this.syncedContent)
-      const { newCode, newIdMap, newPersistedIdMap, newMetadata } = applyDocumentUpdates(
-        this.doc,
-        synced,
-        moduleUpdate,
-      )
+      let updates
+      try {
+        updates = applyDocumentUpdates(this.doc, synced, moduleUpdate, this.hasUnsentEdits)
+      } catch (error) {
+        // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event
+        // of a doc again after a listener threw, so no later edit would be saved or passed on.
+        this.hasUnsentEdits = true
+        console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
+        return
+      }
+      this.hasUnsentEdits = false
+      const { newCode, newIdMap, newPersistedIdMap, newMetadata } = updates
       this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
     }
   }
@@ -1094,6 +1108,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.trySyncRemoteUpdates()
       await Promise.race([this.lastAction, sleep(Math.min(50, left))])
     }
+    if (this.hasUnsentEdits) return Err(`The last edits to ${where} could not be written as text.`)
     return Ok()
   }
 

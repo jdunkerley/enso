@@ -47,13 +47,18 @@ interface AppliedUpdates {
   newMetadata: fileFormat.IdeMetadata | undefined
 }
 
-/** Return an object containing updated versions of relevant fields, given an update payload. */
+/**
+ * Return an object containing updated versions of relevant fields, given an update payload.
+ * `resendAll` updates every field, for changes made before `update` that were never sent.
+ */
 export function applyDocumentUpdates(
   doc: ModuleDoc,
   synced: EnsoFileParts,
   update: Ast.ModuleUpdate,
+  resendAll = false,
 ): AppliedUpdates {
-  const codeChanged = update.nodesUpdated.size || update.nodesAdded.size || update.nodesDeleted.size
+  const codeChanged =
+    resendAll || update.nodesUpdated.size || update.nodesAdded.size || update.nodesDeleted.size
   let idsChanged = false
   let metadataChanged = update.widgetMetadataUpdated.size > 0
   for (const { changes } of update.metadataUpdated) {
