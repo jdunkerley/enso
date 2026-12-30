@@ -933,15 +933,17 @@ added the root `package.yaml`.
 A move **out of** a repository (to another one, or to none) commits only the
 removal at the old path, in the old repository, if that is enabled:
 `Moved <name> out of the repository`, with an `Enso-Moved-Out: <old path>`
-trailer. The removal is staged in the index (`update-index --force-remove`), not
-by `add`, so it is recorded when it was staged already and for files marked
+trailer. The removal is made in a temporary index (`commitStaged`), not by
+`add`, so it is recorded when it was staged already and for files marked
 `assume-unchanged` or `skip-worktree`; a tracked `.enso` leaves with the
-project. Nothing is committed where the project went (its next save does that),
-when something is still at the old path, or when the old path is a submodule.
+project, and in a sparse checkout so do files that were never on disk. The real
+index changes only once the commit is made. Nothing is committed where the
+project went (its next save does that), when something is still at the old path,
+or when the old path is a submodule.
 
 `log` and `status`'s `lastVersion` skip such a commit (`isMoveOut`): one with
-that trailer, whatever path it names, that only removes within the project's
-path. A later save squashed into it therefore stays a version.
+that trailer whose only changes within the project's path are removals under a
+path a trailer names. A later save squashed into it therefore stays a version.
 
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
@@ -953,10 +955,10 @@ is reset to `HEAD` for the project (no deletion stays staged).
 
 A restore that fails after `Saved before restore` is **not rolled back**: git
 writes what it can, so some files may be the chosen version's and others not.
-The error says that (or, when only the new version could not be saved, that the
-files are in place), and where the old state is: the version
-`Saved before restore`, or the latest version when there was nothing new to
-save.
+The index is reset to `HEAD`, when the last commit fails too. The error says
+that (or, when only the new version could not be saved, that the files are in
+place), and where the old state is: the version `Saved before restore`, or the
+latest version when there was nothing new to save.
 
 ### A restore never loses a file
 
@@ -991,7 +993,7 @@ Two things keep the restore itself to what was checked:
   `.gitignore` may no longer ignore a file that no version holds. `clean` is
   never given a gitlink, which would empty the folder, and the emptied-folder
   sweep stops at a link (`rmdir` removes a junction whatever its target holds).
-- `Restored version from …` is committed from the index alone (`commitIndexIn`),
+- `Restored version from …` is committed from the index alone (`commitStaged`),
   which holds the version's tree: `add -A` would take files that the restored
   `.gitignore` no longer ignores. Such a file stays untracked, and the next save
   adds it.
@@ -1013,10 +1015,10 @@ new one as an alias (`will not add file alias`). So (#641):
   so `add -A` adds them under the disk's spelling, then `add -f`s those
   spellings (they were tracked, so one an ignore rule matches stays tracked);
   and when the index then stages a file of `HEAD` under another case (two staged
-  names that differ only in case, `hasCaseAliases`), it commits through a
-  temporary index (`HEAD` plus the index's entries for the paths,
-  `commitStaged`) instead of `git commit -- <paths>`. A change the user staged
-  elsewhere is still left out.
+  names that differ only in case, `hasCaseAliases`), it commits with
+  `commitStaged` instead of `git commit -- <paths>`. A folder of another case
+  where a file was is not a rename: `add -f` would take all that is in it. A
+  change the user staged elsewhere is still left out.
 - `restore` (and `replaceAsVersion`'s put-back) restores the index, then the
   work tree (`restoreInPlace`), never `--staged --worktree` in one step: that
   wrote the renamed file under its old name and then deleted it as the new name,
@@ -1056,11 +1058,17 @@ new one as an alias (`will not add file alias`). So (#641):
   call finds every state's file.
 - `commit` skips paths with nothing tracked (no `HEAD`, not staged) and no
   changes on disk.
-- `git commit -- <paths>` rejects a file that became a folder of the same name,
-  so then (`swapsFileAndFolder`), as for renames by case, the commit is made
-  from the index through a temporary one (`commitStaged`). Index entries go from
-  one git call to the next as bytes (`indexRunner`), so a name that is not UTF-8
-  stays as it is.
+- `commitStaged` commits from the index through a temporary one, without
+  `git commit`. It takes renames by case, a deleted file whose name is now a
+  folder's (which `git commit -- <paths>` rejects), moves out and restored
+  versions. It reads `HEAD` once, builds the commit with `commit-tree` on it and
+  moves `HEAD` with `update-ref` only if it is still there, so a commit the user
+  makes meanwhile is never undone; no gc starts (on the temporary index it could
+  prune what only the real one holds). The message is cleaned by `stripspace`
+  and the reflog reads `commit: <subject>`, as after `git commit`. Index entries
+  go from one git call to the next as bytes (`indexRunner`), so a name that is
+  not UTF-8 stays as it is.
+- The git options used need git 2.26 or newer (`--pathspec-from-file`).
 - `exportAt` creates the target's parent if needed and claims the target with a
   non-recursive `mkdir` (an existing directory is rejected, never used or
   removed).

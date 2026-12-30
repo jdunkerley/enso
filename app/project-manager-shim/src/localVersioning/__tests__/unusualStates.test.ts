@@ -8,7 +8,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
 import { runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
-import { versioningFor, withTempRepo, writeFiles } from './testRepo.js'
+import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
 vi.setConfig({ testTimeout: 30_000 })
@@ -44,6 +44,31 @@ async function withRepo(
 
 async function save(versioning: LocalVersioning, project: string, message = 'saved') {
   return (await versioning.commit([project], message)).id!
+}
+
+/** A git call that makes or records a commit, whichever way the save takes. */
+const commits = (args: readonly string[]) => args.includes('commit') || args.includes('commit-tree')
+
+/** Run `act` just before the first git call that `matches` picks, then carry on. */
+async function meanwhile(
+  matches: (args: readonly string[]) => boolean,
+  act: () => Promise<unknown>,
+  body: () => Promise<void>,
+) {
+  const real = vi.mocked(runGit).getMockImplementation()!
+  let done = false
+  vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+    if (!done && matches(args)) {
+      done = true
+      await act()
+    }
+    return real(cwd, args, options)
+  })
+  try {
+    await body()
+  } finally {
+    vi.mocked(runGit).mockImplementation(real)
+  }
 }
 
 const tracked = (root: string, folder: string) =>
@@ -94,6 +119,163 @@ describe('a file replaced by a folder of its name, or a folder by a file', () =>
         expect(await git(root, 'status', '--porcelain', '--', 'A')).toBe('')
         expect((await tracked(root, 'A')).split('\n')).toContain(now)
       })
+    })
+  })
+})
+
+describe('a file replaced by a folder with nothing to save in it', () => {
+  test.each([
+    ['empty', (a: string) => fs.mkdir(path.join(a, 'notes'))],
+    ['of ignored files only', (a: string) => writeFiles(a, { 'notes/secret.bak': 'secret' })],
+  ])('is saved as gone when the folder is %s', async (_name, replace) => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { notes: 'a file' })
+      await save(versioning, a)
+      await fs.rm(path.join(a, 'notes'))
+      await replace(a)
+      expect(await save(versioning, a, 'gone')).toBeTruthy()
+      expect(await tracked(root, 'A')).not.toContain('notes')
+      await writeFiles(a, { 'src/Main.enso': 'main = 2\n' })
+      expect(await save(versioning, a)).toBeTruthy()
+    })
+  })
+})
+
+describe('a file that became a folder of another case', () => {
+  /** Whether `root`'s file system takes `Notes` for `notes`; the case is skipped otherwise. */
+  const onlyWhereCaseIsIgnored = async (root: string, body: () => Promise<void>) => {
+    if (await ignoresCaseIn(root)) await body()
+  }
+  const ignored = { 'secret.bak': 'secret', '.enso/meta.json': '{}' }
+
+  test.each(['a folder', 'a junction'])('brings no ignored file of %s with it', async (kind) => {
+    await withRepo(async (root, versioning, a) => {
+      await onlyWhereCaseIsIgnored(root, async () => {
+        await writeFiles(a, { Notes: 'a file' })
+        await save(versioning, a)
+        await fs.rm(path.join(a, 'Notes'))
+        const folder =
+          kind === 'a folder' ? path.join(a, 'notes') : path.join(path.dirname(root), 'outside')
+        await writeFiles(folder, { 'x.txt': 'x', ...ignored })
+        if (kind !== 'a folder') await fs.symlink(folder, path.join(a, 'notes'), 'junction')
+        await save(versioning, a)
+        const files = await tracked(root, 'A')
+        expect(files).not.toContain('secret.bak')
+        expect(files).not.toContain('meta.json')
+      })
+    })
+  })
+
+  test('or a folder that became a file is saved', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await onlyWhereCaseIsIgnored(root, async () => {
+        await writeFiles(a, { 'Notes/x.txt': 'x' })
+        await save(versioning, a)
+        await fs.rm(path.join(a, 'Notes'), { recursive: true })
+        await writeFiles(a, { notes: 'a file' })
+        await save(versioning, a)
+        const files = (await tracked(root, 'A')).split('\n')
+        expect(files).toContain('A/notes')
+        expect(files).not.toContain('A/Notes/x.txt')
+      })
+    })
+  })
+})
+
+describe('a commit made through a temporary index', () => {
+  /** `A/notes` a file, saved, then a folder: the next save takes that route. */
+  async function swapped(versioning: LocalVersioning, a: string) {
+    await writeFiles(a, { notes: 'a file' })
+    await save(versioning, a)
+    await fs.rm(path.join(a, 'notes'))
+    await writeFiles(a, { 'notes/x.txt': 'x' })
+  }
+
+  /** The user commits a file of `B` by hand. */
+  const byHand = async (root: string) => {
+    await writeFiles(root, { 'B/user.txt': 'mine' })
+    await git(root, 'add', '--', 'B/user.txt')
+    await git(root, 'commit', '-q', '-m', 'by hand', '--', 'B/user.txt')
+  }
+
+  async function expectKept(root: string) {
+    expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
+    expect(await tracked(root, 'B')).toContain('B/user.txt')
+  }
+
+  test('never undoes a commit made while a save runs', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await swapped(versioning, a)
+      await meanwhile(
+        commits,
+        () => byHand(root),
+        async () => {
+          await expect(versioning.commit([a], 'swapped')).rejects.toThrow()
+        },
+      )
+      await expectKept(root)
+      expect(await save(versioning, a)).toBeTruthy()
+    })
+  })
+
+  test('never undoes a commit made while a move out is recorded', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await save(versioning, a)
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      await meanwhile(
+        commits,
+        () => byHand(root),
+        async () => {
+          expect(await versioning.commitMove(a, outside, 'Moved')).toBeTruthy()
+        },
+      )
+      await expectKept(root)
+    })
+  })
+
+  test('has the message and reflog entry that git commit would give it', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const message = '  Indented, with trailing space  \n\n\n# not a comment\n\n'
+      const b = path.join(root, 'B')
+      // Not the repository's first commit, whose reflog entry says so.
+      await save(versioning, a)
+      await save(versioning, b, message)
+      const written = async () => [
+        await git(root, 'log', '-1', '--format=%B%x00%an%x00%cn'),
+        await git(root, 'reflog', '-1', '--format=%gs'),
+      ]
+      const usual = await written()
+      await swapped(versioning, a)
+      await save(versioning, a, message)
+      expect(await written()).toEqual(usual)
+    })
+  })
+
+  test('starts no gc that would not see what the index holds', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await swapped(versioning, a)
+      await writeFiles(root, { 'B/staged.txt': 'only staged' })
+      await git(root, 'add', '--', 'B/staged.txt')
+      const blob = await git(root, 'rev-parse', ':B/staged.txt')
+      // `gc --auto` runs once `objects/17` holds more than one object; `hash-object` fills it.
+      const loose = path.join(path.dirname(root), 'loose')
+      const files = Array.from({ length: 2000 }, (_, i) => path.join(loose, `${i}`))
+      await writeFiles(loose, Object.fromEntries(files.map((_, i) => [`${i}`, `loose ${i}`])))
+      await runCommand('git', ['hash-object', '-w', '--stdin-paths'], {
+        cwd: root,
+        input: files.join('\n'),
+      })
+      for (const [key, value] of [
+        ['gc.auto', '1'],
+        ['gc.autoDetach', 'false'],
+        ['maintenance.autoDetach', 'false'],
+        ['gc.pruneExpire', 'now'],
+      ]) {
+        await git(root, 'config', key!, value!)
+      }
+      await save(versioning, a)
+      await expect(git(root, 'cat-file', '-e', blob)).resolves.toBe('')
     })
   })
 })
@@ -152,6 +334,26 @@ describe('a move out of the repository', () => {
     })
   })
 
+  test('that cannot be committed leaves the index as it was', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await save(versioning, a)
+      await writeFiles(a, { 'src/Main.enso': 'only staged\n' })
+      await git(root, 'add', '--', 'A/src/Main.enso')
+      await git(root, 'update-index', '--skip-worktree', 'A/src/Main.enso')
+      const index = () => git(root, 'ls-files', '-s', '-v', '--', 'A')
+      const before = await index()
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      const fail = async () => {
+        throw new CommandError('git', 1, '', 'cannot commit')
+      }
+      await meanwhile(commits, fail, async () => {
+        expect(await versioning.commitMove(a, outside, 'Moved')).toBe('cannot commit')
+      })
+      expect(await index()).toBe(before)
+    })
+  })
+
   test('takes a tracked .enso folder with it', async () => {
     await withRepo(async (root, versioning) => {
       await git(root, 'add', '-f', '--', 'A/.enso')
@@ -186,12 +388,16 @@ describe('a move out of the repository', () => {
     })
   })
 
-  test('squashed with a later save leaves that save a version', async () => {
+  test.each([
+    ['adds a file', (b: string) => writeFiles(b, { 'new.txt': 'new' })],
+    ['only deletes one', (b: string) => fs.rm(path.join(b, 'old.txt'))],
+  ])('squashed with a later save that %s leaves that save a version', async (_name, change) => {
     await withRepo(async (root, versioning) => {
       const b = path.join(root, 'B')
+      await writeFiles(b, { 'old.txt': 'old' })
       await save(versioning, b, 'B first')
       await moveOut(root, versioning, {})
-      await writeFiles(b, { 'new.txt': 'new' })
+      await change(b)
       await save(versioning, b, 'B second')
       // As an interactive rebase does: one commit, with both messages.
       const messages = await git(root, 'log', '-2', '--reverse', '--format=%B')
@@ -204,6 +410,22 @@ describe('a move out of the repository', () => {
     })
   })
 })
+
+// Only Linux keeps a space at the end of a folder's name.
+test.runIf(process.platform === 'linux')(
+  'a move out of a folder whose name ends in a space is not a version of the root project',
+  async () => {
+    await withRepo(async (root, versioning) => {
+      await writeFiles(root, { 'package.yaml': 'name: Root\n', 'C /package.yaml': 'name: C\n' })
+      await versioning.commit([root], 'root first')
+      const c = path.join(root, 'C ')
+      const outside = path.join(path.dirname(root), 'C')
+      await fs.rename(c, outside)
+      expect(await versioning.commitMove(c, outside, 'Moved')).toBeUndefined()
+      expect((await versioning.log(root)).map((v) => v.comment)).toEqual(['root first'])
+    })
+  },
+)
 
 // Only Linux takes a name that is not UTF-8.
 describe.runIf(process.platform === 'linux')('a name that is not UTF-8', () => {
@@ -321,11 +543,31 @@ describe('a restore that fails part way', () => {
     })
   })
 
+  test('after the result is saved is no failure', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const first = await changed(versioning, a)
+      const real = vi.mocked(runGit).getMockImplementation()!
+      let saved = false
+      vi.mocked(runGit).mockImplementation((cwd, args, options) => {
+        if (saved && args.join(' ') === 'rev-parse HEAD')
+          return Promise.reject(new CommandError('git', 1, '', 'a file is held open'))
+        saved ||= args.join(' ').includes('Restored version')
+        return real(cwd, args, options)
+      })
+      try {
+        const { id } = await versioning.restore(a, first)
+        expect(id).toBe(await git(root, 'rev-parse', 'HEAD'))
+      } finally {
+        vi.mocked(runGit).mockImplementation(real)
+      }
+    })
+  })
+
   test('to save the result says that the files are restored', async () => {
-    await withRepo(async (_root, versioning, a) => {
+    await withRepo(async (root, versioning, a) => {
       const first = await changed(versioning, a)
       await failing(
-        (args) => args.includes('commit') && args.join(' ').includes('Restored version'),
+        (args) => args.join(' ').includes('Restored version'),
         async () => {
           await expect(versioning.restore(a, first)).rejects.toThrow(
             new RegExp(`files of the chosen version are in place.*${inList}`),
@@ -333,6 +575,7 @@ describe('a restore that fails part way', () => {
         },
       )
       expect(await read(path.join(a, 'src', 'Main.enso'))).toBe('main = 1\n')
+      expect(await staged(root)).toBe('')
     })
   })
 })
