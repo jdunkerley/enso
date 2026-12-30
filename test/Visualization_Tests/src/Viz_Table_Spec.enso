@@ -1,6 +1,10 @@
 from Standard.Base import all
 import Standard.Base.Metadata.Column_Kind.Column_Kind
 
+from Standard.Table import Table
+import Standard.Database.Connection.Database
+import Standard.Database.Extensions.Upload_Table
+from Standard.SQLite import SQLite
 import Standard.Visualization.Internal.Names
 from Standard.Visualization.Viz_Column_Kind import Viz_Column_Kind
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header, Viz_Unsupported
@@ -48,6 +52,110 @@ add_specs suite_builder =
             view.row_count . should_equal Nothing
             view.select_columns ["a"] . table_view_json 3 . should_equal '{"rows":3}'
             view.sample 5 1 . column_names . should_equal []
+
+    suite_builder.group "Viz_Table slice and sample past the end" group_builder->
+        t = Table.new [["x", [1, 2, 3]], ["y", [4, 5, 6]]]
+        connection = Database.connect SQLite.In_Memory
+        ## A database `take` needs an ordering, here the primary key.
+        dt = t.select_into_database_table connection "past_end" primary_key=["x"] temporary=True
+
+        ## The values of `x`; a database result is read first.
+        x_values vt =
+            rows = if vt.supports "rows" then vt else vt.sample 100 0
+            rows.column_values "x"
+
+        check_table source =
+            x_values (source.slice 1 10) . should_equal [2, 3]
+            [3, 10].each start->
+                past = source.slice start 2
+                past.row_count . should_equal 0
+                past.column_names . should_equal source.column_names
+
+        group_builder.specify "an in-memory table" <|
+            source = Viz_Table.from t
+            check_table source
+            source.sample 10 42 . column_values "x" . sort . should_equal [1, 2, 3]
+
+        group_builder.specify "an in-memory column" <|
+            source = Viz_Table.from (t.at "x")
+            check_table source
+            source.sample 10 42 . column_values "x" . sort . should_equal [1, 2, 3]
+
+        group_builder.specify "a database table" <|
+            source = Viz_Table.from dt
+            check_table source
+            x_values (source.sample 10 42) . should_equal [1, 2, 3]
+
+        group_builder.specify "a database column" <|
+            source = Viz_Table.from (dt.at "x")
+            source.column_names . should_equal ["x"]
+            source.column_kinds . map .kind . should_equal [Column_Kind.Numeric]
+            source.row_count . should_equal 3
+            check_table source
+            x_values (source.slice 0 2) . should_equal [1, 2]
+            x_values (source.sample 2 42) . should_equal [1, 2]
+            x_values (source.sample 10 42) . should_equal [1, 2, 3]
+
+        group_builder.specify "an empty source" <|
+            [t, dt].each source->
+                empty = source.filter "x" (..Greater 100)
+                past = Viz_Table.from empty . slice 0 5
+                past.row_count . should_equal 0
+                past.column_names . should_equal ["x", "y"]
+
+        group_builder.specify "columns held in memory" <|
+            source = Viz_Table.from_columns [Viz_Header.Label "x"] [[1, 2, 3]]
+            data vt = vt.table_view_json . parse_json . get "data"
+            data (source.slice 1 10) . should_equal [[2, 3]]
+            data (source.slice 3 2) . should_equal [[]]
+            data (source.slice 10 2) . should_equal [[]]
+            data (source.sample 10 42) . should_equal [[1, 2, 3]]
+
+    suite_builder.group "Viz_Table server-side rows" group_builder->
+        t = Table.new [["n", [3, 1, 4, 2, 5]], ["s", ["b", "b", "a", "c", "b"]]]
+        vt = Viz_Table.from t
+
+        page start sort_columns=Nothing sort_directions=Nothing filter_columns=Nothing filter_conditions=Nothing =
+            vt.server_rows_json start sort_columns sort_directions filter_columns filter_conditions . parse_json
+
+        check json row_count index data =
+            json.get "row_count" . should_equal row_count
+            json.get "index" . should_equal index
+            json.get "data" . should_equal data
+
+        group_builder.specify "pages the rows in table order" <|
+            check (page 0) 5 [0, 1, 2, 3, 4] [[3, 1, 4, 2, 5], ["b", "b", "a", "c", "b"]]
+            check (page 2) 5 [2, 3, 4] [[4, 2, 5], ["a", "c", "b"]]
+
+        group_builder.specify "starts a new page every 1000 rows" <|
+            big = Viz_Table.from (Table.new [["n", 0.up_to 1500 . to_vector]])
+            first = big.server_rows_json 0 Nothing Nothing Nothing Nothing . parse_json
+            first.get "row_count" . should_equal 1500
+            first.get "index" . length . should_equal 1000
+            second = big.server_rows_json 1000 Nothing Nothing Nothing Nothing . parse_json
+            second.get "index" . length . should_equal 500
+            second.get "index" . first . should_equal 1000
+
+        group_builder.specify "sorts by several columns, keeping each row's number" <|
+            check (page 0 [1, 0] [-1, 1]) 5 [3, 1, 0, 4, 2] [[2, 1, 3, 5, 4], ["c", "b", "b", "b", "a"]]
+
+        group_builder.specify "filters by several columns, then sorts" <|
+            conditions = [Filter_Condition.Greater 1, Filter_Condition.Equal "b"]
+            check (page 0 [0] [-1] [0, 1] conditions) 2 [4, 0] [[5, 3], ["b", "b"]]
+
+        group_builder.specify "lists a column's distinct values, after the filters" <|
+            distinct column filter_columns=Nothing filter_conditions=Nothing =
+                vt.distinct_values_json column filter_columns filter_conditions . parse_json . get "values"
+            distinct 1 . should_equal ["a", "b", "c"]
+            distinct 0 . should_equal [1, 2, 3, 4, 5]
+            distinct 1 [0] [Filter_Condition.Greater 3] . should_equal ["a", "b"]
+
+        group_builder.specify "is unsupported by columns held in memory and by a database" <|
+            connection = Database.connect SQLite.In_Memory
+            dt = t.select_into_database_table connection "server_rows" temporary=True
+            [Viz_Table.from_columns [Viz_Header.Label "n"] [[1]], Viz_Table.from dt].each source->
+                source.server_rows_json 0 Nothing Nothing Nothing Nothing . should_fail_with Viz_Unsupported
+                source.distinct_values_json 0 Nothing Nothing . should_fail_with Viz_Unsupported
 
     suite_builder.group "Viz_Column_Kind.infer" group_builder->
         group_builder.specify "classifies vectors" <|
