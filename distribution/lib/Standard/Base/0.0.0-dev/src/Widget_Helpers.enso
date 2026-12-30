@@ -147,23 +147,20 @@ make_format_chooser include_number:Boolean=True include_date:Boolean=True includ
 private _build_format_chooser include_number:Boolean include_date:Boolean include_date_time:Boolean include_time:Boolean include_boolean:Boolean -> Widget =
     numeric = if include_number.not then [] else
         ['0', '#,##0', '#,##0.00', '#,##0.00;(#,##0.00)'].map f-> [f + " (e.g. " + (1234.5678.format f) + ")", f.pretty]
-    date_patterns = ['d/M/yyyy', 'dd/MM/yyyy', 'M/d/yyyy', 'MM/dd/yyyy', 'd-MMM-yy', 'd MMMM yyyy']
     date = if include_date.not then [] else
-        date_patterns.map f-> [f + " (e.g. " + (Date.new 2012 3 14).format f + ")", f.pretty]
-    date_time_patterns = ['d MMMM yyyy HH:mm', 'yyyy-MM-dd HH:mm:ss.f', 'yyyy-MM-dd HH:mm:ss.f TT', 'd/M/yyyy h:mm a', 'dd/MM/yyyy HH:mm:ss', 'MM/dd/yyyy HH:mm:ss']
+        ['d/M/yyyy', 'dd/MM/yyyy', 'M/d/yyyy', 'MM/dd/yyyy', 'd-MMM-yy', 'd MMMM yyyy'].map f-> [f + " (e.g. " + (Date.new 2012 3 14).format f + ")", f.pretty]
     date_time = if include_date_time.not then [] else
-        date_time_patterns.map f-> [f + " (e.g. " + (Date_Time.new 2012 3 14 15 9 26 123).format f + ")", f.pretty]
+        ['d MMMM yyyy HH:mm', 'yyyy-MM-dd HH:mm:ss.f', 'yyyy-MM-dd HH:mm:ss.f TT', 'd/M/yyyy h:mm a', 'dd/MM/yyyy HH:mm:ss', 'MM/dd/yyyy HH:mm:ss'].map f-> [f + " (e.g. " + (Date_Time.new 2012 3 14 15 9 26 123).format f + ")", f.pretty]
     custom_locale_format = if include_date_time.not && include_date.not then [] else
         patterns = date_time + date
-        first = patterns.first
-        ## The formatter takes the pattern itself; `first.second` is quoted,
-           for the code.
-        example_pattern = if include_date_time then date_time_patterns.first else date_patterns.first
+        ## The label's example and the code both come from this pattern; the
+           formatter takes it as it is, the code quotes it.
+        example_pattern = if include_date_time then 'd MMMM yyyy HH:mm' else 'd/M/yyyy'
         format = Date_Time_Formatter.from_simple_pattern example_pattern locale=Locale.france
         ## A fixed example, like the other options': the widget is kept, so
            `now` would be the time it was first built.
         label = '<Date/Time> - with Locale (e.g. ' + (Date_Time.new 2012 3 14 15 9 26 123).format format + ')'
-        code = "(Date_Time_Formatter.from_simple_pattern " + first.second + " locale=Locale.france)"
+        code = "(Date_Time_Formatter.from_simple_pattern " + example_pattern.pretty + " locale=Locale.france)"
         [Option label code [["pattern", make_single_choice patterns], ["locale", Widget.from Locale]]]
     time = if include_time.not then [] else
         ['HH:mm[:ss]', 'h:mm[:ss] a'].map f-> [f + " (e.g. " + (Time_Of_Day.new 13 30 55 123).format f + ")", f.pretty]
