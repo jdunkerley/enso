@@ -160,8 +160,14 @@ desktop binary (AppImage/DMG/exe + installer).
   started with, and run one at a time. The spare engine (which they do not
   count) holds the old key too, so each refreshes it afterwards
   (`afterKeyChange`, in a `finally`; not when refused). Status comes from the
-  shim's `secrets/status` route, not IPC. While the keychain could not be read
-  (`unavailable`), IPC `secrets.retry` (Settings' **Try again**) runs
+  shim's `secrets/status` route, not IPC. A keychain item that was read but is
+  not a 32-byte key is **damaged** (`keyDamaged`): nothing is written over it,
+  and Settings offers Reset. A read that throws is `unavailable`, never damaged
+  (keyring-node answers `null` only for no entry), and never offers Reset: there
+  the secrets are fine. Reset looks again under the file's lock
+  (`assertStillLost`) and refuses when the keychain cannot be read or holds a
+  key that opens the file, or one has turned up that this run does not use.
+  While `unavailable`, IPC `secrets.retry` (Settings' **Try again**) runs
   `initialise()` again; it never deletes, and only logs a failure. Use
   `new Entry('Enso', account, { linux: { store: 'secret-service' } })`, never
   `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
