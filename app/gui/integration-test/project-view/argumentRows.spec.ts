@@ -487,6 +487,27 @@ test.describe('Opening and closing', () => {
     await expect(node.locator('.GraphVisualization')).toHaveCount(0)
   })
 
+  test('the shortcut as a UK keyboard sends it on Windows: AltGr with a character', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    await select(node)
+    const press = (target: Locator) =>
+      target.evaluate((element) => {
+        const init = { key: 'é', code: 'KeyE', modifierAltGraph: true, bubbles: true }
+        const event = new KeyboardEvent('keydown', { ...init, cancelable: true, composed: true })
+        element.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    expect(await press(page.locator('body'))).toBe(true)
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+    // A text field keeps its character.
+    expect(await press(node.getByTestId('widget-text-content').first())).toBe(false)
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+  })
+
   test('clicked, the arrow does not take the keys of the graph', async ({ page, editorPage }) => {
     await answerCalls(page)
     const node = nodeAt(editorPage, 'short')
@@ -654,6 +675,50 @@ test.describe('Opening a nested call', () => {
     await expect(node.getByText('read_many')).toHaveCount(1)
     await expect(locate.argumentRowsToggle(node)).toHaveCount(1)
   })
+})
+
+test.describe('Dragging a value out of a row', () => {
+  const ALL = ['path', 'format', 'on_problems']
+  useNodes([
+    { binding: 'nested', argumentRows: true },
+    { binding: 'data', argumentRows: true },
+  ])
+
+  for (const { what, binding, from, expression } of [
+    {
+      what: 'a nested call, by its text',
+      binding: 'nested',
+      from: 'read_many',
+      expression: 'read_many',
+    },
+    {
+      what: 'a value, by its argument’s name',
+      binding: 'data',
+      from: 'path',
+      expression: 'a.csv',
+    },
+  ])
+    test(`${what}: it is a node of its own, connected to the row`, async ({ page, editorPage }) => {
+      await answerCalls(page)
+      const node = nodeAt(editorPage, binding)
+      const names = locate.argumentRows(node).getByTestId('argument-row-name')
+      await expect(names).toHaveText(binding === 'data' ? ALL : ['path', 'on_problems'])
+      await settled(node)
+      const before = await names.allTextContents()
+      const { x, y } = await box(node.getByText(from, { exact: true }))
+      await page.mouse.move(x + 4, y + 8)
+      await page.mouse.down()
+      await page.mouse.move(x + 60, y + 60, { steps: 5 })
+      await page.mouse.move(x + 100, y + 220, { steps: 5 })
+      await page.mouse.up()
+      await expect(locate.graphNode(page)).toHaveCount(6)
+      await expect(locate.graphNode(page).last()).toContainText(expression)
+      await expect(names).toHaveText(before)
+      await expect(node.getByTestId('row-input-arrow')).toHaveCount(1)
+      await page.keyboard.press('ControlOrMeta+Z')
+      await expect(locate.graphNode(page)).toHaveCount(5)
+      await expect(node.getByTestId('row-input-arrow')).toHaveCount(0)
+    })
 })
 
 test.describe('Edges into rows', () => {
@@ -1072,12 +1137,16 @@ main =
 test.describe('Making room', () => {
   const ROOM_MAIN = `from Standard.Base import all
 
+other =
+    inside = 7
+    inside
+
 main =
     data = Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning
     under = 1
     nested = Data.read (${NESTED_CALL}) on_problems=Report_Warning
     below = 2
-    aside = 3
+    aside = other
 `
   /** Nothing overlaps but `aside`, which the user put where the open node's rows are. */
   const ROOM_AT: Record<string, { x: number; y: number }> = {
@@ -1206,6 +1275,36 @@ main =
     await undo(page)
     await expect.poll(async () => (await places(editorPage))['under']!.y).toBe(152)
     expect((await places(editorPage))['data']).toEqual(ROOM_AT['data'])
+  })
+
+  test('after a visit to a function, the nodes are where the user put them', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const [data, under] = [nodeAt(editorPage, 'data'), nodeAt(editorPage, 'under')]
+    await data.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(data).click()
+    await expect.poll(async () => (await places(editorPage))['under']!.y).toBeGreaterThan(120)
+    await settled(data)
+    // Put closer than the gap it is pushed to, over the end of the rows.
+    const at = await box(under)
+    await page.mouse.move(at.x + 14, at.y + 14)
+    await page.mouse.down()
+    await page.mouse.move(at.x + 14, at.y - 12, { steps: 4 })
+    await page.mouse.move(at.x + 14, at.y - 26, { steps: 4 })
+    await page.mouse.up()
+    await settled(under)
+    const placed = await places(editorPage)
+    expect(placed['under']!.y).toBeLessThan(135)
+    await editorPage.mockUserDefinedFunctionInfo('aside', 'other').enterNode('aside')
+    await expect(nodeAt(editorPage, 'inside')).toHaveCount(1)
+    await editorPage.exitFunction()
+    await answer(page)
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    await settled(data)
+    await page.waitForTimeout(800)
+    expect(await places(editorPage)).toEqual(placed)
   })
 
   test('selecting a node moves no neighbour', async ({ page, editorPage }) => {
