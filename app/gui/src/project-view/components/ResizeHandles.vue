@@ -61,13 +61,34 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="props.left" class="ResizeHandle left" v-on="handler.left" />
-  <div v-if="props.right" class="ResizeHandle right" v-on="handler.right" />
-  <div v-if="props.top" class="ResizeHandle top" v-on="handler.top" />
-  <div v-if="props.bottom" class="ResizeHandle bottom" v-on="handler.bottom" />
+  <div
+    v-if="props.left"
+    class="ResizeHandle left"
+    data-testid="resize-handle-left"
+    v-on="handler.left"
+  />
+  <div
+    v-if="props.right"
+    class="ResizeHandle right"
+    data-testid="resize-handle-right"
+    v-on="handler.right"
+  />
+  <div
+    v-if="props.top"
+    class="ResizeHandle top"
+    data-testid="resize-handle-top"
+    v-on="handler.top"
+  />
+  <div
+    v-if="props.bottom"
+    class="ResizeHandle bottom"
+    data-testid="resize-handle-bottom"
+    v-on="handler.bottom"
+  />
   <svg
     v-if="props.bottom && props.left"
     class="ResizeHandle corner bottom left"
+    data-testid="resize-handle-bottom-left"
     v-on="handler.bottomLeft"
   >
     <circle />
@@ -75,6 +96,7 @@ onBeforeUnmount(() => {
   <svg
     v-if="props.bottom && props.right"
     class="ResizeHandle corner bottom right"
+    data-testid="resize-handle-bottom-right"
     v-on="handler.bottomRight"
   >
     <circle />

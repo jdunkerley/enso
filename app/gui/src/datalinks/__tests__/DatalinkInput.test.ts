@@ -198,7 +198,7 @@ describe('DatalinkInput', () => {
   test('New secret... creates through the backend, then selects it', async () => {
     const { value } = await chooseSecretPassword()
     const user = userEvent.setup()
-    await user.click(pickerOption(getText('datalinkNewSecret'))!)
+    await user.click(pickerOption(getText('newSecretItem'))!)
     const dialogInput = (text: string) =>
       document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
     await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
@@ -232,7 +232,7 @@ describe('DatalinkInput', () => {
     await mountEditor(WITH_LOCAL_SECRET)
     expect(isDisabled(pickerList())).not.toBeNull()
     expect(fake.listSecrets).not.toHaveBeenCalled()
-    expect(pickerOption(getText('datalinkNewSecret'))).toBeUndefined()
+    expect(pickerOption(getText('newSecretItem'))).toBeUndefined()
   })
 
   test('when the secrets cannot be listed, the picker says so', async () => {
