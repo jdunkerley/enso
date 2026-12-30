@@ -9,7 +9,6 @@ import scala.Function1;
 public sealed interface Warning extends Diagnostic
     permits Warning.ArgumentDisplay,
         Warning.ResolverSignature,
-        Warning.SignatureParameters,
         Warning.DiscardedValue,
         Warning.DuplicatedImport,
         Warning.FailedParallelism,
@@ -138,20 +137,6 @@ public sealed interface Warning extends Diagnostic
    * @param text the message
    */
   record ResolverSignature(IdentifiedLocation identifiedLocation, String text) implements Warning {
-    @Override
-    public String message(Function1<IdentifiedLocation, String> source) {
-      return text;
-    }
-  }
-
-  /**
-   * A type signature that lists more parameters than its definition takes.
-   *
-   * @param identifiedLocation the location of the signature
-   * @param text the message
-   */
-  record SignatureParameters(IdentifiedLocation identifiedLocation, String text)
-      implements Warning {
     @Override
     public String message(Function1<IdentifiedLocation, String> source) {
       return text;

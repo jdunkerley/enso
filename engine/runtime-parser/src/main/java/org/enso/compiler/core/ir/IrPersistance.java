@@ -75,7 +75,6 @@ import scala.collection.immutable.Seq;
 @Persistable(clazz = Warning.NonPrivateBuiltinMethod.class, id = 795)
 @Persistable(clazz = Warning.ArgumentDisplay.class, id = 797)
 @Persistable(clazz = Warning.ResolverSignature.class, id = 798)
-@Persistable(clazz = Warning.SignatureParameters.class, id = 799)
 // TypeSignatures keeps an ascription that ends a block as a type check (#495)
 @Persistable(clazz = Type.Ascription.class, id = 796)
 @Persistable(clazz = Operator.Binary.class, id = 790)
