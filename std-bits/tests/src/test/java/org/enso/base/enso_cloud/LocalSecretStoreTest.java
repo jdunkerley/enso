@@ -130,6 +130,19 @@ public class LocalSecretStoreTest {
   }
 
   @Test
+  public void updateAndDeleteWithNoFileCreateNothing() throws Exception {
+    var directory = tmp.getRoot().toPath().resolve("enso");
+    var s = store(directory.resolve("secrets.json"), FIXTURE_KEY);
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.update("a", "1")).kind());
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.delete("a")).kind());
+    assertFalse(Files.exists(directory));
+  }
+
+  @Test
   public void aStaleLockIsTakenOver() throws Exception {
     var file = tmp.getRoot().toPath().resolve("secrets.json");
     var lock = file.resolveSibling("secrets.json.lock");

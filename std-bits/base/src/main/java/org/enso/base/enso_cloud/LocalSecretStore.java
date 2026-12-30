@@ -131,6 +131,7 @@ final class LocalSecretStore {
   }
 
   void update(String name, String value) throws IOException {
+    requireFile(name);
     write(
         (root, now) -> {
           var secrets = secretsOf(root);
@@ -145,6 +146,7 @@ final class LocalSecretStore {
   }
 
   void delete(String name) throws IOException {
+    requireFile(name);
     write(
         (root, now) -> {
           if (secretsOf(root).remove(name) == null) {
@@ -176,6 +178,16 @@ final class LocalSecretStore {
       return HexFormat.of().formatHex(digest, 0, 8);
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Fails with NOT_FOUND when there is no file at all, before taking the key or the lock: taking
+   * the lock would create the file's directory just to say that nothing is there.
+   */
+  private void requireFile(String name) throws IOException {
+    if (readRoot() == null) {
+      throw notFound(name);
     }
   }
 
