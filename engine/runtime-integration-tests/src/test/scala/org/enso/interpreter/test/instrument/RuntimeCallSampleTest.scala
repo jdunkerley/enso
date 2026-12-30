@@ -4786,16 +4786,17 @@ class RuntimeCallSampleTest
     * group of passes, on the compiling thread; the first such message of the
     * module blocks until `body` releases it.
     *
+    * @param at the compilation stage to hold it at, instead of the first
     * @param body gets a function that waits until the compilation is held, and
     *             one that lets it go on
     */
-  private def withCompilationHeld(
+  private def withCompilationHeld(at: String = "")(
     body: (() => Unit, () => Unit) => Unit
   ): Unit = {
     val held     = new java.util.concurrent.CountDownLatch(1)
     val released = new java.util.concurrent.CountDownLatch(1)
     observing("org.enso.compiler.pass.PassManager") { message =>
-      if (message.startsWith(s"runPassesOnModule[$moduleName@")) {
+      if (message.startsWith(s"runPassesOnModule[$moduleName@$at")) {
         held.countDown()
         released.await(60, java.util.concurrent.TimeUnit.SECONDS)
         ()
@@ -4857,14 +4858,21 @@ class RuntimeCallSampleTest
   /** The program's whole id map, not executed: what the IDE sends when it
     * writes the nodes' metadata.
     */
-  private def sendMetadataEdit(program: Program): Unit =
+  private def sendMetadataEdit(
+    program: Program,
+    newIds: Map[UUID, UUID] = Map()
+  ): Unit =
     context.send(
       Api.Request(
         Api.EditFileNotification(
           context.pkg.mainFile,
           Seq(),
           execute = false,
-          idMap   = Some(model.IdMap(program.spans.toVector))
+          idMap = Some(
+            model.IdMap(program.spans.toVector.map { case (span, id) =>
+              span -> newIds.getOrElse(id, id)
+            })
+          )
         )
       )
     )
@@ -4932,7 +4940,7 @@ class RuntimeCallSampleTest
       receiveExecution(contextId)
       furtherRuns(contextId)
 
-      withCompilationHeld { (awaitHeld, release) =>
+      withCompilationHeld() { (awaitHeld, release) =>
         sendMetadataEdit(program)
         awaitHeld()
         var attached = Seq[UUID]()
@@ -5100,7 +5108,7 @@ class RuntimeCallSampleTest
         val start = at + "node1 = ".length
         model.Span(start, start + s"$source.to_text".length) -> addedId
       }
-      withCompilationHeld { (awaitHeld, release) =>
+      withCompilationHeld() { (awaitHeld, release) =>
         context.send(
           Api.Request(
             Api.EditFileNotification(
@@ -5151,6 +5159,188 @@ class RuntimeCallSampleTest
         }
       }
     }
+  }
+
+  // === When it is not certain that a sample is current (#1043 review) =======
+
+  // the host's new id was never invalidated, but nothing is known of it either
+  it should "run for a body visualization once the host has another id" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    sendMetadataEdit(program, Map(program.id("result") -> UUID.randomUUID()))
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    executionsIn(received.toList) shouldEqual 1
+    visualizationTexts(received.toList, vis) shouldEqual Seq("16")
+  }
+
+  // the environment is of the whole runtime; the context that changes it
+  // clears its own values only, and a panic leaves no value to tell by
+  it should "run for a body visualization after another context changed the execution environment" in {
+    val last   = "if Output.is_enabled then item else Panic.throw \"off\""
+    val lambda = s"item->\n        gross = item.to_text\n        $last"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = prices.map $lambda
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("last", last, last)
+      ),
+      header =
+        "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    briefs(setCallSamples(contextId, program.id("lambda") -> 1)) shouldEqual
+    Seq(sampled(program.id("lambda"), 1, 1, 1, Some(1)))
+    furtherRuns(contextId)
+
+    val other = UUID.randomUUID()
+    context.send(Api.Request(UUID.randomUUID(), Api.CreateContextRequest(other)))
+    push(
+      other,
+      Api.StackItem.ExplicitCall(
+        Api.MethodPointer(moduleName, moduleName, "main"),
+        None,
+        Vector()
+      )
+    )
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.SetExecutionEnvironmentRequest(
+          other,
+          Api.ExecutionEnvironment.Live()
+        )
+      )
+    )
+    receiveExecution(other)
+    furtherRuns(contextId) shouldEqual 0
+
+    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("12.5")
+    visualizationFailures(received.toList, vis) shouldBe empty
+  }
+
+  // === Every attach ends in an outcome or a run =============================
+
+  it should "answer a body visualization that waited in vain for a long compilation" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        gross = item * 2\n        Panic.throw \"stop\"\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = prices.map $lambda
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * 2", "item * 2"),
+        ("last", "gross + 1", "gross + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 1)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    // late in the compilation, the module's IR says all a look-up asks for
+    withCompilationHeld("AFTER_STATIC_PASSES") { (awaitHeld, release) =>
+      sendMetadataEdit(program)
+      awaitHeld()
+      val vis = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+      // longer than an attach waits for the lock
+      Thread.sleep(3000)
+      release()
+      val received = ListBuffer[Api.Response]()
+      drainWithOutcomes(contextId, received, vis)
+      visualizationFailures(received.toList, vis) should have size 1
+    }
+  }
+
+  it should "answer a visualization of a body expression that only the metadata gave an id" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    val newId = UUID.randomUUID()
+    sendMetadataEdit(program, Map(program.id("last") -> newId))
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, newId, "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("17")
+    executionsIn(received.toList) shouldEqual 1
+  }
+
+  it should "ask for no run for an InFrame attach whose context goes while it waits" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    val failures = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+    observing("org.enso.interpreter.instrument.execution.JobExecutionEngine") {
+      message =>
+        if (message.startsWith("Error executing")) {
+          val _ = failures.add(message)
+        }
+    } {
+      withCompilationHeld() { (awaitHeld, release) =>
+        sendMetadataEdit(program)
+        awaitHeld()
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              UUID.randomUUID(),
+              program.id("result"),
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame("1"),
+                moduleName
+              )
+            )
+          )
+        )
+        Thread.sleep(500)
+        val requestId = UUID.randomUUID()
+        context.send(
+          Api.Request(requestId, Api.DestroyContextRequest(contextId))
+        )
+        val received = ListBuffer[Api.Response]()
+        receiveUntil(received)(
+          received.contains(
+            Api.Response(requestId, Api.DestroyContextResponse(contextId))
+          )
+        )
+        release()
+        executionsIn(drainFor(contextId)._2) shouldEqual 0
+      }
+    }
+    failures.toArray.toSeq shouldBe empty
   }
 
   // === Benchmark ===========================================================
