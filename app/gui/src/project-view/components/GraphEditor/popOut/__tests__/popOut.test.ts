@@ -251,6 +251,25 @@ describe('popOutCode', () => {
     const fn = `${TEXT} -> Standard.Base.Boolean.Boolean | ${DELIMITED_FORMAT}`
     expect(popOutCode(e, fn, noInfo, bothHaveDelimited, printType)).toEqual(Err('..Delimited'))
   })
+  const VECTOR = 'Standard.Base.Data.Vector.Vector'
+  test.each([
+    `${VECTOR} ${TEXT}`,
+    `${VECTOR} ${DELIMITED_FORMAT}`,
+    `${VECTOR} ${TEXT} | Standard.Base.Nothing.Nothing`,
+  ])('the type argument of %s is not the type expected', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+  })
+  test.each([
+    `${DELIMITED_FORMAT} ${TEXT}`,
+    `${DELIMITED_FORMAT} (${TEXT} | ${VECTOR} ${TEXT})`,
+    `${VECTOR} ${TEXT} | ${DELIMITED_FORMAT} ${TEXT}`,
+  ])('the type applied in %s is the type expected', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
   test('neither a resolution nor a specific type: Err', () => {
     const e = Ast.parseExpression("..Delimited ','")!
     expect(popOutCode(e, 'Any', noInfo, has, printType)).toEqual(Err('..Delimited'))
