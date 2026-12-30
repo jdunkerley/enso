@@ -9,7 +9,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,7 +31,9 @@ import org.slf4j.LoggerFactory;
  * file covers, and then two waiters arriving together.
  *
  * <p>A release removes the lock only while it holds its own token: a writer stalled for over 30 s
- * has been taken over, and the lock there is the next writer's.
+ * has been taken over, and the lock there is the next writer's. A lock that still cannot be removed
+ * is remembered by its token, so that the next write of this process removes it (by the same
+ * takeover steps) rather than waiting for it to go stale.
  */
 final class SecretsLockFile {
   private static final Logger LOGGER = LoggerFactory.getLogger(SecretsLockFile.class);
@@ -37,6 +41,11 @@ final class SecretsLockFile {
   private static final long LOCK_RETRY_MILLIS = 50;
   private static final long LOCK_TIMEOUT_MILLIS = 10_000;
   private static final String TAKEOVER_SUFFIX = ".takeover";
+  // With the delay growing by 20 ms each time, just over a second in all.
+  private static final int REMOVE_ATTEMPTS = 11;
+
+  /** The tokens of the locks this process could not remove, by lock path. */
+  private static final Map<Path, String> ABANDONED = new ConcurrentHashMap<>();
 
   /** What runs under the lock. */
   interface IoAction {
@@ -59,7 +68,7 @@ final class SecretsLockFile {
     var token = ProcessHandle.current().pid() + " " + UUID.randomUUID();
     var deadline = System.nanoTime() + timeout.toNanos();
     while (!createExclusively(lock, token)) {
-      if (removeStaleLock(lock, onStale)) {
+      if (removeDeadLock(lock, onStale)) {
         continue;
       }
       if (System.nanoTime() > deadline) {
@@ -72,6 +81,7 @@ final class SecretsLockFile {
         throw new IOException("Interrupted waiting for " + lock, ie);
       }
     }
+    ABANDONED.remove(lock);
     try {
       action.run();
     } finally {
@@ -106,13 +116,49 @@ final class SecretsLockFile {
     }
   }
 
-  /** Removes the lock if it is stale. Returns whether to try to take it again at once. */
-  private static boolean removeStaleLock(Path lock, Runnable onStale) throws IOException {
+  /** Whether the lock, {@code age} milliseconds old, is one that nobody holds. */
+  private static boolean isDeadLock(Path lock, long age) {
+    if (age > STALE_LOCK_MILLIS) {
+      return true;
+    }
+    var token = ABANDONED.get(lock);
+    if (token == null) {
+      return false;
+    }
+    try {
+      return Files.readString(lock, StandardCharsets.UTF_8).equals(token);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Removes the lock file, trying again while another program holds it. */
+  private static void removeLock(Path lock) throws IOException {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        Files.deleteIfExists(lock);
+        return;
+      } catch (IOException e) {
+        if (attempt >= REMOVE_ATTEMPTS) {
+          throw e;
+        }
+        try {
+          Thread.sleep(20L * attempt);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          throw e;
+        }
+      }
+    }
+  }
+
+  /** Removes the lock if nobody holds it. Returns whether to try to take it again at once. */
+  private static boolean removeDeadLock(Path lock, Runnable onStale) throws IOException {
     var age = ageOf(lock);
     if (age < 0) {
       return true;
     }
-    if (age <= STALE_LOCK_MILLIS) {
+    if (!isDeadLock(lock, age)) {
       return false;
     }
     onStale.run();
@@ -126,8 +172,9 @@ final class SecretsLockFile {
     }
     try {
       // Looked at again: the lock seen may have been taken over already, and this one be new.
-      if (ageOf(lock) > STALE_LOCK_MILLIS) {
-        Files.deleteIfExists(lock);
+      var current = ageOf(lock);
+      if (current >= 0 && isDeadLock(lock, current)) {
+        removeLock(lock);
       }
     } finally {
       removeQuietly(takeover);
@@ -141,13 +188,14 @@ final class SecretsLockFile {
       if (!Files.readString(lock, StandardCharsets.UTF_8).equals(token)) {
         return;
       }
+      removeLock(lock);
     } catch (NoSuchFileException gone) {
-      return;
+      // Nothing left to remove.
     } catch (IOException e) {
-      LOGGER.warn("Could not read {}: {}", lock, e.toString());
-      return;
+      // Not thrown: the write has happened, and the next one of this process removes the lock.
+      ABANDONED.put(lock, token);
+      LOGGER.warn("Could not remove {}: {}", lock, e.toString());
     }
-    removeQuietly(lock);
   }
 
   /** Removes a file, logging rather than throwing: a completed write must not report a failure. */

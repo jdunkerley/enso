@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
@@ -103,6 +104,31 @@ public class SecretsLockFileTest {
     assertTrue(error.getMessage(), error.getMessage().startsWith("Timed out waiting for "));
     assertFalse(ran.get());
     assertEquals("someone else", Files.readString(lock));
+  }
+
+  /** A directory that refuses changes stands for a lock another program holds. */
+  @Test
+  public void aLockThatCouldNotBeRemovedIsTakenOverByTheNextWrite() throws Exception {
+    var directory = tmp.newFolder("held").toPath();
+    var lock = directory.resolve("secrets.json.lock");
+    Assume.assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
+    var writable = Files.getPosixFilePermissions(directory);
+    try {
+      SecretsLockFile.run(
+          lock,
+          () ->
+              Files.setPosixFilePermissions(
+                  directory, PosixFilePermissions.fromString("r-x------")));
+      // Root ignores the permissions, and then there is nothing to see.
+      Assume.assumeTrue(Files.exists(lock));
+    } finally {
+      Files.setPosixFilePermissions(directory, writable);
+    }
+    var ran = new AtomicBoolean();
+    // Far less than the 30 s the lock takes to go stale.
+    SecretsLockFile.run(lock, Duration.ofMillis(200), () -> {}, () -> ran.set(true));
+    assertTrue(ran.get());
+    assertFalse(Files.exists(lock));
   }
 
   private static void await(CountDownLatch latch) {

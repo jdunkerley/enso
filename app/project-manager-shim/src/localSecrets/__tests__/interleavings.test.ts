@@ -18,7 +18,11 @@ interface Gate {
   readonly open: Promise<void>
 }
 
-const fake = vi.hoisted(() => ({ gates: [] as Gate[] }))
+const fake = vi.hoisted(() => ({
+  gates: [] as Gate[],
+  /** Whether removing this file fails, as on Windows while another program holds it. */
+  cannotRemove: (_file: string): boolean => false,
+}))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -48,6 +52,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     rename: (from: string, to: string) => held('rename', to, () => actual.rename(from, to)),
     readFile: (file: string, encoding: BufferEncoding) =>
       held('readFile', file, () => actual.readFile(file, encoding)),
+    rm: (file: string, options?: Parameters<typeof actual.rm>[1]) =>
+      fake.cannotRemove(String(file)) ?
+        Promise.reject(Object.assign(new Error(`EPERM: ${file}`), { code: 'EPERM' }))
+      : actual.rm(file, options),
   }
 })
 
@@ -73,6 +81,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   fake.gates.length = 0
+  fake.cannotRemove = () => false
+  vi.restoreAllMocks()
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
@@ -113,5 +123,38 @@ describe('a stale lock with two waiters', () => {
 
     expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['a', 'b'])
     expect(await fs.readdir(root)).toEqual(['secrets.json'])
+  })
+})
+
+describe('a lock that could not be removed', () => {
+  test('the next write of this process takes it over at once', async () => {
+    const lock = `${file}.lock`
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fake.cannotRemove = (f) => f === lock
+    await storeFor(KEY).create('a', 'value-a')
+    expect(warn).toHaveBeenCalled()
+    expect(await fs.readdir(root)).toContain('secrets.json.lock')
+
+    fake.cannotRemove = () => false
+    // Far less than the 30 s the lock takes to go stale, or the 10 s a writer waits.
+    await storeFor(KEY).create('b', 'value-b')
+    expect(await fs.readdir(root)).toEqual(['secrets.json'])
+  })
+
+  test('a removal that fails only for a moment leaves no lock behind', async () => {
+    const lock = `${file}.lock`
+    let failures = 3
+    fake.cannotRemove = (f) => f === lock && failures-- > 0
+    await storeFor(KEY).create('a', 'value-a')
+    expect(await fs.readdir(root)).toEqual(['secrets.json'])
+  })
+
+  test('a lock that stays unremovable fails the next write with that reason', async () => {
+    const lock = `${file}.lock`
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fake.cannotRemove = (f) => f === lock
+    await storeFor(KEY).create('a', 'value-a')
+    await expect(storeFor(KEY).create('b', 'value-b')).rejects.toThrow('EPERM')
+    expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['a'])
   })
 })
