@@ -1542,6 +1542,8 @@ public class Main {
         commandAndArgs.add("-D" + e.getKey() + "=" + e.getValue());
       }
     }
+    // JLine's native library is in component/, not in its jar, as in bin/enso.
+    commandAndArgs.add("-Dlibrary.jline.path=" + component.getPath());
     // The fixed options (--sun-misc-unsafe-memory-access, --enable-native-access, --add-opens) are
     // the first lines of the engine's jvm.options: the IDE's shim, bin/enso and this method read
     // the one list (Note [JVM Options Of The Engine]).
