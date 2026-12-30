@@ -10,6 +10,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { errorCode, isRecord, renameWithRetry, serialised } from '../localMetadata/jsonFile.js'
 import { decodeKey, decrypt, encodeKey, encrypt, keyId, registerTestReader } from './crypto.js'
+import { removeQuietly, withLockFile } from './lockFile.js'
 
 export { decodeKey, encodeKey, keyId }
 
@@ -17,9 +18,6 @@ export { decodeKey, encodeKey, keyId }
 export const SECRET_PATH_PREFIX = 'secret://'
 
 const VERSION = 1
-const STALE_LOCK_MILLIS = 30_000
-const LOCK_RETRY_MILLIS = 50
-const LOCK_TIMEOUT_MILLIS = 10_000
 const MAX_NAME_LENGTH = 200
 
 export type SecretsErrorKind =
@@ -148,20 +146,6 @@ function withKey(root: Json, id: unknown, created: string): Json {
   if (!Object.hasOwn(result, 'keyId')) setOwn(result, 'keyId', id)
   if (!Object.hasOwn(result, 'keyCreated')) setOwn(result, 'keyCreated', created)
   return result
-}
-
-/**
- * Remove a lock or temporary file, logging rather than throwing on failure. By then the write has
- * either happened or already thrown, and a cleanup error (EPERM or EBUSY from an indexer or
- * antivirus on Windows) must not turn a completed write into a reported failure: a caller would
- * then roll back state that matches the new file. A lock left behind goes stale after 30 s.
- */
-async function removeQuietly(filePath: string): Promise<void> {
-  try {
-    await fs.rm(filePath, { force: true })
-  } catch (error) {
-    console.warn(`Could not remove ${filePath}:`, error)
-  }
 }
 
 /** The encrypted local secrets file. */
@@ -395,36 +379,9 @@ export class LocalSecrets {
 
   /** Run `action` holding both the in-process queue and the cross-process lock file. */
   #withLock<T>(action: () => Promise<T>): Promise<T> {
-    const lockPath = `${this.#filePath}.lock`
     return serialised(this.#filePath, async () => {
       await fs.mkdir(path.dirname(path.resolve(this.#filePath)), { recursive: true })
-      const deadline = Date.now() + LOCK_TIMEOUT_MILLIS
-      for (;;) {
-        try {
-          await (await fs.open(lockPath, 'wx')).close()
-          break
-        } catch (error) {
-          if (errorCode(error) !== 'EEXIST') throw error
-          try {
-            const age = Date.now() - (await fs.stat(lockPath)).mtimeMs
-            if (age > STALE_LOCK_MILLIS) {
-              await fs.rm(lockPath, { force: true })
-              continue
-            }
-          } catch (gone) {
-            if (errorCode(gone) === 'ENOENT') continue
-            throw gone
-          }
-          if (Date.now() > deadline)
-            throw new Error(`Timed out waiting for ${lockPath}`, { cause: error })
-          await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MILLIS))
-        }
-      }
-      try {
-        return await action()
-      } finally {
-        await removeQuietly(lockPath)
-      }
+      return await withLockFile(`${this.#filePath}.lock`, action)
     })
   }
 }

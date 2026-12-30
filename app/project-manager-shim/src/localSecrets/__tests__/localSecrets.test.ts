@@ -13,6 +13,7 @@ import {
   SECRET_PATH_PREFIX,
   type SecretsErrorKind,
 } from '../index.js'
+import { withLockFile } from '../lockFile.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..')
 const JAVA_FIXTURE = path.join(REPO_ROOT, 'test/fixtures/local-secrets/java-written.json')
@@ -135,6 +136,25 @@ describe('writing', () => {
     await storeFor(FIXTURE_KEY).create('a', 'b')
     await expect(fs.access(lock)).rejects.toThrow()
     expect((await storeFor(FIXTURE_KEY).list()).map((s) => s.name)).toEqual(['a'])
+  })
+
+  test('a takeover file left by a crash does not keep a stale lock in place', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    const old = new Date(Date.now() - 60_000)
+    for (const left of [`${file}.lock`, `${file}.lock.takeover`]) {
+      await fs.writeFile(left, '')
+      await fs.utimes(left, old, old)
+    }
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    expect(await fs.readdir(path.dirname(file))).toEqual(['secrets.json'])
+  })
+
+  test("a writer whose lock was taken over leaves the next writer's lock", async () => {
+    const lock = `${file}.lock`
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    // As after a stall of over 30 s: by the release, the lock holds another writer's token.
+    await withLockFile(lock, () => fs.writeFile(lock, 'the next writer'))
+    expect(await fs.readFile(lock, 'utf8')).toBe('the next writer')
   })
 
   test('concurrent writers lose nothing', async () => {

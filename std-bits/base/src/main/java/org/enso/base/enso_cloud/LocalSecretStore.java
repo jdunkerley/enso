@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -18,8 +17,6 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -42,9 +39,6 @@ import javax.crypto.spec.SecretKeySpec;
 final class LocalSecretStore {
   static final int VERSION = 1;
 
-  private static final long STALE_LOCK_MILLIS = 30_000;
-  private static final long LOCK_RETRY_MILLIS = 50;
-  private static final long LOCK_TIMEOUT_MILLIS = 10_000;
   private static final int KEY_BYTES = 32;
   private static final int NONCE_BYTES = 12;
   private static final int TAG_BITS = 128;
@@ -198,7 +192,8 @@ final class LocalSecretStore {
     if (parent != null) {
       Files.createDirectories(parent);
     }
-    withLock(
+    SecretsLockFile.run(
+        file.resolveSibling(file.getFileName() + ".lock"),
         () -> {
           var now =
               DateTimeFormatter.ISO_INSTANT.format(clock.instant().truncatedTo(ChronoUnit.SECONDS));
@@ -236,45 +231,6 @@ final class LocalSecretStore {
             Files.deleteIfExists(tmp);
           }
         });
-  }
-
-  private interface IoAction {
-    void run() throws IOException;
-  }
-
-  private void withLock(IoAction action) throws IOException {
-    var lock = file.resolveSibling(file.getFileName() + ".lock");
-    var deadline = System.nanoTime() + Duration.ofMillis(LOCK_TIMEOUT_MILLIS).toNanos();
-    while (true) {
-      try {
-        Files.createFile(lock);
-        break;
-      } catch (FileAlreadyExistsException e) {
-        try {
-          var age = Instant.now().toEpochMilli() - Files.getLastModifiedTime(lock).toMillis();
-          if (age > STALE_LOCK_MILLIS) {
-            Files.deleteIfExists(lock);
-            continue;
-          }
-        } catch (NoSuchFileException gone) {
-          continue;
-        }
-        if (System.nanoTime() > deadline) {
-          throw new IOException("Timed out waiting for " + lock);
-        }
-        try {
-          Thread.sleep(LOCK_RETRY_MILLIS);
-        } catch (InterruptedException ie) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Interrupted waiting for " + lock, ie);
-        }
-      }
-    }
-    try {
-      action.run();
-    } finally {
-      Files.deleteIfExists(lock);
-    }
   }
 
   /** Reads the file, or returns null when it does not exist. Refuses a newer version. */
