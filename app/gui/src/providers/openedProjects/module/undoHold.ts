@@ -114,3 +114,16 @@ export function continueUndoStep(
     manager.lastChange = lastChange
   }
 }
+
+/**
+ * Prepare to take back the step about to be made. The returned function undoes it and leaves
+ * nothing to undo or redo of it. It does nothing unless exactly one step was made since.
+ */
+export function discardableStep(manager: Y.UndoManager): () => void {
+  const depth = manager.undoStack.length
+  const top = manager.undoStack.at(-1)
+  return () => {
+    if (manager.undoStack.length !== depth + 1 || manager.undoStack[depth - 1] !== top) return
+    if (undoAbove(manager, depth)) manager.redoStack.pop()
+  }
+}

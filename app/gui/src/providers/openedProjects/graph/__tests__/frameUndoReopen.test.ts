@@ -3,6 +3,7 @@
  * closed and reopened (which pushes the node), then every step undone with the app's undo manager.
  */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { FRAME_SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/frameRelayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { describe, expect, test } from 'vitest'
@@ -52,6 +53,7 @@ const BODIES = {
 }
 
 function setup({ size, vis }: { size: Vec2; vis: boolean }) {
+  let bodySize = size
   const ctx = setupFrameStore(
     CODE,
     spans,
@@ -80,7 +82,7 @@ function setup({ size, vis }: { size: Vec2; vis: boolean }) {
   const settle = async () => {
     await nextTick()
     for (const name of BODY)
-      if (isOpen()) store.nodeBareSizes.set(nodeId(name), size)
+      if (isOpen()) store.nodeBareSizes.set(nodeId(name), bodySize)
       else store.nodeBareSizes.delete(nodeId(name))
     await nextTick()
     await nextTick()
@@ -101,6 +103,13 @@ function setup({ size, vis }: { size: Vec2; vis: boolean }) {
     await settle()
   }
   const position = (name: keyof typeof spans) => store.db.nodeIdToNode.get(nodeId(name))!.position
+  /** The body is measured anew, then a frame that shrank is laid out. */
+  const measureBody = async (size: Vec2) => {
+    bodySize = size
+    await settle()
+    await new Promise((resolve) => setTimeout(resolve, FRAME_SHRINK_SETTLE_MS + 100))
+    await settle()
+  }
   /** Everything there is to undo: the frame, and where the nodes are. */
   const state = () => ({
     open: isOpen(),
@@ -115,7 +124,21 @@ function setup({ size, vis }: { size: Vec2; vis: boolean }) {
     const { rect } = store.openFrames.get(host)!.layout
     return position(name).y >= rect.bottom || position(name).x >= rect.right
   }
-  return { ...ctx, host, step, toggle, undoStep, redoStep, state, move, position, clear, settle }
+  return {
+    ...ctx,
+    undo,
+    measureBody,
+    host,
+    step,
+    toggle,
+    undoStep,
+    redoStep,
+    state,
+    move,
+    position,
+    clear,
+    settle,
+  }
 }
 
 describe.each(Object.entries(BODIES))('a frame whose body is %s', (_, body) => {
@@ -221,7 +244,11 @@ describe('a frame whose function is half-typed in the code editor', () => {
     /** Another client opens or closes the frame. */
     const setOpenElsewhere = async (open: boolean) => {
       const id = store.db.idFromExternal(host)
-      module.batchEdits(() => module.mutableNodeMetadata(id)?.set('frame', { open }), 'remote')
+      module.batchEdits(() => {
+        const metadata = module.mutableNodeMetadata(id)
+        metadata?.set('frame', { open })
+        metadata?.set('frameLaidOut', { by: 'another client' })
+      }, 'remote')
       await settle()
     }
     return { ...ctx, retype, setOpenElsewhere }
@@ -244,4 +271,121 @@ describe('a frame whose function is half-typed in the code editor', () => {
     expect(store.openFrames.has(host)).toBe(true)
     expect(position('below')).toEqual(new Vec2(0, 200))
   })
+})
+
+describe('the size the restored positions were made for', () => {
+  const TALL = new Vec2(160, 400)
+
+  test.each([true, false])(
+    'opened, resized, undone and redone at once, stays clear of the node below (measured: %s)',
+    async (measured) => {
+      const ctx = setup(BODIES['as estimated'])
+      const { toggle, move, store, host, undo, clear, state, step, settle, nodeId } = ctx
+      // Clear of the frame as opened, and reached once it is resized.
+      await move('below', new Vec2(0, 420))
+      await toggle(true)
+      const opened = state()
+      const { width, height } = store.openFrames.get(host)!.layout.rect
+      await step(() => store.setNodeFrameSize(host, { width, height: height + 300 }))
+      const resized = state()
+      expect(resized.below.y).toBeGreaterThan(opened.below.y)
+      undo.undo()
+      await settle()
+      undo.undo()
+      await settle()
+      const redo = async () => {
+        undo.redo()
+        await nextTick()
+        if (measured) await settle()
+        else for (const name of BODY) store.nodeBareSizes.delete(nodeId(name))
+      }
+      await redo()
+      await redo()
+      await settle()
+      expect(state()).toEqual(resized)
+      expect(clear('below')).toBe(true)
+    },
+  )
+
+  test('a line dragged right after the redo of the opening changes nothing around the frame', async () => {
+    const ctx = setup(BODIES['as estimated'])
+    const { toggle, move, store, host, undo, clear, step, settle, nodeId } = ctx
+    await move('below', new Vec2(0, 420))
+    await toggle(true)
+    const { width, height } = store.openFrames.get(host)!.layout.rect
+    await step(() => store.setNodeFrameSize(host, { width, height: height + 300 }))
+    undo.undo()
+    await settle()
+    undo.undo()
+    await settle()
+    undo.redo()
+    await settle()
+    const line = store.db.nodeIdToNode.get(nodeId('round'))!.position
+    await step(() => store.setNodePositions([[nodeId('round'), line.add(new Vec2(0, 200))]]))
+    expect(clear('below')).toBe(true)
+  })
+
+  test('a reopening undone before its body is measured, then redone, pushes for the measured body', async () => {
+    const { toggle, store, host, undo, clear, state, settle, nodeId } = setup({
+      size: TALL,
+      vis: false,
+    })
+    await toggle(true)
+    const opened = state()
+    await toggle(false)
+    undo.stopCapturing()
+    store.setNodeFrame(host, { open: true, call: 1 })
+    await nextTick()
+    undo.undo()
+    await nextTick()
+    for (const name of BODY) store.nodeBareSizes.delete(nodeId(name))
+    undo.redo()
+    await settle()
+    expect(clear('below')).toBe(true)
+    expect(state()).toEqual(opened)
+  })
+
+  test('a frame that was taller once makes room when it grows after its closing is undone', async () => {
+    const { toggle, store, clear, nodeId, undoStep, move, measureBody } = setup(
+      BODIES['as estimated'],
+    )
+    await toggle(true)
+    await measureBody(new Vec2(160, 400))
+    await measureBody(new Vec2(160, 32))
+    await move('below', new Vec2(0, store.openFrames.get(nodeId('host'))!.layout.rect.bottom + 40))
+    await toggle(false)
+    await undoStep()
+    expect(clear('below')).toBe(true)
+    // To a size between the two.
+    await measureBody(new Vec2(160, 200))
+    expect(clear('below')).toBe(true)
+  })
+})
+
+test('a step that opened a frame ends when another client closes and reopens the frame', async () => {
+  const ctx = setup(BODIES['a tall widget'])
+  const { store, host, module, undo, nodeId, position, settle } = ctx
+  undo.stopCapturing()
+  store.setNodeFrame(host, { open: true, call: 1 })
+  const opened = position('below')
+  // Before the body is measured here, another client closes the frame and opens it.
+  for (const open of [false, true])
+    module.batchEdits(() => {
+      const metadata = module.mutableNodeMetadata(store.db.idFromExternal(host))
+      metadata?.set('frame', { open })
+      metadata?.set('frameLaidOut', { by: 'another client' })
+    }, 'remote')
+  // It makes room for the frame it opened: nothing is laid out here for this client's opening.
+  await settle()
+  expect(position('below')).toEqual(opened)
+  const push = { x: 0, y: 796 }
+  module.batchEdits(() => {
+    const below = module.mutableNodeMetadata(store.db.idFromExternal(nodeId('below')))
+    below?.set('position', push)
+  }, 'remote')
+  await settle()
+  undo.undo()
+  await settle()
+  expect(store.openFrames.has(host)).toBe(true)
+  expect(position('below').y).toBe(push.y)
 })

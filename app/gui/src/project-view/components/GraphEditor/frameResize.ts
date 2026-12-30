@@ -34,6 +34,8 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
         width?: number | undefined
         height?: number | undefined
         release: () => void
+        /** Takes back what the drag wrote (the nodes it pushed), with no step left to undo. */
+        discard: () => void
       }
     | undefined
 
@@ -44,10 +46,12 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
     const host = toValue(hostId)
     const layout = layoutOf(host)
     if (!layout) return
+    const { undoManager } = module.value
     drag = {
       host,
       base: layout.rect.size,
-      release: module.value.undoManager.holdStep(),
+      release: undoManager.holdStep(),
+      discard: undoManager.discardable(),
     }
   }
 
@@ -71,7 +75,7 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
   function end() {
     if (!drag) return
     const ended = drag
-    const { host, release, base } = ended
+    const { host, release, discard, base } = ended
     drag = undefined
     const layout = layoutOf(host)
     const moved = ended.width != null || ended.height != null
@@ -93,6 +97,7 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
       graph.setNodeFrameSize(host, automatic ? undefined : size)
     } else {
       graph.setFrameDraftSize(host, undefined)
+      discard()
     }
     release()
   }
@@ -100,9 +105,10 @@ export function useFrameResize(hostId: MaybeRefOrGetter<NodeId>) {
   /** The drag is dropped without saving: the frame closed under it, or its handle went. */
   function abort() {
     if (!drag) return
-    const { host, release } = drag
+    const { host, release, discard } = drag
     drag = undefined
     graph.setFrameDraftSize(host, undefined)
+    discard()
     release()
   }
 

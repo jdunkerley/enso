@@ -7,7 +7,7 @@ import {
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
 import { useOpeningSteps } from '$/providers/openedProjects/graph/frameOpeningSteps'
-import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
+import { useFrameRelayout, type LaidOut } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
   frameOfReturnPort,
@@ -57,6 +57,7 @@ import { primitiveEquals } from '@/util/equals'
 import type { MethodPointer } from '@/util/methodPointer'
 import { andThen, Err, Ok, unwrap, type Result } from 'enso-common/src/utilities/data/result'
 import { map, set } from 'lib0'
+import * as random from 'lib0/random'
 import {
   computed,
   markRaw,
@@ -82,7 +83,7 @@ import {
 import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 import type { ExpressionUpdate } from 'ydoc-shared/languageServerTypes'
 import { reachable } from 'ydoc-shared/util/data/graph'
-import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
+import type { ExternalId, Origin, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 import { visMetadataEquals } from 'ydoc-shared/yjsModel'
 import type { ModuleStore } from '../module'
 
@@ -837,11 +838,38 @@ export function createGraphStore(
    * Lay out around nodes about to change (see `displacement.afterChange`), recording the frame
    * sizes the layout was given.
    */
-  function layOut(changes: ReadonlyMap<NodeId, NodeChange>): boolean {
+  function layOut(changes: ReadonlyMap<NodeId, NodeChange>, inStep = true) {
     const moved = displacement.afterChange(changes, true)
-    for (const [id, change] of changes)
-      if ('frame' in change) frameRelayout.record(id, change.frame)
-    return moved
+    for (const [id, change] of changes) {
+      if (!('frame' in change)) continue
+      // Off the undo stack, a size nothing moved for is not saved: it would hide the one an undo
+      // restores with the positions. Nor is anything of a host that is only away.
+      if (inStep || (moved && (change.frame != null || isFrameClosed(id))))
+        saveLaidOut(id, change.frame)
+      frameRelayout.record(id, change.frame)
+    }
+  }
+
+  function isFrameClosed(hostId: NodeId): boolean {
+    const host = db.nodeIdToNode.get(hostId)
+    return host != null && !host.frame?.open
+  }
+
+  /** Marks the frames this client laid out (see `frameLaidOut`). */
+  const session = random.uuidv4()
+  function savedLaidOut(hostId: NodeId): LaidOut | undefined {
+    const id = db.idFromExternal(hostId)
+    const saved = id && module.ast?.tryGet(id)?.nodeMetadata.get('frameLaidOut')
+    if (saved?.by !== session) return undefined
+    return { size: saved.size && new Vec2(saved.size.width, saved.size.height) }
+  }
+  function saveLaidOut(hostId: NodeId, size: Vec2 | undefined) {
+    const saved = savedLaidOut(hostId)
+    if (saved && (size ? saved.size?.equals(size) : saved.size == null)) return
+    module.mutableNodeMetadata(db.idFromExternal(hostId))?.set('frameLaidOut', {
+      ...(size ? { size: { width: size.x, height: size.y } } : {}),
+      by: session,
+    })
   }
 
   // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
@@ -850,29 +878,32 @@ export function createGraphStore(
   const frameRelayout = useFrameRelayout({
     openHosts: () => frames.openFrames.value.keys(),
     isMeasured: frames.isMeasured,
-    isClosed: (hostId) => {
-      const host = db.nodeIdToNode.get(hostId)
-      return host != null && !host.frame?.open
-    },
+    isClosed: isFrameClosed,
     frameSize: (hostId) => frames.frameSize(hostId),
+    saved: savedLaidOut,
     layOut: (sizes) => {
-      const write = (hosts: [NodeId, Vec2 | undefined][]) => {
-        let moved = false
-        module.batchEdits(() => {
-          moved = layOut(new Map(hosts.map(([id, frame]) => [id, { frame }])))
-        }, 'local:derivedMetadata')
-        return moved
+      const write = (
+        hosts: [NodeId, Vec2 | undefined][],
+        inStep: boolean,
+        origin: Origin = 'local:derivedMetadata',
+      ) => {
+        if (hosts.length === 0) return
+        const changes = new Map(hosts.map(([id, frame]) => [id, { frame }]))
+        module.batchEdits(() => layOut(changes, inStep), origin)
       }
+      // A frame being resized pushes as part of the drag's undo step, as a visualization does.
+      const [resized, measured] = partition(sizes, ([id]) => frames.hasDraftSize(id))
+      write(resized, false, 'local:userAction')
       const [joining, others] = partition(
-        sizes,
+        measured,
         ([id, size]) => size != null && openingSteps.canContinue(id),
       )
-      let moved = false
-      if (joining.length > 0) openingSteps.continue(joining[0]![0], () => (moved = write(joining)))
-      if (others.length > 0) moved = write(others) || moved
-      return moved
+      if (joining.length > 0) openingSteps.continue(joining[0]![0], () => write(joining, true))
+      write(others, false)
     },
   })
+
+  onScopeDispose(module.undoManager.onRestored(frameRelayout.restored))
 
   /**
    * Whether the node is a line of a function frame: laid out by its frame, and its value is in
@@ -1045,7 +1076,14 @@ export function createGraphStore(
     // that grows is laid out by `frameRelayout`.
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
-      if (outside.size > 0) displacement.afterMove(outside)
+      if (outside.size > 0) {
+        displacement.afterMove(outside)
+        // Where the nodes are put is by the frames as they are now: undo comes back to that.
+        for (const [id, size] of frameRelayout.unsaved()) {
+          saveLaidOut(id, size)
+          frameRelayout.record(id, size)
+        }
+      }
       writeNodePositions(positions)
     })
   }
@@ -1071,9 +1109,8 @@ export function createGraphStore(
           } finally {
             openingFrame = false
           }
-          // No size yet (the host is not placed): lay the frame out once it can be sized, rather
-          // than take that first size for the layout of a project just loaded.
-          if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
+          // With no size yet (the host is not placed), the nodes around it are laid out as for a
+          // closed frame, which is saved: it makes room once it can be sized.
         }
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { open: frame.open })
       })
@@ -1116,16 +1153,15 @@ export function createGraphStore(
         const metadata = module.mutableNodeMetadata(root?.id, edit)
         if (metadata == null) return Err('The node is no longer in the module.')
         metadata.set('frame', { open: true })
+        // Not laid out yet: the nodes around it are where a closed frame leaves them.
+        metadata.set('frameLaidOut', { by: session })
         return result
       }
       const result = write(edit)
       return result instanceof Promise ? result.then(mark) : mark(result)
     })
     const written = (result: UpdateResult) => {
-      if (result.ok) {
-        frameRelayout.expectLayout(nodeId)
-        openingSteps.opened(nodeId)
-      }
+      if (result.ok) openingSteps.opened(nodeId)
       return result
     }
     return result instanceof Promise ? result.then(written) : written(result)
@@ -1142,6 +1178,8 @@ export function createGraphStore(
     if (node.frameSize?.width === size?.width && node.frameSize?.height === size?.height) return
     const saved = size && clampFrameSize(size)
     module.batchEdits(() => {
+      if (node.frame?.open)
+        layOut(new Map([[nodeId, { frame: frames.frameSize(nodeId, undefined, saved ?? null) }]]))
       module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameSize', saved)
     })
   }

@@ -8,11 +8,17 @@ type Size = { width: number; height: number }
 const HOST = 'host' as never
 const CONTENT = new Vec2(200, 100)
 
-const mocks = vi.hoisted(() => ({ graph: undefined as unknown, release: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  graph: undefined as unknown,
+  release: vi.fn(),
+  discard: vi.fn(),
+}))
 vi.mock('$/components/WithCurrentProject.vue', () => ({
   useGraphStore: () => mocks.graph,
   useCurrentProject: () => ({
-    module: { value: { undoManager: { holdStep: () => mocks.release } } },
+    module: {
+      value: { undoManager: { holdStep: () => mocks.release, discardable: () => mocks.discard } },
+    },
   }),
 }))
 
@@ -30,6 +36,7 @@ beforeEach(() => {
   draft = undefined
   save.mockClear()
   mocks.release.mockClear()
+  mocks.discard.mockClear()
   mocks.graph = {
     db: { nodeIdToNode: new Map([[HOST, host]]) },
     openFrames: {
@@ -123,6 +130,7 @@ test('a drag that ends where it began saves nothing', () => {
   resize.step({ width: 300 })
   resize.end()
   expect(save).not.toHaveBeenCalled()
+  expect(mocks.discard).toHaveBeenCalledOnce()
   expect(draft).toBeUndefined()
   expect(mocks.release).toHaveBeenCalledOnce()
 })

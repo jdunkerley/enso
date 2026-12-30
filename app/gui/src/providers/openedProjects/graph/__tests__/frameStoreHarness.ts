@@ -4,6 +4,8 @@ import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDat
 import {
   canContinueUndoStep,
   continueUndoStep,
+  discardableStep,
+  holdUndoStep,
   type UndoStep,
 } from '$/providers/openedProjects/module/undoHold'
 import {
@@ -130,6 +132,12 @@ function methodOf(root: Ast.Ast | undefined) {
 /** The part of `ModuleStore.undoManager` the graph store uses. */
 function undoManagerOf(manager: Y.UndoManager | undefined) {
   return {
+    onRestored: (listener: () => void) => {
+      manager?.on('stack-item-popped', listener)
+      return () => manager?.off('stack-item-popped', listener)
+    },
+    holdStep: () => (manager ? holdUndoStep(manager) : () => {}),
+    discardable: () => (manager ? discardableStep(manager) : () => {}),
     topStep: () => manager?.undoStack.at(-1),
     canContinueStep: (step: UndoStep) => manager != null && canContinueUndoStep(manager, step),
     continueStep: (step: UndoStep, f: () => void) =>

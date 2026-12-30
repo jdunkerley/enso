@@ -1,6 +1,7 @@
 import {
   canContinueUndoStep,
   continueUndoStep,
+  discardableStep,
   holdUndoStep,
   redoAbove,
   undoAbove,
@@ -190,6 +191,7 @@ export async function createModuleStore(
   }
 
   return scope.run(() => {
+    const restoredListeners = new Set<() => void>()
     const undoManagerStatus = reactive({
       canUndo: false,
       canRedo: false,
@@ -210,6 +212,7 @@ export async function createModuleStore(
             'stack-item-updated',
           )
           events.forEach((event) => m.on(event, update))
+          m.on('stack-item-popped', () => restoredListeners.forEach((listener) => listener()))
         }
       },
       { immediate: true },
@@ -229,6 +232,22 @@ export async function createModuleStore(
       holdStep(): () => void {
         const manager = moduleModel.value?.undoManager
         return manager ? holdUndoStep(manager) : () => {}
+      },
+      /** Call `listener` after every undo and redo, until the returned function is called. */
+      onRestored(listener: () => void): () => void {
+        restoredListeners.add(listener)
+        return () => restoredListeners.delete(listener)
+      },
+      /** See {@link discardableStep}: to be called before the step to be taken back. */
+      discardable(): () => void {
+        const manager = moduleModel.value?.undoManager
+        if (manager == null) return () => {}
+        const discard = discardableStep(manager)
+        return () => {
+          discard()
+          // The step went from the redo stack without an event.
+          undoManagerStatus.update(manager)
+        }
       },
       /** The last step of the undo stack (read at call time). */
       topStep(): UndoStep | undefined {

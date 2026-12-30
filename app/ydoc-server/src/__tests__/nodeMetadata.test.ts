@@ -350,3 +350,11 @@ test('a malformed frame marker drops only the marker', () => {
   expect(ide.node[NODE_A]?.position.vector).toEqual([1, 2])
   expect(ide.node[NODE_A]?.position.inFrame).toBeUndefined()
 })
+
+test('what the nodes around a frame are laid out for is not saved in the file', () => {
+  const ast = expression()
+  ast.mutableNodeMetadata().set('position', { x: 1, y: 2 })
+  const before = nodeMetadataToFile(ast.nodeMetadata)
+  ast.mutableNodeMetadata().set('frameLaidOut', { size: { width: 420, height: 300 }, by: 'me' })
+  expect(nodeMetadataToFile(ast.nodeMetadata)).toEqual(before)
+})

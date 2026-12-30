@@ -175,6 +175,13 @@ export interface NodeDisplacementMetadata {
   /** The nodes it overlapped at home. They do not count as taking its home. */
   under?: ExternalId[] | undefined
 }
+/** The size of a function frame that the nodes around it were last moved for. */
+export interface FrameLaidOut {
+  /** The size, or `undefined` for a closed frame. */
+  size?: { width: number; height: number } | undefined
+  /** The client session that laid it out. Each client lays out only what it changed itself. */
+  by: string
+}
 export interface NodeMetadataFields {
   position?: NodePositionMetadata | undefined
   visualization?: VisualizationMetadata | undefined
@@ -195,6 +202,12 @@ export interface NodeMetadataFields {
    * frame is the larger of this and the size that fits its content. Undoable, like the open flag.
    */
   frameSize?: { width: number; height: number } | undefined
+  /**
+   * What the nodes around the function frame are laid out for (see {@link FrameLaidOut}). It is
+   * written with their positions, so that an undo which restores these restores it too. Not saved
+   * in the file: a project is opened with its nodes where the user left them.
+   */
+  frameLaidOut?: FrameLaidOut | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -207,6 +220,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   frame: null,
   frameCall: null,
   frameSize: null,
+  frameLaidOut: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

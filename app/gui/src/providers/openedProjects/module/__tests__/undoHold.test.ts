@@ -1,6 +1,7 @@
 import {
   canContinueUndoStep,
   continueUndoStep,
+  discardableStep,
   holdUndoStep,
 } from '$/providers/openedProjects/module/undoHold'
 import { expect, test } from 'vitest'
@@ -83,4 +84,18 @@ test('a derived change continued into a step is undone and redone with it', () =
   expect([...map.keys()]).toEqual(['b'])
   manager.redo()
   expect(map.get('a')).toBe(2)
+})
+
+test('a step taken back leaves nothing to undo or redo, and nothing else is taken back', () => {
+  const { map, manager } = setup()
+  map.set('a', 1)
+  discardableStep(manager)()
+  expect(map.get('a')).toBe(1)
+  const discard = discardableStep(manager)
+  map.set('a', 2)
+  discard()
+  expect(map.get('a')).toBe(1)
+  expect([manager.undoStack.length, manager.redoStack.length]).toEqual([1, 0])
+  manager.undo()
+  expect(map.get('a')).toBeUndefined()
 })

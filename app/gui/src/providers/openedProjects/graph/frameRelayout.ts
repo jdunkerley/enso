@@ -5,7 +5,7 @@
  */
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { Vec2 } from '@/util/data/vec2'
-import { computed, onScopeDispose, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 
 /**
  * How long a frame must stay smaller before the nodes it pushed come back. A frame shrinks for a
@@ -16,7 +16,7 @@ export const FRAME_SHRINK_SETTLE_MS = 500
 
 /**
  * How long a frame's host may be away (its line edited into something that is not a node, then
- * back) and still count, on its return, as a frame laid out in this session.
+ * back) and still count, on its return, as a frame that made room for itself.
  */
 export const FRAME_RETURN_MEMORY_MS = 5 * 60_000
 
@@ -25,6 +25,11 @@ const EPS = 0.5
 
 /** A frame not yet measured keeps the size it was last laid out with. */
 const UNMEASURED = 'unmeasured'
+
+/** What the nodes around a frame are laid out for: a size, or `undefined` for a closed frame. */
+export interface LaidOut {
+  size: Vec2 | undefined
+}
 
 export interface FrameRelayoutDeps {
   /** The hosts of the open frames. */
@@ -39,53 +44,74 @@ export interface FrameRelayoutDeps {
   /** The size of the box the host's frame adds below it, from its measured parts. */
   frameSize(hostId: NodeId): Vec2 | undefined
   /**
-   * Lay the graph out for these frames' new sizes (`undefined`: the frame is gone). A layout this
-   * module starts is view state: the caller writes it off the undo stack, or as part of the step
-   * that opened the frame. Returns whether a node moved.
+   * What this client saved with the positions of the nodes around the frame (the `frameLaidOut`
+   * metadata); `undefined` when the host is away, nothing is saved, or another client laid it out.
    */
-  layOut(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): boolean
+  saved(hostId: NodeId): LaidOut | undefined
+  /**
+   * Lay the graph out for these frames' new sizes (`undefined`: the frame is gone), and
+   * {@link FrameRelayout.record record} them. It follows from the measurements: it is no step of
+   * its own to undo.
+   */
+  layOut(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): void
 }
 
 function near(a: Vec2, b: Vec2): boolean {
   return Math.abs(a.x - b.x) <= EPS && Math.abs(a.y - b.y) <= EPS
 }
 
+function same(a: LaidOut | undefined, b: LaidOut | undefined): boolean {
+  if (a == null || b == null) return a === b
+  return a.size === b.size || (a.size != null && b.size != null && a.size.equals(b.size))
+}
+
 /**
  * Tracks the size each open frame was last laid out with, and lays the graph out again when the
- * measured size differs. A frame this client has not laid out (open when the project was loaded,
- * say) takes its first measured size as laid out, moving nothing: the nodes around it are where
- * the user left them. Every layout of a frame's size, by this module or by an action (opening,
- * closing, a body visualization changed), must be recorded with {@link record}: the layout reads
- * the old size from {@link laidOutSize}, and a size already laid out is not laid out again.
+ * measured size differs.
+ *
+ * That size is saved with the positions it is about (`saved`), in the same transaction, so an undo
+ * or redo that restores the positions says what they were made for. A layout that moves no node may
+ * leave it as it was: it is then only noted here, until what is saved changes or a step is undone.
+ *
+ * A frame this client has not laid out (open when the project was loaded, or opened by another
+ * client, which lays it out itself) takes its first measured size as laid out, moving nothing: the
+ * nodes around it are where the user left them. Every layout of a frame's size, by this module or by
+ * an action (opening, closing, a body visualization changed), must be recorded with `record`: the
+ * layout reads the old size from `laidOutSize`, and a size already laid out is not laid out again.
  *
  * It does not loop: a layout moves the nodes around a frame, never its host's body nodes or chips,
  * and a frame's size does not depend on where its host is.
  */
 export function useFrameRelayout(deps: FrameRelayoutDeps) {
-  const laidOut = new Map<NodeId, Vec2>()
+  /** What was laid out here and is not saved. It holds while what is saved is still `saved`. */
+  const notes = new Map<NodeId, LaidOut & { saved: LaidOut | undefined }>()
+  /** The hosts of the frames laid out here: released when their frame is no longer open. */
+  const open = new Set<NodeId>()
   /**
-   * The largest size each frame was laid out with in this session. A frame opened again by undo or
-   * redo comes with the positions it had, made for its measured size then: it is not laid out again
-   * while its parts are measured anew and its widgets settle, only if it outgrows that size.
+   * When each host went away with its frame open (its line being edited). If it comes back, its
+   * frame makes room again as one just opened, unless it was closed meanwhile or
+   * {@link FRAME_RETURN_MEMORY_MS} have passed.
    */
-  const largest = new Map<NodeId, Vec2>()
-  /**
-   * Hosts whose frame is open in the graph but not laid out, though it was in this session: the
-   * layout was released while its host was away (not because the frame was closed), or the frame was
-   * opened where it could not be sized yet. Their next measured size is laid out as growth, not
-   * adopted as where the graph stands. `at` is when the mark was made; it lapses after
-   * {@link FRAME_RETURN_MEMORY_MS}, and when the frame is seen closed.
-   *
-   * With `closed`, the mark is of a frame that was closed, by an undo that did not take back all
-   * that the frame had pushed (it was not all in the undo step), so that the release moved nodes.
-   * Opened again by redo, it would not push them again: that is laid out here too.
-   */
-  const toLayOut = new Map<NodeId, { at: number; closed: boolean }>()
-  const lapsed = (mark: { at: number }) => Date.now() - mark.at > FRAME_RETURN_MEMORY_MS
+  const away = new Map<NodeId, number>()
+  /** How many undos and redos there were, and how many are laid out. */
+  const restorations = ref(0)
+  let restorationsLaidOut = 0
 
-  function setLaidOut(hostId: NodeId, size: Vec2) {
-    laidOut.set(hostId, size)
-    largest.set(hostId, size.max(largest.get(hostId) ?? size))
+  function laidOut(hostId: NodeId): LaidOut | undefined {
+    if (away.has(hostId)) return { size: undefined }
+    const saved = deps.saved(hostId)
+    const note = notes.get(hostId)
+    return note && same(note.saved, saved) ? note : saved
+  }
+
+  function record(hostId: NodeId, size: Vec2 | undefined) {
+    const saved = deps.saved(hostId)
+    // A closed frame with nothing saved is one this client has not laid out.
+    if (same(saved, { size }) || (size == null && saved == null)) notes.delete(hostId)
+    else notes.set(hostId, { size, saved })
+    if (size) open.add(hostId)
+    else open.delete(hostId)
+    away.delete(hostId)
   }
 
   const liveSizes = computed(() => {
@@ -107,67 +133,68 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
   function relayout(shrinks: boolean) {
     cancelShrink()
     const sizes = liveSizes.value
-    for (const [hostId, mark] of toLayOut)
-      if (lapsed(mark) || (!mark.closed && deps.isClosed(hostId))) toLayOut.delete(hostId)
-    release([...laidOut.keys()].filter((hostId) => !sizes.has(hostId)))
+    for (const [hostId, since] of away)
+      if (Date.now() - since > FRAME_RETURN_MEMORY_MS || deps.isClosed(hostId)) away.delete(hostId)
+    // Closed or removed by something that did not lay out: an undo, another client, an edit of the
+    // line. An undo that restored the positions leaves nothing to move.
+    const released = [...open].filter((hostId) => !sizes.has(hostId))
+    if (released.length > 0) {
+      const gone = released.filter((hostId) => !deps.isClosed(hostId))
+      deps.layOut(new Map(released.map((hostId) => [hostId, undefined])))
+      for (const hostId of gone) {
+        notes.delete(hostId)
+        away.set(hostId, Date.now())
+      }
+    }
     const changes = new Map<NodeId, Vec2 | undefined>()
     let waiting = false
     for (const [hostId, size] of sizes) {
+      // Back by undo or redo: what is saved says what the nodes around it are laid out for.
+      if (deps.saved(hostId)?.size) open.add(hostId)
       if (size === UNMEASURED) continue
-      if (!laidOut.has(hostId)) {
-        if (toLayOut.delete(hostId)) {
-          changes.set(hostId, size)
-          continue
-        }
-        // Not laid out by this client (open when the project was loaded, or opened by another client
-        // or by undo or redo, which bring their own layout): it is where the graph stands.
-        setLaidOut(hostId, largest.get(hostId) ?? size)
+      const made = laidOut(hostId)
+      if (made == null) {
+        record(hostId, size)
+        continue
       }
-      const old = laidOut.get(hostId)!
-      if (near(old, size)) continue
-      const grows = size.x > old.x + EPS || size.y > old.y + EPS
+      const old = made.size
+      if (old && near(old, size)) continue
+      const grows = old == null || size.x > old.x + EPS || size.y > old.y + EPS
       if (grows || shrinks) changes.set(hostId, size)
       else waiting = true
     }
+    // An undo or redo moves what a frame pushed, but not back what those nodes push in turn if that
+    // was not in the step: every frame's pushes are read again. Nothing moves when it was.
+    if (restorationsLaidOut !== restorations.value)
+      for (const hostId of sizes.keys()) {
+        const size = laidOut(hostId)?.size
+        if (size && !changes.has(hostId)) changes.set(hostId, size)
+      }
+    restorationsLaidOut = restorations.value
     if (changes.size > 0) deps.layOut(changes)
     if (waiting) shrinkTimer = setTimeout(() => relayout(true), FRAME_SHRINK_SETTLE_MS)
   }
 
-  /** The frames were closed or removed by something that did not lay out (undo, another client). */
-  function release(hostIds: NodeId[]) {
-    if (hostIds.length === 0) return
-    const moved = deps.layOut(new Map(hostIds.map((hostId) => [hostId, undefined])))
-    // A host that is only away (its line being edited) comes back with its frame still open: its
-    // return is growth, so what it pushed is pushed again. A frame that was closed is
-    // marked only when what closed it left nodes pushed, which moved back here. Otherwise undo or
-    // redo opens it again with its layout, and laying it out here, off the undo stack, would
-    // overwrite the positions that were just restored.
-    for (const hostId of hostIds) {
-      const closed = deps.isClosed(hostId)
-      if (moved || !closed) toLayOut.set(hostId, { at: Date.now(), closed })
-    }
-  }
-
-  watch(liveSizes, () => relayout(false), { immediate: true })
+  watch([liveSizes, restorations], () => relayout(false), { immediate: true })
   onScopeDispose(cancelShrink)
 
   return {
     /** The size the host's frame was last laid out with; `undefined` when it was not. */
-    laidOutSize(hostId: NodeId): Vec2 | undefined {
-      return laidOut.get(hostId)
-    },
+    laidOutSize: (hostId: NodeId): Vec2 | undefined => laidOut(hostId)?.size,
     /** Record that the layout was given this size for the host's frame (`undefined`: closed). */
-    record(hostId: NodeId, size: Vec2 | undefined) {
-      if (size) setLaidOut(hostId, size)
-      else laidOut.delete(hostId)
-      toLayOut.delete(hostId)
-    },
+    record,
     /**
-     * The user opened the host's frame but it could not be sized (the host is not placed yet): its
-     * first measured size is laid out, not adopted.
+     * To be called after an undo or redo. The nodes are where the restored step had them, for the
+     * sizes that are saved: what was noted here since is not about them.
      */
-    expectLayout(hostId: NodeId) {
-      toLayOut.set(hostId, { at: Date.now(), closed: false })
+    restored() {
+      for (const hostId of [...notes.keys()]) if (deps.saved(hostId)) notes.delete(hostId)
+      restorations.value++
     },
+    /** The sizes laid out here that are not saved. */
+    unsaved: (): [NodeId, Vec2 | undefined][] =>
+      [...notes].flatMap(([hostId, note]) =>
+        open.has(hostId) && laidOut(hostId) === note ? [[hostId, note.size]] : [],
+      ),
   }
 }

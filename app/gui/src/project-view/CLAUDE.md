@@ -561,17 +561,19 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   visualization is attached. A drag goes through `useFrameResize`
   (`frameResize.ts`): a draft size (`graph.setFrameDraftSize`, so the frame and
   what it pushes follow the pointer), saved as the `frameSize` metadata on
-  release (`graph.setNodeFrameSize`, one held undo step), never below the
-  content-fit size (`layout.contentSize`), nothing saved when it equals it or
-  the press never moved; a side that is not dragged is saved as it is saved then
-  (another client may have changed it); a double-click on an edge clears it. Do
-  not put `.stop` on a `pointerdown.capture` handler of an element that also has
-  `usePointer`: it stops the target's own bubble-phase listener. There is no
-  output port inside the frame: the port is the band on the bottom edge of the
-  box. The host's own visualization is **attached under the frame**, the bottom
-  part of the same box (`layout.hostVisualization`: directly under the frame's
-  bottom edge, at its width, left-aligned; `layout.outline` is the two). The
-  layout takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
+  release (`graph.setNodeFrameSize`, one held undo step, which the pushes of the
+  drag are part of; a drag that comes to nothing is taken back whole,
+  `undoManager.discardable`), never below the content-fit size
+  (`layout.contentSize`), nothing saved when it equals it or the press never
+  moved; a side that is not dragged is saved as it is saved then (another client
+  may have changed it); a double-click on an edge clears it. Do not put `.stop`
+  on a `pointerdown.capture` handler of an element that also has `usePointer`:
+  it stops the target's own bubble-phase listener. There is no output port
+  inside the frame: the port is the band on the bottom edge of the box. The
+  host's own visualization is **attached under the frame**, the bottom part of
+  the same box (`layout.hostVisualization`: directly under the frame's bottom
+  edge, at its width, left-aligned; `layout.outline` is the two). The layout
+  takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
   `hostVisualization`) and widens the frame to it (it is part of `contentSize`,
   so resizing cannot make the frame narrower and saves no size equal to it).
   `GraphNode` passes `GraphVisualization` the frame's width (`attachedWidth`)
@@ -624,31 +626,41 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   the frame are added to it (`undoManager.continueStep`), since `Y.UndoManager`
   does not restore a value an untracked write has replaced: undo would skip the
   steps around it, and redo would open the frame over its neighbours. After any
-  other step, or a position written off the undo stack, they are ordinary
-  derived writes. A size equal to the one laid out writes nothing. Nodes being
-  dragged (`setNodesDragged`) are fixed, so a frame growing mid-drag does not
-  pull a node from under the pointer. That set is local to the client: another
-  client laying out a growing frame can move a node this one is dragging (the
-  drag then lets go of it), and a frame that grew over a node during a drag that
-  is cancelled is not laid out again until its size next changes. A frame this
-  client has not laid out (open when the project was loaded, or opened by
-  another client or by undo) takes its first measured size (opened again by undo
-  or redo: the largest it was laid out with, so that settling widgets push
-  nothing) as laid out and moves nothing, so loading a project never pushes a
-  node the user placed; only a size change seen in this session, or the user
-  opening the frame, displaces. Three cases count as the user's own layout all
-  the same, and lay out the first measured size as growth (`frameRelayout`'s
-  `toLayOut` marks): a host that was laid out in this session and is away for a
-  moment (its line edited into something that is not a node and retyped: it
-  comes back with the same id and `frame.open` set) after its neighbours were
-  released, if it is back within `FRAME_RETURN_MEMORY_MS` (5 minutes) and its
-  frame was not closed meanwhile; a frame closed by an undo that left nodes
-  pushed (its layout was not all in the step), when redo opens it; and a frame
-  opened where it could not be sized yet (the host not placed, so
-  `frames.frameSize` is undefined), through `setNodeFrame`. A host that stays
-  away or is removed for good still releases its neighbours. Each client lays
-  out for itself; the writes agree, except around a node one client is dragging
-  (above).
+  other step, or a position or frame changed off the undo stack (another
+  client), they are ordinary derived writes. **The size the nodes around a frame
+  are laid out for is saved with their positions**, in the same transaction: the
+  host's `frameLaidOut` metadata (`{ size, by }`, no `size` for a closed frame,
+  `by` the client session; never in the file). So an undo or redo that restores
+  the positions restores it too, and the frame is laid out for the difference
+  only, never from a size remembered elsewhere. A derived layout that moved
+  nothing only notes the size in `frameRelayout` (saving it would hide the one
+  an undo restores) until the next undo or redo, or a node is moved by hand.
+  After every undo and redo each open frame's pushes are read again
+  (`undoManager.onRestored`). Known limits: a frame that grew after another step
+  was made pushed off the undo stack, so undo can skip a move of a node it
+  pushed or bring a node back under it; and a frame whose host such a push has
+  moved can lie on a node when redo opens it. `frameUndoRandom.test.ts` checks
+  random sequences: run it with `RUNS=1500` after a change here. A size equal to
+  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
+  fixed, so a frame growing mid-drag does not pull a node from under the
+  pointer. That set is local to the client: another client laying out a growing
+  frame can move a node this one is dragging (the drag then lets go of it), and
+  a frame that grew over a node during a drag that is cancelled is not laid out
+  again until its size next changes. A frame this client has not laid out (open
+  when the project was loaded, or opened by another client) takes its first
+  measured size as laid out and moves nothing, so loading a project never pushes
+  a node the user placed; only a size change seen in this session, or the user
+  opening the frame, displaces. Two cases make room again: a host that was laid
+  out in this session and is away for a moment (its line edited into something
+  that is not a node and retyped: it comes back with the same id and
+  `frame.open` set) after its neighbours were released, if it is back within
+  `FRAME_RETURN_MEMORY_MS` (5 minutes) and its frame was not closed meanwhile
+  (`away`); and a frame whose saved `frameLaidOut` says closed: opened where it
+  could not be sized yet (the host not placed, so `frames.frameSize` is
+  undefined), created with `+`, or closed by an undo that left nodes pushed. A
+  host that stays away or is removed for good still releases its neighbours.
+  Each client lays out for itself; the writes agree, except around a node one
+  client is dragging (above).
 - **A body node's method call** is also read from the `functionSchema` of the
   value the engine reported (a partially applied function). The view that hides
   a body node's value keeps that, as it keeps the type and `methodCall`, so the

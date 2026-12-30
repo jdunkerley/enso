@@ -114,6 +114,9 @@ export function useFrames(
     else draftSizes.delete(hostId)
   }
 
+  /** Whether the user is dragging an edge of the frame. */
+  const hasDraftSize = (hostId: NodeId) => draftSizes.has(hostId)
+
   /**
    * The places of a frame's lines while some are dragged, before anything is saved (relative to the
    * content origin, as saved places are): they stand for the saved places meanwhile. A dragged line
@@ -164,6 +167,8 @@ export function useFrames(
     frame: FunctionFrame,
     overrides?: VisualizationOverrides,
     withVisualization = true,
+    userSize: { width: number; height: number } | null | undefined = draftSizes.get(hostId) ??
+      db.nodeIdToNode.get(hostId)?.frameSize,
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !host.position.isFinite()) return undefined
@@ -177,7 +182,7 @@ export function useFrames(
         : undefined,
       inputCount: frame.inputs.length,
       inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
-      userSize: draftSizes.get(hostId) ?? host.frameSize,
+      userSize: userSize ?? undefined,
       body: frame.body.map((line) => {
         const id = asNodeId(line.externalId)
         return {
@@ -318,12 +323,17 @@ export function useFrames(
    * host's visualization. `nodeBox` adds that: attached under the frame, at least as wide, so the
    * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
    * visualization appear, change or go as any node's. It is measured from the body nodes, with
-   * their visualizations; `overrides` say which of these are about to change.
+   * their visualizations; `overrides` say which of these are about to change. `userSize` is the size
+   * the user is about to give the frame (`null`: automatic), when that changes.
    */
-  function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+  function frameSize(
+    hostId: NodeId,
+    overrides?: VisualizationOverrides,
+    userSize?: { width: number; height: number } | null,
+  ): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
     const host = db.nodeIdToNode.get(hostId)
-    const layout = frame && layoutOf(hostId, frame, overrides, false)
+    const layout = frame && layoutOf(hostId, frame, overrides, false, userSize)
     if (!layout || !host) return undefined
     // The host's message hangs below the box and may be wider than it: it is part of the extent.
     const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0
@@ -377,6 +387,7 @@ export function useFrames(
     isMeasured,
     setInputPlace,
     setDraftSize,
+    hasDraftSize,
     setDraftPlaces,
     moveDraftPlaces,
   }

@@ -4,6 +4,9 @@ import type { UndoStep } from '$/providers/openedProjects/module/undoHold'
 import type { ModuleUpdate } from 'ydoc-shared/ast'
 import { isLocalUserActionOrigin } from 'ydoc-shared/yjsModel'
 
+/** The metadata that says where nodes are, and which frames they make room for. */
+const LAYOUT_KEYS = ['position', 'displaced', 'frame', 'frameLaidOut']
+
 interface StepManager {
   topStep(): UndoStep | undefined
   canContinueStep(step: UndoStep): boolean
@@ -47,18 +50,15 @@ export function useOpeningSteps(manager: StepManager) {
       }
     },
     /**
-     * To be called with every update of the module. Once nodes are moved outside of the undo steps,
-     * no step is continued: undoing a step that wrote over such a change would remove the node's
-     * position without having one to restore.
+     * To be called with every update of the module. A step is no longer continued once something
+     * outside of the undo steps moved nodes (undoing a step that wrote over such a change would
+     * remove a node's position without having one to restore), or opened or closed a frame or laid
+     * it out (another client: the room is then that frame's, not the step's).
      */
     onUpdate(update: ModuleUpdate) {
       if (continuing || steps.size === 0) return
       if (update.origin != null && isLocalUserActionOrigin(update.origin)) return
-      if (
-        update.metadataUpdated.some(
-          ({ changes }) => changes.has('position') || changes.has('displaced'),
-        )
-      )
+      if (update.metadataUpdated.some(({ changes }) => LAYOUT_KEYS.some((key) => changes.has(key))))
         steps.clear()
     },
   }
