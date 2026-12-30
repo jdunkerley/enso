@@ -1,0 +1,82 @@
+/**
+ * @file Reading a layout that was saved with the places where nodes were drawn, not with their homes.
+ *
+ * See `docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md` ("Files").
+ */
+import { isSamePlace, type NodePlace, type PlacedNode } from '@/components/GraphEditor/layoutEdit'
+import { derivePushes, type Point, type Push } from '@/components/GraphEditor/nodePushes'
+
+/** A node as it is saved. */
+export interface SavedNode extends Omit<PlacedNode, 'home'> {
+  /** Its saved position: its home when it is `marked`, else the place where it was drawn. */
+  saved: Point
+  /** Whether the saved position is a home. */
+  marked: boolean
+  /** Where it was pushed from, and the place that the push gave it, if it was pushed. */
+  displaced?: { readonly home: Point; readonly at: Point } | undefined
+}
+
+/**
+ * Homes, contacts and earlier homes with which every node that is not marked is drawn where it was
+ * saved, by the id of the node. Marked nodes are not in the result: they keep what they have.
+ *
+ * It begins with the homes that nodes were pushed from, and changes as little as it can. While a node is
+ * not drawn at its saved place, the first such node from the top is changed: if it is pushed too far, what
+ * pushes it gets a smaller gap or none; otherwise its saved place becomes its home. A gap only gets
+ * smaller and a home is replaced once, so there is an end, with every node where it was saved.
+ */
+export function solveSavedPicture(nodes: readonly SavedNode[]): Map<string, NodePlace> {
+  const solved = new Map(nodes.map((node) => [node.id, { ...node, home: firstHome(node) }]))
+  const unmarked = nodes
+    .filter(({ marked }) => !marked)
+    .sort((a, b) => a.saved.y - b.saved.y || a.saved.x - b.saved.x)
+  for (;;) {
+    const { places, pushes } = derivePushes([...solved.values()])
+    const wrong = unmarked.find(({ id, saved }) => !isSamePlace(places.get(id), saved))
+    if (!wrong) break
+    const node = solved.get(wrong.id)!
+    const canBePushedThere = node.home.x <= node.saved.x && node.home.y <= node.saved.y
+    const tooFar = pushes.filter((push) => push.of === wrong.id && isBeyond(push, node))
+    if (canBePushedThere && tooFar.length > 0)
+      solved.set(node.id, { ...node, contacts: weakened(node, tooFar, places, solved) })
+    else solved.set(node.id, { ...node, home: node.saved, earlier: node.home })
+  }
+  return new Map(
+    unmarked.map(({ id }) => {
+      const { home, contacts = [], earlier } = solved.get(id)!
+      return [id, { home, contacts, earlier }]
+    }),
+  )
+}
+
+type Solved = SavedNode & PlacedNode
+
+/** Where the solution begins. A node that is not where the push put it was moved by something else. */
+function firstHome({ saved, marked, displaced }: SavedNode): Point {
+  const wasPushed = !marked && displaced != null && isSamePlace(saved, displaced.at)
+  return wasPushed ? displaced.home : saved
+}
+
+/** Whether the push takes the node past its saved place, by a pixel or more. */
+function isBeyond({ dir, need }: Push, { home, saved }: Solved): boolean {
+  const axis = dir === 'down' ? 'y' : 'x'
+  return home[axis] + need - saved[axis] >= 1
+}
+
+/** The node's contacts, with gaps that let it be at its saved place in spite of `pushes`. */
+function weakened(
+  node: Solved,
+  pushes: readonly Push[],
+  places: ReadonlyMap<string, Point>,
+  nodes: ReadonlyMap<string, Solved>,
+) {
+  const contacts = new Map((node.contacts ?? []).map(({ id, gap }) => [id, gap]))
+  for (const { by, dir } of pushes) {
+    const axis = dir === 'down' ? 'y' : 'x'
+    const distance = Math.floor(
+      node.saved[axis] - places.get(by)![axis] - nodes.get(by)!.size[axis],
+    )
+    contacts.set(by, distance >= 0 ? distance : null)
+  }
+  return Array.from(contacts, ([id, gap]) => ({ id, gap }))
+}

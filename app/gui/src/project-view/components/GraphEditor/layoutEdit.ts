@@ -356,7 +356,7 @@ function rounded({ x, y }: Point): Point {
 }
 
 /** Whether two places are the same to the eye. */
-function isSamePlace(a: Point | undefined, b: Point | undefined): boolean {
+export function isSamePlace(a: Point | undefined, b: Point | undefined): boolean {
   if (!a || !b) return a === b
   if (isSamePoint(a, b)) return true
   return Math.abs(a.x - b.x) < TOLERANCE && Math.abs(a.y - b.y) < TOLERANCE
