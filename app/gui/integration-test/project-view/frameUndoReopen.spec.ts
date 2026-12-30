@@ -32,14 +32,7 @@ const boxOf = async (target: Locator) => (await target.boundingBox())!
  */
 const pause = (page: Page) => page.waitForTimeout(700)
 
-// FIXME: an existing defect (develop fails the same way), not of frame editing. Undoing the close
-// reopens the frame, and `useFrameRelayout` (`frameRelayout.ts`) lays it out as growth: the undo
-// of the reopening had released the frame and marked its host as "away" (`toLayOut`), which is
-// meant for a host whose line is being edited, not for a frame that was closed. That layout is
-// written off the undo stack (`local:derivedMetadata`) and pushes `rate` again, overwriting the
-// position the drag wrote; the drag's undo step then changes nothing, and `Y.UndoManager.undo`
-// skips it and undoes the opening instead. The drag is never undone.
-test.fixme('undo after a frame is closed and reopened brings a node dropped on it back', async ({
+test('undo after a frame is closed and reopened brings a node dropped on it back', async ({
   editorPage,
   page,
 }) => {

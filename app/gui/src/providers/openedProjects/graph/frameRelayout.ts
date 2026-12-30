@@ -31,6 +31,11 @@ export interface FrameRelayoutDeps {
   openHosts(): Iterable<NodeId>
   /** Whether every part of the host's frame with a size of its own has been measured. */
   isMeasured(hostId: NodeId): boolean
+  /**
+   * Whether the host is in the graph with its frame closed. Not so for a host that is away (its
+   * line being edited), nor for one whose function is half-typed: its frame is still marked open.
+   */
+  isClosed(hostId: NodeId): boolean
   /** The size of the box the host's frame adds below it, from its measured parts. */
   frameSize(hostId: NodeId): Vec2 | undefined
   /**
@@ -59,8 +64,8 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
   const laidOut = new Map<NodeId, Vec2>()
   /**
    * Hosts whose frame is open in the graph but not laid out, though it was in this session: the
-   * layout was released while its host was away, or the frame was opened where it could not be
-   * sized yet. Their next measured size is laid out as growth, not adopted as where the graph
+   * layout was released while its host was away (not because the frame was closed), or the frame was
+   * opened where it could not be sized yet. Their next measured size is laid out as growth, not adopted as where the graph
    * stands. The value is when the mark was made; it lapses after {@link FRAME_RETURN_MEMORY_MS}.
    */
   const toLayOut = new Map<NodeId, number>()
@@ -109,8 +114,10 @@ export function useFrameRelayout(deps: FrameRelayoutDeps) {
     for (const hostId of released) changes.set(hostId, undefined)
     if (changes.size > 0) deps.layOut(changes)
     // A host that is only away (its line being edited) comes back with its frame still open: its
-    // return is growth, so what it pushed is pushed again.
-    for (const hostId of released) toLayOut.set(hostId, Date.now())
+    // return is growth, so what it pushed is pushed again. A frame that was closed is not marked:
+    // opened again by undo or another client, it brings its own layout, and laying it out here, off
+    // the undo stack, would overwrite the positions that undo has just restored.
+    for (const hostId of released) if (!deps.isClosed(hostId)) toLayOut.set(hostId, Date.now())
     for (const [hostId, markedAt] of toLayOut)
       if (Date.now() - markedAt > FRAME_RETURN_MEMORY_MS) toLayOut.delete(hostId)
     if (waiting) shrinkTimer = setTimeout(() => relayout(true), FRAME_SHRINK_SETTLE_MS)

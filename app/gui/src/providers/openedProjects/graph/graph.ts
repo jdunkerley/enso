@@ -845,6 +845,10 @@ export function createGraphStore(
   const frameRelayout = useFrameRelayout({
     openHosts: () => frames.openFrames.value.keys(),
     isMeasured: frames.isMeasured,
+    isClosed: (hostId) => {
+      const host = db.nodeIdToNode.get(hostId)
+      return host != null && !host.frame?.open
+    },
     frameSize: (hostId) => frames.frameSize(hostId),
     layOut: (sizes) =>
       module.batchEdits(
