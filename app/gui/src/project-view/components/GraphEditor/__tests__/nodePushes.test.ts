@@ -46,7 +46,7 @@ describe('the direction of a push', () => {
 
   test('a node beside a tall row goes right; one that overlaps it, a row lower, goes down', () => {
     const by = node('p', 0, 0, { bare: at(100, 64) })
-    expect(direction(by, 120, 40)).toBe('right')
+    expect(direction(by, 120, 63)).toBe('right')
     expect(direction(by, 99, 31)).toBeUndefined()
     expect(direction(by, 99, 32)).toBe('down')
     expect(direction(by, 120, 64)).toBe('down')
@@ -88,6 +88,17 @@ describe('how far a node is pushed', () => {
     expect(placesOf(open('p', 0, 0), node('n', 40, 10)).n).toEqual(at(40, 10))
   })
 
+  test('a row to the right is pushed as a column is', () => {
+    const places = placesOf(
+      open('a', 0, 0),
+      node('b', 120, 0),
+      node('c', 240, 0),
+      node('d', 400, 0),
+    )
+    // Each keeps the 20 px there were; the last had more, and keeps 32.
+    expect(places).toEqual({ a: at(0, 0), b: at(220, 0), c: at(340, 0), d: at(472, 0) })
+  })
+
   test('of two pushes the larger counts, on each axis by itself', () => {
     const below = placesOf(open('p', 0, 0), open('q', 150, 60), node('n', 100, 250))
     expect(below.n).toEqual(at(100, 274 + 150))
@@ -112,6 +123,18 @@ describe('how far a node is pushed', () => {
       opened(node('b', 0, 72), at(400, 150)),
     )
     expect(places).toEqual({ a: at(200, 0), b: at(0, 214) })
+  })
+
+  test('pairs of nodes are told apart also when ids contain spaces', () => {
+    // 'a b' pushes 'c' down; that says nothing of 'b c' and 'a'.
+    const places = placesOf(
+      opened(node('a b', 0, 0), at(400, 150)),
+      node('c', 0, 60),
+      opened(node('b c', 1000, 0), at(400, 150)),
+      node('a', 1120, 0),
+    )
+    expect(places.a).toEqual(at(1420, 0))
+    expect(places.c).toEqual(at(0, 210))
   })
 })
 
@@ -138,6 +161,12 @@ describe('contacts', () => {
     expect(pushedTo(10)).toEqual(at(0, 192))
     expect(pushedTo(0)).toEqual(at(0, 182))
     expect(pushedTo(null)).toEqual(at(0, 132))
+  })
+
+  test('count against the gap there is at home, not against 32 px', () => {
+    const y = (gap: number) =>
+      placesOf(open('p', 0, 0), node('n', 0, 52, { contacts: [{ id: 'p', gap }] })).n!.y
+    expect([19, 20, 21].map(y)).toEqual([201, 202, 202])
   })
 
   test('never make it larger, and count only for the node they name', () => {
@@ -178,17 +207,22 @@ describe('random graphs', () => {
     }
   })
 
-  test('the order of the nodes changes nothing', () => {
+  test('the order of the nodes changes nothing, not even that of the pushes', () => {
     const random = seededRandom(2)
     for (let run = 0; run < 1000; run++) {
-      const nodes = openSome(randomColumns(random), random, 4)
+      // On a coarse grid, so that many start at the same height or the same left edge.
+      const nodes = openSome(randomColumns(random), random, 4).map((n) => ({
+        ...n,
+        home: at(Math.round(n.home.x / 100) * 100, Math.round(n.home.y / 100) * 100),
+      }))
       const shuffled = nodes
         .map((n) => ({ n, key: random.random() }))
         .sort((a, b) => a.key - b.key)
         .map(({ n }) => n)
-      const ofShuffled = derivePushes(shuffled).places
-      for (const [id, place] of derivePushes(nodes).places)
-        expect(ofShuffled.get(id), `run ${run}`).toEqual(place)
+      const expected = derivePushes(nodes)
+      const actual = derivePushes(shuffled)
+      expect(actual.pushes, `run ${run}`).toEqual(expected.pushes)
+      expect(actual.places, `run ${run}`).toEqual(expected.places)
     }
   })
 

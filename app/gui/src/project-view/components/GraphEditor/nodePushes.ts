@@ -102,7 +102,7 @@ function pushAlong(
   const pushes: Push[] = []
   /** The nodes reached so far that can push (open ones, and those pushed), while they reach on. */
   let pushers: { node: PushNode; end: number }[] = []
-  for (const node of [...nodes].sort((a, b) => a.home[axis] - b.home[axis])) {
+  for (const node of inOrder(nodes, axis)) {
     // The next nodes are no nearer: a pusher that does not reach this one reaches none of them.
     pushers = pushers.filter(({ end }) => end + PUSH_GAP - node.home[axis] > EPS)
     let offset = 0
@@ -121,6 +121,11 @@ function pushAlong(
       pushers.push({ node, end: node.home[axis] + offset + node.size[axis] })
   }
   return { offsets, pushes }
+}
+
+/** By their homes; of two at the same place the id decides, so that the pushes too come in one order. */
+function inOrder(nodes: readonly PushNode[], axis: 'x' | 'y'): PushNode[] {
+  return [...nodes].sort((a, b) => a.home[axis] - b.home[axis] || (a.id < b.id ? -1 : 1))
 }
 
 /**
@@ -159,5 +164,5 @@ function isSize({ x, y }: Point): boolean {
 }
 
 function pairKey(by: string, of: string): string {
-  return `${by} ${of}`
+  return JSON.stringify([by, of])
 }
