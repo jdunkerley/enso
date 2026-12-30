@@ -12,24 +12,33 @@ import { MutableBodyBlock, rewriteRefs, Wildcard, type AstId } from './tree'
 // field that both changed. An edit that moves a node changes the fields of both parents and the
 // node's own; where the other client changed only some of them, the merged tree takes some from
 // each edit. A node may then be referred to by its new parent and name its old one, or be referred
-// to by both. An undo also deletes the nodes its edit made, whoever refers to them by then.
-// Printing such a tree fails, and with it every save and every later edit.
+// to by both. Printing such a tree fails, and with it every save and every later edit.
 //
 // The repair gives each node that is referred to one parent, which it names:
 // - a node with one reference to it names the node that holds it;
 // - of several references, the one the node names keeps it, else the first in the tree. Each other
 //   one gets a copy, so what either client wrote is in the text, once at each place;
-// - a reference to a node that was deleted, or to a node from inside that node (each client put one
-//   of two nodes into the other), has nothing to hold: in a block its line goes, anywhere else it
-//   gets a placeholder, `_`. If it is the module's own block that was deleted, nothing is done.
+// - a reference to a node from inside that node (each client put one of two nodes into the other)
+//   has nothing to hold: in a block its line goes, anywhere else it gets a placeholder, `_`.
 //
-// It is a function of the document's state alone: fields are visited in the order of their names
-// (not in that of a `Y.Map`'s entries, which depends on the order updates arrived in), and the ids
-// of the copies are derived from the ids they are made from. So clients in the same state write the
-// same repair, a merge of their repairs changes nothing, and they do not answer each other.
+// A node that is not there cannot be put right, and nothing is: what would be written in its place
+// would be saved over the file, while a module that cannot be printed is not saved. No edit deletes
+// a node, and `NodesUndoManager` sees to it that no undo does.
 //
-// It mends the tree, not the merge: a change that lost to the other client's change of the same
-// field (a block's list of lines is one) is not in the tree, broken or not.
+// The repair is a function of the document's state alone: fields are visited in the order of their
+// names (not in that of a `Y.Map`'s entries, which depends on the order updates arrived in), and the
+// ids of the copies are derived from the ids they are made from. So clients in the same state write
+// the same repair, a merge of their repairs changes nothing, and they do not answer each other. It
+// is written so that it gives way to an edit made at the same time (`transactYielding`).
+//
+// Its limits:
+// - It mends the tree, not the merge: a change that lost to the other client's change of the same
+//   field (a block's list of lines is one) is not in the tree, broken or not.
+// - It writes to fields of users' nodes, and an undo does not go past another client's later value:
+//   where both clients moved one node, and the one that got the copy undoes its move, the copy
+//   stays. A repair that is only a view of the document would not have this, but everything that
+//   reads or writes a module (the GUI's reactive tree, the undo stack, the connection, the save)
+//   works on the shared document itself, so it would need a second document kept in step with it.
 
 /** Whether every node of the tree is referred to once, by the node it names as its parent. */
 function hasOneOwnerEach(module: MutableModule): boolean {
@@ -46,29 +55,34 @@ function hasOneOwnerEach(module: MutableModule): boolean {
 /** A reference to a node, by the node that holds it. */
 interface Reference {
   holder: AstId
-  /** There is nothing to hold: the node was deleted, or the reference is from inside the node. */
-  isVoid: boolean
+  /** The reference is from inside the node it is to. */
+  isCycle: boolean
 }
 
-/** The references to each node of the tree. */
-function collectReferences(module: MutableModule): Map<AstId, Reference[]> {
+/** The references to each node of the tree, or `undefined` if one is to a node that is not there. */
+function collectReferences(module: MutableModule): Map<AstId, Reference[]> | undefined {
   const references = new Map<AstId, Reference[]>()
   const open = new Set<AstId>()
+  let isComplete = true
   const visit = (holder: AstId) => {
     open.add(holder)
     for (const id of module.referredIds(holder)) {
-      const reference = { holder, isVoid: !module.has(id) || open.has(id) }
+      if (!module.has(id)) {
+        isComplete = false
+        continue
+      }
+      const reference = { holder, isCycle: open.has(id) }
       const known = references.get(id)
       if (known) known.push(reference)
       else {
         references.set(id, [reference])
-        if (!reference.isVoid) visit(id)
+        if (!reference.isCycle) visit(id)
       }
     }
     open.delete(holder)
   }
   visit(ROOT_ID)
-  return references
+  return isComplete ? references : undefined
 }
 
 /**
@@ -77,38 +91,37 @@ function collectReferences(module: MutableModule): Map<AstId, Reference[]> {
  */
 export function repairOwnership(module: MutableModule): number {
   if (hasOneOwnerEach(module)) return 0
-  // Without the module's own block there is nothing to put right, and a placeholder for it would be
-  // saved over the file. A module that cannot be printed is not saved.
-  if (!module.referredIds(ROOT_ID).every((id) => module.has(id))) return 0
-  return module.transact(() => repairReferences(module), 'treeRepair')
+  const references = collectReferences(module)
+  if (!references) return 0
+  return module.transactYielding(() => repairReferences(module, references), 'treeRepair')
 }
 
 /** In place of a reference in a block: its line is taken out. */
 const NO_LINE = 'ast:None#0' as AstId
 
-function repairReferences(module: MutableModule): number {
+function repairReferences(module: MutableModule, allReferences: Map<AstId, Reference[]>): number {
   let repaired = 0
   /** For each holder, by the node it refers to: what each such reference is to be instead. */
   const replacements = new Map<AstId, Map<AstId, (AstId | undefined)[]>>()
-  for (const [id, references] of collectReferences(module)) {
+  for (const [id, references] of allReferences) {
     const named = module.namedParent(id)
-    const candidates = references.filter(({ isVoid }) => !isVoid)
-    const owner = candidates.find(({ holder }) => holder === named) ?? candidates[0]
-    if (owner && owner.holder !== named) {
+    const candidates = references.filter(({ isCycle }) => !isCycle)
+    const owner = candidates.find(({ holder }) => holder === named) ?? candidates[0]!
+    if (owner.holder !== named) {
       module.get(id).fields.set('parent', owner.holder)
       repaired += 1
     }
-    if (references.length === 1 && owner) continue
+    if (references.length === 1) continue
     references.forEach((reference, nth) => {
-      const { holder, isVoid } = reference
+      const { holder, isCycle } = reference
       let ofHolder = replacements.get(holder)
       if (!ofHolder) replacements.set(holder, (ofHolder = new Map()))
       const instead = ofHolder.get(id) ?? []
       ofHolder.set(id, instead)
       if (reference === owner) return instead.push(undefined)
       repaired += 1
-      if (isVoid && module.get(holder) instanceof MutableBodyBlock) return instead.push(NO_LINE)
-      instead.push(copySubtree(module, isVoid ? undefined : id, holder, `${holder}/${id}/${nth}`))
+      if (isCycle && module.get(holder) instanceof MutableBodyBlock) return instead.push(NO_LINE)
+      instead.push(copySubtree(module, isCycle ? undefined : id, holder, `${holder}/${id}/${nth}`))
     })
   }
   for (const [id, ofHolder] of replacements) {
@@ -140,8 +153,8 @@ function derivedUuid(seed: string): ExternalId {
 }
 
 /**
- * Copy a node and all in it. What is not there, or would be a copy of a node into itself, is a
- * placeholder; so is the copy of `undefined`.
+ * Copy a node and all in it. What would be a copy of a node into itself is a placeholder; so is the
+ * copy of `undefined`.
  */
 function copySubtree(
   module: MutableModule,

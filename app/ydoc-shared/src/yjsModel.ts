@@ -1,5 +1,6 @@
 import * as object from 'lib0/object'
 import * as Y from 'yjs'
+import { NodesUndoManager } from './nodesUndoManager'
 import { sourceRangeKey, type SourceRange, type SourceRangeKey } from './util/data/text'
 
 export type Uuid = `${string}-${string}-${string}-${string}-${string}`
@@ -227,7 +228,7 @@ export class DistributedModule {
   /** TODO: Add docs */
   constructor(ydoc: Y.Doc) {
     this.doc = new ModuleDoc(ydoc)
-    this.undoManager = new Y.UndoManager([this.doc.nodes])
+    this.undoManager = new NodesUndoManager(this.doc.nodes)
   }
 
   /** TODO: Add docs */

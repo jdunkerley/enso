@@ -58,6 +58,9 @@ Vitest only (`pnpm run test:unit`). Tests live in `src/__tests__/`.
   random ids, no order of a `Y.Map`'s entries). It mends the tree, not the text:
   where both edits changed one field, a block's list of lines among them, one of
   them is still lost.
+- **Undo a module's edits with `NodesUndoManager`**, not `Y.UndoManager`: with
+  another client's edits merged in, the latter can delete nodes that are in use,
+  and leave a field with no value (a block without its lines).
 
 - `xxHash128` (`src/ast/ffi.ts`, `hash-wasm`) hashes are stored in the Yjs doc
   (a function's `docLineMarkdownHash`) and compared by the GUI and the Node ydoc

@@ -1,0 +1,90 @@
+/** @file The undo manager of a module's syntax tree. */
+import * as Y from 'yjs'
+
+type Step = Y.UndoManager['undoStack'][number]
+
+/**
+ * An undo manager for the nodes of a module, whose steps leave a tree that can be printed when other
+ * clients edit the module too. It differs from `Y.UndoManager` in two things.
+ *
+ * It does not delete the nodes that the undone edit made. Another client may have used one since,
+ * whose edit would then hold nothing. No edit deletes a node: one that no other refers to is not in
+ * the tree.
+ *
+ * It does not leave a node without one of its fields. Where two clients set one field at once, one
+ * value is kept. When the client whose value it is undoes its edit, `Y.UndoManager` deletes the
+ * value, and does not put the earlier one back, since the other client's (lost) value stands between
+ * them. A block without its list of lines is a method without its code. Here the undo puts back the
+ * value that its own edit replaced. That is done only for the value that the field has: one that
+ * another client set later is not touched, as with `Y.UndoManager`, and unlike with its option
+ * `ignoreRemoteMapChanges`. The state of a graph node (its position, say) can be absent, and is
+ * undone as `Y.UndoManager` does it.
+ */
+export class NodesUndoManager extends Y.UndoManager {
+  /** The step that is being undone or redone. */
+  private poppedStep: () => Step | undefined = () => undefined
+
+  /** Create an undo manager for a module's map of nodes. */
+  constructor(
+    private readonly nodes: Y.Map<any>,
+    options?: ConstructorParameters<typeof Y.UndoManager>[1],
+  ) {
+    super([nodes], options)
+    this.deleteFilter = (item) => !this.isOfNewNode(item) && !this.putBackEarlierValue(item)
+  }
+
+  /** Undo the last step. */
+  override undo(): Step | null {
+    return this.popping(this.undoStack, () => super.undo())
+  }
+
+  /** Redo the last step undone. */
+  override redo(): Step | null {
+    return this.popping(this.redoStack, () => super.redo())
+  }
+
+  private popping(stack: Step[], pop: () => Step | null): Step | null {
+    // Steps that change nothing are passed over, so more than one may be popped.
+    const steps = [...stack]
+    this.poppedStep = () => steps[stack.length]
+    try {
+      return pop()
+    } finally {
+      this.poppedStep = () => undefined
+    }
+  }
+
+  /** Whether `item` is a node that the undone step made, or in one. */
+  private isOfNewNode(item: Y.Item): boolean {
+    const step = this.poppedStep()
+    let node: Y.Item | null = item
+    while (node && node.parent !== this.nodes)
+      node = node.parent instanceof Y.AbstractType ? node.parent._item : null
+    return !!step && !!node && Y.isDeleted(step.insertions, node.id)
+  }
+
+  /**
+   * If `item` is the value of a node's field, set the field to the value that the undone step
+   * replaced, as a part of the undo. Returns whether it did: `item` is deleted then.
+   */
+  private putBackEarlierValue(item: Y.Item): boolean {
+    const step = this.poppedStep()
+    const { parent: fields, parentSub: field } = item
+    if (!step || field == null || !(fields instanceof Y.Map)) return false
+    const isNode = fields._item?.parent === this.nodes
+    // Of a node's metadata, only its id is always there.
+    if (!isNode && field !== 'externalId') return false
+    if (fields._map.get(field) !== item) return false
+    let earlier = item.left
+    while (
+      earlier &&
+      (!Y.isDeleted(step.deletions, earlier.id) || Y.isDeleted(step.insertions, earlier.id))
+    )
+      earlier = earlier.left
+    if (!(earlier?.content instanceof Y.ContentAny)) return false
+    fields.set(field, earlier.content.arr[0])
+    // As Yjs marks a value that it puts back itself, so that an undo of an earlier step finds it.
+    earlier.redone = fields._map.get(field)!.id
+    return true
+  }
+}

@@ -54,14 +54,14 @@ interface AppliedUpdates {
 export function applyDocumentUpdates(
   doc: ModuleDoc,
   synced: EnsoFileParts,
-  update: Ast.ModuleUpdate,
+  update: Ast.ModuleUpdate | undefined,
   resendAll = false,
 ): AppliedUpdates {
   const codeChanged =
-    resendAll || update.nodesUpdated.size || update.nodesAdded.size || update.nodesDeleted.size
+    resendAll || update?.nodesUpdated.size || update?.nodesAdded.size || update?.nodesDeleted.size
   let idsChanged = false
-  let metadataChanged = update.widgetMetadataUpdated.size > 0
-  for (const { changes } of update.metadataUpdated) {
+  let metadataChanged = !!update?.widgetMetadataUpdated.size
+  for (const { changes } of update?.metadataUpdated ?? []) {
     for (const [key] of changes) {
       if (key === 'externalId') {
         idsChanged = true

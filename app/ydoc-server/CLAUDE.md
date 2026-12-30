@@ -76,9 +76,10 @@ This server:
 - **No listener of a shared doc's `update` event may throw.** Yjs emits that
   event before it has finished the transaction, and after an exception it emits
   none for that doc again: no later edit is saved or passed on to another
-  client, until the session ends. `trySyncRemoteUpdates` therefore catches what
-  writing the module as text throws, keeps `hasUnsentEdits` (the next edit that
-  can be written carries the unsent ones), and a flush refuses meanwhile.
+  client, until the session ends. `trySyncRemoteUpdates` therefore catches
+  whatever applying and writing an update throws. It keeps an update that was
+  not applied, and `hasUnsentEdits` for one that was not written: the next edit,
+  a flush and the end of the session try again, and a flush that cannot refuses.
 - **Edits are concurrent with one person too.** `reload()` applies the changed
   file to the session's own copy of the module, which does not have the GUI's
   edits that arrive while the file is read. Merging two edits can leave the tree

@@ -330,7 +330,17 @@ function fakeLanguageServerWithModules(
   /** Send a notification, as the Language Server does, on the session's connection. */
   const notify = (method: string, params: object) =>
     lastChannel!.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
-  return { server, saves, edits, fileInfos, state, release, releaseReads, notify }
+  return {
+    server,
+    saves,
+    edits,
+    fileInfos,
+    state,
+    release,
+    releaseReads,
+    heldReads: () => heldReads.length,
+    notify,
+  }
 }
 
 function applyTextEdit(
@@ -460,7 +470,7 @@ describe('Edits made at the same time', () => {
       ls.state.disk = method(file)
       ls.state.holdReads = true
       const reloaded = module.reload()
-      await sleep(20)
+      await vi.waitFor(() => expect(ls.heldReads()).toBe(1))
       new Ast.MutableModule(gui.guiDoc).syncToCode(method(typed))
       gui.deliver()
       ls.state.buffer = ls.state.disk
@@ -475,6 +485,111 @@ describe('Edits made at the same time', () => {
       await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
     },
   )
+
+  /** Open a module in a session, and make the next update it gets from the GUI fail. */
+  async function withFailingUpdate(url: string) {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui(url, ls)
+    session = gui.session
+    const failing = vi
+      .spyOn(Ast.MutableModule.prototype, 'applyUpdate')
+      .mockImplementationOnce(() => {
+        throw new Error('not applied')
+      })
+    const edit = (lines: string) => {
+      new Ast.MutableModule(gui.guiDoc).syncToCode(method(lines))
+      gui.deliver()
+    }
+    edit('x = 2')
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled())
+    expect(failing).toHaveBeenCalled()
+    expect(savedCode(ls)).toBe(method(BEFORE))
+    return { ls, gui, edit }
+  }
+
+  test('an edit that could not be applied is kept, and is saved with the next', async () => {
+    const { ls, edit } = await withFailingUpdate('ws://not-applied')
+    edit('x = 2\n    y = 3')
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('x = 2\n    y = 3')))
+  })
+
+  test('an edit that could not be applied is written when a version is saved', async () => {
+    const { ls, gui } = await withFailingUpdate('ws://not-applied-flush')
+    gui.flush('saved')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
+    )
+    expect(savedCode(ls)).toBe(method('x = 2'))
+  })
+
+  test('an edit that could not be applied is written when the session ends', async () => {
+    const { ls } = await withFailingUpdate('ws://not-applied-end')
+    await session!.release()
+    session = undefined
+    expect(savedCode(ls)).toBe(method('x = 2'))
+  })
+
+  test('an edit that waits for an earlier write is written when the session ends', async () => {
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://waiting-end', ls)
+    session = gui.session
+    const module = new Ast.MutableModule(gui.guiDoc)
+    ls.state.holdEdits = true
+    module.syncToCode(method('x = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(ls.edits).toHaveLength(1))
+    module.syncToCode(method('x = 3'))
+    gui.deliver()
+    const released = session.release()
+    session = undefined
+    ls.state.holdEdits = false
+    ls.release()
+    await released
+    expect(savedCode(ls)).toBe(method('x = 3'))
+  })
+
+  test('a session ends though its last edits cannot be sent', async () => {
+    ModulePersistence.LAST_EDITS_DEADLINE_MS = 50
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://stuck-end', ls)
+    session = gui.session
+    const module = new Ast.MutableModule(gui.guiDoc)
+    ls.state.holdEdits = true
+    module.syncToCode(method('x = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(ls.edits).toHaveLength(1))
+    module.syncToCode(method('x = 3'))
+    gui.deliver()
+    await session.release()
+    session = undefined
+    ModulePersistence.LAST_EDITS_DEADLINE_MS = 2_000
+  })
+
+  test('a reload that fails does not keep the later ones waiting', async () => {
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://failing-reload', ls)
+    session = gui.session
+    const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
+    const module = session.tryGetExistingModuleModel(path)!
+    await vi.waitFor(async () => expect((await module.reload()).ok).toBe(true))
+    ls.state.disk = method('x = 5')
+    ls.state.buffer = ls.state.disk
+    vi.spyOn(Ast.MutableModule.prototype, 'edit').mockImplementationOnce(() => {
+      throw new Error('cannot be printed')
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await module.reload()).ok).toBe(false)
+    expect(errors).toHaveBeenCalled()
+    expect((await module.reload()).ok).toBe(true)
+    const serverDoc = session.model.modules.get('Main.enso')!
+    expect(new Ast.MutableModule(serverDoc).root()!.code()).toBe(method('x = 5'))
+    // And edits are still saved.
+    Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    new Ast.MutableModule(gui.guiDoc).syncToCode(method('x = 6'))
+    gui.deliver()
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('x = 6')))
+  })
 
   test('an edit that cannot be written is not reported as saved, and is saved with the next', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})

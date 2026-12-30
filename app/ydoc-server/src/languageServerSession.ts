@@ -495,6 +495,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** After a failed save, when it is tried again (the engine's own auto-save delay). */
   static SAVE_RETRY_MS = 6_000
 
+  /** How long the end of a session waits for the last edits to reach the Language Server. */
+  static LAST_EDITS_DEADLINE_MS = 2_000
+
   /** Keep the module at `path` in sync between `sharedDoc` (the GUI's) and the Language Server. */
   constructor(ls: LanguageServer, path: Path, sharedDoc: Y.Doc) {
     super()
@@ -553,23 +556,26 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   }
 
   /**
-   * Set the current state to the given state while the callback is running.
-   * Set the current state back to {@link LsSyncState.Synchronized} when the callback finishes.
+   * Set the current state to the given state while the callback is running, and to
+   * {@link LsSyncState.Synchronized} when it is done. When it fails, or throws, the state is again
+   * what it was: nothing else would ever leave `state`, and every later try would wait for it.
    */
-  private async withState(state: LsSyncState, callback: () => void | Promise<void>): Promise<void>
   private async withState(
     state: LsSyncState,
-    callback: () => Result<void> | Promise<Result<void>>,
-  ): Promise<Result<void>>
-  private async withState(
-    state: LsSyncState,
-    callback: () => void | Promise<void> | Result<void> | Promise<Result<void>>,
-  ): Promise<Result<void> | void> {
+    callback: () => Promise<Result<void>>,
+  ): Promise<Result<void>> {
+    const previous = this.state
     this.setState(state)
-    const result = await callback()
-    if (result && !result.ok) return result
-    this.setState(LsSyncState.Synchronized)
-    if (result) return result
+    let result: Result<void>
+    try {
+      result = await callback()
+    } catch (error) {
+      console.error(error)
+      result = Err(`Unexpected error: ${error}`)
+    }
+    if (result.ok) this.setState(LsSyncState.Synchronized)
+    else if (this.state === state) this.setState(previous)
+    return result
   }
 
   /** Open the file in the Language Server, taking its write capability, and read its contents. */
@@ -653,25 +659,34 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     if (!this.inState(LsSyncState.Synchronized)) return
     const update = this.updateToApply
     this.updateToApply = null
-
-    const syncModule = new Ast.MutableModule(this.doc.ydoc)
-    const moduleUpdate = syncModule.applyUpdate(update, 'remote')
-    if (moduleUpdate && this.syncedContent) {
-      const synced = splitFileContents(this.syncedContent)
-      let updates
-      try {
-        updates = applyDocumentUpdates(this.doc, synced, moduleUpdate, this.hasUnsentEdits)
-      } catch (error) {
-        // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event
-        // of a doc again after a listener threw, so no later edit would be saved or passed on.
-        this.hasUnsentEdits = true
-        console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
-        return
-      }
-      this.hasUnsentEdits = false
-      const { newCode, newIdMap, newPersistedIdMap, newMetadata } = updates
-      this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
+    let isApplied = false
+    try {
+      const moduleUpdate = new Ast.MutableModule(this.doc.ydoc).applyUpdate(update, 'remote')
+      isApplied = true
+      if (moduleUpdate || this.hasUnsentEdits) this.writeEdits(moduleUpdate)
+    } catch (error) {
+      // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event of
+      // a doc again after a listener threw, so no later edit would be saved or passed on.
+      this.hasUnsentEdits = true
+      if (!isApplied)
+        this.updateToApply =
+          this.updateToApply ? Y.mergeUpdates([update, this.updateToApply]) : update
+      console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
     }
+  }
+
+  /** Send what `moduleUpdate` changed, and any edits not sent before, to the Language Server. */
+  private writeEdits(moduleUpdate: Ast.ModuleUpdate | undefined) {
+    if (!this.syncedContent) return
+    const synced = splitFileContents(this.syncedContent)
+    const { newCode, newIdMap, newPersistedIdMap, newMetadata } = applyDocumentUpdates(
+      this.doc,
+      synced,
+      moduleUpdate,
+      this.hasUnsentEdits,
+    )
+    this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
+    this.hasUnsentEdits = false
   }
 
   private static encodeCodeSnapshot(code: string): string | undefined {
@@ -1147,10 +1162,28 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }, ModulePersistence.SAVE_RETRY_MS)
   }
 
+  /** Send the edits that wait for an earlier write, or that could not be written before. */
+  private async sendLastEdits(): Promise<void> {
+    // A write that ends sends what waited for it.
+    while (this.inState(LsSyncState.WritingFile)) await this.lastAction
+    if (!this.hasUnsentEdits || !this.inState(LsSyncState.Synchronized)) return
+    try {
+      this.writeEdits(undefined)
+    } catch (error) {
+      console.error(`The last edits to ${this.path.segments.join('/')} are lost:`, error)
+    }
+    while (this.inState(LsSyncState.WritingFile)) await this.lastAction
+  }
+
   /** Stop syncing, and close the file in the Language Server. */
   async dispose(): Promise<void> {
     try {
       this.cleanup()
+      if (this.updateToApply != null || this.hasUnsentEdits)
+        await beforeDeadline(
+          this.sendLastEdits(),
+          Date.now() + ModulePersistence.LAST_EDITS_DEADLINE_MS,
+        )
       const alreadyClosed = this.inState(LsSyncState.Closing, LsSyncState.Closed)
       this.setState(LsSyncState.Disposed)
       if (alreadyClosed) return Promise.resolve()

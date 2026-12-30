@@ -507,6 +507,25 @@ export class MutableModule implements Module {
     return this.nodes.get(id)?.get('parent')
   }
 
+  /**
+   * Make changes that give way to any edit made at the same time: of two concurrent changes of one
+   * field, Yjs keeps that of the higher client id, and these are made under a low one (an edit's is
+   * a random 32-bit number). It is this document's own, as Yjs requires.
+   * @internal
+   */
+  transactYielding<T>(f: () => T, origin: Origin): T {
+    const { ydoc } = this
+    const { clientID } = ydoc
+    let yielding = yieldingClientIds.get(ydoc)
+    if (yielding == null) yieldingClientIds.set(ydoc, (yielding = 1 + (random.uint32() % 2 ** 20)))
+    ydoc.clientID = yielding
+    try {
+      return this.transact(f, origin)
+    } finally {
+      ydoc.clientID = clientID
+    }
+  }
+
   /** @internal */
   has(id: AstId) {
     return this.nodes.has(id)
@@ -523,6 +542,8 @@ function withTokenIds(value: unknown, tokenId: (id: TokenId) => TokenId): unknow
     Object.entries(value).map(([key, item]) => [key, withTokenIds(item, tokenId)]),
   )
 }
+
+const yieldingClientIds = new WeakMap<Y.Doc, number>()
 
 type MutableRootPointer = MutableInvalid & { get expression(): MutableAst | undefined }
 

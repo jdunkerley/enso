@@ -1,6 +1,7 @@
 /** @file Two clients edit one module at once: every client gets the same tree, and it can be printed. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
+import { NodesUndoManager } from '../../nodesUndoManager'
 import { assert } from '../../util/assert'
 import { applyTextEdits } from '../../util/data/text'
 import type { Origin } from '../../yjsModel'
@@ -37,7 +38,7 @@ class Client {
   readonly source = SourceDocument.Empty()
   private constructor(readonly doc: Y.Doc) {
     this.module = new MutableModule(doc)
-    this.undoManager = new Y.UndoManager([doc.getMap('nodes')], {
+    this.undoManager = new NodesUndoManager(doc.getMap('nodes'), {
       trackedOrigins: new Set(['local:userAction']),
     })
     this.source.observe((edits) => {
@@ -56,7 +57,8 @@ class Client {
   fork(clientId: number) {
     const doc = new Y.Doc()
     Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(this.doc))
-    doc.clientID = clientId * 1000
+    // Above the ids that repairs are made under, as nearly every random id is.
+    doc.clientID = clientId * 10_000_000
     return new Client(doc)
   }
 
@@ -67,6 +69,7 @@ class Client {
     this.edits += 1
     ;(edit as unknown as { ydoc: Y.Doc }).ydoc.clientID = this.doc.clientID + this.edits
     change(edit)
+    this.undoManager.stopCapturing()
     this.module.applyEdit(edit, origin)
   }
 
@@ -97,6 +100,25 @@ class Client {
 }
 
 const method = (lines: string) => `main =\n    a = 1\n    ${lines}\n    a\n`
+
+function lineExpression(module: MutableModule, name: string) {
+  const root = module.root()
+  assert(root instanceof BodyBlock)
+  const main = [...root.statements()][0]
+  assert(main instanceof FunctionDef && main.body instanceof BodyBlock)
+  for (const line of main.body.statements())
+    if (line instanceof Assignment && line.pattern.code() === name) return line.expression
+  throw new Error(`no line ${name}`)
+}
+
+/** Move the expression of the line `x` to the line `to`, leaving `_`. */
+function moveCall(client: Client, to: string) {
+  client.edit((edit) => {
+    const call = edit.getVersion(lineExpression(client.module, 'x') as unknown as MutableAst)
+    const target = lineExpression(client.module, to) as unknown as MutableAst
+    edit.getVersion(target).replace(call.take())
+  })
+}
 
 /** Make both edits of `before` at once, exchange them, and return what each client then has. */
 function editAtOnce(before: string, first: string, second: string, higher: 'first' | 'second') {
@@ -140,26 +162,11 @@ describe('A tree that two edits left with a node named by one parent and held by
 
   test('a node held in two places is in the text of both, under different ids', () => {
     const base = Client.withText(method('x = foo 1\n    y = bar\n    z = baz'))
-    const lineExpression = (module: MutableModule, name: string) => {
-      const root = module.root()
-      assert(root instanceof BodyBlock)
-      const main = [...root.statements()][0]
-      assert(main instanceof FunctionDef && main.body instanceof BodyBlock)
-      for (const line of main.body.statements())
-        if (line instanceof Assignment && line.pattern.code() === name) return line.expression
-      throw new Error(`no line ${name}`)
-    }
     const a = base.fork(10)
     const b = base.fork(20)
     // Each moves the call to another line: both lines hold it, and it names one of them.
-    const move = (client: Client, to: string) =>
-      client.edit((edit) => {
-        const call = edit.getVersion(lineExpression(client.module, 'x') as unknown as MutableAst)
-        const target = lineExpression(client.module, to) as unknown as MutableAst
-        edit.getVersion(target).replace(call.take())
-      })
-    move(a, 'y')
-    move(b, 'z')
+    moveCall(a, 'y')
+    moveCall(b, 'z')
     const sentByA = a.fork(30)
     a.receive(b)
     b.receive(sentByA)
@@ -188,26 +195,120 @@ test('A repair is not a step of the undo stack, and undoing the edit leaves a so
   a.expectSound()
 })
 
-test('Undoing a line that the other client moved takes the line, or its expression, out of the tree', () => {
-  const base = Client.withText(method('x = 2'))
+test('A repair gives way to an edit made at the same time', () => {
+  const base = Client.withText(method('x = foo 1\n    y = bar\n    z = baz'))
   const a = base.fork(10)
-  a.edit((edit) => edit.syncToCode(method('x = 2\n    y = foo 1')))
-  const b = a.fork(20)
-  // The undo deletes the nodes of the line; meanwhile the other client has used them elsewhere.
-  a.undoManager.undo()
-  b.edit((edit) => edit.syncToCode(method('y = foo 1\n    x = (foo 1)')))
-  b.edit((edit) => edit.syncToCode(method('y = foo 1\n    x = bar 3')))
-  const sentByA = a.fork(30)
-  a.receive(b)
-  b.receive(sentByA)
-  a.expectSound()
-  b.expectSound()
-  expect(a.text).toBe(b.text)
-  expect(a.text).toContain('bar 3')
-  expect(a.text).not.toContain('foo 1')
+  const b = base.fork(20)
+  moveCall(a, 'y')
+  moveCall(b, 'z')
+  // One client has seen the first move only, and changes the line it was made to; another has seen
+  // both, and repairs the tree by writing a copy to that line.
+  const third = base.fork(1)
+  third.receive(a)
+  const repairing = base.fork(30)
+  repairing.receive(a, b)
+  expect(repairing.text).toBe(method('x = _\n    y = foo 1\n    z = foo 1'))
+  third.edit((edit) => {
+    const y = lineExpression(third.module, 'y') as unknown as MutableAst
+    edit.getVersion(y).syncToCode('7')
+  })
+  third.receive(b, repairing)
+  repairing.receive(third)
+  for (const client of [third, repairing]) {
+    client.expectSound()
+    expect(client.text).toBe(method('x = _\n    y = 7\n    z = foo 1'))
+  }
 })
 
-test('A module whose own block was deleted is left as it is, not replaced by a placeholder', () => {
+describe('Undo', () => {
+  test.each(['first', 'second'] as const)(
+    'by each side after both changed one line, %s wins: no field is left without a value',
+    (higher) => {
+      const { a, b } = editAtOnce('x = foo 1', 'x = foo 1 2', 'x = foo 3', higher)
+      for (const client of [a, b]) {
+        client.undoManager.undo()
+        client.expectSound()
+        client.undoManager.redo()
+        client.expectSound()
+        client.undoManager.undo()
+        client.expectSound()
+      }
+      a.receive(b)
+      b.receive(a)
+      a.receive(b)
+      a.expectSound()
+      b.expectSound()
+      expect(a.text).toBe(b.text)
+      expect(a.text).toBe(method('x = foo 1'))
+    },
+  )
+
+  test('by the client whose list of lines was kept puts back the list from before its edit', () => {
+    const { a } = editAtOnce('x = 1', 'top = 0\n    x = 1', 'x = 1\n    bottom = 2', 'first')
+    expect(a.text).toBe(method('top = 0\n    x = 1'))
+    a.undoManager.undo()
+    a.expectSound()
+    expect(a.text).toBe(method('x = 1'))
+    a.undoManager.redo()
+    a.expectSound()
+    expect(a.text).toBe(method('top = 0\n    x = 1'))
+  })
+
+  test('of several steps takes them back one by one, past a value that another client lost', () => {
+    const base = Client.withText(method('x = 1'))
+    const a = base.fork(20)
+    const b = base.fork(10)
+    a.edit((edit) => edit.syncToCode(method('x = 1\n    y = 2')))
+    b.edit((edit) => edit.syncToCode(method('x = 1\n    z = 3')))
+    a.receive(b)
+    a.edit((edit) => edit.syncToCode(method('x = 1\n    y = 2\n    w = 4')))
+    const texts = [a.text]
+    for (let step = 0; step < 2; step++) {
+      a.undoManager.undo()
+      a.expectSound()
+      texts.push(a.text)
+    }
+    expect(texts).toEqual([
+      method('x = 1\n    y = 2\n    w = 4'),
+      method('x = 1\n    y = 2'),
+      method('x = 1'),
+    ])
+    a.undoManager.redo()
+    a.undoManager.redo()
+    a.expectSound()
+    expect(a.text).toBe(texts[0])
+  })
+
+  test('does not take away what another client changed later', () => {
+    const a = Client.withText(method('x = 1')).fork(20)
+    a.edit((edit) => edit.syncToCode(method('x = 2')))
+    const b = a.fork(10)
+    b.edit((edit) => edit.syncToCode(method('x = 3')))
+    a.receive(b)
+    a.undoManager.undo()
+    a.expectSound()
+    expect(a.text).toBe(method('x = 3'))
+  })
+
+  test('of a line leaves its nodes to the client that has used them since', () => {
+    const base = Client.withText(method('x = 2'))
+    const a = base.fork(10)
+    a.edit((edit) => edit.syncToCode(method('x = 2\n    y = foo 1')))
+    const b = a.fork(20)
+    a.undoManager.undo()
+    expect(a.text).toBe(method('x = 2'))
+    b.edit((edit) => edit.syncToCode(method('x = 2\n    y = foo 1\n    z = 3')))
+    const sentByA = a.fork(30)
+    a.receive(b)
+    b.receive(sentByA)
+    for (const client of [a, b]) {
+      client.expectSound()
+      expect(client.text).toBe(method('x = 2\n    y = foo 1\n    z = 3'))
+    }
+  })
+})
+
+test('A module with a node missing is left as it is: nothing is written in its place', () => {
   const doc = new Y.Doc()
   const module = new MutableModule(doc)
   module.syncToCode(method('x = 1'))
@@ -258,6 +359,7 @@ const WORDS = ['7', 'zoo', '(bar 9)', 'foo 5', 'a b', 'x']
 function changedText(code: string, random: (below: number) => number): string {
   const pick = <T>(items: readonly T[]) => items[random(items.length)]!
   const lines = code.slice('main =\n'.length).split('\n').slice(0, -1)
+  if (lines.length === 0) return code
   const at = random(lines.length)
   switch (random(8)) {
     case 0:
@@ -314,38 +416,44 @@ function editRandomly(client: Client, random: (below: number) => number) {
 }
 
 test.each([1, 2, 3])(
-  'Clients that edit at random at once all get the same tree, which can be printed, seed %i',
+  'Clients that edit and undo at random at once all get the same tree, which can be printed, seed %i',
+  { timeout: 30_000 },
   (seed) => {
     const random = randomNumbers(seed)
     const repairs = vi.mocked(console.warn).mock.calls
-    let merges = 0
-    for (let n = 0; n < 25; n++) {
+    for (let n = 0; n < 15; n++) {
       const lines = Array.from({ length: 1 + random(4) }, () => LINES[random(LINES.length)]!)
       const base = Client.withText(`main =\n${lines.map((line) => `    ${line}\n`).join('')}`)
-      const clients = [base.fork(10), base.fork(20)]
-      for (const client of clients)
-        for (let edits = 1 + random(3); edits > 0; edits--) editRandomly(client, random)
-      // The server gets the updates in another order than the clients do.
-      const server = base.fork(15)
-      const before = clients.map((client, i) => client.fork(30 + i))
-      server.receive(...(random(2) ? before : [...before].reverse()))
-      clients.forEach((client, i) => client.receive(before[1 - i]!))
-      const all = [...clients, server]
-      merges += 1
-      for (const client of all) client.expectSound()
-      const text = server.text
-      expect(all.map((client) => client.text)).toEqual([text, text, text])
-      // No repair is answered by another.
-      const repaired = repairs.length
-      for (const client of all) client.receive(...all)
-      for (const client of all) client.expectSound()
-      expect(all.map((client) => client.text)).toEqual([text, text, text])
-      expect(repairs.length).toBe(repaired)
-      // An undo takes back one client's part of a merged tree.
-      clients[0]!.undoManager.undo()
-      clients[0]!.expectSound()
+      const clients = [base.fork(10), base.fork(20), base.fork(15)]
+      for (let round = 0; round < 4; round++) {
+        for (const client of clients)
+          for (let steps = random(3); steps > 0; steps--) {
+            const step = random(10)
+            if (step < 3) client.undoManager.undo()
+            else if (step < 4) client.undoManager.redo()
+            else editRandomly(client, random)
+            client.expectSound()
+          }
+        // Each gets the edits of the others in another order. Two may repair what they have before
+        // the third edit arrives, and in different ways: they agree once they have the repairs too.
+        const exchange = () => {
+          const sent = clients.map((client, i) => client.fork(30 + i))
+          clients.forEach((client, i) => client.receive(...sent.slice(i + 1), ...sent.slice(0, i)))
+          for (const client of clients) client.expectSound()
+        }
+        exchange()
+        exchange()
+        exchange()
+        const { text } = clients[0]!
+        expect(clients.map((client) => client.text)).toEqual([text, text, text])
+        // No repair is answered by another for ever.
+        const repaired = repairs.length
+        exchange()
+        expect(clients.map((client) => client.text)).toEqual([text, text, text])
+        expect(repairs.length).toBe(repaired)
+      }
     }
     // The edits do collide: without the repair these trees could not be printed.
-    expect(repairs.length).toBeGreaterThan(merges / 4)
+    expect(repairs.length).toBeGreaterThan(5)
   },
 )
