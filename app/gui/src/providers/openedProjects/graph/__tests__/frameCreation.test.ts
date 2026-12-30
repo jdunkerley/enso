@@ -1835,19 +1835,19 @@ test('a node is made from a value of a frame only in its frame; from a value of 
 
 // --- R3. A returned line changed in the code editor while the browser is open ---
 
-test('a draft made from the returned line that the code editor changed since is refused with the message, not by an exception', async () => {
+test('a draft made from the returned line that the code editor replaced since is refused with the message, not by an exception', async () => {
   const { creation, at, code, nodeId, store, otherEdit, created, refused } = await frameOf(BLOCK, {
     round: 'gross.round',
   })
   const returned = nodeId('round')
   const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
   expect(target.insertion).toMatchObject({ kind: 'fromResult', binding: 'node1' })
-  // The code editor changes the line: the whole module is synchronized to the new text, and the
-  // line, which binds no name, is a new statement with a new expression. The old ones stay in the
-  // module, still saying the block is their parent.
-  await otherEdit((edit) => edit.syncToCode(code().replace('gross.round', 'gross.floor')))
+  // The code editor replaces the line: the whole module is synchronized to the new text, and the
+  // line, of which nothing is left, is a new statement with a new expression. The old ones stay in
+  // the module, still saying the block is their parent.
+  await otherEdit((edit) => edit.syncToCode(code().replace('gross.round', '7')))
   const before = code()
-  expect(before).toContain('gross.floor')
+  expect(before).not.toContain('gross.round')
   expect(() =>
     creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target),
   ).not.toThrow()
@@ -1856,6 +1856,28 @@ test('a draft made from the returned line that the code editor changed since is 
   expect(created).toEqual([])
   expect(refused).toEqual([
     'The value it was made from is no longer there: the function changed while the component was being written.',
+  ])
+})
+
+test('a draft made from the returned line is made from it as the code editor changed it since', async () => {
+  const { creation, at, code, nodeId, store, otherEdit, created, refused } = await frameOf(BLOCK, {
+    round: 'gross.round',
+  })
+  const returned = nodeId('round')
+  const target = creation.targetFrom(store.db.getNodeFirstOutputPort(returned), returned)
+  await otherEdit((edit) => edit.syncToCode(code().replace('gross.round', 'gross.floor')))
+  creation.createNodes([{ placement: at(60, 200), expression: 'node1.abs' }], undefined, target)
+  await nextTick()
+  expect(refused).toEqual([])
+  expect(created).toHaveLength(1)
+  const lines = code()
+    .split('\n')
+    .map((line) => line.trim())
+  const first = lines.indexOf('node1 = gross.floor')
+  expect(lines.slice(first, first + 3)).toEqual([
+    'node1 = gross.floor',
+    'node2 = node1.abs',
+    'node1',
   ])
 })
 

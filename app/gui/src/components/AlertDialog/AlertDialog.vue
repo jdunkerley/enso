@@ -3,8 +3,9 @@
  * @file A dialog that asks the user to confirm or cancel an action, on Reka UI's `AlertDialog`,
  * styled as a small `Dialog` with no close button.
  *
- * `role="alertdialog"`; it opens with focus on the confirm button, and cannot be dismissed by an
- * outside click or Escape: the user must choose. `onConfirm` and `onCancel` may return a promise;
+ * `role="alertdialog"`; it opens with focus on the confirm button, or on Cancel when confirming
+ * loses data (`losesData`), and cannot be dismissed by an outside click or Escape: the user must
+ * choose. `onConfirm` and `onCancel` may return a promise;
  * the dialog shows the confirm button loading until it settles, then closes. The answer is
  * submitted through a form (#84): if the callback fails, the dialog stays open and shows why under
  * the buttons, with the form's error message and `form-submit-error` test id (a JavaScript error,
@@ -51,6 +52,7 @@ const {
   confirm: confirmLabel,
   cancel: cancelLabel,
   isDestructive = false,
+  losesData = false,
   onConfirm,
   onCancel,
   canSubmitOffline = true,
@@ -64,6 +66,11 @@ const {
   cancel?: string | null | undefined
   /** Styles the confirm button as a delete. */
   isDestructive?: boolean | undefined
+  /**
+   * Confirming loses data for good (a delete, a reset): the dialog opens with the focus on Cancel,
+   * so that pressing Enter again does not confirm. Not for a step that can be taken back.
+   */
+  losesData?: boolean | undefined
   onConfirm?: (() => unknown) | undefined
   onCancel?: (() => unknown) | undefined
   /** Whether it may answer while offline. Defaults to `true`, unlike `useForm`'s `false`. */
@@ -80,7 +87,7 @@ const emit = defineEmits<{
 
 const { getText } = useText()
 
-// Focus returns to the opener on closing, as in `Dialog.vue`; it opens on the confirm button.
+// Focus returns to the opener on closing, as in `Dialog.vue`; see `focusAnswer` for opening.
 const slots = useSlots()
 const focus = useDialogFocus(open, () => slots.trigger != null)
 
@@ -108,12 +115,14 @@ async function respond(response: 'cancel' | 'confirm') {
 }
 
 /**
- * Focus the confirm button rather than Reka's default, the first focusable element. It is focused
- * as visibly focused, so the button shows its focused colour from the start.
+ * Focus the confirm button, or Cancel with `losesData`, rather than Reka's default, the first
+ * focusable element. It is focused as visibly focused, so the button shows it from the start.
  */
-function focusConfirm(event: Event) {
+function focusAnswer(event: Event) {
   const container = event.target instanceof Element ? event.target : document
-  const button = container.querySelector<HTMLElement>('[data-alert-dialog-confirm]')
+  const button = container.querySelector<HTMLElement>(
+    losesData ? '[data-alert-dialog-cancel]' : '[data-alert-dialog-confirm]',
+  )
   if (button != null) {
     event.preventDefault()
     button.focus({ focusVisible: true })
@@ -147,7 +156,7 @@ const styles = computed(() =>
             :class="`${styles.base()} ${DIALOG_MOTION({ type: 'modal' })}`"
             :data-testid="testId"
             @escapeKeyDown.prevent
-            @openAutoFocus="focusConfirm"
+            @openAutoFocus="focusAnswer"
             @closeAutoFocus="focus.onCloseAutoFocus"
           >
             <div class="w-full">
@@ -179,6 +188,7 @@ const styles = computed(() =>
                         :isDisabled="pending != null"
                         :isLoading="false"
                         testId="alert-dialog-cancel"
+                        data-alert-dialog-cancel
                         @press="respond('cancel')"
                       >
                         {{ cancelLabel ?? getText('cancel') }}

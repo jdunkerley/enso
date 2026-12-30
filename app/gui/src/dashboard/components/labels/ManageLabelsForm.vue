@@ -178,6 +178,7 @@ async function confirmDelete(label: Label) {
   const depth = modals.stack.value.length
   const answer = await modals.ask(ConfirmDeleteModal, {
     cannotUndo: true,
+    losesData: true,
     actionText: getText('deleteLabelActionText', label.value),
     actionButtonLabel: getText('delete'),
     onConfirm: () => deleteLabel(label),

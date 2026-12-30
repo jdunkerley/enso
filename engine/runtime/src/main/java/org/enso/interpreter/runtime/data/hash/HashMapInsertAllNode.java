@@ -30,7 +30,8 @@ public abstract class HashMapInsertAllNode extends Node {
    *
    * @param self A map to insert into.
    * @param container Either a map, or a list of pairs to insert into the map.
-   * @param maxItems Maximum number of items to insert into the map from the container.
+   * @param maxItems Maximum number of items to insert into the map from the container; an item
+   *     whose key the map already has does not count.
    */
   public abstract EnsoHashMap executeInsertAll(
       VirtualFrame frame, EnsoHashMap self, EnsoHashMap container, long maxItems);
@@ -67,8 +68,9 @@ public abstract class HashMapInsertAllNode extends Node {
         break;
       }
       var entry = otherEntriesIt.next();
+      var sizeBefore = mapBuilder.size();
       mapBuilder.put(frame, entry.key(), entry.value(), hashCodeNode, equalsNode);
-      itemsInserted++;
+      itemsInserted += mapBuilder.size() - sizeBefore;
     }
     return mapBuilder.build();
   }

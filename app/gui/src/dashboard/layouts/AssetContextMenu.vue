@@ -229,6 +229,8 @@ const entries = computed((): (ContextMenuEntry | false | null | undefined)[] => 
       doAction: () => {
         modals.closeAll()
         modals.open(ConfirmDeleteModal, {
+          // The local drive deletes the files; there is no trash.
+          losesData: true,
           actionText: getText(
             'deleteTheAssetTypeTitle',
             getText(backendModule.ASSET_TYPE_TO_TEXT_ID[asset.type]),

@@ -25,7 +25,6 @@ open module org.enso.runtime {
   requires org.enso.version.output;
 
   requires org.apache.commons.lang3;
-  requires org.apache.tika.core;
   requires org.slf4j;
   requires org.graalvm.polyglot;
   requires org.graalvm.truffle;

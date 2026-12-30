@@ -31,6 +31,7 @@ import org.enso.interpreter.runtime.data.vector.ArrayLikeAtNodeGen;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNodeGen;
 import org.enso.interpreter.runtime.error.PanicException;
+import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.library.dispatch.TypesLibrary;
 import org.enso.interpreter.runtime.state.State;
 
@@ -119,6 +120,7 @@ public final class WithWarnings extends EnsoObject {
   private static boolean isAcceptableValue(Object value) {
     assert value != null;
     assert !(value instanceof WithWarnings) : "Trying to double wrap WithWarnings " + value;
+    assert !(value instanceof PanicSentinel) : "Warnings would hide a panic: " + value;
     boolean goodValue =
         value instanceof TruffleObject
             || value instanceof Long
