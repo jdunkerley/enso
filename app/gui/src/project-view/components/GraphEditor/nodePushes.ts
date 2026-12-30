@@ -108,11 +108,8 @@ function pushAlong(
     let offset = 0
     if (!node.fixed)
       for (const { node: by, end } of pushers) {
-        if (!isInLine(dir, by, node) || pushDirection(by, node) !== dir) continue
-        const gap = pushGap(dir, by, node)
-        if (gap == null || isExempt(by, node)) continue
-        const need = end + gap - node.home[axis]
-        if (need <= EPS) continue
+        const need = pushNeed(dir, by, end, node)
+        if (need === 0 || isExempt(by, node)) continue
         pushes.push({ by: by.id, of: node.id, dir, need })
         offset = Math.max(offset, need)
       }
@@ -121,6 +118,22 @@ function pushAlong(
       pushers.push({ node, end: node.home[axis] + offset + node.size[axis] })
   }
   return { offsets, pushes }
+}
+
+/** How far `by`, which is drawn to end at `end`, pushes `of` from its home; 0: it does not. */
+function pushNeed(dir: PushDirection, by: PushNode, end: number, of: PushNode): number {
+  if (!isInLine(dir, by, of) || pushDirection(by, of) !== dir) return 0
+  const gap = pushGap(dir, by, of)
+  const need = gap == null ? 0 : end + gap - of.home[ALONG[dir]]
+  return need > EPS ? need : 0
+}
+
+/** How far `by`, drawn at `place`, pushes `of` from its home in this direction. */
+export function pushFrom(dir: PushDirection, by: PushNode, place: Point, of: PushNode): number {
+  const axis = ALONG[dir]
+  const isPusher = by.open || place[axis] > by.home[axis]
+  if (!isPusher || of.fixed || !isUsable(by) || !isUsable(of)) return 0
+  return pushNeed(dir, by, place[axis] + by.size[axis], of)
 }
 
 /** By their homes; of two at the same place the id decides, so that the pushes too come in one order. */

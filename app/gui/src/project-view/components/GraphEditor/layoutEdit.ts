@@ -10,6 +10,7 @@ import {
   isUsable,
   PUSH_GAP,
   pushesByTarget,
+  pushFrom,
   type Contact,
   type Point,
   type Push,
@@ -49,7 +50,7 @@ export function layoutEdit(
   if (!edit.changesAnything(placed)) return new Map()
   edit.place(placed)
   edit.forgetOpened()
-  if (placed.size > 0 || edit.closesAnything()) {
+  if (placed.size > 0 || edit.givesRoom()) {
     do edit.answerPushes()
     while (edit.settle())
     edit.goBack()
@@ -71,8 +72,9 @@ class LayoutEdit {
   private readonly fixedNow = new Set<string>()
   /** Of these, the nodes that the user moved, new ones not included. */
   private readonly moved = new Set<string>()
-  private drawn: ReadonlyMap<string, Point>
-  private pushes: readonly Push[]
+  /** The picture as {@link redraw} last made it. */
+  private drawn: ReadonlyMap<string, Point> = new Map()
+  private pushes: readonly Push[] = []
   /** {@link pushes} by the pushed node, once it is asked for. */
   private directions: ReturnType<typeof pushesByTarget> | undefined
 
@@ -82,8 +84,8 @@ class LayoutEdit {
     this.drawnBefore = picture.places
     this.pushesBefore = pushesByTarget(picture.pushes)
     this.original = after
-    this.nodes = byId(after)
-    ;({ places: this.drawn, pushes: this.pushes } = derivePushes(after))
+    // In the order of their ids: the result does not depend on the order they are given in.
+    this.nodes = byId(after.map(withoutNonsense).sort((a, b) => (a.id < b.id ? -1 : 1)))
   }
 
   /** Whether the edit moves, adds, removes, opens, closes or resizes a node. */
@@ -96,10 +98,11 @@ class LayoutEdit {
     })
   }
 
-  closesAnything(): boolean {
-    return [...this.before.values()].some(({ id, open }) => {
+  /** Whether the edit removes a node, or closes an open one or makes it smaller. */
+  givesRoom(): boolean {
+    return [...this.before.values()].some(({ id, open, size }) => {
       const now = this.nodes.get(id)
-      return !now || (open && !now.open)
+      return !now || (open && (!now.open || now.size.x < size.x || now.size.y < size.y))
     })
   }
 
@@ -112,7 +115,6 @@ class LayoutEdit {
       this.change(id, { home: rounded(place), contacts: [], earlier: undefined })
     }
     this.forgetContactsWith((id) => placed.has(id))
-    this.redraw()
   }
 
   /** A node that is opened makes room as one opened for the first time. */
@@ -148,9 +150,9 @@ class LayoutEdit {
    * where it was drawn, and that is its home now. Returns whether there was one.
    *
    * Settling a node changes the picture for those below it. To draw the graph again after each would
-   * take one round for every node of a long column, so a round goes on while each next node is out of
-   * place as well, and ends at the first that is not: that one, and those after it, are looked at again
-   * in the new picture.
+   * take one round for every node of a long column. So a round goes on, with each next node where the
+   * nodes settled before it leave it ({@link placeNow}), and ends at the first that is in place there:
+   * that one, and those after it, are looked at again in the new picture.
    */
   settle(): boolean {
     const carried = [...this.nodes.values()]
@@ -160,6 +162,7 @@ class LayoutEdit {
     this.drawn = drawn
     let settled = false
     for (const node of carried) {
+      if (settled) drawn.set(node.id, this.placeNow(node))
       if (!this.isOutOfPlace(node)) {
         if (settled) break
         continue
@@ -172,6 +175,19 @@ class LayoutEdit {
     }
     if (settled) this.redraw()
     return settled
+  }
+
+  /**
+   * Where the node is drawn, with all others where they are now. Almost what {@link redraw} would say:
+   * the nodes that push it are drawn above or left of it, and so have been looked at before.
+   */
+  private placeNow(node: PlacedNode): Point {
+    const offset = { down: 0, right: 0 }
+    for (const by of this.nodes.values())
+      for (const dir of ['down', 'right'] as const)
+        if (by.id !== node.id)
+          offset[dir] = Math.max(offset[dir], pushFrom(dir, by, this.drawn.get(by.id)!, node))
+    return { x: node.home.x + offset.right, y: node.home.y + offset.down }
   }
 
   /** Whether the edit draws the node somewhere else, though the user did not move it. */
@@ -263,9 +279,11 @@ class LayoutEdit {
   }
 
   private tryGoBack(id: string): boolean {
-    const saved = new Map(this.nodes)
     const { drawn, pushes } = this
-    const home = this.nodes.get(id)!.earlier!
+    const node = this.nodes.get(id)!
+    const home = node.earlier!
+    if (this.cannotGoBack(node, home)) return false
+    const saved = new Map(this.nodes)
     this.change(id, { home, contacts: [], earlier: undefined })
     this.forgetContactsWith((other) => other === id)
     this.redraw()
@@ -274,6 +292,35 @@ class LayoutEdit {
     this.drawn = drawn
     this.pushes = pushes
     this.directions = undefined
+    return false
+  }
+
+  /**
+   * A quick answer for most of the nodes that cannot return, without drawing the graph for each: at
+   * `home` it would be pushed away again, or lie on something. It looks at the nodes that surely stay
+   * where they are:
+   * - What pushes the node down from `home` has a higher home, so the node cannot push that down. When
+   *   that is not pushed down now, it is not pushed down without the node either.
+   * - A closed node at home pushes nothing: nothing that is at home moves when it returns, and when it
+   *   is at home now as well, nothing at all does.
+   */
+  private cannotGoBack(node: PlacedNode, home: Point): boolean {
+    const drawn = this.drawn.get(node.id)!
+    if (isSamePlace(home, drawn)) return false
+    const movesNoOther = !node.open && isSamePoint(node.home, drawn)
+    const returning = { ...node, home, contacts: [] }
+    for (const other of this.nodes.values()) {
+      if (other.id === node.id) continue
+      const place = this.drawn.get(other.id)!
+      const stays = movesNoOther || (!node.open && isSamePoint(other.home, place))
+      if (
+        (stays || place.y === other.home.y) &&
+        pushFrom('down', other, place, returning) >= TOLERANCE
+      )
+        return true
+      if (stays && pushFrom('right', other, place, returning) >= TOLERANCE) return true
+      if (stays && overlap(node, home, other, place)) return true
+    }
     return false
   }
 
@@ -351,6 +398,18 @@ function byId(nodes: readonly PlacedNode[]): Map<string, PlacedNode> {
   return new Map(nodes.map((node) => [node.id, node]))
 }
 
+/** Without an earlier home that is no place, and without a contact with itself. */
+function withoutNonsense(node: PlacedNode): PlacedNode {
+  const { id, contacts, earlier } = node
+  const isPlace = earlier && Number.isFinite(earlier.x) && Number.isFinite(earlier.y)
+  if ((!earlier || isPlace) && !contacts?.some((contact) => contact.id === id)) return node
+  return {
+    ...node,
+    contacts: contacts?.filter((contact) => contact.id !== id),
+    earlier: isPlace ? earlier : undefined,
+  }
+}
+
 function rounded({ x, y }: Point): Point {
   return { x: Math.round(x), y: Math.round(y) }
 }
@@ -381,11 +440,17 @@ function overlap(a: PushNode, atA: Point, b: PushNode, atB: Point): boolean {
   )
 }
 
-/** Whether a node that goes from `from` to `to` changes sides with another one in its column. */
+/** Whether a node that goes from `from` to `to` changes sides with another in its column or its row. */
 function passes(node: PushNode, from: Point, to: Point, other: PushNode, at: Point): boolean {
-  const sharesColumn = ({ x }: Point) => x < at.x + other.size.x && at.x < x + node.size.x
-  if (!sharesColumn(from) || !sharesColumn(to)) return false
-  const isAbove = ({ y }: Point) => y + node.bare.y <= at.y
-  const isBelow = ({ y }: Point) => y >= at.y + other.bare.y
-  return (isAbove(from) && isBelow(to)) || (isBelow(from) && isAbove(to))
+  return passesAlong('y', 'x') || passesAlong('x', 'y')
+
+  function passesAlong(axis: 'x' | 'y', across: 'x' | 'y') {
+    const isInLine = (place: Point) =>
+      place[across] < at[across] + other.size[across] &&
+      at[across] < place[across] + node.size[across]
+    if (!isInLine(from) || !isInLine(to)) return false
+    const isBefore = (place: Point) => place[axis] + node.bare[axis] <= at[axis]
+    const isAfter = (place: Point) => place[axis] >= at[axis] + other.bare[axis]
+    return (isBefore(from) && isAfter(to)) || (isAfter(from) && isBefore(to))
+  }
 }
