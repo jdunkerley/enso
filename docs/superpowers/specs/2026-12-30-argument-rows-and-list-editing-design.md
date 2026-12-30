@@ -4,10 +4,10 @@ Tickets: #879 (a node's arguments laid out one per row) and #880 (editing longer
 vectors). One design, because one idea serves both: **an arrow opens a call or a
 list into rows**.
 
-Status: the owner chose the look from mock-ups on 2026-12-30. Binding from
-those: the solid block, edges arriving from the left, and `… +9` after three
-items on a closed node. The points under "To confirm in review" were decided
-while writing this and were not in the mock-ups.
+Status: approved by the owner on 2026-12-30, from mock-ups and then this text.
+Binding from the mock-ups: the solid block, edges arriving from the left, and
+`… +9` after three items on a closed node. "Confirmed in review" lists what the
+mock-ups did not show.
 
 ## Why
 
@@ -213,7 +213,9 @@ Each step is a PR of its own, with screenshots, and waits for the owner's test.
 - Filtering or sorting the items of a list.
 - Dropping an edge on a row in the pop-up.
 
-## To confirm in review
+## Confirmed in review
+
+Not in the mock-ups; the owner agreed to all six on 2026-12-30.
 
 1. The arrow on a closed node shows only while the node is selected, except on a
    cut list. The mock-up drew it always.
