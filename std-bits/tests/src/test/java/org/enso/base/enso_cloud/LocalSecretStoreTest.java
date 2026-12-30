@@ -130,6 +130,209 @@ public class LocalSecretStoreTest {
   }
 
   @Test
+  public void updateKeepsTheCreationTime() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("a", "1");
+    var later = Clock.fixed(Instant.parse("2027-01-02T03:04:05Z"), ZoneOffset.UTC);
+    new LocalSecretStore(file, LocalSecretStore.decodeKey(FIXTURE_KEY), later).update("a", "2");
+    var entry =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(Files.readString(file))
+            .path("secrets")
+            .path("a");
+    assertEquals("2026-10-18T14:02:11Z", entry.path("created").asText());
+    assertEquals("2027-01-02T03:04:05Z", entry.path("updated").asText());
+  }
+
+  @Test
+  public void deleteOfAMissingNameLeavesTheFile() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var s = store(file, FIXTURE_KEY);
+    s.create("a", "1");
+    var before = Files.readString(file);
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.delete("missing")).kind());
+    assertEquals(before, Files.readString(file));
+    assertFalse(Files.exists(file.resolveSibling("secrets.json.lock")));
+  }
+
+  @Test
+  public void updateAndDeleteWithNoFileCreateNothing() throws Exception {
+    var directory = tmp.getRoot().toPath().resolve("enso");
+    var s = store(directory.resolve("secrets.json"), FIXTURE_KEY);
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.update("a", "1")).kind());
+    assertEquals(
+        LocalSecretException.Kind.NOT_FOUND,
+        assertThrows(LocalSecretException.class, () -> s.delete("a")).kind());
+    assertFalse(Files.exists(directory));
+  }
+
+  @Test
+  public void anInterruptedThreadStillSaves() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var lock = file.resolveSibling("secrets.json.lock");
+    for (var name : List.of("plain", "past-a-stale-lock")) {
+      if (name.startsWith("past")) {
+        Files.writeString(lock, "a stalled writer");
+        Files.setLastModifiedTime(
+            lock, java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(60)));
+      }
+      Thread.currentThread().interrupt();
+      try {
+        store(file, FIXTURE_KEY).create(name, "v");
+        assertTrue(name, Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
+    }
+    assertEquals(List.of("past-a-stale-lock", "plain"), store(file, FIXTURE_KEY).list());
+    assertFalse(Files.exists(lock));
+  }
+
+  @Test
+  public void textAfterTheObjectIsRefused() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var text = "{\"version\": 1, \"secrets\": {}} hunter2-made-up";
+    Files.writeString(file, text);
+    var error =
+        assertThrows(java.io.IOException.class, () -> store(file, FIXTURE_KEY).create("a", "v"));
+    assertEquals("The secrets file is not valid JSON: " + file, error.getMessage());
+    assertEquals(text, Files.readString(file));
+  }
+
+  @Test
+  public void theOtherValidationErrorsNameTheFile() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    Files.writeString(file, "[]");
+    assertEquals(
+        "The local secrets file is not a JSON object: " + file,
+        assertThrows(java.io.IOException.class, () -> store(file, FIXTURE_KEY).list())
+            .getMessage());
+    Files.writeString(file, "{\"version\": 2, \"secrets\": {}}");
+    assertEquals(
+        "The local secrets file was written by a newer version of Enso: " + file,
+        assertThrows(LocalSecretException.class, () -> store(file, FIXTURE_KEY).list())
+            .getMessage());
+  }
+
+  @Test
+  public void aFailedCheckIsNotHiddenByAFailedCleanUp() throws Exception {
+    var directory = tmp.newFolder("masked").toPath();
+    var file = directory.resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("first", "1");
+    var s = store(file, FIXTURE_KEY);
+    s.lockFiles =
+        new SecretsLockFile.FileCalls() {
+          @Override
+          public String read(Path path) throws java.io.IOException {
+            // The check reads the lock with the temporary file written: make that one
+            // impossible to delete, a folder that is not empty.
+            try (var beside = Files.list(directory)) {
+              var temporary =
+                  beside
+                      .filter(p -> p.toString().endsWith(".tmp") && Files.isRegularFile(p))
+                      .findFirst();
+              if (temporary.isPresent()) {
+                Files.delete(temporary.get());
+                Files.createDirectory(temporary.get());
+                Files.createFile(temporary.get().resolve("held"));
+                return "the next writer";
+              }
+            }
+            return SecretsLockFile.FileCalls.super.read(path);
+          }
+        };
+    var error = assertThrows(java.io.IOException.class, () -> s.create("a", "v"));
+    assertTrue(error.getMessage(), error.getMessage().startsWith("Could not lock "));
+    assertEquals(1, error.getSuppressed().length);
+  }
+
+  @Test
+  public void temporaryFilesAKilledWriterLeftAreRemovedByAWrite() throws Exception {
+    var directory = tmp.newFolder("left").toPath();
+    var file = directory.resolve("secrets.json");
+    var left = directory.resolve("secrets.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp");
+    // What versions before this one named it.
+    var shared = directory.resolve("secrets.json.tmp");
+    var fresh = directory.resolve("secrets.json.7c9e6679-7425-40de-944b-e07fc1f90ae7.tmp");
+    var another = directory.resolve("secrets.json.backup.tmp");
+    for (var written : List.of(left, shared, fresh, another)) {
+      Files.writeString(written, "");
+    }
+    for (var old : List.of(left, shared, another)) {
+      Files.setLastModifiedTime(
+          old, java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(60)));
+    }
+    store(file, FIXTURE_KEY).create("a", "v");
+    assertFalse(Files.exists(left));
+    assertFalse(Files.exists(shared));
+    assertTrue(Files.exists(fresh));
+    assertTrue(Files.exists(another));
+  }
+
+  @Test
+  public void aFileThatIsNotJsonIsReportedWithoutQuotingIt() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    // Made up: what a wrong ENSO_SECRETS_FILE might point at.
+    Files.writeString(file, "hunter2-made-up");
+    var s = store(file, FIXTURE_KEY);
+    for (var call :
+        List.<org.junit.function.ThrowingRunnable>of(
+            s::list, () -> s.read("a"), () -> s.create("a", "v"), () -> s.delete("a"))) {
+      var error = assertThrows(java.io.IOException.class, call);
+      assertEquals("The secrets file is not valid JSON: " + file, error.getMessage());
+      assertNull(error.getCause());
+    }
+    assertEquals("hunter2-made-up", Files.readString(file));
+  }
+
+  /*
+   * The interleaving: the writer takes the lock, stalls for over 30 s and is taken over; it must
+   * not then replace the file. The clock is read under the lock, so it stands for the stall.
+   */
+  @Test
+  public void aWriterWhoseLockWasTakenOverBeforeItCommittedWritesNothing() throws Exception {
+    var directory = tmp.newFolder("taken").toPath();
+    var file = directory.resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("first", "1");
+    var before = Files.readString(file);
+    var lock = directory.resolve("secrets.json.lock");
+    var takenOver =
+        new Clock() {
+          @Override
+          public Instant instant() {
+            try {
+              Files.writeString(lock, "the next writer");
+            } catch (java.io.IOException e) {
+              throw new java.io.UncheckedIOException(e);
+            }
+            return clock.instant();
+          }
+
+          @Override
+          public ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(ZoneId zone) {
+            return this;
+          }
+        };
+    var s = new LocalSecretStore(file, LocalSecretStore.decodeKey(FIXTURE_KEY), takenOver);
+    var error = assertThrows(java.io.IOException.class, () -> s.create("a", "v"));
+    assertTrue(error.getMessage(), error.getMessage().startsWith("Could not lock "));
+    assertEquals(before, Files.readString(file));
+    assertEquals("the next writer", Files.readString(lock));
+    try (var left = Files.list(directory)) {
+      assertEquals(2, left.count());
+    }
+  }
+
+  @Test
   public void aStaleLockIsTakenOver() throws Exception {
     var file = tmp.getRoot().toPath().resolve("secrets.json");
     var lock = file.resolveSibling("secrets.json.lock");

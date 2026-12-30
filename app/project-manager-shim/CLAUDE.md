@@ -676,16 +676,26 @@ before `spawn`, at the child's `spawn` event) and `OpenedProject.close` around
 ## Local secrets (`src/localSecrets/`)
 
 `LocalSecrets` is the Node side of `~/.enso/secrets.json` (`ENSO_SECRETS_FILE`
-overrides), byte-for-byte compatible with the engine's Java `LocalSecretStore`.
-The format, crypto (AES-256-GCM, AAD = name), lock file (`<file>.lock`) and
-error kinds are specified in
+overrides), sharing the file with the engine's Java `LocalSecretStore` (the same
+layout, but not byte for byte: an empty `secrets` is `{}` here and `{ }` from
+Jackson). The format, crypto (AES-256-GCM, AAD = name), lock file
+(`<file>.lock`, `lockFile.ts`, Note [The Secrets Lock], which the Java
+`SecretsLockFile` mirrors) and error kinds are specified in
 `docs/superpowers/specs/2026-10-18-local-secrets-design.md`; the fixtures in
 `test/fixtures/local-secrets/` pin the compatibility in both directions.
 
 - It never returns a decrypted value. `readValueForTests` (in `crypto.ts`, not
   re-exported) is for tests only.
 - Writes take the in-process `serialised` queue and the cross-process lock file,
-  re-read inside the lock, and write `<file>.tmp` then rename.
+  re-read inside the lock, write a temporary file of their own
+  (`<file>.<uuid>.tmp`), check the lock is still theirs and rename it over the
+  file. Each write also removes temporary files a killed writer left (over 30 s
+  old; Reset removes all). Never quote the file's contents in an error: it
+  reaches the log and the GUI (`ENSO_SECRETS_FILE` may point at anything).
+- Reads take neither, except that a key that does not fit the file is read
+  again, with the file, in the queue: a rotation changes one and then the other.
+- The races are tested in `__tests__/interleavings.test.ts`, which holds a file
+  system call to fix the order.
 - `rotate(oldKey, newKey)` (Electron main only) decrypts everything before
   writing anything, under one hold of the lock; a wrong old key is `WRONG_KEY`
   with the file untouched.

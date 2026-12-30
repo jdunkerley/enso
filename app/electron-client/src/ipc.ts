@@ -85,4 +85,9 @@ export enum Channel {
    * project is running, and when the key comes from `ENSO_SECRETS_KEY`.
    */
   secretsRotate = 'secrets-rotate',
+  /**
+   * Renderer → main: read the keychain again after it could not be read. Resolves whether or not
+   * it could be read this time; the shim's `secrets/status` says which.
+   */
+  secretsRetry = 'secrets-retry',
 }

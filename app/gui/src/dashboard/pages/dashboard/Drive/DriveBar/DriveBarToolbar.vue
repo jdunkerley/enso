@@ -30,7 +30,6 @@ import { useToasts } from '$/providers/toasts'
 import type AssetQuery from '$/utils/AssetQuery'
 import { downloadAssetsMutationOptions } from '$/utils/driveMutations'
 import { isProjectId } from 'enso-common/src/services/Backend'
-import { getMessageOrToString } from 'enso-common/src/utilities/errors'
 import { readUserSelectedFile } from 'enso-common/src/utilities/file'
 import { computed, shallowRef } from 'vue'
 import PasteStatus from './PasteStatus.vue'
@@ -94,7 +93,6 @@ function openNewSecret() {
               { component: NewSecretToast, props: { path } },
               { type: 'success', autoClose: 10_000 },
             ),
-          onError: (error: unknown) => toasts.show(getMessageOrToString(error), { type: 'error' }),
         },
       ),
   })

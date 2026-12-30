@@ -95,6 +95,11 @@ export interface SecretsApi {
    * `ENSO_SECRETS_KEY`.
    */
   readonly rotate: () => Promise<void>
+  /**
+   * Read the keychain again after it could not be read. Resolves whether or not it could be read
+   * this time; the shim's status says which. Deletes nothing.
+   */
+  readonly retry: () => Promise<void>
 }
 
 /** The JDK AOT cache's training at this launch; see `app/electron-client/src/jvmAotIpc.ts`. */

@@ -273,7 +273,7 @@
   "secretValuePlaceholder": "Enter the value of the secret",
   "credentialTypeLabel": "Credential type",
   "datalinkNamePlaceholder": "Enter the name of the Datalink",
-  "datalinkNewSecret": "New secret…",
+  "newSecretItem": "New secret…",
   "sendLink": "Send link",
   "emailLabel": "Email",
   "projectName": "Project name",

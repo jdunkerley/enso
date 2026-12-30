@@ -160,6 +160,7 @@ const secrets: ElectronApi['secrets'] = {
   copyKey: () => electron.ipcRenderer.invoke(ipc.Channel.secretsCopyKey),
   reset: () => electron.ipcRenderer.invoke(ipc.Channel.secretsReset),
   rotate: () => electron.ipcRenderer.invoke(ipc.Channel.secretsRotate),
+  retry: () => electron.ipcRenderer.invoke(ipc.Channel.secretsRetry),
 }
 
 const mcp: ElectronApi['mcp'] = {
