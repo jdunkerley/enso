@@ -1,3 +1,4 @@
+import { waitForAnimationsToSettle } from 'integration-test/accessibility'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
   clearMockExecutionContexts,
@@ -1118,6 +1119,10 @@ test.describe('Function frames: layout', () => {
     await expect(visualization).toBeVisible()
     // Selected by the click, the node has its arrow, and is wider for it.
     await expect(result.getByTestId('toggle-argument-rows')).toBeVisible()
+    await waitForAnimationsToSettle(page)
+    await expect
+      .poll(async () => Math.round((await box(visualization)).width - (await box(result)).width))
+      .toBe(0)
     const narrow = await box(visualization)
     // The handle's part inside the visualization (the rest is clipped by it).
     const grab = { x: narrow.x + narrow.width - 2, y: narrow.y + narrow.height / 2 }
