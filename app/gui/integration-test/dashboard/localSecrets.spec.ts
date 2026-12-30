@@ -42,6 +42,31 @@ test.describe('a key over a year old', () => {
   })
 })
 
+test.describe('a key that is not there', () => {
+  test.use({
+    setupApi: {
+      local: (api) => {
+        api.secrets.names = ['db-password']
+        api.secrets.keyMissing = true
+      },
+    },
+  })
+
+  test('is not reset by Enter on the confirmation', async ({ drivePage, page }) => {
+    await drivePage
+    await page.keyboard.press('ControlOrMeta+,')
+    await section(page).getByRole('button', { name: TEXT.secretsReset }).click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog.getByRole('button', { name: TEXT.cancel })).toBeFocused()
+    await screenshot(page, 'reset-confirm', dialog)
+
+    await page.keyboard.press('Enter')
+
+    await expect(dialog).toHaveCount(0)
+    await expect(section(page).getByText(TEXT.secretsKeyMissing)).toBeVisible()
+  })
+})
+
 test.describe('a keychain that cannot be read', () => {
   test.use({
     setupApi: {

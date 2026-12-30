@@ -36,7 +36,9 @@ function fileIdentity(stat: fsSync.BigIntStats): string {
  * again at offset 0. Lines appended to the old file between the last read and the roll-over are not
  * read here; they are in the rolled archive.
  *
- * The file is opened only for each read, never held open, so the engine can rename it on Windows.
+ * The file is opened for each read and closed after it. What tells whether it was rolled over, and
+ * what is read, come from that one handle, so a roll-over meanwhile cannot mix two files. The engine
+ * can still rename the file on Windows while it is open.
  */
 export class LogFileTailer {
   private offset = 0
@@ -143,24 +145,24 @@ export class LogFileTailer {
   }
 
   private async readFile(): Promise<void> {
-    let stat: fsSync.BigIntStats
+    let handle: fs.FileHandle
     try {
-      stat = await fs.stat(this.file, { bigint: true })
+      handle = await fs.open(this.file, 'r')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
-    const identity = fileIdentity(stat)
-    const size = Number(stat.size)
-    if (this.identity != null && (identity !== this.identity || size < this.offset)) {
-      // Rolled over: what is left of the old file's last line is all of it we will read.
-      this.emit(this.splitter.flush())
-      this.offset = 0
-    }
-    this.identity = identity
-    if (size <= this.offset) return
-    const handle = await fs.open(this.file, 'r')
     try {
+      const stat = await handle.stat({ bigint: true })
+      const identity = fileIdentity(stat)
+      const size = Number(stat.size)
+      if (this.identity != null && (identity !== this.identity || size < this.offset)) {
+        // Rolled over: what is left of the old file's last line is all of it we will read.
+        this.emit(this.splitter.flush())
+        this.offset = 0
+      }
+      this.identity = identity
+      if (size <= this.offset) return
       const buffer = Buffer.alloc(READ_CHUNK_BYTES)
       while (this.offset < size) {
         const length = Math.min(buffer.length, size - this.offset)

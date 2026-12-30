@@ -266,6 +266,7 @@ describe('KeyboardShortcutsSettingsSection', () => {
     await flushPromises()
     const dialog = required(document.querySelector<HTMLElement>('[role="alertdialog"]'))
     expect(dialog.textContent).toContain(getText('resetAllKeyboardShortcuts'))
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('alert-dialog-cancel')
     await user.click(
       required(dialog.querySelector<HTMLElement>('[data-testid="alert-dialog-confirm"]')),
     )

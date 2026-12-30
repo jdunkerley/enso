@@ -190,6 +190,7 @@ function changeValue(name: string) {
 async function askDelete(name: string) {
   const answer = await modals.ask(ConfirmDeleteModal, {
     cannotUndo: true,
+    losesData: true,
     actionText: getText('secretsDeleteActionText', name),
     actionButtonLabel: getText('delete'),
   })
@@ -224,6 +225,7 @@ async function retryKeychain() {
 async function askReset() {
   const damaged = status.value?.state === 'damaged'
   const answer = await modals.ask(ConfirmDeleteModal, {
+    losesData: true,
     cannotUndo: true,
     actionText: getText(damaged ? 'secretsResetDamagedActionText' : 'secretsResetActionText'),
     actionButtonLabel: getText('secretsReset'),
