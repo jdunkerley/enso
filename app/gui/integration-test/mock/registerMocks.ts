@@ -24,6 +24,11 @@ export interface RegisterMocksOptions {
    * load; `idle` (nothing trains) by default. A spec changes it with {@link setJvmAotTrainingStatus}.
    */
   readonly jvmAotTrainingStatus?: JvmAotTrainingStatus
+  /**
+   * Whether the page has the local secrets key's calls (`window.api.secrets`), as the desktop app
+   * does. Its Secrets settings and **New secret** button are only there with them.
+   */
+  readonly secretsApi?: boolean
 }
 
 /** Broadcast a new training status from the mocked Electron API, as Electron main does. */
@@ -45,7 +50,7 @@ export async function registerMocks(
     mockDate(page),
     mockUnneededUrls(page),
     mockFeatureFlags(page, featureFlags),
-    mockElectronApi(page, options.jvmAotTrainingStatus ?? 'idle'),
+    mockElectronApi(page, options.jvmAotTrainingStatus ?? 'idle', options.secretsApi ?? false),
     addMockClipboardInitScript(page),
   ])
 }
@@ -78,10 +83,24 @@ async function mockFeatureFlags(page: Page, featureFlags: Partial<FeatureFlags>)
 }
 
 // Mock FileBrowserApi that is usually provided by Electron.
-async function mockElectronApi(page: Page, jvmAotTrainingStatus: JvmAotTrainingStatus) {
+async function mockElectronApi(
+  page: Page,
+  jvmAotTrainingStatus: JvmAotTrainingStatus,
+  secretsApi: boolean,
+) {
   await test.step('Mock electron API', () => {
     return page.addInitScript(
-      ({ jvmAotTrainingStatus }) => {
+      ({ jvmAotTrainingStatus, secretsApi }) => {
+        // The secrets key's calls; `mockLocalApi` keeps the state they change.
+        const secretsCall = async (name: string, body?: string) =>
+          void (await fetch(`/api/mock-secrets/${name}`, { method: 'POST', body: body ?? null }))
+        const secrets = {
+          copyKey: () => Promise.resolve(true),
+          reset: () => secretsCall('reset'),
+          // The page's clock is not the mock server's (`mockDate`), so it sends the time.
+          rotate: () => secretsCall('rotate', new Date().toISOString()),
+          retry: () => secretsCall('retry'),
+        }
         Object.defineProperty(window, 'api', {
           value: {
             navigation: {
@@ -99,6 +118,7 @@ async function mockElectronApi(page: Page, jvmAotTrainingStatus: JvmAotTrainingS
             projectManagement: {
               setOpenProjectHandler: () => {},
             },
+            ...(secretsApi ? { secrets } : {}),
             versionInfo: {
               version: 'MOCK-version',
               build: 'MOCK-build',
@@ -237,7 +257,7 @@ async function mockElectronApi(page: Page, jvmAotTrainingStatus: JvmAotTrainingS
           }, // satisfies import('$/electronApi').ElectronApi,
         })
       },
-      { jvmAotTrainingStatus },
+      { jvmAotTrainingStatus, secretsApi },
     )
   })
 }

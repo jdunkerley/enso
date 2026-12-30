@@ -185,7 +185,7 @@ export class EngineTrainer implements Trainer {
     const ensoExecutable = this.options.ensoExecutable
     let engine: Engine | undefined
     const onAbort = () => {
-      if (engine) killTree(engine.child, 'JDK AOT cache')
+      if (engine) void killTree(engine.child, 'JDK AOT cache')
     }
     signal.addEventListener('abort', onAbort)
     try {
@@ -310,7 +310,7 @@ export class EngineTrainer implements Trainer {
       await renameWithRetry(temporary, output)
     } catch (error) {
       if (engine) {
-        killTree(engine.child, 'JDK AOT cache')
+        void killTree(engine.child, 'JDK AOT cache')
         await this.waitForExit(engine, 10_000)
       }
       await fs

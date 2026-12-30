@@ -295,10 +295,16 @@ runs:
     # parser first, which installed the toolchain; `setup-build-scripts` runs no scripts, so this
     # step installs it once (rustup 1.28+ reads `rust-toolchain.toml`) before the job's first sbt
     # call. It leaves rustup itself as the runner image has it (`--no-self-update`).
+    # On Linux `generateRustParserLib` in `build.sbt` runs `rustup target add` for the static musl target,
+    # beside tasks that call `cargo` and find a half-changed installation ("unsupported metadata
+    # version in existing installation", then "Cargo isn't installed!"), so that target is added here
+    # too: sbt's own call then changes nothing.
     - if: inputs.rust == 'true'
       name: Install the Rust toolchain
       shell: bash
-      run: rustup toolchain install --no-self-update
+      run: |-
+        rustup toolchain install --no-self-update
+        if [ "$RUNNER_OS" = Linux ]; then rustup target add x86_64-unknown-linux-musl; fi
     - name: Check the toolchain
       shell: bash
       env:

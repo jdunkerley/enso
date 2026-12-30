@@ -13,6 +13,7 @@ import {
   SECRET_PATH_PREFIX,
   type SecretsErrorKind,
 } from '../index.js'
+import { withLockFile } from '../lockFile.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..')
 const JAVA_FIXTURE = path.join(REPO_ROOT, 'test/fixtures/local-secrets/java-written.json')
@@ -135,6 +136,25 @@ describe('writing', () => {
     await storeFor(FIXTURE_KEY).create('a', 'b')
     await expect(fs.access(lock)).rejects.toThrow()
     expect((await storeFor(FIXTURE_KEY).list()).map((s) => s.name)).toEqual(['a'])
+  })
+
+  test('a takeover file left by a crash does not keep a stale lock in place', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    const old = new Date(Date.now() - 60_000)
+    for (const left of [`${file}.lock`, `${file}.lock.takeover`]) {
+      await fs.writeFile(left, '')
+      await fs.utimes(left, old, old)
+    }
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    expect(await fs.readdir(path.dirname(file))).toEqual(['secrets.json'])
+  })
+
+  test("a writer whose lock was taken over leaves the next writer's lock", async () => {
+    const lock = `${file}.lock`
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    // As after a stall of over 30 s: by the release, the lock holds another writer's token.
+    await withLockFile(lock, () => fs.writeFile(lock, 'the next writer'))
+    expect(await fs.readFile(lock, 'utf8')).toBe('the next writer')
   })
 
   test('concurrent writers lose nothing', async () => {
@@ -263,6 +283,49 @@ describe('errors', () => {
     await expectKind(store.status(), 'NEWER_VERSION')
     await expectKind(store.create('a', 'b'), 'NEWER_VERSION')
   })
+})
+
+test('a file that is not an object, or of a newer version, is reported with its path', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, '[]')
+  await expect(storeFor(FIXTURE_KEY).list()).rejects.toThrow(
+    `The local secrets file is not a JSON object: ${file}`,
+  )
+  await fs.writeFile(file, JSON.stringify({ version: 2, secrets: {} }))
+  await expect(storeFor(FIXTURE_KEY).list()).rejects.toThrow(
+    `The local secrets file was written by a newer version of Enso: ${file}`,
+  )
+})
+
+test('a file with more after its object is refused, and left as it is', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  const text = '{"version": 1, "secrets": {}} hunter2-made-up'
+  await fs.writeFile(file, text)
+  await expect(storeFor(FIXTURE_KEY).create('a', 'v')).rejects.toThrow(
+    `The secrets file is not valid JSON: ${file}`,
+  )
+  expect(await fs.readFile(file, 'utf8')).toBe(text)
+})
+
+test('a file that is not JSON is reported without quoting it', async () => {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  // Made up: what a wrong `ENSO_SECRETS_FILE` might point at.
+  await fs.writeFile(file, 'hunter2-made-up')
+  const store = storeFor(FIXTURE_KEY)
+  for (const call of [
+    () => store.list(),
+    () => store.status(),
+    () => store.create('a', 'v'),
+    () => store.update('a', 'v'),
+    () => store.delete('a'),
+    () => store.fileKeyId(),
+    () => store.rotate(FIXTURE_KEY, OTHER_KEY),
+  ]) {
+    const error = (await rejection(call())) as Error
+    expect(error.message).toBe(`The secrets file is not valid JSON: ${file}`)
+    expect(error.cause).toBeUndefined()
+  }
+  expect(await fs.readFile(file, 'utf8')).toBe('hunter2-made-up')
 })
 
 describe('status', () => {

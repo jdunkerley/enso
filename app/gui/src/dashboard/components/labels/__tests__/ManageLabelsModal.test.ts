@@ -272,6 +272,7 @@ describe('ManageLabelsModal', () => {
     const confirm = required(document.querySelector('[role="alertdialog"]'))
     expect(confirm.textContent).toContain(getText('deleteLabelActionText', 'beta'))
     expect(confirm.textContent).toContain('cannot be undone')
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('alert-dialog-cancel')
     await user.click(
       required(document.querySelector<HTMLElement>('[data-testid="alert-dialog-confirm"]')),
     )

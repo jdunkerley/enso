@@ -160,15 +160,19 @@ desktop binary (AppImage/DMG/exe + installer).
   started with, and run one at a time. The spare engine (which they do not
   count) holds the old key too, so each refreshes it afterwards
   (`afterKeyChange`, in a `finally`; not when refused). Status comes from the
-  shim's `secrets/status` route, not IPC. Use
+  shim's `secrets/status` route, not IPC. While the keychain could not be read
+  (`unavailable`), IPC `secrets.retry` (Settings' **Try again**) runs
+  `initialise()` again; it never deletes, and only logs a failure. Use
   `new Entry('Enso', account, { linux: { store: 'secret-service' } })`, never
   `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
   credential), and without the pinned Linux store the default falls back to the
   kernel keyring, which the engine cannot read. The module is loaded lazily
   (`lazyKeyringEntries`, a dynamic `import()` that esbuild inlines), so a native
   module that fails to load only leaves the app without a key; keep it out of
-  any top-level `import`. Tests use a fake keyring only: never touch the real
-  `Enso` / `secrets-key` item.
+  any top-level `import`. A failed load is not remembered, but the bundle keeps
+  a CommonJS module that threw, so in the packaged app only a restart loads it
+  again. Tests use a fake keyring only: never touch the real `Enso` /
+  `secrets-key` item.
 
 ## Build
 

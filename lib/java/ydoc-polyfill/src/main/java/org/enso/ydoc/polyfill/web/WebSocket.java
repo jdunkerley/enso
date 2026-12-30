@@ -1,5 +1,6 @@
 package org.enso.ydoc.polyfill.web;
 
+import io.helidon.common.Size;
 import io.helidon.common.buffers.BufferData;
 import io.helidon.http.DirectHandler;
 import io.helidon.http.HeaderNames;
@@ -12,7 +13,11 @@ import io.helidon.webclient.websocket.WsClient;
 import io.helidon.webclient.websocket.WsClientProtocolConfig;
 import io.helidon.webserver.WebServer;
 import io.helidon.webserver.http.HttpRouting;
+import io.helidon.webserver.http1.Http1Config;
+import io.helidon.webserver.http1.Http1ConnectionSelector;
+import io.helidon.webserver.websocket.WsConfig;
 import io.helidon.webserver.websocket.WsRouting;
+import io.helidon.webserver.websocket.WsUpgrader;
 import io.helidon.websocket.WsCloseCodes;
 import io.helidon.websocket.WsListener;
 import io.helidon.websocket.WsSession;
@@ -55,6 +60,9 @@ final class WebSocket implements ProxyExecutable {
 
   private static final String SOCKET_CLOSED_REASON = "Socket closed";
   private static final String WEBSOCKET_JS = "websocket.js";
+
+  // `ws` accepts up to 100 MiB (`maxPayload`); Helidon's client stops at 1 MiB unless told.
+  private static final Size MAX_CLIENT_FRAME = Size.create(100, Size.Unit.MIB);
 
   private final ScheduledExecutorService executor;
 
@@ -102,7 +110,7 @@ final class WebSocket implements ProxyExecutable {
           throw new IllegalStateException("Illegal URL", ex);
         }
 
-        var protocolConfig = WsClientProtocolConfig.builder();
+        var protocolConfig = WsClientProtocolConfig.builder().maxFrameSize(MAX_CLIENT_FRAME);
         if (protocols != null) {
           protocolConfig.subProtocols(List.of(protocols));
         }
@@ -172,11 +180,18 @@ final class WebSocket implements ProxyExecutable {
 
         var httpRouting = HttpRouting.builder().route(Method.GET, "_health", () -> "OK");
 
+        var http1 =
+            Http1ConnectionSelector.builder()
+                .config(Http1Config.create())
+                .addUpgrader(new AnyOriginUpgrader())
+                .build();
+
         yield WebServer.builder()
             .host(host)
             .port(port)
+            .addConnectionSelector(http1)
             .addRouting(webSocketRouting)
-            .addRouting(httpRouting)
+            .routing(httpRouting)
             .build();
       }
 
@@ -271,6 +286,19 @@ final class WebSocket implements ProxyExecutable {
 
       default -> throw new IllegalStateException(command);
     };
+  }
+
+  /**
+   * Like {@code ws}, upgrades whatever the {@code Origin}: refusing is {@code verifyClient}'s job.
+   * Helidon's own upgrader answers 403 unless the {@code Origin} matches the {@code Host}.
+   */
+  private static final class AnyOriginUpgrader extends WsUpgrader {
+    AnyOriginUpgrader() {
+      super(WsConfig.create());
+    }
+
+    @Override
+    protected void validateOrigin(Headers headers, String origin) {}
   }
 
   private static final class WebSocketConnection implements WsListener {

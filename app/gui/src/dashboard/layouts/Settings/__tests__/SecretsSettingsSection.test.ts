@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => ({
   copyKey: vi.fn(),
   reset: vi.fn(),
   rotate: vi.fn(),
+  retry: vi.fn(),
   projects: [] as { state: { status: string }; nextTask: undefined }[],
   show: vi.fn(),
 }))
@@ -64,10 +65,11 @@ beforeEach(() => {
   fake.copyKey.mockResolvedValue(true)
   fake.reset.mockResolvedValue(undefined)
   fake.rotate.mockResolvedValue(undefined)
+  fake.retry.mockResolvedValue(undefined)
   fake.projects = []
   vi.stubGlobal('api', {
     ...window.api,
-    secrets: { copyKey: fake.copyKey, reset: fake.reset, rotate: fake.rotate },
+    secrets: { copyKey: fake.copyKey, reset: fake.reset, rotate: fake.rotate, retry: fake.retry },
   })
   useModals().closeAll()
 })
@@ -105,10 +107,69 @@ const dialogInput = (placeholder: string) =>
 
 describe('SecretsSettingsSection', () => {
   test('lists the names, and no value', async () => {
+    // Even a backend that sent values with the names would not have them shown.
+    fake.listSecrets.mockResolvedValue([
+      { name: 'x', id: 'local:x', path: 'secret://x', value: 'hunter2' },
+      { name: 'y', id: 'local:y', path: 'secret://y', value: 'hunter2' },
+    ])
     await mountSection()
     expect(row('x').textContent).toContain('x')
     expect(row('y').textContent).toContain('y')
-    expect(document.body.textContent).not.toContain('hunter2')
+    expect(document.body.innerHTML).not.toContain('hunter2')
+  })
+
+  test.each([
+    ['newSecret', 'create', fake.createSecret],
+    ['secretsChangeValue', 'update', fake.updateSecret],
+  ] as const)(
+    'a value typed for %s is nowhere in the page afterwards',
+    async (open, submit, sent) => {
+      await mountSection()
+      const user = userEvent.setup()
+      await user.click(button(getText(open), open === 'newSecret' ? document : row('x')))
+      await vi.waitFor(dialog)
+      if (open === 'newSecret') {
+        await user.type(dialogInput(getText('secretNamePlaceholder')), 'z')
+        await user.type(dialogInput(getText('secretValuePlaceholder')), 'hunter2')
+      } else {
+        await user.type(dialogInput(getText('secretValueHidden')), 'hunter2')
+      }
+      await user.click(button(getText(submit), dialog()))
+      await flushPromises()
+      expect(sent).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+      expect(document.body.innerHTML).not.toContain('hunter2')
+      expect([...document.querySelectorAll('input')].map((input) => input.value)).not.toContain(
+        'hunter2',
+      )
+      expect(JSON.stringify(fake.show.mock.calls)).not.toContain('hunter2')
+    },
+  )
+
+  test.each([
+    ['newSecret', 'create', fake.createSecret],
+    ['secretsChangeValue', 'update', fake.updateSecret],
+    ['delete', 'delete', fake.deleteLocalSecret],
+  ] as const)('a failed %s is shown as a toast, once', async (open, submit, sent) => {
+    sent.mockRejectedValue(new Error('The local secrets file could not be written.'))
+    await mountSection()
+    const user = userEvent.setup()
+    await user.click(button(getText(open), open === 'newSecret' ? document : row('x')))
+    await vi.waitFor(dialog)
+    if (open === 'newSecret') {
+      await user.type(dialogInput(getText('secretNamePlaceholder')), 'z')
+      await user.type(dialogInput(getText('secretValuePlaceholder')), 'v')
+    } else if (open === 'secretsChangeValue') {
+      await user.type(dialogInput(getText('secretValueHidden')), 'v')
+    }
+    await user.click(button(getText(submit), dialog()))
+    await flushPromises()
+    await vi.waitFor(() =>
+      expect(fake.show).toHaveBeenCalledExactlyOnceWith(
+        'The local secrets file could not be written.',
+        { type: 'error' },
+      ),
+    )
   })
 
   test('says so when there are no secrets', async () => {
@@ -156,6 +217,8 @@ describe('SecretsSettingsSection', () => {
     await user.click(button(getText('delete'), row('x')))
     await vi.waitFor(dialog)
     expect(dialog().textContent).toContain(getText('secretsDeleteActionText', 'x'))
+    // The value is lost for good, so Enter must not be enough.
+    expect(document.activeElement).toBe(button(getText('cancel'), dialog()))
     expect(fake.deleteLocalSecret).not.toHaveBeenCalled()
     await user.click(button(getText('delete'), dialog()))
     await flushPromises()
@@ -224,6 +287,7 @@ describe('SecretsSettingsSection', () => {
     const user = userEvent.setup()
     await user.click(button(getText('secretsReset')))
     await vi.waitFor(dialog)
+    expect(document.activeElement).toBe(button(getText('cancel'), dialog()))
     expect(fake.reset).not.toHaveBeenCalled()
     await user.click(button(getText('secretsReset'), dialog()))
     await flushPromises()
@@ -259,6 +323,27 @@ describe('SecretsSettingsSection', () => {
     expect(findButton(getText('secretsCopyKey'))).toBeUndefined()
   })
 
+  test('Try again reads the keychain again and shows the secrets once it can', async () => {
+    fake.status = { state: 'unavailable', keyFromEnvironment: false }
+    fake.retry.mockImplementation(() => {
+      fake.status = {
+        state: 'ready',
+        keyCreated: '2026-10-18T14:02:11Z',
+        keyFromEnvironment: false,
+      }
+      return Promise.resolve()
+    })
+    await mountSection()
+    expect(findButton(getText('newSecret'))).toBeUndefined()
+    const user = userEvent.setup()
+    await user.click(button(getText('tryAgain')))
+    await flushPromises()
+    expect(fake.retry).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(findButton(getText('newSecret'))).toBeDefined())
+    expect(row('x').textContent).toContain('x')
+    expect(findButton(getText('tryAgain'))).toBeUndefined()
+  })
+
   test('a ready key has no Reset button', async () => {
     await mountSection()
     expect(findButton(getText('secretsReset'))).toBeUndefined()
@@ -289,12 +374,35 @@ describe('SecretsSettingsSection', () => {
       expect(document.body.textContent).toContain(getText('secretsKeyOld'))
     })
 
+    test('the banner appears when the key turns a year old while the page is open', async () => {
+      vi.useFakeTimers({
+        toFake: ['Date', 'setInterval', 'clearInterval'],
+        now: new Date('2027-10-18T14:00:00Z'),
+      })
+      try {
+        fake.status = {
+          state: 'ready',
+          keyCreated: '2026-10-18T14:02:11Z',
+          keyFromEnvironment: false,
+        }
+        await mountSection()
+        expect(document.body.textContent).not.toContain(getText('secretsKeyOld'))
+        vi.advanceTimersByTime(60 * 60 * 1000)
+        await flushPromises()
+        expect(document.body.textContent).toContain(getText('secretsKeyOld'))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     test('Rotate key asks first, then rotates and refetches the status', async () => {
       await mountSection()
       const user = userEvent.setup()
       await user.click(button(getText('secretsRotateKey')))
       await vi.waitFor(dialog)
       expect(dialog().textContent).toContain(getText('secretsRotateActionText'))
+      // Rotating loses nothing, so the confirm button keeps the focus.
+      expect(document.activeElement).toBe(button(getText('secretsRotateKey'), dialog()))
       expect(fake.rotate).not.toHaveBeenCalled()
       const calls = fake.secretsStatus.mock.calls.length
       await user.click(button(getText('secretsRotateKey'), dialog()))
@@ -302,6 +410,28 @@ describe('SecretsSettingsSection', () => {
       expect(fake.rotate).toHaveBeenCalledOnce()
       await vi.waitFor(() => expect(fake.secretsStatus.mock.calls.length).toBeGreaterThan(calls))
       expect(fake.show).toHaveBeenCalledWith(getText('secretsKeyRotated'), { type: 'success' })
+    })
+
+    test('the old-key note goes once the key is rotated', async () => {
+      fake.status = { state: 'ready', keyCreated: YEAR_OLD, keyFromEnvironment: false }
+      fake.rotate.mockImplementation(async () => {
+        // Made after the page read the time, as a real rotation is.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        fake.status = {
+          state: 'ready',
+          keyCreated: new Date().toISOString(),
+          keyFromEnvironment: false,
+        }
+      })
+      await mountSection()
+      expect(document.body.textContent).toContain(getText('secretsKeyOld'))
+      const user = userEvent.setup()
+      await user.click(button(getText('secretsRotateKey')))
+      await vi.waitFor(dialog)
+      await user.click(button(getText('secretsRotateKey'), dialog()))
+      await vi.waitFor(() =>
+        expect(document.body.textContent).not.toContain(getText('secretsKeyOld')),
+      )
     })
 
     test('Rotate key is disabled, and says why, while a project is open', async () => {

@@ -67,8 +67,8 @@ jobs:
     needs: [gui-changed-files, ide-changed-files, engine-changed-files]
     with:
       # A pull request to develop that changes no engine file and nothing else the backend build reads
-      # (the manifests, `ide-packaging.yml`) packages with develop's backend (Note [Reusing Develop's Backend] in
-      # `ide-packaging.yml`).
+      # (the manifests, `ide-packaging.yml`) packages with develop's backend, when develop has one for
+      # these engine files (Note [Reusing Develop's Backend] in `ide-packaging.yml`).
       build_backend: >-
         ${{ github.event_name != 'pull_request'
             || github.event.pull_request.base.ref != 'develop'

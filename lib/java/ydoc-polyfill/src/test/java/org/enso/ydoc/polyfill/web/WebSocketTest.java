@@ -412,6 +412,59 @@ public class WebSocketTest extends ExecutorSetup {
     }
   }
 
+  /** Helidon's client refuses frames over 1 MiB unless it is told otherwise; `ws` takes 100 MiB. */
+  @Test
+  public void receivesLargeMessage() throws Exception {
+    var largePort = TimedLock.freePort();
+    var largeServer =
+        WebServer.builder()
+            .host("localhost")
+            .port(largePort)
+            .addRouting(WsRouting.builder().endpoint("/", new LargeMessageWsListener()))
+            .build();
+    largeServer.start();
+
+    try {
+      var lock = new TimedLock();
+      var res = new AtomicReference<>();
+
+      var code =
+          """
+          const ws = new WebSocket('ws://localhost:' + largePort);
+          ws.on('open', () => {
+            ws.send('trigger');
+          });
+          ws.on('message', (data) => {
+            res.set(new Uint8Array(data).length);
+            lock.release();
+          });
+          """;
+
+      context.getBindings("js").putMember("largePort", largePort);
+      context.getBindings("js").putMember("lock", lock);
+      context.getBindings("js").putMember("res", res);
+
+      CompletableFuture.supplyAsync(() -> context.eval("js", code), executor).get();
+
+      lock.acquire(1);
+
+      Assert.assertEquals(LargeMessageWsListener.SIZE, res.get());
+    } finally {
+      largeServer.stop();
+    }
+  }
+
+  private static final class LargeMessageWsListener implements WsListener {
+    static final int SIZE = 4 * 1024 * 1024;
+
+    LargeMessageWsListener() {}
+
+    @Override
+    public void onMessage(WsSession session, String text, boolean last) {
+      session.send(BufferData.create(new byte[SIZE]), true);
+    }
+  }
+
   private static final class FragmentingWsListener implements WsListener {
     FragmentingWsListener() {}
 

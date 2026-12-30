@@ -156,7 +156,9 @@ describe('DriveBarToolbar New secret', () => {
     fake.createSecret.mockRejectedValue(new Error('no key'))
     await mountToolbar()
     await createSecretInDialog(userEvent.setup())
-    await vi.waitFor(() => expect(fake.show).toHaveBeenCalledWith('no key', { type: 'error' }))
+    await vi.waitFor(() =>
+      expect(fake.show).toHaveBeenCalledExactlyOnceWith('no key', { type: 'error' }),
+    )
   })
 })
 

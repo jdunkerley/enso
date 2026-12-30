@@ -117,11 +117,17 @@ async function writeFileExclusively(filePath: string, text: string): Promise<voi
 
 /**
  * Rename `from` over `to`, retrying for up to {@link RENAME_RETRY_BUDGET_MS} on the errors Windows
- * reports while another process holds either file.
+ * reports while another process holds either file. `beforeAttempt` runs before each try; what it
+ * throws ends them.
  */
-export async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  beforeAttempt?: () => Promise<void>,
+): Promise<void> {
   const deadline = Date.now() + RENAME_RETRY_BUDGET_MS
   for (let attempt = 1; ; attempt += 1) {
+    await beforeAttempt?.()
     try {
       await fs.rename(from, to)
       return

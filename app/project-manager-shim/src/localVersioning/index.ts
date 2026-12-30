@@ -62,6 +62,12 @@ const NOTES_REF = '--ref=enso'
 export const MOVED_FROM_TRAILER = 'Enso-Moved-From'
 
 /**
+ * The trailer on the commit that records a project moving out of its repository, naming the path it
+ * had there. Such a commit holds nothing of the project, so it is never one of its versions.
+ */
+export const MOVED_OUT_TRAILER = 'Enso-Moved-Out'
+
+/**
  * Configuration for the IDE's own commits and notes, which are automatic, path-scoped snapshots:
  * never signed (`commit.gpgsign=false`, which could prompt or fail), and never running the user's
  * hooks (`core.hooksPath` at the null device, where no hook can exist; `--no-verify` on top skips
@@ -176,6 +182,13 @@ function excludeEnso(relative: string): string {
   return `:(exclude,literal)${ensoFolder(relative)}`
 }
 
+/** Literal pathspecs leaving `folders` (relative to the project at `relative`) out. */
+function excluded(relative: string, folders: readonly string[]): string[] {
+  return folders.map(
+    (folder) => `:(exclude,literal)${relative === '.' ? folder : `${relative}/${folder}`}`,
+  )
+}
+
 /** The pathspecs of the project at `relative`, without its `.enso` folder. */
 function projectPathspecs(relative: string): readonly string[] {
   return [literal(relative), excludeEnso(relative)]
@@ -199,7 +212,9 @@ async function commitStaged(
     const temporary = (args: readonly string[], input?: string) =>
       runGit(repoRoot, args, { queueKey: repoRoot, env, ...(input != null ? { input } : {}) })
     await temporary(['read-tree', 'HEAD'])
-    await temporary(['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...pathspecs])
+    // `-f`: without it git reads every file to see that nothing is lost, and nothing is: the
+    // index is thrown away.
+    await temporary(['rm', '-r', '-f', '-q', '--cached', '--ignore-unmatch', '--', ...pathspecs])
     const staged = await runGit(repoRoot, ['ls-files', '-s', '-z', '--', ...pathspecs], {
       queueKey: repoRoot,
     })
@@ -291,6 +306,23 @@ function hasCaseAliases(files: readonly string[]): boolean {
   return false
 }
 
+/** The mode of a gitlink: a submodule, or a repository kept inside this one. */
+const GITLINK_MODE = '160000'
+
+/**
+ * The files the index has for the project at `relative`, without its gitlinks. Nothing below a
+ * gitlink is in any version, so `clean` must never be given one.
+ */
+async function indexedNonGitlinks(
+  run: (args: readonly string[]) => Promise<string>,
+  relative: string,
+): Promise<string[]> {
+  return (await run(['ls-files', '-z', '-s', '--', ...projectPathspecs(relative)]))
+    .split('\0')
+    .filter((entry) => entry !== '' && !entry.startsWith(`${GITLINK_MODE} `))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+}
+
 /** The files the index has for the project at `relative`, repository-relative. */
 async function indexedFiles(
   run: (args: readonly string[]) => Promise<string>,
@@ -301,9 +333,23 @@ async function indexedFiles(
     .filter((file) => file !== '')
 }
 
+/** {@link entryAt} of paths under `root` (`/` separated), each looked at once. */
+function entriesUnder(root: string) {
+  const seen = new Map<string, ReturnType<typeof entryAt>>()
+  return (file: string) => {
+    let entry = seen.get(file)
+    if (entry == null) {
+      entry = entryAt(path.join(root, ...file.split('/')))
+      seen.set(file, entry)
+    }
+    return entry
+  }
+}
+
 /**
  * Rename the files and folders of the project at `relative` (at `projectPath` on disk) that a file
- * system ignoring case keeps under another case than the index's, to the index's spelling.
+ * system ignoring case keeps under another case than the index's, to the index's spelling. Nothing
+ * reached through a link is renamed: it is outside the project.
  */
 async function matchIndexSpelling(
   run: (args: readonly string[]) => Promise<string>,
@@ -312,11 +358,18 @@ async function matchIndexSpelling(
   relative: string,
 ): Promise<void> {
   if (!(await ignoresCase(repoRoot))) return
-  const files = await indexedFiles(run, relative)
-  await matchSpelling(
-    projectPath,
-    files.map((file) => (relative === '.' ? file : file.slice(relative.length + 1))),
-  )
+  const entry = entriesUnder(projectPath)
+  const inside: string[] = []
+  for (const indexed of await indexedFiles(run, relative)) {
+    const file = relative === '.' ? indexed : indexed.slice(relative.length + 1)
+    const segments = file.split('/')
+    let linked = false
+    for (let depth = 1; depth < segments.length && !linked; depth++) {
+      linked = (await entry(segments.slice(0, depth).join('/')))?.isSymbolicLink() ?? false
+    }
+    if (!linked) inside.push(file)
+  }
+  await matchSpelling(projectPath, inside)
 }
 
 /**
@@ -326,7 +379,8 @@ async function matchIndexSpelling(
  * file that git now ignores is left on disk (`clean` without `-x`), so the project is then as in
  * `source` but for it. When the work tree cannot be restored (a file another program holds open,
  * on Windows), the index is reset to `HEAD` for the project before the error is thrown, so no
- * half-restore stays staged.
+ * half-restore stays staged. The work tree step leaves `options.keep` (the project's junctions)
+ * alone, so nothing is written through them.
  *
  * Not one `restore --staged --worktree`: where the file system ignores case, a file renamed by
  * case since `source` is one file under both names, and git deletes it as the old name after
@@ -339,32 +393,45 @@ async function restoreInPlace(
   projectPath: string,
   relative: string,
   source: string,
-  options: { readonly removeLeftOver: boolean },
+  options: { readonly removeLeftOver: boolean; readonly keep?: readonly string[] },
 ): Promise<void> {
   const pathspecs = projectPathspecs(relative)
-  const before = await indexedFiles(run, relative)
+  const written = [...pathspecs, ...excluded(relative, options.keep ?? [])]
+  const before = await indexedNonGitlinks(run, relative)
   await run(['restore', `--source=${source}`, '--staged', '--', ...pathspecs])
   try {
-    await run(['restore', `--source=${source}`, '--worktree', '--', ...pathspecs])
+    await run(['restore', `--source=${source}`, '--worktree', '--', ...written])
   } catch (error) {
     await run(['reset', '-q', '--', ...pathspecs]).catch((resetError: unknown) =>
       console.error(`Failed to reset the index for ${relative}:`, resetError),
     )
     throw error
   }
-  if (options.removeLeftOver) {
-    const restored = new Set(await indexedFiles(run, relative))
-    const leftOver = before.filter((file) => !restored.has(file))
-    // `clean` removes only untracked files: never one the index has under another case.
-    for (const batch of byLength(leftOver.map(literal), MAX_ARGUMENTS_LENGTH)) {
-      await run(['clean', '-f', '-q', '--', ...batch])
-    }
-    for (const file of leftOver) {
-      const inProject = relative === '.' ? file : file.slice(relative.length + 1)
-      await removeEmptyFolders(projectPath, path.join(projectPath, ...inProject.split('/')))
-    }
-  }
+  if (options.removeLeftOver) await removeLeftOvers(run, projectPath, relative, before)
   await matchIndexSpelling(run, repoRoot, projectPath, relative)
+}
+
+/**
+ * Remove, with their emptied folders, those of `before` (the project's files the index had) that it
+ * no longer has. Only those: a saved version holds them. Cleaning the whole project would also
+ * delete a file that was ignored, and so never saved, until the restore replaced the `.gitignore`.
+ */
+async function removeLeftOvers(
+  run: (args: readonly string[]) => Promise<string>,
+  projectPath: string,
+  relative: string,
+  before: readonly string[],
+): Promise<void> {
+  const restored = new Set(await indexedFiles(run, relative))
+  const leftOver = before.filter((file) => !restored.has(file))
+  // `clean` removes only untracked files: never one the index has under another case.
+  for (const batch of byLength(leftOver.map(literal), MAX_ARGUMENTS_LENGTH)) {
+    await run(['clean', '-f', '-q', '--', ...batch])
+  }
+  for (const file of leftOver) {
+    const inProject = relative === '.' ? file : file.slice(relative.length + 1)
+    await removeEmptyFolders(projectPath, path.join(projectPath, ...inProject.split('/')))
+  }
 }
 
 /**
@@ -397,12 +464,284 @@ async function removeEmptyFolders(root: string, file: string): Promise<void> {
   let folder = path.dirname(path.resolve(file))
   while (folder.startsWith(top + path.sep)) {
     try {
+      // `rmdir` removes a junction whatever is in its target, so stop at a link.
+      if ((await fs.lstat(folder)).isSymbolicLink()) return
       await fs.rmdir(folder)
     } catch {
       return
     }
     folder = path.dirname(folder)
   }
+}
+
+/** What is at `p` itself (a link is not followed), or `null` when there is nothing. */
+async function entryAt(p: string) {
+  try {
+    return await fs.lstat(p)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** What a restore would do that it must not, and what it has to leave alone. Project-relative. */
+interface RestoreCheck {
+  /** Files that would be lost: any of these, and the restore is refused. */
+  readonly lost: readonly string[]
+  /** Junctions through which something outside the project would change: refused too. */
+  readonly changedLinks: readonly string[]
+  /** Junctions the version has files behind, already as it has them: not to be written. */
+  readonly keptLinks: readonly string[]
+}
+
+/** How many files are compared with what git would check out, one process each. */
+const MAX_FILTERED_COMPARISONS = 100
+/** Files larger than this are not: both contents are held in memory. */
+const MAX_COMPARED_BYTES = 64 * 1024 * 1024
+
+/**
+ * What restoring the tree `source` into the project at `relative` (at `projectPath` on disk) would
+ * do.
+ *
+ * - A file is lost when the restore would overwrite or remove it and saving a version first is not
+ *   sure to keep it: one git ignores, one inside a repository within the project, one marked
+ *   `assume-unchanged` or `skip-worktree`, or one whose name git cannot give back (not UTF-8). A
+ *   regular file whose bytes are the version's, or what git would check out for it, is not lost.
+ * - Nothing may be created, changed or removed through a junction: what is there is outside the
+ *   project.
+ */
+async function checkRestore(
+  run: (
+    args: readonly string[],
+    options?: { readonly input?: string; readonly encoding?: 'latin1' },
+  ) => Promise<string>,
+  repoRoot: string,
+  projectPath: string,
+  relative: string,
+  source: string,
+): Promise<RestoreCheck> {
+  const fold = (await ignoresCase(repoRoot)) ? foldCase : (file: string) => file
+  const prefix = relative === '.' ? '' : `${relative}/`
+  const split = (output: string) => output.split('\0').filter((line) => line !== '')
+  const onDiskPath = (file: string) => path.join(projectPath, ...file.split('/'))
+  const entry = entriesUnder(projectPath)
+  /** Whether git's output lost part of the name: its bytes are not UTF-8. */
+  const unreadableName = (file: string) => file.includes('\uFFFD')
+
+  // `-v` tags each entry: `H` is one whose edits `add` records.
+  const tracked = split(
+    await run(['ls-files', '-z', '-v', '-s', '--', ...projectPathspecs(relative)]),
+  ).map((line) => {
+    const tab = line.indexOf('\t')
+    const [tag, mode, blob] = line.slice(0, tab).split(' ')
+    return { tag, mode, blob, file: line.slice(tab + 1 + prefix.length) }
+  })
+  // What saving a version first adds; a repository not yet recorded is listed as `folder/`.
+  const untracked = split(
+    await run([
+      'ls-files',
+      '-z',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...projectPathspecs(relative),
+    ]),
+  ).map((file) => file.slice(prefix.length))
+  const saved = new Set(
+    [...tracked.filter(({ tag }) => tag === 'H').map(({ file }) => file), ...untracked].map(fold),
+  )
+  const indexed = new Map(tracked.map((tracking) => [fold(tracking.file), tracking]))
+  let changes: Promise<Set<string>> | undefined
+  /** The files whose content on disk is not the index's. Asked only for those behind a junction. */
+  const modified = () =>
+    (changes ??= run(['diff', '--name-only', '-z', '--', ...projectPathspecs(relative)]).then(
+      (output) => new Set(split(output).map((file) => fold(file.slice(prefix.length)))),
+    ))
+
+  // Git for Windows goes through a junction as through a folder; a symbolic link is a file to it.
+  const links = new Map<string, boolean>()
+  const isFolderToGit = async (file: string) => {
+    let folder = links.get(file)
+    if (folder == null) {
+      const inRepository = `${prefix}${file}`
+      const args = ['ls-files', '-z', '--cached', '--others', '--', literal(inRepository)]
+      folder = !split(await run(args)).includes(inRepository)
+      links.set(file, folder)
+    }
+    return folder
+  }
+
+  /**
+   * What is on disk at `file`, or the first thing on the way to it that git does not go through.
+   * `link` is the first junction met, at or above it.
+   */
+  const reach = async (file: string) => {
+    const segments = file.split('/')
+    let link: string | undefined
+    for (let depth = 1; ; depth++) {
+      const found = segments.slice(0, depth).join('/')
+      const stat = await entry(found)
+      const isTarget = depth === segments.length
+      if (stat == null) return { found, stat, isTarget, link }
+      const junction = stat.isSymbolicLink() && (await isFolderToGit(found))
+      if (junction) link ??= found
+      if (!isTarget && (stat.isDirectory() || junction)) continue
+      return { found, stat, isTarget, link }
+    }
+  }
+
+  /** The files in `folder`, and the junctions in it, which are not gone into. */
+  const under = async (folder: string): Promise<{ file: string; junction: boolean }[]> => {
+    const found: { file: string; junction: boolean }[] = []
+    for (const child of await fs.readdir(onDiskPath(folder), { withFileTypes: true })) {
+      const file = `${folder}/${child.name}`
+      if (child.isDirectory()) found.push(...(await under(file)))
+      else found.push({ file, junction: child.isSymbolicLink() && (await isFolderToGit(file)) })
+    }
+    return found
+  }
+
+  const versionFiles = split(await run(['ls-tree', '-r', '-z', source]))
+    .map((line) => {
+      const tab = line.indexOf('\t')
+      const [mode = '', , blob = ''] = line.slice(0, tab).split(' ')
+      return { mode, blob, file: line.slice(tab + 1) }
+    })
+    .filter(({ file }) => fold(file.split('/')[0]!) !== '.enso')
+  // Removed: what is, or is about to be, in git and not in the version.
+  const written = new Set(versionFiles.map(({ file }) => fold(file)))
+  const removed = [
+    ...tracked.filter(({ mode }) => mode !== GITLINK_MODE).map(({ file }) => file),
+    ...untracked.filter((file) => !file.endsWith('/')),
+  ].filter((file) => !written.has(fold(file)))
+
+  // Look at every path together first: one at a time, thousands of them take seconds on Windows.
+  const onTheWay = new Set<string>()
+  for (const file of [...versionFiles.map(({ file }) => file), ...removed]) {
+    const segments = file.split('/')
+    for (let depth = 1; depth <= segments.length; depth++) {
+      onTheWay.add(segments.slice(0, depth).join('/'))
+    }
+  }
+  // A failure (a path below a file) matters only if the walk below asks for that path.
+  await Promise.all([...onTheWay].map((file) => entry(file).catch(() => null)))
+
+  const lost = new Set<string>()
+  const changedLinks = new Set<string>()
+  const keptLinks = new Set<string>()
+  const refuse = (file: string, link: string | undefined) =>
+    link == null ? lost.add(file) : changedLinks.add(link)
+  /** Files that lose nothing if they already hold what the version has for them. */
+  const compare: { file: string; blob: string; link: string | undefined }[] = []
+  for (const { mode, blob, file } of versionFiles) {
+    if (unreadableName(file)) {
+      lost.add(file)
+      continue
+    }
+    const { found, stat, isTarget, link } = await reach(file)
+    if (link != null) keptLinks.add(link)
+    const isGitlink = mode === GITLINK_MODE
+    const isRegular = !isGitlink && mode.startsWith('100') && isTarget && (stat?.isFile() ?? false)
+    if (stat == null) {
+      if (link != null) changedLinks.add(link)
+    } else if (isTarget && (stat.isDirectory() || (stat.isSymbolicLink() && link != null))) {
+      // Git leaves a folder where the version has a gitlink; for a file it removes the folder.
+      if (isGitlink) continue
+      if (link != null) changedLinks.add(link)
+      else
+        for (const inside of await under(found)) {
+          if (inside.junction) changedLinks.add(inside.file)
+          else if (!saved.has(fold(inside.file))) lost.add(inside.file)
+        }
+    } else if (link == null) {
+      if (saved.has(fold(found))) continue
+      if (isRegular) compare.push({ file: found, blob, link })
+      else lost.add(found)
+    } else if (!isRegular) {
+      changedLinks.add(link)
+    } else {
+      // Behind a junction: a tracked, unchanged file of the version's entry is as git left it.
+      const tracking = indexed.get(fold(found))
+      const unchanged =
+        tracking?.tag === 'H' &&
+        tracking.mode === mode &&
+        tracking.blob === blob &&
+        !(await modified()).has(fold(found))
+      if (!unchanged) compare.push({ file: found, blob, link })
+    }
+  }
+
+  for (const file of removed) {
+    if (unreadableName(file)) {
+      lost.add(file)
+      continue
+    }
+    const { stat, isTarget, link } = await reach(file)
+    if (isTarget && stat != null && (link != null || !saved.has(fold(file)))) refuse(file, link)
+  }
+
+  // One process for all, on the bytes as they are: filters could make different files equal.
+  const listed = compare.filter(({ file }) => !/[\r\n]/.test(file))
+  for (const { file, link } of compare) if (/[\r\n]/.test(file)) refuse(file, link)
+  if (listed.length > 0) {
+    const input = listed.map(({ file }) => `./${prefix}${file}\n`).join('')
+    const hashes = (await run(['hash-object', '--no-filters', '--stdin-paths'], { input })).split(
+      '\n',
+    )
+    const different = listed.filter(({ blob }, index) => hashes[index]?.trim() !== blob)
+    // The bytes may still be what git would write, as with a CRLF checkout.
+    const isCheckedOut = async (file: string, blob: string) => {
+      if (different.length > MAX_FILTERED_COMPARISONS) return false
+      if ((await fs.stat(onDiskPath(file))).size > MAX_COMPARED_BYTES) return false
+      if (Number(await run(['cat-file', '-s', blob])) > MAX_COMPARED_BYTES) return false
+      try {
+        const checkedOut = await run(['cat-file', '--filters', `--path=${prefix}${file}`, blob], {
+          encoding: 'latin1',
+        })
+        return checkedOut === (await fs.readFile(onDiskPath(file), 'latin1'))
+      } catch {
+        // A filter that fails, or whose output is too long: not known to be the same.
+        return false
+      }
+    }
+    for (const { file, blob, link } of different) {
+      if (!(await isCheckedOut(file, blob))) refuse(file, link)
+    }
+  }
+  return { lost: [...lost], changedLinks: [...changedLinks], keptLinks: [...keptLinks] }
+}
+
+/** How many files a refusal names. */
+const MAX_NAMED_FILES = 5
+
+function namesOf(files: readonly string[]): string {
+  const more = files.length - MAX_NAMED_FILES
+  return files.slice(0, MAX_NAMED_FILES).join(', ') + (more > 0 ? ` and ${more} more` : '')
+}
+
+/** The message of the error for a restore that `check` does not allow. */
+function refusalMessage({ lost, changedLinks }: RestoreCheck): string {
+  const reasons: string[] = []
+  if (changedLinks.length > 0) {
+    const [links, them] = changedLinks.length > 1 ? ['links', 'them'] : ['link', 'it']
+    reasons.push(
+      `It would change what is outside the project through the ${links} ${namesOf(changedLinks)}. Take ${them} out of the project folder, then restore again.`,
+    )
+  }
+  // Moving such a file away does not help when it is the version that holds it.
+  const unreadable = lost.filter((file) => file.includes('�'))
+  const movable = lost.filter((file) => !file.includes('�'))
+  if (movable.length > 0) {
+    reasons.push(
+      `It would lose files that no saved version holds: ${namesOf(movable)}. Move or rename them, then restore again.`,
+    )
+  }
+  if (unreadable.length > 0) {
+    reasons.push(
+      `The project or the version has files whose names are not valid UTF-8, which cannot be restored here: ${namesOf(unreadable)}. Use git itself to restore this version.`,
+    )
+  }
+  return `This version cannot be restored. ${reasons.join(' ')}`
 }
 
 /** `p` relative to `repoRoot` (resolving links first), with `/` separators; `.` for the root. */
@@ -501,6 +840,15 @@ function movedFrom(message: string): string | null {
   return unsafe ? null : from
 }
 
+/**
+ * Whether a commit records a project moving out of the repository. Such a commit is no project's
+ * version; `status` asks git for the same lines with `--grep`. The path the trailer names is not
+ * compared: a trailer cannot hold every path.
+ */
+function isMoveOut(message: string): boolean {
+  return message.split(/\r?\n/).some((line) => line.startsWith(`${MOVED_OUT_TRAILER}: `))
+}
+
 /** A version, with the project's repository-relative path at that version. */
 interface LoggedVersion extends VersionEntry {
   readonly relativePath: string
@@ -592,7 +940,18 @@ export class LocalVersioning {
         )
       ) {
         const log = (
-          await run(['log', '-1', '--format=%H%x00%cI', '--', ...projectPathspecs(relative)])
+          await run([
+            'log',
+            '-1',
+            '--format=%H%x00%cI',
+            // A move out of the repository saved nothing (see `isMoveOut`). The user's
+            // `grep.patternType` must not turn the pattern into plain text.
+            '--basic-regexp',
+            '--invert-grep',
+            `--grep=^${MOVED_OUT_TRAILER}: `,
+            '--',
+            ...projectPathspecs(relative),
+          ])
         ).trim()
         const [id, date] = log.split('\0')
         if (id && date) lastVersion = { id, date }
@@ -696,9 +1055,11 @@ export class LocalVersioning {
   }
 
   /**
-   * Commit the move of a project from `oldPath` to `newPath`, when both are in the same
-   * repository; otherwise nothing is recorded. `message` may be built from the repository-relative
-   * paths. The commit carries an {@link MOVED_FROM_TRAILER} trailer naming the old path. The move
+   * Commit the move of a project from `oldPath` to `newPath`. When both are in the same repository,
+   * `message` may be built from the repository-relative paths, and the commit carries an
+   * {@link MOVED_FROM_TRAILER} trailer naming the old path. When the project left the old path's
+   * repository, only its removal is committed there, with a message of its own and a
+   * {@link MOVED_OUT_TRAILER} trailer; nothing is committed where it went. The move
    * has already happened, so a failure is logged and never thrown, and waiting — the repository
    * lookups included — is bounded by {@link VERSIONING_TIMEOUT_MS}. Returns the failure's message,
    * if any.
@@ -710,7 +1071,12 @@ export class LocalVersioning {
   ): Promise<string | undefined> {
     const work = async () => {
       const repoRoot = await this.repositoryOf(newPath)
-      if (repoRoot == null || repoRoot !== (await this.repositoryOf(oldPath))) return
+      const oldRoot = await this.repositoryOf(oldPath)
+      if (oldRoot == null) return
+      if (repoRoot == null || (await repositoryKey(repoRoot)) !== (await repositoryKey(oldRoot))) {
+        await this.commitMoveOut(oldRoot, oldPath)
+        return
+      }
       await exclusive(repoRoot, async () => {
         if (!(await this.consent.isEnabled(repoRoot))) return
         const moved = {
@@ -732,6 +1098,30 @@ export class LocalVersioning {
       console.error(`Failed to commit the move of ${oldPath} to ${newPath}:`, error)
       return error instanceof Error ? error.message : String(error)
     }
+  }
+
+  /** Commit the removal of the project that was at `oldPath`, moved out of `repoRoot`. */
+  private async commitMoveOut(repoRoot: string, oldPath: string): Promise<void> {
+    await exclusive(repoRoot, async () => {
+      if (!(await this.consent.isEnabled(repoRoot))) return
+      // Something is (still, or again) at the old path: there is no removal to record.
+      if ((await entryAt(oldPath)) != null) return
+      const relative = await repoRelative(repoRoot, oldPath)
+      const tracked = await runGit(repoRoot, ['ls-files', '-s', '-z', '--', literal(relative)], {
+        queueKey: repoRoot,
+      })
+      // A submodule (mode 160000) is also recorded in `.gitmodules`: removing it is the user's.
+      const isSubmodule = tracked
+        .split('\0')
+        .some((entry) => entry.startsWith('160000 ') && entry.endsWith(`\t${relative}`))
+      if (isSubmodule) return
+      await this.commitIn(
+        repoRoot,
+        [oldPath],
+        `Moved ${path.basename(oldPath)} out of the repository`,
+        [`${MOVED_OUT_TRAILER}: ${relative}`],
+      )
+    })
   }
 
   /**
@@ -847,6 +1237,38 @@ export class LocalVersioning {
   }
 
   /**
+   * Commit what the index has for the project at `relative`, taking nothing from the work tree:
+   * after a restore that is the version's tree, while the work tree may hold files that the
+   * version's `.gitignore` no longer ignores. `null` when that changes nothing.
+   */
+  private async commitIndexIn(
+    repoRoot: string,
+    relative: string,
+    message: string,
+  ): Promise<{ readonly id: string | null }> {
+    const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+    const pathspecs = projectPathspecs(relative)
+    try {
+      // A tracked `.enso` read in with the version's tree must not stay staged.
+      await run(['reset', '--quiet', '--', literal(ensoFolder(relative))])
+      if ((await run(['diff', '--cached', '--name-only', '-z', '--', ...pathspecs])) === '') {
+        return { id: null }
+      }
+      await commitStaged(repoRoot, pathspecs, [
+        ...(await identityArgs(repoRoot)),
+        ...AUTOMATIC,
+        'commit',
+        '--no-verify',
+        '-m',
+        message,
+      ])
+      return { id: (await run(['rev-parse', 'HEAD'])).trim() }
+    } catch (error) {
+      throw lockMessage(error) != null ? new Error(lockMessage(error)!) : error
+    }
+  }
+
+  /**
    * The project's versions, newest first, including those from before its renames and moves. Empty
    * if the repository has no commits for it.
    */
@@ -918,6 +1340,8 @@ export class LocalVersioning {
         const from = atRoot ? null : movedFrom(commit.message)
         // A move away from this path: what is older here belongs to the project that left.
         if (from === relative) break
+        // A move out of the repository holds nothing to show or restore.
+        if (isMoveOut(commit.message)) continue
         seen.add(commit.id)
         commits.push(commit)
         if (atRoot && commit.id === rootSince) break
@@ -1036,8 +1460,9 @@ export class LocalVersioning {
   /**
    * Restore the project to version `id`. The caller must ensure the project is closed: this does
    * not know whether the engine has it open. The state before the restore is saved as a version
-   * first (if it had changes), so nothing is lost. The project's `.enso` folder is never touched.
-   * Returns the id of the new version.
+   * first (if it had changes), so nothing is lost. A restore that would overwrite a file that save
+   * cannot keep (one git ignores) is refused, and changes nothing. The project's `.enso` folder is
+   * never touched. Returns the id of the new version.
    */
   async restore(projectPath: string, id: string): Promise<{ readonly id: string }> {
     assertVersionId(id)
@@ -1047,7 +1472,10 @@ export class LocalVersioning {
       await this.assertEnabledIn(repoRoot)
       const version = await this.assertProjectVersionIn(repoRoot, projectPath, id)
       const relative = await repoRelative(repoRoot, projectPath)
-      const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+      const run = (
+        args: readonly string[],
+        options?: { readonly input?: string; readonly encoding?: 'latin1' },
+      ) => runGit(repoRoot, args, { queueKey: repoRoot, ...options })
       const moved = version.relativePath !== relative
       // Every precondition is checked before anything in the work tree or index changes.
       if (moved && (relative === '.' || version.relativePath === '.'))
@@ -1061,7 +1489,31 @@ export class LocalVersioning {
         (await run(['ls-files', '--cached', '--', literal(ensoFolder(relative))])).trim() !== ''
       )
         throw new Error(TRACKED_ENSO_MESSAGE)
+      const check = await checkRestore(run, repoRoot, projectPath, relative, source)
+      if (check.lost.length > 0 || check.changedLinks.length > 0)
+        throw new Error(refusalMessage(check))
       const saved = await this.commitIn(repoRoot, [projectPath], 'Saved before restore')
+      // `add` leaves some changes out without saying so (outside a sparse checkout, for one).
+      // What is in a submodule is not the restore's to change.
+      const left = await run([
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--no-renames',
+        '--untracked-files=all',
+        '--ignore-submodules=dirty',
+        '--',
+        ...projectPathspecs(relative),
+      ])
+      if (left !== '') {
+        const files = left
+          .split('\0')
+          .filter((line) => line !== '')
+          .map((line) => line.slice(3))
+        throw new Error(
+          `This version cannot be restored. These changes could not be saved first: ${namesOf(files)}.`,
+        )
+      }
       // Once the work is saved, a failure says where it is, so the user can get it back.
       const failed = (error: unknown) => {
         const reason =
@@ -1077,12 +1529,16 @@ export class LocalVersioning {
       }
       try {
         if (!moved) {
-          await restoreInPlace(run, repoRoot, projectPath, relative, id, { removeLeftOver: true })
+          await restoreInPlace(run, repoRoot, projectPath, relative, id, {
+            removeLeftOver: true,
+            keep: check.keptLinks,
+          })
         } else {
           // The version is from before a move: its files were at another path. Everything at the
           // current path is tracked (the commit above), so drop it from the index, read the old
           // path's tree in under the current path, write it out, and remove what is left over.
           try {
+            const before = await indexedNonGitlinks(run, relative)
             await run([
               'rm',
               '-r',
@@ -1093,8 +1549,9 @@ export class LocalVersioning {
               ...projectPathspecs(relative),
             ])
             await run(['read-tree', `--prefix=${relative}/`, source])
-            await run(['restore', '--worktree', '--', ...projectPathspecs(relative)])
-            await run(['clean', '-f', '-d', '-q', '--', ...projectPathspecs(relative)])
+            const kept = excluded(relative, check.keptLinks)
+            await run(['restore', '--worktree', '--', ...projectPathspecs(relative), ...kept])
+            await removeLeftOvers(run, projectPath, relative, before)
             await matchIndexSpelling(run, repoRoot, projectPath, relative)
           } catch (error) {
             // Put the index back as the commit above left it, so no deletion stays staged.
@@ -1110,9 +1567,9 @@ export class LocalVersioning {
       } catch (error) {
         throw failed(error)
       }
-      const restored = await this.commitIn(
+      const restored = await this.commitIndexIn(
         repoRoot,
-        [projectPath],
+        relative,
         `Restored version from ${version.date}`,
       ).catch((error: unknown) => {
         throw failed(error)
