@@ -4,6 +4,8 @@ import { z } from 'zod'
 
 type Vector = z.infer<typeof vector>
 const vector = z.tuple([z.number(), z.number()])
+/** Whole, finite numbers: JSON can hold `1e309`, which is read as infinite. */
+const wholeVector = z.tuple([z.number().int(), z.number().int()])
 
 const visualizationProject = z.discriminatedUnion('project', [
   z.object({ project: z.literal('Builtin') }),
@@ -52,7 +54,7 @@ const displaced = z.object({
 
 const contact = z.object({
   id: z.string().uuid(),
-  gap: z.number().min(0).max(MAX_CONTACT_GAP).nullable(),
+  gap: z.number().int().min(0).max(MAX_CONTACT_GAP).nullable(),
 })
 
 export type NodeMetadata = z.infer<typeof nodeMetadata>
@@ -83,7 +85,7 @@ const nodeMetadata = z
           )
           .optional()
           .catch(() => undefined),
-        earlier: vector.optional().catch(() => undefined),
+        earlier: wholeVector.optional().catch(() => undefined),
       })
       .catch((ctx) => {
         printError(ctx)

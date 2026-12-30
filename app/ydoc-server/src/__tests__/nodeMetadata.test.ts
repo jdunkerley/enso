@@ -457,7 +457,14 @@ describe('the parts of a home', () => {
     const position = {
       vector: [1, -2],
       home: 'yes',
-      contacts: [{ id: 'x', gap: 1 }, { id: NODE_A, gap: 33 }, { id: NODE_A, gap: -1 }, 5, good],
+      contacts: [
+        { id: 'x', gap: 1 },
+        { id: NODE_A, gap: 33 },
+        { id: NODE_A, gap: -1 },
+        { id: NODE_A, gap: 1.5 },
+        5,
+        good,
+      ],
       earlier: [1],
     }
     const node = expression()
@@ -468,6 +475,11 @@ describe('the parts of a home', () => {
       )
     load(position)
     expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2, contacts: [good] })
+    // `1e309` is read as infinite.
+    for (const earlier of [JSON.parse('[1e309, 2]'), [1.5, 2]]) {
+      load({ ...position, earlier })
+      expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2, contacts: [good] })
+    }
     load({ ...position, contacts: 'x' })
     expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2 })
   })
@@ -484,6 +496,17 @@ describe('the parts of a home', () => {
       ...file,
       position: { ...file.position, contacts: [] },
     })
-    expect(node.nodeMetadata.get('position')).toEqual({ x, y, home: true, earlier: HOME.earlier })
+    // The node is where it was: it keeps its height.
+    const { earlier } = HOME
+    expect(node.nodeMetadata.get('position')).toEqual({ x, y, h: 80, home: true, earlier })
+    // One that is moved in the file, or into a frame, does not.
+    for (const position of [{ vector: [5, -2] }, { vector: [5, -2], inFrame: true }]) {
+      node.mutableNodeMetadata().set('position', { x, y, h: 80 })
+      applyNodeMetadataFromFile(
+        node.mutableNodeMetadata(),
+        parseIde({ node: { [NODE_A]: { position } } }).node[NODE_A]!,
+      )
+      expect(node.nodeMetadata.get('position')?.h).toBeUndefined()
+    }
   })
 })
