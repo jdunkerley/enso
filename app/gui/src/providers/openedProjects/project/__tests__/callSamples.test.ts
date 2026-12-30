@@ -7,7 +7,7 @@ import { mockProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { AbortScope } from '@/util/net'
 import { ProjectPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { YjsChannel } from 'ydoc-channel'
 import { LanguageServer } from 'ydoc-shared/languageServer'
 import type {
@@ -23,16 +23,25 @@ import { ExecutionContext } from '../executionContext'
 
 const LAMBDA = '11111111-1111-1111-1111-111111111111' as ExternalId
 const OTHER_LAMBDA = '22222222-2222-2222-2222-222222222222' as ExternalId
+const THIRD_LAMBDA = '33333333-3333-3333-3333-333333333333' as ExternalId
 
 interface Request {
   method: string
   params: Record<string, unknown>
 }
 
+// The clock is the test's own: the retries wait up to 30 s, and "nothing more is sent" must not
+// depend on how fast the machine is. `vi.waitFor` moves it by its polling interval (50 ms).
+beforeEach(() => void vi.useFakeTimers())
+
 const scopes: AbortScope[] = []
 afterEach(() => {
   for (const scope of scopes.splice(0)) scope.dispose('test end')
+  vi.useRealTimers()
 })
+
+/** Let `ms` go by, and everything that is asked and answered meanwhile. */
+const elapse = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 /** An execution context connected to a stand-in Language Server that records the requests. */
 function setup(
@@ -245,7 +254,7 @@ test('an unchanged selection is not sent again', async () => {
     selection(OTHER_LAMBDA, 3),
   ])
   // Nothing follows: the unchanged one did not make a request of its own.
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await elapse(50)
   expect(sampleRequests()).toHaveLength(2)
 })
 
@@ -254,7 +263,7 @@ test('clearing a selection nothing was sent for sends nothing', async () => {
   context.setCallSample(LAMBDA, 1)
   context.setCallSample(LAMBDA, null)
   await vi.waitFor(() => expect(creations()).toBe(1))
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await elapse(50)
   // Not even the empty set: the engine holds nothing, and is told nothing.
   expect(sampleRequests()).toHaveLength(0)
 })
@@ -447,7 +456,7 @@ test('the selections are sent again after the context is recreated, and are pend
   expect(context.frameSamples.get(LAMBDA)).toMatchObject({ state: 'pending', last: answer })
   // An answer of the old context's revision does not count either.
   notify('executionContext/callSamples', { contextId: context.id, revision: 3, samples: [answer] })
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await elapse(20)
   expect(context.frameSamples.get(LAMBDA)?.state).toBe('pending')
   notify('executionContext/callSamples', {
     contextId: context.id,
@@ -523,7 +532,7 @@ test('a rejected request does not block the synchronisation that follows, and is
       selection(OTHER_LAMBDA, 1),
     ])
     // It is not sent again once it succeeded.
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await elapse(100)
     expect(sampleRequests()).toHaveLength(3)
   }))
 
@@ -534,7 +543,7 @@ test('a transient failure is retried without any other activity', () =>
     await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2), { timeout: 3000 })
     expect(sampleRequests()[1]).toEqual(sampleRequests()[0])
     // It succeeded: nothing more is sent.
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await elapse(1200)
     expect(sampleRequests()).toHaveLength(2)
   }))
 
@@ -547,7 +556,7 @@ test('a request that keeps failing is retried ever more slowly, and blocks nothi
     await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
     await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2), { timeout: 3000 })
     // The first retry waits half a second, the next twice that: not a loop.
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await elapse(600)
     expect(sampleRequests().length).toBeLessThanOrEqual(2)
     // Other synchronisations go through meanwhile.
     const before = configured
@@ -609,7 +618,7 @@ test('a request the engine refuses for good (an invalid selection, no access) is
       context.setCallSample(LAMBDA, 2)
       await vi.waitFor(() => expect(configured).toBeGreaterThan(0))
       // The retry would come after half a second: it never does, for a request that cannot succeed.
-      await new Promise((resolve) => setTimeout(resolve, 900))
+      await elapse(900)
       expect(sampleRequests()).toHaveLength(1)
     }
   }))
@@ -626,7 +635,7 @@ test('a new context forgets the failures of the one before: no retry waits, the 
     await vi.waitFor(() => expect(creations()).toBe(2))
     await vi.waitFor(() => expect(sampleRequests()).toHaveLength(2))
     // The timer of the old context's failure is gone: nothing more is sent after it would have fired.
-    await new Promise((resolve) => setTimeout(resolve, 800))
+    await elapse(800)
     expect(sampleRequests()).toHaveLength(2)
   }))
 
@@ -676,7 +685,7 @@ test('stepped away from and back before a request goes out: one set, one recompu
   replay(ctx, 1, 4, 1)
   await vi.waitFor(() => expect(state(ctx)?.state).toBe('sampled'))
   expect(state(ctx)?.entry?.totalCalls).toBe(4)
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await elapse(100)
   expect(recomputes(ctx)).toBe(1)
 })
 
@@ -702,7 +711,7 @@ test('stepped to B and back to A while the acknowledgment for B is held: A is a 
   ctx.context.setCallSample(LAMBDA, 1)
   ctx.releaseAck()
   await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 1)]))
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await elapse(100)
   // The engine held 2 when it took 1: it runs by itself. The frame is not "A, answered".
   expect(recomputes(ctx)).toBe(0)
   expect(state(ctx)?.state).toBe('pending')
@@ -712,7 +721,7 @@ test('stepped to B and back to A while the acknowledgment for B is held: A is a 
     revision: lastRequest(ctx).revision,
     samples: [entry(LAMBDA, 2, 3)],
   })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await elapse(50)
   expect(state(ctx)?.state).toBe('pending')
   replay(ctx, 1)
   await vi.waitFor(() => expect(state(ctx)?.state).toBe('sampled'))
@@ -728,7 +737,7 @@ test('stepped to 2 and then 3 before the acknowledgment for 2: 3 is sent, whatev
   ctx.context.setCallSample(LAMBDA, 3)
   ctx.releaseAck()
   await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await elapse(100)
   expect(recomputes(ctx)).toBe(0)
   expect(state(ctx)?.call).toBe(3)
 })
@@ -740,7 +749,7 @@ test('a late answer for A, arriving while stepped to C, does not make A current 
   await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
   // The run for 1 ends late: its entry arrives under the revision of C's selection or older.
   replay(ctx, 1, 3, 9)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await elapse(50)
   expect(state(ctx)?.state).toBe('pending')
   ctx.context.setCallSample(LAMBDA, 1)
   await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 1)]))
@@ -756,7 +765,7 @@ test('a request whose outcome is unknown is sent again, and followed by a recomp
     await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2), { timeout: 3000 })
     // It cannot tell whether the engine took the first: it recomputes once, to be sure.
     await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await elapse(200)
     expect(recomputes(ctx)).toBe(1)
   }))
 
@@ -766,7 +775,7 @@ test('a new context holds nothing: the first set is a change, and no recompute f
   ctx.ls.emit('transport/closed', [])
   await vi.waitFor(() => expect(ctx.creations()).toBe(2))
   await vi.waitFor(() => expect(ctx.sampleRequests().length).toBeGreaterThanOrEqual(2))
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await elapse(100)
   expect(recomputes(ctx)).toBe(0)
 })
 
@@ -778,10 +787,10 @@ test('a failed recompute is retried with the backoff, never dropped and never in
     ctx.context.setCallSample(LAMBDA, 1)
     await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
     // The retry waits (500 ms, then 1 s): no spinning at one revision.
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await elapse(300)
     expect(recomputes(ctx)).toBe(1)
     await vi.waitFor(() => expect(recomputes(ctx)).toBe(3), { timeout: 5000 })
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await elapse(300)
     expect(recomputes(ctx)).toBe(3)
   }))
 
@@ -796,7 +805,7 @@ test('the same set in another order is not sent again after it was refused for g
     ctx.context.setCallSample(OTHER_LAMBDA, null)
     ctx.context.setCallSample(OTHER_LAMBDA, 1)
     ctx.context.setCallSample(LAMBDA, 2)
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await elapse(300)
     expect(ctx.sampleRequests()).toHaveLength(1)
   }))
 
@@ -808,7 +817,7 @@ test('a set refused for good is not sent again unchanged by an unrelated synchro
     // Another synchronisation (a visualization, say) finds the same set to send.
     ctx.context.setVisualization(crypto.randomUUID() as Uuid, null)
     ctx.context.recompute()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await elapse(300)
     expect(ctx.sampleRequests()).toHaveLength(1)
     // A changed set is sent.
     ctx.context.setCallSample(LAMBDA, 3)
@@ -851,7 +860,7 @@ test('a recompute made unnecessary by a newer set that changes the call is not s
   ctx.context.setCallSample(LAMBDA, 3)
   ctx.releaseAck()
   await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
-  await new Promise((resolve) => setTimeout(resolve, 150))
+  await elapse(150)
   // The engine runs for 3 by itself, and answers it: nothing to recompute.
   expect(recomputes(ctx)).toBe(0)
 })
@@ -869,44 +878,138 @@ test('an acknowledgment that is lost leaves the held set unknown, and closing th
 test('a set refused for good is reported as not reported, with the reason, until the set changes', () =>
   withConsoleSilenced(async () => {
     const ctx = setup({ failSetCallSamples: { times: 1, code: 2008 } })
-    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
     ctx.context.setCallSample(LAMBDA, 2)
-    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
+    await vi.waitFor(() => expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/refused/))
     // The set changes, and is taken: the frame is reported on again.
     ctx.context.setCallSample(LAMBDA, 3)
-    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
     await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
-    expect(ctx.context.callSamplesNotReported).toBeUndefined()
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
   }))
+
+/** Let every retry of a request that keeps failing go by. */
+const exhaustRetries = () => elapse(10 * 31_000)
 
 test('a request that keeps failing is given up on after a few retries, with one report', () =>
   withConsoleSilenced(async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      const ctx = setup({ failSetCallSamples: { times: 1000 } })
-      ctx.context.setCallSample(LAMBDA, 2)
-      await vi.waitFor(() => expect(ctx.sampleRequests().length).toBeGreaterThan(0))
-      for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(31_000)
-      const sent = ctx.sampleRequests().length
-      expect(sent).toBeLessThanOrEqual(12)
-      expect(ctx.context.callSamplesNotReported).toBeDefined()
-      // No more attempts, however long it waits.
-      for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(31_000)
-      expect(ctx.sampleRequests()).toHaveLength(sent)
-      // An answer that does come (the engine took the set after all) restores the picker.
-      ctx.notify('executionContext/callSamples', {
-        contextId: ctx.context.id,
-        revision: lastRequest(ctx).revision,
-        samples: [entry(LAMBDA, 2, 3)],
-      })
-      await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toBeUndefined())
-      // A changed set is tried again.
-      ctx.context.setCallSample(LAMBDA, 3)
-      await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(sent + 1))
-    } finally {
-      vi.useRealTimers()
-    }
+    const ctx = setup({ failSetCallSamples: { times: 1000 } })
+    ctx.context.setCallSample(LAMBDA, 2)
+    await exhaustRetries()
+    const sent = ctx.sampleRequests().length
+    // The first attempt and 8 retries.
+    expect(sent).toBe(9)
+    expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/did not answer/)
+    // No more attempts, however long it waits.
+    await exhaustRetries()
+    expect(ctx.sampleRequests()).toHaveLength(sent)
+    // An answer that does come (the engine took the set after all) restores the picker.
+    replay(ctx, 2)
+    await vi.waitFor(() => expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined())
+    expect(state(ctx)?.state).toBe('sampled')
+    // A changed set is tried again.
+    ctx.context.setCallSample(LAMBDA, 3)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(sent + 1))
   }))
+
+test('a set that was given up on is not sent again by an unrelated synchronisation', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 9 } })
+    ctx.context.setCallSample(LAMBDA, 2)
+    await exhaustRetries()
+    const sent = ctx.sampleRequests().length
+    ctx.context.setVisualization(crypto.randomUUID() as Uuid, null)
+    await elapse(1000)
+    expect(ctx.sampleRequests()).toHaveLength(sent)
+    // A new context is another matter: it is asked.
+    ctx.ls.emit('transport/closed', [])
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(sent + 1))
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
+  }))
+
+test('a recompute that was given up on is not tried again by an unrelated synchronisation', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failRecompute: 1000 })
+    await answered(ctx, 1)
+    ctx.context.setCallSample(LAMBDA, 2)
+    ctx.context.setCallSample(LAMBDA, 1)
+    await exhaustRetries()
+    const tried = recomputes(ctx)
+    expect(tried).toBe(9)
+    // The engine took the set, but nothing tells its answer.
+    expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/did not answer/)
+    ctx.context.setVisualization(crypto.randomUUID() as Uuid, null)
+    await elapse(1000)
+    expect(recomputes(ctx)).toBe(tried)
+  }))
+
+test('only the frames that wait for a refused set are not reported', () =>
+  withConsoleSilenced(async () => {
+    const ctx = setup({ failSetCallSamples: { times: 1, skip: 2, code: 2008 } })
+    await answered(ctx, 1)
+    // Taken by the engine, its answer still to come.
+    ctx.context.setCallSample(OTHER, 1)
+    await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+    await elapse(50)
+    // A third frame's selection is refused.
+    ctx.context.setCallSample(THIRD_LAMBDA, 1)
+    await vi.waitFor(() => expect(ctx.context.callsNotReported(THIRD_LAMBDA)).toMatch(/refused/))
+    expect(state(ctx)?.state).toBe('sampled')
+    expect(ctx.context.callsNotReported(LAMBDA)).toBeUndefined()
+    expect(ctx.context.callsNotReported(OTHER)).toBeUndefined()
+  }))
+
+test('a frame closed while the run for another one is under way does not start that run again', async () => {
+  const ctx = setup()
+  await answered(ctx, 1)
+  // The engine takes the second frame's selection and runs for it.
+  ctx.context.setCallSample(OTHER, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+  await elapse(50)
+  const run = lastRequest(ctx)
+  // The first closes meanwhile: the engine stops nothing for a removal.
+  ctx.context.setCallSample(LAMBDA, null)
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(OTHER, 1)]))
+  await elapse(1000)
+  expect(recomputes(ctx)).toBe(0)
+  ctx.notify('executionContext/callSamples', {
+    contextId: ctx.context.id,
+    revision: run.revision,
+    samples: [entry(OTHER, 1, 3)],
+  })
+  await vi.waitFor(() => expect(ctx.context.frameSamples.get(OTHER)?.state).toBe('sampled'))
+})
+
+test('a selection made after the set that started a run is recomputed when a removal carries it', async () => {
+  const ctx = setup()
+  await answered(ctx, 1)
+  ctx.context.setCallSample(OTHER, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(2))
+  await elapse(50)
+  // The second frame closes, and the first is stepped away from and back: the run under way
+  // started before, and does not answer the first one's new selection.
+  ctx.context.setCallSample(OTHER, null)
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(recomputes(ctx)).toBe(1))
+  await elapse(1000)
+  expect(recomputes(ctx)).toBe(1)
+})
+
+test('a connection lost while a synchronisation is queued: the context is created again', async () => {
+  const ctx = setup({ holdAck: true })
+  ctx.context.setCallSample(LAMBDA, 1)
+  await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
+  // Stepped while the first set is not acknowledged: the next synchronisation waits its turn.
+  ctx.context.setCallSample(LAMBDA, 2)
+  ctx.ls.emit('transport/closed', [])
+  ctx.releaseAck()
+  await vi.waitFor(() => expect(ctx.creations()).toBe(2))
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 2)]))
+  // Later changes are sent as well.
+  ctx.context.setCallSample(LAMBDA, 3)
+  await vi.waitFor(() => expect(lastRequest(ctx).selections).toEqual([selection(LAMBDA, 3)]))
+})
 
 test('an ordinary visualization is attached while the acknowledgment of a set is held; a body one waits for it', async () => {
   const ctx = setup({ holdAck: true })
@@ -924,7 +1027,7 @@ test('an ordinary visualization is attached while the acknowledgment of a set is
   await vi.waitFor(() => expect(ctx.sampleRequests()).toHaveLength(1))
   // The set is not acknowledged, and the ordinary one is not held up by it.
   await vi.waitFor(() => expect(ctx.slots()).toHaveLength(1))
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await elapse(100)
   expect(ctx.slots()).toHaveLength(1)
   // The body one follows the acknowledgment.
   ctx.releaseAck()
@@ -945,14 +1048,14 @@ test('the same set reopened before it is sent again is not sent, and keeps its r
   withConsoleSilenced(async () => {
     const ctx = setup({ failSetCallSamples: { times: 100, code: 2008 } })
     ctx.context.setCallSample(LAMBDA, 2)
-    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
+    await vi.waitFor(() => expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/refused/))
     // Closed and opened again at the same call, within one synchronisation.
     ctx.context.setCallSample(LAMBDA, null)
     ctx.context.setCallSample(LAMBDA, 2)
-    await vi.waitFor(() => expect(ctx.context.callSamplesNotReported).toMatch(/refused/))
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await vi.waitFor(() => expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/refused/))
+    await elapse(200)
     expect(ctx.sampleRequests()).toHaveLength(1)
-    expect(ctx.context.callSamplesNotReported).toMatch(/refused/)
+    expect(ctx.context.callsNotReported(LAMBDA)).toMatch(/refused/)
   }))
 
 test('a switch to Design while a step is acknowledged goes out before the next run is started', async () => {

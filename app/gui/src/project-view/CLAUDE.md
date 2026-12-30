@@ -512,23 +512,29 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   recreated): nothing is sent, the body shows whatever the engine reports, and
   the frame reads `calls not reported`. A failed request is logged once, the
   lambdas stay `pending`, and the whole set is sent again (500 ms, doubling up
-  to 30 s). Every visualization of a body expression (the node's, its
-  default-visualization query, widget queries, the text of a dataflow error) is
-  keyed in one place, `useVisualizationData` in `project.ts`
-  (`keyedConfiguration`): it asks for data only once its frame is sampled, and
-  its configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
-  `lambda:selectedAt`, where `selectedAt` is the revision at which the frame's
-  call was selected). The key is part of the configuration's identity, so a step
-  gets a new slot and the data in a slot is the shown call's. **Reading a
-  value:** never read `computedValueRegistry` for an expression that may be in a
-  frame's body. Use `GraphDb.getExpressionInfo` (values),
-  `GraphDb.getDataflowErrorMessage` (the text of a dataflow error: the graph
-  store asks the project to fetch it for the body expressions that failed in the
-  sampled call) and `GraphDb.sampledBodyInfos` (to list them). The registry is
-  read directly only by `GraphDb` itself, by the project's own `dataflowErrors`
-  (for the expressions it reports), by the one-shot query frame choice (body
-  expressions are excluded: there is no frame to run in) and by
-  `stackItemToMethodName` (entered nodes are top-level).
+  to 30 s; after 8 retries it is given up on until the set changes). A frame
+  that waits for a set the engine refused, or that was given up on, also reads
+  `calls not reported` (`executionContext.callsNotReported(lambda)`); the other
+  frames keep their pickers. The engine runs by itself when a selection is added
+  or changed; the client sends a `recompute` only for a selection that waits and
+  was made after the last set that started a run (`ranAtRevision`). Every
+  visualization of a body expression (the node's, its default-visualization
+  query, widget queries, the text of a dataflow error) is keyed in one place,
+  `useVisualizationData` in `project.ts` (`keyedConfiguration`): it asks for
+  data only once its frame is sampled, and its configuration carries a
+  `sampleKey` (`GraphDb.frameSampleKey`, `lambda:selectedAt`, where `selectedAt`
+  is the revision at which the frame's call was selected). The key is part of
+  the configuration's identity, so a step gets a new slot and the data in a slot
+  is the shown call's. **Reading a value:** never read `computedValueRegistry`
+  for an expression that may be in a frame's body. Use
+  `GraphDb.getExpressionInfo` (values), `GraphDb.getDataflowErrorMessage` (the
+  text of a dataflow error: the graph store asks the project to fetch it for the
+  body expressions that failed in the sampled call) and
+  `GraphDb.sampledBodyInfos` (to list them). The registry is read directly only
+  by `GraphDb` itself, by the project's own `dataflowErrors` (for the
+  expressions it reports), by the one-shot query frame choice (body expressions
+  are excluded: there is no frame to run in) and by `stackItemToMethodName`
+  (entered nodes are top-level).
 - **Frame geometry** (`frameLayout.ts`, decided with the owner): the open node
   **spans the frame**. `GraphNode` gives the node the frame's width (its left,
   top and right edges are the frame's; the frame's top corners have the node's

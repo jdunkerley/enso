@@ -162,13 +162,14 @@ type ExecutionContextState =
        */
       heldSelections: ReadonlyMap<ExternalId, number> | null
       /**
-       * The engine runs only when a selection is added or its call changes (not for a removal, nor
-       * for selections it already held), and then does not answer the new revision: the
-       * acknowledgment of such a request is followed by one `recompute`, which replays its stored
-       * entries under the new revision. Decided at each acknowledgment; made once; a failed one is
-       * retried with the backoff of the requests.
+       * The revision of the latest set, or `recompute`, that is known to have started a run: the run
+       * answers every selection made up to it. The engine runs only when a selection is added or its
+       * call changes, not for a removal nor for selections it already held; a selection that waits
+       * and was made later than this is answered by one `recompute`, which replays the engine's
+       * stored entries under the new revision (a failed one is retried with the backoff of the
+       * requests). `null` while no such run is known.
        */
-      recomputePending: boolean
+      ranAtRevision: number | null
       /** The set the engine refused for good, normalised: it is not sent again unchanged. */
       refusedSelections: string | null
       stack: StackItem[]
@@ -218,11 +219,11 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   /** What is known of the lambdas in {@link desiredCallSamples}. */
   private readonly _frameSamples = reactive(new Map<ExternalId, FrameSample>())
   private callSampleFailureReported = false
-  private readonly _callSamplesNotReported = ref<string>()
+  private readonly _callSamplesNotReported = ref<CallSamplesNotReported>()
   /** The reason the set in `refusedSelections` was refused with, shown again when it is asked again. */
-  private refusedReason: string | undefined
-  /** Whether `_callSamplesNotReported` is the giving up on a failing request (an answer clears it). */
-  private callSampleGivenUp = false
+  private refusedReason = ''
+  /** The revision at which a request that kept failing was given up on: not sent again for it. */
+  private callSampleGivenUpAt: number | undefined
   /**
    * Set when the engine does not sample calls (it lists no `callSamples` feature or answered
    * `setCallSamples` with "method not found"); reset with the context.
@@ -297,6 +298,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       // Connection closed: the created execution context is no longer available
       // There is no point in any scheduled action until resynchronization
       this.queue.clear()
+      // A synchronisation that was waiting its turn is gone with the rest: left as `QUEUED`, it would
+      // keep every later one from being queued, the one that recreates the context included.
+      if (this.syncStatus === SyncStatus.QUEUED) this.syncStatus = SyncStatus.NOT_SYNCED
       // If syncing is at the first step (creating missing execution context), it is
       // effectively waiting for reconnection to recreate the execution context.
       // We should not clear it's outcome, as it's likely the context will be created after
@@ -371,7 +375,6 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     if (this.desiredCallSamples.get(lambdaId) === (call ?? undefined)) return
     this.callSampleRevision++
     this._callSamplesNotReported.value = undefined
-    this.callSampleGivenUp = false
     this.callSampleFailedSyncs = 0
     if (call == null) {
       this.desiredCallSamples.delete(lambdaId)
@@ -410,13 +413,17 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   }
 
   /**
-   * Why the engine does not report the calls of the selections, when it was asked and cannot: it
-   * refused the set (an invalid selection, no right to modify the context), or the request kept
-   * failing until it was given up on. Undefined otherwise; cleared when the set changes, and
-   * when the context is recreated.
+   * Why the engine does not report the calls of a lambda, when it was asked and cannot: it refused
+   * the set (an invalid selection, no right to modify the context), or the request kept failing
+   * until it was given up on. Undefined otherwise, so also for a lambda whose call is answered, or
+   * is still to be answered by a set the engine took before: only what waits for the failed request
+   * is not reported. Cleared when the set changes, and when the context is recreated.
    */
-  get callSamplesNotReported(): string | undefined {
-    return this._callSamplesNotReported.value
+  callsNotReported(lambdaId: ExternalId): string | undefined {
+    const failure = this._callSamplesNotReported.value
+    const sample = this._frameSamples.get(lambdaId)
+    if (failure == null || sample?.state !== 'pending') return undefined
+    return sample.selectedAt > failure.answeredUpTo ? failure.reason : undefined
   }
 
   private markCallSamplingUnsupported() {
@@ -439,7 +446,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.callSampleFailedSyncs = 0
     this.callSampleFailureReported = false
     this._callSamplesNotReported.value = undefined
-    this.callSampleGivenUp = false
+    this.callSampleGivenUpAt = undefined
     if (this.desiredCallSamples.size === 0) return
     this.callSampleRevision++
     for (const [id, sample] of this._frameSamples) {
@@ -465,11 +472,6 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     if (revision < known.selectedAt || entry.requestedCall !== known.call) {
       this._frameSamples.set(id, { ...known, last: entry })
       return
-    }
-    // The engine does answer: the picker is back, if it was given up on.
-    if (this.callSampleGivenUp) {
-      this.callSampleGivenUp = false
-      this._callSamplesNotReported.value = undefined
     }
     // An entry sent again for a run that took the host from the cache carries what is held.
     const same = known.entry?.snapshot === entry.snapshot && known.entry.status === entry.status
@@ -583,17 +585,19 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   /**
    * Synchronise again later, after a call sample request failed for a reason that may pass. The
    * delay doubles with each synchronisation in a row that had a failure, up to a bound; a
-   * synchronisation in between (for any reason) retries too.
+   * synchronisation in between (for any reason) retries too, until the request is given up on.
+   * `answeredUpTo` is the revision up to which the selections are answered all the same.
    */
-  private scheduleCallSampleRetry() {
+  private scheduleCallSampleRetry(answeredUpTo: number | null) {
     if (this.callSampleRetryTimer != null || this.abort.signal.aborted) return
     if (this.callSampleFailedSyncs >= CALL_SAMPLE_RETRY_LIMIT) {
       // Given up on, not retried every 30 s for ever: the frames say so, and a changed set is sent.
-      if (this._callSamplesNotReported.value == null) {
-        console.warn('Giving up on the call sample request: it keeps failing.')
-        this._callSamplesNotReported.value = 'The engine did not answer the request for the calls.'
-        this.callSampleGivenUp = true
+      console.warn('Giving up on the call sample request: it keeps failing.')
+      this._callSamplesNotReported.value = {
+        reason: 'The engine did not answer the request for the calls.',
+        answeredUpTo: answeredUpTo ?? 0,
       }
+      this.callSampleGivenUpAt = this.callSampleRevision
       return
     }
     const delay = Math.min(
@@ -638,7 +642,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             visualizations: new Map(),
             callSampleRevision: null,
             heldSelections: new Map(),
-            recomputePending: false,
+            ranAtRevision: null,
             refusedSelections: null,
             stack: [],
             environment: DEFAULT_ENVIRONMENT,
@@ -724,7 +728,16 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           }))
           return selections.sort((a, b) => a.expressionId.localeCompare(b.expressionId))
         }
+        // Given up on: not tried again by every synchronisation (each would wait for its time-out),
+        // only once the set changes.
+        const givenUp = () => this.callSampleGivenUpAt === this.callSampleRevision
+        const notReported = (reason: string) =>
+          (this._callSamplesNotReported.value = {
+            reason,
+            answeredUpTo: state.callSampleRevision ?? 0,
+          })
         while (!this._callSamplingUnsupported.value) {
+          if (givenUp()) return Ok()
           if (nothingToSend()) break
           if (!(await this.lsRpc.features).includes(CALL_SAMPLES_FEATURE)) {
             this.markCallSamplingUnsupported()
@@ -740,7 +753,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           // Refused for good: not sent again unchanged (an unrelated synchronisation, say).
           if (state.refusedSelections === selectionsKey) {
             // The same set again (a frame closed and opened within one synchronisation): still refused.
-            this._callSamplesNotReported.value = this.refusedReason
+            notReported(this.refusedReason)
             break
           }
           const before = state.heldSelections
@@ -762,11 +775,10 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
             state.refusedSelections = null
             this._callSamplesNotReported.value = undefined
             // The engine runs when a selection is added or its call changes; a removal runs
-            // nothing, nor does a set whose selections it already held. Where it runs nothing (or
-            // it is not known what it held), the selections that wait for the new revision ask for
-            // the run that replays its answers. Decided afresh at each acknowledgment, so that a
-            // newer set that runs makes an earlier recompute unnecessary.
-            state.recomputePending = before == null || !engineRuns(before, held)
+            // nothing, nor does a set whose selections it already held, and neither stops a run
+            // under way. Where it is not known what the engine held, no run is known either.
+            if (before == null) state.ranAtRevision = null
+            else if (engineRuns(before, held)) state.ranAtRevision = revision
             continue
           }
           // A lost context is for the caller to recreate. Any other failure leaves the selections
@@ -794,25 +806,29 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
           if (isRefusedForGood(result.error)) {
             state.refusedSelections = selectionsKey
             this.refusedReason = `The engine refused the selected calls: ${result.error.message()}`
-            this._callSamplesNotReported.value = this.refusedReason
-          } else this.scheduleCallSampleRetry()
+            notReported(this.refusedReason)
+          } else this.scheduleCallSampleRetry(state.callSampleRevision)
           return Ok()
         }
-        if (state.recomputePending) {
-          if (![...this._frameSamples.values()].some((sample) => sample.state === 'pending')) {
-            state.recomputePending = false
-          } else {
-            // A recompute starts a run as well: see the note at the request above.
-            if (state.environment !== this._executionEnvironment) return Ok()
-            const result = await this.lsRpc.recomputeExecutionContext(this.id)
-            if (result.ok) state.recomputePending = false
-            else {
-              if (isContextNotFound(result.error)) return result
-              // Retried with the backoff of the requests, never dropped.
-              this.scheduleCallSampleRetry()
-              return Ok()
-            }
+        // The selections the engine took that no run is on its way to answer ask for the run that
+        // replays its answers.
+        const taken = state.callSampleRevision
+        const awaitsRecompute = (sample: FrameSample) =>
+          sample.state === 'pending' &&
+          taken != null &&
+          sample.selectedAt <= taken &&
+          sample.selectedAt > (state.ranAtRevision ?? 0)
+        if ([...this._frameSamples.values()].some(awaitsRecompute)) {
+          // A recompute starts a run as well: see the note at the request above.
+          if (state.environment !== this._executionEnvironment) return Ok()
+          const result = await this.lsRpc.recomputeExecutionContext(this.id)
+          if (!result.ok) {
+            if (isContextNotFound(result.error)) return result
+            // Retried with the backoff of the requests, never dropped.
+            this.scheduleCallSampleRetry(state.ranAtRevision)
+            return Ok()
           }
+          state.ranAtRevision = taken
         }
         this.callSampleFailedSyncs = 0
         return Ok()
@@ -915,6 +931,13 @@ const isOrdinary = (config: NodeVisualizationConfiguration) => config.sampleKey 
 const CALL_SAMPLES_FEATURE = 'callSamples'
 const NO_INFOS: ReadonlyMap<ExternalId, ExpressionInfo> = new Map()
 const NO_UNAVAILABLE: ReadonlyMap<ExternalId, UnavailableReason> = new Map()
+
+/** A set of selections, or its `recompute`, that the engine refused or kept failing to take. */
+interface CallSamplesNotReported {
+  reason: string
+  /** The selections made up to this revision are answered all the same: a set taken before had them. */
+  answeredUpTo: number
+}
 
 /** What a function frame knows of its lambda's sampled call. */
 export type FrameSampleState =
