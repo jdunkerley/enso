@@ -113,8 +113,19 @@ export const SPARE_WARM_UP_LIMIT_MS = 60_000
 /** How long a stopped spare may take to exit by itself before its process tree is killed. */
 export const SPARE_STOP_GRACE_MS = 10_000
 
-/** How long a bounded stop waits for a killed spare's exit after its tree was killed. */
-export const SPARE_KILL_WAIT_MS = 1000
+/**
+ * How long a bounded stop lets the kill of a spare's tree take before it ends the spare's own process
+ * directly. On Windows the kill is `taskkill`, which took 0.8 to 1.4 s on a lightly loaded machine
+ * and up to 2.9 s with every CPU busy (#1025).
+ */
+export const SPARE_TREE_KILL_LIMIT_MS = 3000
+
+/**
+ * How long a bounded stop then waits for the killed spare's exit. An engine with a 700 MB heap was
+ * gone within 0.1 s of its kill on a lightly loaded machine, and within 1.2 s on one with twice as
+ * many busy processes as CPUs (#1025).
+ */
+export const SPARE_KILLED_EXIT_LIMIT_MS = 2000
 
 /** A bounded stop: wait this long for the spare to exit, then kill its tree (quit, update). */
 export interface SpareStopOptions {
@@ -129,6 +140,10 @@ export interface SpareEngineOptions {
   readonly now?: () => number
   /** {@link SPARE_STOP_GRACE_MS} by default. */
   readonly stopGraceMs?: number
+  /** {@link SPARE_TREE_KILL_LIMIT_MS} by default. */
+  readonly treeKillLimitMs?: number
+  /** {@link SPARE_KILLED_EXIT_LIMIT_MS} by default. */
+  readonly killedExitLimitMs?: number
 }
 
 interface Running {
@@ -161,13 +176,17 @@ export class SpareEngine {
   private readonly log: (message: string) => void
   private readonly now: () => number
   private readonly stopGraceMs: number
+  private readonly treeKillLimitMs: number
+  private readonly killedExitLimitMs: number
 
-  /** Manage spares with the given log, stderr echo, clock and grace period. */
+  /** Manage spares with the given log, stderr echo, clock and limits. */
   constructor(options: SpareEngineOptions = {}) {
     this.echo = options.echo ?? (() => {})
     this.log = options.log ?? ((message) => console.info(`Spare engine: ${message}`))
     this.now = options.now ?? Date.now
     this.stopGraceMs = options.stopGraceMs ?? SPARE_STOP_GRACE_MS
+    this.treeKillLimitMs = options.treeKillLimitMs ?? SPARE_TREE_KILL_LIMIT_MS
+    this.killedExitLimitMs = options.killedExitLimitMs ?? SPARE_KILLED_EXIT_LIMIT_MS
   }
 
   /** Whether a spare runs, and whether it has printed its ready line. */
@@ -291,9 +310,10 @@ export class SpareEngine {
    * warm-up's files and exits by itself; one still running after the grace period is killed with
    * everything it started. The promise settles on its exit.
    *
-   * With `waitMs` (a quit, or an update about to install), the promise settles within about
-   * `waitMs` + {@link SPARE_KILL_WAIT_MS}: the spare, and every stopped one that has not exited yet,
-   * is given `waitMs` to exit, then its tree is killed and its exit waited for a little longer.
+   * With `waitMs` (a quit, or an update about to install), the spare, and every stopped one that has
+   * not exited yet, is given `waitMs` to exit, then its tree is killed. The promise settles on its
+   * exit, or at the latest about {@link SPARE_TREE_KILL_LIMIT_MS} +
+   * {@link SPARE_KILLED_EXIT_LIMIT_MS} after `waitMs`: a quit must not hang.
    */
   stop(reason: string, options: SpareStopOptions = {}): Promise<void> {
     const running = this.running
@@ -310,8 +330,11 @@ export class SpareEngine {
       exits.map(async ([child, exited]) => {
         if (await settlesWithin(exited, waitMs)) return
         this.log(`${pidPhrase(child)}still running ${waitMs} ms after its stop: killed`)
-        killTree(child, 'Spare engine')
-        await settlesWithin(exited, SPARE_KILL_WAIT_MS)
+        await settlesWithin(killTree(child, 'Spare engine'), this.treeKillLimitMs)
+        // A kill of the tree that is still not done, or failed, must not leave the engine holding its
+        // files: end its own process, which is immediate. Does nothing to one that is already gone.
+        child.kill('SIGKILL')
+        await settlesWithin(exited, this.killedExitLimitMs)
       }),
     ).then(() => {})
   }
@@ -325,7 +348,7 @@ export class SpareEngine {
     if (child.exitCode != null || child.signalCode != null) return
     const timer = setTimeout(() => {
       this.log(`${pidPhrase(child)}still running ${this.stopGraceMs} ms after its stop: killed`)
-      killTree(child, 'Spare engine')
+      void killTree(child, 'Spare engine')
     }, this.stopGraceMs)
     // The grace period must not hold this process open; a quit uses a bounded stop instead.
     timer.unref()

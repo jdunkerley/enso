@@ -402,9 +402,15 @@ engine/runner CLAUDE.md, "Standby mode"). `EnsoRunner` owns one `SpareEngine`
   still running after `SPARE_STOP_GRACE_MS` (10 s, an `unref`'d timer) is killed
   with its tree. A quit cannot rely on that timer, since the process exits
   first: `stopSpare(reason, { waitMs })` (`ProjectService.stopSpareEngine`)
-  waits up to `waitMs` for the spare, and any stopped one still exiting, kills
-  the trees of those left and waits up to 1 s more. Electron uses it with 5 s on
-  every quit and before an update installs (electron-client CLAUDE.md).
+  waits up to `waitMs` for the spare, and any stopped one still exiting, and
+  kills the trees of those left. Then it waits for that kill to finish (up to
+  `SPARE_TREE_KILL_LIMIT_MS`, 3 s: on Windows `taskkill` alone takes a second or
+  more, #1025), ends the engine's own process directly in case it is still
+  there, and waits up to `SPARE_KILLED_EXIT_LIMIT_MS` (2 s) for its exit.
+  Electron uses it with 5 s on every quit and before an update installs
+  (electron-client CLAUDE.md), so a quit waits 10 s at the very most. The update
+  is what needs the engine gone, since the installer replaces its files; a plain
+  quit only must not hang.
 - `hasProjectsInUse` (loading or running, not counting a project whose close has
   begun) is what the service asks before starting the next spare.
 
@@ -633,8 +639,10 @@ Electron main process (#401).
 
 To kill a child together with what it started, use `killTree`
 (`src/childProcess/killTree.ts`): on Windows `taskkill /T /F`, elsewhere
-`SIGKILL`. The engine is the `java` process itself now, so the tree is a
-precaution for its children. The AOT trainer and the spare engine
+`SIGKILL`. Its promise settles when the kill has been carried out (when
+`taskkill` ends), so a bounded wait for the child's exit starts after it, not
+when the kill is asked for. The engine is the `java` process itself now, so the
+tree is a precaution for its children. The AOT trainer and the spare engine
 (`projectService/spareEngine.ts`, which first closes the spare's stdin and kills
 only after `SPARE_STOP_GRACE_MS`, 10 s) use it.
 

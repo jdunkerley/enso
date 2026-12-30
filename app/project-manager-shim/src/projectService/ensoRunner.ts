@@ -107,7 +107,7 @@ export interface Runner {
   /**
    * Stop the spare engine, if any. Without `waitMs` it settles at once (the spare exits by itself,
    * or is killed after a grace period); with it, once the spare and any stopped one still exiting
-   * have exited, or within about `waitMs` + 1 s, their trees killed (quit).
+   * have exited; those left after `waitMs` are killed, which takes 5 s more at the most (quit).
    */
   stopSpare?(reason: string, options?: SpareStopOptions): Promise<void>
   /** Whether a spare engine runs, or a stopped one has not exited yet. */
@@ -465,7 +465,7 @@ class OpenedProject {
           // Kill the *specific* child this routine was waiting on, with what it started.
           // `onUnexpectedExit` decides whether to respawn:
           // not while the project is still opening, by default after.
-          if (handle != null) killTree(handle.child, 'Language Server')
+          if (handle != null) void killTree(handle.child, 'Language Server')
           deferred.reject(new Error('Language server startup timeout'))
         },
         startupTimeoutMs,
@@ -538,7 +538,7 @@ class OpenedProject {
       const killTimeout = setTimeout(() => {
         if (handle.alive) {
           console.error('Language Server process of', this.path, "didn't finish in time. Killing.")
-          killTree(handle.child, 'Language Server')
+          void killTree(handle.child, 'Language Server')
         }
       }, this.terminateMs)
       try {
