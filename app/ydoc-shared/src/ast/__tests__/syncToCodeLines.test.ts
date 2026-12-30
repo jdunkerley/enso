@@ -302,3 +302,32 @@ describe('Lines of nested blocks', () => {
     expect(byDiff(outside, inside)).not.toContain('d => e 1')
   })
 })
+
+// A host whose last line leaves its body (#1004): the code the host kept is spread over the block
+// that held it, so its span says nothing of what it is now.
+describe('The host of a function keeps its identity when a line crosses the end of the body', () => {
+  test.each(['', 'r = '])('host "%s"', (host) => {
+    const inside = hosting(host, 'e = 2', 'd + e')
+    const lastOutside = `${hosting(host, 'e = 2')}\n    d + e`
+    const bothOutside = `${hosting(host)}\n    e = 2\n    d + e`
+    const [hostLine, d, e, last] = [`${host}xs.map i->`, 'd = i + 1', 'e = 2', 'd + e'].map(
+      (line) => `${line} => ${line}`,
+    )
+    const all = [hostLine, d, e, last]
+    expect(byDiff(inside, lastOutside)).toEqual(all)
+    expect(byDiff(inside, bothOutside)).toEqual(all)
+    expect(byDiff(lastOutside, inside)).toEqual(all)
+    expect(byDiff(bothOutside, inside)).toEqual(all)
+    // As the editor's Shift+Tab does it.
+    expect(byEdits(inside, lastOutside, ['        d + e', '    d + e'])).toEqual(all)
+  })
+
+  test.each(['', 'r = '])('host "%s" in the body of another function', (host) => {
+    const outer = (inner: string) => `xs.map i->\n        ${inner}`
+    const inside = `${host}i.map j->\n            k = j\n            k`
+    const outside = `${host}i.map j->\n            k = j\n        k`
+    const all = ['xs.map i->', `${host}i.map j->`, 'k = j', 'k'].map((line) => `${line} => ${line}`)
+    expect(byDiff(outer(inside), outer(outside))).toEqual(all)
+    expect(byDiff(outer(outside), outer(inside))).toEqual(all)
+  })
+})
