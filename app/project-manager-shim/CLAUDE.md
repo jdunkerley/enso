@@ -908,13 +908,32 @@ _How git is run_. A project at the repository root never follows trailers; as
 `git log -- .` lists every commit, its history starts at the commit that last
 added the root `package.yaml`.
 
+A move **out of** a repository (to another one, or to none) commits only the
+removal at the old path, in the old repository, if that is enabled:
+`Moved <name> out of the repository`, with an `Enso-Moved-Out: <old path>`
+trailer. `log` and `status`'s `lastVersion` skip that commit (it holds nothing
+to restore), so a project moved back keeps its history. Nothing is committed
+where the project went (its next save does that), when something is still at the
+old path, or when the old path is a submodule.
+
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
 fails as such. A restore across a move replaces the current path's files with
 the old path's tree (`rm --cached`, `read-tree --prefix`, `restore --worktree`,
-`clean`). Every precondition is checked before the work tree or index changes;
-if a step still fails, the index is reset to `HEAD` for the project (no deletion
-stays staged).
+then `clean` of only the files the index had before). Every precondition is
+checked before the work tree or index changes; if a step still fails, the index
+is reset to `HEAD` for the project (no deletion stays staged).
+
+### A restore never loses a file
+
+`Saved before restore` cannot keep a file git ignores (or one in a repository
+inside the project), so `restore` looks first (`unsavedFilesReplacedBy`): when
+the version's tree would overwrite such a file with other content, or remove one
+that stands where it has a folder or a file, the restore is refused, naming the
+files, before anything is committed or changed. Neither restore cleans the whole
+project (`removeLeftOvers`): the restored `.gitignore` may no longer ignore a
+file that no version holds. A junction is a folder to Git for Windows and a
+symbolic link is a file, so the check asks git.
 
 ### Renames by case only
 
@@ -996,8 +1015,6 @@ at the first failure, not the ones after it.
 
 ### Known limitations
 
-- Moving a project out of its repository (or to another repository) leaves the
-  old path's removal uncommitted.
 - Deleting a project, or moving a folder that contains projects, leaves the
   removal uncommitted too; it shows in the user's `git status`.
 - A restore across a move is refused when the repository tracks the project's
@@ -1009,9 +1026,6 @@ at the first failure, not the ones after it.
 - A project at the repository root can only be restored to a version recorded at
   `.` (which, as it never follows moves, is every version it lists); a version
   from another path is refused, never restored over the whole repository.
-- `restore --worktree` can overwrite a file that is now ignored but was tracked
-  in the old version; "Saved before restore" does not capture it, as it commits
-  only tracked and unignored files.
 - The root-project history cut (`--diff-filter=A` on `package.yaml`) misses a
   `package.yaml` added by a merge commit; the whole history is then listed.
 - At a move boundary `log` follows first parents only (`<move commit>^`): a move
