@@ -6,6 +6,9 @@ import com.sun.jna.Native;
 import com.sun.jna.NativeLibrary;
 import com.sun.jna.Pointer;
 import java.lang.ref.Reference;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -17,7 +20,7 @@ import org.slf4j.LoggerFactory;
  * Reads a generic password from the operating system's keychain, the way the desktop app's
  * {@code @napi-rs/keyring} writes it (Note [Keychain Through Plain JNA Functions]).
  *
- * <p>Every failure - no keychain service, a missing library, no item, an undecodable value - is
+ * <p>Every failure - no keychain service, a missing library, no item, a value that is not text - is
  * reported as {@code null}, never as an exception. The value is never logged.
  */
 final class OsKeychain implements KeychainReader {
@@ -68,6 +71,18 @@ final class OsKeychain implements KeychainReader {
       }
     } catch (Exception | LinkageError e) {
       LOGGER.debug("Cannot read the keychain: {}", e.toString());
+      return null;
+    }
+  }
+
+  /**
+   * The item's bytes as text, or {@code null} when they are not text in {@code charset}: the app's
+   * keyring library fails to read such an item, so it is unreadable rather than a damaged key.
+   */
+  static String textOf(byte[] bytes, Charset charset) {
+    try {
+      return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException e) {
       return null;
     }
   }
@@ -175,7 +190,7 @@ final class OsKeychain implements KeychainReader {
         if (blob == null || size <= 0) {
           return null;
         }
-        return new String(blob.getByteArray(0, size), StandardCharsets.UTF_16LE);
+        return textOf(blob.getByteArray(0, size), StandardCharsets.UTF_16LE);
       } finally {
         advapi.getFunction("CredFree").invokeVoid(new Object[] {credential});
       }
@@ -229,7 +244,8 @@ final class OsKeychain implements KeychainReader {
           return null;
         }
         try {
-          return password.getString(0, "UTF-8");
+          var length = (int) password.indexOf(0, (byte) 0);
+          return textOf(password.getByteArray(0, length), StandardCharsets.UTF_8);
         } finally {
           secret.getFunction("secret_password_free").invokeVoid(new Object[] {password});
         }
@@ -283,9 +299,7 @@ final class OsKeychain implements KeychainReader {
       }
       try {
         int size = length.getInt(0);
-        return size <= 0
-            ? null
-            : new String(password.getByteArray(0, size), StandardCharsets.UTF_8);
+        return size <= 0 ? null : textOf(password.getByteArray(0, size), StandardCharsets.UTF_8);
       } finally {
         security.getFunction("SecKeychainItemFreeContent").invokeInt(new Object[] {null, password});
       }
