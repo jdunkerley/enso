@@ -269,29 +269,27 @@ class ExecutionContextManager {
     changed.nonEmpty
   }
 
-  /** Stamps a replayed entry with the module IR and the state of the cache the
-    * run proved it current for, if the context still stores it (its identity
-    * is unchanged).
+  /** Stamps a replayed entry with what the run proved it current for, if the
+    * context still stores it (its identity is unchanged).
     *
     * @param contextId the identifier of the execution context
     * @param lambdaId the lambda
     * @param sample the replayed entry
     * @param bodyMapping what the IR the replay was decided against says
-    * @param invalidations how many invalidations the cache of the shown frame
-    *                      had then
+    * @param basis what else the entry rests on then
     */
   def restampReplayed(
     contextId: ContextId,
     lambdaId: ExpressionId,
     sample: StoredSample,
     bodyMapping: BodyMapping,
-    invalidations: Long
+    basis: SampleBasis
   ): Unit =
     synchronized {
       contexts.get(contextId).foreach { state =>
         if (state.callSampleStore.get(lambdaId).exists(_ eq sample)) {
-          sample.bodyMapping   = bodyMapping
-          sample.invalidations = invalidations
+          sample.bodyMapping = bodyMapping
+          sample.basis       = basis
         }
       }
     }

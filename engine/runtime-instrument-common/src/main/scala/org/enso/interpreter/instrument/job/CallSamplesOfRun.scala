@@ -9,6 +9,7 @@ import org.enso.interpreter.instrument.{
   CallSampleSnapshot,
   InstrumentFrame,
   RuntimeCache,
+  SampleBasis,
   StoredSample,
   UpdatesSynchronizationState
 }
@@ -17,6 +18,7 @@ import org.enso.interpreter.instrument.execution.{ErrorResolver, RuntimeContext}
 import org.enso.interpreter.instrument.profiling.ExecutionTime
 import org.enso.interpreter.runtime.Module
 import org.enso.interpreter.runtime.error.DataflowError
+import org.enso.interpreter.runtime.state.ExecutionEnvironment
 import org.enso.interpreter.service.CallSampleRun
 import org.enso.interpreter.service.ExecutionService.ExpressionValue
 import org.enso.polyglot.debugger.IdExecutionService
@@ -148,10 +150,12 @@ import scala.util.Try
   *
   * @param contextId the context
   * @param snapshot what the run took of the context when it started
+  * @param environment the execution environment the run asks for, if any
   */
 final private[job] class CallSamplesOfRun(
   contextId: Api.ContextId,
-  snapshot: CallSampleSnapshot
+  snapshot: CallSampleSnapshot,
+  environment: Option[ExecutionEnvironment]
 )(implicit ctx: RuntimeContext) {
   import CallSamplesOfRun._
 
@@ -177,13 +181,18 @@ final private[job] class CallSamplesOfRun(
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
 
-  /** How many invalidations the shown frame's cache had when this run had
-    * made its own (Note [A Stored Sample Outlives A Host's Value]).
+  /** What this run's samples rest on, as it was when the run had made its
+    * invalidations, but for the hosts of each lambda (Note [A Stored Sample
+    * Outlives A Host's Value]); null before that.
     */
-  @volatile private var invalidationsAtStart = 0L
+  @volatile private var basisAtStart: SampleBasis = null
 
-  /** The body mappings of the IR each replay was decided on. */
-  private val decidedOn = TrieMap[UUID, BodyMapping]()
+  private val configsAtStart = ctx.state.expressionExecutionState.appliedConfigs
+
+  /** The body mapping of the IR each replay was decided on, and the lambda's
+    * binding hosts in it.
+    */
+  private val decidedOn = TrieMap[UUID, (BodyMapping, Set[UUID])]()
 
   /** Ends the run's protection of the hosts it invalidated. */
   def release(): Unit = {
@@ -270,7 +279,10 @@ final private[job] class CallSamplesOfRun(
         }
         if (replayed.isDefined) {
           // what authorised the replay: the very reading it was checked on
-          present.foreach(mapping => decidedOn.put(lambda, mapping))
+          for { mapping <- present; (ir, _) <- now } decidedOn.put(
+            lambda,
+            (mapping, bindingHostsOf(ir, hosts))
+          )
         }
         (lambda, replayed, hosts, ancestors)
       }
@@ -334,17 +346,26 @@ final private[job] class CallSamplesOfRun(
         )
         RecomputeContextCmd.sendPendingUpdates(stack, contextId, commands)
       }
-      invalidationsAtStart = invalidationsOf(stack)
+      basisAtStart = stack.headOption
+        .map(frame =>
+          SampleBasis(
+            frame.cache,
+            frame.cache.runQuery[Long](null, _.invalidations()),
+            Some(environment.getOrElse(globalEnvironment).getName),
+            Set()
+          )
+        )
+        .orNull
       // the decision proves each replayed entry current for the IR it was
       // made on, and its hosts cached
       replay.foreach { case (lambda, sample) =>
-        decidedOn.get(lambda).foreach { mapping =>
+        decidedOn.get(lambda).foreach { case (mapping, hosts) =>
           ctx.contextManager.restampReplayed(
             contextId,
             lambda,
             sample,
             mapping,
-            invalidationsAtStart
+            Option(basisAtStart).map(_.copy(hosts = hosts)).orNull
           )
         }
       }
@@ -449,6 +470,10 @@ final private[job] class CallSamplesOfRun(
                 ResolvedLambda(
                   bodyMappingOf(module, lambda),
                   selectedAncestorsOf(ir, lambda, selected),
+                  bindingHostsOf(
+                    ir,
+                    hostsOf(ir, lambda) ++ dependentsOf(lambdaId)
+                  ),
                   bodyIdsOf(lambda),
                   lambda.preorder().flatMap(_.getExternalId.toList).toSet
                 )
@@ -541,10 +566,22 @@ final private[job] class CallSamplesOfRun(
   private def freshSamples(
     run: CallSampleRun,
     observed: Map[UUID, CallSampleRun.Observed]
-  ): Map[UUID, StoredSample] =
+  ): Map[UUID, StoredSample] = {
+    // an expression with an environment of its own (a node the user runs in
+    // Live) was evaluated: no environment describes the run
+    val mixed =
+      ctx.state.expressionExecutionState.appliedConfigs != configsAtStart
     foundSamples(run, observed).map { case (lambda, sample) =>
-      lambda -> sample.copy(invalidations = invalidationsAtStart)
+      val basis = for {
+        start    <- Option(basisAtStart)
+        resolved <- found.get(lambda)
+      } yield start.copy(
+        environment = if (mixed) None else start.environment,
+        hosts       = resolved.hosts
+      )
+      lambda -> sample.copy(basis = basis.orNull)
     }
+  }
 
   private def foundSamples(
     run: CallSampleRun,
@@ -736,6 +773,7 @@ private[job] object CallSamplesOfRun {
     *
     * @param bodyMapping what the IR it was found in says of the lambda
     * @param ancestors the selected lambdas it is written in
+    * @param hosts the bindings that hold it or depend on it
     * @param bodyIds the ids of the lambda's own body expressions
     * @param subtreeIds the ids of every expression inside the lambda, those
     *                   of the lambdas written in it included
@@ -743,6 +781,7 @@ private[job] object CallSamplesOfRun {
   final case class ResolvedLambda(
     bodyMapping: BodyMapping,
     ancestors: Set[UUID],
+    hosts: Set[UUID],
     bodyIds: Set[UUID],
     subtreeIds: Set[UUID]
   )
@@ -881,26 +920,11 @@ private[job] object CallSamplesOfRun {
       case _                  => false
     }
 
-  /** How many invalidations the top frame's cache has had. */
-  private def invalidationsOf(stack: List[InstrumentFrame]): Long =
-    stack.headOption
-      .map(_.cache.runQuery(null, _.invalidations()))
-      .getOrElse(0L)
-
-  /** Whether the top frame's cache had an expression invalidated since the run
-    * that made a stored sample had made its own invalidations.
-    */
-  private def isInvalidatedSince(
-    stack: List[InstrumentFrame],
-    id: UUID,
-    sample: StoredSample
-  ): Boolean =
-    stack.headOption.forall { frame =>
-      frame.cache.runQuery(
-        null,
-        cache => cache.isInvalidatedSince(id, sample.invalidations)
-      )
-    }
+  /** The execution environment of a run that asks for none. */
+  private def globalEnvironment(implicit
+    ctx: RuntimeContext
+  ): ExecutionEnvironment =
+    ctx.executionService.getContext.getGlobalExecutionEnvironment
 
   private def isCached(stack: List[InstrumentFrame], id: UUID): Boolean =
     stack.headOption.exists { frame =>
@@ -1090,7 +1114,7 @@ private[job] object CallSamplesOfRun {
    * evaluated or still waiting, is again when a later sample has no value
    * for it. A stored sample is current only while the lambda's own text is
    * unchanged, its ids sit at the same places relative to the lambda's start
-   * (BodyMapping), and none of its binding hosts was invalidated since:
+   * (BodyMapping), and what else it rests on is as it was (SampleBasis):
    * edits above or below the lambda keep it, an edit of the lambda or an id
    * map that makes an id name another expression does not, and an executed
    * edit of anything the host depends on invalidates the host. A sample that
@@ -1140,6 +1164,33 @@ private[job] object CallSamplesOfRun {
    * again (#998). So the cache counts its invalidations, also of expressions
    * without a value, and a sample remembers the count at its run's start,
    * after the run invalidated what it counts again.
+   *
+   * A value in the cache was a proof; without one, everything the sample rests
+   * on has to be the same, or a run answers again (SampleBasis): an old value
+   * shown as current is worse than one run too many. So a sample also
+   * remembers whose count that is (a function entered again has another frame,
+   * whose cache counts from zero), the lambda's hosts (one with a new id was
+   * never invalidated, but nothing is known of it), and the execution
+   * environment (another context can change it, and clears only its own
+   * values). A run in an environment of its own (a Live recompute), or one
+   * that evaluated some node in another, leaves samples that the next attach
+   * does not take: the run it asks for replays them if the hosts are cached,
+   * and they are current from then on.
+   */
+
+  /* Note [Every Attach Ends In An Outcome Or A Run]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * An attach of a body expression without a stored sample asks for no run,
+   * because one is coming: the selection was just made, or a run has dropped
+   * the sample to count it again. (After an interrupted run, or when an outer
+   * selection was removed, it waits for the next one, #989.) A sample that is
+   * there but does not know the expression means that the code has changed.
+   * After an executed edit a run is coming too, so the compilation of the edit
+   * drops the samples whose lambda it changed (`dropOutdated`); that run could
+   * not have replayed them. If the sample is still there, only the ids have
+   * changed, no run is coming, and the attach asks for one. It also asks for
+   * one if it could not look at its own set-up because a compilation held the
+   * module for too long: that compilation need not have a run after it.
    */
 
   /** What a body expression of a selected lambda has for a visualization. */
@@ -1207,7 +1258,8 @@ private[job] object CallSamplesOfRun {
     params: org.enso.interpreter.instrument.CallSampleParams
   )(implicit ctx: RuntimeContext): Option[SampledBody] = {
     {
-      val stored     = ctx.contextManager.getStoredSamples(contextId).values
+      val samples    = ctx.contextManager.getStoredSamples(contextId)
+      val stored     = samples.values
       lazy val stack = ctx.contextManager.getStack(contextId).toList
       stored
         .collectFirst {
@@ -1229,10 +1281,14 @@ private[job] object CallSamplesOfRun {
               )
         }
         .orElse {
-          val inBody = params.selections.keys.exists(lambdaId =>
-            cachedBodyIds(contextId, lambdaId).contains(expressionId)
-          )
-          Option.when(inBody)(WaitsForSample)
+          // Note [Every Attach Ends In An Outcome Or A Run]
+          params.selections.keys
+            .find(lambdaId =>
+              cachedBodyIds(contextId, lambdaId).contains(expressionId)
+            )
+            .map(lambdaId =>
+              if (samples.contains(lambdaId)) Stale else WaitsForSample
+            )
         }
     }
   }
@@ -1321,9 +1377,8 @@ private[job] object CallSamplesOfRun {
 
   /** Whether a stored entry may still be served as the code is now: it is of
     * the same lambda text, with its ids at the same places in it
-    * (BodyMapping), its lambda is
-    * still there, and no host or dependent that is a binding was invalidated
-    * since (Note [A Stored Sample Outlives A Host's Value]).
+    * (BodyMapping), its lambda is still there, and what else it rests on is as
+    * it was (Note [A Stored Sample Outlives A Host's Value]).
     */
   private def isCurrent(
     stack: List[InstrumentFrame],
@@ -1351,11 +1406,42 @@ private[job] object CallSamplesOfRun {
             lambda
           )) &&
           sample.ancestorCalls == ancestors &&
-          !bindingHostsOf(ir, hosts)
-            .exists(isInvalidatedSince(stack, _, sample))
+          sample.basis != null && stack.headOption.exists(frame =>
+            sample.basis.holds(
+              frame.cache,
+              globalEnvironment.getName,
+              bindingHostsOf(ir, hosts)
+            )
+          )
         }
       }
   }
+
+  /** Drops the stored samples whose lambda an executed edit has changed: the
+    * run after the edit counts them again (Note [Every Attach Ends In An
+    * Outcome Or A Run]). Called when the edit has been compiled, under the
+    * write compilation lock.
+    */
+  def dropOutdated()(implicit ctx: RuntimeContext): Unit =
+    ctx.contextManager.getAllContexts.keys.foreach { contextId =>
+      val outdated =
+        ctx.contextManager.getStoredSamples(contextId).collect {
+          case (lambdaId, sample)
+              if sample.bodyMapping != null &&
+              ctx.executionService.getContext
+                .findModuleByExpressionId(lambdaId)
+                .toScala
+                .exists(module =>
+                  findLambda(module.getIr, lambdaId).exists(
+                    bodyMappingOf(module, _) != sample.bodyMapping
+                  )
+                ) =>
+            lambdaId
+        }
+      if (outdated.nonEmpty) {
+        ctx.contextManager.dropStoredSamples(contextId, outdated.toSet)
+      }
+    }
 
   /** The body ids of a selected lambda, read from its module's current IR
     * once per IR and kept by the context.

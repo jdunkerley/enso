@@ -52,9 +52,11 @@ are served from the stored sample (`UpsertVisualizationJob`,
 `CallSamplesOfRun.sampledBody`). Read that look-up only under the read
 compilation lock (Note [A Body Expression Is Not Looked Up In A Half-Compiled
 Module]): a wrong answer schedules an extra run (#1014, #1007). A stored sample
-may be served while no host was invalidated since, also when a host has no
-cached value because it panicked (Note [A Stored Sample Outlives A Host's
-Value], #998); only a replay needs the values. With no selection none of this
+may be served while everything it rests on is as it was (`SampleBasis`), also
+when a host has no cached value because it panicked (Note [A Stored Sample
+Outlives A Host's Value], #998); only a replay needs the values. If that is not
+certain, a run answers again. An attach must end in an outcome or a run (Note
+[Every Attach Ends In An Outcome Or A Run]). With no selection none of this
 runs, except that every run's cache writes go through the guard (one uncontended
 lock per write) so that an earlier run cannot write back a protected host. The
 Notes in `CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the

@@ -63,7 +63,7 @@ public class GuardedDeliveryTest {
         Option.empty(),
         null,
         Map$.MODULE$.<UUID, Object>empty(),
-        0);
+        null);
   }
 
   @SuppressWarnings("unchecked")

@@ -5205,15 +5205,7 @@ class RuntimeCallSampleTest
     furtherRuns(contextId)
 
     val other = UUID.randomUUID()
-    context.send(Api.Request(UUID.randomUUID(), Api.CreateContextRequest(other)))
-    push(
-      other,
-      Api.StackItem.ExplicitCall(
-        Api.MethodPointer(moduleName, moduleName, "main"),
-        None,
-        Vector()
-      )
-    )
+    createAndPush(other)
     context.send(
       Api.Request(
         UUID.randomUUID(),

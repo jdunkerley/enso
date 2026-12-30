@@ -90,6 +90,10 @@ class UpsertVisualizationJob(
           )
         )
         return None
+      case Api.VisualizationExpression.InFrame(_)
+          if !ctx.contextManager.contains(config.executionContextId) =>
+        // destroyed while the look-up above waited for the lock
+        return None
       case Api.VisualizationExpression.InFrame(expression) =>
         val oneshot = OneshotExpression(
           visualizationId,
@@ -307,8 +311,10 @@ class UpsertVisualizationJob(
         )
         setUp match {
           case None =>
-          // a compilation holds the module: the run after it tells the
-          // pending visualization
+            // a compilation holds the module, and has for long: a run tells
+            // the pending visualization (Note [Every Attach Ends In An
+            // Outcome Or A Run] in CallSamplesOfRun)
+            return Some(Executable(config.executionContextId, stack))
           case Some(Left(ModuleNotFound(moduleName))) =>
             ctx.endpoint.sendToClient(
               Api.Response(Api.ModuleNotFound(moduleName))

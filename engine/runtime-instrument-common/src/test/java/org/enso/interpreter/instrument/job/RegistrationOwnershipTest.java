@@ -91,7 +91,7 @@ public class RegistrationOwnershipTest {
             Option.empty(),
             null,
             Map$.MODULE$.<UUID, Object>empty(),
-            0);
+            null);
     Map<UUID, StoredSample> samples = Map$.MODULE$.<UUID, StoredSample>empty();
     samples = samples.$plus(new Tuple2<>(lambda, entry));
     manager.storeSamplesFor(
