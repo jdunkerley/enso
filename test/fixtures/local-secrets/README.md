@@ -10,6 +10,8 @@ other wrote.
   base64url).
 - Secrets: `alpha` = `first value`, and `unicode-é` = `ünïcödé ✓`.
 - `node-written.json`: `node generate-node.mjs`.
+- `key-texts.json`: hand-written. Texts that are, and are not, a key: the app
+  and the engine must agree on each (`accepted` ones decode to the key above).
 - `java-written.json`:
   `sbt "std-tests/Test/runMain org.enso.base.enso_cloud.GenerateJavaFixture"`.
 

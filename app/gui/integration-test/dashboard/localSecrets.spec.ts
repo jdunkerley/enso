@@ -1,7 +1,8 @@
 /**
  * @file Settings → Local → Secrets against the mocked secrets routes and key calls: rotating a key
- * over a year old from the start-up reminder, and reading the keychain again. With
- * `PR_SCREENSHOT_DIR` set, the keychain message is also saved for the PR.
+ * over a year old from the start-up reminder, reading the keychain again, and resetting a damaged
+ * key. With `PR_SCREENSHOT_DIR` set, the two key messages and the reset's confirmation are also
+ * saved for the PR.
  */
 import { expect, test, type Page } from 'integration-test/base'
 import { TEXT } from '../actions'
@@ -80,11 +81,41 @@ test.describe('a keychain that cannot be read', () => {
     await drivePage
     await page.keyboard.press('ControlOrMeta+,')
     await expect(section(page).getByText(TEXT.secretsKeychainUnavailable)).toBeVisible()
+    // The secrets are fine: nothing here may offer to delete them.
+    await expect(section(page).getByRole('button', { name: TEXT.secretsReset })).toHaveCount(0)
     await screenshot(page, 'keychain-unavailable')
 
     await section(page).getByRole('button', { name: TEXT.tryAgain }).click()
 
     await expect(section(page).getByText('db-password')).toBeVisible()
     await expect(section(page).getByText(TEXT.secretsKeychainUnavailable)).toHaveCount(0)
+  })
+})
+
+test.describe('a damaged key', () => {
+  test.use({
+    setupApi: {
+      local: (api) => {
+        api.secrets.names = ['db-password']
+        api.secrets.keyDamaged = true
+      },
+    },
+  })
+
+  test('offers Reset behind a warning to repair the key first', async ({ drivePage, page }) => {
+    await drivePage
+    await page.keyboard.press('ControlOrMeta+,')
+    await expect(section(page).getByText(TEXT.secretsKeyDamaged)).toBeVisible()
+    await expect(section(page).getByRole('button', { name: TEXT.tryAgain })).toHaveCount(0)
+    await screenshot(page, 'key-damaged')
+
+    await section(page).getByRole('button', { name: TEXT.secretsReset }).click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog.getByText(TEXT.secretsResetDamagedWarning)).toBeVisible()
+    await screenshot(page, 'key-damaged-confirm', dialog)
+    await dialog.getByRole('button', { name: TEXT.secretsReset }).click()
+
+    await expect(section(page).getByText(TEXT.secretsNone)).toBeVisible()
+    await expect(section(page).getByText(TEXT.secretsKeyDamaged)).toHaveCount(0)
   })
 })
