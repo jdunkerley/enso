@@ -51,6 +51,8 @@ function setup(ids: NodeId[] = [A], initial: Partial<FakeNode> = {}) {
     ),
   )
   let held = 0
+  /** Whether a layout finds a node to move. */
+  let moves = true
   const layouts: { sizes: Record<string, Vec2 | undefined>; old: unknown; how: string }[] = []
   const relayout = scope.run(() =>
     useRowsRelayout({
@@ -69,7 +71,7 @@ function setup(ids: NodeId[] = [A], initial: Partial<FakeNode> = {}) {
           how: held > 0 && how === 'action' ? 'action, in the step' : how,
         })
         for (const [id, size] of sizes) relayout.record(id, nodes.get(id)?.open ? size : undefined)
-        return true
+        return moves
       },
       holdStep: () => {
         held++
@@ -95,7 +97,16 @@ function setup(ids: NodeId[] = [A], initial: Partial<FakeNode> = {}) {
     nodes.get(id)!.open = open
     await nextTick()
   }
-  return { nodes, relayout, layouts, toggle, measure, restore, held: () => held }
+  return {
+    nodes,
+    relayout,
+    layouts,
+    toggle,
+    measure,
+    restore,
+    held: () => held,
+    setMoves: (value: boolean) => void (moves = value),
+  }
 }
 
 test('opening is laid out from the old size to the new, inside the held step', async () => {
@@ -206,7 +217,7 @@ test('what still comes to a loaded node moves nothing; later, or once the user e
   await vi.advanceTimersByTimeAsync(1000)
   expect(layouts).toEqual([])
   expect(relayout.laidOutSize(A)).toEqual(new Vec2(180, 120))
-  relayout.edited()
+  relayout.edited([B])
   await measure(B, ROWS)
   expect(layouts.map(({ sizes }) => sizes)).toEqual([{ b: ROWS }])
 })
@@ -250,10 +261,11 @@ test('opened again by undoing its closing, it is where the graph stands', async 
 })
 
 test('a node that leaves the graph and comes back at its size moves nothing', async () => {
-  const { nodes, relayout, layouts, toggle, measure } = setup()
+  const { nodes, relayout, layouts, toggle, measure, setMoves } = setup()
   await toggle(true, A)
   await measure(A, ROWS)
-  // The user enters a function, and comes back.
+  // The user enters a function, and comes back: the nodes around it left with it.
+  setMoves(false)
   const node = nodes.get(A)!
   nodes.delete(A)
   await nextTick()
@@ -365,7 +377,62 @@ test('a width that an edit makes right after a selection is the node’s own', a
   nodes.get(A)!.selected = true
   await nextTick()
   await measure(A, new Vec2(240, 120))
-  relayout.edited()
+  relayout.edited([A])
   await measure(A, new Vec2(400, 120))
   expect(layouts.map(({ sizes }) => sizes['a'])).toEqual([new Vec2(360, 120)])
+})
+
+test('an edit and the selection in one update: the growth is not the selection’s', async () => {
+  const { nodes, relayout, layouts, toggle, measure } = setup()
+  await toggle(true, A)
+  await measure(A, ROWS)
+  layouts.length = 0
+  relayout.edited([A])
+  nodes.get(A)!.selected = true
+  await nextTick()
+  await measure(A, new Vec2(400, 120))
+  expect(layouts.map(({ sizes }) => sizes['a'])).toEqual([new Vec2(400, 120)])
+})
+
+test('an edit of another node leaves the width of a selection out', async () => {
+  const { nodes, relayout, layouts, toggle, measure } = setup([A, B])
+  await toggle(true, A, B)
+  await measure(A, ROWS)
+  await measure(B, ROWS)
+  layouts.length = 0
+  nodes.get(A)!.selected = true
+  await nextTick()
+  relayout.edited([B])
+  await measure(A, new Vec2(240, 120))
+  expect(layouts).toEqual([])
+  expect(relayout.laidOutSize(A)).toEqual(ROWS)
+})
+
+test('a node edited right after an undo makes room; another one is as the undo left it', async () => {
+  const { relayout, layouts, toggle, measure } = setup([A, B])
+  await toggle(true, A, B)
+  await measure(A, ROWS)
+  await measure(B, ROWS)
+  layouts.length = 0
+  relayout.restored()
+  relayout.edited([A])
+  await measure(A, new Vec2(300, 120))
+  await measure(B, new Vec2(300, 120))
+  expect(layouts.map(({ sizes }) => sizes)).toEqual([{ a: new Vec2(300, 120) }])
+})
+
+test('edited, then no longer selected: the node is not taken for narrower than it is', async () => {
+  const { nodes, relayout, toggle, measure } = setup()
+  await toggle(true, A)
+  await measure(A, ROWS)
+  nodes.get(A)!.selected = true
+  await nextTick()
+  await measure(A, new Vec2(240, 120))
+  await vi.advanceTimersByTimeAsync(2 * SELECTION_SETTLE_MS)
+  relayout.edited([A])
+  nodes.get(A)!.selected = false
+  await nextTick()
+  await measure(A, ROWS)
+  await vi.advanceTimersByTimeAsync(2 * SELECTION_SETTLE_MS)
+  expect(relayout.laidOutSize(A)).toEqual(ROWS)
 })

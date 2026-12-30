@@ -388,6 +388,32 @@ test('an open node that is no call any more lets its neighbours back; undone, th
   expect(state()).toEqual(opened)
 })
 
+test('an open node deleted in the code, and back by undo, makes room again', async () => {
+  const { store, joined, module, step, toggle, undoStep, state, clear, position } = await setup()
+  const closed = state()
+  await toggle(true)
+  const opened = state()
+  const line = store.db.nodeIdToNode.get(joined)!.outerAst.id
+  await step(() => {
+    module.edit((edit: Ast.MutableModule) => {
+      const root = edit.root()
+      let body: Ast.MutableBodyBlock | undefined
+      Ast.visitRecursive(root!, (ast) => {
+        if (body == null && ast instanceof Ast.MutableBodyBlock && ast.id !== root!.id) body = ast
+      })
+      body!.updateLines((lines) => lines.filter((l) => l.statement?.node.id !== line))
+      return { ok: true, value: undefined }
+    })
+  })
+  expect(position('below')).toEqual(closed.below)
+  await undoStep()
+  store.nodeShowsArguments.add(joined)
+  await vi.advanceTimersByTimeAsync(1000)
+  await step(() => {})
+  expect(state()).toEqual(opened)
+  expect(clear()).toBe(true)
+})
+
 test('a node opened by another client moves nothing here', async () => {
   const { store, joined, module, mod, state, step } = await setup()
   const before = state()

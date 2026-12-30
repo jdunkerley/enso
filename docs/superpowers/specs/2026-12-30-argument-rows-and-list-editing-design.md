@@ -166,7 +166,9 @@ edit and one undo step. Duplicates are kept.
   there; those are connected by editing the code.
 - Dragging an edge onto a row, disconnecting by clicking near its end, and
   popping out an argument work as they do today. While an edge is dragged over a
-  row with no edge yet, it is drawn as it would be if dropped there.
+  row with no edge yet, it is drawn in the lane it gets if dropped there. The
+  node itself stays where it is until then: in a function frame it may move
+  right once the edge is dropped, to make room for that lane.
 - Every distinct edge end can be reached with the pointer while the node is
   selected and its menu shows. Where ends coincide, the edge drawn last has
   them, the arrow inside the node included. If the menu's buttons would cover

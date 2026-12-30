@@ -362,8 +362,7 @@ export function createGraphStore(
     for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes)
     // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
     if (update.origin == null) rowsRelayout.restored()
-    else if (update.updateRoots.size > 0 && isLocalUserActionOrigin(update.origin))
-      rowsRelayout.edited()
+    else if (isLocalUserActionOrigin(update.origin)) rowsRelayout.edited(openNodesEditedBy(update))
   })
   onScopeDispose(unobserveModule)
 
@@ -887,6 +886,21 @@ export function createGraphStore(
         'local:derivedMetadata',
       ),
   })
+
+  /** The nodes in rows whose line the update changes. */
+  function openNodesEditedBy({ nodesAdded, nodesUpdated }: Ast.ModuleUpdate): Set<NodeId> {
+    const lines = new Map(
+      Array.from(openNodes(), (id) => [db.nodeIdToNode.get(id)!.outerAst.id, id]),
+    )
+    const edited = new Set<NodeId>()
+    if (lines.size === 0) return edited
+    for (const changed of [...nodesAdded, ...nodesUpdated]) {
+      let ast = module.ast?.tryGet(changed)
+      while (ast && !lines.has(ast.id)) ast = ast.parent()
+      if (ast) edited.add(lines.get(ast.id)!)
+    }
+    return edited
+  }
 
   /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
   function* openNodes(): Generator<NodeId> {

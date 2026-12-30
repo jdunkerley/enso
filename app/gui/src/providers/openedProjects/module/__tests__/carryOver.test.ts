@@ -194,6 +194,29 @@ describe('putting saved ASTs back into a module', () => {
     expect(applySavedAsts(after, saveAsts(before), true)).toBe(0)
   })
 
+  test('a nested call whose first opening was undone is closed again', () => {
+    const nested = `main =
+    a = foo (bar 1)
+`
+    const before = parsed(nested)
+    nodesOf(before)[0]!.setNodeMetadata({ position: { x: 1, y: 2 } })
+    // The opening had reached the file; the undo, which removes the key, had not.
+    const after = parsed(nested)
+    nodesOf(after)[0]!.setNodeMetadata({ position: { x: 1, y: 2 } })
+    const calls: Ast.MutableAst[] = []
+    Ast.visitRecursive(after, (ast) => {
+      if (ast.code() === 'bar 1') calls.push(ast as Ast.MutableAst)
+    })
+    const call = calls.at(-1)!
+    call.setWidgetMetadata('ArgumentRows', { open: true })
+    expect(applySavedAsts(after, saveAsts(before), true)).toBe(1)
+    expect(call.widgetMetadata('ArgumentRows')).toBeUndefined()
+    // With another text there is no telling which call it was.
+    call.setWidgetMetadata('ArgumentRows', { open: true })
+    applySavedAsts(after, saveAsts(before), false)
+    expect(call.widgetMetadata('ArgumentRows')).toEqual({ open: true })
+  })
+
   test('a module whose text differs gets metadata only for the ids it still has', () => {
     const before = parsed(code)
     nodesOf(before).forEach((node) => node.setNodeMetadata({ position: { x: 7, y: 7 } }))

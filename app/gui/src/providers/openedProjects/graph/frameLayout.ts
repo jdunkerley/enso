@@ -395,15 +395,13 @@ export function layoutFrame({
     return pos
   })
   const relative = pushGrown(
-    body.map((node, index) => {
-      const place = places[index]!
-      // A dragged line is under the pointer, wherever that is.
-      const left = node.dragged ? place.x : Math.max(place.x, node.laneWidth ?? 0)
-      return {
-        rect: new Rect(new Vec2(left, place.y), boxSize(node)),
+    makeRoomForLanes(
+      body.map((node, index) => ({
+        rect: new Rect(places[index]!, boxSize(node)),
         dragged: node.dragged ?? false,
-      }
-    }),
+        laneWidth: node.laneWidth ?? 0,
+      })),
+    ),
   ).map((rect) => {
     assert(rect != null)
     return { rect }
@@ -454,6 +452,34 @@ export function layoutFrame({
     hostMessageTop,
     bottom,
   }
+}
+
+/**
+ * The body nodes moved right by what their lanes lack of the frame's left edge, and those beside them
+ * by what that takes of the space between. A dragged line is under the pointer, wherever that is.
+ */
+function makeRoomForLanes<Line extends { rect: Rect; dragged: boolean; laneWidth: number }>(
+  lines: readonly Line[],
+): Line[] {
+  const now = lines.map(({ rect }) => rect)
+  const fromTheLeft = lines
+    .map((line, index) => ({ ...line, index }))
+    .filter(({ dragged }) => !dragged)
+    .sort((a, b) => a.rect.left - b.rect.left)
+  const moved: { home: Rect; now: Rect }[] = []
+  for (const { rect: home, laneWidth, index } of fromTheLeft) {
+    let left = Math.max(home.left, laneWidth)
+    for (const pusher of moved) {
+      const gap = home.left - pusher.home.right
+      const besideIt = home.top < pusher.home.bottom - EPS && pusher.home.top < home.bottom - EPS
+      if (gap >= -EPS && besideIt)
+        left = Math.max(left, pusher.now.right + Math.min(BODY_PUSH_GAP, Math.max(0, gap)))
+    }
+    if (left === home.left) continue
+    now[index] = new Rect(new Vec2(left, home.top), home.size)
+    moved.push({ home, now: now[index] })
+  }
+  return lines.map((line, index) => ({ ...line, rect: now[index]! }))
 }
 
 /**

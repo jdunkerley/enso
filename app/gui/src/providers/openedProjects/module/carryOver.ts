@@ -250,7 +250,9 @@ export interface CarryOverChange<T> {
  * module's text is the snapshot's (`textMatches`), one not found by id is matched by its place in
  * the printed text, and gets its old external id back unless another AST of the module has it
  * (the graph's node ids, and so the selection, are external ids). A matched AST whose carried
- * metadata differs gets the saved metadata; a key the saved AST did not have is removed.
+ * metadata differs gets the saved metadata; a key the saved AST did not have is removed. With the
+ * same text, a call that is not among the saved ASTs had no `callRows` (undoing its first opening
+ * removes it): what the module still has is older, and is removed.
  */
 export function planCarryOver<T>(
   saved: readonly SavedAst[],
@@ -262,6 +264,7 @@ export function planCarryOver<T>(
     `${place.span}|${place.type}|${place.index}`
   const byPlace = new Map(targets.map((target) => [placeKey(target), target]))
   const changes: CarryOverChange<T>[] = []
+  const matched = new Set<CarryOverTarget<T>>()
   for (const entry of saved) {
     let target = byId.get(entry.externalId)
     let externalId: ExternalId | undefined
@@ -274,6 +277,7 @@ export function planCarryOver<T>(
       }
     }
     if (target == null) continue
+    matched.add(target)
     const metadataDiffers = !equalityDeep(normalized(target.metadata), normalized(entry.metadata))
     if (externalId == null && !metadataDiffers) continue
     changes.push({
@@ -282,6 +286,11 @@ export function planCarryOver<T>(
       ...(metadataDiffers ? { metadata: entry.metadata } : {}),
     })
   }
+  if (textMatches)
+    for (const { node, metadata } of targets.filter((target) => !matched.has(target))) {
+      const { callRows, ...others } = metadata
+      if (callRows != null) changes.push({ node, metadata: others })
+    }
   return changes
 }
 

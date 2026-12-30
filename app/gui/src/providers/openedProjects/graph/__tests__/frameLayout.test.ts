@@ -513,6 +513,27 @@ describe('room for the lanes of the edges into a body node’s rows', () => {
     expect(drawnX(frameOf({ body: [at(2, 40), at(2, 300), at(80, 500)] }))).toEqual([2, 2, 80])
   })
 
+  test('the nodes beside it stay clear of it, each other too, and keep their saved places', () => {
+    const tall = new Vec2(160, 120)
+    const row = [
+      at(2, 60, { laneWidth: 26, size: tall }),
+      at(170, 60),
+      at(340, 80),
+      // Not in the way: further right, or in another row.
+      at(700, 60),
+      at(170, 400),
+    ]
+    const layout = frameOf({ body: row })
+    expect(drawnX(layout)).toEqual([26, 194, 364, 700, 170])
+    expect(layout.body.map(({ y }) => y)).toEqual(
+      frameOf({ body: [...row] }).body.map(({ y }) => y),
+    )
+    expect(layout.places.map(({ x }) => x)).toEqual([2, 170, 340, 700, 170])
+    const without = frameOf({ body: row.map((node) => ({ ...node, laneWidth: 0 })) })
+    expect(drawnX(without)).toEqual([2, 170, 340, 700, 170])
+    expect(layout.body.map(({ y }) => y)).toEqual(without.body.map(({ y }) => y))
+  })
+
   test('a node with room for its lanes is not moved', () => {
     expect(drawnX(frameOf({ body: [at(80, 40, { laneWidth: 68 })] }))).toEqual([80])
   })

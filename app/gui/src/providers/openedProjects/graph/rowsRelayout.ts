@@ -83,10 +83,13 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
   /** The nodes that have made room off the undo stack. */
   const movedOffStack = new Set<NodeId>()
   let restoredAt = -Infinity
+  /** The nodes the user edited since: their size is not the restored one. */
+  const editedSince = new Set<NodeId>()
   /** Whether the graph is as an undo or redo brought it back, this size of the node included. */
   function isRestored(id: NodeId, old: Vec2 | undefined, size: Vec2): boolean {
+    if (movedOffStack.has(id) || editedSince.has(id)) return false
     const waited = old ? pauseFor(old, size) : 0
-    return !movedOffStack.has(id) && Date.now() - restoredAt <= RESTORED_MS + waited
+    return Date.now() - restoredAt <= RESTORED_MS + waited
   }
 
   /** The size nodes were laid out with when they left the graph: the user entered a function. */
@@ -142,7 +145,11 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
     if (sizes.size === 0) return
     for (const id of sizes.keys()) arrival.end(id)
     if (deps.layOut(sizes, how) && how === 'derived')
-      for (const id of sizes.keys()) movedOffStack.add(id)
+      for (const id of sizes.keys()) {
+        movedOffStack.add(id)
+        // It did not leave with the nodes around it: they have moved since.
+        left.delete(id)
+      }
   }
 
   function laidOutSize(id: NodeId): Vec2 | undefined {
@@ -222,11 +229,17 @@ export function useRowsRelayout(deps: RowsRelayoutDeps) {
       }
     },
     /** To be called when an undo or redo has changed the graph. */
-    restored: () => void (restoredAt = Date.now()),
-    /** The user changed the code: what is measured from here on is theirs. */
-    edited() {
-      arrival.endAll()
-      sizes.endSelecting()
+    restored() {
+      restoredAt = Date.now()
+      editedSince.clear()
+    },
+    /** The user changed the code of these nodes: what is measured of them from here on is theirs. */
+    edited(ids: Iterable<NodeId>) {
+      for (const id of ids) {
+        arrival.end(id)
+        editedSince.add(id)
+        sizes.edited(id)
+      }
     },
   }
 }
@@ -265,9 +278,6 @@ function useArrival(deps: Pick<RowsRelayoutDeps, 'openNodes' | 'measuredSize' | 
     },
     hasEnded: (id: NodeId) => ended.has(id),
     end: (id: NodeId) => void ended.add(id),
-    endAll() {
-      for (const id of arrived.keys()) ended.add(id)
-    },
   }
 }
 
@@ -283,6 +293,7 @@ function useSizesWithoutSelection(
     NodeId,
     { selected: boolean; changedAt: number; extraWidth: number; size: Vec2 }
   >()
+  const editedAt = new Map<NodeId, number>()
   return {
     get(id: NodeId): Vec2 | undefined {
       const measured = deps.measuredSize(id)
@@ -296,19 +307,20 @@ function useSizesWithoutSelection(
         node = { selected, changedAt: -Infinity, extraWidth: 0, size: measured }
         nodes.set(id, node)
       }
+      // Selected and edited at once, no telling which made the node wider: the edit, to be safe.
+      const isEdited = Date.now() - (editedAt.get(id) ?? -Infinity) <= SELECTION_SETTLE_MS
       if (node.selected !== selected) {
         node.selected = selected
         node.changedAt = Date.now()
+        if (isEdited) node.extraWidth = 0
       }
-      const settling = Date.now() - node.changedAt <= SELECTION_SETTLE_MS
+      const settling = Date.now() - node.changedAt <= SELECTION_SETTLE_MS && !isEdited
       if (settling && Math.abs(measured.y - node.size.y) <= EPS)
         node.extraWidth = measured.x - node.size.x
       node.size = new Vec2(measured.x - node.extraWidth, measured.y)
       return node.size
     },
-    /** What changes from here on is not for the selection. */
-    endSelecting() {
-      for (const node of nodes.values()) node.changedAt = -Infinity
-    },
+    /** The user edited the node: what changes from here on is not for the selection. */
+    edited: (id: NodeId) => void editedAt.set(id, Date.now()),
   }
 }

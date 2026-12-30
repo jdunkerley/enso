@@ -53,6 +53,27 @@ test('from a point on a bottom edge (a parameter chip): down before it goes side
   expect(end).toEqual(new Vec2(-100, 90))
 })
 
+test.each([
+  ['right', 380],
+  ['left', -120],
+  ['right, the rail under its bottom edge', 40],
+])(
+  'from an output on a frame’s bottom edge to a row above and to the %s: down first',
+  (_name, railX) => {
+    const { start, elements } = pathElements(
+      rowJunctionPoints({
+        sourceSize: new Vec2(300, 0),
+        targetOffset: new Vec2(railX + 20, -200),
+        railX,
+      }),
+    )
+    expect(start).toEqual(Vec2.Zero)
+    const first = elements.find((e) => 'axis' in e)
+    expect(first).toMatchObject({ axis: 'v' })
+    expect(first!.length).toBeGreaterThan(0)
+  },
+)
+
 test('from a point left of the rail: one turn', () => {
   const { points } = rowJunctionPoints({
     sourceSize: Vec2.Zero,
@@ -69,6 +90,7 @@ test.each([
   ['below', sourceSize, new Vec2(-300, -200), -320],
   ['a chip', Vec2.Zero, new Vec2(-100, 90), -120],
   ['a chip just above', Vec2.Zero, new Vec2(-100, 20), -120],
+  ['a frame below, left of it', new Vec2(300, 0), new Vec2(400, -200), 380],
 ])('drawn from %s, the edge ends at the row, going right', (_name, size, targetOffset, railX) => {
   const { start, elements } = pathElements(
     rowJunctionPoints({ sourceSize: size, targetOffset, railX }),

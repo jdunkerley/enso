@@ -37,7 +37,9 @@ export function rowJunctionPoints({
     maxRadius: TURN_RADIUS,
     startsInPort: false,
   })
-  if (railX >= -clearOfCorner) {
+  // From a bottom edge up to a row above, straight up would be through what the edge is on.
+  const upFromEdge = sourceSize.y === 0 && targetOffset.y < 0
+  if (railX >= -clearOfCorner && !upFromEdge) {
     // The source is left of the rail already, or over it: straight down (or up), and one turn.
     const x = Math.min(railX, clearOfCorner)
     return junctions(new Vec2(x, 0), new Vec2(x, targetOffset.y / 2))

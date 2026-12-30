@@ -4,6 +4,8 @@ import {
   defineKeybinds,
   defineRebindableKeybinds,
   keybindKeyOverride,
+  keybindModifierFlags,
+  modifiersForModifierFlags,
   normalizedKeyboardSegmentLookup,
 } from '@/util/shortcuts'
 import { mapEntries } from 'enso-common/src/utilities/data/object'
@@ -256,6 +258,43 @@ test.each([
   keybinds.handler({ open })(new KeyboardEvent('keydown', init))
   // `Mod` is Cmd on a Mac, where Ctrl+Alt is no AltGr.
   expect(open).toHaveBeenCalledTimes(modKeyProp === 'ctrlKey' ? expected : 0)
+})
+
+/** The shortcut the settings' dialog captures from an event (`CaptureKeyboardShortcutModal`). */
+function captured(event: KeyboardEvent): string {
+  const modifiers = modifiersForModifierFlags(keybindModifierFlags(event))
+  return [...modifiers, keybindKeyOverride(event) ?? event.key].join('+')
+}
+
+const MOD_ALT = { [modKeyProp]: true, altKey: true }
+test.each([
+  ['Option+K on a Mac', { key: '˚', code: 'KeyK', altKey: true }, 'Alt+˚'],
+  ['Mod+Alt+R on a Russian layout', { key: 'к', code: 'KeyR', ...MOD_ALT }, 'Mod+Alt+к'],
+  [
+    'the same with Shift',
+    { key: 'К', code: 'KeyR', shiftKey: true, ...MOD_ALT },
+    'Mod+Alt+Shift+К',
+  ],
+  ['Option+E on a Mac, a dead key', { key: 'Dead', code: 'KeyE', ...MOD_ALT }, 'Mod+Alt+Dead'],
+  ['a plain character of another layout', { key: 'к', code: 'KeyR', [modKeyProp]: true }, 'Mod+к'],
+  ['a letter', { key: 'k', code: 'KeyK', altKey: true }, 'Alt+k'],
+  ['a digit', { key: '@', code: 'Digit2', shiftKey: true, ...MOD_ALT }, 'Mod+Alt+Shift+2'],
+])('captured, then fired: %s; as saved before too (%o, %s)', (_name, init, savedBefore) => {
+  const event = () => new KeyboardEvent('keydown', init as KeyboardEventInit)
+  for (const shortcut of [captured(event()), savedBefore]) {
+    const run = vi.fn()
+    defineKeybinds(`captured-${Math.random()}`, { run: [shortcut] }).handler({ run })(event())
+    expect(run, shortcut).toHaveBeenCalledTimes(1)
+  }
+})
+
+test('Option+E on a Mac is the default Mod+Alt+E, though it is a dead key', () => {
+  const open = vi.fn()
+  const handler = defineKeybinds(`dead-${Math.random()}`, { open: ['Mod+Alt+E'] }).handler({ open })
+  handler(new KeyboardEvent('keydown', { key: 'Dead', code: 'KeyE', ...MOD_ALT }))
+  expect(open).toHaveBeenCalledTimes(1)
+  handler(new KeyboardEvent('keydown', { key: 'Dead', code: 'KeyE' }))
+  expect(open).toHaveBeenCalledTimes(1)
 })
 
 test.each([

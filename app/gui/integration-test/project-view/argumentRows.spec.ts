@@ -1277,6 +1277,36 @@ main =
     expect((await places(editorPage))['data']).toEqual(ROOM_AT['data'])
   })
 
+  test('deleted in the code editor and back by undo, an open node makes room again', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const data = nodeAt(editorPage, 'data')
+    await data.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(data).click()
+    await expect.poll(async () => (await places(editorPage))['under']!.y).toBeGreaterThan(120)
+    await settled(data)
+    const pushed = await places(editorPage)
+    await actions.clickAtBackground(page)
+    await page.keyboard.press('ControlOrMeta+`')
+    const line = page.locator('.CodeEditor .cm-line', { hasText: 'data = Data.read' })
+    await line.click()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Shift+End')
+    await page.keyboard.press('Delete')
+    await expect(line).toHaveCount(0)
+    await expect(data).toHaveCount(0)
+    await expect
+      .poll(() => nodeAt(editorPage, 'under').evaluate((el) => getComputedStyle(el).transform))
+      .toBe(`matrix(1, 0, 0, 1, ${ROOM_AT['under']!.x}, ${ROOM_AT['under']!.y})`)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(data).toHaveCount(1)
+    await answer(page)
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    await expect.poll(() => places(editorPage)).toEqual(pushed)
+  })
+
   test('after a visit to a function, the nodes are where the user put them', async ({
     page,
     editorPage,
