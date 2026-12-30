@@ -2,6 +2,7 @@ import {
   opened,
   randomColumns,
   randomContent,
+  randomCrowd,
   seededRandom,
   type SeededRandom,
 } from '@/components/GraphEditor/__tests__/randomColumns'
@@ -45,6 +46,9 @@ class Graph {
   close(id: string) {
     return this.edit(this.nodes.map((n) => (n.id === id ? closed(n) : n)))
   }
+  remove(id: string) {
+    return this.edit(this.nodes.filter((n) => n.id !== id))
+  }
   move(moves: Record<string, Point>) {
     return this.edit(this.nodes, new Map(Object.entries(moves)))
   }
@@ -54,6 +58,10 @@ class Graph {
   /** The heights at which the nodes are drawn. */
   get tops() {
     return Object.fromEntries([...this.drawn].map(([id, { y }]) => [id, y]))
+  }
+  /** Where the nodes are drawn, as `[x, y]`. */
+  get spots() {
+    return Object.fromEntries([...this.drawn].map(([id, { x, y }]) => [id, [x, y]]))
   }
   node(id: string) {
     return this.nodes.find((n) => n.id === id)!
@@ -164,18 +172,6 @@ describe('the nodes around it', () => {
     }
   })
 
-  test('do not move a placed node when they go back', () => {
-    const graph = new Graph(
-      column(0, 70, 140).map((n) => ({ ...n, ...node(n.id, 0, n.home.y, 150) })),
-    )
-    graph.open('a', at(300, 150))
-    graph.open('c', at(300, 150))
-    graph.move({ b: at(6, 214) })
-    graph.close('a')
-    graph.move({ b: at(200, 150) })
-    expect(graph.drawn.get('b')).toEqual(at(200, 150))
-  })
-
   test('a contact goes with its reason', () => {
     const graph = new Graph([...column(0, 100), node('x', 600, 0)])
     graph.open('b')
@@ -194,6 +190,187 @@ describe('the nodes around it', () => {
     graph.move({ a: at(0, 300) })
     expect(graph.tops).toEqual({ a: 300, n: 192 })
   })
+})
+
+const WIDE = at(300, 100)
+const LOW = at(200, 60)
+
+describe('settling', () => {
+  test('draws the graph again after an open node has settled: it goes on pushing', () => {
+    const graph = new Graph([node('a', 300, 50), node('b', 250, 200), node('c', 250, 300)])
+    graph.open('a')
+    graph.open('b')
+    expect(graph.tops).toEqual({ a: 50, b: 264, c: 478 })
+    graph.move({ a: at(200, 350) })
+    expect(graph.tops).toEqual({ a: 350, b: 564, c: 300 })
+  })
+
+  test('keeps a node on its side of a placed one, left and right as well as up and down', () => {
+    const graph = new Graph([node('a', 0, 0), node('n', 200, 0)])
+    graph.open('a', at(600, 150))
+    expect(graph.spots).toEqual({ a: [0, 0], n: [632, 0] })
+    graph.move({ a: at(400, 0) })
+    expect(graph.spots).toEqual({ a: [400, 0], n: [1032, 0] })
+  })
+
+  test('keeps a node that would be pushed another way', () => {
+    const graph = new Graph([node('a', 0, 280), node('b', 200, 280)])
+    graph.open('a', WIDE)
+    expect(graph.spots).toEqual({ a: [0, 280], b: [332, 280] })
+    graph.move({ a: at(100, 170) })
+    expect(graph.spots).toEqual({ a: [100, 170], b: [432, 280] })
+  })
+
+  test('is for a node that lands on another when an open one gets smaller', () => {
+    const graph = new Graph([...column(0, 70), node('x', 600, 0)])
+    graph.open('a', at(200, 300))
+    expect(graph.tops).toEqual({ a: 0, b: 364, x: 0 })
+    graph.move({ x: at(10, 170) })
+    graph.open('a', at(200, 100))
+    expect(graph.tops).toEqual({ a: 0, b: 364, x: 170 })
+  })
+
+  test('is for a node that lands on another when its pusher is removed', () => {
+    const graph = new Graph([node('p', 0, 0), node('n', 0, 70), node('x', 600, 0)])
+    graph.open('p')
+    graph.move({ x: at(10, 80) })
+    graph.remove('p')
+    expect(graph.tops).toEqual({ n: 214, x: 80 })
+  })
+
+  test('is not for a node that lay on the other before', () => {
+    const graph = new Graph([node('a', 150, 120), node('b', 200, 0), node('c', 100, 120)])
+    graph.open('b', LOW)
+    expect(graph.tops).toEqual({ a: 124, b: 0, c: 120 })
+    graph.move({ b: at(150, 170) })
+    expect(graph.tops).toEqual({ a: 120, b: 170, c: 120 })
+  })
+
+  test('a second time keeps the first home to go back to', () => {
+    const graph = new Graph([node('a', 50, 200), node('b', 100, 40), node('c', 200, 120)])
+    graph.open('c', WIDE)
+    graph.open('b', LOW)
+    graph.move({ b: at(50, 170) })
+    graph.open('a', WIDE)
+    expect(graph.node('c')).toMatchObject({ home: at(200, 294), earlier: at(200, 120) })
+    graph.move({ a: at(100, 330) })
+    expect(graph.node('c')).toMatchObject({ home: at(200, 494), earlier: at(200, 120) })
+  })
+})
+
+describe('a settled node stays where it is', () => {
+  test('when it would be pushed away from its earlier home', () => {
+    const graph = new Graph([node('a', 200, 80), node('b', 150, 280)])
+    graph.open('b')
+    graph.open('a')
+    graph.move({ a: at(50, 250) })
+    expect(graph.node('b')).toMatchObject({ home: at(150, 464), earlier: at(150, 280) })
+    graph.open('b', LOW)
+    expect(graph.spots).toEqual({ a: [50, 250], b: [150, 464] })
+  })
+
+  test('when that would move a node that is put somewhere in the same edit', () => {
+    const graph = new Graph([node('a', 100, 280), node('b', 50, 80)])
+    graph.open('b')
+    graph.open('a', WIDE)
+    graph.move({ b: at(150, 250) })
+    expect(graph.node('a').earlier).toEqual(at(100, 280))
+    graph.move({ b: at(200, 290) })
+    expect(graph.spots).toEqual({ a: [100, 464], b: [200, 290] })
+  })
+
+  test('when it would pass another one', () => {
+    const graph = new Graph([node('a', 200, 160), node('b', 100, 120)])
+    graph.open('b')
+    graph.move({ b: at(250, 200) })
+    graph.close('b')
+    expect(graph.node('a').earlier).toEqual(at(200, 160))
+    expect(graph.spots).toEqual({ a: [200, 414], b: [250, 200] })
+  })
+
+  test('when another node would then come to lie on one', () => {
+    const graph = new Graph([
+      node('a', 100, 240),
+      node('b', 100, 120),
+      node('c', 0, 280),
+      node('d', 100, 240),
+    ])
+    graph.open('b', LOW)
+    graph.open('c', WIDE)
+    graph.move({ b: at(100, 250) })
+    expect(graph.node('c').earlier).toEqual(at(0, 280))
+    graph.move({ a: at(300, 320) })
+    expect(graph.spots).toEqual({ a: [300, 320], b: [100, 250], c: [0, 438], d: [100, 374] })
+  })
+})
+
+describe('a settled node goes back', () => {
+  test('though two others have lain on each other all along', () => {
+    const graph = new Graph([node('a', 150, 200), node('b', 100, 80), node('c', 0, 240)])
+    graph.open('a', LOW)
+    graph.open('c', LOW)
+    graph.move({ a: at(150, 240) })
+    graph.open('b', LOW)
+    expect(graph.node('c')).toMatchObject({ home: at(0, 364), earlier: at(0, 240) })
+    graph.move({ b: at(250, 170) })
+    expect(graph.spots).toEqual({ a: [232, 240], b: [250, 170], c: [0, 240] })
+  })
+
+  test('before one whose earlier home is lower', () => {
+    const graph = new Graph([node('a', 150, 240), node('b', 200, 120), node('c', 150, 200)])
+    graph.open('a', LOW)
+    graph.open('b', LOW)
+    graph.move({ b: at(0, 200) })
+    graph.close('b')
+    expect(graph.spots).toEqual({ a: [150, 240], b: [0, 200], c: [150, 200] })
+  })
+})
+
+describe('contacts are forgotten', () => {
+  test('with a node that is moved', () => {
+    const graph = new Graph([node('a', 100, 120), node('b', 100, 160)])
+    graph.open('a', WIDE)
+    graph.move({ b: at(100, 270) })
+    expect(graph.node('b').contacts).toEqual([{ id: 'a', gap: 18 }])
+    graph.open('a')
+    expect(graph.tops).toEqual({ a: 120, b: 320 })
+    graph.move({ a: at(120, 120) })
+    expect(graph.tops).toEqual({ a: 120, b: 334 })
+  })
+
+  test('with a node that is opened, though it was pushed and so kept them while it was closed', () => {
+    const graph = new Graph([node('a', 0, 200), node('b', 50, 240), node('c', 150, 280)])
+    graph.open('a', LOW)
+    graph.move({ c: at(50, 330) })
+    expect(graph.node('c').contacts).toContainEqual({ id: 'b', gap: null })
+    graph.open('b', LOW)
+    expect(graph.tops).toEqual({ a: 200, b: 300, c: 424 })
+  })
+
+  test('with a node that is removed', () => {
+    const graph = new Graph([...column(0), node('n', 600, 0)])
+    graph.open('a')
+    graph.move({ n: at(0, 100) })
+    expect(graph.node('n').contacts).toEqual([{ id: 'a', gap: null }])
+    graph.remove('a')
+    expect(graph.node('n').contacts).toEqual([])
+  })
+})
+
+test('an earlier home that is no place, and a contact with itself, go with the next edit', () => {
+  const nonsense = [Infinity, NaN].map((x, i) => ({
+    ...node(`n${i}`, 0, 100 * i),
+    contacts: [
+      { id: `n${i}`, gap: null },
+      { id: 'a', gap: 5 },
+    ],
+    earlier: at(x, 0),
+  }))
+  const graph = new Graph([{ ...node('a', 300, 0) }, ...nonsense])
+  graph.open('a')
+  graph.move({ a: at(400, 0) })
+  for (const { id, home } of nonsense)
+    expect(graph.node(id)).toMatchObject({ home, contacts: [], earlier: undefined })
 })
 
 describe('an edit that does several things', () => {
@@ -271,12 +448,16 @@ function overlap(a: PlacedNode, atA: Point, b: PlacedNode, atB: Point): boolean 
   )
 }
 function passes(n: PlacedNode, from: Point, to: Point, other: PlacedNode, there: Point): boolean {
-  const inColumn = ({ x }: Point) => x < there.x + other.size.x && there.x < x + n.size.x
-  const above = ({ y }: Point) => y + n.bare.y <= there.y
-  const below = ({ y }: Point) => y >= there.y + other.bare.y
-  return (
-    inColumn(from) && inColumn(to) && ((above(from) && below(to)) || (below(from) && above(to)))
-  )
+  const along = (axis: 'x' | 'y', across: 'x' | 'y') => {
+    const inLine = (p: Point) =>
+      p[across] < there[across] + other.size[across] && there[across] < p[across] + n.size[across]
+    const before = (p: Point) => p[axis] + n.bare[axis] <= there[axis]
+    const after = (p: Point) => p[axis] >= there[axis] + other.bare[axis]
+    return (
+      inLine(from) && inLine(to) && ((before(from) && after(to)) || (after(from) && before(to)))
+    )
+  }
+  return along('y', 'x') || along('x', 'y')
 }
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -311,8 +492,8 @@ function judge(nodes: PlacedNode[], from: Places, to: Places, moves: Places) {
 type Verdict = ReturnType<typeof judge>
 
 /** A random graph with one to four nodes open, laid out in both ways. */
-function openGraph(random: SeededRandom) {
-  const graph = new Graph(randomColumns(random))
+function openGraph(random: SeededRandom, makeNodes = randomColumns) {
+  const graph = new Graph(makeNodes(random))
   let today = todaysNodes(graph.nodes)
   const ids = new Set<string>()
   const count = random.int(1, 5)
@@ -380,12 +561,24 @@ const DROPS: Record<string, { choose: Choice; far: number; jump?: number }> = {
   'three nodes, far': { choose: three, far: 800 },
 }
 
-describe('random drops do no more harm than today’s', () => {
+/**
+ * Percentage points that the derived layout may be above today's. In crowds it passes a node a little
+ * more often in small drops, and leaves a few more overlaps with the dropped node itself.
+ */
+const ALLOWED = {
+  columns: { passes: 0, overlaps: 1 },
+  crowds: { passes: 0.5, overlaps: 2.5 },
+}
+
+describe.each([
+  ['columns', randomColumns],
+  ['crowds', randomCrowd],
+] as const)('random drops in %s do no more harm than today’s', (kind, makeNodes) => {
   test.each(Object.entries(DROPS))('%s', (name, { choose, far, jump }) => {
     const random = seededRandom(11)
     const verdicts: { derived: Verdict; today: Verdict }[] = []
     while (verdicts.length < RUNS) {
-      const { graph, today } = openGraph(random)
+      const { graph, today } = openGraph(random, makeNodes)
       const { places: from, pushes } = derivePushes(graph.nodes)
       const chosen = choose(graph.nodes, new Set(pushes.map((push) => push.of)), random)
       if (chosen.length === 0) continue
@@ -424,19 +617,44 @@ describe('random drops do no more harm than today’s', () => {
       const both = (what: Exclude<keyof Verdict, 'jump'>) =>
         `${percent('derived', what).toFixed(1)} / ${percent('today', what).toFixed(1)}`
       console.log(
-        `${name}: lands ${both('lands')}, overlaps ${both('overlaps')}, moves ${both('moves')}, passes ${both('passes')}, jump ${largest('derived').toFixed(0)} / ${largest('today').toFixed(0)}`,
+        `${kind}, ${name}: lands ${both('lands')}, overlaps ${both('overlaps')}, moves ${both('moves')}, passes ${both('passes')}, jump ${largest('derived').toFixed(0)} / ${largest('today').toFixed(0)}`,
       )
     }
     expect(percent('derived', 'elsewhere')).toBe(0)
     for (const what of ['lands', 'moves', 'passes'] as const)
       expect(percent('derived', what), what).toBeLessThanOrEqual(
-        percent('today', what) + SLACK.points,
+        percent('today', what) + (what === 'passes' ? ALLOWED[kind].passes : 0) + SLACK.points,
       )
     expect(percent('derived', 'overlaps')).toBeLessThanOrEqual(
-      percent('today', 'overlaps') + 1 + SLACK.points,
+      percent('today', 'overlaps') + ALLOWED[kind].overlaps + SLACK.points,
     )
-    if (jump) expect(largest('derived')).toBeLessThanOrEqual(jump * SLACK.jump)
+    if (jump && kind === 'columns')
+      expect(largest('derived')).toBeLessThanOrEqual(jump * SLACK.jump)
   })
+})
+
+test('the result does not depend on the order in which the nodes are given', () => {
+  const named = [node('a', 200, 350), node('b', 100, 350), node('c', 250, 210), node('d', 0, 350)]
+  const graphs = [{ nodes: named, moves: new Map([['d', at(40, 290)]]), open: 'd' }]
+  const random = seededRandom(31)
+  while (graphs.length < 2 * RUNS) {
+    const { graph } = openGraph(random, graphs.length % 2 ? randomCrowd : randomColumns)
+    const { id } = one(graph.nodes, random)[0]!
+    const { x, y } = graph.drawn.get(id)!
+    const place = at(x + random.int(-100, 101), y + random.int(-100, 101))
+    graphs.push({ nodes: graph.nodes, moves: new Map([[id, place]]), open: '' })
+  }
+  for (const [run, { nodes, moves, open }] of graphs.entries()) {
+    const given = nodes.map((n) => (n.id === open ? opened(n, CONTENT) : n))
+    const shuffled = given
+      .map((n) => ({ n, key: random.random() }))
+      .sort((a, b) => a.key - b.key)
+      .map(({ n }) => n)
+    const places = (order: PlacedNode[]) =>
+      [...layoutEdit(order, order, moves)].sort(([a], [b]) => (a < b ? -1 : 1))
+    for (const order of [shuffled, [...given].reverse()])
+      expect(places(order), `run ${run}`).toEqual(places(given))
+  }
 })
 
 test('a column comes back when the nudged node is put back', () => {

@@ -43,6 +43,18 @@ export function randomColumns({ random, int }: SeededRandom, count = int(5, 41))
   return nodes
 }
 
+/**
+ * Four to eleven closed nodes on a grid of 50 px: in no columns, several at one height, and close enough
+ * that open ones overlap sideways.
+ */
+export function randomCrowd({ int }: SeededRandom): PushNode[] {
+  const bare = { x: 100, y: 32 }
+  return Array.from({ length: int(4, 12) }, (_, i) => {
+    const home = { x: int(0, 10) * 50, y: int(0, 10) * 50 }
+    return { id: `${i}`, home, bare, size: bare, open: false }
+  })
+}
+
 /** The node with something of this size open on it: as wide as the wider of the two, and below it. */
 export function opened(node: PushNode, content: Point): PushNode {
   const size = { x: Math.max(node.bare.x, content.x), y: node.bare.y + content.y }
