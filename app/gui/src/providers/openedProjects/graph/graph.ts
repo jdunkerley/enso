@@ -594,15 +594,23 @@ export function createGraphStore(
       const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
       if (!metadata) continue
       const oldPos = metadata.get('position')
-      const newPos = scenePosition(position, oldPos)
+      // A node that lost its saved position keeps its height too (see `GraphDb.lostPlaces`).
+      const height = oldPos ? oldPos.h : db.nodeIdToNode.get(nodeId)?.height
+      const newPos = normalizePosition({ ...position.xy(), h: height })
       if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
     }
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
   }
 
-  /** A saved position in the scene, with the saved height of `saved`. */
-  function scenePosition(position: Vec2, saved: NodePositionMetadata | undefined) {
-    return normalizePosition({ ...position.xy(), h: saved?.h })
+  /**
+   * Save the places of nodes whose saved position an undo removed (see `GraphDb.lostPlaces`), as a
+   * part of the user's layout edit. Call it first in the edit: what the edit writes goes over it.
+   */
+  function saveLostPlaces(edit?: MutableModule, except?: ReadonlySet<NodeId>) {
+    writeNodePositions(
+      [...db.lostPlaces()].filter(([id]) => !except?.has(id)),
+      edit,
+    )
   }
 
   /** A saved place in a frame (marked as one), with the saved height of `saved`. */
@@ -965,6 +973,7 @@ export function createGraphStore(
         const position = positions?.get(nodeId)
         changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
+      saveLostPlaces()
       // Lay out first: until this edit commits, the node database describes the graph as it was.
       layOut(withHostFrames(changes))
       for (const [nodeId, { vis, position }] of changes) {
@@ -1024,6 +1033,7 @@ export function createGraphStore(
     // that grows is laid out by `frameRelayout`.
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
+      saveLostPlaces()
       if (outside.size > 0) displacement.afterMove(outside)
       writeNodePositions(positions)
     })
@@ -1043,6 +1053,7 @@ export function createGraphStore(
     if (openChanges || node.frame == null) {
       module.batchEdits(() => {
         if (openChanges) {
+          saveLostPlaces()
           const size = frame.open ? frames.frameSize(nodeId) : undefined
           openingFrame = true
           try {
@@ -1235,7 +1246,9 @@ export function createGraphStore(
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
-    displacement.afterRemoval(ids, edit)
+    const removed = new Set(ids)
+    saveLostPlaces(edit, removed)
+    displacement.afterRemoval(removed, edit)
   }
 
   function updateNodeRect(nodeId: NodeId, rect: Rect) {

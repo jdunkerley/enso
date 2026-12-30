@@ -81,6 +81,11 @@ export class GraphDb {
   nodeIdToNode = new ReactiveDb<NodeId, Node>()
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
+  /**
+   * The last place of each node of a method, with its saved height. An undo can remove a saved
+   * position (see {@link lostPlaces}): the node stays here.
+   */
+  private readonly lastPlaces = new Map<NodeId, { position: Vec2; height: number | undefined }>()
   private readonly idToExternalMap = reactive(new Map<Ast.AstId, ExternalId>())
   private readonly idFromExternalMap = reactive(new Map<ExternalId, Ast.AstId>())
   private readonly bindings = new ReactiveDb<AstId, BindingInfo>()
@@ -868,6 +873,9 @@ export class GraphDb {
       const nodeMeta = newNode.rootExpr.nodeMetadata
       const pos = nodeMeta.get('position')
       const savedPosition = scenePositionFromMetadata(pos)
+      const lastPlace = frameHost == null && pos == null ? this.lastPlaces.get(nodeId) : undefined
+      if (frameHost == null && savedPosition)
+        this.lastPlaces.set(nodeId, { position: savedPosition, height: pos?.h })
       // A body node's place is laid out by the graph store from its saved place in the frame
       // (`framePosition`); until the layout, it sits on its host, never unplaced (which would make
       // it place itself).
@@ -879,8 +887,8 @@ export class GraphDb {
             hostPosition && !hostPosition.equals(Vec2.Infinity) ?
               hostPosition
             : Vec2.Zero
-          : (savedPosition ?? Vec2.Infinity),
-        height: pos?.h,
+          : (savedPosition ?? lastPlace?.position ?? Vec2.Infinity),
+        height: pos ? pos.h : lastPlace?.height,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
@@ -921,6 +929,7 @@ export class GraphDb {
           node.framePosition = undefined
         } else {
           node.framePosition = bodyPositionFromMetadata(pos)
+          this.lastPlaces.delete(nodeId)
         }
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
@@ -1044,6 +1053,21 @@ export class GraphDb {
     updateMap(this.idFromExternalMap, idFromExternalNew)
   }
 
+  /**
+   * The nodes of the method whose saved position is gone, with the places they are kept at. When two clients write a
+   * node's position at the same moment and one of them undoes, `Y.UndoManager` deletes its own
+   * value and cannot restore the one before it. The node stays where it was; writing its place
+   * back is left to the user's next layout edit, because a write off the undo stack would make
+   * later undo steps of that position do nothing (#1003).
+   */
+  *lostPlaces(): IterableIterator<[NodeId, Vec2]> {
+    for (const id of this.lastPlaces.keys()) {
+      const node = this.nodeIdToNode.get(id)
+      if (node && node.frameHost == null && node.rootExpr.nodeMetadata.get('position') == null)
+        yield [id, node.position]
+    }
+  }
+
   /** Apply the provided metadata updates. */
   updateMetadata(astId: Ast.AstId, changes: NodeMetadata) {
     const node = this.nodeByRootAstId(astId)
@@ -1061,9 +1085,15 @@ export class GraphDb {
         const newPosVec = scenePositionFromMetadata(newPos)
         if (newPosVec && !newPosVec.equals(node.position)) node.position = newPosVec
       }
-      // The height is saved in the position: with no position (an undo of the first resize, which
-      // saved both), there is no saved height either.
-      if (newPos?.h !== node.height) node.height = newPos?.h
+      // The height is saved in the position. A line of a frame with no position (an undo of the
+      // first resize, which saved both) has no saved height either; a node of the method that lost
+      // its position keeps both (see `lostPlaces`).
+      if ((newPos || node.frameHost != null) && newPos?.h !== node.height) node.height = newPos?.h
+      if (newPos && !newPos.inFrame && node.frameHost == null)
+        this.lastPlaces.set(asNodeId(node.rootExpr.externalId), {
+          position: node.position,
+          height: node.height,
+        })
     }
     if (changes.has('frameSize') && node.frameHost == null) {
       const size = copyFrameSize(changes.get('frameSize'))
