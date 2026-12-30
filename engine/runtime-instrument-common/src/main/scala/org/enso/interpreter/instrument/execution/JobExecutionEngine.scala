@@ -20,7 +20,6 @@ import java.util.{Collections, UUID}
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{
   CancellationException,
-  ConcurrentHashMap,
   ExecutorService,
   ScheduledExecutorService,
   TimeUnit
@@ -109,81 +108,151 @@ final class JobExecutionEngine(
   private lazy val logger: Logger =
     LoggerFactory.getLogger(classOf[JobExecutionEngine])
 
+  /** A job to be cancelled if it does not end in time.
+    *
+    * @param requestedAt when it was aborted (`System.nanoTime`, which the
+    *                    setting of the clock does not move)
+    * @param job the job
+    * @param abort the number of the abort (Note [An Aborted Job Can Be Needed
+    *              Again])
+    */
+  private case class PendingCancellation(
+    requestedAt: Long,
+    job: RunningJob,
+    abort: Long
+  )
+
   // Independent Runnable that has a list of jobs that should finish within a pre-determined window
   // and, if not, are interrupted.
-  private class ForceJobCancellations(val pendingJobs: Seq[(Long, RunningJob)])
+  private class ForceJobCancellations(val pending: Seq[PendingCancellation])
       extends Runnable {
+    // a logger of its own, so that a test can hold this thread at a message
+    // and not the scheduler with it
+    private val logger = LoggerFactory.getLogger(
+      classOf[JobExecutionEngine].getName + ".ForceJobCancellations"
+    )
 
-    override def run(): Unit = {
-      pendingJobs.sortBy(_._1).foreach {
-        case (timeRequestedToCancel, runningJob) =>
-          try {
-            val now                        = System.currentTimeMillis()
-            val timeSinceRequestedToCancel = now - timeRequestedToCancel
-            assertInJvm(timeSinceRequestedToCancel > 0)
-            val timeToCancel =
-              forceInterruptTimeout - timeSinceRequestedToCancel
-            logger.trace(
-              "About to wait {}ms  to cancel job {}",
-              timeToCancel,
+    override def run(): Unit =
+      pending.sortBy(_.requestedAt).foreach { cancellation =>
+        val runningJob = cancellation.job
+        try {
+          val timeSinceRequestedToCancel = TimeUnit.NANOSECONDS
+            .toMillis(System.nanoTime() - cancellation.requestedAt)
+          assertInJvm(timeSinceRequestedToCancel >= 0)
+          val timeToCancel =
+            forceInterruptTimeout - timeSinceRequestedToCancel
+          logger.trace(
+            "About to wait {}ms  to cancel job {}",
+            timeToCancel,
+            runningJob.id
+          )
+          runningJob.future.get(timeToCancel, TimeUnit.MILLISECONDS)
+          logger.trace(
+            "Job {} finished within the allocated soft-cancel time",
+            runningJob.id
+          )
+        } catch {
+          case _: TimeoutException =>
+            cancelIfStillDue(cancellation)
+          case _: CancellationException =>
+            logger.debug(
+              "Job `{}` was cancelled by an external task",
               runningJob.id
             )
-            runningJob.future.get(timeToCancel, TimeUnit.MILLISECONDS)
-            logger.trace(
-              "Job {} finished within the allocated soft-cancel time",
-              runningJob.id
+          case e: Throwable =>
+            logger.warn(
+              "Encountered exception while waiting on status of pending jobs",
+              e
             )
-          } catch {
-            case _: TimeoutException if neededAgain.contains(runningJob.id) =>
-              // Note [An Aborted Job Can Be Needed Again]
-              logger.debug(
-                "Not cancelling job {}: it was asked for again.",
-                runningJob.id
-              )
-            case _: TimeoutException =>
-              val msg = runningJob.job match {
-                case _: ExecuteJob =>
-                  "Timeout is reached while waiting for the job " + runningJob.id + " running in thread " + runningJob.job
-                    .threadNameExecutingJob() + " to cancel."
-                case _ =>
-                  ThreadUtils.dumpAllStacktraces(
-                    "Thread dump when timeout is reached while waiting for the job " + runningJob.id + " running in thread " + runningJob.job
-                      .threadNameExecutingJob() + " to cancel:"
-                  )
-              }
-              logger.warn(msg)
-              runningJob.future.cancel(runningJob.job.mayInterruptIfRunning)
-            case _: CancellationException =>
-              logger.debug(
-                "Job `{}` was cancelled by an external task",
-                runningJob.id
-              )
-            case e: Throwable =>
-              logger.warn(
-                "Encountered exception while waiting on status of pending jobs",
-                e
+        } finally settleCancellation(cancellation)
+      }
+
+    private def cancelIfStillDue(cancellation: PendingCancellation): Unit = {
+      val runningJob = cancellation.job
+      // a test holds this thread here
+      logger.trace("Timeout is reached for job {}.", runningJob.id)
+      // the dump shows what the job does, so it is made before the job is
+      // cancelled; it is slow, so not in the monitor
+      val message =
+        if (!isCancellationDue(cancellation)) ""
+        else {
+          val what =
+            "waiting for the job " + runningJob.id + " running in thread " +
+            runningJob.job.threadNameExecutingJob() + " to cancel"
+          runningJob.job match {
+            case _: ExecuteJob => "Timeout is reached while " + what + "."
+            case _ =>
+              ThreadUtils.dumpAllStacktraces(
+                "Thread dump when timeout is reached while " + what + ":"
               )
           }
+        }
+      if (cancelIfDue(cancellation)) logger.warn(message)
+      else {
+        logger.debug(
+          "Not cancelling job {}: it was asked for again.",
+          runningJob.id
+        )
       }
     }
   }
 
+  /** Cancels a job now, or says how it is to be cancelled later. In the
+    * monitor, so that no request can count on the job in between.
+    */
   private def maybeForceCancelRunningJob(
     runningJob: RunningJob,
     softAbortFirst: Boolean
-  ): Option[RunningJob] = {
+  ): Option[PendingCancellation] = synchronized {
     val delayJobCancellation =
       runningJob.job.mayInterruptIfRunning && softAbortFirst || !runningJob.job
         .hasStarted()
     if (delayJobCancellation) {
-      // what was asked for before this abort no longer counts
-      neededAgain.remove(runningJob.id)
-      Some(runningJob)
+      // Note [An Aborted Job Can Be Needed Again]
+      val abort = dueCancellations.computeIfAbsent(
+        runningJob.id,
+        _ => {
+          lastAbort += 1
+          lastAbort
+        }
+      )
+      Some(PendingCancellation(System.nanoTime(), runningJob, abort))
     } else {
       runningJob.future.cancel(runningJob.job.mayInterruptIfRunning)
       None
     }
   }
+
+  private def isCancellationDue(cancellation: PendingCancellation): Boolean =
+    synchronized {
+      dueCancellations.getOrDefault(
+        cancellation.job.id,
+        0L
+      ) == cancellation.abort
+    }
+
+  /** Cancels a job unless it was asked for again since the abort; the check
+    * and the cancellation are one step.
+    *
+    * @return whether it was cancelled
+    */
+  private def cancelIfDue(cancellation: PendingCancellation): Boolean =
+    synchronized {
+      val due = isCancellationDue(cancellation)
+      if (due) {
+        val job = cancellation.job
+        job.future.cancel(job.job.mayInterruptIfRunning)
+      }
+      due
+    }
+
+  /** Forgets a cancellation that has been dealt with. */
+  private def settleCancellation(cancellation: PendingCancellation): Unit =
+    synchronized {
+      if (isCancellationDue(cancellation)) {
+        dueCancellations.remove(cancellation.job.id)
+      }
+    }
 
   /** @inheritdoc */
   override def runBackground[A](job: BackgroundJob[A]): Unit =
@@ -229,7 +298,8 @@ final class JobExecutionEngine(
           // rewording them.
           val covering = duplicates.filter(coversJobsRequestedNow)
           if (covering.nonEmpty) {
-            covering.foreach(running => neededAgain.add(running.id))
+            // Note [An Aborted Job Can Be Needed Again]
+            covering.foreach(running => dueCancellations.remove(running.id))
             logger.trace("Skipping duplicate job [{}].", job)
             return Future.successful(null.asInstanceOf[A])
           }
@@ -298,12 +368,24 @@ final class JobExecutionEngine(
    * held the queue left the context without a run, and its visualizations and
    * call samples without an answer until the next edit (#987). So a job that
    * covered a request since its last abort is not cancelled by that abort
-   * any more. A later abort makes it cancellable again.
+   * any more.
+   *
+   * `dueCancellations` says for which abort each job is still to be cancelled.
+   * Covering a request removes the job's entry. A later abort makes a new one,
+   * with a new number, so the job has its whole time again: the wait that the
+   * earlier abort started finds another number and does nothing. An abort of a
+   * job that is due already changes nothing: nobody wanted the job in between.
+   * Requests, aborts and the late cancellation all look at the entry and act
+   * on it in the monitor.
    */
 
-  /** The jobs that covered a request since they were last aborted. */
-  private val neededAgain: util.Set[UUID] =
-    ConcurrentHashMap.newKeySet[UUID]()
+  /** The number of the abort each job is to be cancelled for if it does not
+    * end in time. Guarded by `this`.
+    */
+  private val dueCancellations = new util.HashMap[UUID, Long]()
+
+  /** The number of the last such abort. Guarded by `this`. */
+  private var lastAbort = 0L
 
   /** Jobs to run once the running job of the given id has ended. Guarded by
     * `this`.
@@ -418,18 +500,17 @@ final class JobExecutionEngine(
   }
 
   private def updatePendingCancellations(
-    jobsToCancel: Seq[RunningJob]
+    jobsToCancel: Seq[PendingCancellation]
   ): Unit = {
-    val at = System.currentTimeMillis()
     if (jobsToCancel.nonEmpty) {
       logger.trace(
         "Submitting {} job(s) for future cancellation",
-        jobsToCancel.map(j => (j.job.getClass, j.id))
+        jobsToCancel.map(c => (c.job.job.getClass, c.job.id))
       )
     }
     if (jobsToCancel.nonEmpty)
       pendingCancellationsExecutor.submit(
-        new ForceJobCancellations(jobsToCancel.map((at, _)))
+        new ForceJobCancellations(jobsToCancel)
       )
   }
 
@@ -471,7 +552,7 @@ final class JobExecutionEngine(
           throw err
       } finally {
         val next = JobExecutionEngine.this.synchronized {
-          neededAgain.remove(jobId)
+          dueCancellations.remove(jobId)
           val cancelled = runningJobsRef
             .get()
             .exists(running =>

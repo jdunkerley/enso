@@ -7,7 +7,7 @@ import org.enso.interpreter.test.Metadata
 import org.enso.logger.ObservedMessage
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.debugger.IdExecutionService
-import org.enso.polyglot.runtime.Runtime.Api
+import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
 import org.enso.text.editing.model
 import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
@@ -2589,15 +2589,16 @@ class RuntimeCallSampleTest
     }
   }
 
-  /** Runs `body` while `handle` gets every message the scheduler logs, on the
-    * thread that logs it.
+  private val schedulerLogger =
+    "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+
+  /** Runs `body` while `handle` gets every message a logger of the scheduler
+    * logs, on the thread that logs it.
     */
-  private def onSchedulerMessage(
+  private def onMessageOf(name: String)(
     handle: String => Unit
   )(body: => Unit): Unit = {
-    val logger = LoggerFactory.getLogger(
-      "org.enso.interpreter.instrument.execution.JobExecutionEngine"
-    ) match {
+    val logger = LoggerFactory.getLogger(name) match {
       case logger: ch.qos.logback.classic.Logger => logger
       case other =>
         fail(s"Expected a logback logger, got ${other.getClass}")
@@ -2630,35 +2631,57 @@ class RuntimeCallSampleTest
   )(responses: Seq[Api.Response]): Int =
     responses.count(_ == Api.Response(Api.ExecutionComplete(contextId)))
 
+  /** Sends a request that asks for a run, and waits until the scheduler has
+    * decided what to do with it: queue it, or count on one that is queued.
+    */
+  private def awaitRunRequested(payload: ApiRequest): Unit = {
+    val decided = new java.util.concurrent.CountDownLatch(1)
+    onMessageOf(schedulerLogger) { message =>
+      if (
+        message.startsWith("Submitting job: ExecuteJob") ||
+        message.contains("duplicate job [ExecuteJob")
+      ) decided.countDown()
+    } {
+      context.send(Api.Request(UUID.randomUUID(), payload))
+      decided.await(
+        30,
+        java.util.concurrent.TimeUnit.SECONDS
+      ) shouldBe true
+    }
+  }
+
   /** Asks for a run of the shown function, by a visualization of an unknown
     * expression. During a Live run it waits in the queue: one job at a time.
     */
-  private def queueRun(contextId: UUID): Unit = {
-    sendAttach(contextId, UUID.randomUUID(), "x -> x.to_text")
-    Thread.sleep(300)
-  }
-
-  /** Enters `plus_one`, which aborts the queued runs and asks for one. */
-  private def enter(contextId: UUID, program: Program): Unit = {
-    context.send(
-      Api.Request(
+  private def queueRun(contextId: UUID): Unit =
+    awaitRunRequested(
+      Api.AttachVisualization(
         UUID.randomUUID(),
-        Api.PushContextRequest(
+        UUID.randomUUID(),
+        Api.VisualizationConfiguration(
           contextId,
-          Api.StackItem.LocalCall(program.id("after"))
+          Api.VisualizationExpression.Text(
+            moduleName,
+            "x -> x.to_text",
+            Vector()
+          ),
+          moduleName
         )
       )
     )
-    Thread.sleep(300)
-  }
+
+  /** Enters `plus_one`, which aborts the queued runs and asks for one. */
+  private def enter(contextId: UUID, program: Program): Unit =
+    awaitRunRequested(
+      Api.PushContextRequest(
+        contextId,
+        Api.StackItem.LocalCall(program.id("after"))
+      )
+    )
 
   /** Leaves it, which aborts the queued runs and asks for one of `main`. */
-  private def leave(contextId: UUID): Unit = {
-    context.send(
-      Api.Request(UUID.randomUUID(), Api.PopContextRequest(contextId))
-    )
-    Thread.sleep(300)
-  }
+  private def leave(contextId: UUID): Unit =
+    awaitRunRequested(Api.PopContextRequest(contextId))
 
   // the pop finds the run of `main` that the push aborted still in the queue,
   // and so asks for no other (Note [An Aborted Job Can Be Needed Again] in
@@ -2685,8 +2708,8 @@ class RuntimeCallSampleTest
     val goesOn    = new java.util.concurrent.CountDownLatch(1)
     // holds the thread that cancels between finding that a job took too long
     // and cancelling it
-    onSchedulerMessage { message =>
-      if (message.startsWith("Timeout is reached")) {
+    onMessageOf(s"$schedulerLogger.ForceJobCancellations") { message =>
+      if (message.startsWith("Timeout is reached for job")) {
         timedOut.countDown()
         val _ = goesOn.await(20, java.util.concurrent.TimeUnit.SECONDS)
       }
@@ -2700,8 +2723,10 @@ class RuntimeCallSampleTest
         ) shouldBe true
         leave(contextId)
         goesOn.countDown()
-        Thread.sleep(500)
+        // the run of the function that was left is cancelled
+        Thread.sleep(3700)
       }(completions(contextId)(_) >= 2)
+      // the Live run and the one of the pop
       completions(contextId)(received) shouldEqual 2
     }
   }
