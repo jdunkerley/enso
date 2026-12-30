@@ -2,6 +2,7 @@ import {
   opened,
   randomColumns,
   randomContent,
+  randomCrowd,
   seededRandom,
   type SeededRandom,
 } from '@/components/GraphEditor/__tests__/randomColumns'
@@ -50,6 +51,12 @@ describe('an old layout', () => {
     const displaced = { home: at(0, 70), at: at(0, 214) }
     const { n } = solve(saved('p', 0, 0, OPEN), saved('n', 0, 260, { displaced }))
     expect(n).toMatchObject({ home: at(0, 260), earlier: undefined })
+  })
+
+  test('an old home that is no place is not read', () => {
+    const displaced = { home: at(Infinity, 70), at: at(0, 260) }
+    const { n } = solve(saved('p', 0, 0, OPEN), saved('n', 0, 260, { displaced }))
+    expect(n).toEqual({ home: at(0, 260), contacts: [], earlier: undefined })
   })
 
   test('a node that was put beside or on something open stays there', () => {
@@ -122,9 +129,13 @@ describe('an old layout', () => {
 const RUNS = Number(process.env['RUNS'] ?? 300)
 
 /** A graph as today's layout leaves it, and as it is read from the file. */
-function oldGraph(random: SeededRandom, steps: 'opened' | 'opened and moved') {
+function oldGraph(
+  random: SeededRandom,
+  steps: 'opened' | 'opened and moved',
+  makeNodes = randomColumns,
+) {
   const { int } = random
-  const nodes: PushNode[] = randomColumns(random)
+  const nodes: PushNode[] = makeNodes(random)
   let today = todaysNodes(nodes)
   let last = ''
   const open = new Map<string, PushNode>()
@@ -204,6 +215,18 @@ describe.each(['opened', 'opened and moved'] as const)('random old graphs, %s', 
         else expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
     }
   })
+})
+
+test('a crowd looks as it was saved too, in whatever order its nodes are read', () => {
+  const random = seededRandom(46)
+  for (let run = 0; run < RUNS; run++) {
+    const { read } = oldGraph(random, 'opened and moved', randomCrowd)
+    const picture = drawn(converted(read))
+    for (const { id, saved } of read)
+      expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
+    const reversed = Object.fromEntries(solveSavedPicture([...read].reverse()))
+    expect(reversed, `run ${run}`).toEqual(Object.fromEntries(solveSavedPicture(read)))
+  }
 })
 
 test('500 nodes with 10 open are solved in a moment', () => {

@@ -29,7 +29,7 @@ export function solveSavedPicture(nodes: readonly SavedNode[]): Map<string, Node
   const solved = new Map(nodes.map((node) => [node.id, { ...node, home: firstHome(node) }]))
   const unmarked = nodes
     .filter(({ marked }) => !marked)
-    .sort((a, b) => a.saved.y - b.saved.y || a.saved.x - b.saved.x)
+    .sort((a, b) => a.saved.y - b.saved.y || a.saved.x - b.saved.x || (a.id < b.id ? -1 : 1))
   for (;;) {
     const { places, pushes } = derivePushes([...solved.values()])
     const wrong = unmarked.find(({ id, saved }) => !isSamePlace(places.get(id), saved))
@@ -53,8 +53,9 @@ type Solved = SavedNode & PlacedNode
 
 /** Where the solution begins. A node that is not where the push put it was moved by something else. */
 function firstHome({ saved, marked, displaced }: SavedNode): Point {
-  const wasPushed = !marked && displaced != null && isSamePlace(saved, displaced.at)
-  return wasPushed ? displaced.home : saved
+  if (marked || !displaced || !isSamePlace(saved, displaced.at)) return saved
+  const { x, y } = displaced.home
+  return Number.isFinite(x) && Number.isFinite(y) ? displaced.home : saved
 }
 
 /** Whether the push takes the node past its saved place, by a pixel or more. */
