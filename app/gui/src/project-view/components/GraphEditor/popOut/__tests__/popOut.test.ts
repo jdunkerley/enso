@@ -233,6 +233,24 @@ describe('popOutCode', () => {
     const vector = `Standard.Base.Data.Vector.Vector (${TEXT} | ${DELIMITED_FORMAT})`
     expect(popOutCode(e, vector, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
   })
+  const OTHER = 'Standard.Base.Data.Numbers.Integer'
+  const bothHaveDelimited = (t: string, n: string) =>
+    (t === DELIMITED_FORMAT || t === OTHER) && n === 'Delimited'
+  test.each([
+    `(${TEXT} -> Standard.Base.Any.Any | ${OTHER}) | ${DELIMITED_FORMAT}`,
+    `(${TEXT} -> ${OTHER} | ${TEXT}) | ${DELIMITED_FORMAT}`,
+    `${DELIMITED_FORMAT} | (${TEXT} -> ${TEXT} | ${OTHER})`,
+  ])('a `|` inside a function type of %s makes no member', (union) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, union, noInfo, bothHaveDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test('a function type is not the type expected', () => {
+    const e = Ast.parseExpression('..Delimited')!
+    const fn = `${TEXT} -> Standard.Base.Boolean.Boolean | ${DELIMITED_FORMAT}`
+    expect(popOutCode(e, fn, noInfo, bothHaveDelimited, printType)).toEqual(Err('..Delimited'))
+  })
   test('neither a resolution nor a specific type: Err', () => {
     const e = Ast.parseExpression("..Delimited ','")!
     expect(popOutCode(e, 'Any', noInfo, has, printType)).toEqual(Err('..Delimited'))

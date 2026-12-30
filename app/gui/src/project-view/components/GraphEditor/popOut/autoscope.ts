@@ -1,6 +1,10 @@
-import { unionMembers } from '$/providers/openedProjects/widgetRegistry/unionKinds'
+import {
+  stripOuterParentheses,
+  unionMembers,
+} from '$/providers/openedProjects/widgetRegistry/unionKinds'
 import { Ast } from '@/util/ast'
 import { qnLastSegment } from '@/util/qualifiedName'
+import { hasTopLevelArrow } from '@/util/typeText'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 
 /** What `qualifyAutoscoped` needs to know: does `typeQn` (fully qualified) have a constructor `name`? */
@@ -28,8 +32,13 @@ function expectedTypeAt(
     return expectedTypes.get(parent.id)
 }
 
-/** The members of a declared union, those of a bracketed union within it among them. */
+/**
+ * The members of a declared union, those of a bracketed union within it among them. A function type
+ * is one member: the arrow binds loosest, so a `|` beside it belongs to its parameters or result.
+ */
 function allUnionMembers(type: string): string[] {
+  const whole = stripOuterParentheses(type)
+  if (hasTopLevelArrow(whole)) return [whole]
   const members = unionMembers(type)
   return members.length > 1 ? members.flatMap(allUnionMembers) : members
 }
@@ -72,7 +81,7 @@ export function qualifyAutoscoped(
     // A single plain name is taken as it is: the suggestion database may lack its constructors.
     const [only] = members
     const member =
-      members.length === 1 && !only?.includes('(') ?
+      members.length === 1 && only != null && !only.includes('(') && !hasTopLevelArrow(only) ?
         only
       : members.find((m) => hasConstructor(m, name))
     if (!member) return Err(`..${name}`)

@@ -49,89 +49,61 @@ public class SignatureParametersCheckTest {
     return found;
   }
 
-  private static String surplus(String name, int listed, int taken) {
+  private static String surplus(String name, int listed, int atMost) {
     return "The signature of `"
         + name
         + "` lists "
         + listed
-        + " parameters, but the definition takes "
-        + taken
-        + ". Remove the surplus, or write the type of a returned function in brackets: `A -> (B ->"
-        + " C)`.";
-  }
-
-  private static String narrowResult(String name, int listed, int taken) {
-    return "The signature of `"
-        + name
-        + "` says its result is a function of "
-        + listed
-        + " parameters, but every function it returns takes "
-        + taken
+        + " parameters, but the definition takes at most "
+        + atMost
         + ".";
   }
 
-  @Test
-  public void surplusParameterWarns() {
-    var code =
-        """
-        f : Text -> Text -> Text -> Text
-        f a b = g a b
-        """;
-    assertThat(warnings(code), contains(surplus("f", 3, 2)));
+  private void assertQuiet(String code) {
+    assertThat(warnings(code), is(empty()));
   }
 
   @Test
-  public void matchingSignatureIsAccepted() {
+  public void aTextCanTakeNoParameter() {
     var code =
         """
         f : Text -> Text -> Text
-        f a b = g a b
-
-        constant : Text
-        constant = "x"
-
-        higher : (Text -> Text) -> Text
-        higher h = h "x"
+        f a = "x"
         """;
-    assertThat(warnings(code), is(empty()));
+    assertThat(warnings(code), contains(surplus("f", 2, 1)));
   }
 
   @Test
-  public void bracketedResultFunctionIsAccepted() {
+  public void aPointFreeNumberCanTakeNoParameter() {
     var code =
         """
-        f : Text -> (Text -> Text)
-        f a = g a
-
-        whole : (Text -> Text)
-        whole = g "x"
+        f : Text -> Text
+        f = 1
         """;
-    assertThat(warnings(code), is(empty()));
+    assertThat(warnings(code), contains(surplus("f", 1, 0)));
   }
 
   @Test
-  public void returnedLambdaIsAccepted() {
+  public void branchesThatAreAllValuesCanTakeNoParameter() {
     var code =
         """
-        direct : Text -> Text -> Text
-        direct a = b -> g a b
-
-        branches : Text -> Text -> Text
-        branches a = if a == "" then .to_text else (b -> g a b)
+        f : Text -> Text -> Text
+        f a = if a == "" then [a] else
+            y = a
+            "y"
         """;
-    assertThat(warnings(code), is(empty()));
+    assertThat(warnings(code), contains(surplus("f", 2, 1)));
   }
 
   @Test
-  public void returnedFunctionsWithFewerParametersWarn() {
+  public void lambdasThatReturnValuesTakeOnlyTheirOwnParameters() {
     var code =
         """
         f : Text -> (Text -> Text -> Text)
         f a =
-            if a == "" then .to_text else
-                b -> g a b
+            if a == "" then (b -> "x") else (c -> 1)
         """;
-    assertThat(warnings(code), contains(narrowResult("f", 2, 1)));
+    assertThat(warnings(code), contains(surplus("f", 3, 2)));
   }
 
   @Test
@@ -140,25 +112,135 @@ public class SignatureParametersCheckTest {
         """
         f x =
             go : Text -> Text -> Text
-            go a = g a x
-            go "y"
+            go a = "y"
+            go x
         """;
     assertThat(warnings(code), contains(surplus("go", 2, 1)));
   }
 
   @Test
-  public void selfIsNotCounted() {
+  public void staticMethodIsChecked() {
     var code =
         """
         type T
             Value
 
-            m : Text -> Text
-            m self a = a
-
             s : Text -> Text -> Text
-            s a = g a a
+            s a = "s"
         """;
     assertThat(warnings(code), contains(surplus("s", 2, 1)));
+  }
+
+  @Test
+  public void matchingSignatureIsAccepted() {
+    assertQuiet(
+        """
+        f : Text -> Text -> Text
+        f a b = "x"
+
+        constant : Text
+        constant = "x"
+
+        higher : (Text -> Text) -> Text
+        higher h = "x"
+
+        chain : Text -> Text -> Text
+        chain a = b -> "x"
+        """);
+  }
+
+  @Test
+  public void aSignatureMayListAnExplicitSelf() {
+    assertQuiet(
+        """
+        type T
+            Value
+
+            m : T -> Text
+            m self = "x"
+
+            n : Text
+            n self = "x"
+        """);
+  }
+
+  @Test
+  public void aBodyThatEndsInACallIsNotCertain() {
+    assertQuiet(
+        """
+        f : Text -> Text -> Text -> Text
+        f a b = g a b
+
+        h : Text -> (Text -> Text)
+        h a = g a
+        """);
+  }
+
+  @Test
+  public void aPointFreeNameIsNotCertain() {
+    assertQuiet(
+        """
+        f : Text -> Text
+        f = .to_text
+
+        h : Text -> Text -> Text
+        h = g
+        """);
+  }
+
+  @Test
+  public void nestedLambdasAfterStatementsAreAccepted() {
+    assertQuiet(
+        """
+        f : Text -> (Text -> Text -> Text)
+        f a =
+            x = a
+            b ->
+                y = g x b
+                c -> g y c
+        """);
+  }
+
+  @Test
+  public void aReturnedLambdaEndingInACallIsNotCertain() {
+    assertQuiet(
+        """
+        f : Text -> (Text -> (Text -> Text))
+        f a =
+            x = a
+            b -> g x
+        """);
+  }
+
+  @Test
+  public void aReturnedNameIsNotCertain() {
+    assertQuiet(
+        """
+        make : Text -> (Text -> Text -> Text)
+        make flag = if flag == "" then (a -> g a) else g
+        """);
+  }
+
+  @Test
+  public void lambdasInBranchesEndingInCallsAreNotCertain() {
+    assertQuiet(
+        """
+        f : Text -> (Text -> Text -> Text)
+        f a = if a == "" then (b -> g a) else (b -> g b)
+
+        h : Text -> Text -> Text -> Text
+        h a = case a of
+            "" -> b -> g a
+            _ -> b -> "x"
+        """);
+  }
+
+  @Test
+  public void oneUncertainBranchKeepsItQuiet() {
+    assertQuiet(
+        """
+        f : Text -> Text -> Text
+        f a = if a == "" then "x" else g a
+        """);
   }
 }

@@ -1588,7 +1588,7 @@ final class TreeToIr {
               args = join(param, nil());
               labels = label.isEmpty() ? nil() : join(label, nil());
             }
-            yield new Type.Function(args, body, labels, getIdentifiedLocation(app), meta());
+            yield new Type.Function(args, body, labels, null, meta());
           }
           default -> {
             var lhs = translateTypeCallArgument(app.getLhs());
