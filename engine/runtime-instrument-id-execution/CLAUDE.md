@@ -20,5 +20,5 @@ context runs and reports their values to `ExecutionCallbacks`
   the next build: the annotation-generated `Instrumentor` class of `Builtins`
   goes missing in an incremental compile.
 - Tests: `runtime-integration-tests` (`RuntimeInstrumentTest`,
-  `RuntimeTailCallTest`, `AvoidIdInstrumentationTagTest`,
-  `RuntimeCallSampleTest`).
+  `RuntimeTailCallTest`, `TailCallInstrumentTest`,
+  `AvoidIdInstrumentationTagTest`, `RuntimeCallSampleTest`).
