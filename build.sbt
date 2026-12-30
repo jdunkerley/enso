@@ -6034,8 +6034,12 @@ lazy val extraEnvForStdLibIndexes = taskKey[Map[String, String]](
 )
 extraEnvForStdLibIndexes := Def.task {
   val langHome = (engineDistributionRoot.value / "component").getCanonicalPath
+  // Not the per-user directory, whose IR caches all checkouts share. See
+  // Note [Standard Library Indexing Runs As The Engine Does].
+  val dataDirectory = (target.value / "stdlib-indexing-data").getCanonicalPath
   Map(
-    "JAVA_TOOL_OPTIONS" -> s"-Denso.languageHomeOverride=$langHome"
+    "JAVA_TOOL_OPTIONS"   -> s"-Denso.languageHomeOverride=$langHome",
+    "ENSO_DATA_DIRECTORY" -> dataDirectory
   )
 }.value
 
