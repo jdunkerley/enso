@@ -169,6 +169,15 @@ function positionFromFile(position: FilePosition): Ast.NodePositionMetadata {
   })
 }
 
+/** Whether the file has the node where the document has it: the file holds whole pixels. */
+function isSamePlace(inDocument: Ast.NodePositionMetadata, inFile: Ast.NodePositionMetadata) {
+  return (
+    Math.round(inDocument.x) === inFile.x &&
+    Math.round(inDocument.y) === inFile.y &&
+    inDocument.inFrame === inFile.inFrame
+  )
+}
+
 /**
  * The file representation of a node's metadata, or `undefined` if the node has nothing to save.
  * Only nodes with a position (or a visualization, which implies one) are saved.
@@ -201,9 +210,9 @@ export function applyNodeMetadataFromFile(
 ) {
   const oldPos = metadata.get('position')
   const newPos = positionFromFile(meta.position)
-  // The file has no height: one that the document has is no difference.
-  if (!oldPos || !Ast.positionEquals(Ast.normalizePosition({ ...oldPos, h: undefined }), newPos))
-    metadata.set('position', newPos)
+  // The file has no height: one that the document has is no difference, and stays with the place.
+  if (oldPos?.h && isSamePlace(oldPos, newPos)) newPos.h = oldPos.h
+  if (!Ast.positionEquals(oldPos, newPos)) metadata.set('position', newPos)
   const oldVis = metadata.get('visualization')
   const newVis = meta.visualization && translateVisualizationFromFile(meta.visualization)
   if (!visMetadataEquals(newVis, oldVis)) metadata.set('visualization', newVis)
