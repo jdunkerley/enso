@@ -123,11 +123,6 @@ function ownCode(statement: Ast, spans: Map<AstId, SourceRange>): SourceRange[] 
   return ranges
 }
 
-/** Whether a position is in any of the ranges. */
-function isInRanges(position: number, ranges: SourceRange[]) {
-  return ranges.some(({ from, to }) => from <= position && position < to)
-}
-
 /**
  * The positions in the new code of the characters of `ranges` in the old code that the edits kept.
  * Whitespace is left out: a space kept between two replaced words says nothing of a line.
@@ -373,12 +368,12 @@ function calculateCorrespondence(
   }
   interface OldStatement {
     statement: Ast
-    /** Its own code. */
-    code: SourceRange[]
-    /** The positions in the new code of what the edit kept of its own code. */
+    /** The positions in the new code of what the edit kept of its own code ({@link ownCode}). */
     kept: number[]
   }
   const oldStatements: OldStatement[] = []
+  /** Where each kept character of the new code comes from. */
+  const sourceOf = new Map<number, OldStatement>()
   /**
    * Whether the code that a new line kept of an old one, `kept` characters, may be there by chance.
    * The edits may be those of a diff, which keeps any characters that two texts have in common.
@@ -389,7 +384,7 @@ function calculateCorrespondence(
     kept: number,
   ): boolean => {
     // A function put around the line, and starting with the same word: the line is either.
-    const firstWord = (line: Line) => /^[\w.]+/.exec(line.expression.code())?.[0]
+    const firstWord = (line: Line) => /^\(*([\w.]+)/.exec(line.expression.code())?.[1]
     const word = firstWord(oldLine)
     let isInBody = false
     visitRecursive(newLine, (inner) => {
@@ -402,7 +397,7 @@ function calculateCorrespondence(
     // replaced. It is taken for the old line only if that one starts with another word, and most of
     // the code is kept.
     const isGone = ({ statement, kept }: OldStatement) =>
-      statement.parentId === oldLine.parentId && !toSync.has(statement.id) && kept.length === 0
+      kept.length === 0 && statement.parentId === oldLine.parentId && !toSync.has(statement.id)
     const gone = oldStatements.filter(isGone)
     if (gone.length === 0) return false
     const isAlike = ({ statement }: OldStatement) =>
@@ -415,7 +410,7 @@ function calculateCorrespondence(
       size(codeBefore, ownCode(oldLine, oldSpans)),
       size(codeAfter, ownCode(newLine, newSpans)),
     )
-    return kept * 2 < smaller
+    return kept * 2 <= smaller
   }
   const newLines: ExpressionStatement[] = []
   visitRecursive(parsedRoot, (newAst) => {
@@ -425,9 +420,10 @@ function calculateCorrespondence(
   if (newLines.length > 0)
     visitRecursive(ast, (oldAst) => {
       if (oldAst.id !== ast.id && oldAst.parent() instanceof BodyBlock) {
-        const code = ownCode(oldAst, oldSpans)
-        const kept = keptCharacters(codeBefore, textEdits, code)
-        oldStatements.push({ statement: oldAst, code, kept })
+        const kept = keptCharacters(codeBefore, textEdits, ownCode(oldAst, oldSpans))
+        const old = { statement: oldAst, kept }
+        oldStatements.push(old)
+        for (const position of kept) sourceOf.set(position, old)
       }
       return true
     })
@@ -436,15 +432,23 @@ function calculateCorrespondence(
     const oldBlock = block && blockBefore(block)
     if (oldBlock == null) continue
     const code = ownCode(newLine, newSpans)
-    const isInLine = (position: number) => isInRanges(position, code)
-    const sources = oldStatements.filter(({ kept }) => kept.some(isInLine))
-    if (sources.length !== 1) continue
-    const { statement: oldLine, kept } = sources[0]!
+    const sources = new Set<OldStatement>()
+    let keptSize = 0
+    for (const { from, to } of code)
+      for (let at = from; at < to; at++) {
+        const source = sourceOf.get(at)
+        if (source == null) continue
+        sources.add(source)
+        keptSize += 1
+      }
+    const [source] = sources
+    if (source == null || sources.size !== 1) continue
+    const { statement: oldLine, kept } = source
     if (!(oldLine instanceof ExpressionStatement)) continue
     if (toSync.has(oldLine.id) || oldLine.parentId !== oldBlock) continue
-    if (!isInLine(kept[0]!)) continue
+    if (!code.some(({ from, to }) => from <= kept[0]! && kept[0]! < to)) continue
     if (!keepsIdentity(oldLine, newLine)) continue
-    if (isDoubtful(oldLine, newLine, kept.filter(isInLine).length)) continue
+    if (isDoubtful(oldLine, newLine, keptSize)) continue
     const { expression: oldExpression } = oldLine
     const { expression: newExpression } = newLine
     if (oldExpression.typeName === newExpression.typeName && !newToOld.has(newExpression.id)) {

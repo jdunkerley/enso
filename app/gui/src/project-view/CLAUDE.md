@@ -258,12 +258,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   (`linesBeforeSync`), since one edit may exchange two lines' expressions. A
   line that binds no name is an `ExpressionStatement`, which shares its span
   with its expression. Unchanged ones are matched by span; an edited one is the
-  old line of the same block whose code it was edited from: it has the start of
-  what the edit kept of that line and nothing of another unmatched line, so two
-  merged lines are a new one, as is a line of which nothing is kept. A line that
-  gets a name, or loses it, keeps its id only with an expression left as it was.
-  `syncToCodeLines.test.ts` lists the cases. Anything else written into a node's
-  metadata in the same edit as an argument needs the same care.
+  old line of the same block whose own code (`ownCode`: not its documentation,
+  not the lines of a function in it) it was edited from: it has the start of
+  what the edit kept of that code, and nothing of another line's. In doubt the
+  line is new (`isDoubtful`): two lines merged, a line of which nothing is kept,
+  one of two like lines where the other is gone. A node that loses its place is
+  better than one that takes another's. A line that gets a name, or loses it,
+  keeps its id only with an expression left as it was. An expression that stops
+  being a line gives up its node state with its id. `syncToCodeLines.test.ts`
+  lists the cases. Anything else written into a node's metadata in the same edit
+  as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
   frame where in the lambda the lines go. The target is decided once, where the

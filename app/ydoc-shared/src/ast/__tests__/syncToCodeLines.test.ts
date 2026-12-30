@@ -483,7 +483,8 @@ describe('Edits of one line by two clients at once', () => {
 
   test('one puts it in parentheses, the other gives it a name', () => {
     expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'a')).toEqual(['foo 1 => (foo 1)'])
-    expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'b')).toHaveLength(1)
+    // The first client gave the id to the parentheses, which are not in the merged tree.
+    expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'b')).toEqual(['new => x = foo 1'])
   })
 
   test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
