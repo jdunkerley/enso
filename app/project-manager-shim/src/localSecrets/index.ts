@@ -1,6 +1,7 @@
 /**
  * The local secrets file: an encrypted `secrets.json` shared with the engine's Java store
- * (`LocalSecretStore`), which this mirrors byte for byte.
+ * (`LocalSecretStore`). Each reads what the other writes, and both lay it out the same way, though
+ * not byte for byte: an empty `secrets` is `{}` from here and `{ }` from Java.
  *
  * Format: `{"version": 1, "keyId", "keyCreated", "secrets": {name: {"nonce", "value", "created",
  * "updated"}}}`. Values are AES-256-GCM encrypted with the secret name as the AAD. This class never
