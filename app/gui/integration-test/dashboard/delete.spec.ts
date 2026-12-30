@@ -1,5 +1,6 @@
 /** @file Test copying, moving, cutting and pasting. */
 import { expect, test } from 'integration-test/base'
+import { TEXT } from '../actions'
 
 import { UUID } from 'enso-common/src/services/Backend'
 import { toRfc3339 } from 'enso-common/src/utilities/data/dateTime'
@@ -17,6 +18,38 @@ test('delete (local)', async ({ drivePage }) => {
     .driveTable.withRows(async (rows) => {
       await expect(rows).toHaveCount(1)
     })
+})
+
+/* The local drive deletes the files: a second Enter, or Delete then Enter, must not do it. */
+test('Enter on the delete confirmation keeps the asset', async ({ drivePage, page }) => {
+  const rows = page.getByTestId('asset-row')
+  const dialog = page.getByRole('alertdialog')
+  const cancel = dialog.getByRole('button', { name: TEXT.cancel })
+
+  async function expectEnterToKeepBoth() {
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(rows).toHaveCount(2)
+  }
+
+  await drivePage.goToCategory.local().createFolder().driveTable.clickRow(0).press('Delete')
+  await expectEnterToKeepBoth()
+
+  // From the context menu too, which gives the focus back to the row as it closes.
+  await drivePage.driveTable.rightClickRow(0)
+  await page
+    .getByTestId('context-menu')
+    .getByRole('button', { name: TEXT.deleteShortcut })
+    .getByText(TEXT.deleteShortcut)
+    .first()
+    .click()
+  const directory = process.env.PR_SCREENSHOT_DIR
+  if (directory) {
+    await expect(cancel).toBeFocused()
+    await dialog.screenshot({ path: `${directory}/delete-confirm.png`, animations: 'disabled' })
+  }
+  await expectEnterToKeepBoth()
 })
 
 test.describe(() => {

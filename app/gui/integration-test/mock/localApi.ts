@@ -178,6 +178,8 @@ export async function mockLocalApi(page: Page) {
    */
   const secrets = {
     names: [] as string[],
+    /** There is no key for the secrets listed above. */
+    keyMissing: false,
     /**
      * When the key was made; set it back a year for the old-key reminder. The page's clock is
      * fixed in 2045 (`mockDate`), so this is a new key to it.
@@ -716,6 +718,7 @@ export async function mockLocalApi(page: Page) {
       const state =
         secrets.keychainUnavailable ? { state: 'unavailable' }
         : secrets.names.length === 0 ? { state: 'empty' }
+        : secrets.keyMissing ? { state: 'missing' }
         : { state: 'ready', keyCreated: secrets.keyCreated }
       return toJSONRPCResult({ ...state, keyFromEnvironment: false })
     })

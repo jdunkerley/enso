@@ -265,33 +265,18 @@ object DistributionPackage {
       // library is serialised ("Unable to write cache data"). A library whose
       // sources changed has no cache here (its directory was copied afresh);
       // one re-indexed only for its missing catalogue does, so drop it.
-      def dropBindingsCaches(): Unit =
-        modifiedLibs.foreach(dir =>
-          IO.delete(dir / ".enso" / "cache" / "bindings")
-        )
-      def index(): Unit =
+      modifiedLibs.foreach(dir =>
+        IO.delete(dir / ".enso" / "cache" / "bindings")
+      )
+      try {
         invokeIndexStdLibs(
           libRootDirs  = modifiedLibs,
+          engineRoot   = libRoot.getParentFile,
           javaOpts     = javaOpts,
           libsToUpload = libsToUpload,
           log          = log,
           env          = env
         )
-      dropBindingsCaches()
-      try {
-        try {
-          index()
-        } catch {
-          // Note [Standard Library Indexing Is Retried Once]
-          case e: IndexingFailed =>
-            log.warn(
-              s"${e.getMessage} Trying once more: an identical second run " +
-              "has passed before (#860). If this attempt passes, the errors " +
-              "above are that flake; please add them to issue #860."
-            )
-            dropBindingsCaches()
-            index()
-        }
       } catch {
         case e: Throwable =>
           // `Tracked.diffInputs` has already recorded these libraries as
@@ -303,45 +288,38 @@ object DistributionPackage {
     }
   }
 
-  /** The indexing process exited with an error (not a timeout). */
-  private class IndexingFailed(message: String)
-      extends RuntimeException(message)
-
-  /* Note [Standard Library Indexing Is Retried Once]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * Once (15 Nov 2026, `ide-local` right after merging a `develop` that
-   * changed `Standard.Table`), indexing failed on a library whose sources had
-   * not changed, and an identical second run passed (#860):
+  /* Note [Standard Library Indexing Runs As The Engine Does]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The indexing JVM gets the package's own `jvm.options`, as the engine's
+   * launchers give it. Do not drop them: without `-XX:-UseJVMCICompiler`, Graal
+   * compiles the engine's own Java, and Graal 25.5.5.0.3 miscompiles
+   * `TreeToIr.translatePattern`. Once that code is installed, the constructor
+   * patterns the process parses lose their fields (#860):
    *
-   *   …\Tableau_Format.enso: error: Wrong number of fields when matching on
-   *     Tableau_Format.Hyper_File. Expected 1 fields, but provided 0
-   *   …\Tableau_Format.enso: error: Wrong number of fields when matching on
-   *     Tableau_Format.Hyper_Table. Expected 2 fields, but provided 0
-   *   …\Tableau_Format.enso:135:47: error: The name `t` could not be found.
+   *   …/Order_Descriptor.enso: error: Wrong number of fields when matching on
+   *     Order_Descriptor.Value. Expected 4 fields, but provided 0
+   *   …/Order_Descriptor.enso:40:45: error: The name `expression` could not be
+   *     found.
    *
-   * The source has `Tableau_Format.Hyper_Table _ t -> t`, so the compiler saw
-   * constructor patterns without their fields, and the first two errors had no
-   * position. The odd paths it printed (`lib\Standard\Database\built-distribution\…`)
-   * mean nothing: `DiagnosticFormatter` relativises a path to the repository
-   * root and then resolves it against the working directory, which here is
-   * `lib\Standard\Database`.
+   * Parsing the library sources in a loop, with only the parser and `TreeToIr`,
+   * shows it: about 2,200 of 8,125 parses were wrong with Graal, none with C2.
+   * It depends on the JIT's profile, so on what the process parsed before:
+   * parsing all of `Base` first hid it. So a full build with an empty user cache
+   * (as in CI) passed, while re-indexing only some libraries, or finding `Base`
+   * in the per-user IR cache, failed, and failed again when repeated.
    *
-   * The cause is not known. It did not recur in 45 runs of this step's
-   * command on the same nine libraries (fresh `.enso` directories each time;
-   * some with `Table`'s sources changed between runs; 24 of them as two
-   * concurrent checkouts sharing the per-user IR cache, one with an older
-   * `Tableau_Format.enso`), and none of the failed CI runs from 14 to 17 Nov
-   * 2026 shows it (CI has no shared user cache). The per-user IR cache
-   * (`ModuleCache`) is shared by every checkout of the same version and does
-   * not check its data digest (Note [A Cache Is Written By Renaming] in
-   * `Cache` says it does), so a write from another checkout racing a read is
-   * one suspect; nothing confirms it.
-   *
-   * So a failed run is tried once more, with the bindings caches dropped
-   * again, as the second manual run was. A real compilation error fails twice
-   * and costs one more run (about 30 s); a timeout is not retried. The warning
-   * asks for the first attempt's errors, which are what #860 needs.
+   * The process also gets a data directory of its own (`createStdLibsIndexes` in
+   * `build.sbt`), so that a build neither depends on nor deletes from the
+   * per-user IR caches, which all checkouts share.
    */
+
+  /** The options in an engine package's `jvm.options`: one per line, without
+    * blank lines and `#` comments, as `JvmOptions` (`engine/runner`) reads it.
+    */
+  private def engineJvmOptions(engineRoot: File): Seq[String] =
+    IO.readLines(engineRoot / "jvm.options")
+      .map(_.trim)
+      .filterNot(line => line.isEmpty || line.startsWith("#"))
 
   private object FileOnlyFilter extends sbt.io.FileFilter {
     def accept(arg: File): Boolean = arg.isFile
@@ -349,6 +327,7 @@ object DistributionPackage {
 
   private def invokeIndexStdLibs(
     libRootDirs: Seq[File],
+    engineRoot: File,
     javaOpts: Seq[String],
     libsToUpload: Seq[String],
     log: Logger,
@@ -366,7 +345,8 @@ object DistributionPackage {
     log.info(s"Generating indexes for libraries [$libNames]")
     val javaCommand = javaExecutable()
 
-    val javaArgs = javaOpts ++ Seq(
+    // See Note [Standard Library Indexing Runs As The Engine Does]
+    val javaArgs = engineJvmOptions(engineRoot) ++ javaOpts ++ Seq(
       "--no-compile-dependencies",
       "--compile"
     ) ++ libPaths
@@ -502,7 +482,7 @@ object DistributionPackage {
       )
     }
     if (runningProcess.exitValue() != 0) {
-      throw new IndexingFailed(s"Cannot compile [$libNames].")
+      throw new RuntimeException(s"Cannot compile [$libNames].")
     } else {
       log.info(
         s"Successfully generated indexes for libraries [$libNames] in $current seconds."

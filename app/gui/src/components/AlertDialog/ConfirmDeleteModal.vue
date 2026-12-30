@@ -20,6 +20,7 @@ import { ref } from 'vue'
 const {
   alert,
   cannotUndo = false,
+  losesData = false,
   actionText,
   actionButtonLabel = 'Delete',
   onConfirm,
@@ -27,6 +28,8 @@ const {
 } = defineProps<{
   alert?: string | undefined
   cannotUndo?: boolean | undefined
+  /** Data is lost for good: open on Cancel (`AlertDialog`'s property). */
+  losesData?: boolean | undefined
   /** Must fit in the sentence "Are you sure you want to <action>?". */
   actionText: string
   /** The label shown on the colored confirmation button. "Delete" by default. */
@@ -51,6 +54,7 @@ const open = ref(true)
     :title="getText('areYouSure')"
     :confirm="actionButtonLabel"
     isDestructive
+    :losesData="losesData"
     :onConfirm="onConfirm"
     :onCancel="onCancel"
     @closed="emit('close')"

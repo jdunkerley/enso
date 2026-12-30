@@ -107,7 +107,8 @@ where nothing moved writes nothing. Otherwise, in one edit:
 3. **Settle.** Look at each node that is not placed and whose **drawn** place
    this edit changed. It settles if it would now
    - lie on a node that it was clear of before, or
-   - be on the other side of a placed node that pushed it before, or
+   - pass a placed node that pushed it before: it was drawn on one side of the
+     place where that node is now, and would be drawn on the other, or
    - be pushed by a placed node in another direction than before the edit (right
      instead of down, or down instead of right).
 
@@ -117,7 +118,10 @@ where nothing moved writes nothing. Otherwise, in one edit:
    where it was drawn before the edit. If that is not free, it goes 32 px to the
    right of what is in the way if that pushed it right before, else 32 px below
    it. Its contacts go, its old home is kept as `earlier` (unless it has one),
-   and it now counts as placed. Back to 2, until none is left.
+   and it now counts as placed. Back to 2, until none is left. (A long column
+   would take a round for each node. So a round goes on while each next node
+   down has to settle as well, and ends at the first that has not; that gave the
+   same results.)
 
 4. **Go back.** Each node that had an `earlier` home before this edit, the one
    whose earlier home is highest first: if, with that home and no contacts, it
@@ -130,6 +134,16 @@ up an `earlier`. So it ends.
 
 A node that did not move is never settled, also not when something is dropped on
 it. Overlaps that are already there are not repaired.
+
+**So a pusher that is itself moved past a node lets it go.** A column 0, 70,
+140, A open, B and C drawn at 214 and 278. A is moved to 400: B and C were above
+that place and stay above it, so they go home to 70 and 140 (#1000).
+
+**One edit can do several things at once:** a collapse removes nodes and places
+new ones. It is worked out once, from the graph before the edit and the graph
+after it. A **new** node counts as placed, but the `null` contact of step 2 is
+only for nodes that were there before: a node pasted with something open does
+make room.
 
 **Closing or removing a pusher** runs 3 and 4 in the same edit. That replaces
 today's "home taken".
@@ -213,10 +227,10 @@ moves / any moves. At the end everything is closed.
 What is left in the last column: an open node that is itself pushed right can
 cover one that was not in line at home. Accepted.
 
-**Cost,** 500 nodes: the function takes 1.5 ms with 10 open and 6 ms with 100 in
-dense columns. A drop that compares only the nodes whose place changed took 1.2
-ms (median, 10 open) in the reviewer's prototype; comparing all pairs took 200
-ms in this one.
+**Cost,** 500 nodes: the function takes 0.8 ms with 10 open and 24 to 34 ms with
+100 in dense columns. A drop that compares only the nodes whose place changed
+took 1.2 ms (median, 10 open) in the reviewer's prototype; comparing all pairs
+took 200 ms in this one.
 
 ## What the user will see differently
 
@@ -265,12 +279,14 @@ ms in this one.
 - **Undo after both clients wrote the same node at the same moment** can remove
   the key: `Y.UndoManager` deletes this client's value and does not restore the
   older one past the other's. (In a small model a position was missing at some
-  time in 326 of 1,500 runs.) The store then **puts the value back that was
-  there before the undo**, off the undo stack. That gave no missing position,
-  and replaced the other client's value in 710 runs. The option
-  `ignoreRemoteMapChanges` also leaves none missing, but replaces the other's
-  value in 1,235, and it would apply to the code too, which the same undo
-  manager holds.
+  time in 326 of 1,500 runs.) Such a node is then **drawn at its last known
+  place, which the client keeps in memory**, and the next layout edit writes it.
+  Writing it back at once would be an untracked write of a position: a redo can
+  then find its own step without effect, skip it, and redo the one after it as
+  well, which is #1003 again. If the project is closed before the next layout
+  edit, the node is placed as a new one when it is opened. The option
+  `ignoreRemoteMapChanges` avoids the missing position, but undo then overwrites
+  the other client's work, in the code too, which the same undo manager holds.
 
 ## The first picture
 
@@ -279,12 +295,17 @@ bare size and open size of each open or pushed node are saved with
 `cachedAppearance`: derived data, off the undo stack, read only until the node
 is measured. The saved view and the first fit wait until every node has a size,
 measured or cached. With no cache, nodes can jump once when the sizes arrive. A
-frame's size is computed without its host's place (today `layoutOf` takes both).
+client writes a size only when its **own** value has changed since it last
+computed it, as it does for the cached colour; so two clients that measure
+differently do not write in turn. A size goes when the node is neither open nor
+pushed. A frame's size is computed without its host's place (today `layoutOf`
+takes both).
 
 ## Files
 
-**New files:** the position value as above. A contact that names its own node or
-none, or has a gap outside 0 to 32, is dropped on load.
+**New files:** the position value as above. A contact with a gap outside 0 to 32
+is dropped on load. One that names no node, or its own, does nothing, and goes
+with the next layout edit.
 
 **Old projects keep their picture.** Homes alone gave the same picture in 87% of
 layouts with three nodes opened, and in 40% after nodes were moved close to open
@@ -307,8 +328,10 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   file too, as places in a frame carry `inFrame`. A method is old while one of
   its placed nodes has no mark.
 - For an old method the client solves once every node is measured, and keeps the
-  result in memory. Until then it draws the saved positions. Nodes that are
-  already marked keep their homes; only the others are solved.
+  result in memory. Until then it draws the saved positions. If the user edits
+  the layout before that, it solves with the nodes that are measured; the others
+  keep their saved places as homes. Nodes that are already marked keep their
+  homes; only the others are solved.
 - Before the result is written it is checked against the present input: the same
   saved values, the same sizes, the same things open. If something differs, it
   is solved again.
@@ -317,9 +340,10 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   method is old again.
 - If another client converts the method first, its values are used and the local
   result is dropped.
-- A first edit by MCP (`move_nodes`, `arrange_nodes`, `layoutTools.ts`) can come
-  before every node is measured. The tool then waits for the measurement within
-  its deadline, and is refused after it, with nothing written.
+- A first edit by MCP (moving, arranging, adding, removing, collapsing, a
+  visualization) can come before every node is measured. The tool then waits for
+  the measurement within its deadline, and is refused after it, with nothing
+  written.
 - The server does not convert. It keeps `displaced` in the document and writes
   it back as it is, so a method that was never shown or edited keeps its old
   values through every save.
@@ -427,8 +451,7 @@ size (#879, #1029) needs the same care.
 - **Tests, two synced stores:** move against move, close, delete, and a
   contact-only write against a move; sizes one pixel apart; one of them undoing.
 - **No derived writes:** a write of `position` outside an undo step fails the
-  test, except the first placing of a new node and the value put back after an
-  undo.
+  test, except the first placing of a new node.
 - **Files:** save, reload, session replacement, a method that is never shown.
   `carryOver.ts` takes the new value; both cache sanitizers (GUI and `edits.ts`)
   learn the sizes.

@@ -25,14 +25,16 @@ Every non-trivial build concern the engine has lives here as a Scala file.
   re-indexes a library whose sources changed or that has no `catalogue.json`
   (unless its `package.yaml` says `catalogue: false`), and drops those
   libraries' bindings caches first: on Windows a memory-mapped one cannot be
-  overwritten later in the same indexing process. A failed indexing run is tried
-  once more (Note [Standard Library Indexing Is Retried Once], #860: a one-off
-  failure whose cause is unknown). `EngineBundle.librariesNotBundled` names the
-  standard libraries the IDE bundle leaves out (and `IRCaches.checkCacheSizes`
-  does not count): `Database_Test_Suite`. `createEnginePackage` also copies
-  `distribution/engine/jvm.options` to the package root (beside `component/`),
-  and `EngineDistributionChecks.afterBuild` fails when it is missing: the
-  launcher (`engine/runner` `JvmOptions`) and the shell launchers read it.
+  overwritten later in the same indexing process. The indexing JVM runs with the
+  package's `jvm.options`, so on C2, because Graal miscompiles the engine's
+  parser code (#860), and with its own data directory (Note [Standard Library
+  Indexing Runs As The Engine Does]). `EngineBundle.librariesNotBundled` names
+  the standard libraries the IDE bundle leaves out (and
+  `IRCaches.checkCacheSizes` does not count): `Database_Test_Suite`.
+  `createEnginePackage` also copies `distribution/engine/jvm.options` to the
+  package root (beside `component/`), and `EngineDistributionChecks.afterBuild`
+  fails when it is missing: the launcher (`engine/runner` `JvmOptions`) and the
+  shell launchers read it.
 - `Editions.scala` — Edition-manifest generation (fills in the versions of
   `distribution/edition.template.yaml`).
 - `GatherLicenses.scala` — Drives the legal-review report and checks
