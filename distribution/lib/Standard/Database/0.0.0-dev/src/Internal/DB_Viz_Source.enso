@@ -22,7 +22,10 @@ type DB_Viz_Source
     column_kinds self -> Vector = Viz_Helpers.column_kinds self.table
     row_count self -> Integer = self.table.row_count
     select_columns self (names : Vector Text) -> Viz_Table = Viz_Table.from (self.table.select_columns names reorder=True error_on_missing_columns=False on_problems=..Ignore)
-    slice self (start : Integer) (count : Integer) -> Viz_Table = Viz_Table.from (self.table.take (start.up_to start+count))
+    # `take` errors on a range that starts past the last row.
+    slice self (start : Integer) (count : Integer) -> Viz_Table =
+        rows = if start >= self.table.row_count then self.table.remove_all_rows else self.table.take (start.up_to start+count)
+        Viz_Table.from (rows)
     sample self (count : Integer) _ -> Viz_Table = Viz_Table.from (self.table.read (..First count))
     supported_operations self -> Vector Text = if Nothing == self.spatial then [] else ["spatial"]
 

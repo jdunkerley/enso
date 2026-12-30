@@ -17,6 +17,42 @@ add_specs suite_builder =
             Viz_Cell.render_value [1, 2] 1 . should_equal "[… 2 items]"
             Viz_Cell.render_value (Thing.Value 1) . should_equal (Thing.Value 1).to_display_text
 
+        group_builder.specify "renders numbers and booleans as JSON values at the top level" <|
+            Viz_Cell.render_value 1 . should_equal 1
+            Viz_Cell.render_value 1.5 . should_equal 1.5
+            Viz_Cell.render_value True . should_equal True
+            big = Viz_Cell.render_value 123456789012345678901234567890
+            big.get "_display_text_" . should_equal "123456789012345678901234567890"
+            big.get "value" . should_equal "123456789012345678901234567890"
+            nan = Viz_Cell.render_value Number.nan
+            nan.get "type" . should_equal "Float"
+            nan.get "value" . should_equal "NaN"
+
+        group_builder.specify "renders dates and times with their display text and parts" <|
+            date = Viz_Cell.render_value (Date.new 2020 1 2)
+            date.get "_display_text_" . should_equal (Date.new 2020 1 2).to_display_text
+            date.get "type" . should_equal "Date"
+            date.get "day" . should_equal 2
+            time = Viz_Cell.render_value (Time_Of_Day.new 13 30)
+            time.get "_display_text_" . should_equal (Time_Of_Day.new 13 30).to_display_text
+            time.get "hour" . should_equal 13
+            date_time = Viz_Cell.render_value (Date_Time.new 2020 1 2 13 30)
+            date_time.get "_display_text_" . should_equal (Date_Time.new 2020 1 2 13 30).to_display_text
+            date_time.get "minute" . should_equal 30
+
+        group_builder.specify "renders a collection as a short text of its first items" <|
+            Viz_Cell.render_value [] . should_equal "[]"
+            Viz_Cell.render_value [[1, 2], "a"] . should_equal "[[… 2 items], a]"
+            Viz_Cell.render_value [1, 2].to_array . should_equal "[1, 2]"
+            Viz_Cell.render_value (Dictionary.from_vector [["a", 1], ["b", [1, 2]]]) . should_equal "{a: 1, b: [… 2 items]}"
+            ## A dictionary's order is not fixed, so only the cut is checked.
+            long = Viz_Cell.render_value (Dictionary.from_vector (1.up_to 7 . map i-> [i, i]))
+            long . split ", " . length . should_equal 6
+            long . should_end_with ", … 1 items}"
+            Viz_Cell.render_value (Hashset.from_vector [1]) . should_equal "{1}"
+            Viz_Cell.render_value (Dictionary.from_vector [["a", 1]]) 1 . should_equal "{… 1 items}"
+            Viz_Cell.render_value (Hashset.from_vector [1]) 1 . should_equal "{… 1 items}"
+
         group_builder.specify "has no record pairs for an ordinary value" <|
             (Viz_Cell.from (Thing.Value 1)).pairs . should_equal Nothing
 
