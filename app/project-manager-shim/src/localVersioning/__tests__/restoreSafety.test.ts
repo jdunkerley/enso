@@ -356,6 +356,15 @@ describe('files git checks out with other bytes', () => {
       await expectRefused(root, versioning, a, first, 'data/')
     })
   })
+
+  // Both contents would be held in memory; over 512 MiB that was a crash.
+  test('stop a restore when one is too large to compare', async () => {
+    await withRepo(async (root, versioning, a) => {
+      const line = `${'x'.repeat(1022)}\r\n`
+      const first = await crlfIgnored(root, versioning, { 'big.csv': line.repeat(65 * 1024) })
+      await expectRefused(root, versioning, a, first, 'big.csv')
+    })
+  })
 })
 
 describe('what the save before a restore leaves out', () => {
@@ -386,7 +395,7 @@ describe('what the save before a restore leaves out', () => {
       await save(versioning, a)
       const listed = () => git(root, '-c', 'core.quotepath=true', 'ls-files', '--', 'A')
       const before = await git(root, 'rev-parse', 'HEAD')
-      await expect(versioning.restore(a, first)).rejects.toThrow('.csv')
+      await expect(versioning.restore(a, first)).rejects.toThrow(/not valid UTF-8.*\.csv/)
       expect(await git(root, 'rev-parse', 'HEAD')).toBe(before)
       expect(await fs.readFile(name, 'utf8')).toBe('old')
       expect(await listed()).toContain('A/caf\\351.csv')

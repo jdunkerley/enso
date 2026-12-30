@@ -941,7 +941,7 @@ naming the file, before anything is committed or changed (`checkRestore`).
   (`hash-object --no-filters`, one process for all of them), or, where they
   differ, what git would check out (`cat-file --filters`, as with a CRLF
   checkout; one process each, so above `MAX_FILTERED_COMPARISONS` they all
-  refuse).
+  refuse, as does a file above `MAX_COMPARED_BYTES`).
 - Nothing is created, changed or removed through a junction, which lies outside
   the project (a junction is a folder to Git for Windows and a symbolic link is
   a file, so the check asks git). The message names the link and says to take it

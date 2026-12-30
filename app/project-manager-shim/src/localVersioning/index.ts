@@ -496,6 +496,8 @@ interface RestoreCheck {
 
 /** How many files are compared with what git would check out, one process each. */
 const MAX_FILTERED_COMPARISONS = 100
+/** Files larger than this are not: both contents are held in memory. */
+const MAX_COMPARED_BYTES = 64 * 1024 * 1024
 
 /**
  * What restoring the tree `source` into the project at `relative` (at `projectPath` on disk) would
@@ -688,14 +690,22 @@ async function checkRestore(
     )
     const different = listed.filter(({ blob }, index) => hashes[index]?.trim() !== blob)
     // The bytes may still be what git would write, as with a CRLF checkout.
+    const isCheckedOut = async (file: string, blob: string) => {
+      if (different.length > MAX_FILTERED_COMPARISONS) return false
+      if ((await fs.stat(onDiskPath(file))).size > MAX_COMPARED_BYTES) return false
+      if (Number(await run(['cat-file', '-s', blob])) > MAX_COMPARED_BYTES) return false
+      try {
+        const checkedOut = await run(['cat-file', '--filters', `--path=${prefix}${file}`, blob], {
+          encoding: 'latin1',
+        })
+        return checkedOut === (await fs.readFile(onDiskPath(file), 'latin1'))
+      } catch {
+        // A filter that fails, or whose output is too long: not known to be the same.
+        return false
+      }
+    }
     for (const { file, blob, link } of different) {
-      const checkedOut =
-        different.length > MAX_FILTERED_COMPARISONS ?
-          undefined
-        : await run(['cat-file', '--filters', `--path=${prefix}${file}`, blob], {
-            encoding: 'latin1',
-          })
-      if (checkedOut !== (await fs.readFile(onDiskPath(file), 'latin1'))) refuse(file, link)
+      if (!(await isCheckedOut(file, blob))) refuse(file, link)
     }
   }
   return { lost: [...lost], changedLinks: [...changedLinks], keptLinks: [...keptLinks] }
@@ -718,9 +728,17 @@ function refusalMessage({ lost, changedLinks }: RestoreCheck): string {
       `It would change what is outside the project through the ${links} ${namesOf(changedLinks)}. Take ${them} out of the project folder, then restore again.`,
     )
   }
-  if (lost.length > 0) {
+  // Moving such a file away does not help when it is the version that holds it.
+  const unreadable = lost.filter((file) => file.includes('�'))
+  const movable = lost.filter((file) => !file.includes('�'))
+  if (movable.length > 0) {
     reasons.push(
-      `It would lose files that no saved version holds: ${namesOf(lost)}. Move or rename them, then restore again.`,
+      `It would lose files that no saved version holds: ${namesOf(movable)}. Move or rename them, then restore again.`,
+    )
+  }
+  if (unreadable.length > 0) {
+    reasons.push(
+      `The project or the version has files whose names are not valid UTF-8, which cannot be restored here: ${namesOf(unreadable)}. Use git itself to restore this version.`,
     )
   }
   return `This version cannot be restored. ${reasons.join(' ')}`
