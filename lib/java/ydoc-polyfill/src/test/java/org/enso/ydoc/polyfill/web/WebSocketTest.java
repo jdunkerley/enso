@@ -372,6 +372,52 @@ public class WebSocketTest extends ExecutorSetup {
   }
 
   @Test
+  public void reassembleFragmentedTextMessage() throws Exception {
+    var fragmentPort = TimedLock.freePort();
+    var fragmentServer =
+        WebServer.builder()
+            .host("localhost")
+            .port(fragmentPort)
+            .addRouting(WsRouting.builder().endpoint("/", new FragmentingTextWsListener()))
+            .build();
+    fragmentServer.start();
+
+    try {
+      var lock = new TimedLock();
+      var res = new AtomicReferenceArray<>(new Object[2]);
+
+      var code =
+          """
+          var count = 0;
+          const ws = new WebSocket('ws://localhost:' + fragmentPort);
+          ws.on('open', () => {
+            ws.send('trigger');
+          });
+          ws.addEventListener('message', (event) => {
+            if (count < 2) {
+              res.set(count++, event.data);
+              lock.release();
+            }
+          });
+          """;
+
+      context.getBindings("js").putMember("fragmentPort", fragmentPort);
+      context.getBindings("js").putMember("lock", lock);
+      context.getBindings("js").putMember("res", res);
+
+      CompletableFuture.supplyAsync(() -> context.eval("js", code), executor).get();
+
+      lock.acquire(2);
+
+      Assert.assertEquals("Hello, wide world", res.get(0));
+      // Nothing of the first message is left over.
+      Assert.assertEquals("again", res.get(1));
+    } finally {
+      fragmentServer.stop();
+    }
+  }
+
+  @Test
   public void reassembleFragmentedBinaryMessage() throws Exception {
     var fragmentPort = TimedLock.freePort();
     var fragmentServer =
@@ -440,6 +486,19 @@ public class WebSocketTest extends ExecutorSetup {
     @Override
     public void onPing(WsSession session, BufferData buffer) {
       session.pong(buffer);
+    }
+  }
+
+  private static final class FragmentingTextWsListener implements WsListener {
+    FragmentingTextWsListener() {}
+
+    @Override
+    public void onMessage(WsSession session, String text, boolean last) {
+      // One text message split across 3 WebSocket frames, then a whole one.
+      session.send("Hello, ", false);
+      session.send("wide ", false);
+      session.send("world", true);
+      session.send("again", true);
     }
   }
 }
