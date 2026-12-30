@@ -4,10 +4,10 @@ Tickets: #879 (a node's arguments laid out one per row) and #880 (editing longer
 vectors). One design, because one idea serves both: **an arrow opens a call or a
 list into rows**.
 
-Status: approved by the owner on 2026-12-30, from mock-ups and then this text.
-Binding from the mock-ups: the solid block, edges arriving from the left, and
-`… +9` after three items on a closed node. "Confirmed in review" lists what the
-mock-ups did not show.
+Status: approved by the owner on 2026-12-30, from mock-ups and then this text;
+reviewed twice by GPT Astra against the code. Binding from the mock-ups: the
+solid block, edges arriving from the left, and `… +9` after three items on a
+closed node. "Confirmed in review" lists what the mock-ups did not show.
 
 ## Why
 
@@ -46,7 +46,9 @@ read or edited without panning.
   its height, which would push its neighbours. For the same reason the arguments
   a closed node shows only while selected (`selected` in the method's front
   matter) always have their row, and the handles and remove buttons of a list
-  only fade in, with their space always kept.
+  only fade in, with their space always kept. Width follows the same rule:
+  whatever selection alone changes (a kind chip, for one) does not push
+  neighbours.
 - A text or table editor makes its row as tall as it needs. A height the user
   gave the node by dragging its bottom edge applies on one line only: in rows
   the node fits its content, has no resize handle, and gets that height back on
@@ -107,7 +109,10 @@ The pop-up and the open node show the same rows:
 The pop-up hangs below the list, shows eight rows and scrolls. It closes on
 Escape or a click outside, and each edit in it applies at once.
 
-In both places a list draws its first 200 items, then a "Show 200 more" row. No
+In an open node a list has at most 200 rows. A longer one ends with a `… +N`
+row, which opens the pop-up at the first item after them. The pop-up draws 200
+at a time, with a "Show 200 more" row at its end, which is local to it and not
+saved. So the size of a node never depends on how far someone has paged. No
 widget is created for an item that is not drawn.
 
 ### Pasting many values
@@ -153,15 +158,20 @@ edit and one undo step. Duplicates are kept.
   arrive at that line, by one lane. Where edges run on top of each other the
   pointer gets the one drawn last, and hovering a port highlights that port's
   own edge, so each can be told apart.
-- An edge to anything inside an item that is not drawn ends at the count, or at
-  the "Show 200 more" row. To connect something to one particular hidden item,
-  open the list in the node: rows in the pop-up take no edges.
+- An edge to anything inside an item that is not drawn ends at the count. An
+  edge can be dropped only on an item whose own row or place in the node is
+  drawn: rows in the pop-up take no edges. For most cut lists, opening the list
+  in the node is the way to connect one particular item. A list inside an
+  operator chain cannot open there, and items after the 200th are never drawn
+  there; those are connected by editing the code.
 - Dragging an edge onto a row, disconnecting by clicking near its end, and
   popping out an argument work as they do today. While an edge is dragged over a
   row with no edge yet, it is drawn as it would be if dropped there.
-- The end of every edge can be reached with the pointer while the node is
-  selected and its menu shows. If the menu's buttons would cover the first rows'
-  ends, the menu moves; where to is settled with a screenshot in the first step.
+- Every distinct edge end can be reached with the pointer while the node is
+  selected and its menu shows. Where ends coincide, the edge drawn last has
+  them, the arrow inside the node included. If the menu's buttons would cover
+  the first rows' ends, the menu moves; where to is settled with a screenshot in
+  the first step.
 
 ### With a function frame
 
@@ -196,12 +206,12 @@ does not change, and it goes back when the lanes are gone.
 
 The new node key has to be handled everywhere a node key is: the exhaustive key
 list in `ydoc-shared/src/ast/tree.ts`, writing and reading the file in
-`ydoc-server/src/edits.ts`, `module/carryOver.ts`, `graphDatabase.ts` (including
-the replacements that send no notification), a frame's body line that has no
-saved position yet, and undo of the first write. Copying a node keeps its own
-state; nested calls and lists in the copy start from their defaults, since they
-are parsed anew. An expression that gets a new id also falls back to its
-default.
+`ydoc-server/src/edits.ts` and its schema in `fileFormat.ts` (validated like the
+frame's state), `module/carryOver.ts`, `graphDatabase.ts` (including the
+replacements that send no notification), a frame's body line that has no saved
+position yet, and undo of the first write. Copying a node keeps its own state;
+nested calls and lists in the copy start from their defaults, since they are
+parsed anew. An expression that gets a new id also falls back to its default.
 
 ### Layout
 
@@ -238,7 +248,7 @@ not to its content growing, so it needs a new path. It follows
 
 - For each node in rows, remember the size it was last laid out with, and lay
   the graph out again when its measured size differs, whether it grew or shrank.
-  This covers opening, closing, a nested call, added items and "Show 200 more".
+  This covers opening, closing, a nested call and added items.
 - The layout caused by a user's action belongs to that action's undo step: the
   step is held open until the rows are measured. Undo then restores the state
   and the positions together, and must not be undone by a later relayout (the
@@ -276,8 +286,9 @@ or call covers many rows, and several ports can be on one line.
 - Bounds and clipping follow the chosen route; the nesting in `edgeClip.ts` and
   `NestedClip.vue` does not change.
 - **Items that are not drawn** have no widget and so no port. A drawing-only
-  fallback maps every connected expression inside such an item to the count or
-  the "Show 200 more" row. Widgets in the pop-up do not register as ports.
+  fallback maps every connected expression inside such an item to the count.
+  Widgets in the pop-up do not register as ports, nor carry the `data-port`
+  attribute that the hover tracking looks for.
 - While a node is being edited in the component browser its edges are treated as
   today, and keep the last measured rows.
 
@@ -316,13 +327,14 @@ Each step is a PR of its own, with screenshots, and waits for the owner's test.
 - **Unit:** lane assignment, including shared lanes and a dragged edge; the
   left-arriving path for sources above, left, right and below; what opens where
   (the table) and defaults; saving, carry-over and copying; making room, with
-  undo, reload and a second client; splitting pasted text (quotes, commas, tabs,
-  Windows line ends, numbers, an Enso vector).
+  undo (also of a body node that makes its frame grow), reload and a second
+  client; splitting pasted text (quotes, commas, tabs, Windows line ends,
+  numbers, an Enso vector).
 - **Integration (Playwright, mocked engine):** geometry asserted, not class
   names: names aligned, row heights, the top-left corner fixed, edge ends on
   their row and lanes apart. Also open and close by arrow, menu and shortcut;
   undo; reload; displacement and return; a frame opened on an open node;
-  dragging, removing, adding and pasting items, also after "Show 200 more";
+  dragging, removing, adding and pasting items, also in a list of more than 200;
   keyboard use and axe. Edges: from a parameter to a row, between body nodes,
   from outside a frame, and to a body node at the frame's left edge;
   disconnecting the lowest and the highest row of a selected node; an edge to a
