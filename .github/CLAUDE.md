@@ -118,12 +118,14 @@ settings. Every workflow is hand-written YAML (build simplification;
   `ide-changed-files.yml`: the root `package.json`, `pnpm-lock.yaml`,
   `pnpm-workspace.yaml`, and `ide-packaging.yml`) gets `build_backend: false`,
   and `ide-packaging.yml` downloads the `backend-<os>` artifacts of the newest
-  develop run of `ide-pull-request.yml` whose commit is an ancestor of the
-  commit being packaged, the PR's merge commit (`find-backend`). Any of those
-  changes, a PR to another base branch (stacked), or the `CI: Build IDE` label
-  builds the backend instead; develop and releases always do. The engine bundle
-  holds no app code since the engine-hosted ydoc server went, so the ydoc
-  packages are not on the list.
+  push run of `ide-pull-request.yml` on develop whose commit is an ancestor of
+  the commit being packaged (the PR's merge commit) with none of those files
+  different (`find-backend`, `tools/ci/find-backend.mjs`, which reads both
+  lists; #774). It builds the backend when no run qualifies. Any of those
+  changes in the PR, a PR to another base branch (stacked), or the
+  `CI: Build IDE` label builds it too; develop and releases always do. The
+  engine bundle holds no app code since the engine-hosted ydoc server went, so
+  the ydoc packages are not on the list.
 - **The `CI: Open perf` label measures the open time.** On a pull request to
   `ide-pull-request.yml` it makes the packaging run (as `CI: Build IDE` does)
   and passes `open_perf: true`; develop pushes measure it too, and a
@@ -174,8 +176,10 @@ settings. Every workflow is hand-written YAML (build simplification;
   and the IDE's backend), so that one ~830 MB entry per OS serves them all: the
   repository's Actions cache is capped at 10 GB. Give a distinct key only to
   jobs that resolve different dependencies. Only `develop` saves the cache, and
-  a job that merely reuses another's passes `cache-save: "false"` (formatting,
-  enso4igv and the stdlib tests restore the `engine` entry). The key hashes only
+  a job that merely reuses another's passes `cache-save: "false"` (enso4igv and
+  the stdlib tests restore the `engine` entry). `formatting.yml` has its own,
+  `formatting-<hash of .scalafmt.conf>`: the `engine` entry lacks scalafmt,
+  which was then downloaded on every run (#982). The key hashes only
   `build.sbt`, `project/*.sbt`, `project/Dependencies.scala` and
   `project/build.properties` (Note [The sbt Dependency Cache Key]). The Linux
   stdlib tests also cache GraalPy's pip wheels, `~/.cache/pip-graalpy`
@@ -230,7 +234,7 @@ needs more than one tool. A job that runs a distribution built by another job
 | `docs-site-deploy.yml`                                    | `actions/deploy-pages`                                                                                                           | —                                            |
 | `changelog.yml`                                           | `actions/github-script` (`pulls.listFiles`)                                                                                      | —                                            |
 | `ide-packaging.yml` › Build Backend                       | `version`, then `sbt "clean; all buildEngineBundle"`                                                                             | `setup-jvm`, `setup-build-scripts`           |
-| `ide-packaging.yml` › Find develop's backend              | `gh api` (artifact list, compare); no build                                                                                      | —                                            |
+| `ide-packaging.yml` › Find develop's backend              | `node tools/ci/find-backend.mjs` (`gh api`, `git diff`); no build                                                                | —                                            |
 | `ide-packaging.yml` › Package New IDE                     | `corepack pnpm --filter build-scripts run ide-build`                                                                             | `setup-build-scripts`                        |
 | `ide-packaging.yml` › Package New IDE                     | `corepack pnpm --filter enso run perf:open` (develop, `CI: Open perf`, by hand)                                                  | —                                            |
 | `release.yml`                                             | `release create-draft`, `upload-ide`, `publish`, `update-latest-version`; `buildEngineBundle`; `ide-build`                       | `setup-jvm`, `setup-build-scripts`           |

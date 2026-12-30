@@ -167,8 +167,16 @@ public class TailCallWarningsTest {
                     1 -> @Tail_Call h x
                     _ -> 0
 
-            loop_in_if zero n = if n == zero then "end" else
-                @Tail_Call loop_in_if zero n-1
+            loop_in_if go_on n = case n of
+                0 -> "end"
+                _ -> if go_on then @Tail_Call loop_in_if go_on n-1 else "stopped"
+
+            catch_tail x =
+                h = warned "h" (_-> @Tail_Call double x)
+                Panic.catch Any (Panic.throw "boom") h
+
+            catch_type_tail x =
+                Panic.catch (warned "type" Any) (Panic.throw "boom") (_-> @Tail_Call double x)
 
             failing x =
                 g = warned "g" (x-> Error.throw "failed "+x.to_text)
@@ -332,9 +340,19 @@ public class TailCallWarningsTest {
     assertTrue(eval("Warning.limit_reached (call many_in_case 1)").asBoolean());
   }
 
+  // the last iteration looks at nothing with a warning
   @Test
-  public void aConditionWithAWarningInEveryIteration() {
-    assertEquals(Set.of("zero"), warningsOf("loop_in_if (warned 'zero' 0) 10000"));
+  public void aConditionWithAWarningInEveryIterationThatGoesOn() {
+    assertEquals(Set.of("go on"), warningsOf("loop_in_if (warned 'go on' True) 10000"));
+    assertEquals("end", eval("loop_in_if (warned 'go on' True) 10000").asString());
+  }
+
+  // Panic.catch calls its handler in tail position; it took the warnings off its arguments
+  @Test
+  public void aBuiltinThatEndsInATailCall() {
+    assertEquals(Set.of("h"), warningsOf("call catch_tail 1"));
+    assertEquals(2, eval("call catch_tail 1").asInt());
+    assertEquals(Set.of("type"), warningsOf("call catch_type_tail 1"));
   }
 
   // both threads start from the warnings of the same function

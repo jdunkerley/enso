@@ -291,7 +291,9 @@ jobs:
     env:
       NODE_OPTIONS: --disable-warning=ExperimentalWarning
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 15
+    # The slowest shard took 14 minutes on an ordinary runner in December 2026, and 15 cancelled
+    # shards whose tests all passed. This bounds a hang; a test has its own limit.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 24

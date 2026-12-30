@@ -1,9 +1,12 @@
 /** @file `SpareEngine` with a fake `enso`: start, ready, take, stop, failure, and the line. */
+import type { ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { killTree } from '../../childProcess/killTree.js'
 import {
+  SPARE_KILLED_EXIT_LIMIT_MS,
   SpareEngine,
   spareNotice,
   spawnKey,
@@ -13,23 +16,29 @@ import {
 } from '../spareEngine.js'
 import { fakeSpareEnso, isAlive, spareEvents } from './fakeSpareEngine.js'
 
+// The real one, unless a test replaces a call.
+vi.mock('../../childProcess/killTree.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../childProcess/killTree.js')>()
+  return { killTree: vi.fn(original.killTree) }
+})
+
 /**
  * How long to wait for what a real process does (start, log, exit). A wait returns as soon as its
  * condition holds, so the budget costs nothing when all is well: it only bounds a genuine hang. It
- * is long because the suite shares a CI runner with the whole package: on #831 and #844 the runner
- * stalled for ten seconds or more (unrelated git tests in the same run reported `Saving a version
- * timed out`), and a Node cold start inside the stall missed the former 10 s.
+ * is long because the suite shares a CI runner with the whole package.
  */
 const WAIT_MS = 45_000
 // The budget of a whole test and of its cleanup: the waits above, with room to spare.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+/** A bounded stop's own limits, out of the way: `taskkill` alone takes seconds on a busy machine. */
+const PATIENT_KILL = { treeKillLimitMs: WAIT_MS, killedExitLimitMs: WAIT_MS }
 
 let root: string
 let log: string
+let launcher: string
 const engines: SpareEngine[] = []
 
-async function spawnOf(key: string, env: Record<string, string> = {}): Promise<SpareSpawn> {
-  const launcher = await fakeSpareEnso(root)
+function spawnOf(key: string, env: Record<string, string> = {}): SpareSpawn {
   const args = ['--jvm', '--standby', '--log-level', 'info']
   const [command, commandArgs] =
     launcher.endsWith('.bat') ? ['cmd.exe', ['/c', launcher, ...args]] : [launcher, args]
@@ -72,6 +81,8 @@ async function closedByStdin(pid: number): Promise<void> {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'spare-engine-'))
   log = path.join(root, 'spare.log')
+  // Once, before anything runs it: see `fakeSpareEnso`.
+  launcher = await fakeSpareEnso(root)
 })
 
 afterEach(async () => {
@@ -105,7 +116,7 @@ test('the line is one line of JSON', () => {
 
 test('a spare starts in the temporary directory, warms up, and is taken by its key', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   expect(engine.state).toBe('warming')
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const [start] = await spareEvents(log)
@@ -123,7 +134,7 @@ test('a spare starts in the temporary directory, warms up, and is taken by its k
 
 test('a spare still warming up is taken as it is', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1', { READY_DELAY_MS: '60000' }))
+  engine.start(spawnOf('k1', { READY_DELAY_MS: '60000' }))
   const pid = await fakePid(1)
   const result = engine.take('k1')
   expect(result.kind).toBe('taken')
@@ -141,7 +152,7 @@ test('a spare still warming up is taken as it is', async () => {
 test('the ready line is found when it arrives in two chunks, and only once complete', async () => {
   const lines: string[] = []
   const engine = spare({ log: (line) => lines.push(line) })
-  engine.start(await spawnOf('k1', { READY_SPLIT: '1' }))
+  engine.start(spawnOf('k1', { READY_SPLIT: '1' }))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const ready = lines.filter((line) => line.startsWith('ready after '))
   expect(ready).toHaveLength(1)
@@ -150,7 +161,7 @@ test('the ready line is found when it arrives in two chunks, and only once compl
 
 test('a spare with another key is stopped, not taken', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const pid = await fakePid(1)
   const result = engine.take('k2')
@@ -164,13 +175,13 @@ test('a spare with another key is stopped, not taken', async () => {
 
 test('starting again with the same key keeps the running spare; a new key replaces it', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   const first = engine.pid!
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   expect(engine.pid).toBe(first)
   // Replaced before its process ran, the first spare would log no start at all.
   const firstFake = await fakePid(1)
-  engine.start(await spawnOf('k2'))
+  engine.start(spawnOf('k2'))
   expect(engine.pid).not.toBe(first)
   expect(engine.state).toBe('warming')
   await fakePid(2)
@@ -179,26 +190,26 @@ test('starting again with the same key keeps the running spare; a new key replac
 
 test('a spare that dies is dropped, and its key is not started again until the failure is cleared', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1', { SPARE_DIES: '1' }))
+  engine.start(spawnOf('k1', { SPARE_DIES: '1' }))
   await vi.waitFor(() => expect(engine.state).toBe('none'), { timeout: WAIT_MS })
   expect(engine.take('k1')).toEqual({ kind: 'none', reason: 'the last spare failed' })
-  engine.start(await spawnOf('k1', { SPARE_DIES: '1' }))
+  engine.start(spawnOf('k1', { SPARE_DIES: '1' }))
   expect(engine.state).toBe('none')
   expect((await spareEvents(log)).filter((e) => e.event === 'start')).toHaveLength(1)
   // Another key starts, and does not clear the first one's failure.
-  engine.start(await spawnOf('k2'))
+  engine.start(spawnOf('k2'))
   expect(engine.state).toBe('warming')
   expect(engine.take('k1').kind).toBe('none')
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   expect(engine.state).toBe('none')
   engine.clearFailure()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   expect(engine.state).toBe('warming')
 })
 
 test('a spare that has exited is not taken', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   process.kill(await fakePid(1))
   await vi.waitFor(() => expect(engine.state).toBe('none'), { timeout: WAIT_MS })
@@ -207,7 +218,7 @@ test('a spare that has exited is not taken', async () => {
 
 test('an executable that cannot be started is a failure, reported after spawn returns', async () => {
   const engine = spare()
-  const missing = { ...(await spawnOf('k1')), command: path.join(root, 'no-such-enso'), args: [] }
+  const missing = { ...spawnOf('k1'), command: path.join(root, 'no-such-enso'), args: [] }
   engine.start(missing)
   await vi.waitFor(() => expect(engine.state).toBe('none'), { timeout: WAIT_MS })
   expect(engine.take('k1')).toEqual({ kind: 'none', reason: 'the last spare failed' })
@@ -217,7 +228,7 @@ test('an executable that cannot be started is a failure, reported after spawn re
 
 test('stop closes the spare', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const pid = await fakePid(1)
   engine.stop('quitting')
@@ -227,7 +238,7 @@ test('stop closes the spare', async () => {
 
 test('a stopped spare that does not exit is killed after the grace period, with its children', async () => {
   const engine = spare({ stopGraceMs: 300 })
-  engine.start(await spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const launcher = engine.pid!
   const pid = await fakePid(1)
@@ -244,7 +255,7 @@ test('a stopped spare that does not exit is killed after the grace period, with 
 
 test('stop settles once the spare has exited', async () => {
   const engine = spare()
-  engine.start(await spawnOf('k1'))
+  engine.start(spawnOf('k1'))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const pid = await fakePid(1)
   const stopped = engine.stop('quitting')
@@ -256,8 +267,8 @@ test('stop settles once the spare has exited', async () => {
 
 test('a bounded stop kills a spare that does not exit in time, and settles on its exit', async () => {
   // The grace period of a plain stop is far longer than the test.
-  const engine = spare({ stopGraceMs: 60_000 })
-  engine.start(await spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const engine = spare({ stopGraceMs: 60_000, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
   await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
   const launcher = engine.pid!
   const pid = await fakePid(1)
@@ -268,11 +279,11 @@ test('a bounded stop kills a spare that does not exit in time, and settles on it
 })
 
 test('a bounded stop also waits for a spare stopped earlier that is still exiting', async () => {
-  const engine = spare({ stopGraceMs: 60_000 })
-  engine.start(await spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const engine = spare({ stopGraceMs: 60_000, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
   const first = await fakePid(1)
   // Replacing it stops it; it ignores its stdin, so it is still exiting.
-  engine.start(await spawnOf('k2', { SPARE_IGNORES_STDIN: '1' }))
+  engine.start(spawnOf('k2', { SPARE_IGNORES_STDIN: '1' }))
   const second = await fakePid(2)
   expect(engine.alive).toBe(true)
   await engine.stop('quitting', { waitMs: 300 })
@@ -284,6 +295,131 @@ test('a bounded stop also waits for a spare stopped earlier that is still exitin
     },
     { timeout: WAIT_MS },
   )
+})
+
+test('a bounded stop waits for a slow tree kill (#1025)', async () => {
+  const real = vi.mocked(killTree).getMockImplementation()!
+  vi.mocked(killTree).mockImplementationOnce(async (...args) => {
+    // Longer than the wait for the exit of a killed spare, which must not have begun yet.
+    await new Promise((resolve) => setTimeout(resolve, SPARE_KILLED_EXIT_LIMIT_MS + 500))
+    await real(...args)
+  })
+  const engine = spare({ stopGraceMs: 60_000, treeKillLimitMs: WAIT_MS })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const pid = await fakePid(1)
+  await engine.stop('quitting', { waitMs: 50 })
+  expect(engine.alive).toBe(false)
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
+})
+
+test('a bounded stop ends a spare itself when the kill of its tree does not finish', async () => {
+  vi.mocked(killTree).mockImplementationOnce(() => new Promise(() => {}))
+  const engine = spare({ stopGraceMs: 60_000, treeKillLimitMs: 50, killedExitLimitMs: WAIT_MS })
+  // Started as the real engine is, with no `cmd.exe` in between: its process is the spare itself.
+  const script = path.join(root, 'fake-enso.mjs')
+  const direct = spawnOf('k1', { SPARE_IGNORES_STDIN: '1' })
+  engine.start({ ...direct, command: process.execPath, args: [script, '--standby'] })
+  const pid = await fakePid(1)
+  expect(engine.pid).toBe(pid)
+  await engine.stop('quitting', { waitMs: 50 })
+  expect(engine.alive).toBe(false)
+  expect(isAlive(pid)).toBe(false)
+})
+
+test('two bounded stops at once kill a spare once, and the grace timer not at all', async () => {
+  vi.mocked(killTree).mockClear()
+  const lines: string[] = []
+  const log = (line: string) => lines.push(line)
+  const engine = spare({ log, stopGraceMs: 200, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const pid = await fakePid(1)
+  // As a quit does: a `before-quit` listener stops the spare, and so does what holds the quit.
+  await Promise.all([
+    engine.stop('quitting', { waitMs: 500 }),
+    engine.stop('quitting', { waitMs: 500 }),
+  ])
+  expect(engine.alive).toBe(false)
+  expect(killTree).toHaveBeenCalledOnce()
+  expect(lines.filter((line) => line.endsWith('killed'))).toEqual([
+    expect.stringMatching(/still running 500 ms after its stop: killed$/),
+  ])
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
+})
+
+test('a bounded stop waits for a kill in progress, also when the spare itself has exited', async () => {
+  const real = vi.mocked(killTree).getMockImplementation()!
+  let finishKill = () => {}
+  const finished = new Promise<void>((resolve) => (finishKill = resolve))
+  // The engine is gone, and the kill of its tree still has work to do.
+  vi.mocked(killTree).mockImplementationOnce(async (...args) => {
+    await real(...args)
+    await finished
+  })
+  const engine = spare({ stopGraceMs: 100, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const pid = await fakePid(1)
+  // Replaced, so that only the grace period's kill is under way.
+  engine.start(spawnOf('k2'))
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
+  let settled = false
+  const stopped = engine.stop('quitting', { waitMs: WAIT_MS }).then(() => (settled = true))
+  // The second spare exits by itself: only the first one's kill is left.
+  await closedByStdin(await fakePid(2))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  expect(settled).toBe(false)
+  expect(engine.alive).toBe(true)
+  finishKill()
+  await stopped
+  expect(engine.alive).toBe(false)
+})
+
+test('a bounded stop joins the kill that the grace period has begun', async () => {
+  const real = vi.mocked(killTree).getMockImplementation()!
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  vi.mocked(killTree).mockClear()
+  vi.mocked(killTree).mockImplementationOnce(async (...args) => {
+    await released
+    await real(...args)
+  })
+  const engine = spare({ stopGraceMs: 50, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  await fakePid(1)
+  void engine.stop('its settings changed')
+  await vi.waitFor(() => expect(killTree).toHaveBeenCalledOnce(), { timeout: WAIT_MS })
+  const stopped = engine.stop('quitting', { waitMs: 0 })
+  setTimeout(release, 100)
+  await stopped
+  expect(engine.alive).toBe(false)
+  expect(killTree).toHaveBeenCalledOnce()
+})
+
+test('a kill that fails does not count as the exit of a spare', async () => {
+  let child!: ChildProcess
+  const eperm = () => child.emit('error', new Error('kill EPERM'))
+  vi.mocked(killTree).mockImplementationOnce(async (killed) => {
+    child = killed
+    // `ChildProcess.kill` reports a failure other than "no such process" as an 'error' event.
+    vi.spyOn(child, 'kill').mockImplementationOnce(() => !eperm())
+  })
+  const engine = spare({ stopGraceMs: 60_000, killedExitLimitMs: 100 })
+  const direct = spawnOf('k1', { SPARE_IGNORES_STDIN: '1' })
+  const args = [path.join(root, 'fake-enso.mjs'), '--standby']
+  engine.start({ ...direct, command: process.execPath, args })
+  const pid = await fakePid(1)
+  await engine.stop('quitting', { waitMs: 0 })
+  expect(child.kill).toHaveBeenCalledOnce()
+  expect(isAlive(pid)).toBe(true)
+  expect(engine.alive).toBe(true)
+  child.kill('SIGKILL')
+  await vi.waitFor(() => expect(engine.alive).toBe(false), { timeout: WAIT_MS })
+})
+
+test('stopping a spare that could not be started settles', async () => {
+  const engine = spare({ stopGraceMs: 60_000 })
+  engine.start({ ...spawnOf('k1'), command: path.join(root, 'no-such-enso'), args: [] })
+  await engine.stop('quitting')
+  expect(engine.alive).toBe(false)
 })
 
 test("with no spare running, the notice gives the service's reason, or nothing when spares are off", () => {

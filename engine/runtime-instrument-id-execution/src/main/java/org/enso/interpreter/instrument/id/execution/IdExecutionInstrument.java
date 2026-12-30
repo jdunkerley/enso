@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
@@ -16,8 +17,6 @@ import com.oracle.truffle.api.instrumentation.ExecutionEventNodeFactory;
 import com.oracle.truffle.api.instrumentation.SourceSectionFilter;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.instrumentation.TruffleInstrument;
-import com.oracle.truffle.api.interop.InteropException;
-import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -25,8 +24,12 @@ import com.oracle.truffle.api.source.SourceSection;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
 import org.enso.interpreter.node.ClosureRootNode;
 import org.enso.interpreter.node.EnsoRootNode;
 import org.enso.interpreter.node.ExpressionNode;
@@ -55,6 +58,9 @@ import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
     id = IdExecutionService.INSTRUMENT_ID,
     services = IdExecutionService.class)
 public class IdExecutionInstrument extends TruffleInstrument implements IdExecutionService {
+
+  private static final TruffleLogger LOGGER =
+      TruffleLogger.getLogger(IdExecutionService.INSTRUMENT_ID, IdExecutionInstrument.class);
 
   private Env env;
 
@@ -94,36 +100,57 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * - Several threads can be in one expression.
      *
      * So the binding keeps a stack of the entered expressions for each thread.
-     * An expression left without a value, by an interrupt for example, stays on
-     * it until one entered before it returns.
+     * An expression is taken off it however it is left: with a value, a panic, a
+     * tail call that goes on to the caller's loop, or an exception that is none of
+     * the guest's, such as a thread interrupt or a StackOverflowError. Truffle
+     * tells no event node of a ThreadDeath, which cancels a context; what it
+     * leaves on the stack goes when an outer expression returns, when the session
+     * stops (Note [A Sampling Session Keeps Both Bindings]), or with the binding.
+     *
+     * The stacks belong to the binding and are found by thread. In a ThreadLocal
+     * they would belong to the thread, a worker that outlives the run, and what
+     * a cancelled run left there would keep the whole run in memory: an entry
+     * leads to its node, and from there to the binding and its callbacks.
      */
     private record Entered(Node node, long time) {}
 
-    private final ThreadLocal<ArrayDeque<Entered>> entered =
-        ThreadLocal.withInitial(ArrayDeque::new);
+    private final Map<Thread, ArrayDeque<Entered>> entered = new ConcurrentHashMap<>();
 
     @CompilerDirectives.TruffleBoundary
     private void enter(Node node) {
-      entered.get().push(new Entered(node, timer.getTime()));
+      entered
+          .computeIfAbsent(Thread.currentThread(), t -> new ArrayDeque<>())
+          .push(new Entered(node, timer.getTime()));
     }
 
     /**
-     * Takes an expression off the stack of the entered ones.
+     * Takes an expression, and what is left above it, off the stack of the entered ones.
      *
      * @param node the expression
-     * @return when it was entered, or -1 if it was not
+     * @return its entry, or {@code null} if it was not entered
      */
     @CompilerDirectives.TruffleBoundary
-    private long leave(Node node) {
-      var stack = entered.get();
+    private Entered leave(Node node) {
+      var stack = entered.get(Thread.currentThread());
+      if (stack == null) {
+        return null;
+      }
       for (var entry : stack) {
         if (entry.node() == node) {
           while (stack.pop() != entry) {}
-          return entry.time();
+          if (stack.isEmpty()) {
+            entered.remove(Thread.currentThread());
+          }
+          return entry;
         }
       }
-      return -1;
+      return null;
     }
+
+    /** A tail call that a node runs in place (Note [An Identified Tail Call Runs In Place]). */
+    private record RunningTailCall(ExecutionEventNode node, Thread thread) {}
+
+    private final Set<RunningTailCall> runningTailCalls = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates a new event node factory.
@@ -296,8 +323,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           return;
         }
         Node node = context.getInstrumentedNode();
-        var enterTime = leave(node);
-        var elapsedTime = enterTime < 0 ? -1 : leaveTime - enterTime;
+        var entry = leave(node);
+        var elapsedTime = entry == null ? -1 : leaveTime - entry.time();
 
         if (node instanceof FunctionCallInstrumentationNode functionCallInstrumentationNode
             && result instanceof FunctionCallInstrumentationNode.FunctionCall) {
@@ -346,29 +373,102 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isOtherRun()) {
           return;
         }
-        if (exception instanceof TailCallException) {
-          onTailCallReturn(exception);
+        if (exception instanceof TailCallException tailCall) {
+          onTailCall(frame.materialize(), tailCall);
         } else if (exception instanceof PanicSentinel) {
           onReturnValue(frame, exception);
         } else if (exception instanceof AbstractTruffleException ex) {
           onReturnValue(frame, new PanicSentinel(ex, context.getInstrumentedNode()));
+        } else if (!(exception instanceof ThreadDeath) && isTopFrame(entryCallTarget)) {
+          // An exception that is none of the guest's, such as a thread interrupt. The ThreadDeath
+          // that comes here is Truffle's unwind of a value from the cache: `onEnter` threw it
+          // before the expression was entered.
+          leave(context.getInstrumentedNode());
         }
       }
 
+      /* Note [An Identified Tail Call Runs In Place]
+       * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       * An expression in tail position can leave by a TailCallException, which
+       * the caller's loop turns into the call. The expression then has no value
+       * the IDE could show. So its event node makes the call itself, reports the
+       * value, and unwinds with it: the expression returns the value like any
+       * other, and the exception ends here. Letting the exception go on as well
+       * would make the caller's loop run the call a second time, with its side
+       * effects (#986).
+       *
+       * The call has to be the one the loop would have made: with the caller's
+       * info and with the warnings of the called function. A panic of the call
+       * is caught here, reported, and unwound with as a PanicSentinel, like the
+       * panic of any other expression.
+       *
+       * Several bindings can see one event: the runs of two contexts that show
+       * the same function share its code, and a run's binding is not limited to
+       * the run's thread. Each reports the value, but only the first makes the
+       * call; the others get its outcome from the exception (callOnce).
+       *
+       * Running in place takes stack, so it must not happen in every iteration
+       * of a tail recursion. The exception goes on to the innermost loop, with
+       * nothing reported, in a recursive call of the entered function (as for
+       * every other event) and while this node already runs a call in place on
+       * the same thread. That call reports the final value of the recursion. So
+       * a thread has at most one call per node and binding on its stack, however
+       * deep the recursion.
+       *
+       * Limit: an instrument cannot throw into the program. Truffle logs every
+       * exception that leaves an event node, a guest exception too, and only
+       * lets an unwind and a ThreadDeath through. That is why a panic is unwound
+       * with as a value. An exception of the call that is not a guest exception,
+       * such as a StackOverflowError or a thread interrupt, has no such value:
+       * it is logged, and the tail call goes on to the caller's loop, which
+       * makes the call again. An interrupted thread is interrupted again there
+       * (Note [A Thread Interrupt Is Sticky] in ThreadManager).
+       *
+       * Limit: over the warnings limit, an id on a tail call can change which
+       * warnings survive. The value returned here has the warnings of this call
+       * already, and those of the calls before it are added after them, while
+       * the loop keeps those of the first calls.
+       */
+
+      /**
+       * Makes the tail call an expression left by, and returns its value from the expression.
+       *
+       * @param frame the current execution frame
+       * @param tailCall the call to make
+       */
       @CompilerDirectives.TruffleBoundary
-      private void onTailCallReturn(Throwable exception) {
-        try {
-          TailCallException tailCallException = (TailCallException) exception;
-          var state = EnsoContext.get(this).currentState();
-          FunctionCallInstrumentationNode.FunctionCall functionCall =
-              new FunctionCallInstrumentationNode.FunctionCall(
-                  tailCallException.getFunction(), state, tailCallException.getArguments());
-          Object result = InteropLibrary.getFactory().getUncached().execute(functionCall);
-          onReturnValue(null, result);
-        } catch (InteropException e) {
-          var ctx = EnsoContext.get(this);
-          throw ctx.raiseAssertionPanic(this, null, e);
+      private void onTailCall(MaterializedFrame frame, TailCallException tailCall) {
+        var running = new RunningTailCall(this, Thread.currentThread());
+        if (!isTopFrame(entryCallTarget)) {
+          return;
         }
+        if (runningTailCalls.contains(running)) {
+          // the expression is left, with nothing to report
+          leave(context.getInstrumentedNode());
+          return;
+        }
+        Object result;
+        runningTailCalls.add(running);
+        try {
+          result = tailCall.callOnce(frame, EnsoContext.get(this).currentState());
+        } catch (PanicSentinel sentinel) {
+          result = sentinel;
+        } catch (AbstractTruffleException ex) {
+          result = new PanicSentinel(ex, context.getInstrumentedNode());
+        } catch (Throwable ex) {
+          leave(context.getInstrumentedNode());
+          throw ex;
+        } finally {
+          runningTailCalls.remove(running);
+        }
+        try {
+          onReturnValue(frame, result);
+        } catch (RuntimeException ex) {
+          // The call has been made: whatever goes wrong in reporting it, the loop must not make it
+          // again. An unwind and a cancellation are no RuntimeExceptions and go on.
+          LOGGER.log(Level.SEVERE, "Failed to report the value of a tail call", ex);
+        }
+        throw context.createUnwind(result);
       }
 
       /**
@@ -586,8 +686,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       }
       var thread = Thread.currentThread();
       callbacks.current = runCallbacks;
-      // what an interrupted run of the session left on this thread
-      factory.entered.remove();
       factory.owner = thread;
       counters.owner = thread;
       return true;
@@ -600,6 +698,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         counters.owner = null;
         counters.listener = null;
         callbacks.current = NO_CALLBACKS;
+        // what a cancelled run left (Note [Where The Enter Times Are Kept])
+        factory.entered.clear();
         if (closed) {
           dispose();
         }

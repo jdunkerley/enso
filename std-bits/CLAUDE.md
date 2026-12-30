@@ -29,7 +29,11 @@ Each subdir mirrors a standard-library module name.
 - `image/` — OpenCV-backed image helpers (pair with `lib/java/opencv-wrapper`).
 - `benchmarks/` — Benchmark harness helpers used by
   `engine/runtime-benchmarks/`.
-- `tests/` — Shared test utilities reused by `test/*_Tests`.
+- `tests/` — Shared test utilities reused by `test/*_Tests`. Its Java tests run
+  under `sbt test`; `SecretsCrossLanguageTest` also needs `node` (the version in
+  `.node-version`), to run the app's secrets store from source
+  (`app/project-manager-shim/src/localSecrets`) beside the engine's. A change to
+  that store alone does not start the engine checks, so run it by hand then.
 
 ## How Enso calls it
 

@@ -100,9 +100,9 @@ public abstract class BuiltinRootNode extends RootNode {
     }
 
     /**
-     * The tail call to go on with when the builtin, such as {@code if_then_else}, ends in one:
-     * there is no result to put the warnings of the arguments on. See Note [Every Tail Call's
-     * Warnings Are Kept] in {@code LoopingCallOptimiserNode}.
+     * The tail call to go on with when the builtin ends in one, as {@code Panic.catch} does with
+     * that of its handler: there is no result to put the warnings of the arguments on. See Note
+     * [Every Tail Call's Warnings Are Kept] in {@code LoopingCallOptimiserNode}.
      *
      * @param tailCall the tail call that left the builtin
      * @return {@code tailCall}, or one that carries the warnings of the arguments as well

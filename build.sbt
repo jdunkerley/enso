@@ -597,7 +597,6 @@ lazy val componentModulesPaths =
       "org.reactivestreams"    % "reactive-streams"             % reactiveStreamsVersion,
       "org.apache.commons"     % "commons-lang3"                % commonsLangVersion,
       "org.apache.commons"     % "commons-compress"             % commonsCompressVersion,
-      "org.apache.tika"        % "tika-core"                    % tikaVersion,
       "org.yaml"               % "snakeyaml"                    % snakeyamlVersion,
       "com.ibm.icu"            % "icu4j"                        % icuVersion
     )
@@ -636,6 +635,9 @@ lazy val componentModulesPaths =
     (`engine-runner-common` / Compile / exportedModuleBin).value,
     (`fansi-wrapper` / Compile / exportedModuleBin).value,
     (`filewatcher` / Compile / exportedModuleBin).value,
+    // `org.jline.nativ`, which `org.jline.terminal` requires: `jlineNative` is
+    // excluded above in favour of this jar without the native libraries.
+    (`jline-wrapper` / thinJarOutput).value,
     (`json-rpc-server` / Compile / exportedModuleBin).value,
     (`language-server` / Compile / exportedModuleBin).value,
     (`language-server-deps-wrapper` / Compile / exportedModuleBin).value,
@@ -2158,8 +2160,7 @@ lazy val `language-server` = (project in file("engine/language-server"))
       "org.scalacheck"     %% "scalacheck"              % scalacheckVersion         % Test,
       "org.graalvm.truffle" % "truffle-api"             % graalMavenPackagesVersion % "provided",
       "org.graalvm.sdk"     % "polyglot-tck"            % graalMavenPackagesVersion % "provided",
-      "org.netbeans.api"    % "org-openide-util-lookup" % netbeansApiVersion        % "provided",
-      "org.apache.tika"     % "tika-core"               % tikaVersion               % Test
+      "org.netbeans.api"    % "org-openide-util-lookup" % netbeansApiVersion        % "provided"
     ),
     javaModuleName := "org.enso.language.server",
     Compile / moduleDependencies ++= slf4jApi ++
@@ -2243,7 +2244,6 @@ lazy val `language-server` = (project in file("engine/language-server"))
     libraryDependencies ++= logbackTest ++ Seq(
       "com.google.protobuf"    % "protobuf-java"                % googleProtobufVersion  % Test,
       "org.reactivestreams"    % "reactive-streams"             % reactiveStreamsVersion % Test,
-      "org.apache.tika"        % "tika-core"                    % tikaVersion            % Test,
       "com.google.flatbuffers" % "flatbuffers-java"             % flatbuffersVersion     % Test,
       "org.netbeans.api"       % "org-netbeans-modules-sampler" % netbeansApiVersion     % Test,
       "org.apache.commons"     % "commons-lang3"                % commonsLangVersion     % Test,
@@ -2262,7 +2262,6 @@ lazy val `language-server` = (project in file("engine/language-server"))
         "commons-io"             % "commons-io"                   % commonsIoVersion,
         "com.google.protobuf"    % "protobuf-java"                % googleProtobufVersion,
         "org.reactivestreams"    % "reactive-streams"             % reactiveStreamsVersion,
-        "org.apache.tika"        % "tika-core"                    % tikaVersion,
         "com.ibm.icu"            % "icu4j"                        % icuVersion,
         "org.netbeans.api"       % "org-openide-util-lookup"      % netbeansApiVersion
       )
@@ -2647,7 +2646,6 @@ lazy val runtime = (project in file("engine/runtime"))
     inConfig(Compile)(truffleRunOptionsSettings),
     libraryDependencies ++= slf4jApi.map(_ % Test) ++ Seq(
       "org.apache.commons"                 % "commons-lang3"           % commonsLangVersion,
-      "org.apache.tika"                    % "tika-core"               % tikaVersion,
       "com.lihaoyi"                       %% "fansi"                   % fansiVersion,
       "org.graalvm.polyglot"               % "polyglot"                % graalMavenPackagesVersion % "provided",
       "org.graalvm.sdk"                    % "polyglot-tck"            % graalMavenPackagesVersion % "provided",
@@ -2676,7 +2674,6 @@ lazy val runtime = (project in file("engine/runtime"))
     javaModuleName := "org.enso.runtime",
     Compile / moduleDependencies ++= slf4jApi ++ Seq(
       "org.netbeans.api"     % "org-openide-util-lookup" % netbeansApiVersion,
-      "org.apache.tika"      % "tika-core"               % tikaVersion,
       "org.graalvm.truffle"  % "truffle-api"             % graalMavenPackagesVersion,
       "org.graalvm.polyglot" % "polyglot"                % graalMavenPackagesVersion,
       "org.graalvm.sdk"      % "word"                    % graalMavenPackagesVersion,
@@ -2822,7 +2819,6 @@ lazy val `runtime-integration-tests` =
           "org.apache.commons"     % "commons-lang3"                % commonsLangVersion,
           "org.apache.commons"     % "commons-compress"             % commonsCompressVersion,
           "commons-io"             % "commons-io"                   % commonsIoVersion,
-          "org.apache.tika"        % "tika-core"                    % tikaVersion,
           "org.netbeans.api"       % "org-openide-util-lookup"      % netbeansApiVersion,
           "org.netbeans.api"       % "org-netbeans-modules-sampler" % netbeansApiVersion,
           "org.graalvm.sdk"        % "polyglot-tck"                 % graalMavenPackagesVersion,
@@ -2891,9 +2887,16 @@ lazy val `runtime-integration-tests` =
       },
       Test / addOpens := {
         val compilerModName = (`runtime-compiler` / javaModuleName).value
-        // In the tests, we access a private field of org.enso.compiler.pass.PassManager via reflection.
+        val idExecutionModName =
+          (`runtime-instrument-id-execution` / javaModuleName).value
+        // In the tests, we access a private field of org.enso.compiler.pass.PassManager via reflection,
+        // and one of the event node factory of IdExecutionInstrument (IdExecutionTimeTest).
         Map(
           compilerModName + "/org.enso.compiler.pass" -> Seq(
+            (`runtime` / javaModuleName).value,
+            "ALL-UNNAMED"
+          ),
+          idExecutionModName + "/org.enso.interpreter.instrument.id.execution" -> Seq(
             (`runtime` / javaModuleName).value,
             "ALL-UNNAMED"
           )
@@ -2928,7 +2931,7 @@ lazy val `runtime-integration-tests` =
             (`text-buffer` / javaModuleName).value,
             (`semver` / javaModuleName).value,
             "truffle.tck.tests",
-            "org.openide.util.lookup.RELEASE180",
+            "org.openide.util.lookup.RELEASE320",
             "ch.qos.logback.classic",
             (`logging-service-logback` / Compile / javaModuleName).value,
             (`logging-service-logback` / Test / javaModuleName).value
@@ -3006,7 +3009,6 @@ lazy val `runtime-benchmarks` =
           "org.apache.commons" % "commons-lang3"    % commonsLangVersion,
           "org.apache.commons" % "commons-compress" % commonsCompressVersion,
           "commons-io"         % "commons-io"       % commonsIoVersion,
-          "org.apache.tika"    % "tika-core"        % tikaVersion,
           slf4jNop,
           "org.netbeans.api"       % "org-openide-util-lookup"      % netbeansApiVersion,
           "org.netbeans.api"       % "org-netbeans-modules-sampler" % netbeansApiVersion,
@@ -3689,7 +3691,6 @@ lazy val `engine-runner` = project
         "com.google.flatbuffers" % "flatbuffers-java"             % flatbuffersVersion,
         "com.typesafe"           % "config"                       % typesafeConfigVersion,
         "org.apache.commons"     % "commons-compress"             % commonsCompressVersion,
-        "org.apache.tika"        % "tika-core"                    % tikaVersion,
         "org.netbeans.api"       % "org-netbeans-modules-sampler" % netbeansApiVersion,
         "org.yaml"               % "snakeyaml"                    % snakeyamlVersion
       ),
@@ -3780,7 +3781,6 @@ lazy val `distribution-manager` = project
     scalaModuleDependencySetting,
     // Note [JPMS Compile order]
     compileOrder := CompileOrder.ScalaThenJava,
-    resolvers += Resolver.bintrayRepo("gn0s1s", "releases"),
     libraryDependencies ++= Seq(
       "com.typesafe.scala-logging" %% "scala-logging" % scalaLoggingVersion,
       "org.yaml"                    % "snakeyaml"     % snakeyamlVersion,
@@ -4369,16 +4369,13 @@ lazy val `runtime-version-manager` = project
     scalaModuleDependencySetting,
     mixedJavaScalaProjectSetting,
     annotationProcSetting,
-    resolvers += Resolver.bintrayRepo("gn0s1s", "releases"),
     libraryDependencies ++= Seq(
       "com.typesafe.scala-logging" %% "scala-logging"    % scalaLoggingVersion,
       "org.apache.commons"          % "commons-compress" % commonsCompressVersion,
-      "org.apache.tika"             % "tika-core"        % tikaVersion,
       "org.scalatest"              %% "scalatest"        % scalatestVersion % Test
     ),
     Compile / moduleDependencies ++= slf4jApi ++ Seq(
       "org.apache.commons" % "commons-compress" % commonsCompressVersion,
-      "org.apache.tika"    % "tika-core"        % tikaVersion,
       "org.yaml"           % "snakeyaml"        % snakeyamlVersion
     ),
     Compile / internalModuleDependencies := Seq(
@@ -4726,6 +4723,9 @@ lazy val `std-tests` = project
     commands += WithDebugCommand.withDebug,
     Test / fork := true,
     Test / javaOptions ++= testAssertions,
+    // Truffle's SLF4J provider, also on this classpath, throws outside an engine context, so
+    // any code under test that logs would fail.
+    Test / javaOptions += "-Dslf4j.provider=ch.qos.logback.classic.spi.LogbackServiceProvider",
     autoScalaLibrary := false,
     Compile / compile / compileInputs := (Compile / compile / compileInputs)
       .dependsOn(SPIHelpers.ensureSPIConsistency)
@@ -6034,8 +6034,12 @@ lazy val extraEnvForStdLibIndexes = taskKey[Map[String, String]](
 )
 extraEnvForStdLibIndexes := Def.task {
   val langHome = (engineDistributionRoot.value / "component").getCanonicalPath
+  // Not the per-user directory, whose IR caches all checkouts share. See
+  // Note [Standard Library Indexing Runs As The Engine Does].
+  val dataDirectory = (target.value / "stdlib-indexing-data").getCanonicalPath
   Map(
-    "JAVA_TOOL_OPTIONS" -> s"-Denso.languageHomeOverride=$langHome"
+    "JAVA_TOOL_OPTIONS"   -> s"-Denso.languageHomeOverride=$langHome",
+    "ENSO_DATA_DIRECTORY" -> dataDirectory
   )
 }.value
 
@@ -6090,11 +6094,9 @@ lazy val createEnginePackageNoIndex =
   taskKey[Unit]("Creates the engine distribution package")
 createEnginePackageNoIndex := {
   val modulesToCopy = componentModulesPaths.value
-  val extraJars     = (`jline-wrapper` / thinJarOutput).value
   val nativeLibsDir = (`jline-wrapper` / extractedFilesDir).value
   val nativeLibs    = listRecursively(nativeLibsDir)
   val allFilesToCopy = modulesToCopy ++
-    Seq(extraJars) ++
     nativeLibs
 
   val root            = engineDistributionRoot.value

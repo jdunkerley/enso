@@ -41,11 +41,13 @@ export const INPUT_BUTTON_STEM = 24
 export const INPUT_BUTTON_RADIUS = 8
 /**
  * A parameter chip's port band, as a node's output port band is along the node's bottom edge: from
- * this far above the chip's bottom edge to {@link INPUT_PORT_BAND_DEPTH} below the node's row (a
- * node's hover band reaches 20 px each side of its outline). The pointer in it shows the arrow stub
- * under it, which is pressed and dragged to draw an edge from the parameter.
+ * this far above the bottom edge of the node's row to {@link INPUT_PORT_BAND_DEPTH} below it (a
+ * node's hover band reaches 20 px each side of its outline). In a row of one line it covers the last
+ * 6 px of the chip; in a taller one it is where the parameter's edges start, wherever in the row the
+ * chip stands. The pointer in it shows the arrow stub under it, which is pressed and dragged to draw
+ * an edge from the parameter.
  */
-export const INPUT_PORT_BAND_RISE = 6
+export const INPUT_PORT_BAND_RISE = 10
 /** How far a parameter chip's port band reaches below the bottom edge of the node's row. */
 export const INPUT_PORT_BAND_DEPTH = 12
 /**
@@ -176,10 +178,11 @@ export interface FrameLayoutInput {
   /** The number of parameter chips: they sit in the node's row. */
   inputCount: number
   /**
-   * The measured place of each parameter chip in the node's row: its left edge from the node's, and
-   * its width, in scene px. A chip not measured yet is estimated at the row's left.
+   * The measured place of each parameter chip in the node's row: its left and top edges from the
+   * node's, and its width, in scene px. A chip not measured yet is estimated at the row's left.
    */
-  inputPlaces?: readonly ({ x: number; width: number } | undefined)[] | undefined
+  inputPlaces?:
+    readonly ({ x: number; width: number; top?: number | undefined } | undefined)[] | undefined
   /** The body nodes in code order, each with its measured size and saved relative position. */
   body: readonly FrameLayoutBodyNode[]
   /** The size the user gave the frame: the frame is never smaller, and is the larger of the two. */
@@ -245,9 +248,15 @@ export interface FrameLayout {
   inputButtons: Vec2[]
   /**
    * Each parameter chip's port band ({@link INPUT_PORT_BAND_RISE}, {@link INPUT_PORT_BAND_DEPTH}):
-   * as wide as the chip, along its bottom edge and down past the bottom of the node's row.
+   * as wide as the chip, along the bottom edge of the node's row.
    */
   inputBands: Rect[]
+  /**
+   * The top of each port band from the top of its chip, which draws it: read from where the chip was
+   * measured, since a row taller than one line does not say where in it the chip stands. `undefined`
+   * until then.
+   */
+  inputBandTops: (number | undefined)[]
   /**
    * One position (top-left) per body node: where it is drawn. A node with a saved place is drawn
    * there, or below it when a line above has grown into it (see {@link layoutFrame}).
@@ -337,13 +346,16 @@ export function layoutFrame({
     (chip) =>
       new Vec2(chip.left + CHIP_HEIGHT / 2, chip.bottom + INPUT_BUTTON_STEM + INPUT_BUTTON_RADIUS),
   )
-  // The chip is centred in the row (its own height is not measured).
-  const inputBands = inputChips.map((chip) => {
-    const top = chip.center().y + CHIP_HEIGHT / 2 - INPUT_PORT_BAND_RISE
-    return new Rect(
-      new Vec2(chip.left, top),
-      new Vec2(chip.width, chip.bottom + INPUT_PORT_BAND_DEPTH - top),
-    )
+  const inputBands = inputChips.map(
+    (chip) =>
+      new Rect(
+        new Vec2(chip.left, chip.bottom - INPUT_PORT_BAND_RISE),
+        new Vec2(chip.width, INPUT_PORT_BAND_RISE + INPUT_PORT_BAND_DEPTH),
+      ),
+  )
+  const inputBandTops = inputChips.map((_, index) => {
+    const top = inputPlaces?.[index]?.top
+    return top != null ? rowHeight - INPUT_PORT_BAND_RISE - top : undefined
   })
   // Relative to the frame's top edge, which is the node's.
   const bodyTop = rowHeight + BODY_TOP_GAP
@@ -421,6 +433,7 @@ export function layoutFrame({
     inputChips,
     inputButtons,
     inputBands,
+    inputBandTops,
     body: relative.map(({ rect }) => origin.add(rect.pos)),
     places: places.map((place) => place.sub(new Vec2(0, rowHeight))),
     contentOrigin: origin.add(new Vec2(0, rowHeight)),

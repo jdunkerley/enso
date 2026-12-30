@@ -1,6 +1,9 @@
 from Standard.Base import all
 
 from Standard.Table import Table
+import Standard.Database.Connection.Database
+import Standard.Database.Extensions.Upload_Table
+from Standard.SQLite import SQLite
 import Standard.Visualization.Geo_Map
 
 from Standard.Test import all
@@ -39,3 +42,12 @@ add_specs suite_builder =
             row_1  = [11         , 10          , 'red'   , 'name'  , 195     ]
             table  = Table.from_rows header [row_1]
             expect table '{"df_color":["red"],"df_label":["name"],"df_latitude":[11],"df_longitude":[10],"df_radius":[195]}'
+
+        group_builder.specify "reads at most 15000 rows of a database table" <|
+            connection = Database.connect SQLite.In_Memory
+            numbers = 0.up_to 15010 . to_vector
+            table = Table.new [["latitude", numbers], ["longitude", numbers]]
+            db_table = table.select_into_database_table connection "geo_bound" temporary=True
+            json = Geo_Map.process_to_json_text db_table . parse_json
+            json.get "df_latitude" . length . should_equal 15000
+            json.get "df_longitude" . length . should_equal 15000

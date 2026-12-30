@@ -256,7 +256,19 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   before line matching: `x = call` typed again as `total = call` and `x = 0`).
   Every line's identity and state are read before any line is changed
   (`linesBeforeSync`), since one edit may exchange two lines' expressions. A
-  line that binds no name is not covered. Anything else written into a node's
+  line that binds no name is an `ExpressionStatement`, which shares its span
+  with its expression. Unchanged ones are matched by span; an edited one is the
+  old line of the same block whose own code (`ownCode`: not its documentation,
+  not the lines of a function in it) it was edited from: it has the start of
+  what the edit kept of that code, and nothing of another line's. In doubt the
+  line is new (`isDoubtful`): two lines merged, a line of which nothing is kept,
+  one of two like lines where the other is gone, one with a new line that starts
+  as the old one did in its body or above the rest of its code. The lines in a
+  body are matched before their host, so that they are not taken for it. A node
+  that loses its place is better than one that takes another's. A line that gets
+  a name, or loses it, keeps its id only with an expression left as it was. An
+  expression that stops being a line gives up its node state with its id.
+  `syncToCodeLines.test.ts` lists the cases. Anything else written into a node's
   metadata in the same edit as an argument needs the same care.
 - **Creating nodes in a frame** goes through `createNodes` like any creation,
   with a `CreationTarget` (`graph/frameInsertion.ts`): the block, and for a
@@ -315,13 +327,13 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   another method's locals do not count. `inSameEdit` gets one name for each new
   node. Nothing is written when no expression parses. **A line is looked up
   among its block's own statements, never by `parent()`** (`statementHolding`):
-  the code editor's change of a line with no name makes a new statement with a
-  new expression and leaves the old ones in the module, still naming the block
-  as their parent, so a draft made from that line is refused (the value is
-  gone), not written onto a statement the block no longer holds. An exception
-  inside the creating edit writes nothing (`ModuleStore.edit` applies an edit
-  only when it returns), is logged, and is told through `onRefused` like any
-  refusal. The target of an open browser is carried over a session replacement
+  the code editor's replacement of a line makes a new statement with a new
+  expression and leaves the old ones in the module, still naming the block as
+  their parent, so a draft made from that line is refused (the value is gone),
+  not written onto a statement the block no longer holds. An exception inside
+  the creating edit writes nothing (`ModuleStore.edit` applies an edit only when
+  it returns), is logged, and is told through `onRefused` like any refusal. The
+  target of an open browser is carried over a session replacement
   (`viewCarryOver.ts`): the frame's function, the source and the returned line
   it is made from, each by its external id and by what it is, because **an
   external id survives a replacement only for an AST with node metadata**
@@ -457,21 +469,24 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   port band, the stem and the button; zones of two chips never overlap) and
   never while an edge is dragged or the browser is open. It shows whether or not
   the parameter is used (a node's shows only on an unconnected port). Its port
-  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the chip's bottom edge
-  to `INPUT_PORT_BAND_DEPTH` below the row) is part of the chip (its `::after`,
-  so a press there is a press on the chip); the pointer on it makes `GraphFrame`
-  call `graph.suggestEdgeFromOutput` with the parameter, as a node's port does,
-  and `GraphEdge` draws that suggestion from a chip as a stub (`chipStub`:
-  straight down to the pointer, thinner, the small arrow marker), grown by the
-  parameter's own progress (`graph.frameInputAnimations`, reported by the
-  button, read by `animateFromSourceHover` before the host's
-  `nodeOutputAnimations`). A click on the `+` emits `createNodeFromParameter`
-  (through `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's
-  centre: the same `CreationTarget` and placement as an edge from the chip
-  dropped there. A drag off it calls `graph.createEdgeFromOutput` as the chip
-  does. Other nodes' edges are not routed around a frame: one that runs down the
-  same column (`prices` to a node below the host) passes behind it, as behind
-  any node, and is not the host's edge.
+  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the row's bottom edge
+  to `INPUT_PORT_BAND_DEPTH` below it) is an element of the chip (placed from
+  where the chip was measured, `layout.inputBandTops`: in a tall row the chip
+  may stand anywhere, and the row between the two is the node's, so a press
+  there is a press on the chip); the pointer on it makes the chip call
+  `graph.suggestEdgeFromOutput` with the parameter, so the arrow and the press
+  are one element, as a node's port does, and `GraphEdge` draws that suggestion
+  from a chip as a stub (`chipStub`: straight down to the pointer, thinner, the
+  small arrow marker), grown by the parameter's own progress
+  (`graph.frameInputAnimations`, reported by the button, read by
+  `animateFromSourceHover` before the host's `nodeOutputAnimations`). A click on
+  the `+` emits `createNodeFromParameter` (through `GraphFrames`) to
+  `GraphEditor`'s `handleEdgeDrop` at the button's centre: the same
+  `CreationTarget` and placement as an edge from the chip dropped there. A drag
+  off it calls `graph.createEdgeFromOutput` as the chip does. Other nodes' edges
+  are not routed around a frame: one that runs down the same column (`prices` to
+  a node below the host) passes behind it, as behind any node, and is not the
+  host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
@@ -563,14 +578,15 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   what it pushes follow the pointer), saved as the `frameSize` metadata on
   release (`graph.setNodeFrameSize`, one held undo step), never below the
   content-fit size (`layout.contentSize`), nothing saved when it equals it or
-  the press never moved; a double-click on an edge clears it. Do not put `.stop`
-  on a `pointerdown.capture` handler of an element that also has `usePointer`:
-  it stops the target's own bubble-phase listener. There is no output port
-  inside the frame: the port is the band on the bottom edge of the box. The
-  host's own visualization is **attached under the frame**, the bottom part of
-  the same box (`layout.hostVisualization`: directly under the frame's bottom
-  edge, at its width, left-aligned; `layout.outline` is the two). The layout
-  takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
+  the press never moved; a side that is not dragged is saved as it is saved then
+  (another client may have changed it); a double-click on an edge clears it. Do
+  not put `.stop` on a `pointerdown.capture` handler of an element that also has
+  `usePointer`: it stops the target's own bubble-phase listener. There is no
+  output port inside the frame: the port is the band on the bottom edge of the
+  box. The host's own visualization is **attached under the frame**, the bottom
+  part of the same box (`layout.hostVisualization`: directly under the frame's
+  bottom edge, at its width, left-aligned; `layout.outline` is the two). The
+  layout takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
   `hostVisualization`) and widens the frame to it (it is part of `contentSize`,
   so resizing cannot make the frame narrower and saves no size equal to it).
   `GraphNode` passes `GraphVisualization` the frame's width (`attachedWidth`)

@@ -10,6 +10,7 @@ import {
   lazyKeyringEntries,
   RESET_BLOCKED_BY_KEYCHAIN,
   resetSecrets,
+  retrySecretsKey,
   rotateSecretsKey,
   SecretsKeySource,
   type KeyringEntryLike,
@@ -207,6 +208,54 @@ describe('SecretsKeySource', () => {
   })
 })
 
+describe('retrySecretsKey', () => {
+  /** A source whose first read of the keychain fails, and whose keychain then works. */
+  async function unreadable() {
+    const keyring = new FakeKeyring()
+    const realGetPassword = keyring.getPassword
+    keyring.getPassword = () => {
+      throw new Error('The keychain is locked.')
+    }
+    const keySource = source(keyring, { fileHasSecrets: true })
+    await rejection(keySource.initialise())
+    return { keyring, keySource, unlock: () => (keyring.getPassword = realGetPassword) }
+  }
+
+  test('reads the key once the keychain can be read, and refreshes the spare engine', async () => {
+    const { keyring, keySource, unlock } = await unreadable()
+    const key = randomBytes(32)
+    keyring.items.set('secrets-key', encodeKey(key))
+    unlock()
+    const afterKeyChange = vi.fn(async () => {})
+    await retrySecretsKey({ keySource, afterKeyChange })
+    expect(keySource.keychainUnavailable).toBe(false)
+    expect(keySource.current()).toEqual(key)
+    expect(keyring.setPassword).not.toHaveBeenCalled()
+    expect(afterKeyChange).toHaveBeenCalledOnce()
+  })
+
+  test('a keychain still unreadable is only logged, and nothing is written', async () => {
+    const { keyring, keySource } = await unreadable()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const afterKeyChange = vi.fn(async () => {})
+    await retrySecretsKey({ keySource, afterKeyChange })
+    expect(keySource.keychainUnavailable).toBe(true)
+    expect(keyring.setPassword).not.toHaveBeenCalled()
+    expect(afterKeyChange).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  test('does nothing while the keychain can be read', async () => {
+    const keyring = new FakeKeyring()
+    const keySource = source(keyring)
+    await keySource.initialise()
+    const reads = keyring.accounts.length
+    await retrySecretsKey({ keySource })
+    expect(keyring.accounts.length).toBe(reads)
+  })
+})
+
 describe('lazyKeyringEntries', () => {
   test('loads the native module on the first entry, once', async () => {
     const keyring = new FakeKeyring()
@@ -245,7 +294,27 @@ describe('lazyKeyringEntries', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
-  test('a module that fails to load leaves no key, and is not retried', async () => {
+  test('a failed load is not remembered, so that Try again loads it anew', async () => {
+    const keyring = new FakeKeyring()
+    const load = vi
+      .fn<() => Promise<(account: string) => KeyringEntryLike>>()
+      .mockRejectedValueOnce(new Error('Cannot find module keyring.win32-x64-msvc.node'))
+      .mockResolvedValue(keyring.syncEntry)
+    const keySource = new SecretsKeySource({
+      env: {},
+      entry: lazyKeyringEntries(load),
+      fileKeyId: async () => null,
+      fileHasSecrets: async () => false,
+    })
+    await rejection(keySource.initialise())
+    expect(keySource.keychainUnavailable).toBe(true)
+    await retrySecretsKey({ keySource })
+    expect(keySource.keychainUnavailable).toBe(false)
+    expect(keySource.current()).not.toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  test('a module that fails to load leaves no key', async () => {
     const load = vi.fn(() =>
       Promise.reject(new Error('Cannot find module keyring.win32-x64-msvc.node')),
     )
@@ -259,8 +328,6 @@ describe('lazyKeyringEntries', () => {
     expect(keySource.current()).toBeNull()
     expect(keySource.exportKey()).toBeNull()
     expect(keySource.keychainUnavailable).toBe(true)
-    await expect(keySource.initialise()).rejects.toThrow('Cannot find module')
-    expect(load).toHaveBeenCalledTimes(1)
   })
 })
 

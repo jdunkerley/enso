@@ -59,10 +59,11 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
    * without @Tail_Call, `f` runs right there; when its body ends in a tail
    * call, that exception leaves through the call of `f` too, which adds the
    * warnings of `f` (the constructor of TailCallException that takes an
-   * origin). So do a method of a value with a warning, a `case` on one, and a
-   * builtin with one among its arguments (`if` on a condition with a warning):
-   * whatever adds warnings to the result of something that can end in a tail
-   * call has to add them to that exception as well.
+   * origin). So do a method of a value with a warning, a `case` or an `if` on
+   * one (CaseNode does both), and a builtin with one among its arguments (the
+   * code generated for builtins; `Panic.catch` with a handler that has a
+   * warning): whatever adds warnings to the result of something that can end in
+   * a tail call has to add them to that exception as well.
    *
    * An iteration whose tail call carries no warnings, nearly every one, only
    * reads a field of the exception. Hash maps are merged only when a second
