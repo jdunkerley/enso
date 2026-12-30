@@ -42,7 +42,7 @@ export function useCreateLocalSecret(backend: MaybeRefOrGetter<LocalBackend | nu
       await local.createSecret({ name, value, parentDirectoryId: null })
       return `secret://${name}`
     },
-    onError: (error) => toasts.show(getMessageOrToString(error), { type: 'error' }),
+    onError: (error: unknown) => toasts.show(getMessageOrToString(error), { type: 'error' }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: LOCAL_SECRETS_KEY }),
   })
 }
