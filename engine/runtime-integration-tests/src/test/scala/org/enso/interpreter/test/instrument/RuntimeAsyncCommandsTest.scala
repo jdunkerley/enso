@@ -2,8 +2,10 @@ package org.enso.interpreter.test.instrument
 
 import org.enso.interpreter.test.Metadata
 import org.enso.common.LanguageInfo
+import org.enso.common.MethodNames
 import org.enso.common.RuntimeOptions
 import org.enso.logger.ObservedMessage
+import org.enso.interpreter.runtime.EnsoContext
 import org.enso.interpreter.runtime.`type`.ConstantsGen
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.Api
@@ -971,11 +973,140 @@ class RuntimeAsyncCommandsTest
   private def onGuestThread: Boolean =
     Thread.currentThread().getName.contains("guest-code")
 
-  /** Opens a program that prints `started` and then waits for the latch
-    * `async-latch`, and pushes its `main`, whose execution waits there.
+  /** Waits until something holds, and says whether it did in time. */
+  private def comesToHold(what: => Boolean): Boolean = {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+    while (!what && System.nanoTime() < deadline) Thread.sleep(10)
+    what
+  }
+
+  private def isInThread(name: String)(
+    accepts: Seq[String] => Boolean
+  ): Boolean =
+    Thread.getAllStackTraces.entrySet().stream().anyMatch { entry =>
+      entry.getKey.getName.contains(name) && accepts(
+        entry.getValue.toSeq.map(e => s"${e.getClassName}.${e.getMethodName}")
+      )
+    }
+
+  /** Whether a job waits, in the given method, for a guest task. */
+  private def doesJobWaitIn(method: String): Boolean =
+    isInThread("job-pool") { frames =>
+      frames.exists(_.endsWith("CompletableFuture.get")) &&
+      frames.exists(_.contains(method))
+    }
+
+  /** Whether the guest thread waits for a task: it has none left. */
+  private def isGuestIdle: Boolean = {
+    def isIdleNow = isInThread("guest-code") { frames =>
+      frames.exists(_.endsWith("ThreadPoolExecutor.getTask")) &&
+      frames.exists(_.contains("DelayedWorkQueue.take"))
+    }
+    // not only on its way through the queue to the next one
+    isIdleNow && { Thread.sleep(20); isIdleNow }
+  }
+
+  private val main = "Enso_Test.Test.Main"
+
+  /** What an [[encounter]] of a compilation and the guest thread gave. */
+  private case class Encounter(
+    compiledOnGuest: Seq[String],
+    failures: Seq[String]
+  )
+
+  /** Aborts the execution there is, by a recompute, while the metadata of the
+    * nodes waits to be compiled: that compilation then takes the lock. Stops
+    * it half way, and lets the guest thread go on with the tasks it has.
+    *
+    * The interleaving that put both on one IR: the job stops where the guest
+    * thread is to meet it (1); the guest thread parses the module too and stops
+    * before it resolves the imports (2); the job runs the typing passes and
+    * takes the module's IR for the passes over the method bodies (3); the guest
+    * thread goes on with that IR (4); and then the job. If the guest thread
+    * compiles nothing, the job goes on when that thread has no task left.
+    *
+    * @param parsed whether the job stops just after the module is parsed, or
+    *               just before, while it still counts as compiled
+    * @param release lets the guest thread go on
+    */
+  private def encounter(contextId: UUID, idMap: model.IdMap, parsed: Boolean)(
+    release: => Unit
+  ): Encounter = {
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = false,
+          idMap   = Some(idMap)
+        )
+      )
+    )
+    val jobStopped      = new CountDownLatch(1)
+    val released        = new CountDownLatch(1)
+    val guestParsed     = new CountDownLatch(1)
+    val jobTyped        = new CountDownLatch(1)
+    val guestDone       = new CountDownLatch(1)
+    val compiledOnGuest = new ConcurrentLinkedQueue[String]()
+    val failures        = new ConcurrentLinkedQueue[String]()
+    def stopJob(): Unit =
+      if (jobStopped.getCount > 0) {
+        jobStopped.countDown()
+        val _ = comesToHold(
+          guestParsed.getCount == 0 || released.getCount == 0 && isGuestIdle
+        )
+      }
+    observing("org.enso.interpreter.instrument.job.EnsureCompiledJob") {
+      message =>
+        if (message.startsWith("Error while")) {
+          val _ = failures.add(message)
+        }
+    } {
+      observing("org.enso.compiler.phase.ImportResolver") { message =>
+        if (message == s"ANALYZE of $main") {
+          if (onGuestThread) {
+            guestParsed.countDown()
+            val _ = comesToHold(jobTyped.getCount == 0)
+          } else if (parsed) stopJob()
+        }
+      } {
+        observing("org.enso.compiler.pass.PassManager") { message =>
+          if (message.startsWith(s"runPassesOnModule[$main@")) {
+            if (onGuestThread) {
+              val _ = compiledOnGuest.add(message)
+              if (message.contains("AFTER_STATIC_PASSES")) {
+                guestDone.countDown()
+              }
+            } else if (!parsed && jobStopped.getCount > 0) {
+              stopJob()
+            } else if (
+              message.contains("AFTER_GLOBAL_TYPES") &&
+              jobTyped.getCount > 0
+            ) {
+              jobTyped.countDown()
+              if (guestParsed.getCount == 0) {
+                val _ = comesToHold(guestDone.getCount == 0 || isGuestIdle)
+              }
+            }
+          }
+        } {
+          recompute(contextId)
+          jobStopped.await(30, TimeUnit.SECONDS) shouldBe true
+          release
+          released.countDown()
+          receiveCompletion(contextId)
+        }
+      }
+    }
+    import scala.jdk.CollectionConverters._
+    Encounter(compiledOnGuest.asScala.toSeq, failures.asScala.toSeq)
+  }
+
+  /** Opens a program that computes `x`, prints `started` and then waits for the
+    * latch `async-latch`, and pushes its `main`, whose execution waits there.
     *
     * @return the text of the program, and its id map, as the IDE sends it with
-    *         the metadata
+    *         the metadata: one id, of the value of `x`
     */
   private def startWaitingProgram(contextId: UUID): (String, model.IdMap) = {
     val requestId = UUID.randomUUID()
@@ -984,18 +1115,20 @@ class RuntimeAsyncCommandsTest
         |polyglot java import java.lang.System as Java_System
         |
         |main =
+        |    x = 1 + 1
         |    IO.println "started"
         |    await_latch
-        |    x = 1
         |    x + 1
+        |
+        |show x = x.to_text
         |
         |await_latch =
         |    latch = Java_System.getProperties.get "async-latch"
         |    if latch.is_nothing.not then Polyglot.invoke latch "await" []
         |""".stripMargin.linesIterator.mkString("\n")
-    val at       = code.indexOf("x + 1")
+    val at       = code.indexOf("1 + 1")
     val metadata = new Metadata
-    val id       = metadata.addItem(at, "x + 1".length)
+    val id       = metadata.addItem(at, "1 + 1".length)
     val contents = metadata.appendToCode(code)
     val mainFile = context.writeMain(contents)
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
@@ -1014,11 +1147,7 @@ class RuntimeAsyncCommandsTest
         Api.PushContextRequest(
           contextId,
           Api.StackItem.ExplicitCall(
-            Api.MethodPointer(
-              "Enso_Test.Test.Main",
-              "Enso_Test.Test.Main",
-              "main"
-            ),
+            Api.MethodPointer(main, main, "main"),
             None,
             Vector()
           )
@@ -1030,7 +1159,7 @@ class RuntimeAsyncCommandsTest
       .continually(context.out.awaitOnText("started"))
       .take(10)
       .contains(true) shouldBe true
-    (contents, model.IdMap(Vector(model.Span(at, at + "x + 1".length) -> id)))
+    (contents, model.IdMap(Vector(model.Span(at, at + "1 + 1".length) -> id)))
   }
 
   /** Asks for a new execution, which aborts the one there is. */
@@ -1083,86 +1212,75 @@ class RuntimeAsyncCommandsTest
         val (_, idMap) = startWaitingProgram(contextId)
         // the second execution waits for the guest thread, which the first
         // holds
-        recompute(contextId)
-        Thread.sleep(500)
-        // the metadata of the nodes: the module is compiled again, once the
-        // second execution is aborted
+        val secondRuns = new CountDownLatch(1)
+        observing(
+          "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+        ) { message =>
+          if (message.startsWith("Executing job: ExecuteJob")) {
+            secondRuns.countDown()
+          }
+        } {
+          recompute(contextId)
+          secondRuns.await(30, TimeUnit.SECONDS) shouldBe true
+        }
+        comesToHold(doesJobWaitIn("executeProgram")) shouldBe true
+
+        // the first execution ends, and the guest thread takes what is next
+        val met = encounter(contextId, idMap, parsed)(latch.countDown())
+        met.failures shouldBe empty
+        met.compiledOnGuest shouldBe empty
+    }
+
+  // the same for a visualization the execution evaluates at its end: its
+  // function is looked up in the module, as the function of an execution is
+  it should "not look up a visualization's function for an aborted execution while a job compiles the module" in withLatch {
+    latch =>
+      val contextId  = UUID.randomUUID()
+      val (_, idMap) = startWaitingProgram(contextId)
+      val deferred   = new CountDownLatch(1)
+      observing("org.enso.interpreter.instrument.job.UpsertVisualizationJob") {
+        message =>
+          if (message.startsWith("Deferred visualization")) {
+            deferred.countDown()
+          }
+      } {
         context.send(
           Api.Request(
-            Api.EditFileNotification(
-              context.pkg.mainFile,
-              Seq(),
-              execute = false,
-              idMap   = Some(idMap)
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              UUID.randomUUID(),
+              idMap.values.head._2,
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression
+                  .ModuleMethod(Api.MethodPointer(main, main, "show"), Vector()),
+                main
+              )
             )
           )
         )
+        deferred.await(30, TimeUnit.SECONDS) shouldBe true
+      }
+      // the guest thread is busy when the program has ended
+      val busy = new CountDownLatch(1)
+      try {
+        context.context
+          .getBindings(LanguageInfo.ID)
+          .invokeMember(MethodNames.TopScope.LEAK_CONTEXT)
+          .asHostObject[EnsoContext]()
+          .getThreadManager
+          .submit(() => busy.await(60, TimeUnit.SECONDS))
+        latch.countDown()
+        comesToHold(
+          doesJobWaitIn("evaluateVisualizationFunction")
+        ) shouldBe true
 
-        // The interleaving that put both on one IR: the job stops where the
-        // guest thread is to meet it (1); the guest thread parses the module
-        // too and stops before it resolves the imports (2); the job runs the
-        // typing passes and takes the module's IR for the passes over the
-        // method bodies (3); the guest thread goes on with that IR (4); and
-        // then the job. Each wait ends by itself.
-        val jobStopped  = new CountDownLatch(1)
-        val guestParsed = new CountDownLatch(1)
-        val jobTyped    = new CountDownLatch(1)
-        val guestDone   = new CountDownLatch(1)
-        def await(what: CountDownLatch): Unit = {
-          val _ = what.await(3, TimeUnit.SECONDS)
-        }
-        def stopJob(): Unit =
-          if (jobStopped.getCount > 0) {
-            jobStopped.countDown()
-            await(guestParsed)
-          }
-        val compiledOnGuest = new ConcurrentLinkedQueue[String]()
-        val failures        = new ConcurrentLinkedQueue[String]()
-        val main            = "Enso_Test.Test.Main"
-        observing("org.enso.interpreter.instrument.job.EnsureCompiledJob") {
-          message =>
-            if (message.startsWith("Error while")) {
-              val _ = failures.add(message)
-            }
-        } {
-          observing("org.enso.compiler.phase.ImportResolver") { message =>
-            if (message == s"ANALYZE of $main") {
-              if (onGuestThread) {
-                guestParsed.countDown()
-                await(jobTyped)
-              } else if (parsed) stopJob()
-            }
-          } {
-            observing("org.enso.compiler.pass.PassManager") { message =>
-              if (message.startsWith(s"runPassesOnModule[$main@")) {
-                if (onGuestThread) {
-                  val _ = compiledOnGuest.add(message)
-                  if (message.contains("AFTER_STATIC_PASSES")) {
-                    guestDone.countDown()
-                  }
-                } else if (!parsed && jobStopped.getCount > 0) {
-                  stopJob()
-                } else if (
-                  message.contains("AFTER_GLOBAL_TYPES") &&
-                  jobTyped.getCount > 0
-                ) {
-                  jobTyped.countDown()
-                  if (guestParsed.getCount == 0) await(guestDone)
-                }
-              }
-            } {
-              recompute(contextId)
-              jobStopped.await(30, TimeUnit.SECONDS) shouldBe true
-              // the first execution ends, and the guest thread takes what is
-              // next
-              latch.countDown()
-              receiveCompletion(contextId)
-            }
-          }
-        }
-        failures.toArray.toSeq shouldBe empty
-        compiledOnGuest.toArray.toSeq shouldBe empty
-    }
+        val met =
+          encounter(contextId, idMap, parsed = true)(busy.countDown())
+        met.failures shouldBe empty
+        met.compiledOnGuest shouldBe empty
+      } finally busy.countDown()
+  }
 
   // the other half of #1001: the execution aborted is itself compiling its
   // module, on the guest thread, under the lock its job took
@@ -1171,7 +1289,6 @@ class RuntimeAsyncCommandsTest
     val (contents, idMap) = startWaitingProgram(contextId)
     receiveCompletion(contextId)
 
-    val main         = "Enso_Test.Test.Main"
     val guestStopped = new CountDownLatch(1)
     val guestGoes    = new CountDownLatch(1)
     val besideIt     = new ConcurrentLinkedQueue[String]()
@@ -1227,7 +1344,11 @@ class RuntimeAsyncCommandsTest
           )
         )
         recompute(contextId)
-        Thread.sleep(1500)
+        // the abort has come: the job waits on for the compilation, or has let
+        // go of the lock and another one compiles
+        comesToHold(
+          doesJobWaitIn("awaitEnd") || !besideIt.isEmpty || !failures.isEmpty
+        ) shouldBe true
         guestGoes.countDown()
         receiveCompletion(contextId)
       }
