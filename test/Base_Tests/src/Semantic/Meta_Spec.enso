@@ -53,10 +53,9 @@ type Test_Type
     Value x
     No_Value
 
-    ## A function of two arguments as an annotation. Its second parameter is
-       named after an argument of the constructor, as the widget resolver lint
-       asks.
-    adder a (bar = Nothing) = a + bar
+    ## A function of two arguments as an annotation. It does not say it gives a
+       `Widget`, so the widget resolver lint leaves it alone.
+    adder a b = a + b
 
 type Sum_Type
     Variant_A x

@@ -54,18 +54,27 @@ public class ResolverSignatureCheckTest {
 
           misspelt t (rihgt = Nothing) = t
 
+          type Widget
+
+          shadowing t (rihgt = Nothing) = (rihgt = Nothing) -> t
+
           type Helper
               Value
 
-              w t (right = Nothing) = t
+              w t (right = Nothing) -> Widget = t
 
-              misspelt t (rihgt = Nothing) = t
+              misspelt t (rihgt = Nothing) -> Widget = t
 
-              configured flag t = t
+              configured flag t -> Widget = t
 
-              member self t (rihgt = Nothing) = t
+              member self t (rihgt = Nothing) -> Widget = t
 
-              factory (first = 1) (second = 2) = first
+              factory (first = 1) (second = 2) -> Widget = first
+
+              on_line : Widget -> Widget -> Widget
+              on_line t (rihgt = Nothing) = t
+
+              adder a b = a
           """);
     }
     var mod =
@@ -181,7 +190,7 @@ public class ResolverSignatureCheckTest {
         type H
             Value
 
-            misspelt t (rihgt = Nothing) = t
+            misspelt t (rihgt = Nothing) -> Widget = t
 
         @right H.misspelt
         f t right = 0
@@ -226,6 +235,56 @@ public class ResolverSignatureCheckTest {
         """
             + joinOn("(Widget.from Locale)");
     assertThat(warnings(code), is(empty()));
+  }
+
+  @Test
+  public void typeMethodThatDoesNotSayItGivesAWidgetIsNotChecked() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("Helper.adder")), is(empty()));
+  }
+
+  @Test
+  public void typeMethodThatSaysSoOnItsSignatureLineIsChecked() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("Helper.on_line")), hasSize(1));
+  }
+
+  @Test
+  public void typeReachedThroughItsModuleIsChecked() {
+    var imports = "\nimport local.Proj.Helpers\n";
+    assertThat(warnings(imports + joinOn("Helpers.Helper.w")), is(empty()));
+    var found = warnings(imports + joinOn("Helpers.Helper.misspelt"));
+    assertThat(found, hasSize(1));
+    assertThat(found.get(0), containsString("`Helper.misspelt`"));
+  }
+
+  @Test
+  public void annotationThatNamesNoParameterIsNotChecked() {
+    var code =
+        """
+
+        _adder a b = a
+
+        @nope _adder
+        @other (a-> b-> a)
+        @computed ((f-> f) (t-> t))
+        f t right = 0
+
+        type H
+            @nope _adder
+            Value foo
+        """;
+    assertThat(warnings(code), is(empty()));
+  }
+
+  @Test
+  public void repeatedParameterNamesAreNotJudged() {
+    var here = "\n_w t (rihgt = Nothing) = (rihgt = Nothing) -> t\n" + joinOn("_w");
+    assertThat(warnings(here), is(empty()));
+    var there = "\nimport local.Proj.Helpers\n" + joinOn("Helpers.shadowing");
+    assertThat(warnings(there), is(empty()));
+    var lambda = joinOn("(t-> (rihgt = Nothing)-> (rihgt = Nothing)-> t)");
+    assertThat(warnings(lambda), is(empty()));
   }
 
   @Test
