@@ -258,7 +258,7 @@ object Dependencies {
   )
 
   // === Helidon ================================================================
-  val helidonVersion = "4.2.2"
+  val helidonVersion = "4.5.8"
   val helidon = {
     val clientAndSharedDeps = Seq(
       "io.helidon"               % "helidon"                     % helidonVersion,
@@ -278,10 +278,12 @@ object Dependencies {
       "io.helidon.common"        % "helidon-common-types"        % helidonVersion,
       "io.helidon.common"        % "helidon-common-uri"          % helidonVersion,
       "io.helidon.http"          % "helidon-http"                % helidonVersion,
+      "io.helidon.http"          % "helidon-http-http1"          % helidonVersion,
       "io.helidon.http.encoding" % "helidon-http-encoding"       % helidonVersion,
       "io.helidon.http.media"    % "helidon-http-media"          % helidonVersion,
       "io.helidon.logging"       % "helidon-logging-common"      % helidonVersion,
       "io.helidon.logging"       % "helidon-logging-slf4j"       % helidonVersion,
+      "io.helidon.metadata"      % "helidon-metadata"            % helidonVersion,
       "io.helidon.metadata"      % "helidon-metadata-hson"       % helidonVersion,
       "io.helidon.service"       % "helidon-service-metadata"    % helidonVersion,
       "io.helidon.service"       % "helidon-service-registry"    % helidonVersion,
@@ -295,10 +297,12 @@ object Dependencies {
       "io.helidon.webserver"          % "helidon-webserver"                 % helidonVersion,
       "io.helidon.webserver"          % "helidon-webserver-websocket"       % helidonVersion,
       "io.helidon.config"             % "helidon-config"                    % helidonVersion,
+      "io.helidon.config.metadata"    % "helidon-config-metadata"           % helidonVersion,
       "io.helidon.common"             % "helidon-common-security"           % helidonVersion,
       "io.helidon.common.concurrency" % "helidon-common-concurrency-limits" % helidonVersion,
       "io.helidon.common.features"    % "helidon-common-features"           % helidonVersion,
       "io.helidon.common.features"    % "helidon-common-features-api"       % helidonVersion,
+      "io.helidon.common.features"    % "helidon-common-features-metadata"  % helidonVersion,
       "io.helidon.common"             % "helidon-common-task"               % helidonVersion,
       "io.helidon.logging"            % "helidon-logging-slf4j"             % helidonVersion,
       "io.helidon.metrics"            % "helidon-metrics-api"               % helidonVersion
