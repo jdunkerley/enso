@@ -451,7 +451,7 @@ function calculateCorrespondence(
     if (gone.length === 0) return false
     if (gone.some(({ statement }) => isAlike(statement))) return true
     const size = (code: string, ranges: SourceRange[]) =>
-      ranges.reduce((sum, { from, to }) => sum + code.slice(from, to).replace(/s/g, '').length, 0)
+      ranges.reduce((sum, { from, to }) => sum + code.slice(from, to).replace(/\s/g, '').length, 0)
     return keptSize * 2 <= Math.min(size(codeBefore, old.code), size(codeAfter, newCode))
   }
   // The lines in the body of a line come before it: one that is matched is not a line that was put

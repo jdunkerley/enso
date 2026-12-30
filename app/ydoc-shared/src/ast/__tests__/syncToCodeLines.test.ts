@@ -214,6 +214,16 @@ describe('Lines without a name are not taken for one another', () => {
   test('a line deleted next to an edited one, the diff keeping some of each: neither', () =>
     expect(byDiff('foo 1\n    bar 2', 'bor 2')).not.toContain('foo 1 => bor 2'))
 
+  test('a line gone beside an edited one with more than half of its code kept: spaces do not count', () =>
+    expect(
+      byEdits('foo      1 2\n    bar 2', 'foo      8 9', ['1 2', '8 9'], ['\n    bar 2', '']),
+    ).toEqual(['foo      1 2 => foo      8 9']))
+
+  test('a line gone beside an edited one with half of its code kept: the letter s counts', () =>
+    expect(byEdits('foo sss\n    bar 2', 'foo sts', ['sss', 'sts'], ['\n    bar 2', ''])).toEqual([
+      'new => foo sts',
+    ]))
+
   test('a line inserted above an edited one that starts as it does: a diff cannot tell which', () => {
     expect(byDiff('data.sort 1', 'data.filter 5\n    data.sort 2')).toEqual([
       'new => data.filter 5',
