@@ -806,6 +806,138 @@ describe('commitMove', () => {
     })
   })
 
+  /**
+   * `A` and `B` saved, then `A` moved to `target`, outside its repository (`root`), and recorded.
+   * `edit` runs between the saves and the move.
+   */
+  async function moveOut(
+    root: string,
+    versioning: LocalVersioning,
+    target: string,
+    edit = async () => {},
+  ) {
+    const a = path.join(root, 'A')
+    await versioning.commit([a], 'A first')
+    await versioning.commit([path.join(root, 'B')], 'B first')
+    await edit()
+    await fs.rename(a, target)
+    expect(await versioning.commitMove(a, target, 'Moved')).toBeUndefined()
+    return a
+  }
+
+  test('moving a project out of its repository commits the removal there', async () => {
+    await withRepo(async (root, versioning) => {
+      const outside = path.join(path.dirname(root), 'A')
+      await moveOut(root, versioning, outside, async () => {
+        await writeFiles(root, { 'B/src/Main.enso': 'b-edit', 'B/staged.txt': 'staged' })
+        await git(root, 'add', 'B/staged.txt')
+      })
+      expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
+      // Only the project that left: B's changes are as they were, staged or not.
+      expect(await git(root, 'status', '--porcelain', '--', 'B')).toBe(
+        'M B/src/Main.enso\nA  B/staged.txt',
+      )
+      expect(await git(root, 'show', '--name-status', '--format=', 'HEAD')).toBe(
+        'D\tA/package.yaml\nD\tA/src/Main.enso',
+      )
+      expect(await git(root, 'status', '--porcelain', '--', 'A')).toBe('')
+      await expect(fs.access(path.join(outside, 'src', 'Main.enso'))).resolves.toBeUndefined()
+    })
+  })
+
+  test('moving a project between repositories commits the removal in the old one only', async () => {
+    await withRepo(async (root, versioning) => {
+      const other = path.join(path.dirname(root), 'other')
+      await fs.mkdir(other)
+      await versioning.init(other)
+      await moveOut(root, versioning, path.join(other, 'A'))
+      expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
+      expect(await git(other, 'rev-list', '--all')).toBe('')
+      expect(await git(other, 'diff', '--cached', '--name-only')).toBe('')
+    })
+  })
+
+  test('a project moved back keeps its history, and the removal is not one of its versions', async () => {
+    await withRepo(async (root, versioning) => {
+      const outside = path.join(path.dirname(root), 'A')
+      const a = await moveOut(root, versioning, outside)
+      await fs.rename(outside, a)
+      expect(await versioning.commitMove(outside, a, 'Moved back')).toBeUndefined()
+      expect((await versioning.log(a)).map((v) => v.comment)).toEqual(['A first'])
+      expect((await versioning.status(a)).lastVersion?.id).toBe((await versioning.log(a))[0]!.id)
+      await versioning.commit([a], 'A again')
+      expect((await versioning.log(a)).map((v) => v.comment)).toEqual(['A again', 'A first'])
+    })
+  })
+
+  test('nothing is committed when the old repository is not enabled', async () => {
+    await withRepo(async (root, versioning) => {
+      const a = path.join(root, 'A')
+      await versioning.commit([a], 'A first')
+      await versioning.disable(root)
+      const head = await git(root, 'rev-parse', 'HEAD')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
+    })
+  })
+
+  test('no removal is committed while something is still at the old path', async () => {
+    await withRepo(async (root, versioning) => {
+      const a = path.join(root, 'A')
+      await versioning.commit([a], 'A first')
+      const head = await git(root, 'rev-parse', 'HEAD')
+      await writeFiles(root, { 'A/src/Main.enso': 'main = 2\n' })
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.cp(a, outside, { recursive: true })
+      expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
+    })
+  })
+
+  test('a project that is a repository inside the old one is left as it was recorded', async () => {
+    await withRepo(async (root, versioning) => {
+      const a = path.join(root, 'A')
+      await git(a, 'init', '-q')
+      await git(
+        a,
+        '-c',
+        'user.name=T',
+        '-c',
+        'user.email=t@t',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'x',
+      )
+      await git(root, '-c', 'advice.addEmbeddedRepo=false', 'add', '--', 'A')
+      await git(root, 'commit', '-q', '-m', 'A as a submodule')
+      const head = await git(root, 'rev-parse', 'HEAD')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(head)
+    })
+  })
+
+  test('a move out is not a version of the repository-root project either', async () => {
+    await withRepo(async (root, versioning) => {
+      // With this setting git reads `--grep` as plain text.
+      await git(root, 'config', 'grep.patternType', 'fixed')
+      await writeFiles(root, { 'package.yaml': 'name: Root\n' })
+      await versioning.commit([root], 'root first')
+      const a = path.join(root, 'A')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      await versioning.commitMove(a, outside, 'Moved')
+      const log = await versioning.log(root)
+      expect(log.map((v) => v.comment)).toEqual(['root first'])
+      expect((await versioning.status(root)).lastVersion?.id).toBe(log[0]!.id)
+    })
+  })
+
   test('gives up after the timeout, including while finding the repository', async () => {
     await withRepo(async (root, versioning) => {
       const spy = vi.spyOn(versioning, 'repositoryOf').mockReturnValue(new Promise(() => {}))
