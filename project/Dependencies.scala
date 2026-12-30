@@ -461,7 +461,7 @@ object Dependencies {
   )
 
   // === JLine ==================================================================
-  val jlineVersion = "3.26.3"
+  val jlineVersion = "4.7.1"
   val jlineNative = Seq(
     "org.jline" % "jline-native" % jlineVersion
   )

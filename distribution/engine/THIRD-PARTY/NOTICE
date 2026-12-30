@@ -528,22 +528,22 @@ Copyright notices related to this dependency can be found in the directory `org.
 
 'jline-native', licensed under the The BSD License, is distributed with the engine.
 The license file can be found at `licenses/BSD-3-Clause`.
-Copyright notices related to this dependency can be found in the directory `org.jline.jline-native-3.26.3`.
+Copyright notices related to this dependency can be found in the directory `org.jline.jline-native-4.7.1`.
 
 
 'jline-reader', licensed under the The BSD License, is distributed with the engine.
 The license file can be found at `licenses/BSD-3-Clause`.
-Copyright notices related to this dependency can be found in the directory `org.jline.jline-reader-3.26.3`.
+Copyright notices related to this dependency can be found in the directory `org.jline.jline-reader-4.7.1`.
 
 
 'jline-terminal', licensed under the The BSD License, is distributed with the engine.
 The license file can be found at `licenses/BSD-3-Clause`.
-Copyright notices related to this dependency can be found in the directory `org.jline.jline-terminal-3.26.3`.
+Copyright notices related to this dependency can be found in the directory `org.jline.jline-terminal-4.7.1`.
 
 
 'jline-terminal-jni', licensed under the The BSD License, is distributed with the engine.
 The license file can be found at `licenses/BSD-3-Clause`.
-Copyright notices related to this dependency can be found in the directory `org.jline.jline-terminal-jni-3.26.3`.
+Copyright notices related to this dependency can be found in the directory `org.jline.jline-terminal-jni-4.7.1`.
 
 
 'org-netbeans-modules-sampler', licensed under the The Apache Software License, Version 2.0, is distributed with the engine.
