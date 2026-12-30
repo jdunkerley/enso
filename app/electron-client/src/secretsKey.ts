@@ -17,6 +17,11 @@
  * along. {@link SecretsKeySource.keychainUnavailable} records it, Settings then says so instead of
  * offering a reset, and {@link SecretsKeySource.assertKeychainReadable} stops a reset, which would
  * delete the secrets file and an item nobody could read.
+ *
+ * An item that was read and is not a key is another thing: {@link SecretsKeySource.keyDamaged}.
+ * Nothing is wrong with the keychain, and nothing will make those characters a key, so Settings
+ * offers a reset, behind a warning. Only a successful read of such an item says so: whatever fails
+ * before that counts as unreadable. No part of an item's value is shown or logged.
  */
 import { randomBytes } from 'node:crypto'
 import { decodeKey, encodeKey, keyId, type LocalSecrets } from 'project-manager-shim/localSecrets'
@@ -24,6 +29,14 @@ import { decodeKey, encodeKey, keyId, type LocalSecrets } from 'project-manager-
 /** Why a reset is refused while the keychain cannot be read. */
 export const RESET_BLOCKED_BY_KEYCHAIN =
   'Your keychain could not be read, so your secrets cannot be reset. Unlock it or restart Enso.'
+
+/**
+ * Why a reset is refused when the keychain holds a usable key after all, say one restored from a
+ * backup meanwhile. The GUI recognises it with `isSecretsKeyReadableAgain` in
+ * `app/gui/src/electronApi.ts` (keep the two in step).
+ */
+export const RESET_BLOCKED_BY_READABLE_KEY =
+  'Your secrets key can be read now, so nothing was reset.'
 
 /** The keychain account of the master key. The service is always `Enso`. */
 export const SECRETS_KEY_ACCOUNT = 'secrets-key'
@@ -75,6 +88,7 @@ export class SecretsKeySource {
   readonly #options: SecretsKeySourceOptions
   #key: Buffer | null = null
   #keychainUnavailable = false
+  #keyDamaged = false
 
   /** Read `ENSO_SECRETS_KEY`; an invalid value is reported and leaves the key unset. */
   constructor(options: SecretsKeySourceOptions) {
@@ -97,6 +111,7 @@ export class SecretsKeySource {
    */
   async initialise(): Promise<void> {
     if (this.fromEnvironment) return
+    this.#keyDamaged = false
     try {
       await this.#readOrCreate()
       this.#keychainUnavailable = false
@@ -112,6 +127,14 @@ export class SecretsKeySource {
    */
   get keychainUnavailable(): boolean {
     return this.#keychainUnavailable
+  }
+
+  /**
+   * Whether the last {@link initialise} read a `secrets-key` item that is not a key. Never true
+   * while the keychain is unavailable, or when the key comes from `ENSO_SECRETS_KEY`.
+   */
+  get keyDamaged(): boolean {
+    return this.#keyDamaged
   }
 
   /** Throw {@link RESET_BLOCKED_BY_KEYCHAIN} if the keychain could not be read. */
@@ -132,7 +155,12 @@ export class SecretsKeySource {
     }
     const stored = entry.getPassword()
     if (stored != null && stored !== '') {
-      this.#key = decodeKey(stored)
+      this.#key = keyOrNull(stored)
+      if (this.#key == null) {
+        this.#keyDamaged = true
+        // Without the item, or the decoder's words about it.
+        console.error('The secrets key in the keychain is damaged: it is not a 32-byte key.')
+      }
       return
     }
     if (await this.#options.fileHasSecrets()) {
@@ -275,6 +303,32 @@ export class SecretsKeySource {
    * old key, and start-up deletes `-next`. A crash after 3 leaves the file under `-next`'s key, and
    * start-up promotes it (`#recoverRotation`, which compares the file's `keyId`). */
 
+  /**
+   * Before a reset deletes the secrets: read the keychain again, writing nothing, and throw if it
+   * cannot be read ({@link RESET_BLOCKED_BY_KEYCHAIN}), or holds a key the reset was not offered
+   * for: one that fits the file, or any at all where there was none to use
+   * ({@link RESET_BLOCKED_BY_READABLE_KEY}). Call it holding the secrets file's lock.
+   * @param fileKeyId - The `keyId` the file was written with.
+   */
+  async assertStillLost(fileKeyId: () => Promise<string | null>): Promise<void> {
+    if (this.fromEnvironment) return
+    let stored: string | null
+    let pending: string | null
+    try {
+      stored = (await this.#options.entry(SECRETS_KEY_ACCOUNT)).getPassword()
+      pending = (await this.#options.entry(SECRETS_KEY_NEXT_ACCOUNT)).getPassword()
+    } catch {
+      // Without the keychain's own message.
+      throw new Error(RESET_BLOCKED_BY_KEYCHAIN)
+    }
+    const id = await fileKeyId()
+    const fits = (key: Buffer | null) => key != null && keyId(key) === id
+    const found = keyOrNull(stored)
+    if ((found != null && this.#key == null) || fits(found) || fits(keyOrNull(pending))) {
+      throw new Error(RESET_BLOCKED_BY_READABLE_KEY)
+    }
+  }
+
   /** The key, or null; never creates one. */
   current(): Buffer | null {
     return this.#key
@@ -296,6 +350,7 @@ export class SecretsKeySource {
     const entry = await this.#options.entry(SECRETS_KEY_ACCOUNT)
     entry.deletePassword()
     this.#key = null
+    this.#keyDamaged = false
     const nextEntry = await this.#options.entry(SECRETS_KEY_NEXT_ACCOUNT)
     nextEntry.deletePassword()
   }
@@ -339,8 +394,9 @@ export function rotateSecretsKey(options: SecretsActionOptions): Promise<void> {
 }
 
 /**
- * `secrets.reset`: delete the file and the key, then create a new key, unless an engine is running
- * or the keychain could not be read.
+ * `secrets.reset`: delete the file and the key, then create a new key, unless an engine is running,
+ * the keychain cannot be read, or the key can be used after all. The last two are looked at again
+ * with the file's lock held, just before the file goes.
  */
 export function resetSecrets(options: SecretsActionOptions): Promise<void> {
   return queued(async () => {
@@ -348,9 +404,17 @@ export function resetSecrets(options: SecretsActionOptions): Promise<void> {
     // Before the file goes: a keychain that could not be read may hold the right key.
     options.keySource.assertKeychainReadable()
     try {
-      await options.store.reset()
+      await options.store.reset(() =>
+        options.keySource.assertStillLost(() => options.store.fileKeyId()),
+      )
       await options.keySource.forget()
       await options.keySource.initialise()
+    } catch (error) {
+      // The keychain may not be what it was: take up what it holds now, so that Settings shows it.
+      await options.keySource
+        .initialise()
+        .catch(() => console.error('The secrets key could not be read again after a refusal.'))
+      throw error
     } finally {
       await options.afterKeyChange?.()
     }
@@ -403,5 +467,15 @@ function storedKeyEquals(stored: string | null, key: Buffer): boolean {
     return decodeKey(stored).equals(key)
   } catch {
     return false
+  }
+}
+
+/** The key `stored` holds, or `null` when it is not one. */
+function keyOrNull(stored: string | null): Buffer | null {
+  if (stored == null || stored === '') return null
+  try {
+    return decodeKey(stored)
+  } catch {
+    return null
   }
 }

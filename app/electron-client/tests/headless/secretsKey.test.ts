@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   lazyKeyringEntries,
   RESET_BLOCKED_BY_KEYCHAIN,
+  RESET_BLOCKED_BY_READABLE_KEY,
   resetSecrets,
   retrySecretsKey,
   rotateSecretsKey,
@@ -192,19 +193,75 @@ describe('SecretsKeySource', () => {
   })
 
   test.each([
-    ['not base64url', 'not a key!'],
+    ['not base64url', 'hunter2 is not a key!'],
     ['the wrong length', encodeKey(randomBytes(16))],
-  ])('a stored item that is %s is never overwritten', async (_, stored) => {
+    ['blank', '   '],
+  ])('a stored item that is %s is damaged, left as it is and never logged', async (_, stored) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const keyring = new FakeKeyring()
     keyring.items.set('secrets-key', stored)
-    const keySource = source(keyring)
-    const error = await rejection(keySource.initialise())
-    expect(error).toBeInstanceOf(Error)
-    // The message start-up logs must not carry the item.
-    expect(String(error)).not.toContain(stored)
+    for (const fileHasSecrets of [true, false]) {
+      const keySource = source(keyring, { fileHasSecrets })
+      await keySource.initialise()
+      expect(keySource.keyDamaged).toBe(true)
+      expect(keySource.keychainUnavailable).toBe(false)
+      expect(keySource.current()).toBeNull()
+      expect(keySource.exportKey()).toBeNull()
+    }
     expect(keyring.setPassword).not.toHaveBeenCalled()
     expect(keyring.items.get('secrets-key')).toBe(stored)
-    expect(keySource.current()).toBeNull()
+    expect(logged).toHaveBeenCalled()
+    if (stored.trim() !== '') expect(String(logged.mock.calls)).not.toContain(stored)
+    logged.mockRestore()
+  })
+
+  const locked = () => {
+    throw new Error('The keychain is locked.')
+  }
+
+  /* Whatever goes wrong short of reading an item that is not a key is "unreadable": the secrets
+   * may be fine, so nothing must offer to delete them. */
+  test.each([
+    ['cannot be read: locked, ambiguous or not text', (k: FakeKeyring) => (k.getPassword = locked)],
+    ['refuses a write', (k: FakeKeyring) => k.setPassword.mockImplementation(locked)],
+  ])('a keychain that %s is unavailable, not damaged', async (_, breakIt) => {
+    const keyring = new FakeKeyring()
+    breakIt(keyring)
+    const keySource = source(keyring)
+    await rejection(keySource.initialise())
+    expect(keySource.keychainUnavailable).toBe(true)
+    expect(keySource.keyDamaged).toBe(false)
+  })
+
+  test('a keychain module that fails to load is unavailable, not damaged', async () => {
+    const keySource = new SecretsKeySource({
+      env: {},
+      entry: lazyKeyringEntries(() => Promise.reject(new Error('Cannot find module'))),
+      fileKeyId: async () => null,
+      fileHasSecrets: async () => true,
+    })
+    await rejection(keySource.initialise())
+    expect(keySource.keychainUnavailable).toBe(true)
+    expect(keySource.keyDamaged).toBe(false)
+  })
+
+  test('a damaged item is found by Try again, and forgotten once it is repaired', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const keyring = new FakeKeyring()
+    const realGetPassword = keyring.getPassword
+    keyring.items.set('secrets-key', 'damaged')
+    keyring.getPassword = locked
+    const keySource = source(keyring, { fileHasSecrets: true })
+    await rejection(keySource.initialise())
+    keyring.getPassword = realGetPassword
+    await retrySecretsKey({ keySource })
+    expect(keySource.keyDamaged).toBe(true)
+    expect(keySource.keychainUnavailable).toBe(false)
+    keyring.items.set('secrets-key', encodeKey(randomBytes(32)))
+    await keySource.initialise()
+    expect(keySource.keyDamaged).toBe(false)
+    expect(keySource.current()).not.toBeNull()
+    vi.restoreAllMocks()
   })
 })
 
@@ -388,6 +445,12 @@ describe('rotation', () => {
     keySource = newSource()
     await keySource.initialise()
     return keySource
+  }
+
+  /** A start with a keychain key the file was not written with, which Reset is offered for. */
+  async function withAnotherKey() {
+    keyring.items.set('secrets-key', encodeKey(randomBytes(32)))
+    await restart()
   }
 
   test('a full rotation leaves one keychain item and a readable file', async () => {
@@ -593,6 +656,7 @@ describe('rotation', () => {
   })
 
   test('a reset and a rotation at once do not interleave', async () => {
+    await withAnotherKey()
     const options = { keySource, store, hasRunningProjects: async () => false }
     const results = await Promise.allSettled([resetSecrets(options), rotateSecretsKey(options)])
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
@@ -724,6 +788,105 @@ describe('rotation', () => {
     expect(await fs.readFile(file, 'utf8')).toBe(before)
   })
 
+  describe('reset of a lost key', () => {
+    let original: string
+    let before: string
+
+    const reset = () => resetSecrets({ keySource, store, hasRunningProjects: async () => false })
+
+    /** A start with `item` where the key was (`null`: no item). */
+    async function lose(item: string | null) {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      original = keyring.items.get('secrets-key')!
+      before = await fs.readFile(file, 'utf8')
+      if (item == null) keyring.items.delete('secrets-key')
+      else keyring.items.set('secrets-key', item)
+      await restart()
+    }
+
+    async function expectNothingDeleted() {
+      expect(await fs.readFile(file, 'utf8')).toBe(before)
+      expect(keySource.keyDamaged).toBe(false)
+    }
+
+    test.each([
+      ['damaged', 'damaged'],
+      ['missing', null],
+    ])('a %s key: the file and item go, and a new key is made', async (_, item) => {
+      await lose(item)
+      await reset()
+      await expect(fs.access(file)).rejects.toThrow()
+      expect(keySource.keyDamaged).toBe(false)
+      expect(keyring.items.get('secrets-key')).toBe(encodeKey(keySource.current()!))
+      expect(keyring.items.get('secrets-key')).not.toBe(original)
+    })
+
+    test.each([
+      ['damaged', 'damaged'],
+      ['missing', null],
+    ])('a %s key that has been restored is refused, and taken up', async (_, item) => {
+      await lose(item)
+      keyring.items.set('secrets-key', original)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expectNothingDeleted()
+      expect(encodeKey(keySource.current()!)).toBe(original)
+      expect(keyring.items.get('secrets-key')).toBe(original)
+    })
+
+    test('a damaged key replaced by another one is refused too, to be asked again', async () => {
+      await lose('damaged')
+      const another = encodeKey(randomBytes(32))
+      keyring.items.set('secrets-key', another)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expectNothingDeleted()
+      expect(keyring.items.get('secrets-key')).toBe(another)
+    })
+
+    test('a wrong key that has been put right is refused', async () => {
+      await lose(encodeKey(randomBytes(32)))
+      keyring.items.set('secrets-key', original)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expectNothingDeleted()
+    })
+
+    test('a pending item that fits the file refuses it', async () => {
+      await lose('damaged')
+      keyring.items.set('secrets-key-next', original)
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      // The pending key is promoted, as at a start.
+      expect(keyring.items.get('secrets-key')).toBe(original)
+      await expectNothingDeleted()
+    })
+
+    test('a keychain that can no longer be read refuses it', async () => {
+      await lose('damaged')
+      const realGetPassword = keyring.getPassword
+      keyring.getPassword = () => {
+        throw new Error('The keychain is locked.')
+      }
+      await expect(reset()).rejects.toThrow(RESET_BLOCKED_BY_KEYCHAIN)
+      expect(keySource.keychainUnavailable).toBe(true)
+      expect(await fs.readFile(file, 'utf8')).toBe(before)
+      keyring.getPassword = realGetPassword
+      expect(keyring.items.get('secrets-key')).toBe('damaged')
+    })
+
+    /* The interleaving: the reset is asked for, waits for the file's lock, and the key is restored
+     * meanwhile. So the look has to be made under the lock. */
+    test('a key restored while the reset waits for the lock is seen', async () => {
+      await lose('damaged')
+      const lock = `${file}.lock`
+      await fs.writeFile(lock, 'another writer')
+      const result = reset()
+      result.catch(() => undefined)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      keyring.items.set('secrets-key', original)
+      await fs.rm(lock)
+      await expect(result).rejects.toThrow(RESET_BLOCKED_BY_READABLE_KEY)
+      await expectNothingDeleted()
+    })
+  })
+
   describe('while a project is running', () => {
     test('rotateSecretsKey refuses, and changes nothing', async () => {
       const oldKey = keySource.current()!
@@ -770,6 +933,7 @@ describe('rotation', () => {
     })
 
     test('resetSecrets deletes the file and the key, then creates a new key', async () => {
+      await withAnotherKey()
       const oldKey = keySource.current()!
       await resetSecrets({ keySource, store, hasRunningProjects: async () => false })
       await expect(fs.access(file)).rejects.toThrow()
@@ -788,7 +952,8 @@ describe('rotation', () => {
       }
       await rotateSecretsKey(options)
       expect(afterKeyChange).toHaveBeenCalledOnce()
-      await resetSecrets(options)
+      await withAnotherKey()
+      await resetSecrets({ ...options, keySource })
       expect(afterKeyChange).toHaveBeenCalledTimes(2)
     })
 

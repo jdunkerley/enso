@@ -370,7 +370,64 @@ describe('status', () => {
   })
 })
 
+describe('a damaged key', () => {
+  const damaged = () =>
+    new LocalSecrets({ filePath: file, getKey: () => null, isKeyDamaged: () => true })
+  const MESSAGE =
+    'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
+    'Repair or restore the key, or reset your secrets in Settings.'
+
+  test('is its own state, with secrets or without', async () => {
+    expect(await damaged().status()).toEqual({ state: 'damaged' })
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    expect(await damaged().status()).toEqual({ state: 'damaged' })
+    expect((await damaged().list()).map((s) => s.name)).toEqual(['a'])
+  })
+
+  test('gives way to a keychain that cannot be read, and to a file that cannot', async () => {
+    const both = new LocalSecrets({
+      filePath: file,
+      getKey: () => null,
+      isKeyDamaged: () => true,
+      isKeyUnavailable: () => true,
+    })
+    expect(await both.status()).toEqual({ state: 'unavailable' })
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, JSON.stringify({ version: 2, secrets: {} }))
+    // A newer Enso's secrets: nothing here may offer to reset them.
+    await expectKind(damaged().status(), 'NEWER_VERSION')
+  })
+
+  test('refuses writes with why, and leaves the file', async () => {
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    const before = await fs.readFile(file, 'utf8')
+    for (const call of [
+      () => damaged().create('c', 'd'),
+      () => damaged().update('a', 'd'),
+      () => damaged().delete('a'),
+    ]) {
+      await expectKind(call(), 'DAMAGED_KEY')
+      await expect(call()).rejects.toThrow(MESSAGE)
+    }
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+  })
+})
+
 describe('reset and fileKeyId', () => {
+  test('a reset looks before it deletes, under the lock, and a refusal keeps the file', async () => {
+    const store = storeFor(FIXTURE_KEY)
+    await store.create('a', 'b')
+    let lockedDuringCheck: boolean | undefined
+    await expect(
+      store.reset(async () => {
+        lockedDuringCheck = (await fs.readdir(path.dirname(file))).includes('secrets.json.lock')
+        throw new Error('not now')
+      }),
+    ).rejects.toThrow('not now')
+    expect(lockedDuringCheck).toBe(true)
+    expect((await store.list()).map((s) => s.name)).toEqual(['a'])
+  })
+
   test('fileKeyId reads the id; reset deletes the file', async () => {
     const store = storeFor(FIXTURE_KEY)
     expect(await store.fileKeyId()).toBeNull()

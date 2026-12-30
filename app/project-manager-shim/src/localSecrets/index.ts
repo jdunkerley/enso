@@ -27,7 +27,7 @@ const TEMPORARY_MAX_AGE_MILLIS = 30_000
 const MAX_NAME_LENGTH = 200
 
 export type SecretsErrorKind =
-  'NOT_FOUND' | 'LOCKED' | 'WRONG_KEY' | 'ALREADY_EXISTS' | 'NEWER_VERSION'
+  'NOT_FOUND' | 'LOCKED' | 'DAMAGED_KEY' | 'WRONG_KEY' | 'ALREADY_EXISTS' | 'NEWER_VERSION'
 
 /** A failure with a kind shared with the Java store. */
 export class LocalSecretsError extends Error {
@@ -48,6 +48,13 @@ const locked = () =>
   new LocalSecretsError(
     'LOCKED',
     'Local secrets are locked: set ENSO_SECRETS_KEY or use Enso on the desktop where they were created.',
+  )
+/** The error for a store whose key is there but is not a key; the engine's says the same. */
+const damagedKey = () =>
+  new LocalSecretsError(
+    'DAMAGED_KEY',
+    'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
+      'Repair or restore the key, or reset your secrets in Settings.',
   )
 /** The error for a file or value made with another key. */
 const wrongKey = () =>
@@ -73,6 +80,8 @@ export type LocalSecretsStatus =
    * same as `missing`: the key may well be there, so nothing may be reset.
    */
   | { readonly state: 'unavailable' }
+  /** The keychain was read, and what it holds for the key is not a key. */
+  | { readonly state: 'damaged' }
   /** Secrets under another key. */
   | { readonly state: 'wrong' }
 
@@ -81,6 +90,8 @@ export interface LocalSecretsOptions {
   readonly getKey: () => Buffer | null
   /** Whether the key's source (the keychain) could not be read; `status()` then says so. */
   readonly isKeyUnavailable?: () => boolean
+  /** Whether the key's source holds something that is not a key. */
+  readonly isKeyDamaged?: () => boolean
   readonly now?: () => Date
 }
 
@@ -159,6 +170,7 @@ export class LocalSecrets {
   readonly #filePath: string
   readonly #getKey: () => Buffer | null
   readonly #isKeyUnavailable: () => boolean
+  readonly #isKeyDamaged: () => boolean
   readonly #now: () => Date
 
   /**
@@ -168,6 +180,7 @@ export class LocalSecrets {
     this.#filePath = options.filePath
     this.#getKey = options.getKey
     this.#isKeyUnavailable = options.isKeyUnavailable ?? (() => false)
+    this.#isKeyDamaged = options.isKeyDamaged ?? (() => false)
     this.#now = options.now ?? (() => new Date())
     registerTestReader(this, (name) => this.#readValue(name))
   }
@@ -235,6 +248,8 @@ export class LocalSecrets {
   async status(): Promise<LocalSecretsStatus> {
     if (this.#getKey() == null && this.#isKeyUnavailable()) return { state: 'unavailable' }
     const { root, key } = await this.#readWithKey()
+    // Before `empty`: with no secrets either, nothing can be saved until the key is reset.
+    if (key == null && this.#isKeyDamaged()) return { state: 'damaged' }
     if (root == null || Object.keys(secretsOf(root)).length === 0) return { state: 'empty' }
     if (key == null) return { state: 'missing' }
     if (keyId(key) !== root.keyId) return { state: 'wrong' }
@@ -291,9 +306,13 @@ export class LocalSecrets {
     })
   }
 
-  /** Delete the file, and any temporary files. Only Electron main calls this (never over HTTP). */
-  async reset(): Promise<void> {
+  /**
+   * Delete the file, and any temporary files. Only Electron main calls this (never over HTTP).
+   * @param check - Run holding the lock, before anything is deleted; what it throws stops it.
+   */
+  async reset(check?: () => Promise<void>): Promise<void> {
     await this.#withLock(async (assertHeld) => {
+      await check?.()
       await assertHeld()
       await fs.rm(this.#filePath, { force: true })
       await this.#removeTemporaryFiles(0)
@@ -331,7 +350,7 @@ export class LocalSecrets {
 
   async #readValue(name: string): Promise<string> {
     const { root, key } = await this.#readWithKey()
-    if (key == null) throw locked()
+    if (key == null) throw this.#noKey()
     const entry = root == null ? undefined : getOwn(secretsOf(root), name)
     if (root == null || !isRecord(entry)) throw notFound(name)
     if (keyId(key) !== root.keyId) throw wrongKey()
@@ -340,6 +359,11 @@ export class LocalSecrets {
     } catch {
       throw wrongKey()
     }
+  }
+
+  /** The error for a write or read with no key. */
+  #noKey() {
+    return this.#isKeyDamaged() ? damagedKey() : locked()
   }
 
   /** Read the file as parsed, or `null` when it does not exist. Refuses a newer version. */
@@ -375,7 +399,7 @@ export class LocalSecrets {
     await this.#withLock(async (assertHeld) => {
       // Read the key under the lock: a rotation ahead of this write may have replaced it.
       const key = this.#getKey()
-      if (key == null) throw locked()
+      if (key == null) throw this.#noKey()
       const now = timestamp(this.#now())
       let root = await this.#readRoot()
       if (root == null) {
