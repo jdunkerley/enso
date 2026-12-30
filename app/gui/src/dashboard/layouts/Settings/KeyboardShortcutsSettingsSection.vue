@@ -75,6 +75,7 @@ function resetAll() {
   void modals.ask(ConfirmDeleteModal, {
     actionText: getText('resetAllKeyboardShortcuts'),
     actionButtonLabel: getText('resetAll'),
+    losesData: true,
     onConfirm: () => {
       inputBindings.resetAll()
     },

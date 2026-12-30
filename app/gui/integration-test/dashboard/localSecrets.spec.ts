@@ -11,10 +11,10 @@ const section = (page: Page) => page.getByTestId('local-secrets-section')
 // As in the desktop app, which has the key.
 test.use({ secretsApi: true })
 
-async function screenshot(page: Page, name: string) {
+async function screenshot(page: Page, name: string, of = section(page)) {
   const dir = process.env.PR_SCREENSHOT_DIR
   if (!dir) return
-  await section(page).screenshot({ path: `${dir}/${name}.png`, animations: 'disabled' })
+  await of.screenshot({ path: `${dir}/${name}.png`, animations: 'disabled' })
 }
 
 test.describe('a key over a year old', () => {
@@ -38,6 +38,31 @@ test.describe('a key over a year old', () => {
     await expect(page.getByTestId('toast-host').getByText(TEXT.secretsKeyRotated)).toBeVisible()
     await expect(section(page).getByText(TEXT.secretsKeyOld)).toHaveCount(0)
     await expect(section(page).getByText('db-password')).toBeVisible()
+  })
+})
+
+test.describe('a key that is not there', () => {
+  test.use({
+    setupApi: {
+      local: (api) => {
+        api.secrets.names = ['db-password']
+        api.secrets.keyMissing = true
+      },
+    },
+  })
+
+  test('is not reset by Enter on the confirmation', async ({ drivePage, page }) => {
+    await drivePage
+    await page.keyboard.press('ControlOrMeta+,')
+    await section(page).getByRole('button', { name: TEXT.secretsReset }).click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog.getByRole('button', { name: TEXT.cancel })).toBeFocused()
+    await screenshot(page, 'reset-confirm', dialog)
+
+    await page.keyboard.press('Enter')
+
+    await expect(dialog).toHaveCount(0)
+    await expect(section(page).getByText(TEXT.secretsKeyMissing)).toBeVisible()
   })
 })
 

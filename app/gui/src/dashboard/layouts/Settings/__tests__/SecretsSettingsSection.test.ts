@@ -217,6 +217,8 @@ describe('SecretsSettingsSection', () => {
     await user.click(button(getText('delete'), row('x')))
     await vi.waitFor(dialog)
     expect(dialog().textContent).toContain(getText('secretsDeleteActionText', 'x'))
+    // The value is lost for good, so Enter must not be enough.
+    expect(document.activeElement).toBe(button(getText('cancel'), dialog()))
     expect(fake.deleteLocalSecret).not.toHaveBeenCalled()
     await user.click(button(getText('delete'), dialog()))
     await flushPromises()
@@ -285,6 +287,7 @@ describe('SecretsSettingsSection', () => {
     const user = userEvent.setup()
     await user.click(button(getText('secretsReset')))
     await vi.waitFor(dialog)
+    expect(document.activeElement).toBe(button(getText('cancel'), dialog()))
     expect(fake.reset).not.toHaveBeenCalled()
     await user.click(button(getText('secretsReset'), dialog()))
     await flushPromises()
@@ -398,6 +401,8 @@ describe('SecretsSettingsSection', () => {
       await user.click(button(getText('secretsRotateKey')))
       await vi.waitFor(dialog)
       expect(dialog().textContent).toContain(getText('secretsRotateActionText'))
+      // Rotating loses nothing, so the confirm button keeps the focus.
+      expect(document.activeElement).toBe(button(getText('secretsRotateKey'), dialog()))
       expect(fake.rotate).not.toHaveBeenCalled()
       const calls = fake.secretsStatus.mock.calls.length
       await user.click(button(getText('secretsRotateKey'), dialog()))

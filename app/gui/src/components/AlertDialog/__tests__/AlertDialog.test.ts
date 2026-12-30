@@ -47,6 +47,25 @@ describe('AlertDialog', () => {
     expect(byTestId('alert-dialog-cancel')).toBeNull()
   })
 
+  test('opens with the focus on the confirm button', async () => {
+    setup({})
+    await flushPromises()
+    expect(document.activeElement).toBe(byTestId('alert-dialog-confirm'))
+  })
+
+  test('with `losesData`, opens with the focus on Cancel, and confirming still works', async () => {
+    const onConfirm = vi.fn()
+    setup({ losesData: true, onConfirm })
+    await flushPromises()
+    expect(document.activeElement).toBe(byTestId('alert-dialog-cancel'))
+    const user = userEvent.setup()
+    await user.tab()
+    expect(document.activeElement).toBe(byTestId('alert-dialog-confirm'))
+    await user.keyboard('{Enter}')
+    await flushPromises()
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
+
   test('a failed answer stays open, shows why under the buttons, and may be tried again', async () => {
     const onConfirm = vi.fn().mockRejectedValueOnce(new Error('The server said no.'))
     const open = setup({ onConfirm })
