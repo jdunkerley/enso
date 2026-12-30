@@ -43,8 +43,10 @@ read or edited without panning.
   4 px gap. The value is the same widget as on the closed node.
 - The ＋ that adds a hidden argument has a row of its own at the end, and it is
   there whether or not the node is selected: selecting a node must not change
-  its height, which would push its neighbours. For the same reason the handles
-  and remove buttons of a list only fade in; their space is always kept.
+  its height, which would push its neighbours. For the same reason the arguments
+  a closed node shows only while selected (`selected` in the method's front
+  matter) always have their row, and the handles and remove buttons of a list
+  only fade in, with their space always kept.
 - A text or table editor makes its row as tall as it needs. A height the user
   gave the node by dragging its bottom edge applies on one line only: in rows
   the node fits its content, has no resize handle, and gets that height back on
