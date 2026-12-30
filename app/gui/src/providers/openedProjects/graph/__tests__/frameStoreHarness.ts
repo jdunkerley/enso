@@ -144,7 +144,6 @@ function staticModule(
     getMethodAst: () => Ok(func),
     setWidgetMetadata: (id: Ast.AstId, key: string, metadata: unknown) =>
       mod.tryGet(id)?.setWidgetMetadata(key, metadata),
-    deleteWidgetMetadata: (id: Ast.AstId, key: string) => mod.tryGet(id)?.deleteWidgetMetadata(key),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
     undoManager: { holdStep: () => () => {} },
@@ -216,7 +215,6 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
     },
     setWidgetMetadata: (id: Ast.AstId, key: string, metadata: unknown) =>
       mod.tryGet(id)?.setWidgetMetadata(key, metadata),
-    deleteWidgetMetadata: (id: Ast.AstId, key: string) => mod.tryGet(id)?.deleteWidgetMetadata(key),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
   }

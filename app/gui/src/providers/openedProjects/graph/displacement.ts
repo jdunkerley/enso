@@ -34,12 +34,14 @@ export interface NodeChange {
   position?: Vec2
   /** The size of the node's function frame: opened (a size) or closed (`undefined`). */
   frame?: Vec2 | undefined
+  /** The node's size without its visualization: its arguments put in rows or on one line. */
+  bare?: Vec2
 }
 
 export interface DisplacementDeps {
   /** Every node of the current graph, as it is before the change being laid out. */
   nodes(): Iterable<DisplacementNode>
-  /** The node's measured size without its visualization. */
+  /** The node's size without its visualization, as the graph is laid out for it. */
   bareSize(id: NodeId): Vec2 | undefined
   /** The node's `displaced` metadata, read from `edit` when given. */
   readDisplaced(
@@ -103,7 +105,7 @@ export function createDisplacement(deps: DisplacementDeps) {
       const position = update?.position ?? node.position
       const vis = update && 'vis' in update ? update.vis : node.vis
       const frame = update && 'frame' in update ? update.frame : node.frame
-      const box = measured ? nodeBox(position, bare, vis, frame) : undefined
+      const box = measured ? nodeBox(position, update?.bare ?? bare, vis, frame) : undefined
       nodes.push({
         id: node.id,
         pos: { x: position.x, y: position.y },
@@ -116,8 +118,10 @@ export function createDisplacement(deps: DisplacementDeps) {
     return { nodes, oldBoxes, present }
   }
 
-  function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule) {
-    for (const [id, placement] of relayout(nodes, changes)) {
+  /** Returns whether anything was written. */
+  function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule): boolean {
+    const placements = relayout(nodes, changes)
+    for (const [id, placement] of placements) {
       deps.write(
         id as NodeId,
         {
@@ -127,19 +131,20 @@ export function createDisplacement(deps: DisplacementDeps) {
         edit,
       )
     }
+    return placements.size > 0
   }
 
   /**
    * Lay out around nodes that are about to change. Call this before writing the change. With
    * `adds` false the nodes were moved by hand: what they pushed is released and nothing new is
    * pushed. A node already gone from the graph (removed by undo or another client while its frame
-   * was open) is a removal: what it pushed is released.
+   * was open) is a removal: what it pushed is released. Returns whether that wrote anything.
    */
   function afterChange(
     updates: ReadonlyMap<NodeId, NodeChange>,
     adds: boolean,
     edit?: MutableModule,
-  ) {
+  ): boolean {
     const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
     const changes = [...updates.keys()]
       .flatMap((id): Change[] => {
@@ -149,7 +154,7 @@ export function createDisplacement(deps: DisplacementDeps) {
       })
       // Top to bottom, so the result does not depend on the order of a selection.
       .sort((a, b) => a.old.top - b.old.top)
-    apply(nodes, changes, edit)
+    return apply(nodes, changes, edit)
   }
 
   return {

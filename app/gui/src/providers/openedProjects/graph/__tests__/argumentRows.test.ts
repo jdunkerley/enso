@@ -43,10 +43,8 @@ test('a nested call is open only when saved so; anything malformed is closed', (
     call.setWidgetMetadata(ARGUMENT_ROWS_KEY, malformed)
     expect(savedCallOpen(call)).toBe(false)
   }
-  call.setWidgetMetadata(ARGUMENT_ROWS_KEY, { open: true })
-  call.deleteWidgetMetadata(ARGUMENT_ROWS_KEY)
+  call.setWidgetMetadata(ARGUMENT_ROWS_KEY, { open: false })
   expect(savedCallOpen(call)).toBe(false)
-  expect(call.widgetsMetadata().has(ARGUMENT_ROWS_KEY)).toBe(false)
 })
 
 test.each([

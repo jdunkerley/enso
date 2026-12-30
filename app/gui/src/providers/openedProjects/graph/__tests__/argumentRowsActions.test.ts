@@ -131,7 +131,7 @@ test('opening a node that is open writes nothing', async () => {
   expect(undo.undoStack).toHaveLength(steps)
 })
 
-test('a nested call saves its state only while it is open', async () => {
+test('a nested call saves its state once it was opened, and undo brings each back', async () => {
   const { store, undo, nodeId, id, callMetadata } = setup()
   store.setCallRows(nodeId('joined'), id('nested'), true)
   await nextTick()
@@ -139,7 +139,7 @@ test('a nested call saves its state only while it is open', async () => {
   undo.stopCapturing()
   store.setCallRows(nodeId('joined'), id('nested'), false)
   await nextTick()
-  expect(callMetadata().has(ARGUMENT_ROWS_KEY)).toBe(false)
+  expect(callMetadata().get(ARGUMENT_ROWS_KEY)).toEqual({ open: false })
   undo.undo()
   await nextTick()
   expect(callMetadata().get(ARGUMENT_ROWS_KEY)).toEqual({ open: true })

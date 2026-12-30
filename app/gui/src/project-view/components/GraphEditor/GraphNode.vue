@@ -44,6 +44,7 @@ import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
 import { useEvent, useResizeObserver } from '@/composables/events'
 import { useProgressBackground } from '@/composables/progressBar'
+import { ARGUMENT_ROW_ATTRIBUTE } from '@/providers/argumentRow'
 import type { ActionHandler, DisplayableActionName } from '@/providers/action'
 import { registerHandlers, toggledAction } from '@/providers/action'
 import { useGlobalEventRegistry } from '@/providers/globalEventRegistry'
@@ -156,7 +157,11 @@ const nodeDomSize = computed(() =>
 watch(
   nodeDomSize,
   (size) => {
-    if (!widgetsDomSize.value.isZero()) graph.nodeBareSizes.set(nodeId.value, size)
+    if (widgetsDomSize.value.isZero()) return
+    // Read off what was measured: the node's state may be ahead of it.
+    const drawnInRows = rootNode.value?.querySelector(`[${ARGUMENT_ROW_ATTRIBUTE}]`) != null
+    graph.nodeMeasuredInRows.set(nodeId.value, drawnInRows)
+    graph.nodeBareSizes.set(nodeId.value, size)
   },
   { immediate: true },
 )

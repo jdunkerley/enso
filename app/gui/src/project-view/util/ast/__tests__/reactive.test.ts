@@ -187,7 +187,7 @@ test('Module reactivity: widget metadata removed, also by an undo', async () => 
   undo.redo()
   await nextTick()
   expect(seen).toEqual({ open: true })
-  app.deleteWidgetMetadata('Widget')
+  app.mutableWidgetsMetadata().delete('Widget')
   await nextTick()
   expect(seen).toBeUndefined()
   // Written again after it was removed.

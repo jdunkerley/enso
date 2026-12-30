@@ -366,11 +366,6 @@ export async function createModuleStore(
       ast.setWidgetMetadata(widgetKey, md)
     }
 
-    /** Remove a widget's metadata, so that it has its default state again. */
-    function deleteWidgetMetadata(widget: AstId, widgetKey: string) {
-      module.value?.tryGet(widget)?.deleteWidgetMetadata(widgetKey)
-    }
-
     /**
      * Try adding imports. Do not add those conflicting with existing imports - return
      * {@link DetectedConflict} in such case.
@@ -561,7 +556,6 @@ export async function createModuleStore(
         getMethodAst,
         mutableNodeMetadata,
         setWidgetMetadata,
-        deleteWidgetMetadata,
         addMissingImports,
         addDetectedImports,
         importsAddedOnOpen,

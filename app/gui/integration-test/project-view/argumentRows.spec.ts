@@ -957,3 +957,158 @@ main =
     for (const { left } of leftmost) expect(left).toBeGreaterThan(frame.x)
   })
 })
+
+test.describe('Making room', () => {
+  const ROOM_MAIN = `from Standard.Base import all
+
+main =
+    data = Data.read 'a.csv' format=Auto_Detect on_problems=Report_Warning
+    under = 1
+    nested = Data.read (${NESTED_CALL}) on_problems=Report_Warning
+    below = 2
+    aside = 3
+`
+  /** Nothing overlaps but `aside`, which the user put where the open node's rows are. */
+  const ROOM_AT: Record<string, { x: number; y: number }> = {
+    data: { x: -16, y: 0 },
+    under: { x: 0, y: 70 },
+    nested: { x: -16, y: 400 },
+    below: { x: 0, y: 545 },
+    aside: { x: 200, y: 460 },
+  }
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(ROOM_MAIN)
+        setMockNodeStates(
+          Object.entries(ROOM_AT).map(([binding, position]) => ({
+            binding,
+            position,
+            argumentRows: binding === 'nested',
+          })),
+        )
+      },
+    },
+  })
+
+  async function answer(page: Page) {
+    await mockMethodCallInfo(page, 'data', { methodPointer: READ, notAppliedArguments: [] })
+    await mockMethodCallInfo(page, 'nested', { methodPointer: READ, notAppliedArguments: [1] })
+    await mockMethodCallInfo(
+      page,
+      { binding: 'nested', expr: NESTED_CALL },
+      { methodPointer: READ_MANY, notAppliedArguments: [2, 3] },
+    )
+  }
+  /** Where the nodes are in the scene. */
+  const places = async (editorPage: EditorPageActions) =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.keys(ROOM_AT).map(async (name) => {
+          const at = await nodeAt(editorPage, name).evaluate((el) => {
+            const { e, f } = new DOMMatrix(getComputedStyle(el).transform)
+            return { x: Math.round(e), y: Math.round(f) }
+          })
+          return [name, at] as const
+        }),
+      ),
+    )
+  const undo = (page: Page) => page.keyboard.press('ControlOrMeta+Z')
+
+  test('an open project moves nothing; opening and closing push and let back, in one undo step each', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    await expect(locate.argumentRows(nodeAt(editorPage, 'nested'))).toHaveCount(2)
+    await settled(nodeAt(editorPage, 'nested'))
+    expect(await places(editorPage)).toEqual(ROOM_AT)
+
+    const data = nodeAt(editorPage, 'data')
+    await data.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(data).click()
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    // The node is 120 px high, and keeps the gap of 32 px at most that `under` had to it.
+    await expect.poll(async () => (await places(editorPage))['under']).toEqual({ x: 0, y: 152 })
+    expect(await places(editorPage)).toEqual({ ...ROOM_AT, under: { x: 0, y: 152 } })
+    await locate.argumentRowsToggle(data).click()
+    await expect.poll(() => places(editorPage)).toEqual(ROOM_AT)
+
+    await undo(page)
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    await expect.poll(async () => (await places(editorPage))['under']).toEqual({ x: 0, y: 152 })
+    await undo(page)
+    await expect(locate.argumentRows(data)).toHaveCount(0)
+    await expect.poll(() => places(editorPage)).toEqual(ROOM_AT)
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    await expect.poll(async () => (await places(editorPage))['under']).toEqual({ x: 0, y: 152 })
+  })
+
+  test('a nested call makes room too, and leaves alone what was put on the node', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const nested = nodeAt(editorPage, 'nested')
+    await expect(locate.argumentRows(nested)).toHaveCount(2)
+    await locate.argumentRowsToggle(locate.argumentRow(nested, 'path')).click()
+    await expect(locate.argumentRows(nested)).toHaveCount(4)
+    // Three lines more (84 px): 400 + 120 + 84, and the gap of 25 px that `below` had.
+    await expect.poll(async () => (await places(editorPage))['below']!.y).toBe(629)
+    expect((await places(editorPage))['aside']).toEqual(ROOM_AT['aside'])
+    await undo(page)
+    await expect(locate.argumentRows(nested)).toHaveCount(2)
+    await expect.poll(() => places(editorPage)).toEqual(ROOM_AT)
+  })
+
+  test('at another zoom the room is the same, and an open node is dragged with the pointer', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const data = nodeAt(editorPage, 'data')
+    await locate.graphEditor(page).hover({ position: { x: 600, y: 60 } })
+    await page.keyboard.down('ControlOrMeta')
+    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 100)
+    await page.keyboard.up('ControlOrMeta')
+    await expect.poll(() => sceneScale(data)).toBeLessThan(0.9)
+    await settled(data)
+    const scale = await sceneScale(data)
+    await data.click({ position: { x: 14 * scale, y: 14 * scale } })
+    await locate.argumentRowsToggle(data).click()
+    await expect(locate.argumentRows(data)).toHaveCount(3)
+    await expect.poll(async () => (await places(editorPage))['under']!.y).toBe(152)
+
+    const start = await box(data)
+    const [x, y] = [start.x + 14 * scale, start.y + 14 * scale]
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    // Up and to the right, away from every line it could snap to.
+    await page.mouse.move(x + 60, y - 70, { steps: 6 })
+    await page.mouse.move(x + 211, y - 137, { steps: 6 })
+    await expect.poll(async () => Math.abs((await box(data)).x - start.x - 211)).toBeLessThan(17)
+    await page.mouse.up()
+    await expect.poll(async () => Math.abs((await box(data)).y - start.y + 137)).toBeLessThan(17)
+    // Moved by hand, it lets go of what it pushed.
+    await expect.poll(async () => (await places(editorPage))['under']).toEqual(ROOM_AT['under'])
+    await undo(page)
+    await expect.poll(async () => (await places(editorPage))['under']!.y).toBe(152)
+    expect((await places(editorPage))['data']).toEqual(ROOM_AT['data'])
+  })
+
+  test('selecting a node moves no neighbour', async ({ page, editorPage }) => {
+    await answer(page)
+    const nested = nodeAt(editorPage, 'nested')
+    await expect(locate.argumentRows(nested)).toHaveCount(2)
+    await settled(nested)
+    const width = (await box(nested)).width
+    await nested.click({ position: { x: 14, y: 14 } })
+    await expect(nested).toBeSelected()
+    // The nested call's ＋ makes the node wider.
+    await expect.poll(async () => (await box(nested)).width).toBeGreaterThan(width)
+    await actions.clickAtBackground(page)
+    await expect.poll(async () => (await box(nested)).width).toBe(width)
+    expect(await places(editorPage)).toEqual(ROOM_AT)
+  })
+})

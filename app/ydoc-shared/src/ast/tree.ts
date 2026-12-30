@@ -394,11 +394,6 @@ export abstract class MutableAst extends Ast {
     this.fields.get('metadata').get('widget').set(widgetKey, widgetMetadata)
   }
 
-  /** Remove the widget's metadata, so that it has its default state again. */
-  deleteWidgetMetadata(widgetKey: string) {
-    this.fields.get('metadata').get('widget').delete(widgetKey)
-  }
-
   /** Get map of all widget's metadata. */
   mutableWidgetsMetadata() {
     return this.fields.get('metadata').get('widget')

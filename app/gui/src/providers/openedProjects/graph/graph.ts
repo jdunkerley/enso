@@ -11,7 +11,11 @@ import {
   namesWrittenIn,
   type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
-import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
+import {
+  BODY_LEFT,
+  BODY_MIN_X,
+  BODY_ROW_HEIGHT,
+} from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
@@ -32,6 +36,7 @@ import {
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { useRowsRelayout } from '$/providers/openedProjects/graph/rowsRelayout'
 import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
@@ -89,7 +94,7 @@ import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 import type { ExpressionUpdate } from 'ydoc-shared/languageServerTypes'
 import { reachable } from 'ydoc-shared/util/data/graph'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
-import { visMetadataEquals } from 'ydoc-shared/yjsModel'
+import { isLocalUserActionOrigin, visMetadataEquals } from 'ydoc-shared/yjsModel'
 import type { ModuleStore } from '../module'
 
 const FALLBACK_BINDING_PREFIX = 'node'
@@ -233,6 +238,8 @@ export function createGraphStore(
     nodeShowsArguments: useAssociatedFlag({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
     nodeBareSizes: useAssociatedValue<NodeId, Vec2>({ onCleanup }),
+    /** Whether the node's arguments were drawn in rows when that size was measured. */
+    nodeMeasuredInRows: useAssociatedFlag({ onCleanup }),
   } as const
   const { nodeRects, nodeOutputAnimations } = nodeState
   /**
@@ -294,7 +301,7 @@ export function createGraphStore(
   const laneWidths = shallowReactive(new Map<NodeId, number>())
   const frames = useFrames(
     db,
-    (id) => nodeState.nodeBareSizes.get(id),
+    bareSizeOf,
     (id) => nodeState.nodeHasMessage.get(id),
     (id) => nodeState.nodeMessageWidths.get(id),
     (hostId) => frameBodyNotRun(hostId),
@@ -353,6 +360,10 @@ export function createGraphStore(
       changes: Ast.NodeMetadata
     }[]
     for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes)
+    // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
+    if (update.origin == null) rowsRelayout.restored()
+    else if (update.updateRoots.size > 0 && isLocalUserActionOrigin(update.origin))
+      rowsRelayout.edited()
   })
   onScopeDispose(unobserveModule)
 
@@ -810,7 +821,9 @@ export function createGraphStore(
   }
 
   /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
-  let openingFrame = false
+  let openingFrame: NodeId | undefined
+  /** The nodes in rows (or just put on one line) that are being laid out for their size. */
+  let layingOutRows: ReadonlyMap<NodeId, unknown> | undefined
   function setNodesDragged(ids: Iterable<NodeId>) {
     draggedNodes.clear()
     for (const id of ids) draggedNodes.add(id)
@@ -827,15 +840,23 @@ export function createGraphStore(
           vis: node.vis,
           // The size the layout last gave the frame: its measured size may have changed since.
           frame: frameRelayout.laidOutSize(id),
-          // A node being dragged is kept off by a frame that grows; with no frame involved it is
-          // pushed as any node is.
+          // A node being dragged is kept off by a frame or by rows that grow; with none involved it
+          // is pushed as any node is.
           fixed:
             node.type === 'input' ||
-            (draggedNodes.has(id) && (frames.openFrames.value.size > 0 || openingFrame)),
+            (draggedNodes.has(id) &&
+              (frames.openFrames.value.size > 0 || openingFrame != null || layingOutRows != null)),
         }
       }
     },
-    bareSize: (id) => nodeState.nodeBareSizes.get(id),
+    bareSize: (id) => {
+      const laidOut = rowsRelayout.laidOutSize(id)
+      const size = laidOut ?? bareSizeOf(id)
+      // Laid out for its rows, but not yet for any size of them: it grows from one line.
+      return laidOut == null && size && isInRows(id) && layingOutRows?.has(id) ?
+          new Vec2(size.x, BODY_ROW_HEIGHT)
+        : size
+    },
     readDisplaced: (id, edit) =>
       module.mutableNodeMetadata(db.idFromExternal(id), edit)?.get('displaced'),
     write: (id, { position, displaced }, edit) => {
@@ -865,6 +886,71 @@ export function createGraphStore(
         () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
         'local:derivedMetadata',
       ),
+  })
+
+  /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
+  function* openNodes(): Generator<NodeId> {
+    for (const [id, node] of db.nodeIdToNode.entries())
+      if (node.frameHost == null && node.position.isFinite() && isInRows(id)) yield id
+  }
+
+  /**
+   * A node's measured size without its visualization. While it is measured in rows only, though it is
+   * on one line by now, it is as high as a line (its width there is not known yet).
+   */
+  function bareSizeOf(id: NodeId): Vec2 | undefined {
+    const size = nodeState.nodeBareSizes.get(id)
+    if (!size || !nodeState.nodeMeasuredInRows.get(id)) return size
+    return isInRows(id) && openingFrame !== id ? size : new Vec2(size.x, BODY_ROW_HEIGHT)
+  }
+
+  /**
+   * Lay out around nodes for their size in rows, or on one line (`undefined`: by something that
+   * brought its own layout). Returns whether that moved anything.
+   */
+  function layOutRows(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): boolean {
+    layingOutRows = sizes
+    try {
+      const moved = displacement.afterChange(
+        new Map(
+          Array.from(sizes, ([id, size]) => {
+            const bare = size ?? bareSizeOf(id)
+            return [id, bare ? { bare } : {}]
+          }),
+        ),
+        // That way, a node pushes nothing new.
+        [...sizes.values()].some((size) => size != null),
+      )
+      for (const [id, size] of sizes) rowsRelayout.record(id, isInRows(id) ? size : undefined)
+      return moved
+    } finally {
+      layingOutRows = undefined
+    }
+  }
+
+  // An open node makes room as an open frame does, for all of its own size: see `useRowsRelayout`.
+  const rowsRelayout = useRowsRelayout({
+    openNodes,
+    isOpen: (id) => (db.nodeIdToNode.has(id) ? isInRows(id) : undefined),
+    measuredSize: (id) =>
+      nodeState.nodeMeasuredInRows.get(id) === isInRows(id) ?
+        nodeState.nodeBareSizes.get(id)
+      : undefined,
+    isSettled: (id) => {
+      const expression = db.nodeIdToNode.get(id)?.innerExpr
+      const info = expression && db.getExpressionInfo(expression.externalId)
+      return info != null && (info.methodCall != null || info.payload.type !== 'Pending')
+    },
+    isSoleSelected: (id) => nodeState.nodeDetailedView.get(id),
+    layOut(sizes, how) {
+      let moved = false
+      module.batchEdits(
+        () => (moved = layOutRows(sizes)),
+        how === 'action' ? 'local:userAction' : 'local:derivedMetadata',
+      )
+      return moved
+    },
+    holdStep: () => module.undoManager.holdStep(),
   })
 
   /**
@@ -927,8 +1013,7 @@ export function createGraphStore(
       (id) => canOpenRows(id) && db.nodeIdToNode.get(id)?.argumentRows !== open,
     )
     if (changed.length === 0) return
-    const release = module.undoManager.holdStep()
-    module.batchEdits(() => {
+    changingRows(changed, open, () => {
       for (const id of changed)
         setNodeMetadata(
           id,
@@ -936,7 +1021,6 @@ export function createGraphStore(
           (metadata) => metadata.set('argumentRows', open ? true : undefined),
         )
     })
-    release()
   }
 
   /** Open all the nodes that can be opened if any of them is closed, else close them. */
@@ -950,17 +1034,33 @@ export function createGraphStore(
 
   /**
    * Put the arguments of `call`, a call that is an argument in the node, in rows or on one line. The
-   * choice is saved on the call, and only while it is not the default (closed).
+   * choice is saved on the call.
    */
   function setCallRows(nodeId: NodeId, call: AstId, open: boolean) {
     const ast = module.ast?.tryGet(call)
     if (ast == null || savedCallOpen(ast) === open) return
+    // Closed, it is written rather than removed: Yjs may not bring a removed key back on undo.
+    changingRows([nodeId], isInRows(nodeId), () =>
+      module.setWidgetMetadata(call, ARGUMENT_ROWS_KEY, { open }),
+    )
+  }
+
+  /**
+   * Do `write`, which changes the rows of these nodes, as one undo step that takes in the room they
+   * then make (see `useRowsRelayout`). `inRows` is whether they are in rows afterwards.
+   */
+  function changingRows(nodeIds: readonly NodeId[], inRows: boolean, write: () => void) {
     const release = module.undoManager.holdStep()
-    module.batchEdits(() => {
-      if (open) module.setWidgetMetadata(call, ARGUMENT_ROWS_KEY, { open: true })
-      else module.deleteWidgetMetadata(call, ARGUMENT_ROWS_KEY)
-    })
-    release()
+    try {
+      // A line of a frame changes the size of its frame, which makes the room.
+      rowsRelayout.begin(
+        nodeIds.filter((id) => !isFrameBodyNode(id)),
+        inRows,
+      )
+      module.batchEdits(write)
+    } finally {
+      release()
+    }
   }
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
@@ -1115,15 +1215,21 @@ export function createGraphStore(
     // Two keys: the open flag is a step of the undo stack, the call is not (a step through the calls
     // must not stand between the opening and its undo, nor conflict with another client's opening).
     if (openChanges || node.frame == null) {
+      // Closed, its rows are drawn again, and make room.
+      if (openChanges && !frame.open && node.argumentRows) rowsRelayout.begin([nodeId], true)
       module.batchEdits(() => {
         if (openChanges) {
-          const size = frame.open ? frames.frameSize(nodeId) : undefined
-          openingFrame = true
+          let size: Vec2 | undefined
+          if (frame.open) openingFrame = nodeId
           try {
-            layOut(new Map([[nodeId, { frame: size }]]))
+            size = frame.open ? frames.frameSize(nodeId) : undefined
+            // The frame hangs from one line: a node in rows is put on it.
+            const bare = frame.open && node.argumentRows ? bareSizeOf(nodeId) : undefined
+            layOut(new Map([[nodeId, { frame: size, ...(bare ? { bare } : {}) }]]))
           } finally {
-            openingFrame = false
+            openingFrame = undefined
           }
+          if (frame.open) rowsRelayout.record(nodeId, undefined)
           // No size yet (the host is not placed): lay the frame out once it can be sized, rather
           // than take that first size for the layout of a project just loaded.
           if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
