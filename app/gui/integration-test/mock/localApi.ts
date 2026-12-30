@@ -171,7 +171,6 @@ export async function mockLocalApi(page: Page) {
     events: [] as { seq: number; event: string; data: Record<string, unknown> }[],
   }
 
-  /** The mocked spare engine. */
   /**
    * The local secrets, as the shim serves them: names and times, never a value. The key's IPC
    * calls (`window.api.secrets`, which a spec opts into with `secretsApi`) reach this through
@@ -188,6 +187,7 @@ export async function mockLocalApi(page: Page) {
     keychainUnavailable: false,
   }
 
+  /** The mocked spare engine. */
   const spareEngine = {
     /** Each `engine/setSpare` the GUI sent, oldest first. */
     requests: [] as boolean[],
