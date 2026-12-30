@@ -1171,8 +1171,8 @@ private[job] object CallSamplesOfRun {
    * remembers whose count that is (a function entered again has another frame,
    * whose cache counts from zero), the lambda's hosts (one with a new id was
    * never invalidated, but nothing is known of it), and the execution
-   * environment (another context can change it, and clears only its own
-   * values). A run in an environment of its own (a Live recompute), or one
+   * environment (a change of the global one also invalidates every value of
+   * every context, so that a run cannot replay an old value either). A run in an environment of its own (a Live recompute), or one
    * that evaluated some node in another, leaves samples that the next attach
    * does not take: the run it asks for replays them if the hosts are cached,
    * and they are current from then on.
@@ -1187,7 +1187,9 @@ private[job] object CallSamplesOfRun {
    * there but does not know the expression means that the code has changed.
    * After an executed edit a run is coming too, so the compilation of the edit
    * drops the samples whose lambda it changed (`dropOutdated`); that run could
-   * not have replayed them. If the sample is still there, only the ids have
+   * not have replayed them. So whoever executes an edit asks for its run only
+   * when the compilation is done: a run that overtook the compilation would
+   * leave nothing to come after the drop. If the sample is still there, only the ids have
    * changed, no run is coming, and the attach asks for one. It also asks for
    * one if it could not look at its own set-up because a compilation held the
    * module for too long: that compilation need not have a run after it.
