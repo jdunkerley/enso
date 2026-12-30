@@ -563,14 +563,15 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   what it pushes follow the pointer), saved as the `frameSize` metadata on
   release (`graph.setNodeFrameSize`, one held undo step), never below the
   content-fit size (`layout.contentSize`), nothing saved when it equals it or
-  the press never moved; a double-click on an edge clears it. Do not put `.stop`
-  on a `pointerdown.capture` handler of an element that also has `usePointer`:
-  it stops the target's own bubble-phase listener. There is no output port
-  inside the frame: the port is the band on the bottom edge of the box. The
-  host's own visualization is **attached under the frame**, the bottom part of
-  the same box (`layout.hostVisualization`: directly under the frame's bottom
-  edge, at its width, left-aligned; `layout.outline` is the two). The layout
-  takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
+  the press never moved; a side that is not dragged is saved as it is saved then
+  (another client may have changed it); a double-click on an edge clears it. Do
+  not put `.stop` on a `pointerdown.capture` handler of an element that also has
+  `usePointer`: it stops the target's own bubble-phase listener. There is no
+  output port inside the frame: the port is the band on the bottom edge of the
+  box. The host's own visualization is **attached under the frame**, the bottom
+  part of the same box (`layout.hostVisualization`: directly under the frame's
+  bottom edge, at its width, left-aligned; `layout.outline` is the two). The
+  layout takes its size from the metadata (`visualizationSize`, `layoutFrame`'s
   `hostVisualization`) and widens the frame to it (it is part of `contentSize`,
   so resizing cannot make the frame narrower and saves no size equal to it).
   `GraphNode` passes `GraphVisualization` the frame's width (`attachedWidth`)
