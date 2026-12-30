@@ -2455,7 +2455,8 @@ class RuntimeCallSampleTest
 
   /** The map program with a binding after the host, `pause`, that prints
     * `pause` and waits for the latch `cs-pause`, if there is one, and one,
-    * `after`, that calls a method of the module.
+    * `after`, that calls a method of the module. Then every run prints `turn`
+    * and acquires the semaphore `cs-turns`, if there is one.
     */
   private def pausableProgram: Program = {
     val lambda = "item->\n        gross = item * rate\n        gross + 1"
@@ -2465,6 +2466,7 @@ class RuntimeCallSampleTest
          |    result = prices.map $lambda
          |    pause = await_latch prices
          |    after = plus_one rate
+         |    await_turn
          |    prices
          |""".stripMargin,
       Seq(
@@ -2479,7 +2481,7 @@ class RuntimeCallSampleTest
       header =
         "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
       trailer =
-        "\nplus_one x =\n    y = x + 1\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+        "\nplus_one x =\n    y = x + 1\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n\nawait_turn =\n    turns = Java_System.getProperties.get \"cs-turns\"\n    if turns.is_nothing.not then\n        IO.println \"turn\"\n        Polyglot.invoke turns \"acquire\" []\n"
     )
   }
 
@@ -2761,6 +2763,75 @@ class RuntimeCallSampleTest
     }(completions(contextId)(_) >= 2)
     // the Live run, the one of `main`, and the one of the second push
     completions(contextId)(received) shouldEqual 3
+  }
+
+  // an explicit push on a stack that is not empty is refused, but aborts all
+  // the same, and nothing is asked for in place of what it aborts
+  it should "answer an attach that waits for a job the late cancellation ends" in
+  withLateCancellationAfter(6000) {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val turns     = new java.util.concurrent.Semaphore(1)
+    val vis       = UUID.randomUUID()
+    val ended     = new java.util.concurrent.CountDownLatch(1)
+    try {
+      onMessageOf(s"$schedulerLogger.ForceJobCancellations") { message =>
+        if (message.startsWith("Timeout is reached while")) ended.countDown()
+      } {
+        val received = duringLiveRun(program, contextId) {
+          System.getProperties.put("cs-turns", turns)
+          queueRun(contextId)
+          val requestId = UUID.randomUUID()
+          context.send(
+            Api.Request(
+              requestId,
+              Api.PushContextRequest(
+                contextId,
+                Api.StackItem.ExplicitCall(
+                  Api.MethodPointer(moduleName, moduleName, "main"),
+                  None,
+                  Vector()
+                )
+              )
+            )
+          )
+          val refused = ListBuffer[Api.Response]()
+          receiveUntil(refused)(
+            refused.contains(
+              Api.Response(requestId, Api.InvalidStackItemError(contextId))
+            )
+          )
+        } { _ =>
+          // the Live run takes the one turn; the run that was aborted waits
+          // for another, and the attach waits for that run
+          awaitOutput("turn", 2)
+          awaitRunRequested(
+            Api.AttachVisualization(
+              vis,
+              program.id("rate"),
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame("(1 + 41).to_text"),
+                moduleName
+              )
+            )
+          )
+          ended.await(
+            30,
+            java.util.concurrent.TimeUnit.SECONDS
+          ) shouldBe true
+          turns.release(100)
+          true
+        }
+        val answer =
+          if (visualizationTexts(received, vis).nonEmpty) received
+          else received ++ receiveUntilVisualized(vis)
+        visualizationTexts(answer, vis) shouldEqual Seq("42")
+      }
+    } finally {
+      turns.release(100)
+      System.getProperties.remove("cs-turns")
+    }
   }
 
   it should "run a function entered again in the frame it is shown in" in {
