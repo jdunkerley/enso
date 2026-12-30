@@ -1,9 +1,13 @@
 package org.enso.interpreter.runtime.control;
 
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
+import org.enso.interpreter.node.callable.dispatch.LoopingCallOptimiserNodeGen;
 import org.enso.interpreter.runtime.callable.CallerInfo;
 import org.enso.interpreter.runtime.callable.function.Function;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
+import org.enso.interpreter.runtime.state.State;
 
 /**
  * Used to model the switch of control-flow from standard stack-based execution to looping.
@@ -88,5 +92,19 @@ public class TailCallException extends ControlFlowException {
    */
   public EnsoHashMap getWarnings() {
     return warnings;
+  }
+
+  /**
+   * Makes the call, and the tail calls it ends in, as the loop that catches this exception would.
+   * This is the slow path, for code outside of the interpreter's nodes that needs the value.
+   *
+   * @param frame the frame to call from
+   * @param state the state to pass to the function
+   * @return the result of the call, with the warnings of the called function
+   */
+  @CompilerDirectives.TruffleBoundary
+  public Object call(MaterializedFrame frame, State state) {
+    return LoopingCallOptimiserNodeGen.getUncached()
+        .executeDispatch(frame, function, callerInfo, state, arguments, warnings);
   }
 }

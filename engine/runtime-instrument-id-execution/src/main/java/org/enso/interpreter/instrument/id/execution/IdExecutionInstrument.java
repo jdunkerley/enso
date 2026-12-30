@@ -16,8 +16,6 @@ import com.oracle.truffle.api.instrumentation.ExecutionEventNodeFactory;
 import com.oracle.truffle.api.instrumentation.SourceSectionFilter;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.instrumentation.TruffleInstrument;
-import com.oracle.truffle.api.interop.InteropException;
-import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -204,6 +202,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
 
       private final EventContext context;
       private long nanoTimeElapsed = 0;
+      // Note [An Identified Tail Call Runs In Place]
+      private boolean runsTailCall = false;
 
       /**
        * Creates a new event node for instrumentation.
@@ -300,8 +300,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isOtherRun()) {
           return;
         }
-        if (exception instanceof TailCallException) {
-          onTailCallReturn(exception);
+        if (exception instanceof TailCallException tailCall) {
+          onTailCall(frame.materialize(), tailCall);
         } else if (exception instanceof PanicSentinel) {
           onReturnValue(frame, exception);
         } else if (exception instanceof AbstractTruffleException ex) {
@@ -309,20 +309,61 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         }
       }
 
+      /* Note [An Identified Tail Call Runs In Place]
+       * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       * An expression in tail position can leave by a TailCallException, which
+       * the caller's loop turns into the call. The expression then has no value
+       * the IDE could show. So its event node makes the call itself, reports the
+       * value, and unwinds with it: the expression returns the value like any
+       * other, and the exception ends here. Letting the exception go on as well
+       * would make the caller's loop run the call a second time, with its side
+       * effects (#986).
+       *
+       * The call has to be the one the loop would have made: with the caller's
+       * info and with the warnings of the called function. A panic of the call
+       * is reported and unwound with as a panic of any other expression.
+       *
+       * Running in place takes stack, so it must not happen in every iteration
+       * of a tail recursion. The exception goes on to the innermost loop, with
+       * nothing reported, in a recursive call of the entered function (as for
+       * every other event) and while this node already runs a call in place.
+       * That call reports the final value of the recursion. So at most one call
+       * per node is on the stack, however deep the recursion.
+       *
+       * Limit: only a guest exception (AbstractTruffleException) can be handed
+       * on. Truffle logs anything else an instrument throws, such as a
+       * StackOverflowError or a thread interrupt, and the tail call then goes on
+       * to the caller's loop. An interrupted thread is interrupted again there
+       * (Note [A Thread Interrupt Is Sticky] in ThreadManager).
+       */
+
+      /**
+       * Makes the tail call an expression left by, and returns its value from the expression.
+       *
+       * @param frame the current execution frame
+       * @param tailCall the call to make
+       */
       @CompilerDirectives.TruffleBoundary
-      private void onTailCallReturn(Throwable exception) {
-        try {
-          TailCallException tailCallException = (TailCallException) exception;
-          var state = EnsoContext.get(this).currentState();
-          FunctionCallInstrumentationNode.FunctionCall functionCall =
-              new FunctionCallInstrumentationNode.FunctionCall(
-                  tailCallException.getFunction(), state, tailCallException.getArguments());
-          Object result = InteropLibrary.getFactory().getUncached().execute(functionCall);
-          onReturnValue(null, result);
-        } catch (InteropException e) {
-          var ctx = EnsoContext.get(this);
-          throw ctx.raiseAssertionPanic(this, null, e);
+      private void onTailCall(MaterializedFrame frame, TailCallException tailCall) {
+        if (runsTailCall || !isTopFrame(entryCallTarget)) {
+          return;
         }
+        // a recursive evaluation of the expression overwrites it
+        var enterTime = nanoTimeElapsed;
+        Object result;
+        runsTailCall = true;
+        try {
+          result = tailCall.call(frame, EnsoContext.get(this).currentState());
+        } catch (PanicSentinel sentinel) {
+          result = sentinel;
+        } catch (AbstractTruffleException ex) {
+          result = new PanicSentinel(ex, context.getInstrumentedNode());
+        } finally {
+          runsTailCall = false;
+          nanoTimeElapsed = enterTime;
+        }
+        onReturnValue(frame, result);
+        throw context.createUnwind(result);
       }
 
       /**
