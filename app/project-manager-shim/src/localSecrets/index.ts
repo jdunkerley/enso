@@ -228,9 +228,8 @@ export class LocalSecrets {
    */
   async status(): Promise<LocalSecretsStatus> {
     if (this.#getKey() == null && this.#isKeyUnavailable()) return { state: 'unavailable' }
-    const root = await this.#readRoot()
+    const { root, key } = await this.#readWithKey()
     if (root == null || Object.keys(secretsOf(root)).length === 0) return { state: 'empty' }
-    const key = this.#getKey()
     if (key == null) return { state: 'missing' }
     if (keyId(key) !== root.keyId) return { state: 'wrong' }
     if (typeof root.keyCreated === 'string') return { state: 'ready', keyCreated: root.keyCreated }
@@ -305,10 +304,24 @@ export class LocalSecrets {
     if ((await this.#readRoot()) == null) throw notFound(name)
   }
 
-  async #readValue(name: string): Promise<string> {
-    const key = this.#getKey()
-    if (key == null) throw locked()
+  /**
+   * The file and the key, as they stand together. A rotation replaces one and then the other, so a
+   * read outside its turn can pair the new file with the old key, or the old file with the new one.
+   * A mismatch is therefore read again in the queue the rotation holds, after it has finished.
+   */
+  async #readWithKey(): Promise<{ root: Json | null; key: Buffer | null }> {
     const root = await this.#readRoot()
+    const key = this.#getKey()
+    if (root == null || key == null || keyId(key) === root.keyId) return { root, key }
+    return await serialised(this.#filePath, async () => ({
+      root: await this.#readRoot(),
+      key: this.#getKey(),
+    }))
+  }
+
+  async #readValue(name: string): Promise<string> {
+    const { root, key } = await this.#readWithKey()
+    if (key == null) throw locked()
     const entry = root == null ? undefined : getOwn(secretsOf(root), name)
     if (root == null || !isRecord(entry)) throw notFound(name)
     if (keyId(key) !== root.keyId) throw wrongKey()

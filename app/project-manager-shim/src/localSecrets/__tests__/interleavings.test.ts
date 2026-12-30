@@ -6,6 +6,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { readValueForTests } from '../crypto.js'
 import { decodeKey, LocalSecrets } from '../index.js'
 
 /** A call to hold: the first one `matches` picks reports `reached` and waits for `open`. */
@@ -156,5 +157,63 @@ describe('a lock that could not be removed', () => {
     await storeFor(KEY).create('a', 'value-a')
     await expect(storeFor(KEY).create('b', 'value-b')).rejects.toThrow('EPERM')
     expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['a'])
+  })
+})
+
+describe('a status read while the key is rotated', () => {
+  const NEW_KEY = Buffer.alloc(32, 7)
+
+  /** A store whose key the rotation switches, as Electron main's does. */
+  async function rotating() {
+    let current = KEY
+    const store = new LocalSecrets({ filePath: file, getKey: () => current })
+    await store.create('a', 'value-a')
+    const rotate = () =>
+      store.rotate(KEY, NEW_KEY, () => {
+        current = NEW_KEY
+      })
+    return { store, rotate }
+  }
+
+  /* The interleaving: the rotated file is in place, and the key is not switched yet. */
+  test('after the file is replaced and before the key is, it is still ready', async () => {
+    const { store, rotate } = await rotating()
+    const replaced = hold('after', 'rename', (f) => f === file)
+    const rotation = rotate()
+    await replaced.atGate
+    const status = store.status()
+    await sleep(50)
+    replaced.release()
+    await rotation
+    expect(await status).toMatchObject({ state: 'ready' })
+  })
+
+  /* The interleaving: the file is read before the rotation, and the key after it. */
+  test('with the file read before the rotation and the key after it, it is ready', async () => {
+    const { store, rotate } = await rotating()
+    const read = hold('after', 'readFile', (f) => f === file)
+    const status = store.status()
+    await read.atGate
+    await rotate()
+    read.release()
+    expect(await status).toMatchObject({ state: 'ready' })
+  })
+
+  test('a key that does not fit the file is still wrong', async () => {
+    await storeFor(KEY).create('a', 'value-a')
+    expect(await storeFor(NEW_KEY).status()).toEqual({ state: 'wrong' })
+    await expect(readValueForTests(storeFor(NEW_KEY), 'a')).rejects.toThrow('different key')
+  })
+
+  test('a value read in either window decrypts', async () => {
+    const { store, rotate } = await rotating()
+    const replaced = hold('after', 'rename', (f) => f === file)
+    const rotation = rotate()
+    await replaced.atGate
+    const value = readValueForTests(store, 'a')
+    await sleep(50)
+    replaced.release()
+    await rotation
+    expect(await value).toBe('value-a')
   })
 })
