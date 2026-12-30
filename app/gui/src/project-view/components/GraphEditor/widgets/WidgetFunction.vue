@@ -22,6 +22,7 @@ import {
   insertPrefixArgument,
   type HiddenParameter,
 } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
+import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
 import ParameterMenu from '@/components/GraphEditor/widgets/WidgetFunction/ParameterMenu.vue'
 import {
   getPotentialModuleFunctionPointer,
@@ -44,7 +45,7 @@ import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier } from '@/util/qualifiedName'
 import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
-import { computed, toRef, useTemplateRef, watchEffect } from 'vue'
+import { computed, nextTick, toRef, useTemplateRef, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -137,10 +138,10 @@ const parentCall = injectFunctionInfo(true)
 
 const root = useTemplateRef<HTMLElement>('root')
 const holder = injectCallRows(true)
+const nodeId = computed(() => (tree?.externalId != null ? asNodeId(tree.externalId) : undefined))
 /** The call is the node's outermost: the one the node's own state opens. */
 const outermost = computed(() => {
-  const nodeId = tree?.externalId != null ? asNodeId(tree.externalId) : undefined
-  const expression = nodeId && graph.value.db.nodeIdToNode.get(nodeId)?.innerExpr
+  const expression = nodeId.value && graph.value.db.nodeIdToNode.get(nodeId.value)?.innerExpr
   return expression != null && Ast.unwrapGroups(expression).id === props.input.value.id
 })
 /** The call shows an argument written after its name: there is something to put in rows. */
@@ -179,7 +180,53 @@ const layout =
     () => tree?.rootElement,
     () => rows.value,
   )
-provideCallRows({ callId: toRef(() => props.input.value.id), rows, layout })
+provideCallRows({
+  callId: toRef(() => props.input.value.id),
+  rows,
+  outermost,
+  toggle: toggleRows,
+  layout,
+})
+
+watchEffect((onCleanup) => {
+  const id = outermost.value ? nodeId.value : undefined
+  if (id == null || !showsPrefixArgument.value) return
+  const { nodeShowsArguments } = graph.value
+  nodeShowsArguments.add(id)
+  onCleanup(() => nodeShowsArguments.delete(id))
+})
+
+/**
+ * The arrow after a call on one line. The node's own shows while the node is selected, as the ＋
+ * does (in rows it is always there, on the first line: `WidgetApplication.vue`); a nested call's
+ * always, where the call can be opened.
+ */
+const showToggle = computed(() => {
+  if (rows.value || !showsPrefixArgument.value) return false
+  if (heldInRows.value) return true
+  return (
+    outermost.value &&
+    !!tree?.showDetails &&
+    nodeId.value != null &&
+    graph.value.canOpenRows(nodeId.value)
+  )
+})
+
+function toggleRows() {
+  if (nodeId.value == null) return
+  const open = !rows.value
+  const focused = root.value?.contains(document.activeElement) ?? false
+  if (outermost.value) graph.value.setArgumentRows([nodeId.value], open)
+  else graph.value.setCallRows(nodeId.value, props.input.value.id, open)
+  // The arrow is drawn in another place now. The first inside the call is its own: on its first
+  // line when it is in rows; on one line it is the only one.
+  if (focused)
+    void nextTick(() =>
+      root.value
+        ?.querySelector<HTMLElement>('[data-testid="toggle-argument-rows"]')
+        ?.focus({ preventScroll: true }),
+    )
+}
 
 /**
  * The ＋ shows only while the node is selected (the only selected node). In rows it is always there:
@@ -489,6 +536,7 @@ export const widgetDefinition = defineWidget(
       :nested="nested"
       @pick="insertParameter"
     />
+    <ArgumentRowsToggle v-if="showToggle" :open="false" @toggle="toggleRows" />
   </div>
 </template>
 

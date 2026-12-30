@@ -53,6 +53,7 @@ Shortcuts are designed to work well with both the mouse and the touchpad.
 | <kbd>LMB</kbd> drag non-selected component        | Move the component to new position (dragging do not modify selection).                                 |
 | <kbd>LMB</kbd> drag selected component            | Move all selected components the component to new positions.                                           |
 | <kbd>Meta</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | Tidy up: arrange the selection (if more than one component is selected), or the whole graph otherwise. |
+| <kbd>Meta</kbd> + <kbd>Alt</kbd> + <kbd>E</kbd>   | Arguments in rows: open the selected components that can be opened, or close them if all are open.     |
 
 #### Component Selection
 

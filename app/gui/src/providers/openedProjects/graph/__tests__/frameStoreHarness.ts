@@ -1,6 +1,7 @@
 import { parseWithSpans } from '$/providers/openedProjects/graph/__tests__/parseWithSpans'
 import { createGraphStore } from '$/providers/openedProjects/graph/graph'
 import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { holdUndoStep } from '$/providers/openedProjects/module/undoHold'
 import {
   ComputedValueRegistry,
   type ExpressionInfo,
@@ -18,11 +19,11 @@ import type { Identifier } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { vi } from 'vitest'
-import { type EffectScope, effectScope, onScopeDispose, reactive, shallowReactive } from 'vue'
+import { effectScope, onScopeDispose, reactive, shallowReactive, type EffectScope } from 'vue'
 import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
 import type { CallSampleEntry, UnavailableReason } from 'ydoc-shared/languageServerTypes'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
-import type { ExternalId, Origin } from 'ydoc-shared/yjsModel'
+import { localUserActionOrigins, type ExternalId, type Origin } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
 const pointer: MethodPointer = {
@@ -141,8 +142,12 @@ function staticModule(
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
     ),
     getMethodAst: () => Ok(func),
+    setWidgetMetadata: (id: Ast.AstId, key: string, metadata: unknown) =>
+      mod.tryGet(id)?.setWidgetMetadata(key, metadata),
+    deleteWidgetMetadata: (id: Ast.AstId, key: string) => mod.tryGet(id)?.deleteWidgetMetadata(key),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
+    undoManager: { holdStep: () => () => {} },
   }
 }
 
@@ -164,9 +169,18 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
       for (const f of cleanups) f()
     }),
   )
+  // As the app's (`ModuleStore`): the module's `nodes` map, the user's actions.
+  const manager = new Y.UndoManager([doc.getMap('nodes')])
+  for (const origin of localUserActionOrigins) manager.addTrackedOrigin(origin)
   return {
     /** The module's document: the app's undo manager tracks its `nodes` map. */
     doc,
+    undoManager: {
+      manager,
+      holdStep: () => holdUndoStep(manager),
+      undo: () => void manager.undo(),
+      redo: () => void manager.redo(),
+    },
     get root() {
       return mod.root() as Ast.MutableBodyBlock
     },
@@ -200,6 +214,9 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
       const func = root instanceof Ast.BodyBlock ? iter.first(root.statements()) : undefined
       return func instanceof Ast.FunctionDef ? Ok(func) : Err('no method')
     },
+    setWidgetMetadata: (id: Ast.AstId, key: string, metadata: unknown) =>
+      mod.tryGet(id)?.setWidgetMetadata(key, metadata),
+    deleteWidgetMetadata: (id: Ast.AstId, key: string) => mod.tryGet(id)?.deleteWidgetMetadata(key),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
   }

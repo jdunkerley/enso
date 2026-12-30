@@ -44,6 +44,10 @@ interface CallRowsContext {
   callId: Readonly<Ref<AstId | undefined>>
   /** Whether its arguments are in rows. */
   rows: Readonly<Ref<boolean>>
+  /** The call is the node's outermost. */
+  outermost: Readonly<Ref<boolean>>
+  /** Put its arguments in rows, or back on one line. */
+  toggle(): void
   /** Where the rows of the whole node are. */
   layout: RowsLayout
 }

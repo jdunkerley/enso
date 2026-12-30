@@ -662,6 +662,11 @@ const actionHandlers = registerHandlers(
       ...toggledAction(isExpanded),
       description: computed(() => (isExpanded.value ? 'Collapse Component' : 'Expand Component')),
     },
+    'component.toggleArgumentRows': {
+      available: computed(() => graph.canOpenRows(nodeId.value)),
+      toggled: () => props.node.argumentRows,
+      action: () => graph.toggleArgumentRows([nodeId.value]),
+    },
     'component.pickColor': toggledAction(colorPickerOpened),
     'component.recompute': {
       enabled: computed(() => !isBeingRecomputed.value),
@@ -677,6 +682,7 @@ const nodeMenuActions: DisplayableActionName[] = [
   'component.createNewNode',
   'component.editingComment',
   'component.toggleExpanded',
+  'component.toggleArgumentRows',
   'component.recompute',
   'component.pickColor',
   'component.enterNode',

@@ -4,6 +4,7 @@ import { entryMethodPointer } from '$/providers/openedProjects/suggestionDatabas
 import { WidgetInput, defineWidget, widgetProps } from '$/providers/openedProjects/widgetRegistry'
 import ArgumentRowProvider from '@/components/GraphEditor/ArgumentRowProvider'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
+import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
 import SizeTransition from '@/components/SizeTransition.vue'
 import {
   ARGUMENT_ROW_ATTRIBUTE,
@@ -119,7 +120,7 @@ const isHead = computed(
   () => application.value.isInnermost && application.value.infixOperator == null,
 )
 /** The call is an argument itself: its name is outlined, as the whole call is on one line. */
-const nestedHead = computed(() => outerRow?.row.value != null)
+const nestedHead = computed(() => call != null && !call.outermost.value)
 const argumentWidgetInput = computed(() => {
   return application.value.argument.toWidgetInput()
 })
@@ -145,6 +146,12 @@ export const widgetDefinition = defineWidget(
       :class="{ inRows: rows, nested: nestedHead, widgetRounded: rows && nestedHead }"
     >
       <NodeWidget :input="targetMaybePort" nest />
+      <ArgumentRowsToggle
+        v-if="call && rows"
+        open
+        :atNodeEnd="!nestedHead"
+        @toggle="call.toggle()"
+      />
     </div>
     <NodeWidget v-else :input="targetMaybePort" :nest="application.isInnermost" />
     <div v-if="infixWidgetInput" class="infixOp widgetParent" :style="operatorStyle">
@@ -185,10 +192,13 @@ export const widgetDefinition = defineWidget(
     grid-column: 1 / -1;
     height: var(--node-port-height);
     margin-left: calc(-1 * var(--rows-indent));
+    /* The room of the arrow at the node's right end. */
+    padding-right: calc(var(--node-port-height) + 4px);
 
     &.nested {
       box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
       border-radius: var(--node-port-border-radius);
+      padding-right: 0;
     }
   }
 }

@@ -301,6 +301,10 @@
   :scope.WidgetPort.WidgetPort.connected {
     background: none;
   }
+  /* The mark of a drop-down with no value to stand under (a connected argument) is under the name. */
+  svg.arrow.widgetOutOfLayout.widgetOutOfLayout {
+    left: 20px;
+  }
 }
 /* An argument with no known name: a value only. */
 .argumentRow:not(.named) {

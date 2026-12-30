@@ -691,6 +691,7 @@
   "graphNavigateUpShortcut": "Navigate Up",
   "componentsPickColorMultiShortcut": "Color Selected Components",
   "componentsTidyUpShortcut": "Tidy Up",
+  "componentsToggleArgumentRowsShortcut": "Arguments in Rows",
   "graphOpenDocumentationShortcut": "Open Component Documentation",
   "graphDeleteSelectedEdgeShortcut": "Delete Selected Connection",
   "appCancelShortcut": "Cancel",

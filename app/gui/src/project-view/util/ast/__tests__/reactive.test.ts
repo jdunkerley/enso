@@ -168,3 +168,30 @@ test('Module reactivity: a reader that throws inside an update stops the update 
   scope2.stop()
   expect(healthy.root()?.code()).toBe(after)
 })
+
+test('Module reactivity: widget metadata removed, also by an undo', async () => {
+  const doc = new Y.Doc()
+  const module = reactiveModule(doc, () => {})
+  module.applyEdit(Ast.parseModule('func arg1 arg2').module)
+  const app = getAppAtModuleRoot(module)
+  let seen: unknown
+  watchEffect(() => (seen = app.widgetMetadata('Widget')))
+  const undo = new Y.UndoManager([doc.getMap('nodes')])
+
+  app.setWidgetMetadata('Widget', { open: true })
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  undo.undo()
+  await nextTick()
+  expect(seen).toBeUndefined()
+  undo.redo()
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  app.deleteWidgetMetadata('Widget')
+  await nextTick()
+  expect(seen).toBeUndefined()
+  // Written again after it was removed.
+  app.setWidgetMetadata('Widget', { open: false })
+  await nextTick()
+  expect(seen).toEqual({ open: false })
+})

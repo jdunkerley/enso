@@ -7,6 +7,7 @@ import {
   setMockNodeStates,
   type MockNodeState,
 } from 'integration-test/mock/lsHandler'
+import { TEXT } from '../actions'
 import * as actions from './actions'
 import { mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
@@ -349,5 +350,164 @@ test.describe('A node on one line', () => {
     await expect(nodeAt(editorPage, 'nested').getByText('read_many')).toBeVisible()
     await expect(page.getByTestId('argument-row')).toHaveCount(0)
     expect((await box(nodeAt(editorPage, 'data'))).height).toBe(90)
+  })
+})
+
+test.describe('Opening and closing', () => {
+  useNodes([{ binding: 'data', height: 90 }])
+
+  /** Select the node by its left edge, clear of its widgets. */
+  async function select(node: Locator, ...modifiers: 'Shift'[]) {
+    await node.click({ position: { x: 14, y: 14 }, modifiers })
+    await expect(node).toBeSelected()
+  }
+
+  test('the arrow opens a selected node and closes it again', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    const arrow = locate.argumentRowsToggle(node)
+    await expect(node.getByText('path')).toBeVisible()
+    await expect(arrow).toHaveCount(0)
+    await select(node)
+    await expect(arrow).toHaveCount(1)
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false')
+    // After the ＋, at the node's end.
+    const plus = await boxIn(node, actions.addArgumentButtons(node))
+    expect((await boxIn(node, arrow)).x).toBeGreaterThan(plus.x)
+    const before = await box(node)
+
+    await arrow.click()
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true')
+    const open = await box(node)
+    expect([open.x, open.y]).toEqual([before.x, before.y])
+    const arrowBox = await boxIn(node, arrow)
+    expect(arrowBox.y + arrowBox.height).toBeLessThanOrEqual(32)
+    expect(arrowBox.x + arrowBox.width).toBeGreaterThan(open.width - 12)
+    // Open, it shows on a node that is not selected too.
+    await actions.clickAtBackground(page)
+    await expect(node).not.toBeSelected()
+    await expect(arrow).toHaveCount(1)
+    await arrow.click()
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await expect.poll(async () => (await box(node)).height).toBe(32)
+  })
+
+  test('an open node is still open when the session is replaced', async ({
+    page,
+    editorPage,
+    localApi,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    await select(node)
+    await locate.argumentRowsToggle(node).click()
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    localApi.replaceServerSession()
+    const toast = page.getByTestId('toast-host').getByText(TEXT.projectConnectionRestarted)
+    await expect(toast).toBeVisible()
+    await expect(locate.argumentRows(nodeAt(editorPage, 'data'))).toHaveCount(3)
+    await expect(locate.argumentRows(page.locator('body'))).toHaveCount(3)
+  })
+
+  test('the arrow works from the keyboard, and keeps the focus', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'short')
+    await select(node)
+    const arrow = locate.argumentRowsToggle(node)
+    await arrow.focus()
+    await page.keyboard.press('Enter')
+    await expect(locate.argumentRows(node)).toHaveCount(1)
+    await expect(locate.componentBrowser(page)).toHaveCount(0)
+    await expect(arrow).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await expect(node.locator('.GraphVisualization')).toHaveCount(0)
+  })
+
+  test('the menu opens and closes the node, which gets its saved height back', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'data')
+    const choose = async () => {
+      await locate.componentMenu(node).getByRole('button', { name: 'More' }).click()
+      await locate
+        .componentMenuMoreEntries(page)
+        .getByRole('button', { name: 'Arguments in rows' })
+        .click()
+    }
+    await select(node)
+    await choose()
+    await expect(locate.argumentRows(node)).toHaveCount(3)
+    await expect.poll(async () => (await box(node)).height).toBe(120)
+    await choose()
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await expect.poll(async () => (await box(node)).height).toBe(90)
+  })
+
+  test('the shortcut opens the selected nodes that can, then closes them; one undo each', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const [data, short, below] = ['data', 'short', 'below'].map((name) => nodeAt(editorPage, name))
+    const rows = async () => [
+      await locate.argumentRows(data!).count(),
+      await locate.argumentRows(short!).count(),
+      await locate.argumentRows(below!).count(),
+    ]
+    await select(data!)
+    await select(short!, 'Shift')
+    await select(below!, 'Shift')
+    await page.keyboard.press('ControlOrMeta+Alt+E')
+    await expect.poll(rows).toEqual([3, 1, 0])
+    await page.keyboard.press('ControlOrMeta+Alt+E')
+    await expect.poll(rows).toEqual([0, 0, 0])
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect.poll(rows).toEqual([3, 1, 0])
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect.poll(rows).toEqual([0, 0, 0])
+  })
+})
+
+test.describe('Opening a nested call', () => {
+  useNodes([
+    { binding: 'nested', argumentRows: true },
+    { binding: 'chained', argumentRows: true },
+  ])
+
+  test('by its own arrow; closed and opened, the node remembers it', async ({
+    page,
+    editorPage,
+  }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'nested')
+    const names = locate.argumentRows(node).getByTestId('argument-row-name')
+    const path = locate.argumentRow(node, 'path')
+    await expect(names).toHaveText(['path', 'on_problems'])
+    // The node's own arrow, then the nested call's, whose node is not selected.
+    await expect(locate.argumentRowsToggle(node)).toHaveCount(2)
+    await locate.argumentRowsToggle(path).click()
+    await expect(names).toHaveText(['path', 'paths', 'format', 'on_problems'])
+    // Its line holds its name alone, and is where it was.
+    expect(Math.round((await boxIn(node, path)).y)).toBe(32)
+    await locate.argumentRowsToggle(node).first().click()
+    await expect(names).toHaveCount(0)
+    await node.click({ position: { x: 14, y: 14 } })
+    // Closed, a nested call has no arrow of its own.
+    await expect(locate.argumentRowsToggle(node)).toHaveCount(1)
+    await locate.argumentRowsToggle(node).click()
+    await expect(names).toHaveText(['path', 'paths', 'format', 'on_problems'])
+    await locate.argumentRowsToggle(path).click()
+    await expect(names).toHaveText(['path', 'on_problems'])
+  })
+
+  test('a call in an operator chain has no arrow', async ({ page, editorPage }) => {
+    await answerCalls(page)
+    const node = nodeAt(editorPage, 'chained')
+    await expect(node.getByText('read_many')).toBeVisible()
+    await expect(locate.argumentRowsToggle(node)).toHaveCount(1)
   })
 })

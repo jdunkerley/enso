@@ -215,6 +215,30 @@ describe('defineRebindableKeybinds', () => {
 })
 
 test.each([
+  [
+    'a character of the layout (UK AltGr+E)',
+    { key: 'é', code: 'KeyE', ctrlKey: true, altKey: true },
+    1,
+  ],
+  ['the letter itself', { key: 'e', code: 'KeyE', ctrlKey: true, altKey: true }, 1],
+  [
+    'the letter where another layout has it',
+    { key: 'e', code: 'KeyD', ctrlKey: true, altKey: true },
+    1,
+  ],
+  ['another letter on that key', { key: 'f', code: 'KeyE', ctrlKey: true, altKey: true }, 0],
+  ['the character without Alt', { key: 'é', code: 'KeyE', ctrlKey: true }, 0],
+])('Mod+Alt and a letter: %s', (_name, init, expected) => {
+  const open = vi.fn()
+  const keybinds = defineKeybinds(`mod-alt-letter-${_name}`, { open: ['Mod+Alt+E'] })
+  const { ctrlKey, ...rest } = init
+  keybinds.handler({ open })(
+    new KeyboardEvent('keydown', { ...rest, [modKeyProp]: ctrlKey } as KeyboardEventInit),
+  )
+  expect(open).toHaveBeenCalledTimes(expected)
+})
+
+test.each([
   { code: 'Digit2', expected: '2' },
   { code: 'KeyA', expected: undefined },
   { code: 'Numpad2', expected: undefined },

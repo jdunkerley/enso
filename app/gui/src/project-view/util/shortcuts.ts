@@ -403,6 +403,10 @@ function physicalDigit(event: Pick<KeyboardEvent, 'code'>): string | undefined {
   return event.code.match(/^Digit(\d)$/)?.[1]
 }
 
+function isNonAsciiCharacter(key: string): boolean {
+  return [...key].length === 1 && key.charCodeAt(0) > 0x7f
+}
+
 function eventKey(event: KeyboardEvent): Key_ {
   // On OS X, the `option` modifier causes keys to be interpreted as language-specific alternative
   // characters. Ideally, we would identify the key pressed if `option` were not held, since we
@@ -416,6 +420,11 @@ function eventKey(event: KeyboardEvent): Key_ {
   // numeric order).
   const digit = physicalDigit(event)
   if (digit != null) return digit as Key_
+  // Likewise a letter key that types another character with Alt: on Windows, Ctrl+Alt is AltGr, and
+  // on a UK keyboard Ctrl+Alt+E is "é". The character is no letter a binding can name, so the letter
+  // on the key is meant. (A text field that has the focus takes such a key first: `isFieldKey`.)
+  const letter = event.altKey ? event.code.match(/^Key([A-Z])$/)?.[1] : undefined
+  if (letter != null && isNonAsciiCharacter(event.key)) return letter.toLowerCase() as Key_
   // If the physical key is not a digit, we use the `key` field, which respects the user's layout.
   return event.key.toLowerCase() as Key_
 }

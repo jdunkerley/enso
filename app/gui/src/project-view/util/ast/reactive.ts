@@ -1,4 +1,4 @@
-import { markRaw, shallowReactive } from 'vue'
+import { markRaw, shallowReactive, toRaw } from 'vue'
 import { MutableModule } from 'ydoc-shared/ast'
 import * as Y from 'yjs'
 
@@ -24,6 +24,18 @@ export function reactiveModule(doc: Y.Doc, onCleanup: (f: () => void) => void): 
       ;(metadata as any)._map = shallowReactive((metadata as any)._map)
       const widgetsMetadata = metadata.get('widget')
       ;(widgetsMetadata as any)._map = shallowReactive((widgetsMetadata as any)._map)
+    })
+    // Yjs removes a key by marking its item, which stays in the map: the map does not change, and so
+    // tells no reader. Taken out and put back, it does.
+    update.widgetMetadataUpdated.forEach((astId) => {
+      const widgets: any = module.tryGet(astId)?.fields.get('metadata').get('widget')
+      const map: Map<string, Y.Item> | undefined = widgets?._map
+      if (map == null) return
+      const removed = [...toRaw(map)].filter(([, item]) => item.deleted)
+      for (const [key, item] of removed) {
+        map.delete(key)
+        map.set(key, item)
+      }
     })
   })
   onCleanup(() => module.unobserve(handle))

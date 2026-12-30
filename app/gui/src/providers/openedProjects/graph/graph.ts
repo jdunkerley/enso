@@ -1,3 +1,4 @@
+import { ARGUMENT_ROWS_KEY, savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
@@ -223,6 +224,8 @@ export function createGraphStore(
     nodeMessageWidths: useAssociatedValue<NodeId, number>({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
+    /** Nodes whose outermost call shows an argument after its name, reported by `WidgetFunction`. */
+    nodeShowsArguments: useAssociatedFlag({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
     nodeBareSizes: useAssociatedValue<NodeId, Vec2>({ onCleanup }),
   } as const
@@ -898,6 +901,58 @@ export function createGraphStore(
    */
   function isInRows(nodeId: NodeId): boolean {
     return db.nodeIdToNode.get(nodeId)?.argumentRows === true && db.getOpenNodeFrame(nodeId) == null
+  }
+
+  /**
+   * Whether the node's rows can be opened or closed: its call shows an argument (an open node can
+   * always be closed), and no function frame hangs from it.
+   */
+  function canOpenRows(nodeId: NodeId): boolean {
+    const node = db.nodeIdToNode.get(nodeId)
+    if (!node || db.getOpenNodeFrame(nodeId) != null) return false
+    return node.argumentRows || nodeState.nodeShowsArguments.get(nodeId)
+  }
+
+  /** Put the arguments of the nodes that can be opened in rows, or on one line: one undo step. */
+  function setArgumentRows(nodeIds: Iterable<NodeId>, open: boolean) {
+    const changed = [...nodeIds].filter(
+      (id) => canOpenRows(id) && db.nodeIdToNode.get(id)?.argumentRows !== open,
+    )
+    if (changed.length === 0) return
+    const release = module.undoManager.holdStep()
+    module.batchEdits(() => {
+      for (const id of changed)
+        setNodeMetadata(
+          id,
+          (metadata) => (metadata.get('argumentRows') === true) !== open,
+          (metadata) => metadata.set('argumentRows', open ? true : undefined),
+        )
+    })
+    release()
+  }
+
+  /** Open all the nodes that can be opened if any of them is closed, else close them. */
+  function toggleArgumentRows(nodeIds: Iterable<NodeId>) {
+    const ids = [...nodeIds].filter(canOpenRows)
+    setArgumentRows(
+      ids,
+      ids.some((id) => db.nodeIdToNode.get(id)?.argumentRows !== true),
+    )
+  }
+
+  /**
+   * Put the arguments of `call`, a call that is an argument in the node, in rows or on one line. The
+   * choice is saved on the call, and only while it is not the default (closed).
+   */
+  function setCallRows(nodeId: NodeId, call: AstId, open: boolean) {
+    const ast = module.ast?.tryGet(call)
+    if (ast == null || savedCallOpen(ast) === open) return
+    const release = module.undoManager.holdStep()
+    module.batchEdits(() => {
+      if (open) module.setWidgetMetadata(call, ARGUMENT_ROWS_KEY, { open: true })
+      else module.deleteWidgetMetadata(call, ARGUMENT_ROWS_KEY)
+    })
+    release()
   }
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
@@ -1926,6 +1981,10 @@ export function createGraphStore(
     getPortRelativeRect,
     getPortRow,
     isInRows,
+    canOpenRows,
+    setArgumentRows,
+    toggleArgumentRows,
+    setCallRows,
     getPortExpectedType,
     getPortNodeId,
     getOutputPortNodeId,
