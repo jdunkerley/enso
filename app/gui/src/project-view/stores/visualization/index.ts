@@ -56,6 +56,11 @@ export type VisualizationDataSource =
   | {
       type: 'node'
       nodeId: ExternalId
+      /**
+       * The component browser's preview of the node it edits, shown as the preview of an expression
+       * is: of the visualization its type suggests, and with no evaluations of its own.
+       */
+      preview?: boolean
     }
   | {
       type: 'expression'

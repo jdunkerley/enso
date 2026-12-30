@@ -948,11 +948,15 @@ export function setMockBodyVisualization(
   mockBodyVisualization = data
 }
 
-/** Whether the slot is a one-shot evaluation (`inFrame`): no live frame holds a stored value for it. */
-function isOneShotSlot(slot: YMap<unknown>): boolean {
-  const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
-  return typeof request?.expression === 'object' && 'inFrame' in request.expression
+/** The code of a slot that is a one-shot evaluation (`inFrame`), `undefined` for any other. */
+function oneShotCode(slot: YMap<unknown>): string | undefined {
+  const expression = (slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined)
+    ?.expression
+  return typeof expression === 'object' && 'inFrame' in expression ? expression.inFrame : undefined
 }
+
+/** Whether the slot is a one-shot evaluation (`inFrame`): no live frame holds a stored value for it. */
+const isOneShotSlot = (slot: YMap<unknown>) => oneShotCode(slot) != null
 
 /** The call whose stored entry has a value for the expression, if any. */
 function storedCallWithValueOf(
@@ -1016,7 +1020,13 @@ export function restoreMockCallSamples() {
  * detached. A spec that pins what an action sends reads them from its mark.
  */
 export const mockRequestLog: string[] = []
-export const mockSlotLog: { op: 'attach' | 'detach'; slot: string; node: string | undefined }[] = []
+export const mockSlotLog: {
+  op: 'attach' | 'detach'
+  slot: string
+  node: string | undefined
+  /** The code of a one-shot evaluation, for which the engine always runs the program. */
+  inFrame: string | undefined
+}[] = []
 
 /**
  * Every update of the main module's document since the mock started, in order: one per transaction
@@ -1730,6 +1740,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
             op: 'attach',
             slot: key,
             node: slot?.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+            inFrame: slot && oneShotCode(slot),
           })
         } else if (change.action === 'delete') {
           const old = change.oldValue as YMap<unknown> | undefined
@@ -1737,6 +1748,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
             op: 'detach',
             slot: key,
             node: old?.get?.(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+            inFrame: old?.get && oneShotCode(old),
           })
         }
       }

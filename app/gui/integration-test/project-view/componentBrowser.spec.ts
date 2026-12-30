@@ -1,4 +1,5 @@
 import { expect, test, type Page } from 'integration-test/base'
+import { mockModuleUpdateLog, mockSlotLog } from 'integration-test/mock/lsHandler'
 import { mockExpressionUpdate } from './expressionUpdates'
 import * as locate from './locate'
 
@@ -465,6 +466,54 @@ test('Editing existing nodes', async ({ editorPage, page }) => {
   await expect(locate.componentBrowser(page)).toBeHidden()
   await expect(node.locator('.WidgetToken')).toHaveText(['Data', '.', 'read'])
   await expect(node.locator('.WidgetText')).toBeHidden()
+})
+
+/** The code of the one-shot evaluations asked for since `mark`: the engine runs for each (#999). */
+const evaluatedSince = (mark: number) =>
+  mockSlotLog
+    .slice(mark)
+    .filter(({ op }) => op === 'attach')
+    .flatMap(({ inFrame }) => inFrame ?? [])
+
+test('Editing a node starts no run until its code is changed', async ({ editorPage, page }) => {
+  await editorPage
+  const node = locate.graphNodeByBinding(page, 'final')
+  await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
+  const nodeId = await node.getAttribute('data-node-id')
+  const slots = mockSlotLog.length
+  const updates = mockModuleUpdateLog.length
+
+  await locate.graphNodeIcon(node).click({ modifiers: ['ControlOrMeta'] })
+  await expect(locate.componentBrowserInput(page)).toHaveText('Main.func1 prod')
+  // The preview is of the node's own value, which the engine has.
+  await expect
+    .poll(() => mockSlotLog.slice(slots).filter(({ op }) => op === 'attach'))
+    .toEqual([expect.objectContaining({ node: nodeId, inFrame: undefined })])
+  await expect(page.locator('.visualization-preview .LoadingVisualization')).toHaveCount(0)
+
+  await locate.componentBrowserInput(page).fill('Main.func1 prod 1')
+  await page.keyboard.press('Enter')
+  await expect(locate.componentBrowser(page)).toBeHidden()
+  // One edit, and no evaluation of the code as it was. (What was typed may have been previewed.)
+  await expect
+    .poll(() => mockModuleUpdateLog.slice(updates).filter(({ codeChanged }) => codeChanged))
+    .toHaveLength(1)
+  expect(evaluatedSince(slots).filter((code) => !code.endsWith('Main.func1 prod 1'))).toEqual([])
+})
+
+test('Typing evaluates each previewed code once', async ({ editorPage, page }) => {
+  await editorPage
+  await locate.addNewNodeButton(page).click()
+  await locate.componentBrowserInput(page).fill('4')
+  const slots = mockSlotLog.length
+  await page.keyboard.press('Shift+Enter')
+  await expect(locate.jsonVisualization(page)).toContainText('visualizedExpr: "4"')
+  await page.keyboard.type('5678')
+  await expect(locate.jsonVisualization(page)).toContainText('visualizedExpr: "45678"')
+  const evaluated = evaluatedSince(slots).filter((code) => code.includes('<|'))
+  expect(evaluated.length).toBeGreaterThanOrEqual(2)
+  expect(new Set(evaluated).size).toBe(evaluated.length)
+  await page.keyboard.press('Escape')
 })
 
 test('Visualization preview: type-based visualization selection', async ({ editorPage, page }) => {

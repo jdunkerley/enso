@@ -189,11 +189,13 @@ const input = useComponentBrowserInput()
 /**
  * The default widgets of the argument types of the entry shown (selected, or applied while its
  * arguments are typed) are asked at once, so that a node placed from it shows its arguments'
- * widgets as soon as the engine says what the node calls, not one more round trip later.
+ * widgets as soon as the engine says what the node calls, not one more round trip later. Not for
+ * the entry selected in the list when a node is edited: the list is not shown then, and each
+ * question makes the engine run.
  */
 watch(
   () => [
-    selectedSuggestion.value,
+    props.usage.type === 'editNode' ? null : selectedSuggestion.value,
     input.interpretation.mode === 'codeEditing' ? input.interpretation.appliedSuggestion : null,
   ],
   (entries) => {
@@ -301,17 +303,29 @@ const previewedSuggestionTypeInfo = computed(() => {
   return returnTypeInfo(returnType)
 })
 
+// The parts of the data source, each a value that compares equal while it means the same: a new
+// source object evaluates the code again, and the interpretation is a new object for every key typed.
+const isEditingCode = computed(() => input.interpretation.mode === 'codeEditing')
+const methodBodyId = computed(() => {
+  const { ast } = graphStore.currentMethod
+  return ast.ok ? ast.value.body?.externalId : undefined
+})
+/** The edited node, while the code is still the node's own and the engine has its value. */
+const unchangedNodeId = computed(() => {
+  if (props.usage.type !== 'editNode') return undefined
+  const node = graphStore.db.nodeIdToNode.get(props.usage.node)
+  if (node == null || node.innerExpr.code() !== previewedCode.value) return undefined
+  const id = node.rootExpr.externalId
+  return graphStore.db.getExpressionInfo(id)?.payload.type === 'Value' ? id : undefined
+})
+
 const previewDataSource = computed<VisualizationDataSource | undefined>(() => {
-  if (input.interpretation.mode !== 'codeEditing') return
-  if (!previewedCode.value.trim()) return
-  if (!graphStore.currentMethod.ast.ok) return
-  const body = graphStore.currentMethod.ast.value.body
-  if (!body) return
-  return {
-    type: 'expression',
-    expression: previewedCode.value,
-    contextId: body.externalId,
-  }
+  if (!isEditingCode.value || !previewedCode.value.trim()) return
+  // Evaluating code makes the engine run the program; the value of a node it has.
+  if (unchangedNodeId.value != null)
+    return { type: 'node', nodeId: unchangedNodeId.value, preview: true }
+  if (methodBodyId.value == null) return
+  return { type: 'expression', expression: previewedCode.value, contextId: methodBodyId.value }
 })
 
 const visualizationSelection = ref<Opt<VisualizationIdentifier>>(
