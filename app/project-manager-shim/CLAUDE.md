@@ -410,7 +410,10 @@ engine/runner CLAUDE.md, "Standby mode"). `EnsoRunner` owns one `SpareEngine`
   Electron uses it with 5 s on every quit and before an update installs
   (electron-client CLAUDE.md), so a quit waits 10 s at the very most. The update
   is what needs the engine gone, since the installer replaces its files; a plain
-  quit only must not hang.
+  quit only must not hang. A stopped spare is killed once, however many stops (a
+  quit makes two) and grace timers want it: the later ones join that kill, and a
+  bounded stop cancels the grace timer. An `'error'` event of a spare that did
+  start is a failed kill, not its exit.
 - `hasProjectsInUse` (loading or running, not counting a project whose close has
   begun) is what the service asks before starting the next spare.
 

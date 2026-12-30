@@ -1,4 +1,5 @@
 /** @file `SpareEngine` with a fake `enso`: start, ready, take, stop, failure, and the line. */
+import type { ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -323,6 +324,75 @@ test('a bounded stop ends a spare itself when the kill of its tree does not fini
   await engine.stop('quitting', { waitMs: 50 })
   expect(engine.alive).toBe(false)
   expect(isAlive(pid)).toBe(false)
+})
+
+test('two bounded stops at once kill a spare once, and the grace timer not at all', async () => {
+  vi.mocked(killTree).mockClear()
+  const lines: string[] = []
+  const log = (line: string) => lines.push(line)
+  const engine = spare({ log, stopGraceMs: 200, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  const pid = await fakePid(1)
+  // As a quit does: a `before-quit` listener stops the spare, and so does what holds the quit.
+  await Promise.all([
+    engine.stop('quitting', { waitMs: 500 }),
+    engine.stop('quitting', { waitMs: 500 }),
+  ])
+  expect(engine.alive).toBe(false)
+  expect(killTree).toHaveBeenCalledOnce()
+  expect(lines.filter((line) => line.endsWith('killed'))).toEqual([
+    expect.stringMatching(/still running 500 ms after its stop: killed$/),
+  ])
+  await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: WAIT_MS })
+})
+
+test('a bounded stop joins the kill that the grace period has begun', async () => {
+  const real = vi.mocked(killTree).getMockImplementation()!
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  vi.mocked(killTree).mockClear()
+  vi.mocked(killTree).mockImplementationOnce(async (...args) => {
+    await released
+    await real(...args)
+  })
+  const engine = spare({ stopGraceMs: 50, ...PATIENT_KILL })
+  engine.start(spawnOf('k1', { SPARE_IGNORES_STDIN: '1' }))
+  await fakePid(1)
+  void engine.stop('its settings changed')
+  await vi.waitFor(() => expect(killTree).toHaveBeenCalledOnce(), { timeout: WAIT_MS })
+  const stopped = engine.stop('quitting', { waitMs: 0 })
+  setTimeout(release, 100)
+  await stopped
+  expect(engine.alive).toBe(false)
+  expect(killTree).toHaveBeenCalledOnce()
+})
+
+test('a kill that fails does not count as the exit of a spare', async () => {
+  let child!: ChildProcess
+  const eperm = () => child.emit('error', new Error('kill EPERM'))
+  vi.mocked(killTree).mockImplementationOnce(async (killed) => {
+    child = killed
+    // `ChildProcess.kill` reports a failure other than "no such process" as an 'error' event.
+    vi.spyOn(child, 'kill').mockImplementationOnce(() => !eperm())
+  })
+  const engine = spare({ stopGraceMs: 60_000, killedExitLimitMs: 100 })
+  const direct = spawnOf('k1', { SPARE_IGNORES_STDIN: '1' })
+  const args = [path.join(root, 'fake-enso.mjs'), '--standby']
+  engine.start({ ...direct, command: process.execPath, args })
+  const pid = await fakePid(1)
+  await engine.stop('quitting', { waitMs: 0 })
+  expect(child.kill).toHaveBeenCalledOnce()
+  expect(isAlive(pid)).toBe(true)
+  expect(engine.alive).toBe(true)
+  child.kill('SIGKILL')
+  await vi.waitFor(() => expect(engine.alive).toBe(false), { timeout: WAIT_MS })
+})
+
+test('stopping a spare that could not be started settles', async () => {
+  const engine = spare({ stopGraceMs: 60_000 })
+  engine.start({ ...spawnOf('k1'), command: path.join(root, 'no-such-enso'), args: [] })
+  await engine.stop('quitting')
+  expect(engine.alive).toBe(false)
 })
 
 test("with no spare running, the notice gives the service's reason, or nothing when spares are off", () => {

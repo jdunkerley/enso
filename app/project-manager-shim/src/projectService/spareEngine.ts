@@ -114,16 +114,15 @@ export const SPARE_WARM_UP_LIMIT_MS = 60_000
 export const SPARE_STOP_GRACE_MS = 10_000
 
 /**
- * How long a bounded stop lets the kill of a spare's tree take before it ends the spare's own process
+ * How long the kill of a stopped spare's tree may take before the kill ends the spare's own process
  * directly. On Windows the kill is `taskkill`, which took 0.8 to 1.4 s on a lightly loaded machine
  * and up to 2.9 s with every CPU busy (#1025).
  */
 export const SPARE_TREE_KILL_LIMIT_MS = 3000
 
 /**
- * How long a bounded stop then waits for the killed spare's exit. An engine with a 700 MB heap was
- * gone within 0.1 s of its kill on a lightly loaded machine, and nearly always within 1.2 s on
- * one with twice as many busy processes as CPUs (#1025).
+ * How long a bounded stop then waits for the killed spare's exit. An engine with a 700 MB heap took
+ * from under 0.1 s on a lightly loaded Windows machine to 1.9 s on a busy one (#1025).
  */
 export const SPARE_KILLED_EXIT_LIMIT_MS = 2000
 
@@ -155,6 +154,17 @@ interface Running {
   readonly onExit: () => void
 }
 
+/** A stopped spare that has not exited yet. */
+interface Stopping {
+  readonly child: ChildProcess
+  /** Settles on its exit, or when it turns out never to have started. */
+  readonly exited: Promise<void>
+  /** Kills it after the grace period, unless a bounded stop takes over. */
+  readonly graceTimer: NodeJS.Timeout
+  /** Its one kill, once begun; see `killStopped`. */
+  killed: Promise<void> | undefined
+}
+
 /** `pid N, ` for a log line, or nothing when the process has no pid (it never started). */
 function pidPhrase(child: ChildProcess): string {
   return child.pid == null ? '' : `pid ${child.pid}, `
@@ -168,8 +178,8 @@ function pidPhrase(child: ChildProcess): string {
  */
 export class SpareEngine {
   private running: Running | undefined
-  /** Stopped spares that have not exited yet, with what settles on their exit. */
-  private readonly stopping = new Map<ChildProcess, Promise<void>>()
+  /** Stopped spares that have not exited yet. */
+  private readonly stopping = new Map<ChildProcess, Stopping>()
   /** Keys whose last spare failed: not started again until {@link clearFailure}. */
   private readonly failedKeys = new Set<string>()
   private readonly echo: (chunk: Buffer) => void
@@ -324,17 +334,15 @@ export class SpareEngine {
       this.stopChild(running.child)
     }
     const waitMs = options.waitMs
-    const exits = [...this.stopping]
-    if (waitMs == null) return Promise.all(exits.map(([, exited]) => exited)).then(() => {})
+    const stopping = [...this.stopping.values()]
+    if (waitMs == null) return Promise.all(stopping.map(({ exited }) => exited)).then(() => {})
     return Promise.all(
-      exits.map(async ([child, exited]) => {
-        if (await settlesWithin(exited, waitMs)) return
-        this.log(`${pidPhrase(child)}still running ${waitMs} ms after its stop: killed`)
-        await settlesWithin(killTree(child, 'Spare engine'), this.treeKillLimitMs)
-        // A kill of the tree that is still not done, or failed, must not leave the engine holding its
-        // files: end its own process, which is immediate. Does nothing to one that is already gone.
-        child.kill('SIGKILL')
-        await settlesWithin(exited, this.killedExitLimitMs)
+      stopping.map(async (stopped) => {
+        // This stop kills it after `waitMs`: the grace period no longer applies.
+        clearTimeout(stopped.graceTimer)
+        if (await settlesWithin(stopped.exited, waitMs)) return
+        await this.killStopped(stopped, waitMs)
+        await settlesWithin(stopped.exited, this.killedExitLimitMs)
       }),
     ).then(() => {})
   }
@@ -346,23 +354,43 @@ export class SpareEngine {
     child.stderr?.resume()
     child.stdin?.end()
     if (child.exitCode != null || child.signalCode != null) return
-    const timer = setTimeout(() => {
-      this.log(`${pidPhrase(child)}still running ${this.stopGraceMs} ms after its stop: killed`)
-      void killTree(child, 'Spare engine')
-    }, this.stopGraceMs)
-    // The grace period must not hold this process open; a quit uses a bounded stop instead.
-    timer.unref()
     const exited = new Promise<void>((resolve) => {
-      // A child that never started reports 'error' and no 'exit'.
-      const done = () => {
-        clearTimeout(timer)
-        this.stopping.delete(child)
-        resolve()
-      }
-      child.once('exit', done)
-      child.once('error', done)
+      child.once('exit', () => resolve())
+      // A child that never started reports 'error' and no 'exit'. From one that did start, 'error'
+      // means that a kill failed: it still runs.
+      if (child.pid == null) child.once('error', () => resolve())
+    }).then(() => {
+      clearTimeout(stopped.graceTimer)
+      this.stopping.delete(child)
     })
-    this.stopping.set(child, exited)
+    const stopped: Stopping = {
+      child,
+      exited,
+      graceTimer: setTimeout(
+        () => void this.killStopped(stopped, this.stopGraceMs),
+        this.stopGraceMs,
+      ),
+      killed: undefined,
+    }
+    // The grace period must not hold this process open; a quit uses a bounded stop instead.
+    stopped.graceTimer.unref()
+    this.stopping.set(child, stopped)
+  }
+
+  /**
+   * Kill a stopped spare that is still running `waitedMs` after its stop, with its tree. Once per
+   * spare: a quit stops it twice, and each `taskkill` is slow and goes by a process id that may have
+   * been reused since. Settles when the kill has been carried out, within `treeKillLimitMs`.
+   */
+  private killStopped(stopped: Stopping, waitedMs: number): Promise<void> {
+    const { child } = stopped
+    return (stopped.killed ??= (async () => {
+      this.log(`${pidPhrase(child)}still running ${waitedMs} ms after its stop: killed`)
+      await settlesWithin(killTree(child, 'Spare engine'), this.treeKillLimitMs)
+      // A kill of the tree that is still not done, or failed, must not leave the engine holding its
+      // files: end its own process, which is immediate. Does nothing to one that is already gone.
+      child.kill('SIGKILL')
+    })())
   }
 
   /** No project is open again: the keys whose spares failed may be tried once more. */
