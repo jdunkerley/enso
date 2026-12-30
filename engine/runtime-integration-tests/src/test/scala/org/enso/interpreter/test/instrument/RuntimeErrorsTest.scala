@@ -2869,18 +2869,32 @@ class RuntimeErrorsTest
     * @param call the call that panics
     */
   private def caughtPanicOf(definitions: String, call: String): List[String] = {
-    val contextId  = UUID.randomUUID()
-    val requestId  = UUID.randomUUID()
-    val moduleName = "Enso_Test.Test.Main"
-    val metadata   = new Metadata
-    val panic      = "Panic.throw \"boom\""
-    val catching   = s"Panic.catch Any ($call) (_-> 'caught')"
+    val panic    = "Panic.throw \"boom\""
+    val catching = s"Panic.catch Any ($call) (_-> 'caught')"
     val code =
       "from Standard.Base import all\n\nmain =\n" +
       definitions.linesIterator.map("    " + _ + "\n").mkString +
       s"    result = $catching\n" +
       "    IO.println result\n"
-    for (snippet <- Seq(panic, catching)) {
+    runWithIds(code, Seq(panic, catching))._2 shouldEqual None
+    context.consumeOut
+  }
+
+  /** Runs `main` of a program.
+    *
+    * @param code the program
+    * @param snippets the texts to give an id, each at its first occurrence
+    * @return the context, and why the run failed, if it did
+    */
+  private def runWithIds(
+    code: String,
+    snippets: Seq[String]
+  ): (UUID, Option[Api.ExecutionResult]) = {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val metadata   = new Metadata
+    for (snippet <- snippets) {
       metadata.addItem(code.indexOf(snippet), snippet.length)
     }
     val contents = metadata.appendToCode(code)
@@ -2909,17 +2923,19 @@ class RuntimeErrorsTest
         )
       )
     )
+    (contextId, failureOfRun())
+  }
+
+  /** Waits for the end of a run and returns why it failed, if it did. */
+  private def failureOfRun(): Option[Api.ExecutionResult] =
     Iterator
       .continually(context.receiveWithTimeout(60))
       .map(_.getOrElse(fail("the run did not end")))
-      .exists {
-        case Api.Response(_, Api.ExecutionComplete(_)) => true
-        case Api.Response(_, Api.ExecutionFailed(_, r)) =>
-          fail(s"the run failed: $r")
-        case _ => false
-      } shouldBe true
-    context.consumeOut
-  }
+      .collectFirst {
+        case Api.Response(_, Api.ExecutionComplete(_))       => None
+        case Api.Response(_, Api.ExecutionFailed(_, reason)) => Some(reason)
+      }
+      .flatten
 
   private val panickingFunction =
     """g x = if x == 1 then Panic.throw "boom" else 0
@@ -2954,6 +2970,32 @@ class RuntimeErrorsTest
       function,
       "(Warning.attach \"w\" 1) |> g"
     ) shouldEqual List("caught")
+  }
+
+  it should "not cache the panic of a function with a warning" in {
+    val code =
+      """from Standard.Base import all
+        |
+        |main =
+        |    g x =
+        |        IO.println "called"
+        |        if x == 1 then Panic.throw "boom" else 0
+        |    f = Warning.attach "w" g
+        |    result = f 1
+        |    result""".stripMargin.replace("\r\n", "\n")
+    // the right-hand side of a binding: the cache keeps its value
+    val (contextId, _) =
+      runWithIds(code, Seq("Panic.throw \"boom\"", "f 1"))
+    context.consumeOut shouldEqual List("called")
+
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    failureOfRun()
+    context.consumeOut shouldEqual List("called")
   }
 
   it should "catch a panic in a branch of a case on a value with a warning" in {
