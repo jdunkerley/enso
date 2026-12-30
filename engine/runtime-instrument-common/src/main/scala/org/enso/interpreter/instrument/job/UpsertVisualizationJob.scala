@@ -74,10 +74,7 @@ class UpsertVisualizationJob(
     // run ExecuteJob, which fires the oneshot exactly once and auto-detaches
     // it via VisualizationHolder.getOneshotExpression.remove().
     config.expression match {
-      case Api.VisualizationExpression.InFrame(_)
-          if CallSamplesOfRun
-            .sampledBody(config.executionContextId, expressionId)
-            .isDefined =>
+      case Api.VisualizationExpression.InFrame(_) if isInSampledBody =>
         // Note [A Body Visualization Is Served From The Stored Sample]
         ctx.endpoint.sendToClient(
           Api.Response(
@@ -137,42 +134,28 @@ class UpsertVisualizationJob(
           "Could not acquire write compilation lock for visualization {}, deferring evaluation",
           visualizationId
         )
-        // a body expression's stored value needs no run: evaluate it now if
-        // the visualization needs no compilation (Note [A Body Visualization
-        // Is Served From The Stored Sample])
-        val servedNow = CallSamplesOfRun.sampledBody(
-          config.executionContextId,
-          expressionId
-        ) match {
-          case Some(
-                CallSamplesOfRun.StoredValue(_, _, _) |
-                CallSamplesOfRun.NoValue(_, _, _)
-              ) =>
-            // evaluated under the read compilation lock, never against a
-            // module a compilation is rewriting; the attach waits a short,
-            // bounded time for the lock (another attach evaluating its own
-            // visualization, or a compilation, holds it briefly) rather than
-            // deferring, since a deferred body visualization schedules a run
-            // of its own (Note [A Body Visualization Is Served From The
-            // Stored Sample] in CallSamplesOfRun). The wait is bounded because
-            // the job holds the context's read lock meanwhile
-            var served = false
-            ctx.locking.tryWithReadCompilationLock(
-              classOf[UpsertVisualizationJob],
-              UpsertVisualizationJob.StoredValueLockWaitMillis,
-              () => {
-                val (needsCompilation, maybeResult) =
-                  evaluateAndExecuteVisualization(hasWriteLock = false)
-                if (!needsCompilation) result = maybeResult
-                served                        = !needsCompilation
-              }
-            )
-            served
-          case _ => false
+        val lookedUp = underReadCompilationLock { () =>
+          // a body expression's stored value needs no run: evaluate it now if
+          // the visualization needs no compilation (Note [A Body
+          // Visualization Is Served From The Stored Sample] in
+          // CallSamplesOfRun)
+          val servedNow = CallSamplesOfRun.sampledBody(
+            config.executionContextId,
+            expressionId
+          ) match {
+            case Some(
+                  CallSamplesOfRun.StoredValue(_, _, _) |
+                  CallSamplesOfRun.NoValue(_, _, _)
+                ) =>
+              val (needsCompilation, maybeResult) =
+                evaluateAndExecuteVisualization(hasWriteLock = false)
+              if (!needsCompilation) result = maybeResult
+              !needsCompilation
+            case _ => false
+          }
+          if (!servedNow) result = deferVisualizationEvaluation()
         }
-        if (!servedNow) {
-          result = deferVisualizationEvaluation()
-        }
+        if (!lookedUp) result = deferVisualizationEvaluation()
       }
     }
 
@@ -192,6 +175,45 @@ class UpsertVisualizationJob(
 
     result
   }
+
+  /** Whether the expression is in the body of a selected lambda. */
+  private def isInSampledBody(implicit ctx: RuntimeContext): Boolean = {
+    var inBody = false
+    val lookUp: Runnable = () =>
+      inBody = CallSamplesOfRun
+        .sampledBody(config.executionContextId, expressionId)
+        .isDefined
+    if (!underReadCompilationLock(lookUp)) lookUp.run()
+    inBody
+  }
+
+  /** Runs an action that asks what a selected lambda's body has for the
+    * expression, under the read compilation lock (Note [A Body Expression Is
+    * Not Looked Up In A Half-Compiled Module] in CallSamplesOfRun).
+    *
+    * @param action the action
+    * @return whether it ran: not when a compilation holds the lock for longer
+    *         than the bounded wait, nor when the context selects no call, so
+    *         that nothing is in a sampled body
+    */
+  private def underReadCompilationLock(
+    action: Runnable
+  )(implicit ctx: RuntimeContext): Boolean =
+    ctx.contextManager
+      .getCallSampleParams(config.executionContextId)
+      .selections
+      .nonEmpty && (
+      // taken at once unless a compilation holds the module, also when one is
+      // queued behind a run
+      ctx.locking.tryWithReadCompilationLock(
+        classOf[UpsertVisualizationJob],
+        action
+      ) || ctx.locking.tryWithReadCompilationLock(
+        classOf[UpsertVisualizationJob],
+        UpsertVisualizationJob.StoredValueLockWaitMillis,
+        action
+      )
+    )
 
   /** Defers visualization evaluation by storing it as an UnevaluatedVisualization.
     * This is called when locks cannot be acquired without blocking.
@@ -563,7 +585,7 @@ object UpsertVisualizationJob {
 
   /** Base trait for evaluation failures.
     */
-  /** How long an attach served from a stored body value waits for the read
+  /** How long an attach in a context with selected calls waits for the read
     * compilation lock before it defers like any other.
     */
   val StoredValueLockWaitMillis: Long = 2000

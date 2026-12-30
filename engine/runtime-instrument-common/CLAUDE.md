@@ -49,9 +49,15 @@ writing them back), observes the run through a `service/CallSampleRun`, sends
 one `CallSamplesUpdate` before its `ExecutionComplete`/`ExecutionFailed`, and
 stores and publishes only what the context still selects. Body visualizations
 are served from the stored sample (`UpsertVisualizationJob`,
-`CallSamplesOfRun.sampledBody`). With no selection none of this runs, except
-that every run's cache writes go through the guard (one uncontended lock per
-write) so that an earlier run cannot write back a protected host. The Notes in
-`CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the id-execution
-instrument say why each rule exists; the tests are `RuntimeCallSampleTest`,
-`ExecutionContextManagerTest`, `CallSampleRunTest` and `CallSampleGuardTest`.
+`CallSamplesOfRun.sampledBody`). Read that look-up only under the read
+compilation lock (Note [A Body Expression Is Not Looked Up In A Half-Compiled
+Module]): a wrong answer schedules an extra run (#1014, #1007). A stored sample
+may be served while no host was invalidated since, also when a host has no
+cached value because it panicked (Note [A Stored Sample Outlives A Host's
+Value], #998); only a replay needs the values. With no selection none of this
+runs, except that every run's cache writes go through the guard (one uncontended
+lock per write) so that an earlier run cannot write back a protected host. The
+Notes in `CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the
+id-execution instrument say why each rule exists; the tests are
+`RuntimeCallSampleTest`, `ExecutionContextManagerTest`, `CallSampleRunTest` and
+`CallSampleGuardTest`.

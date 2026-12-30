@@ -126,9 +126,9 @@ object CallSampleParams {
 /** What a module says of a selected lambda, read from its IR and the text
   * the IR was built from in one step: the lambda's own text, and where each
   * expression id in it sits relative to the lambda's start. An entry is
-  * current only while the module says the same (with its binding hosts
-  * still cached): compiling the same text with the same ids again keeps it,
-  * and so do edits above or below the lambda, which move it whole; an edit
+  * current only while the module says the same (with none of its binding
+  * hosts invalidated since): compiling the same text with the same ids again
+  * keeps it, and so do edits above or below the lambda, which move it whole; an edit
   * of the lambda, or an id map that makes an id name another expression,
   * does not. Code outside the lambda that its result depends on is covered by
   * the host's cache: the engine invalidates the host when it changes (Note
@@ -158,6 +158,10 @@ final case class BodyMapping(
   *                      their calls, when the entry was made
   * @param seenLambda for `notFound`: the IR id of the lambda the id named when
   *                   the run looked, if any
+  * @param invalidations how many invalidations the cache of the shown frame
+  *                      had when the run that made the entry had made its own
+  *                      (Note [A Stored Sample Outlives A Host's Value] in
+  *                      CallSamplesOfRun). Stamped again, as `bodyMapping`
   */
 final case class StoredSample(
   sample: Api.CallSample,
@@ -166,7 +170,8 @@ final case class StoredSample(
   bodyIds: Set[ExpressionId],
   seenLambda: Option[java.util.UUID]    = None,
   var bodyMapping: BodyMapping          = null,
-  ancestorCalls: Map[ExpressionId, Int] = Map()
+  ancestorCalls: Map[ExpressionId, Int] = Map(),
+  var invalidations: Long               = 0
 ) {
 
   /** Whether this sample answers a selection of the given call. */

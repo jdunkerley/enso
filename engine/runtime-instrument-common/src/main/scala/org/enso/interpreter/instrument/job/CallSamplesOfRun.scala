@@ -177,6 +177,11 @@ final private[job] class CallSamplesOfRun(
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
     ancestors.flatMap(a => params.selections.get(a).map(a -> _)).toMap
 
+  /** How many invalidations the shown frame's cache had when this run had
+    * made its own (Note [A Stored Sample Outlives A Host's Value]).
+    */
+  @volatile private var invalidationsAtStart = 0L
+
   /** The body mappings of the IR each replay was decided on. */
   private val decidedOn = TrieMap[UUID, BodyMapping]()
 
@@ -314,14 +319,6 @@ final private[job] class CallSamplesOfRun(
       pinned.keySet.toSet
         .diff(replay.keySet)
         .foreach(lambda => pinned.remove(lambda).foreach(_.release()))
-      // the decision proves each replayed entry current for the IR it was
-      // made on
-      replay.foreach { case (lambda, sample) =>
-        decidedOn.get(lambda).foreach { mapping =>
-          ctx.contextManager
-            .restampBodyMapping(contextId, lambda, sample, mapping)
-        }
-      }
       if (invalidated.nonEmpty) {
         val commands = invalidated.values.flatten.toSeq
         // Note [A Superseded Run Writes No Cache] in CallSampleGuard; the
@@ -336,6 +333,20 @@ final private[job] class CallSamplesOfRun(
           }
         )
         RecomputeContextCmd.sendPendingUpdates(stack, contextId, commands)
+      }
+      invalidationsAtStart = invalidationsOf(stack)
+      // the decision proves each replayed entry current for the IR it was
+      // made on, and its hosts cached
+      replay.foreach { case (lambda, sample) =>
+        decidedOn.get(lambda).foreach { mapping =>
+          ctx.contextManager.restampReplayed(
+            contextId,
+            lambda,
+            sample,
+            mapping,
+            invalidationsAtStart
+          )
+        }
       }
     }
 
@@ -528,6 +539,14 @@ final private[job] class CallSamplesOfRun(
     * sent again has none.
     */
   private def freshSamples(
+    run: CallSampleRun,
+    observed: Map[UUID, CallSampleRun.Observed]
+  ): Map[UUID, StoredSample] =
+    foundSamples(run, observed).map { case (lambda, sample) =>
+      lambda -> sample.copy(invalidations = invalidationsAtStart)
+    }
+
+  private def foundSamples(
     run: CallSampleRun,
     observed: Map[UUID, CallSampleRun.Observed]
   ): Map[UUID, StoredSample] =
@@ -862,6 +881,27 @@ private[job] object CallSamplesOfRun {
       case _                  => false
     }
 
+  /** How many invalidations the top frame's cache has had. */
+  private def invalidationsOf(stack: List[InstrumentFrame]): Long =
+    stack.headOption
+      .map(_.cache.runQuery(null, _.invalidations()))
+      .getOrElse(0L)
+
+  /** Whether the top frame's cache had an expression invalidated since the run
+    * that made a stored sample had made its own invalidations.
+    */
+  private def isInvalidatedSince(
+    stack: List[InstrumentFrame],
+    id: UUID,
+    sample: StoredSample
+  ): Boolean =
+    stack.headOption.forall { frame =>
+      frame.cache.runQuery(
+        null,
+        cache => cache.isInvalidatedSince(id, sample.invalidations)
+      )
+    }
+
   private def isCached(stack: List[InstrumentFrame], id: UUID): Boolean =
     stack.headOption.exists { frame =>
       frame.cache.runQuery(null, cache => cache.get(id) != null)
@@ -1039,7 +1079,8 @@ private[job] object CallSamplesOfRun {
    * lock, never while a compilation rewrites the module. The attach waits for
    * that lock rather than deferring: a deferred visualization schedules a run,
    * and the IDE attaches several body visualizations around every step, so
-   * each step ran the program twice (#991). The wait is bounded (the job
+   * each step ran the program twice (#991; Note [A Body Expression Is Not
+   * Looked Up In A Half-Compiled Module]). The wait is bounded (the job
    * holds the context's read lock meanwhile, which a teardown of the context
    * waits for); after it the attach defers like any other. When the stored sample answers the selection but has
    * no value for the expression (it is `unavailable`, or the call was not
@@ -1049,7 +1090,7 @@ private[job] object CallSamplesOfRun {
    * evaluated or still waiting, is again when a later sample has no value
    * for it. A stored sample is current only while the lambda's own text is
    * unchanged, its ids sit at the same places relative to the lambda's start
-   * (BodyMapping), and its binding hosts and call sites are still cached:
+   * (BodyMapping), and none of its binding hosts was invalidated since:
    * edits above or below the lambda keep it, an edit of the lambda or an id
    * map that makes an id name another expression does not, and an executed
    * edit of anything the host depends on invalidates the host. A sample that
@@ -1064,6 +1105,41 @@ private[job] object CallSamplesOfRun {
    * visualization was there (seen as a lost value in a test). A one-shot
    * (InFrame) visualization of a body expression fails explicitly: there is
    * no frame of the sampled call to evaluate it in.
+   */
+
+  /* Note [A Body Expression Is Not Looked Up In A Half-Compiled Module]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * What a selected lambda's body has for an expression (`sampledBody`) is
+   * read from the module's IR, and a compilation, also one of the same text
+   * with a new id map, puts the freshly parsed IR in the module before it runs
+   * the passes. A look-up in that IR misleads: it has no dependency analysis,
+   * so asking for the lambda's dependents fails; and a function of two
+   * parameters (`acc-> item-> ...`) is still two lambdas, the outer of which
+   * has no body expression of its own. The expression was then taken for one
+   * outside every frame, its visualization was deferred as an ordinary one,
+   * and that scheduled a run although the stored sample was current (#1014) or
+   * the edit's own run was about to evaluate it (#1007, `fold` only). So an
+   * attach looks the expression up, and acts on the answer, under the read
+   * compilation lock. It gets the lock at once while a run holds it, also when
+   * a compilation is queued behind that run; it waits only for a compilation
+   * that is under way. An attach in a context without selections looks nothing
+   * up and never waits.
+   */
+
+  /* Note [A Stored Sample Outlives A Host's Value]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Whether a run may replay a stored sample and whether an attach may be
+   * served from it are two questions. A replay needs every host's value in the
+   * cache: a host without one runs again and calls the lambda again. An
+   * attach only needs the sample to be of the last run, that is, nothing may
+   * have invalidated a host since. The cache keeps no value of a host that
+   * panicked (one failing call of the lambda is enough), nor of a binding
+   * after the panic that the run never reached, so asking for a cached value
+   * there made every sample of a failing host stale: each attach that followed
+   * a step ran the program again, and found the sample of that run stale
+   * again (#998). So the cache counts its invalidations, also of expressions
+   * without a value, and a sample remembers the count at its run's start,
+   * after the run invalidated what it counts again.
    */
 
   /** What a body expression of a selected lambda has for a visualization. */
@@ -1246,8 +1322,8 @@ private[job] object CallSamplesOfRun {
   /** Whether a stored entry may still be served as the code is now: it is of
     * the same lambda text, with its ids at the same places in it
     * (BodyMapping), its lambda is
-    * still there, and every host or dependent that is a binding is still
-    * cached.
+    * still there, and no host or dependent that is a binding was invalidated
+    * since (Note [A Stored Sample Outlives A Host's Value]).
     */
   private def isCurrent(
     stack: List[InstrumentFrame],
@@ -1275,7 +1351,8 @@ private[job] object CallSamplesOfRun {
             lambda
           )) &&
           sample.ancestorCalls == ancestors &&
-          bindingHostsOf(ir, hosts).forall(isCached(stack, _))
+          !bindingHostsOf(ir, hosts)
+            .exists(isInvalidatedSince(stack, _, sample))
         }
       }
   }

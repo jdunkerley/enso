@@ -53,7 +53,8 @@ public class ExecutionContextManagerTest {
         Set$.MODULE$.<UUID>empty(),
         Option.empty(),
         null,
-        Map$.MODULE$.<UUID, Object>empty());
+        Map$.MODULE$.<UUID, Object>empty(),
+        0);
   }
 
   /** Stores samples as a run that started now would. */
@@ -203,7 +204,8 @@ public class ExecutionContextManagerTest {
         Set$.MODULE$.<UUID>empty(),
         Option.empty(),
         null,
-        selections(outer, outerCall));
+        selections(outer, outerCall),
+        0);
   }
 
   // CodeRabbit (second review): an inner entry counted within an outer call goes when that outer
