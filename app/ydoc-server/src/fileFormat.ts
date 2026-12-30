@@ -1,5 +1,5 @@
 import * as json from 'lib0/json'
-import { MAX_CONTACT_GAP } from 'ydoc-shared/ast'
+import { MAX_CACHED_SIDE, MAX_CONTACT_GAP } from 'ydoc-shared/ast'
 import { z } from 'zod'
 
 type Vector = z.infer<typeof vector>
@@ -23,9 +23,18 @@ const visualizationMetadata = z
   })
   .passthrough()
 
+const cachedSide = z.number().int().positive().max(MAX_CACHED_SIDE)
+// A malformed size drops only itself.
+const cachedSize = z
+  .object({ width: cachedSide, height: cachedSide })
+  .optional()
+  .catch(() => undefined)
+
 const cachedAppearance = z.object({
   color: z.string().max(64).optional(),
   icon: z.string().max(64).optional(),
+  bareSize: cachedSize,
+  openSize: cachedSize,
 })
 
 const displaced = z.object({

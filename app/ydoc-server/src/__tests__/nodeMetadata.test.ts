@@ -112,6 +112,54 @@ test('file -> Yjs -> file round-trips the cache', () => {
   )
 })
 
+test('cached sizes survive a save and a load, in whole pixels, after the fields before them', () => {
+  const bareSize = { width: 160, height: 32 }
+  const openSize = { width: 300, height: 232 }
+  const saved = expression()
+  saved.setNodeMetadata({
+    position: { x: 10, y: -20 },
+    cachedAppearance: { openSize, bareSize: { width: 160.4, height: 31.6 }, icon: 'table' },
+  })
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(JSON.stringify(file)).toBe(
+    '{"position":{"vector":[10,20]},"cachedAppearance":{"icon":"table",' +
+      '"bareSize":{"width":160,"height":32},"openSize":{"width":300,"height":232}}}',
+  )
+  const entry = parseIde({ node: { [NODE_A]: file } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  const stored = loaded.nodeMetadata.get('cachedAppearance')
+  expect(stored).toEqual({ icon: 'table', bareSize, openSize })
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  expect(loaded.nodeMetadata.get('cachedAppearance')).toBe(stored)
+  // Another size alone is a difference.
+  entry.cachedAppearance = { icon: 'table', bareSize, openSize: { width: 300, height: 233 } }
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  expect(loaded.nodeMetadata.get('cachedAppearance')?.openSize?.height).toBe(233)
+})
+
+test.each([
+  7,
+  { width: 160 },
+  { width: 0, height: 32 },
+  { width: 160.5, height: 32 },
+  { width: 160, height: 20001 },
+])('the malformed cached size %j drops only itself', (bareSize) => {
+  const openSize = { width: 300, height: 232 }
+  const ide = parseIde({
+    node: {
+      [NODE_A]: {
+        position: { vector: [10, 20] },
+        cachedAppearance: { icon: 'table', bareSize, openSize },
+      },
+    },
+  })
+  expect(ide.node[NODE_A]).toEqual({
+    position: { vector: [10, 20] },
+    cachedAppearance: { icon: 'table', openSize },
+  })
+})
+
 test('loading an unchanged cache does not rewrite it', () => {
   const entry = parseIde({
     node: {
