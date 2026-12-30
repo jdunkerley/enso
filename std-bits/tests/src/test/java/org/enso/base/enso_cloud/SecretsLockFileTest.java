@@ -238,6 +238,120 @@ public class SecretsLockFileTest {
         () -> SecretsLockFile.run(lock, Duration.ofMillis(200), () -> {}, files, hold -> {}));
   }
 
+  /*
+   * The interleaving: A creates the file and stalls while writing its token; B takes it over; A's
+   * write then fails. Without a whole token there is no saying whose the file is.
+   */
+  @Test
+  public void aTokenThatCouldNotBeWrittenLeavesTheFile() throws Exception {
+    for (var name : new String[] {"secrets.json.lock", "secrets.json.lock.takeover"}) {
+      var lock = lock();
+      var target = lock.resolveSibling(name);
+      if (!target.equals(lock)) {
+        leftLongAgo(lock);
+      }
+      var files =
+          new SecretsLockFile.FileCalls() {
+            @Override
+            public boolean create(Path file, String content) throws IOException {
+              if (!file.equals(target)) {
+                return SecretsLockFile.FileCalls.super.create(file, content);
+              }
+              Files.writeString(file, "the next writer");
+              throw new IOException("No space left on device");
+            }
+          };
+      assertThrows(
+          IOException.class,
+          () -> SecretsLockFile.run(lock, Duration.ofSeconds(10), () -> {}, files, hold -> {}));
+      assertEquals(name, "the next writer", Files.readString(target));
+      Files.delete(target);
+      Files.deleteIfExists(lock);
+    }
+  }
+
+  @Test
+  public void aRefusalThatGoesOnFailsSoonWithWhy() throws Exception {
+    for (var name : new String[] {"secrets.json.lock", "secrets.json.lock.takeover"}) {
+      var lock = lock();
+      var target = lock.resolveSibling(name);
+      if (!target.equals(lock)) {
+        leftLongAgo(lock);
+      }
+      var files = new Refusing();
+      files.createRefusals(target, Integer.MAX_VALUE);
+      var started = System.nanoTime();
+      var error =
+          assertThrows(
+              AccessDeniedException.class,
+              () -> SecretsLockFile.run(lock, Duration.ofSeconds(10), () -> {}, files, hold -> {}));
+      assertEquals(target.toString(), error.getFile());
+      assertTrue(name, System.nanoTime() - started < TimeUnit.SECONDS.toNanos(4));
+      // Not in a spin: about one every 50 ms.
+      assertTrue(name, Integer.MAX_VALUE - files.creates < 30);
+      Files.deleteIfExists(lock);
+    }
+  }
+
+  /* The interleaving: the lock is freed only after the wait is over. */
+  @Test
+  public void aLockThatComesFreeAfterTheWaitIsNotTaken() throws Exception {
+    var lock = lock();
+    var files =
+        new SecretsLockFile.FileCalls() {
+          @Override
+          public boolean create(Path file, String content) throws IOException {
+            sleep(400);
+            return SecretsLockFile.FileCalls.super.create(file, content);
+          }
+        };
+    var ran = new AtomicBoolean();
+    var error =
+        assertThrows(
+            IOException.class,
+            () ->
+                SecretsLockFile.run(
+                    lock, Duration.ofMillis(200), () -> {}, files, hold -> ran.set(true)));
+    assertTrue(error.getMessage(), error.getMessage().startsWith("Timed out waiting for "));
+    assertFalse(ran.get());
+    assertFalse(Files.exists(lock));
+  }
+
+  @Test
+  public void theRetriesMadeWithinTheWaitEndWithIt() throws Exception {
+    var lock = lock();
+    leftLongAgo(lock);
+    var files = new Refusing();
+    files.deleteRefusals(lock, Integer.MAX_VALUE, () -> {});
+    assertThrows(
+        AccessDeniedException.class,
+        () -> SecretsLockFile.run(lock, Duration.ofMillis(200), () -> {}, files, hold -> {}));
+    // Without the bound, one round of retries alone is eleven attempts, over a second.
+    var attempts = Integer.MAX_VALUE - files.deletes;
+    assertTrue("attempts: " + attempts, attempts < 11);
+  }
+
+  /* What no hold on the file causes, such as a read-only file system, is not tried again. */
+  @Test
+  public void anotherFailureToCreateIsNotRetried() throws Exception {
+    // On Windows a plain FileSystemException is how a sharing violation arrives.
+    Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"));
+    var lock = lock();
+    var attempts = new int[1];
+    var files =
+        new SecretsLockFile.FileCalls() {
+          @Override
+          public boolean create(Path file, String content) throws IOException {
+            attempts[0]++;
+            throw new FileSystemException(file.toString(), null, "Read-only file system");
+          }
+        };
+    assertThrows(
+        FileSystemException.class,
+        () -> SecretsLockFile.run(lock, Duration.ofSeconds(10), () -> {}, files, hold -> {}));
+    assertEquals(1, attempts[0]);
+  }
+
   @Test
   public void theCheckFailsOnceTheLockIsAnothers() throws Exception {
     var lock = lock();

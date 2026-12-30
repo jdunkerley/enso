@@ -1,9 +1,8 @@
 package org.enso.base.enso_cloud;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -38,6 +37,14 @@ import org.slf4j.LoggerFactory;
  * this process's that could not be removed is remembered by its token, so that its next write
  * removes it (by the same takeover steps) rather than waiting for it to go stale.
  *
+ * <p>A lock or takeover file whose token could not be written is left where it is: by then it may
+ * be another writer's, and without a whole token there is nothing to show that it is not. It goes
+ * stale like any other, so writes wait, and time out, for those 30 s.
+ *
+ * <p>The ten seconds cover the whole wait, the retries made within it included, and a lock that
+ * comes free after them is not taken. A refusal that goes on for about a second, such as a folder
+ * that may not be written to, ends the wait sooner, with that refusal.
+ *
  * <p>What is left, none of it closed by a file of this kind:
  *
  * <ul>
@@ -58,14 +65,31 @@ final class SecretsLockFile {
   private static final String TAKEOVER_SUFFIX = ".takeover";
   // With the delay growing by 20 ms each time, just over a second in all.
   private static final int ATTEMPTS = 11;
+  // How long refusals may go on unbroken before the wait for the lock gives up with the last one.
+  private static final long REFUSAL_LIMIT_NANOS = Duration.ofSeconds(1).toNanos();
+  private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
 
   /** The tokens of the locks this process could not remove, by lock path. */
   private static final Map<Path, String> ABANDONED = new ConcurrentHashMap<>();
 
   /** The lock's file operations; tests replace them to have them refused. */
   interface FileCalls {
+    /**
+     * Creates {@code file} with {@code content}; false when it already exists. A file whose content
+     * could not be written is left: it may no longer be this writer's.
+     */
     default boolean create(Path file, String content) throws IOException {
-      return createExclusively(file, content);
+      try {
+        // One call, which an interrupted thread completes: a channel of our own would be closed.
+        Files.write(
+            file,
+            content.getBytes(StandardCharsets.UTF_8),
+            StandardOpenOption.CREATE_NEW,
+            StandardOpenOption.WRITE);
+        return true;
+      } catch (FileAlreadyExistsException e) {
+        return false;
+      }
     }
 
     default String read(Path file) throws IOException {
@@ -77,7 +101,7 @@ final class SecretsLockFile {
     }
   }
 
-  private static final FileCalls FILES = new FileCalls() {};
+  static final FileCalls FILES = new FileCalls() {};
 
   /** The lock as its writer holds it. */
   interface Hold {
@@ -98,7 +122,12 @@ final class SecretsLockFile {
 
   /** Runs {@code action} holding the lock file, waiting up to 10 s for another holder. */
   static void run(Path lock, IoAction action) throws IOException {
-    run(lock, Duration.ofMillis(LOCK_TIMEOUT_MILLIS), () -> {}, FILES, action);
+    run(lock, FILES, action);
+  }
+
+  /** As {@link #run(Path, IoAction)}, for tests. */
+  static void run(Path lock, FileCalls files, IoAction action) throws IOException {
+    run(lock, Duration.ofMillis(LOCK_TIMEOUT_MILLIS), () -> {}, files, action);
   }
 
   /**
@@ -113,30 +142,12 @@ final class SecretsLockFile {
   static void run(Path lock, Duration timeout, Runnable onStale, FileCalls files, IoAction action)
       throws IOException {
     var token = newToken();
-    var deadline = System.nanoTime() + timeout.toNanos();
-    while (true) {
-      // Looked at before the attempt, so that there is one more after the deadline has passed.
-      var last = System.nanoTime() > deadline;
-      if (tryCreate(files, lock, token, last)) {
-        break;
-      }
-      if (last) {
-        throw new IOException("Timed out waiting for " + lock);
-      }
-      if (!removeDeadLock(lock, onStale, files)) {
-        try {
-          Thread.sleep(LOCK_RETRY_MILLIS);
-        } catch (InterruptedException ie) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Interrupted waiting for " + lock, ie);
-        }
-      }
-    }
+    acquire(lock, token, System.nanoTime() + timeout.toNanos(), onStale, files);
     ABANDONED.remove(lock);
     try {
       action.run(
           () -> {
-            if (!token.equals(retryRefused(() -> contentOf(files, lock)))) {
+            if (!token.equals(retryRefused(noDeadline(), () -> contentOf(files, lock)))) {
               throw new IOException(
                   "Could not lock " + lock + ": another writer took it over. Nothing was saved.");
             }
@@ -146,24 +157,98 @@ final class SecretsLockFile {
     }
   }
 
+  /** Creates the lock file with {@code token}, waiting until {@code deadline}. */
+  private static void acquire(
+      Path lock, String token, long deadline, Runnable onStale, FileCalls files)
+      throws IOException {
+    var refused = false;
+    var refusedSince = 0L;
+    while (true) {
+      var atOnce = false;
+      try {
+        if (files.create(lock, token)) {
+          if (System.nanoTime() - deadline <= 0) {
+            return;
+          }
+          release(lock, token, files);
+          throw timedOut(lock);
+        }
+        atOnce = removeDeadLock(lock, deadline, onStale, files);
+        refused = false;
+      } catch (FileSystemException e) {
+        // Windows refuses a file whose deletion, by another writer's release, is still pending.
+        if (!isRefusal(e)) {
+          throw e;
+        }
+        var now = System.nanoTime();
+        if (!refused) {
+          refused = true;
+          refusedSince = now;
+        }
+        if (now - refusedSince >= REFUSAL_LIMIT_NANOS || now - deadline > 0) {
+          throw e;
+        }
+      }
+      if (System.nanoTime() - deadline > 0) {
+        throw timedOut(lock);
+      }
+      if (!atOnce) {
+        try {
+          Thread.sleep(LOCK_RETRY_MILLIS);
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          throw new IOException("Interrupted waiting for " + lock, ie);
+        }
+      }
+    }
+  }
+
+  private static IOException timedOut(Path lock) {
+    return new IOException("Timed out waiting for " + lock);
+  }
+
   /** A token for one acquisition of a lock or takeover file. */
   private static String newToken() {
     return ProcessHandle.current().pid() + " " + UUID.randomUUID();
   }
 
-  /** Runs {@code attempt}, and again while another program's hold on a file refuses it. */
-  private static <T> T retryRefused(Refusable<T> attempt) throws IOException {
+  /**
+   * Whether the file was refused as another program's hold on it refuses it: access denied (also
+   * what Windows answers while a deletion is pending) or, on Windows, a sharing violation, which
+   * arrives as a plain FileSystemException. A read-only file system is neither.
+   */
+  private static boolean isRefusal(FileSystemException e) {
+    if (e instanceof AccessDeniedException) {
+      return true;
+    }
+    return WINDOWS && e.getClass() == FileSystemException.class && !isReadOnly(e.getFile());
+  }
+
+  private static boolean isReadOnly(String file) {
+    try {
+      return Files.getFileStore(Path.of(file).toAbsolutePath().getParent()).isReadOnly();
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  private static long noDeadline() {
+    return System.nanoTime() + Long.MAX_VALUE / 2;
+  }
+
+  /** Runs {@code attempt}, and again while it is refused, but not past {@code deadline}. */
+  private static <T> T retryRefused(long deadline, Refusable<T> attempt) throws IOException {
     for (var count = 1; ; count++) {
       try {
         return attempt.attempt();
-      } catch (NoSuchFileException e) {
-        throw e;
       } catch (FileSystemException e) {
-        if (count >= ATTEMPTS) {
+        var pause = 20L * count;
+        var past = System.nanoTime() + Duration.ofMillis(pause).toNanos() - deadline > 0;
+        if (!isRefusal(e) || count >= ATTEMPTS || past) {
           throw e;
         }
         try {
-          Thread.sleep(20L * count);
+          Thread.sleep(pause);
         } catch (InterruptedException ie) {
           Thread.currentThread().interrupt();
           throw e;
@@ -182,9 +267,10 @@ final class SecretsLockFile {
   }
 
   /** Removes {@code file} if {@code isStill} says it may be, asking again before every attempt. */
-  private static void removeIf(FileCalls files, Path file, Refusable<Boolean> isStill)
-      throws IOException {
+  private static void removeIf(
+      FileCalls files, Path file, long deadline, Refusable<Boolean> isStill) throws IOException {
     retryRefused(
+        deadline,
         () -> {
           if (isStill.attempt()) {
             files.delete(file);
@@ -193,49 +279,10 @@ final class SecretsLockFile {
         });
   }
 
-  /**
-   * Creates {@code file} exclusively with {@code content}, through one handle; false when it
-   * already exists.
-   */
-  private static boolean createExclusively(Path file, String content) throws IOException {
-    SeekableByteChannel channel;
-    try {
-      channel = Files.newByteChannel(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-    } catch (FileAlreadyExistsException e) {
-      return false;
-    }
-    try (channel) {
-      var bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
-      while (bytes.hasRemaining()) {
-        channel.write(bytes);
-      }
-    } catch (IOException e) {
-      removeQuietly(file);
-      throw e;
-    }
-    return true;
-  }
-
-  /**
-   * {@link #createExclusively}, but false too for a refused create, unless this is the {@code last}
-   * attempt: Windows refuses a file whose deletion, by another writer's release, is still pending.
-   */
-  private static boolean tryCreate(FileCalls files, Path file, String content, boolean last)
-      throws IOException {
-    try {
-      return files.create(file, content);
-    } catch (FileSystemException e) {
-      if (last || e instanceof NoSuchFileException) {
-        throw e;
-      }
-      return false;
-    }
-  }
-
   /** How long ago {@code file} was written, in milliseconds, or -1 when there is none. */
-  private static long ageOf(Path file) throws IOException {
+  private static long ageOf(Path file, long deadline) throws IOException {
     try {
-      var written = retryRefused(() -> Files.getLastModifiedTime(file));
+      var written = retryRefused(deadline, () -> Files.getLastModifiedTime(file));
       return Math.max(Instant.now().toEpochMilli() - written.toMillis(), 0);
     } catch (NoSuchFileException gone) {
       return -1;
@@ -252,53 +299,52 @@ final class SecretsLockFile {
   }
 
   /** Removes a takeover file a crash left behind, if it is still the one and still old. */
-  private static void removeCrashedTakeover(FileCalls files, Path takeover) {
-    try {
-      var seen = contentOf(files, takeover);
-      removeIf(
-          files,
-          takeover,
-          () ->
-              ageOf(takeover) > STALE_LOCK_MILLIS
-                  && Objects.equals(contentOf(files, takeover), seen));
-    } catch (IOException e) {
-      LOGGER.warn("Could not remove {}: {}", takeover, e.toString());
-    }
+  private static void removeCrashedTakeover(FileCalls files, Path takeover, long deadline)
+      throws IOException {
+    var seen = retryRefused(deadline, () -> contentOf(files, takeover));
+    removeIf(
+        files,
+        takeover,
+        deadline,
+        () ->
+            ageOf(takeover, deadline) > STALE_LOCK_MILLIS
+                && Objects.equals(contentOf(files, takeover), seen));
   }
 
   /** Removes the lock if nobody holds it. Returns whether to try to take it again at once. */
-  private static boolean removeDeadLock(Path lock, Runnable onStale, FileCalls files)
+  private static boolean removeDeadLock(Path lock, long deadline, Runnable onStale, FileCalls files)
       throws IOException {
-    var age = ageOf(lock);
+    var age = ageOf(lock, deadline);
     if (age < 0) {
       return true;
     }
-    if (!retryRefused(() -> isDeadLock(files, lock, age))) {
+    if (!retryRefused(deadline, () -> isDeadLock(files, lock, age))) {
       return false;
     }
     onStale.run();
     var takeover = lock.resolveSibling(lock.getFileName() + TAKEOVER_SUFFIX);
     var token = newToken();
-    if (!tryCreate(files, takeover, token, false)) {
+    if (!files.create(takeover, token)) {
       // Another waiter is at it, or one that crashed left the file behind.
-      removeCrashedTakeover(files, takeover);
+      removeCrashedTakeover(files, takeover, deadline);
       return false;
     }
     try {
       // Looked at again: the lock seen may have been taken over already, and this one be new.
-      var seen = retryRefused(() -> contentOf(files, lock));
+      var seen = retryRefused(deadline, () -> contentOf(files, lock));
       removeIf(
           files,
           lock,
+          deadline,
           () -> {
-            var current = ageOf(lock);
+            var current = ageOf(lock, deadline);
             return current >= 0
                 && isDeadLock(files, lock, current)
                 && Objects.equals(contentOf(files, lock), seen);
           });
     } finally {
       try {
-        removeIf(files, takeover, () -> token.equals(contentOf(files, takeover)));
+        removeIf(files, takeover, deadline, () -> token.equals(contentOf(files, takeover)));
       } catch (IOException e) {
         LOGGER.warn("Could not remove {}: {}", takeover, e.toString());
       }
@@ -309,20 +355,11 @@ final class SecretsLockFile {
   /** Removes the lock if it still holds {@code token}. */
   private static void release(Path lock, String token, FileCalls files) {
     try {
-      removeIf(files, lock, () -> token.equals(contentOf(files, lock)));
+      removeIf(files, lock, noDeadline(), () -> token.equals(contentOf(files, lock)));
     } catch (IOException e) {
       // Not thrown: the write has happened, and the next one of this process removes the lock.
       ABANDONED.put(lock, token);
       LOGGER.warn("Could not remove {}: {}", lock, e.toString());
-    }
-  }
-
-  /** Removes a file, logging rather than throwing. */
-  private static void removeQuietly(Path file) {
-    try {
-      Files.deleteIfExists(file);
-    } catch (IOException e) {
-      LOGGER.warn("Could not remove {}: {}", file, e.toString());
     }
   }
 }

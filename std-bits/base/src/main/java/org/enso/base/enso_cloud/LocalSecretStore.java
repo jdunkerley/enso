@@ -3,6 +3,7 @@ package org.enso.base.enso_cloud;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
 import com.fasterxml.jackson.core.util.Separators;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -10,6 +11,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -18,6 +20,8 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -26,9 +30,12 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The local secrets file: an encrypted {@code secrets.json} shared with the app's Node store.
@@ -45,7 +52,13 @@ final class LocalSecretStore {
   private static final int NONCE_BYTES = 12;
   private static final int TAG_BITS = 128;
 
-  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final Logger LOGGER = LoggerFactory.getLogger(LocalSecretStore.class);
+  // Trailing content is refused, or a save would drop it.
+  private static final ObjectMapper MAPPER =
+      new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+  // What follows the secrets file's name in a temporary file of either store.
+  private static final Pattern TEMPORARY_SUFFIX = Pattern.compile("\\.(?:[0-9a-f-]{36}\\.)?tmp");
+  private static final Duration TEMPORARY_MAX_AGE = Duration.ofSeconds(30);
   // Two-space indent, LF line endings and `"key": value`, as Node and prettier write JSON.
   private static final DefaultPrettyPrinter PRINTER =
       new DefaultPrettyPrinter()
@@ -59,6 +72,8 @@ final class LocalSecretStore {
   private final Path file;
   private final Supplier<byte[]> keySource;
   private final Clock clock;
+  // Replaced by tests, to have the lock's file operations refused.
+  SecretsLockFile.FileCalls lockFiles = SecretsLockFile.FILES;
   private boolean keyResolved = false;
   private byte[] resolvedKey;
 
@@ -193,6 +208,28 @@ final class LocalSecretStore {
     }
   }
 
+  /**
+   * Removes the temporary files a killed writer left. Called holding the lock; a failure is only
+   * logged, being no reason to fail a write.
+   */
+  private void removeOldTemporaryFiles() {
+    var name = file.getFileName().toString();
+    // The wall clock, as the files' times are: the injected one only dates the secrets.
+    var oldest = Instant.now().minus(TEMPORARY_MAX_AGE);
+    try (var beside = Files.newDirectoryStream(file.toAbsolutePath().getParent())) {
+      for (var other : beside) {
+        var otherName = other.getFileName().toString();
+        if (otherName.startsWith(name)
+            && TEMPORARY_SUFFIX.matcher(otherName.substring(name.length())).matches()
+            && Files.getLastModifiedTime(other).toInstant().isBefore(oldest)) {
+          Files.deleteIfExists(other);
+        }
+      }
+    } catch (IOException | DirectoryIteratorException e) {
+      LOGGER.warn("Could not remove temporary files beside {}: {}", file, e.toString());
+    }
+  }
+
   private interface Mutation {
     void apply(ObjectNode root, String now);
   }
@@ -208,7 +245,9 @@ final class LocalSecretStore {
     }
     SecretsLockFile.run(
         file.resolveSibling(file.getFileName() + ".lock"),
+        lockFiles,
         hold -> {
+          removeOldTemporaryFiles();
           var now =
               DateTimeFormatter.ISO_INSTANT.format(clock.instant().truncatedTo(ChronoUnit.SECONDS));
           var root = readRoot();
@@ -244,8 +283,14 @@ final class LocalSecretStore {
               hold.check();
               Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-          } finally {
-            Files.deleteIfExists(tmp);
+          } catch (IOException | RuntimeException e) {
+            // Kept beside the failure, rather than in its place.
+            try {
+              Files.deleteIfExists(tmp);
+            } catch (IOException cleanUp) {
+              e.addSuppressed(cleanUp);
+            }
+            throw e;
           }
         });
   }
@@ -267,12 +312,12 @@ final class LocalSecretStore {
       throw new IOException("The secrets file is not valid JSON: " + file);
     }
     if (!(parsed instanceof ObjectNode root)) {
-      throw new IOException("The local secrets file is not a JSON object.");
+      throw new IOException("The local secrets file is not a JSON object: " + file);
     }
     if (root.path("version").asInt(VERSION) > VERSION) {
       throw new LocalSecretException(
           LocalSecretException.Kind.NEWER_VERSION,
-          "The local secrets file was written by a newer version of Enso.");
+          "The local secrets file was written by a newer version of Enso: " + file);
     }
     return root;
   }

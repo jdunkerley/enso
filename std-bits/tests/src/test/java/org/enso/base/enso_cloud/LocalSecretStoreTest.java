@@ -171,6 +171,109 @@ public class LocalSecretStoreTest {
   }
 
   @Test
+  public void anInterruptedThreadStillSaves() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var lock = file.resolveSibling("secrets.json.lock");
+    for (var name : List.of("plain", "past-a-stale-lock")) {
+      if (name.startsWith("past")) {
+        Files.writeString(lock, "a stalled writer");
+        Files.setLastModifiedTime(
+            lock, java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(60)));
+      }
+      Thread.currentThread().interrupt();
+      try {
+        store(file, FIXTURE_KEY).create(name, "v");
+        assertTrue(name, Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
+    }
+    assertEquals(List.of("past-a-stale-lock", "plain"), store(file, FIXTURE_KEY).list());
+    assertFalse(Files.exists(lock));
+  }
+
+  @Test
+  public void textAfterTheObjectIsRefused() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    var text = "{\"version\": 1, \"secrets\": {}} hunter2-made-up";
+    Files.writeString(file, text);
+    var error =
+        assertThrows(java.io.IOException.class, () -> store(file, FIXTURE_KEY).create("a", "v"));
+    assertEquals("The secrets file is not valid JSON: " + file, error.getMessage());
+    assertEquals(text, Files.readString(file));
+  }
+
+  @Test
+  public void theOtherValidationErrorsNameTheFile() throws Exception {
+    var file = tmp.getRoot().toPath().resolve("secrets.json");
+    Files.writeString(file, "[]");
+    assertEquals(
+        "The local secrets file is not a JSON object: " + file,
+        assertThrows(java.io.IOException.class, () -> store(file, FIXTURE_KEY).list())
+            .getMessage());
+    Files.writeString(file, "{\"version\": 2, \"secrets\": {}}");
+    assertEquals(
+        "The local secrets file was written by a newer version of Enso: " + file,
+        assertThrows(LocalSecretException.class, () -> store(file, FIXTURE_KEY).list())
+            .getMessage());
+  }
+
+  @Test
+  public void aFailedCheckIsNotHiddenByAFailedCleanUp() throws Exception {
+    var directory = tmp.newFolder("masked").toPath();
+    var file = directory.resolve("secrets.json");
+    store(file, FIXTURE_KEY).create("first", "1");
+    var s = store(file, FIXTURE_KEY);
+    s.lockFiles =
+        new SecretsLockFile.FileCalls() {
+          @Override
+          public String read(Path path) throws java.io.IOException {
+            // The check reads the lock with the temporary file written: make that one
+            // impossible to delete, a folder that is not empty.
+            try (var beside = Files.list(directory)) {
+              var temporary =
+                  beside
+                      .filter(p -> p.toString().endsWith(".tmp") && Files.isRegularFile(p))
+                      .findFirst();
+              if (temporary.isPresent()) {
+                Files.delete(temporary.get());
+                Files.createDirectory(temporary.get());
+                Files.createFile(temporary.get().resolve("held"));
+                return "the next writer";
+              }
+            }
+            return SecretsLockFile.FileCalls.super.read(path);
+          }
+        };
+    var error = assertThrows(java.io.IOException.class, () -> s.create("a", "v"));
+    assertTrue(error.getMessage(), error.getMessage().startsWith("Could not lock "));
+    assertEquals(1, error.getSuppressed().length);
+  }
+
+  @Test
+  public void temporaryFilesAKilledWriterLeftAreRemovedByAWrite() throws Exception {
+    var directory = tmp.newFolder("left").toPath();
+    var file = directory.resolve("secrets.json");
+    var left = directory.resolve("secrets.json.0f8fad5b-d9cb-469f-a165-70867728950e.tmp");
+    // What versions before this one named it.
+    var shared = directory.resolve("secrets.json.tmp");
+    var fresh = directory.resolve("secrets.json.7c9e6679-7425-40de-944b-e07fc1f90ae7.tmp");
+    var another = directory.resolve("secrets.json.backup.tmp");
+    for (var written : List.of(left, shared, fresh, another)) {
+      Files.writeString(written, "");
+    }
+    for (var old : List.of(left, shared, another)) {
+      Files.setLastModifiedTime(
+          old, java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(60)));
+    }
+    store(file, FIXTURE_KEY).create("a", "v");
+    assertFalse(Files.exists(left));
+    assertFalse(Files.exists(shared));
+    assertTrue(Files.exists(fresh));
+    assertTrue(Files.exists(another));
+  }
+
+  @Test
   public void aFileThatIsNotJsonIsReportedWithoutQuotingIt() throws Exception {
     var file = tmp.getRoot().toPath().resolve("secrets.json");
     // Made up: what a wrong ENSO_SECRETS_FILE might point at.
