@@ -138,8 +138,8 @@ export class SecretsKeySource {
   }
 
   /**
-   * Whether the last {@link initialise} or {@link reread} failed, so the keychain may hold a key nobody could read.
-   * Never true when the key comes from `ENSO_SECRETS_KEY`.
+   * Whether the last {@link initialise} or {@link reread} failed, so the keychain may hold a key
+   * nobody could read. Never true when the key comes from `ENSO_SECRETS_KEY`.
    */
   get keychainUnavailable(): boolean {
     return this.#keychainUnavailable
