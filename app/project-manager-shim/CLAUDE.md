@@ -933,11 +933,15 @@ added the root `package.yaml`.
 A move **out of** a repository (to another one, or to none) commits only the
 removal at the old path, in the old repository, if that is enabled:
 `Moved <name> out of the repository`, with an `Enso-Moved-Out: <old path>`
-trailer. `log` and `status`'s `lastVersion` skip any commit with that trailer,
-whatever path it names (`isMoveOut`): it is nobody's version, and a project
-moved back keeps its history. Nothing is committed where the project went (its
-next save does that), when something is still at the old path, or when the old
-path is a submodule.
+trailer. The removal is staged in the index (`update-index --force-remove`), not
+by `add`, so it is recorded when it was staged already and for files marked
+`assume-unchanged` or `skip-worktree`; a tracked `.enso` leaves with the
+project. Nothing is committed where the project went (its next save does that),
+when something is still at the old path, or when the old path is a submodule.
+
+`log` and `status`'s `lastVersion` skip such a commit (`isMoveOut`): one with
+that trailer, whatever path it names, that only removes within the project's
+path. A later save squashed into it therefore stays a version.
 
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
@@ -946,6 +950,13 @@ the old path's tree (`rm --cached`, `read-tree --prefix`, `restore --worktree`,
 then `clean` of only the files the index had before). Every precondition is
 checked before the work tree or index changes; if a step still fails, the index
 is reset to `HEAD` for the project (no deletion stays staged).
+
+A restore that fails after `Saved before restore` is **not rolled back**: git
+writes what it can, so some files may be the chosen version's and others not.
+The error says that (or, when only the new version could not be saved, that the
+files are in place), and where the old state is: the version
+`Saved before restore`, or the latest version when there was nothing new to
+save.
 
 ### A restore never loses a file
 
@@ -1045,6 +1056,11 @@ new one as an alias (`will not add file alias`). So (#641):
   call finds every state's file.
 - `commit` skips paths with nothing tracked (no `HEAD`, not staged) and no
   changes on disk.
+- `git commit -- <paths>` rejects a file that became a folder of the same name,
+  so then (`swapsFileAndFolder`), as for renames by case, the commit is made
+  from the index through a temporary one (`commitStaged`). Index entries go from
+  one git call to the next as bytes (`indexRunner`), so a name that is not UTF-8
+  stays as it is.
 - `exportAt` creates the target's parent if needed and claims the target with a
   non-recursive `mkdir` (an existing directory is rejected, never used or
   removed).
@@ -1082,11 +1098,11 @@ at the first failure, not the ones after it.
   `package.yaml` added by a merge commit; the whole history is then listed.
 - At a move boundary `log` follows first parents only (`<move commit>^`): a move
   recorded in a merge commit follows its first parent.
-- If a cross-move restore fails after its `restore --worktree` step, the index
-  is reset but the work tree may hold part of the old version; `HEAD` (the
-  `Saved before restore` commit) still has everything. Any restore that fails
-  after that commit says so:
-  `Restoring failed; your work was saved as the version 'Saved before restore' and can be restored from the list. (<git's message>)`.
+- Not handled (#1039, awaiting a decision): a restore can bring back an older
+  `.gitignore`, and the next save then commits a file it no longer ignores;
+  contents staged and then edited again are not in any version; conflict markers
+  left by `git stash apply` are saved, and the conflict marked resolved; an edit
+  made while a restore runs can be overwritten.
 
 ## Engine logs (`src/engineLogs/`)
 

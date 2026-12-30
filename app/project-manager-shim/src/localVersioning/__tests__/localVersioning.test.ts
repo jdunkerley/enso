@@ -1402,7 +1402,7 @@ describe('a restore that fails after saving', () => {
       )
       try {
         await expect(versioning.restore(a, v1)).rejects.toThrow(
-          "Restoring failed; your work was saved as the version 'Saved before restore' and can be restored from the list. (boom)",
+          "Restoring failed: some of the project's files may already be those of the chosen version. Your work from before the restore is saved as the version 'Saved before restore' and can be restored from the list. (boom)",
         )
       } finally {
         vi.mocked(runGit).mockImplementation(real)
