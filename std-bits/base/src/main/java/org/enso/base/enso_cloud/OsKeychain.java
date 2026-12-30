@@ -83,10 +83,11 @@ final class OsKeychain implements KeychainReader {
    * jna.boot.library.path} at the copy Enso ships, as Standard.Tableau does. Outside an Enso
    * context (unit tests) nothing is set and JNA falls back to its own lookup.
    *
-   * <p>The property is one for the whole JVM, and JNA reads it once. Base, Tableau and Microsoft
-   * each ship their own copy of {@code jnidispatch}, so whichever loads JNA first decides which
-   * copy all three use: they rely on the copies being the same, from the one JNA version that
-   * {@code jna-wrapper-extracted} unpacks. Giving one of them another JNA breaks that.
+   * <p>The property is one for the whole JVM, shared by Base, Tableau and Microsoft, which each
+   * ship a copy of {@code jnidispatch}. This sets it only when it is unset, Tableau sets it
+   * whenever it starts Hyper, and Microsoft's code sets nothing, so whichever directory it names
+   * when JNA loads serves all three. That is safe only while the copies are the same, from the one
+   * JNA version that {@code jna-wrapper-extracted} unpacks.
    */
   private static void setUpJna() {
     if (jnaSetUp) {
