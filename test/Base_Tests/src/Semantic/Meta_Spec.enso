@@ -53,9 +53,10 @@ type Test_Type
     Value x
     No_Value
 
-    ## A function of two arguments as an annotation. A type's method, so the
-       widget resolver lint, which reads module methods, leaves it alone.
-    adder a b = a + b
+    ## A function of two arguments as an annotation. Its second parameter is
+       named after an argument of the constructor, as the widget resolver lint
+       asks.
+    adder a (bar = Nothing) = a + bar
 
 type Sum_Type
     Variant_A x

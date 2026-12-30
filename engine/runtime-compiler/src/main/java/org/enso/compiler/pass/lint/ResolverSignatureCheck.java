@@ -38,11 +38,13 @@ import scala.collection.immutable.Seq;
  * applied in the annotation ({@code (resolver flag=True)}) is configuration and not checked.
  *
  * <p>A resolver is found from the annotation's head: a lambda gives its own parameters; a name
- * that resolves to a module method (of this or another module) gives that method's parameters,
- * minus those the annotation applies. A head that resolves to anything else (a constructor, a
- * type's method such as {@code Widget.from}) is not a resolver the check can read and is skipped.
- * A computed function (an application whose head is itself a lambda) is reported: the parameters
- * of a resolver must be readable from its source.
+ * that resolves to a module method (of this or another module), or a static method that a type's
+ * module defines on that type, gives that method's parameters, minus those the annotation applies.
+ * A method whose open parameters all have defaults is called where it is named, so it is the widget
+ * itself and not a resolver. A head that resolves to anything else (a constructor, an instance
+ * method, a conversion such as {@code Widget.from}) is not a resolver the check can read and is
+ * skipped. A computed function (an application whose head is itself a lambda) is reported: the
+ * parameters of a resolver must be readable from its source.
  */
 public final class ResolverSignatureCheck implements MiniPassFactory {
   public static final ResolverSignatureCheck INSTANCE = new ResolverSignatureCheck();
@@ -147,11 +149,19 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
     return found;
   }
 
+  /**
+   * The arguments of a function: those of its lambda and of the lambdas it directly returns. A
+   * method of another module has its lambdas consolidated or not, depending on the order the
+   * modules were compiled in.
+   */
   private static List<DefinitionArgument> lambdaArguments(Expression body) {
-    if (body instanceof Function.Lambda lam) {
-      return ScalaConversions.asJava(lam.arguments());
+    var arguments = new ArrayList<DefinitionArgument>();
+    var expr = unwrap(body);
+    while (expr instanceof Function.Lambda lam) {
+      arguments.addAll(ScalaConversions.asJava(lam.arguments()));
+      expr = unwrap(lam.body());
     }
-    return List.of();
+    return arguments;
   }
 
   /** The names of a definition's arguments, {@code self} excluded. */
@@ -258,13 +268,13 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
 
   /**
    * The open parameters of the resolver {@code expr} is, or {@code null} when it is not one the
-   * check can read (a widget, a constructor, a type's method, anything computed).
+   * check can read (a widget, a constructor, a conversion, anything computed).
    */
   private static List<Parameter> openParameters(Context ctx, Expression expr) {
     switch (expr) {
       case Function.Lambda lam -> {
         var params = new ArrayList<Parameter>();
-        for (var arg : ScalaConversions.asJava(lam.arguments())) {
+        for (var arg : lambdaArguments(lam)) {
           params.add(Parameter.of(arg));
         }
         return params;
@@ -272,8 +282,10 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
       case Name.Literal lit -> {
         var target = moduleMethodOf(lit);
         var params =
-            target == null ? null : methodParameters(ctx, target.module(), target.method().name());
-        return params == null ? null : new ArrayList<>(params);
+            target == null
+                ? null
+                : methodParameters(ctx, target.module(), null, target.method().name());
+        return params == null || isCalledAtOnce(params) ? null : params;
       }
       case Application.Prefix app -> {
         if (!(app.function() instanceof Name.Literal lit)) {
@@ -282,11 +294,14 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
         List<Parameter> params = null;
         var target = moduleMethodOf(lit);
         if (target != null) {
-          params = methodParameters(ctx, target.module(), target.method().name());
+          params = methodParameters(ctx, target.module(), null, target.method().name());
         } else {
-          var self = selfModule(app);
-          if (self != null) {
-            params = methodParameters(ctx, self, lit.name());
+          switch (selfTarget(app)) {
+            case BindingsMap.ResolvedModule module ->
+                params = methodParameters(ctx, module.module(), null, lit.name());
+            case BindingsMap.ResolvedType type when lit.isMethod() ->
+                params = methodParameters(ctx, type.module(), type.tp().name(), lit.name());
+            case null, default -> {}
           }
         }
         if (params == null) {
@@ -310,12 +325,20 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
             open.remove(0);
           }
         }
-        return open;
+        return !app.hasDefaultsSuspended() && isCalledAtOnce(open) ? null : open;
       }
       default -> {
         return null;
       }
     }
+  }
+
+  /**
+   * Whether a method with these parameters still open is called where it is named: every one has a
+   * default, so the annotation is the method's result (a widget), not a function.
+   */
+  private static boolean isCalledAtOnce(List<Parameter> open) {
+    return !open.isEmpty() && open.stream().allMatch(p -> p.dflt() != null);
   }
 
   /** Whether {@code expr} computes a function the check cannot read. */
@@ -326,36 +349,39 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
   private static String headName(Expression expr) {
     return switch (expr) {
       case Name.Literal lit -> lit.name();
-      case Application.Prefix app when app.function() instanceof Name.Literal lit -> lit.name();
+      case Application.Prefix app when app.function() instanceof Name.Literal lit ->
+          lit.isMethod() && selfTarget(app) instanceof BindingsMap.ResolvedType type
+              ? type.tp().name() + "." + lit.name()
+              : lit.name();
       default -> "resolver";
     };
   }
 
   /**
-   * The module a method call's first argument names, when it is the module itself: the synthetic
-   * self of a bare reference to a module method, or the module of {@code Module.method}.
+   * What a method call's first argument names, or {@code null}: the module of {@code Module.method}
+   * (and the synthetic self of a bare reference to a module method), or the type of {@code
+   * Type.method}.
    */
-  private static BindingsMap.ModuleReference selfModule(Application.Prefix app) {
+  private static BindingsMap.ResolvedName selfTarget(Application.Prefix app) {
     var args = ScalaConversions.asJava(app.arguments());
     if (args.isEmpty() || !(args.get(0) instanceof CallArgument.Specified first)) {
       return null;
     }
     var meta = first.value().passData().get(GlobalNames$.MODULE$);
-    if (meta.isDefined()
-        && meta.get() instanceof BindingsMap.Resolution res
-        && res.target() instanceof BindingsMap.ResolvedModule module) {
-      return module.module();
+    if (meta.isDefined() && meta.get() instanceof BindingsMap.Resolution res) {
+      return res.target();
     }
     return null;
   }
 
   /**
-   * The parameters of the method {@code methodName} of the module {@code target}, {@code self}
-   * excluded, or {@code null} when it has none of that name. The module being compiled is read from
-   * the IR the pass is given, any other from its module.
+   * The parameters of the method {@code methodName}, {@code self} excluded, or {@code null} when
+   * there is none of that name. With no {@code typeName} it is a method of the module {@code
+   * target}; otherwise a static method that module defines on the type {@code typeName}. The module
+   * being compiled is read from the IR the pass is given, any other from its module.
    */
   private static List<Parameter> methodParameters(
-      Context ctx, BindingsMap.ModuleReference target, String methodName) {
+      Context ctx, BindingsMap.ModuleReference target, String typeName, String methodName) {
     var module = target.unsafeAsModule("resolver's module");
     if (module == null) {
       return null;
@@ -381,7 +407,14 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
       if (ref == null || !ref.methodName().name().equals(methodName)) {
         continue;
       }
-      if (ref.typePointer().isDefined() && !isModuleName(ref.typePointer().get(), module)) {
+      var pointer = ref.typePointer();
+      if (typeName == null) {
+        if (pointer.isDefined() && !isModuleName(pointer.get(), module)) {
+          continue;
+        }
+      } else if (!pointer.isDefined()
+          || !pointer.get().name().equals(typeName)
+          || !isStatic(args)) {
         continue;
       }
       var params = new ArrayList<Parameter>();
@@ -394,6 +427,13 @@ public final class ResolverSignatureCheck implements MiniPassFactory {
       return params;
     }
     return null;
+  }
+
+  /** A static method takes a synthetic {@code self}; an instance method declares its own. */
+  private static boolean isStatic(List<DefinitionArgument> arguments) {
+    return !arguments.isEmpty()
+        && arguments.get(0).name() instanceof Name.Self self
+        && self.synthetic();
   }
 
   /** Whether a method's type pointer names the module itself (a module method written `M.f`). */

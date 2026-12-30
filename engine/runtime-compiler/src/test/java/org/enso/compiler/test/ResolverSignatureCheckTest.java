@@ -53,6 +53,19 @@ public class ResolverSignatureCheckTest {
           w t (right = Nothing) = t
 
           misspelt t (rihgt = Nothing) = t
+
+          type Helper
+              Value
+
+              w t (right = Nothing) = t
+
+              misspelt t (rihgt = Nothing) = t
+
+              configured flag t = t
+
+              member self t (rihgt = Nothing) = t
+
+              factory (first = 1) (second = 2) = first
           """);
     }
     var mod =
@@ -148,6 +161,71 @@ public class ResolverSignatureCheckTest {
     var found = warnings(bad);
     assertThat(found, hasSize(1));
     assertThat(found.get(0), containsString("`rihgt`"));
+  }
+
+  @Test
+  public void typeMethodOfAnotherModuleIsChecked() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("Helper.w")), is(empty()));
+    var found = warnings(imports + joinOn("Helper.misspelt"));
+    assertThat(found, hasSize(1));
+    assertThat(found.get(0), containsString("`Helper.misspelt`"));
+    assertThat(found.get(0), containsString("`rihgt`"));
+  }
+
+  @Test
+  public void typeMethodOfThisModuleIsChecked() {
+    var code =
+        """
+
+        type H
+            Value
+
+            misspelt t (rihgt = Nothing) = t
+
+        @right H.misspelt
+        f t right = 0
+
+        type T
+            @on H.misspelt
+            join self right on = 0
+        """;
+    var found = warnings(code);
+    assertThat(found, hasSize(2));
+    assertThat(found.get(0), containsString("`rihgt`"));
+    assertThat(found.get(1), containsString("`rihgt`"));
+  }
+
+  @Test
+  public void typeMethodConfigurationIsNotChecked() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("(Helper.configured flag=1)")), is(empty()));
+    assertThat(warnings(imports + joinOn("(Helper.configured 1)")), is(empty()));
+  }
+
+  @Test
+  public void instanceMethodsAreNotResolvers() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("Helper.member")), is(empty()));
+  }
+
+  @Test
+  public void methodWithEveryParameterDefaultedIsAValue() {
+    var imports = "\nfrom local.Proj.Helpers import Helper\n";
+    assertThat(warnings(imports + joinOn("Helper.factory")), is(empty()));
+    assertThat(warnings(imports + joinOn("(Helper.factory second=3)")), is(empty()));
+    assertThat(warnings(imports + joinOn("(Helper.factory ...)")), hasSize(1));
+  }
+
+  @Test
+  public void widgetConversionIsNotAResolver() {
+    var code =
+        """
+
+        Widget.from (that : Locale.type) (rihgt = Nothing) = that
+        """
+            + joinOn("(Widget.from Locale)");
+    assertThat(warnings(code), is(empty()));
   }
 
   @Test
