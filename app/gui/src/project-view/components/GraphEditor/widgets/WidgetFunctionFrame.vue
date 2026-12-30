@@ -32,9 +32,9 @@ const summary = computed(() => (frame.value ? frameSummary(frame.value) : undefi
 // Open, the lambda's parameters are chips in the node's row, after the argument's name (drawn by
 // the argument-name widget around this one, as for any argument).
 const inputs = computed(() => frame.value?.inputs ?? [])
-// The row's height as the frame's layout has it: the chips' port bands reach below the row.
-const rowHeight = computed(() =>
-  hostId.value ? graph.nodeBareSizes.get(hostId.value)?.y : undefined,
+// Where the frame's layout has the chips' port bands: the chips draw them.
+const bandTops = computed(() =>
+  hostId.value ? graph.openFrames.get(hostId.value)?.layout.inputBandTops : undefined,
 )
 
 // The widgets of an argument are redrawn when the call's information arrives, and the old ones stay
@@ -100,7 +100,7 @@ export const widgetDefinition = defineWidget(
         :name="input.name"
         :index="index"
         :source="input.source.id"
-        :rowHeight="rowHeight"
+        :bandTop="bandTops?.[index]"
       />
     </span>
     <button

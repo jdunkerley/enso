@@ -37,6 +37,7 @@ import {
   resizeHandle,
   selectedNodes,
   toggleVisualizationButton,
+  transitioningParts,
 } from 'integration-test/project-view/locate'
 import { mockExpressionUpdate, mockFrameBodyValues, mockMethodCallInfo } from './expressionUpdates'
 import { DELETE_KEY } from './keyboard'
@@ -3125,63 +3126,104 @@ test.describe('Function frames: one toggle, whatever the widgets are doing', () 
   }
 })
 
-test.describe('Function frames: a host row taller than a plain node', () => {
-  test.afterEach(restoreMockMainFile)
-  test.use({
-    setupApi: {
-      local: () =>
-        setMockMainFile(
-          [
-            'from Standard.Base import all',
-            '',
-            'main =',
-            '    prices = [12.5, 8, 20]',
-            '    result = prices.map item->',
-            '        gross = item * 2',
-            '        gross.round',
-            '',
-          ].join('\n'),
-        ),
-    },
-  })
+/** Hosts whose rows are of different heights, by the argument before the function. */
+const BAND_ROWS = {
+  'one line': 'prices.map',
+  'a text of five lines': "prices.fold 'one\\ntwo\\nthree\\nfour\\nfive'",
+  'a table editor': 'prices.fold (Table.input [["A", ["1", "2", "3"]]])',
+}
 
-  const box = async (target: Locator) => (await target.boundingBox())!
+for (const [name, call] of Object.entries(BAND_ROWS)) {
+  test.describe(`Function frames: the port band of a chip in a row with ${name}`, () => {
+    test.afterEach(restoreMockMainFile)
+    test.use({
+      setupApi: {
+        local: () =>
+          setMockMainFile(
+            [
+              'from Standard.Base import all',
+              'from Standard.Table import all',
+              '',
+              'main =',
+              '    prices = [12.5, 8, 20]',
+              `    result = ${call} item->`,
+              '        gross = item * 2',
+              '        gross.round',
+              '',
+            ].join('\n'),
+          ),
+      },
+    })
 
-  test("an input's port band reaches below the row, and a drag from there draws an edge", async ({
-    editorPage,
-    page,
-  }) => {
-    const node = editorPage.locateNodes('result')
-    await frameToggle(node).click()
-    await expect(bodyNodes(page)).toHaveCount(2)
-    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
-    const chip = frameInputs(node)
-    const plainRow = (await box(node)).height
-    // A widget of the row grows, as a multi-line one is: the row is 40 px taller, the chip centred.
-    await frameToggle(node).evaluate(
-      (el, height) => (el.style.height = `${height}px`),
-      plainRow + 40,
-    )
-    await expect.poll(async () => (await box(node)).height).toBeGreaterThanOrEqual(plainRow + 40)
-    const row = await box(node)
-    const chipBox = await box(chip)
-    expect(Math.abs(chipBox.y + chipBox.height / 2 - (row.y + row.height / 2))).toBeLessThanOrEqual(
-      1,
-    )
-    const x = chipBox.x + chipBox.width / 2
-    // From under the chip to 12 px below the row (`INPUT_PORT_BAND_DEPTH`) it is the chip.
-    const onChip = (y: number) =>
-      chip.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, { x, y })
-    const bottom = row.y + row.height
-    await expect.poll(() => onChip(bottom + 10)).toBe(true)
-    expect(await onChip(chipBox.y + chipBox.height + 5)).toBe(true)
-    expect(await onChip(bottom + 14)).toBe(false)
-    // A press there starts an edge from the parameter.
-    await page.mouse.move(x, bottom + 9)
-    await page.mouse.down()
-    await page.mouse.move(x + 20, bottom + 40, { steps: 5 })
-    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
-    await page.keyboard.press('Escape')
-    await page.mouse.up()
+    const box = async (target: Locator) => (await target.boundingBox())!
+
+    test('below the chip, the arrow is shown exactly where a press starts an edge', async ({
+      editorPage,
+      page,
+    }) => {
+      // Every press waits for the app to answer.
+      test.slow()
+      await editorPage
+      const node = editorPage.locateNodes('result')
+      if (name === 'a table editor') {
+        await mockMethodCallInfo(
+          page,
+          { binding: 'result', expr: 'Table.input [["A", ["1", "2", "3"]]]' },
+          {
+            methodPointer: {
+              module: 'Standard.Table.Table',
+              definedOnType: 'Standard.Table.Table.Table',
+              name: 'input',
+            },
+            notAppliedArguments: [],
+          },
+        )
+        await expect(node.locator('.WidgetTableEditor')).toBeVisible()
+      }
+      await frameToggle(node).click()
+      await expect(frame(page)).toHaveCount(1)
+      await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+      await page.mouse.move(5, 5)
+      await expect(transitioningParts(node)).toHaveCount(0)
+      const row = await box(node)
+      const chip = await box(frameInputs(node))
+      const bottom = row.y + row.height
+      if (name === 'one line') expect(row.height).toBeCloseTo(32, 0)
+      else expect(row.height).toBeGreaterThan(60)
+
+      const arrow = page.getByTestId('output-suggested-edge')
+      const edge = page.getByTestId('mouse-edited-edge')
+      const x = chip.x + chip.width * 0.7
+      const shown: number[] = []
+      const starts: number[] = []
+      // From inside the chip's end (a press on the chip itself starts an edge anywhere) to well
+      // below the band.
+      for (let y = Math.round(chip.y + chip.height) + 2; y < bottom + 26; y += 4) {
+        await page.mouse.move(x, y, { steps: 2 })
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+        if ((await arrow.count()) > 0) shown.push(Math.round(y - bottom))
+        await page.mouse.down()
+        await page.mouse.move(x + 12, y, { steps: 3 })
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+        if ((await edge.count()) > 0) starts.push(Math.round(y - bottom))
+        await page.keyboard.press('Escape')
+        await page.mouse.up()
+        await expect(edge).toHaveCount(0)
+        await page.mouse.move(5, 5)
+      }
+      expect(starts).toEqual(shown)
+      // Along the row's bottom edge, and nowhere in the empty row above it.
+      expect(shown.length).toBeGreaterThanOrEqual(3)
+      for (const y of shown) {
+        expect(y).toBeGreaterThanOrEqual(-11)
+        expect(y).toBeLessThanOrEqual(12)
+      }
+      // The presses beside the band were cancelled drags of the node: it is where it was.
+      expect((await box(node)).y).toBeCloseTo(row.y, 0)
+    })
   })
-})
+}

@@ -19,6 +19,7 @@ vi.mock('$/components/WithCurrentProject.vue', () => ({
 let scope: EffectScope
 let host: { frameSize: Size | undefined }
 let draft: Size | undefined
+let content: Vec2
 const save = vi.fn((_host: unknown, size: Size | undefined) => {
   draft = undefined
   host.frameSize = size
@@ -28,6 +29,7 @@ beforeEach(() => {
   scope = effectScope()
   host = { frameSize: undefined }
   draft = undefined
+  content = CONTENT
   save.mockClear()
   mocks.release.mockClear()
   mocks.graph = {
@@ -36,12 +38,12 @@ beforeEach(() => {
       get: () => {
         const size = draft ?? host.frameSize
         const drawn = new Vec2(
-          Math.max(CONTENT.x, size?.width ?? 0),
-          Math.max(CONTENT.y, size?.height ?? 0),
+          Math.max(content.x, size?.width ?? 0),
+          Math.max(content.y, size?.height ?? 0),
         )
         return {
           layout: {
-            contentSize: CONTENT,
+            contentSize: content,
             rect: { size: drawn, width: drawn.x, height: drawn.y },
           },
         }
@@ -121,6 +123,40 @@ test('a drag that ends where it began saves nothing', () => {
   // The other side is changed elsewhere meanwhile: this drag is still back where it began.
   host.frameSize = { width: 300, height: 400 }
   resize.step({ width: 300 })
+  resize.end()
+  expect(save).not.toHaveBeenCalled()
+  expect(draft).toBeUndefined()
+  expect(mocks.release).toHaveBeenCalledOnce()
+})
+
+// A cancelled drag is reported by the handles as a step back to the size at the press, then the end.
+test('a cancelled drag saves nothing', () => {
+  host.frameSize = { width: 300, height: 150 }
+  const resize = startResize()
+  resize.step({ width: 350, height: 260 })
+  resize.step({ width: 300, height: 150 })
+  resize.end()
+  expect(save).not.toHaveBeenCalled()
+  expect(host.frameSize).toEqual({ width: 300, height: 150 })
+  expect(draft).toBeUndefined()
+  expect(mocks.release).toHaveBeenCalledOnce()
+})
+
+test('nor does one of a side whose other side the content outgrew meanwhile', () => {
+  host.frameSize = { width: 300, height: 150 }
+  const resize = startResize()
+  resize.step({ width: 350 })
+  content = new Vec2(200, 400)
+  resize.step({ width: 300 })
+  resize.end()
+  expect(save).not.toHaveBeenCalled()
+  expect(host.frameSize).toEqual({ width: 300, height: 150 })
+})
+
+test('an aborted drag saves nothing', () => {
+  const resize = startResize()
+  resize.step({ width: 350 })
+  resize.abort()
   resize.end()
   expect(save).not.toHaveBeenCalled()
   expect(draft).toBeUndefined()

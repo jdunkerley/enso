@@ -457,21 +457,24 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   port band, the stem and the button; zones of two chips never overlap) and
   never while an edge is dragged or the browser is open. It shows whether or not
   the parameter is used (a node's shows only on an unconnected port). Its port
-  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the chip's bottom edge
-  to `INPUT_PORT_BAND_DEPTH` below the row) is part of the chip (its `::after`,
-  so a press there is a press on the chip); the pointer on it makes `GraphFrame`
-  call `graph.suggestEdgeFromOutput` with the parameter, as a node's port does,
-  and `GraphEdge` draws that suggestion from a chip as a stub (`chipStub`:
-  straight down to the pointer, thinner, the small arrow marker), grown by the
-  parameter's own progress (`graph.frameInputAnimations`, reported by the
-  button, read by `animateFromSourceHover` before the host's
-  `nodeOutputAnimations`). A click on the `+` emits `createNodeFromParameter`
-  (through `GraphFrames`) to `GraphEditor`'s `handleEdgeDrop` at the button's
-  centre: the same `CreationTarget` and placement as an edge from the chip
-  dropped there. A drag off it calls `graph.createEdgeFromOutput` as the chip
-  does. Other nodes' edges are not routed around a frame: one that runs down the
-  same column (`prices` to a node below the host) passes behind it, as behind
-  any node, and is not the host's edge.
+  band (`layout.inputBands`: `INPUT_PORT_BAND_RISE` above the row's bottom edge
+  to `INPUT_PORT_BAND_DEPTH` below it) is an element of the chip (placed from
+  where the chip was measured, `layout.inputBandTops`: in a tall row the chip
+  may stand anywhere, and the row between the two is the node's, so a press
+  there is a press on the chip); the pointer on it makes the chip call
+  `graph.suggestEdgeFromOutput` with the parameter, so the arrow and the press
+  are one element, as a node's port does, and `GraphEdge` draws that suggestion
+  from a chip as a stub (`chipStub`: straight down to the pointer, thinner, the
+  small arrow marker), grown by the parameter's own progress
+  (`graph.frameInputAnimations`, reported by the button, read by
+  `animateFromSourceHover` before the host's `nodeOutputAnimations`). A click on
+  the `+` emits `createNodeFromParameter` (through `GraphFrames`) to
+  `GraphEditor`'s `handleEdgeDrop` at the button's centre: the same
+  `CreationTarget` and placement as an edge from the chip dropped there. A drag
+  off it calls `graph.createEdgeFromOutput` as the chip does. Other nodes' edges
+  are not routed around a frame: one that runs down the same column (`prices` to
+  a node below the host) passes behind it, as behind any node, and is not the
+  host's edge.
 - **Call sampling** (protocol:
   `docs/superpowers/plans/2026-12-11-call-samples-snapshot.md` section 1): the
   graph store keeps `executionContext.setCallSample(lambda, call)` for every
