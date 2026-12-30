@@ -195,6 +195,8 @@ export interface NodeMetadataFields {
    * frame is the larger of this and the size that fits its content. Undoable, like the open flag.
    */
   frameSize?: { width: number; height: number } | undefined
+  /** The node's arguments are drawn one per row. Absent: on one line. Not `displayMode`. */
+  argumentRows?: true | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -207,6 +209,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   frame: null,
   frameCall: null,
   frameSize: null,
+  argumentRows: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>
@@ -389,6 +392,11 @@ export abstract class MutableAst extends Ast {
   /** Set the widget's new metadata. */
   setWidgetMetadata(widgetKey: string, widgetMetadata: unknown) {
     this.fields.get('metadata').get('widget').set(widgetKey, widgetMetadata)
+  }
+
+  /** Remove the widget's metadata, so that it has its default state again. */
+  deleteWidgetMetadata(widgetKey: string) {
+    this.fields.get('metadata').get('widget').delete(widgetKey)
   }
 
   /** Get map of all widget's metadata. */

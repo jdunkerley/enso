@@ -350,3 +350,37 @@ test('a malformed frame marker drops only the marker', () => {
   expect(ide.node[NODE_A]?.position.vector).toEqual([1, 2])
   expect(ide.node[NODE_A]?.position.inFrame).toBeUndefined()
 })
+
+test('argument rows survive a save and a load', () => {
+  const saved = expression()
+  saved.setNodeMetadata({ position: { x: 1, y: 2 }, displayMode: 'collapsed', argumentRows: true })
+  const file = JSON.stringify(nodeMetadataToFile(saved.nodeMetadata))
+  expect(file).toBe('{"position":{"vector":[1,-2]},"displayMode":"collapsed","argumentRows":true}')
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(file) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('argumentRows')).toBe(true)
+  // Loading a file without it clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { position: { vector: [1, -2] } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('argumentRows')).toBeUndefined()
+})
+
+test('a node without argument rows saves no such key', () => {
+  const saved = expression()
+  saved.setNodeMetadata({ position: { x: 1, y: 2 } })
+  expect(JSON.stringify(nodeMetadataToFile(saved.nodeMetadata))).toBe(
+    '{"position":{"vector":[1,-2]}}',
+  )
+})
+
+test('malformed argument rows drop only that field', () => {
+  const ide = parseIde({
+    node: {
+      [NODE_A]: { position: { vector: [1, 2] }, colorOverride: '#ff0000', argumentRows: 'yes' },
+    },
+  })
+  expect(ide.node[NODE_A]).toEqual({ position: { vector: [1, 2] }, colorOverride: '#ff0000' })
+})

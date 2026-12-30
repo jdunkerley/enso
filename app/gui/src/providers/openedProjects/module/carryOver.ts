@@ -20,6 +20,7 @@ export type CarriedNodeMetadata = Pick<
   | 'frame'
   | 'frameCall'
   | 'frameSize'
+  | 'argumentRows'
 >
 const CARRIED_METADATA_KEYS = [
   'position',
@@ -30,6 +31,7 @@ const CARRIED_METADATA_KEYS = [
   'frame',
   'frameCall',
   'frameSize',
+  'argumentRows',
 ] as const satisfies readonly (keyof CarriedNodeMetadata)[]
 
 /**

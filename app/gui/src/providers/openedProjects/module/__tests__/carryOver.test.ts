@@ -162,6 +162,15 @@ describe('putting saved ASTs back into a module', () => {
     ])
   })
 
+  test('an open node (its arguments in rows) is carried over', () => {
+    const before = parsed(code)
+    const [node] = nodesOf(before)
+    node!.setNodeMetadata({ position: { x: 1, y: 2 }, argumentRows: true })
+    const after = parsed(code)
+    expect(applySavedAsts(after, saveAsts(before), true)).toBe(1)
+    expect(nodesOf(after)[0]!.nodeMetadata.get('argumentRows')).toBe(true)
+  })
+
   test('a module whose text differs gets metadata only for the ids it still has', () => {
     const before = parsed(code)
     nodesOf(before).forEach((node) => node.setNodeMetadata({ position: { x: 7, y: 7 } }))
