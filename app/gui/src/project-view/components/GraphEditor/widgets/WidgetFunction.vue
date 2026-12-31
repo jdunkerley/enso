@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { requiredImportsForTypeName } from '$/providers/openedProjects/module/imports'
-import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
+import { holdingCall, inRows, savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
+import { asNodeId, type MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   Score,
   WidgetInput,
@@ -21,11 +22,13 @@ import {
   insertPrefixArgument,
   type HiddenParameter,
 } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
+import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
 import ParameterMenu from '@/components/GraphEditor/widgets/WidgetFunction/ParameterMenu.vue'
 import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
 } from '@/components/GraphEditor/widgets/WidgetFunction/widgetFunctionCallInfo'
+import { injectCallRows, provideCallRows, useRowsLayout } from '@/providers/argumentRow'
 import { injectFunctionInfo, prefixCallsOf, provideFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { assert, assertUnreachable } from '@/util/assert'
@@ -42,7 +45,7 @@ import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { isIdentifier } from '@/util/qualifiedName'
 import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
-import { computed, watchEffect } from 'vue'
+import { computed, nextTick, ref, toRef, useTemplateRef, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -130,8 +133,119 @@ const hidden = computed(() => (application.value ? hiddenParameters(application.
 
 const tree = injectWidgetTree(true)
 const parentCall = injectFunctionInfo(true)
-/** The ＋ shows only while the node is selected (the only selected node). */
-const showParameterMenu = computed(() => hidden.value.length > 0 && !!tree?.showDetails)
+
+// === Argument rows ===
+
+const root = useTemplateRef<HTMLElement>('root')
+const holder = injectCallRows(true)
+const nodeId = computed(() => (tree?.externalId != null ? asNodeId(tree.externalId) : undefined))
+/** The call is the node's outermost: the one the node's own state opens. */
+const outermost = computed(() => {
+  const expression = nodeId.value && graph.value.db.nodeIdToNode.get(nodeId.value)?.innerExpr
+  return expression != null && Ast.unwrapGroups(expression).id === props.input.value.id
+})
+/** The call shows an argument written after its name: there is something to put in rows. */
+const showsPrefixArgument = computed(() => {
+  const app = application.value
+  if (!(app instanceof ArgumentApplication) || app.appTree instanceof Ast.OprApp) return false
+  for (const { argument } of app.iterApplications()) if (!argument.isHidden(true)) return true
+  return false
+})
+/** The call is an argument of a call that is in rows. */
+const heldInRows = computed(
+  () =>
+    holder != null && holder.rows.value && holdingCall(props.input.value) === holder.callId.value,
+)
+const rows = computed(
+  () =>
+    showsPrefixArgument.value &&
+    inRows({
+      nodeOpen: tree?.argumentRows ?? false,
+      // `tree.argumentRows` is false while a frame hangs from the node.
+      frameOpen: false,
+      parentInRows: heldInRows.value,
+      saved: savedCallOpen(props.input.value),
+      depth: outermost.value ? 0 : 1,
+      // An operand is held by no call: see `holdingCall`.
+      inOperatorChain: false,
+    }),
+)
+/** The node's icon is drawn in front of the call's name, inside the call (`WidgetSelfAccessChain`). */
+const iconInside = computed(() => outermost.value && tree?.primaryApplication.function != null)
+
+const layout =
+  holder?.layout ??
+  useRowsLayout(
+    root,
+    () => tree?.rootElement,
+    () => rows.value,
+  )
+const callName = computed(() => {
+  let called: Ast.Ast = Ast.unwrapGroups(props.input.value)
+  while (called instanceof Ast.App) called = Ast.unwrapGroups(called.function)
+  return called instanceof Ast.PropertyAccess ? called.rhs.code() : called.code()
+})
+provideCallRows({
+  callId: toRef(() => props.input.value.id),
+  name: callName,
+  rows,
+  outermost,
+  toggle: toggleRows,
+  layout,
+})
+
+watchEffect((onCleanup) => {
+  const id = outermost.value ? nodeId.value : undefined
+  if (id == null || !showsPrefixArgument.value) return
+  const { nodeShowsArguments } = graph.value
+  nodeShowsArguments.add(id)
+  onCleanup(() => nodeShowsArguments.delete(id))
+})
+
+/** The node was put on one line with the keyboard: its arrow stays while it has the focus. */
+const keepToggle = ref(false)
+/**
+ * The arrow after a call on one line. The node's own shows while the node is selected, as the ＋
+ * does (in rows it is always there, on the first line: `WidgetApplication.vue`); a nested call's
+ * always, where the call can be opened.
+ */
+const showToggle = computed(() => {
+  if (rows.value || !showsPrefixArgument.value) return false
+  if (heldInRows.value || keepToggle.value) return true
+  return (
+    outermost.value &&
+    !!tree?.showDetails &&
+    nodeId.value != null &&
+    graph.value.canOpenRows(nodeId.value)
+  )
+})
+
+function toggleRows() {
+  if (nodeId.value == null) return
+  const open = !rows.value
+  const active = document.activeElement
+  const focused =
+    active?.matches('[data-testid="toggle-argument-rows"]') && root.value?.contains(active)
+  keepToggle.value = !open && !!focused
+  if (outermost.value) graph.value.setArgumentRows([nodeId.value], open)
+  else graph.value.setCallRows(nodeId.value, props.input.value.id, open)
+  // The arrow is drawn in another place now. The first inside the call is its own: on its first
+  // line when it is in rows; on one line it is the only one.
+  if (focused)
+    void nextTick(() =>
+      root.value
+        ?.querySelector<HTMLElement>('[data-testid="toggle-argument-rows"]')
+        ?.focus({ preventScroll: true }),
+    )
+}
+
+/**
+ * The ＋ shows only while the node is selected (the only selected node). In rows it is always there:
+ * selecting a node must not change its height.
+ */
+const showParameterMenu = computed(
+  () => hidden.value.length > 0 && (rows.value || !!tree?.showDetails),
+)
 /**
  * A call inside another call's argument. It is drawn as an outlined group, so that its ＋, after
  * its own last argument, clearly belongs to it; the outermost call's ＋ ends the node.
@@ -413,33 +527,91 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div v-if="nested" class="WidgetFunction nestedCall widgetParent widgetRounded">
+  <!-- On one line, the outermost call's element has no box: its parts are laid out where it is. -->
+  <div
+    ref="root"
+    class="WidgetFunction"
+    :class="{
+      nestedCall: nested,
+      widgetParent: nested && !rows,
+      widgetRounded: nested && !rows,
+      argumentRows: rows,
+      iconInside: rows && iconInside,
+    }"
+  >
     <NodeWidget :input="innerInput" :updateCallback="handleArgUpdate" />
     <ParameterMenu
       v-if="showParameterMenu"
       :port="props.input.value.id"
       :parameters="hidden"
-      nested
+      :nested="nested"
       @pick="insertParameter"
+    />
+    <ArgumentRowsToggle
+      v-if="showToggle"
+      :open="false"
+      :callName="callName"
+      @toggle="toggleRows"
+      @blur="keepToggle = false"
     />
   </div>
-  <template v-else>
-    <NodeWidget :input="innerInput" :updateCallback="handleArgUpdate" />
-    <ParameterMenu
-      v-if="showParameterMenu"
-      :port="props.input.value.id"
-      :parameters="hidden"
-      :nested="false"
-      @pick="insertParameter"
-    />
-  </template>
 </template>
 
 <style scoped>
-.nestedCall {
+.WidgetFunction:not(.nestedCall, .argumentRows) {
+  display: contents;
+}
+
+.nestedCall:not(.argumentRows) {
   gap: var(--widget-token-pad-unit);
   /* An outline that takes no space, so a nested call is as high as a port at any depth. */
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
   border-radius: var(--node-port-border-radius);
+}
+
+/*
+ * The arguments in rows: the call's own line, then a line for each argument, its name in one column
+ * and its value in the last. The column between them is for a widget query's note. Every box of an
+ * argument that holds its name shares these columns (`base.css`, "Argument rows").
+ */
+.argumentRows {
+  --rows-indent: 0px;
+  display: grid;
+  /* What is wider than its row's columns (the call's own line) widens the last one only. */
+  grid-template-columns: max-content max-content minmax(max-content, 1fr);
+  grid-auto-rows: minmax(var(--node-port-height), auto);
+  row-gap: 4px;
+  justify-content: start;
+  align-items: start;
+  padding-left: var(--rows-indent);
+
+  &:not(.nestedCall) {
+    padding-bottom: 4px;
+  }
+  /* The rows start under the call's name, after the icon and its gap. */
+  &.iconInside {
+    --rows-indent: calc(var(--node-port-height) + var(--widget-token-pad-unit));
+  }
+  /* A nested call's rows stand further right, behind a thin line. */
+  &.nestedCall {
+    --rows-indent: 22px;
+    position: relative;
+    &:before {
+      content: '';
+      position: absolute;
+      left: 11px;
+      top: calc(var(--node-port-height) + 4px);
+      bottom: 0;
+      width: 1px;
+      background: color-mix(in srgb, currentColor 30%, transparent);
+    }
+  }
+
+  /* The ＋ has a line of its own. */
+  > :deep(.parameterMenuButton) {
+    grid-column: 1 / -1;
+    align-self: center;
+    margin-left: 0;
+  }
 }
 </style>

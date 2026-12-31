@@ -137,6 +137,10 @@ final class PathWatcher(
         if clients.contains(client.rpcController) =>
       unregisterClient(root, base, clients - client.rpcController)
 
+    case e: Watcher.WatcherEvent if e.eventType == Watcher.EventType.OVERFLOW =>
+      logger.warn("The watcher of [{}] lost some file events.", base)
+      context.system.eventStream.publish(FilesMayHaveChanged)
+
     case e: Watcher.WatcherEvent =>
       restartCounter.reset()
 

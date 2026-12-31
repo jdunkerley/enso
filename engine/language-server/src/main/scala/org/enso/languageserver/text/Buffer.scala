@@ -1,12 +1,14 @@
 package org.enso.languageserver.text
 
+import org.enso.languageserver.filemanager.FileSystemFailure
 import java.io.File
 import org.enso.text.{ContentBasedVersioning, ContentVersion}
 import org.enso.text.buffer.Rope
 import org.enso.text.editing.model.Position
 import org.enso.text.editing.model.Range
 
-import java.time.OffsetDateTime
+import java.util.UUID
+import scala.concurrent.duration.Deadline
 
 /** A buffer state representation.
   *
@@ -47,25 +49,57 @@ case class Buffer(
       inMemory = inMemory
     )
 
-  /** Create a buffer with new last modified time.
+  /** Create a buffer whose file has these contents on disk.
     *
-    * @param lastModifiedTime the last modified time of the underlying file
-    * @return the buffer with new last modified time
+    * @param contentsOnDisk the contents that were read or written
     */
-  def withLastModifiedTime(
-    lastModifiedTime: OffsetDateTime
-  ): Buffer =
-    copy(
-      fileWithMetadata = fileWithMetadata.copy(
-        lastModifiedTime = Some(lastModifiedTime)
+  def withContentsOnDisk(contentsOnDisk: String): Buffer =
+    copy(fileWithMetadata =
+      fileWithMetadata.copy(
+        contentsOnDisk = Some(contentsOnDisk),
+        failedWrites   = Set.empty
       )
     )
 
-  /** Set the modified-on-disk flag of the underlying file. */
-  def withModifiedOnDisk(flag: Boolean = true): Buffer =
-    copy(
-      fileWithMetadata = fileWithMetadata.copy(isModifiedOnDisk = flag)
+  /** Create a buffer whose contents are being written to its file. */
+  def withWriteStarted(id: UUID): Buffer = {
+    val write = OpenWrite(id, contents.toString, Deadline.now)
+    copy(fileWithMetadata =
+      fileWithMetadata.copy(openWrites =
+        fileWithMetadata.openWrites.map(_.copy(isGivenUp = true)) :+ write
+      )
     )
+  }
+
+  /** Create a buffer one of whose open writes was answered.
+    *
+    * @param id the id of the write
+    * @param result a failure, or whether the file was written
+    */
+  def withWriteAnswered(
+    id: UUID,
+    result: Either[FileSystemFailure, Boolean]
+  ): Buffer = {
+    val (answered, open) = fileWithMetadata.openWrites.partition(_.id == id)
+    val file             = fileWithMetadata.copy(openWrites = open)
+    copy(fileWithMetadata = answered.headOption.fold(file) { write =>
+      result match {
+        case Right(false) => file
+        case Right(true) if !write.isGivenUp =>
+          file.copy(
+            contentsOnDisk = Some(write.contents),
+            failedWrites   = Set.empty
+          )
+        // A part of it may have been written, or all, before a later write or
+        // after it.
+        case _ => file.copy(failedWrites = file.failedWrites + write.contents)
+      }
+    })
+  }
+
+  /** Whether the file does not have the contents of the buffer. */
+  def hasUnsavedEdits: Boolean =
+    !fileWithMetadata.contentsOnDisk.contains(contents.toString)
 }
 
 object Buffer {

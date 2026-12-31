@@ -1,4 +1,8 @@
-const META_TAG = '\n\n\n#### METADATA ####'
+/**
+ * The marker between the code and the metadata: the same as in the parser that the engine uses
+ * (`lib/rust/parser/src/metadata.rs`), a whole line. A comment that only starts like it is code.
+ */
+const META_TAG = '\n\n\n#### METADATA ####\n'
 
 export interface EnsoFileParts {
   code: string
@@ -28,7 +32,7 @@ export function splitFileContents(content: string): EnsoFileParts {
 export function combineFileParts(parts: EnsoFileParts): string {
   const hasMeta = parts.idMapJson != null || parts.metadataJson != null
   if (hasMeta) {
-    return `${parts.code}${META_TAG}\n${parts.idMapJson ?? ''}\n${parts.metadataJson ?? ''}`
+    return `${parts.code}${META_TAG}${parts.idMapJson ?? ''}\n${parts.metadataJson ?? ''}`
   } else {
     // If code segment contains meta tag, add another one to make sure it is not misinterpreted.
     if (parts.code.includes(META_TAG)) {

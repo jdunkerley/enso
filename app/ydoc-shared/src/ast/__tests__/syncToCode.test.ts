@@ -317,6 +317,7 @@ test('Every field of a node’s state follows the line to its new root expressio
   metadata.set('displayMode', 'collapsed')
   metadata.set('cachedAppearance', { color: '#123456', icon: 'data' })
   metadata.set('displaced', displaced)
+  metadata.set('argumentRows', true)
   edit.getVersion(root).syncToCode('main =\n    a = foo 1\n')
   const after = lineExpression(edit.root(), 'a')
   expect(after.code()).toBe('foo 1')
@@ -324,6 +325,7 @@ test('Every field of a node’s state follows the line to its new root expressio
   expect(after.nodeMetadata.get('displayMode')).toBe('collapsed')
   expect(after.nodeMetadata.get('cachedAppearance')).toEqual({ color: '#123456', icon: 'data' })
   expect(after.nodeMetadata.get('displaced')).toEqual(displaced)
+  expect(after.nodeMetadata.get('argumentRows')).toBe(true)
   // And a field the line no longer has does not come back with a reused expression.
   edit
     .getVersion(lineExpression(edit.root(), 'a'))

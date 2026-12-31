@@ -2,6 +2,8 @@
 export const NODE_CONTENT_PADDING = 4
 export const NODE_CONTENT_PADDING_PX = `${NODE_CONTENT_PADDING}px`
 const MENU_CLOSE_TIMEOUT_MS = 300
+/** How far down the menu of a node of one line reaches (`ComponentMenu.vue`: 36px below it). */
+const MENU_BOTTOM_FROM_NODE_TOP = 32 + 36
 </script>
 
 <script setup lang="ts">
@@ -36,11 +38,13 @@ import { usePopOutDrag } from '@/components/GraphEditor/popOut/usePopOutDrag'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
+import RowInputArrows from '@/components/GraphEditor/RowInputArrows.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
 import { useEvent, useResizeObserver } from '@/composables/events'
 import { useProgressBackground } from '@/composables/progressBar'
+import { ARGUMENT_ROW_ATTRIBUTE } from '@/providers/argumentRow'
 import type { ActionHandler, DisplayableActionName } from '@/providers/action'
 import { registerHandlers, toggledAction } from '@/providers/action'
 import { useGlobalEventRegistry } from '@/providers/globalEventRegistry'
@@ -153,7 +157,11 @@ const nodeDomSize = computed(() =>
 watch(
   nodeDomSize,
   (size) => {
-    if (!widgetsDomSize.value.isZero()) graph.nodeBareSizes.set(nodeId.value, size)
+    if (widgetsDomSize.value.isZero()) return
+    // Read off what was measured: the node's state may be ahead of it.
+    const drawnInRows = rootNode.value?.querySelector(`[${ARGUMENT_ROW_ATTRIBUTE}]`) != null
+    graph.nodeMeasuredInRows.set(nodeId.value, drawnInRows)
+    graph.nodeBareSizes.set(nodeId.value, size)
   },
   { immediate: true },
 )
@@ -286,6 +294,18 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
 })
 
 const expanded = toRef(() => props.node.isExpanded)
+const inRows = computed(() => graph.drawsInRows(nodeId.value))
+/**
+ * The menu hangs from the node's first line, and its lower arm is where the edge into the first row
+ * ends: with an edge there, the menu stands further left.
+ */
+const menuClearsEdge = computed(
+  () =>
+    inRows.value &&
+    graph
+      .rowEnds(nodeId.value)
+      .some(({ row }) => row.entryY != null && row.entryY < MENU_BOTTOM_FROM_NODE_TOP),
+)
 
 const menuVisible = computed(() => menuEnabledByHover.value || detailedView.value)
 const menuFull = ref(false)
@@ -541,8 +561,9 @@ function useRecomputation() {
  * takes the size of the largest resizable widget present. If the user resizes the node, and the node is in expanded
  * mode, the specified height overrides any widget preferences.
  */
-const nodeHeightOverride = computed(() => props.node.height)
-const nodeHeightOverridden = computed(() => props.node.height != null)
+// The height is that of a node on one line: in rows the node fits its content.
+const nodeHeightOverride = computed(() => (inRows.value ? undefined : props.node.height))
+const nodeHeightOverridden = computed(() => nodeHeightOverride.value != null)
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
@@ -584,6 +605,8 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     edited: props.edited,
     nodeHeightOverridden: nodeHeightOverridden.value,
     frameNoValues: frameValuesHidden.value,
+    inRows: inRows.value,
+    menuClearsEdge: menuClearsEdge.value,
   }
 })
 
@@ -661,6 +684,11 @@ const actionHandlers = registerHandlers(
       ...toggledAction(isExpanded),
       description: computed(() => (isExpanded.value ? 'Collapse Component' : 'Expand Component')),
     },
+    'component.toggleArgumentRows': {
+      available: computed(() => graph.canOpenRows(nodeId.value)),
+      toggled: () => props.node.argumentRows,
+      action: () => graph.toggleArgumentRows([nodeId.value]),
+    },
     'component.pickColor': toggledAction(colorPickerOpened),
     'component.recompute': {
       enabled: computed(() => !isBeingRecomputed.value),
@@ -676,6 +704,7 @@ const nodeMenuActions: DisplayableActionName[] = [
   'component.createNewNode',
   'component.editingComment',
   'component.toggleExpanded',
+  'component.toggleArgumentRows',
   'component.recompute',
   'component.pickColor',
   'component.enterNode',
@@ -820,8 +849,13 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
           :conditionalPorts="props.node.conditionalPorts"
           :showDetails="detailedView"
           :expanded="expanded"
+          :argumentRows="graph.isInRows(nodeId)"
         />
-        <ResizeHandles v-if="isExpanded && !openFrameLayout" bottom v-on="resizeHandles.events" />
+        <ResizeHandles
+          v-if="isExpanded && !openFrameLayout && !inRows"
+          bottom
+          v-on="resizeHandles.events"
+        />
         <div
           v-if="popOutGhost"
           class="popOutGhost"
@@ -831,6 +865,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
         />
       </div>
     </ContextMenuTrigger>
+    <RowInputArrows v-if="inRows" :nodeId="nodeId" />
     <div class="statuses">
       <SvgIcon v-if="hiddenMessage" v-bind="hiddenMessage" />
     </div>
@@ -921,6 +956,31 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
   z-index: var(--z-index-component-menu);
   &.partial {
     z-index: 1;
+  }
+}
+
+/* In rows, what stands beside the node stands beside its first line. */
+.inRows {
+  > .binding,
+  > .statuses,
+  > .overrideRecordButton {
+    bottom: auto;
+    height: var(--node-base-height);
+  }
+  > .ComponentMenu {
+    /* As far below the first line as below a node of one line. */
+    top: calc(var(--node-base-height) + 36px - var(--outer-diameter));
+    bottom: auto;
+  }
+}
+/* The least that puts the menu clear of the end of an edge (its last 10px) into the first row. */
+.menuClearsEdge {
+  --menu-shift: 42px;
+  > .ComponentMenu {
+    left: calc(-36px - var(--menu-shift));
+  }
+  &.menuVisible > .binding {
+    margin-right: calc(50px + var(--menu-shift));
   }
 }
 

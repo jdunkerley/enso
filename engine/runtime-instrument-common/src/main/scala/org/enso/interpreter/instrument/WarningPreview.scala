@@ -4,7 +4,6 @@ import org.enso.interpreter.instrument.execution.RuntimeContext
 import org.enso.interpreter.instrument.job.VisualizationResult
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.CompletionStage
 
 object WarningPreview {
 
@@ -18,28 +17,18 @@ object WarningPreview {
     */
   def execute(
     value: AnyRef
-  )(implicit ctx: RuntimeContext): CompletionStage[String] = {
+  )(implicit ctx: RuntimeContext): String = {
     val textExtensions =
       ctx.executionService.getContext.getBuiltins.textExtensions.getDefinitionScope.getModule
-    val visualizationExpressionFuture: CompletionStage[AnyRef] =
-      ctx.executionService.evaluateExpression(
-        textExtensions,
-        METHOD,
-        "warning preview"
-      )
-    val visualizationResultFuture =
-      visualizationExpressionFuture.thenCompose(visualizationExpression =>
-        ctx.executionService.callFunction(
-          visualizationExpression,
-          value
-        )
-      )
-
-    visualizationResultFuture.thenApply(visualizationResult => {
-      val bytes =
-        VisualizationResult.visualizationResultToBytes(visualizationResult)
-      new String(bytes, StandardCharsets.UTF_8)
-    })
+    val method =
+      ctx.executionService
+        .evaluateExpression(textExtensions, METHOD, "warning preview")
+        .await()
+    val preview = ctx.executionService.callFunction(method, value).await()
+    new String(
+      VisualizationResult.visualizationResultToBytes(preview),
+      StandardCharsets.UTF_8
+    )
   }
 
 }

@@ -7,6 +7,7 @@ import org.enso.languageserver.filemanager.FileSystemFailureMapper
 import org.enso.languageserver.requesthandler.RequestTimeout
 import org.enso.languageserver.session.JsonSession
 import org.enso.languageserver.text.TextApi.{
+  FileModifiedOnDiskError,
   FileNotOpenedError,
   InvalidVersionError,
   SaveFile,
@@ -72,6 +73,11 @@ class SaveFileHandler(
         Some(id),
         FileSystemFailureMapper.mapFailure(fsFailure)
       )
+      cancellable.cancel()
+      context.stop(self)
+
+    case SaveFailedFileModifiedOnDisk =>
+      replyTo ! ResponseError(Some(id), FileModifiedOnDiskError)
       cancellable.cancel()
       context.stop(self)
 

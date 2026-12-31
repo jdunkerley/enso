@@ -47,16 +47,21 @@ interface AppliedUpdates {
   newMetadata: fileFormat.IdeMetadata | undefined
 }
 
-/** Return an object containing updated versions of relevant fields, given an update payload. */
+/**
+ * Return an object containing updated versions of relevant fields, given an update payload.
+ * `resendAll` updates every field, for changes made before `update` that were never sent.
+ */
 export function applyDocumentUpdates(
   doc: ModuleDoc,
   synced: EnsoFileParts,
-  update: Ast.ModuleUpdate,
+  update: Ast.ModuleUpdate | undefined,
+  resendAll = false,
 ): AppliedUpdates {
-  const codeChanged = update.nodesUpdated.size || update.nodesAdded.size || update.nodesDeleted.size
+  const codeChanged =
+    resendAll || update?.nodesUpdated.size || update?.nodesAdded.size || update?.nodesDeleted.size
   let idsChanged = false
-  let metadataChanged = update.widgetMetadataUpdated.size > 0
-  for (const { changes } of update.metadataUpdated) {
+  let metadataChanged = !!update?.widgetMetadataUpdated.size
+  for (const { changes } of update?.metadataUpdated ?? []) {
     for (const [key] of changes) {
       if (key === 'externalId') {
         idsChanged = true
@@ -230,6 +235,7 @@ export function nodeMetadataToFile(
     frame: copyFrame(metadata.get('frame')),
     frameCall: metadata.get('frameCall'),
     frameSize: copyFrameSize(metadata.get('frameSize')),
+    argumentRows: metadata.get('argumentRows'),
   }
 }
 
@@ -269,6 +275,8 @@ export function applyNodeMetadataFromFile(
   const newSize = copyFrameSize(meta.frameSize)
   if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
     metadata.set('frameSize', newSize)
+  if (metadata.get('argumentRows') !== meta.argumentRows)
+    metadata.set('argumentRows', meta.argumentRows)
 }
 
 function copyFrameSize(
@@ -390,6 +398,7 @@ export function applyDiffAsTextEdits(
   lineOffset: number,
   oldString: string,
   newString: string,
+  columnOffset = 0,
 ): TextEdit[] {
   const changes =
     oldString.length + newString.length > MAX_SIZE_FOR_NORMAL_DIFF ?
@@ -397,7 +406,7 @@ export function applyDiffAsTextEdits(
     : diff(oldString, newString)
   let newIndex = 0
   let lineNum = lineOffset
-  let lineStartIdx = 0
+  let lineStartIdx = -columnOffset
   const edits = []
   for (const [op, text] of changes) {
     if (op === 1) {

@@ -132,6 +132,27 @@ describe('an old layout', () => {
     expect(n).toMatchObject({ home: at(0, 70), contacts: [] })
   })
 
+  test('numbers so large that they are rounded still come to an end', () => {
+    const wide = { open: true, size: at(1e16, 182), bare: at(1e16, 32) }
+    const nodes = [saved('p', -1e16, 0, wide), saved('n', 31, 0)]
+    expect(drawn(converted(nodes)).get('n')).toEqual(at(31, 0))
+    const random = seededRandom(47)
+    const { int } = random
+    // Also where an end is rounded by more than a gap.
+    const huge = () => (random.random() < 0.5 ? 1 : -1) * 2 ** int(45, 60) + int(-40, 41)
+    for (let run = 0; run < RUNS; run++) {
+      const some = Array.from({ length: 5 }, (_, i) => {
+        const [x, y] = [int(0, 2) ? huge() : int(-99, 99), int(0, 2) ? huge() : int(-99, 99)]
+        const size = at(int(0, 2) ? Math.abs(huge()) : 200, int(0, 2) ? Math.abs(huge()) : 182)
+        const displaced = { home: at(x - int(0, 90), y - int(0, 90)), at: at(x, y) }
+        return saved(`${i}`, x, y, { size, open: true, ...(int(0, 2) ? { displaced } : {}) })
+      })
+      const picture = drawn(converted(some))
+      for (const { id, saved } of some)
+        expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
+    }
+  })
+
   test('a gap is a whole number, and never keeps more distance than there was', () => {
     const contactBelow = (bottom: number, y: number) =>
       solve(saved('p', 0, 0, { open: true, size: at(200, bottom) }), saved('n', 0, y)).n!.contacts

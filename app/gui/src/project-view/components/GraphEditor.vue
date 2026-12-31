@@ -477,6 +477,10 @@ const actionHandlers = registerHandlers({
     enabled: () => graphStore.db.nodeIdToNode.size >= 2,
     action: () => graphTidy.tidy([...nodeSelection.selected]),
   },
+  'components.toggleArgumentRows': {
+    enabled: () => [...nodeSelection.selected].some((id) => graphStore.canOpenRows(id)),
+    action: () => graphStore.toggleArgumentRows(nodeSelection.selected),
+  },
   'graph.zoomIn': {
     action: () => graphNavigator.stepZoom(+1),
   },

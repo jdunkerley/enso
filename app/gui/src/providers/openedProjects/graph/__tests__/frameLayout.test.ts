@@ -494,3 +494,57 @@ test('the lowest line’s “add component” button is inside the frame, above 
     expect(layout.returnChip.bottom).toBe(layout.rect.bottom)
   }
 })
+
+describe('room for the lanes of the edges into a body node’s rows', () => {
+  const at = (x: number, y: number, extra = {}) => ({
+    size: new Vec2(150, 120),
+    bareSize: new Vec2(150, BODY_ROW_HEIGHT),
+    position: new Vec2(x, y),
+    ...extra,
+  })
+  const drawnX = (layout: ReturnType<typeof frameOf>) =>
+    layout.body.map(({ x }) => x - layout.contentOrigin.x)
+
+  test('a node too close to the frame’s edge is drawn further right by what is missing', () => {
+    const layout = frameOf({ body: [at(2, 40, { laneWidth: 26 }), at(2, 300), at(80, 500)] })
+    expect(drawnX(layout)).toEqual([26, 2, 80])
+    // Its own place is as saved: without lanes it is drawn there again.
+    expect(layout.places[0]).toEqual(new Vec2(2, 40))
+    expect(drawnX(frameOf({ body: [at(2, 40), at(2, 300), at(80, 500)] }))).toEqual([2, 2, 80])
+  })
+
+  test('the nodes beside it stay clear of it, each other too, and keep their saved places', () => {
+    const tall = new Vec2(160, 120)
+    const row = [
+      at(2, 60, { laneWidth: 26, size: tall }),
+      at(170, 60),
+      at(340, 80),
+      // Not in the way: further right, or in another row.
+      at(700, 60),
+      at(170, 400),
+    ]
+    const layout = frameOf({ body: row })
+    expect(drawnX(layout)).toEqual([26, 194, 364, 700, 170])
+    expect(layout.body.map(({ y }) => y)).toEqual(
+      frameOf({ body: [...row] }).body.map(({ y }) => y),
+    )
+    expect(layout.places.map(({ x }) => x)).toEqual([2, 170, 340, 700, 170])
+    const without = frameOf({ body: row.map((node) => ({ ...node, laneWidth: 0 })) })
+    expect(drawnX(without)).toEqual([2, 170, 340, 700, 170])
+    expect(layout.body.map(({ y }) => y)).toEqual(without.body.map(({ y }) => y))
+  })
+
+  test('a node with room for its lanes is not moved', () => {
+    expect(drawnX(frameOf({ body: [at(80, 40, { laneWidth: 68 })] }))).toEqual([80])
+  })
+
+  test('the frame is wide enough for the node where it is drawn', () => {
+    const wide = { size: new Vec2(700, 120), position: new Vec2(2, 40) }
+    const without = frameOf({ body: [wide] }).rect.width
+    expect(frameOf({ body: [{ ...wide, laneWidth: 68 }] }).rect.width).toBe(without + 66)
+  })
+
+  test('a node being dragged is drawn under the pointer', () => {
+    expect(drawnX(frameOf({ body: [at(2, 40, { laneWidth: 26, dragged: true })] }))).toEqual([2])
+  })
+})

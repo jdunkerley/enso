@@ -140,6 +140,34 @@ export function transitioningParts(node: Locator) {
 export function resizeHandle(container: Locator, side: 'left' | 'right' | 'bottom') {
   return container.getByTestId(`resize-handle-${side}`)
 }
+
+// === Argument rows ===
+
+/** The arguments of a node, or of a call in it, that are drawn on a line each. */
+export function argumentRows(node: Locator) {
+  return node.getByTestId('argument-row')
+}
+/** The line of the argument named `name`, at any depth. */
+export function argumentRow(node: Locator, name: string) {
+  // The innermost line around the name: a nested call's lines are inside the line that holds it.
+  return node
+    .getByTestId('argument-row-name')
+    .getByText(name, { exact: true })
+    .locator('xpath=ancestor::*[@data-testid="argument-row"][1]')
+}
+/** The parameter's name on a line, with what stands beside it. */
+export function argumentRowName(row: Locator) {
+  return row.getByTestId('argument-row-name').first()
+}
+/** The argument's value on a line. */
+export function argumentRowValue(row: Locator) {
+  return row.getByTestId('argument-row-value').first()
+}
+/** The arrows that open and close argument rows: the node's own comes first when it is open. */
+export function argumentRowsToggle(node: Locator) {
+  return node.getByTestId('toggle-argument-rows')
+}
+
 /** Whether the element with the keyboard focus is inside one of `locator`'s elements. */
 export function containsFocus(locator: Locator): Promise<boolean> {
   return locator.evaluateAll((elements) =>

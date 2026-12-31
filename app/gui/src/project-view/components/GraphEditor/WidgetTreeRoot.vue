@@ -25,6 +25,8 @@ const props = defineProps<{
   showDetails?: boolean
   /** Flag indicating that node is expanded. Widget should show their multiline view. */
   expanded?: boolean
+  /** The arguments of the outermost call are drawn in rows. */
+  argumentRows?: boolean
   updateCallback: UpdateHandler
 }>()
 const emit = defineEmits<{
@@ -62,6 +64,7 @@ const tree = provideWidgetTree(
   toRef(props, 'conditionalPorts'),
   toRef(props, 'showDetails'),
   toRef(props, 'expanded'),
+  toRef(props, 'argumentRows'),
   anyLayoutAnimationActive,
   primaryApplication,
 )

@@ -20,6 +20,9 @@ import { h } from 'vue'
 import KeyboardShortcutsSettingsSection from '../KeyboardShortcutsSettingsSection.vue'
 import { required } from './dom'
 
+// Each test draws the whole tab and types into it: a second or so, and several on a busy CI machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 /** What the bindings saved, and the bindings themselves: new for each test. */
 const state = vi.hoisted(() => {
   const value: { saved: unknown; store: InputBindingsStore | undefined } = {

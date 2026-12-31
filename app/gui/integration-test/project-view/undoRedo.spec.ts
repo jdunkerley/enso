@@ -70,8 +70,10 @@ test('Removing node', async ({ editorPage, page }) => {
   await expect(deletedNode.locator('.WidgetToken')).toHaveText(['func1'])
   await expect(locate.nodeCommentContent(deletedNode)).toHaveText('This node can be entered')
 
-  const restoredBBox = await deletedNode.boundingBox()
-  expect(restoredBBox).toEqual(deletedNodeBBox)
+  // It comes back selected, with the arrow of a selected node.
+  await page.keyboard.press('Escape')
+  await expect(deletedNode).not.toBeSelected()
+  await expect.poll(() => deletedNode.boundingBox()).toEqual(deletedNodeBBox)
 
   await page.keyboard.press(`ControlOrMeta+Shift+Z`)
   await expect(locate.graphNode(page)).toHaveCount(nodesCount - 1)

@@ -143,6 +143,7 @@ function mockGraphDbWithOldAiNode() {
     zIndex: 1,
     argIndex: undefined,
     isExpanded: false,
+    argumentRows: false,
   })
   // A vanilla code node, the same shape mockNode would produce.
   db.mockNode('code_node1', codeNodeId, 'operator1.add 1')

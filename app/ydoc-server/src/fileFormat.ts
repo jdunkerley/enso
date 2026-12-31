@@ -118,6 +118,10 @@ const nodeMetadata = z
       .object({ width: z.number().positive().max(20000), height: z.number().positive().max(20000) })
       .optional()
       .catch(() => undefined),
+    argumentRows: z
+      .literal(true)
+      .optional()
+      .catch(() => undefined),
   })
   .passthrough()
 
