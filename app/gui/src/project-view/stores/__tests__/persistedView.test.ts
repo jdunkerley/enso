@@ -10,7 +10,7 @@ import type { Identifier } from '@/util/qualifiedName'
 import { mount } from '@vue/test-utils'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
-import { defineComponent, h, nextTick, reactive, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, reactive, ref } from 'vue'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -113,6 +113,26 @@ test('moved while the sizes are not known, the view is saved at once', async () 
   await settle()
   wrapper.unmount()
   expect(open(true).view()).toEqual({ pos: new Vec2(40, 0), scale: 1 })
+})
+
+test('whether the sizes are known is not worked out while a change is applied', async () => {
+  await saveView()
+  let isApplying = false
+  const known = ref(false)
+  const { graph, view } = open(false)
+  const readings: boolean[] = []
+  graph.areSizesKnown = computed(() => {
+    readings.push(isApplying)
+    return known.value
+  }) as never
+  await settle()
+  isApplying = true
+  known.value = true
+  isApplying = false
+  await settle()
+  expect(view()).toEqual(SAVED)
+  expect(readings.length).toBeGreaterThan(1)
+  expect(readings).not.toContain(true)
 })
 
 test('sizes that never come hold neither a saved view nor the first fit for long', async () => {

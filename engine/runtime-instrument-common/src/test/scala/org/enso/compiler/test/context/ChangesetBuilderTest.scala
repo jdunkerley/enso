@@ -10,7 +10,7 @@ import org.enso.compiler.core.ir.module.scope.definition
 import org.enso.compiler.pass.PassManager
 import org.enso.compiler.test.CompilerTestSetup
 import org.enso.compiler.context.LocalScope
-import org.enso.interpreter.instrument.ChangesetBuilder
+import org.enso.interpreter.instrument.{Changeset, ChangesetBuilder}
 import org.enso.interpreter.instrument.execution.model.PendingEdit
 import org.enso.text.buffer.Rope
 import org.enso.text.editing.JavaEditorAdapter
@@ -576,6 +576,96 @@ class ChangesetBuilderTest
       changeset.invalidated should contain allElementsOf ids.map(_._2)
       changeset.simpleUpdate shouldBe empty
     }
+
+    // each edit is made to the text that the one before it has left
+    "the literal of an edit after one that adds a line above it" in {
+      val (changeset, id) = changesetOfLiteral(
+        PendingEdit.ApplyEdit(
+          TextEdit(Range(Position(1, 0), Position(1, 0)), "    # why\n"),
+          execute = false
+        ),
+        PendingEdit.ApplyEdit(
+          TextEdit(Range(Position(3, 8), Position(3, 9)), "5"),
+          execute = true
+        )
+      )
+      changeset.invalidated should contain(id)
+      // the literal is not where the edit says, so it cannot be patched
+      changeset.simpleUpdate shouldBe empty
+    }
+
+    val value = PendingEdit.ApplyEdit(
+      TextEdit(Range(Position(2, 8), Position(2, 9)), "5"),
+      execute = true
+    )
+    val below = PendingEdit.ApplyEdit(
+      TextEdit(Range(Position(4, 0), Position(4, 0)), "# why\n"),
+      execute = true
+    )
+    for (
+      (order, edits) <- Seq(
+        "before" -> Seq(below, value),
+        "after"  -> Seq(value, below)
+      )
+    )
+      s"a simple update of a literal with an edit of a comment below it $order" in {
+        val (changeset, id) = changesetOfLiteral(edits: _*)
+        changeset.invalidated should contain(id)
+        val update = changeset.simpleUpdate.get
+        update.edit shouldEqual value.edit
+        update.newIr.showCode() shouldEqual "5"
+      }
+
+    "a simple update of a value that is set many times" in {
+      val expression = UUID.randomUUID()
+      def set(start: Int, end: Int, value: String): PendingEdit =
+        PendingEdit.SetExpressionValue(
+          TextEdit(Range(Position(2, start), Position(2, end)), value),
+          expression,
+          value
+        )
+      val (changeset, id) =
+        changesetOfLiteral(set(8, 9, "10"), set(8, 10, "100"), set(8, 11, "7"))
+      changeset.invalidated should contain(id)
+      val update = changeset.simpleUpdate.get
+      update.edit shouldEqual
+      TextEdit(Range(Position(2, 8), Position(2, 9)), "7")
+      update.newIr.showCode() shouldEqual "7"
+    }
+
+    "no simple update of a value when other code changes too" in {
+      val (changeset, _) = changesetOfLiteral(
+        PendingEdit.ApplyEdit(
+          TextEdit(Range(Position(3, 4), Position(3, 5)), "2"),
+          execute = true
+        ),
+        PendingEdit.SetExpressionValue(
+          TextEdit(Range(Position(2, 8), Position(2, 9)), "7"),
+          UUID.randomUUID(),
+          "7"
+        )
+      )
+      changeset.simpleUpdate shouldBe empty
+    }
+  }
+
+  /** The changeset of edits of a program, and the id of its literal `3`, which
+    * is at 2:8 to 2:9.
+    */
+  private def changesetOfLiteral(
+    edits: PendingEdit*
+  ): (Changeset[Rope], UUID) = {
+    implicit val moduleContext: ModuleContext = freshModuleContext
+    val code                                  = "main =\n    x = 1\n    y = 3\n    x\n"
+    val id                                    = UUID.randomUUID()
+    val at                                    = code.indexOf("3")
+    val ir =
+      s"""$code
+         |
+         |#### METADATA ####
+         |[[{"index":{"value":$at},"size":{"value":1}},"$id"]]
+         |""".stripMargin.linesIterator.mkString("\n").preprocessModule
+    (new ChangesetBuilder(Rope(code), ir).build(edits, None), id)
   }
 
   def findIR(ir: IR, uuid: String): IR = {

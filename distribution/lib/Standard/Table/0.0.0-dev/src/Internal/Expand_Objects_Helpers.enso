@@ -11,23 +11,33 @@ import project.Conversions.Convertible_To_Columns.Convertible_To_Columns
 import project.Conversions.Convertible_To_Rows.Convertible_To_Rows
 import project.Conversions.Convertible_To_Rows.Key_Value
 import project.Errors.No_Such_Column
+import project.Column.Column
 import project.In_Memory_Column.In_Memory_Column
 import project.Internal.Fan_Out
 import project.Internal.Java_Problems
+import project.Internal.Problem_Builder.Problem_Builder
+import project.Internal.Table_Helpers
+import project.Internal.Table_Helpers.Union_Result_Type
+import project.Internal.Value_Type_Helpers
 import project.Prefix_Name.Prefix_Name
 import project.Table.Table
+import project.Value_Type.Value_Type
 
 polyglot java import org.enso.table.data.column.builder.Builder as Java_Builder
 
 ## ---
    private: true
    ---
-expand_column : Table -> Text | Integer -> (Vector Text) | Nothing -> Prefix_Name -> Table ! Type_Error | No_Such_Column | Index_Out_Of_Bounds
-expand_column (table : Table) (column : Text | Integer) (fields : (Vector Text) | Nothing = Nothing) (prefix : Prefix_Name = Prefix_Name.Column_Name) =
+expand_column : Table -> Text | Integer -> (Vector Text) | Nothing -> Prefix_Name -> Boolean -> Table ! Type_Error | No_Such_Column | Index_Out_Of_Bounds
+expand_column (table : Table) (column : Text | Integer) (fields : (Vector Text) | Nothing = Nothing) (prefix : Prefix_Name = Prefix_Name.Column_Name) (keep_mixed : Boolean = False) =
     column_object = table.at column
     expanded = create_table_from_objects column_object.to_vector fields
 
     expanded.if_not_error <|
+        problem_builder = Problem_Builder.new
+        finish new_column = if keep_mixed then new_column else
+            _unify_mixed_column new_column problem_builder
+
         output = Vector.build initial_capacity=table.column_count+expanded.column_count-1 output_builder->
 
             ## Resolve names
@@ -42,14 +52,14 @@ expand_column (table : Table) (column : Text | Integer) (fields : (Vector Text) 
             naming_strategy = table.column_naming_helper.create_unique_name_strategy
             naming_strategy.mark_used (table.column_names.filter (c->c!=column_object.name))
             new_names = naming_strategy.make_all_unique (expanded.column_names.map n-> if n=='Value' then default_name else resolved_prefix+n)
-            new_columns = new_names.zip expanded.columns (n->c-> c.rename n)
+            new_columns = new_names.zip expanded.columns (n->c-> finish (c.rename n))
 
             ## Create Merged Columns
             table.columns.each c->
                 if c.name != column_object.name then output_builder.append c else
                     output_builder.append_vector_range new_columns
 
-        Table.new output
+        problem_builder.attach_problems_after Problem_Behavior.Report_Warning (Table.new output)
 
 ## ---
    private: true
@@ -99,9 +109,13 @@ expand_to_rows table column:(Text | Integer) at_least_one_row=False sequences_on
                     . columns
                     . map name-> if name=="Value" then column else column+" "+name
 
-            Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
+            problem_builder = Problem_Builder.new
+            finish new_column = _unify_mixed_column new_column problem_builder
+            result = Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
                 builder size = Java_Builder.getInferredBuilder size java_problem_aggregator
-                Fan_Out.fan_out_to_rows_and_columns table column row_expander column_names at_least_one_row column_builder=builder
+                Fan_Out.fan_out_to_rows_and_columns table column row_expander column_names at_least_one_row column_builder=builder finish_column=finish
+            result.if_not_error <|
+                problem_builder.attach_problems_after Problem_Behavior.Report_Warning result
 
 create_table_from_objects (base_value : Convertible_To_Rows) (fields : Vector | Nothing) (treat_dictionary_as_sequence : Boolean = False) -> Table = if fields.is_nothing.not && fields.is_empty then Error.throw (Illegal_Argument.Error "The fields parameter cannot be empty.") else
     expand_sequences_only = treat_dictionary_as_sequence.not
@@ -153,6 +167,24 @@ create_table_from_objects (base_value : Convertible_To_Rows) (fields : Vector | 
                     if discovered_field_names.is_empty then Error.throw (Illegal_Argument.Error "Unable to generate column names as all inputs had no fields.") else
                         discovered_field_names.to_vector.map column_dict.get
             Table.new columns
+
+## Applies the type rule of `union` to a column of expanded values: values with
+   no common type become text, with the warning `union` gives. A column holding
+   a value that is not a simple one (a file, a custom type, a nested object)
+   stays `Mixed`, as such a value would be useless as text.
+private _unify_mixed_column (column : Column) (problem_builder : Problem_Builder) -> Column =
+    if column.value_type != Value_Type.Mixed then column else
+        rows = 0.up_to column.row_count
+        type_at i = Value_Type_Helpers.most_specific_value_type (column.at i)
+        if rows.any (i-> type_at i == Value_Type.Mixed) then column else
+            types = rows.fold Hashset.empty set-> i->
+                if Nothing == (column.at i) then set else set.insert (type_at i)
+            case Table_Helpers.unify_types_for_union types.to_vector column.name problem_builder of
+                Union_Result_Type.Common_Type common_type ->
+                    column.cast common_type on_problems=..Report_Error
+                Union_Result_Type.Fallback_To_Text ->
+                    column.cast Value_Type.Char on_problems=..Report_Error
+                Union_Result_Type.No_Types_To_Unify -> column
 
 private _fill_builder builder size:Integer =
     to_fill = size - builder.getCurrentSize

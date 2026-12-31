@@ -8,6 +8,7 @@ import {
   setupHomes,
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
 import { SIZES_SETTLE_MS, useNodeAppearanceCache } from '@/composables/nodeAppearanceCache'
 import { Vec2 } from '@/util/data/vec2'
 import type { Identifier } from '@/util/qualifiedName'
@@ -237,6 +238,29 @@ describe('what is written', () => {
     expect(ctx.store.canSaveSizes).toBe(true)
   })
 
+  test('nothing when only the run of the method that was left has ended', async () => {
+    const ctx = await setup(COLUMN)
+    ctx.executionContext.isStackSynced = () => false
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(false)
+    ctx.executionContext.isStackSynced = () => true
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(true)
+  })
+
+  test('a height that the user gives a line of a frame', async () => {
+    const before = await setup(COLUMN)
+    await before.toggle('a', true)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    await ctx.rest()
+    await ctx.step(() => {
+      ctx.store.setNodeHeight(ctx.nodeId('aBody'), 120)
+      ctx.bodySize.a = new Vec2(ROW.x, 120)
+    })
+    expect(ctx.store.canSaveSizes).toBe(true)
+    expect(ctx.cached().a?.openSize).toEqual(extentOf(ctx, 'a'))
+  })
+
   test.each(['b', 'a', 'aBody'] as const)(
     'nothing when %s is selected and shows more; nothing moves either',
     async (name) => {
@@ -407,13 +431,16 @@ describe('the first picture', () => {
     expect(ctx.writes).toEqual([])
   })
 
-  test('with a cache that is out of date, takes the measured size at once', async () => {
+  test('with a cache that is out of date, takes the measured size once the nodes have arrived', async () => {
     const { ctx, before, measureAll } = await reopened()
     ctx.bodySize.a = ROW
     ctx.endRun()
     await ctx.settle(false)
     expect(ctx.drawn('b')).toEqual(before.drawn('b'))
+    // It may grow again as the engine answers. When that is over, its size counts.
     await measureAll()
+    await vi.advanceTimersByTimeAsync(ARRIVAL_MS)
+    await ctx.rest()
     expect(ctx.drawn('b').y).toBe(before.drawn('b').y - 168)
     expect(ctx.writes).toHaveLength(1)
   })

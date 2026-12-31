@@ -417,7 +417,7 @@ object ProgramExecutionSupport {
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
-      ctx.contextManager.snapshotCallSamples(contextId),
+      ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
     // whether the run failed by an interrupt or an abort
