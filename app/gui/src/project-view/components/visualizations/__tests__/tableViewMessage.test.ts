@@ -172,6 +172,41 @@ describe('The table view message', () => {
     })
   })
 
+  test('a server page of a view without row numbers (a dictionary) has only its cells', () => {
+    const view = buildTableView(
+      {
+        kind: 'grid',
+        row_count: 5000,
+        columns: [{ name: 'key', link: { action: 'at {{#key}}' } }, { name: 'value' }],
+        data: [['a'], [1]],
+        version_hash: 'v',
+        server: true,
+      },
+      { ...context(), isSSRM: true },
+    )
+    expect(view.firstRows).toEqual([{ key: 'a', value: 1 }])
+    // The keys are links, and filtered as text; the values have no type to filter by.
+    expect(view.columnDefs.map((column) => column.filter)).toEqual(['agTextColumnFilter', null])
+    expect(view.columnDefs[0]?.filterParams.filterOptions).toContain('contains')
+    const page = {
+      row_count: 5000,
+      index: [7, 3],
+      data: [
+        ['x', 'y'],
+        [2, 3],
+      ],
+      version_hash: 'v',
+    }
+    expect(rowsFromPage(view.columnDefs, page)).toEqual({
+      rows: [
+        { key: 'x', value: 2 },
+        { key: 'y', value: 3 },
+      ],
+      rowCount: 5000,
+      versionHash: 'v',
+    })
+  })
+
   test('distinct values pass through, null included', () => {
     expect(distinctValuesFromResponse({ values: ['a', 'b'] })).toEqual(['a', 'b'])
     expect(distinctValuesFromResponse({ values: null })).toBeNull()

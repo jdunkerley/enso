@@ -29,6 +29,9 @@ The table visualisation (`../TableVisualization.vue`) and its helpers.
   (`TableView.isTruncated`). A column filter's list of distinct values
   (`getSetFilterValues`) waits the same way, so a late answer still fills it
   (#781).
+- A column of links has a text filter. Where the engine pages the rows it goes
+  there as one on `Char` (`toLinkField`, `convertFilterModel`), and the keys of
+  a dictionary are filtered by their text.
 - `rowPages.ts`: the datasource over those requests. A page that fails keeps the
   table's length; scrolling to it, or within it, asks again (AG Grid never
   does), and the reason shows above the grid until all have come. The engine is

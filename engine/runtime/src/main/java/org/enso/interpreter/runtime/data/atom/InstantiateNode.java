@@ -12,10 +12,9 @@ import com.oracle.truffle.api.profiles.CountingConditionProfile;
 import org.enso.interpreter.node.ExpressionNode;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.type.TypesGen;
 import org.enso.interpreter.runtime.warning.AppendWarningNode;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
 
 /**
@@ -70,8 +69,7 @@ abstract class InstantiateNode extends ExpressionNode {
       VirtualFrame frame,
       @Cached(parameters = {"constructor"}) AtomConstructorInstanceNode createInstanceNode,
       @Cached AppendWarningNode appendWarningNode,
-      @Cached HashMapSizeNode mapSizeNode,
-      @Cached HashMapInsertAllNode mapInsertAllNode) {
+      @Cached MergeWarningsNode mergeNode) {
     Object[] argumentValues = new Object[arguments.length];
     boolean anyWarnings = false;
     var accumulatedWarnings = EnsoHashMap.empty();
@@ -86,11 +84,9 @@ abstract class InstantiateNode extends ExpressionNode {
         anyWarnings = true;
         try {
           var argumentWarnsMap = warnings.getWarnings(argument, false);
-          var maxWarningsToAdd =
-              EnsoContext.get(this).getWarningsLimit() - mapSizeNode.execute(accumulatedWarnings);
+          var limit = EnsoContext.get(this).getWarningsLimit();
           accumulatedWarnings =
-              mapInsertAllNode.executeInsertAll(
-                  frame, accumulatedWarnings, argumentWarnsMap, maxWarningsToAdd);
+              mergeNode.execute(frame, accumulatedWarnings, argumentWarnsMap, limit);
           argumentValues[i] = warnings.removeWarnings(argument);
         } catch (UnsupportedMessageException e) {
           throw EnsoContext.get(this).raiseAssertionPanic(this, null, e);

@@ -19,6 +19,9 @@ public final class RecentValues {
   /** The orders of the long lists that were sorted: a number per item each. */
   public static final RecentValues LIST_ORDERS = new RecentValues(3);
 
+  /** The orders of the in-memory tables that were sorted: a number per row each. */
+  public static final RecentValues TABLE_ORDERS = new RecentValues(3);
+
   private final Map<String, SoftReference<Value>> values;
 
   private RecentValues(int size) {
