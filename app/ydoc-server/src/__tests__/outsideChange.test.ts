@@ -8,6 +8,9 @@ import { withUnixLineEnds } from '../outsideChange'
 import { openWithGui, sleep } from './sessionTestKit'
 import { textServer } from './textServer'
 
+// Several run a case over eight seeds: 2 to 4 s here, and several times that on a busy CI machine.
+vi.setConfig({ testTimeout: 60_000 })
+
 const program = (...lines: string[]) => `main =\n${lines.map((line) => `    ${line}\n`).join('')}`
 
 describe('A file that another program changes while it is open', () => {
