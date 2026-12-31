@@ -2629,7 +2629,8 @@ type Column
        group: Standard.Base.Statistics
        icon: transform
        ---
-       Compute a single running statistic on the column.
+       Compute a single running statistic on the column (ignoring Nothing and NaN
+       values). Except for a count, there is a warning if Nothing values were ignored.
 
        ## Arguments
         - `statistic`: Statistic to calculate.
