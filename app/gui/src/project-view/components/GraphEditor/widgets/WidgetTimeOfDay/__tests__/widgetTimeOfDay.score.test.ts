@@ -1,6 +1,6 @@
 /** @file Which inputs the time-of-day widget takes, and where it ranks. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as argumentNameWidget } from '@/components/GraphEditor/widgets/WidgetArgumentName.vue'
 import { widgetDefinition as functionWidget } from '@/components/GraphEditor/widgets/WidgetFunction.vue'
 import { widgetDefinition as selectionWidget } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
@@ -11,7 +11,7 @@ import { describe, expect, test } from 'vitest'
 import { TIME_OF_DAY_TYPE } from '../timeExpression'
 
 function score(input: WidgetInput): Score {
-  return timeWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return timeWidget.score({ input } as Parameters<typeof timeWidget.score>[0], {} as GraphDb)
 }
 
 /** The widget input for the node of the parsed `code` that has the code `subject`. */
@@ -75,7 +75,9 @@ describe('the time-of-day widget scores', () => {
   })
 
   test('an argument that has its own dropdown Mismatch, so it gets no second one', () => {
-    const singleChoice = { dynamicConfig: { kind: 'Single_Choice', values: [] } } as never
+    const singleChoice: Partial<WidgetInput> = {
+      dynamicConfig: { kind: 'Single_Choice', values: [] },
+    }
     expect(score(placeholder({ ...typedArgument(TIME_OF_DAY_TYPE), ...singleChoice }))).toBe(
       Score.Mismatch,
     )

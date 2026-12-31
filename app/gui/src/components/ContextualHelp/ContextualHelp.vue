@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /**
- * @file A help (or info) icon button that opens a popover with more detail. The content is the
- * default slot.
+ * @file An info icon button that opens a popover with more detail. The content is the default slot.
  *
  * The popover opens while the mouse rests on the button and while the keyboard has its focus, and a
  * press keeps it open until the next press, Escape or a press elsewhere. It never takes the focus.
@@ -23,15 +22,13 @@ defineOptions({ inheritAttrs: false })
 
 const {
   placement = 'top',
-  variant = 'help',
   label,
   testId,
   class: className,
 } = defineProps<{
   placement?: Placement | undefined
-  variant?: 'help' | 'info' | undefined
   /** The button's accessible name. */
-  label?: string | undefined
+  label: string
   testId?: string | undefined
   class?: string | undefined
 }>()
@@ -114,7 +111,7 @@ function keepForButton(event: CustomEvent<{ originalEvent: Event }>) {
       >
         <Button
           :testId="testId"
-          :icon="variant === 'help' ? 'help' : 'info'"
+          icon="info"
           variant="icon"
           :tooltip="false"
           :aria-label="label"

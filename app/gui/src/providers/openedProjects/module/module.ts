@@ -13,6 +13,7 @@ import { computed, effectScope, markRaw, reactive, ref, type Ref, watch } from '
 import { WebsocketProvider } from 'y-websocket'
 import { xxHash128 } from 'ydoc-shared/ast/ffi'
 import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import {
   defaultLocalOrigin,
   DistributedModule,
@@ -126,6 +127,7 @@ export async function createModuleStore(
   proj.projectModel.modules.observe(updateModuleModelIfChanged)
 
   watch(moduleModel, (moduleModel, _, onCleanup) => {
+    if (moduleModel != null) onCleanup(answerChanges(moduleModel.doc.ydoc))
     module.value = moduleModel != null ? reactiveModule(moduleModel.doc.ydoc, onCleanup) : null
   })
   const source = SourceDocument.Empty(reactive)

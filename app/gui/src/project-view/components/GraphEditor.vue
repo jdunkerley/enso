@@ -56,7 +56,11 @@ import {
   type CarriedComponentBrowserInput,
   type ViewCarryOver,
 } from '@/components/GraphEditor/viewCarryOver'
-import { selectionActionHandlers } from '@/components/GraphEditor/selectionActions'
+import { useToast } from '@/util/toast'
+import {
+  selectionActionHandlers,
+  undeletableMessage,
+} from '@/components/GraphEditor/selectionActions'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
 import { useGraphTidy } from '@/components/GraphEditor/tidy/useGraphTidy'
 import { useGraphEditorToasts, useImportsAddedOnOpenToast } from '@/components/GraphEditor/toasts'
@@ -425,6 +429,26 @@ const blockedDescription = () => {
   return blocked != null ? getText('versioningBlocked', blocked) : undefined
 }
 
+function selectedNodes() {
+  return iter.filterDefined(
+    iter.map(
+      nodeSelection.selected,
+      graphStore.db.nodeIdToNode.get.bind(graphStore.db.nodeIdToNode),
+    ),
+  )
+}
+
+function isProjectPanelFocused() {
+  return panelEquals(container.focusedPanel, { type: 'project', id: assetId.value })
+}
+
+const deleteRefused = useToast.warning()
+
+function explainUndeletable(nodes: Iterable<Node>) {
+  const message = undeletableMessage(nodes)
+  if (message != null) deleteRefused.show(message)
+}
+
 const actionHandlers = registerHandlers({
   ...helpActionHandlers(rightPanel),
   'graph.renameProject': toggledAction(projectNameEdited),
@@ -548,22 +572,20 @@ const actionHandlers = registerHandlers({
     },
   },
   ...selectionActionHandlers(
-    () =>
-      iter.filterDefined(
-        iter.map(
-          nodeSelection.selected,
-          graphStore.db.nodeIdToNode.get.bind(graphStore.db.nodeIdToNode),
-        ),
-      ),
+    selectedNodes,
     () => detachInfo.value.ok && detachInfo.value.value.length > 0,
-    () => panelEquals(container.focusedPanel, { type: 'project', id: assetId.value }),
+    isProjectPanelFocused,
     {
       collapseNodes,
       copyNodesToClipboard,
       ...createSelectionAlignmentHandlers(graphStore),
-      deleteNodes: (nodes) => graphStore.deleteNodes(nodes.map(nodeId)),
+      deleteNodes: (nodes) => {
+        explainUndeletable(nodes)
+        return graphStore.deleteNodes(nodes.map(nodeId))
+      },
       deleteAndConnectAround: async (nodes) => {
         if (!detachInfo.value.ok) return detachInfo.value
+        explainUndeletable(nodes)
         const result = await graphStore.connectAroundAndDelete(
           nodes.map(nodeId),
           detachInfo.value.value,
@@ -631,6 +653,13 @@ const SAVE_SHORTCUTS: Partial<Record<keyof typeof graphBindings.bindings, boolea
   'graph.saveVersionWithComment': true,
 }
 
+/** The Delete key with only input or output nodes selected, so that its action is disabled. */
+function explainRefusedDelete() {
+  // A selected edge is deleted instead.
+  if (toValue(actionHandlers['graph.deleteSelectedEdge'].enabled)) return
+  if (isProjectPanelFocused()) explainUndeletable(selectedNodes())
+}
+
 const graphBindingsHandler = graphBindings.handler(
   objects.mapEntries(graphBindings.bindings, (actionName) => {
     const actionDef = actionHandlers[actionName]
@@ -643,7 +672,10 @@ const graphBindingsHandler = graphBindings.handler(
       }
     }
     return () => {
-      if (toValue(actionDef.enabled) === false) return false
+      if (toValue(actionDef.enabled) === false) {
+        if (actionName === 'components.deleteSelected') explainRefusedDelete()
+        return false
+      }
       void actionDef.action()
     }
   }),

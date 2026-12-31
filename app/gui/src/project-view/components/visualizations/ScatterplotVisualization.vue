@@ -539,6 +539,24 @@ watchEffect(() => {
 
 watch([boxWidth, boxHeight], () => (shouldAnimate.value = false))
 
+// A selection is of ranges of the data, but the brush holds pixels. A new box size stretches the
+// scales over it (their domains stay), so stretching the rectangle keeps it on the same ranges.
+watch(
+  [boxWidth, boxHeight],
+  ([width, height], [oldWidth, oldHeight]) => {
+    const selection = brushExtent.value as [[number, number], [number, number]] | undefined
+    if (selection == null || !width || !height || !oldWidth || !oldHeight) return
+    const stretched = selection.map(
+      ([x, y]) => [(x * width) / oldWidth, (y * height) / oldHeight] as [number, number],
+    ) as [[number, number], [number, number]]
+    // Set here: with selection switched off the brush reports no move of its rectangle.
+    brushExtent.value = stretched
+    d3Brush.value.call(brush.value.move, stretched)
+  },
+  // After the brush has its new extent.
+  { flush: 'post' },
+)
+
 /** Helper function to match a d3 shape from its name. */
 function matchShape(d: Point) {
   return d.shape != null ? (SHAPE_TO_SYMBOL[d.shape] ?? d3.symbolCircle) : d3.symbolCircle
@@ -604,6 +622,18 @@ function getPlotData(data: Data): Point[] {
 
 const errorMessage = computed(() => data.value.error_message)
 
+/** The points drawn inside the brush's rectangle; `undefined` with no selection. */
+const selectedPoints = computed(() => {
+  if (brushExtent.value == null) return undefined
+  const [[left, top], [right, bottom]] = brushExtent.value as [[number, number], [number, number]]
+  const xScale_ = data.value.isTimeSeries ? xScaleTime.value : xScale.value
+  return getPlotData(data.value).filter((point) => {
+    const x = xScale_(Number(point.x))
+    const y = yScale.value(point.y)
+    return x >= left && x <= right && y >= top && y <= bottom
+  })
+})
+
 const createNewFilterNode = () => {
   const action = brushAction.value
   if (action == null) return
@@ -611,16 +641,15 @@ const createNewFilterNode = () => {
     .filter((s) => s != 'x')
     .map((s) => data.value.axis[s as keyof AxesConfiguration].label)
   const xColName = data.value.axis.x.label
-  const xItems = data.value.data.map((d) => d.x as number)
+  // With no selection, all the points shown.
+  const points = selectedPoints.value ?? getPlotData(data.value)
+  const xItems = points.map((d) => d.x as number)
   const minX = Math.min(...xItems)
   const maxX = Math.max(...xItems)
-  const yItems = data.value.data.map((d) => {
-    const { x, label, color, shape, size, row_number, series, ...rest } = d
-    return rest
-  })
-  const yItemsVal = yItems.map((k) => Object.values(k)).flat(1)
-  const minY = Math.min(...yItemsVal)
-  const maxY = Math.max(...yItemsVal)
+  // A series' value that is no number is not drawn, and bounds nothing.
+  const yItems = points.map((d) => d.y).filter((y) => Number.isFinite(y))
+  const minY = Math.min(...yItems)
+  const maxY = Math.max(...yItems)
   const pattern = brushFilterPattern(action, seriesLabels, xColName, minX, maxX, minY, maxY)
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
@@ -877,7 +906,8 @@ function useScatterplotVizToolbar() {
         {
           icon: 'add_to_graph_editor',
           title: 'Create component of selected points',
-          disabled: () => !createNewFilterNodeEnabled.value,
+          // A selection that holds no point has no bounds to filter by.
+          disabled: () => !createNewFilterNodeEnabled.value || selectedPoints.value?.length === 0,
           onClick: createNewFilterNode,
         } satisfies ToolbarItem,
       ]

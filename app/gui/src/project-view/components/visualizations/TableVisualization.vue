@@ -15,7 +15,7 @@ import type {
   DefaultMenuItem,
   GetContextMenuItemsParams,
   ICellRendererParams,
-  IDatasource,
+  BodyScrollEndEvent,
   IGetRowsParams,
   MenuItemDef,
   SetFilterValuesFuncParams,
@@ -42,6 +42,7 @@ import {
 } from './TableVisualization/TableVizDataSourceUtils'
 import { columnValueToEnso } from './TableVisualization/columnValueToEnso'
 import { usePageFailure } from './TableVisualization/pageFailure'
+import { createRowPages, type PageResult } from './TableVisualization/rowPages'
 import { tableMenuEntries } from './TableVisualization/tableContextMenu'
 import { makeFilterModelList, type GridFilterModel } from './TableVisualization/tableVizFilterUtils'
 import {
@@ -101,6 +102,9 @@ const rowLimit = ref(Number(config.preprocessorArguments[0]) || DEFAULT_ROW_LIMI
 const rowCount = ref(0)
 const filteredRowCount = ref<number | null>(null)
 const showRowCount = ref(true)
+/** The first rows of a table the server pages, when they came with the view. */
+const firstRows = shallowRef<Record<string, any>[]>()
+/** Whether there are more rows than those shown, and no way to page or sort them. */
 const isTruncated = ref(false)
 const filterModel = ref<GridFilterModel[]>([])
 const sortModel = ref<SortModel[]>([])
@@ -108,6 +112,7 @@ const hiddenColumns = ref<string[]>([])
 const vizColumnOrder = ref<string[] | null>(null)
 const defaultColDef: Ref<ColDef> = ref({
   editable: false,
+  filter: true,
   sortable: true,
   resizable: true,
   minWidth: 25,
@@ -150,7 +155,10 @@ const allRowCount = computed(() => viewFlags.value.allRowCount)
 
 const tableVersionHash = computed(() => viewFlags.value.versionHash)
 
-const isSSRM = computed(() => viewFlags.value.isSSRM)
+// Where the engine cannot be asked, a table that has rows with it shows those, up to the row limit.
+const isSSRM = computed(
+  () => viewFlags.value.isSSRM && (config.canExecuteExpression || !viewFlags.value.hasRows),
+)
 
 /** Why the last page of rows could not be fetched, for the table now shown (see `usePageFailure`). */
 const pageFailure = usePageFailure(() => `${tableVersionHash.value}:${isSSRM.value}`)
@@ -173,7 +181,7 @@ const refreshDataSource = ref(0)
 const datasource = computed(() => {
   const value = refreshDataSource.value
   if (!isSSRM.value) return false
-  return createInfiniteDatasource()
+  return createDatasource()
 })
 
 const isTableFilteredOrSorted = computed(
@@ -202,7 +210,7 @@ watchEffect(() => {
 
 const textFormatterSelected = ref<TextFormatOptions>('partial')
 
-const isRowCountSelectorVisible = computed(() => rowCount.value > 1000)
+const isRowCountSelectorVisible = computed(() => rowCount.value > 1000 && !isSSRM.value)
 const dataGroupingMap = shallowRef<Map<string, boolean>>()
 
 const selectableRowLimits = computed(() => {
@@ -286,12 +294,9 @@ async function getFilterValues(params: SetFilterValuesFuncParams) {
   const index = columnHeaders.findIndex((h: string) => colName === h)
   const server = ssrmServer.value
   if (server) {
-    const response = await server.getSetFilterValues(
-      index,
-      filterColumnIndexList,
-      filterActions,
-      valueList,
-    )
+    const ask = () =>
+      server.getSetFilterValues(index, filterColumnIndexList, filterActions, valueList)
+    const response = await (datasource.value ? datasource.value.inTurn(ask) : ask())
     // `null` data: too many distinct values to list, so the set filter has none to offer.
     // The values go to AG Grid as the engine sent them (Booleans stay Booleans; #778).
     if (response.success && response.data != null) {
@@ -362,7 +367,7 @@ function createServer() {
         }
       }
     },
-    getData: async (request: RowsRequestParams) => {
+    getData: async (request: RowsRequestParams): Promise<PageResult> => {
       const columnHeaders = viewFlags.value.columnNames
 
       const { sortColIndexes, sortDirections } = convertSortModel(request, columnHeaders)
@@ -393,32 +398,32 @@ function createServer() {
 
       try {
         // No deadline (Note [Row Pages Wait For The Engine]), so the answer can belong to a table
-        // that has since been replaced: its block is dead, and it must not set the row count.
+        // that has since been replaced: its block is dead, and it must not set the row count. The
+        // node may also have been computed again before the engine came to the request: the page is
+        // then of its new value, whose view is still to come (see `NEW_VIEW_MS`).
         const version = tableVersionHash.value
         const response = await config.executeExpression(expressionFunction, null)
-        if (version !== tableVersionHash.value)
-          return { success: false, rows: [], rowCount: undefined }
+        if (version !== tableVersionHash.value) return { ok: false }
         // See the note on the `getFilterValues` call above: `null` means "subdoc not synced yet"
         // and `Err` means the evaluation failed. Neither has a `value`, and reading one produced
         // the misleading "Cannot read properties of undefined (reading 'row_count')" that masked
         // the real failure.
-        if (response == null) return { success: false, rows: [], rowCount: undefined }
+        if (response == null) return { ok: false, reason: 'The rows could not be loaded.' }
         if (!response.ok) {
           response.error.log('Error loading rows for table')
-          pageFailure.value = pageFailureMessage(response.error)
-          return { success: false, rows: [], rowCount: undefined }
+          return { ok: false, reason: pageFailureMessage(response.error) }
         }
         const page = rowsFromPage(columnDefs.value, response.value)
         filteredRowCount.value = page.rowCount
-        pageFailure.value = undefined
-        return { success: true, rows: page.rows, rowCount: page.rowCount }
+        return {
+          ok: true,
+          rows: page.rows,
+          rowCount: page.rowCount,
+          isOfAnotherValue: page.versionHash != null && page.versionHash !== version,
+        }
       } catch (error) {
         console.warn('Error loading rows for table.', error)
-        return {
-          success: false,
-          rows: [],
-          rowCount: undefined,
-        }
+        return { ok: false, reason: pageFailureMessage({ payload: error }) }
       }
     },
   }
@@ -447,31 +452,31 @@ function createServer() {
  * been replaced.
  */
 
-interface Response {
-  rows: Record<string, any>[]
-  success: boolean
-  rowCount: number | undefined
+/** The rows asked for, when they came with the view: a long list opens without another request. */
+function knownRows({ startRow, endRow, sortModel, filterModel }: IGetRowsParams) {
+  if (sortModel.length > 0 || Object.keys(filterModel ?? {}).length > 0) return
+  const rows = firstRows.value
+  if (!rows || rows.length < Math.min(endRow, rowCount.value)) return
+  filteredRowCount.value = rowCount.value
+  return { ok: true as const, rows: rows.slice(startRow, endRow), rowCount: rowCount.value }
 }
 
-function createInfiniteDatasource(): IDatasource {
-  return {
-    getRows: async (params: IGetRowsParams) => {
-      const server = ssrmServer.value
-      if (server) {
-        const serverResponse = await server.getData(params)
-        const response: Response =
-          serverResponse ? serverResponse : { rows: [], success: false, rowCount: 0 }
-        if (response.success) {
-          params.successCallback(response.rows, response.rowCount)
-        } else {
-          // The Infinite Row Model has no failed-load visual state to hook into and
-          // `params.failCallback()` is a no-op here, so settle the grid to visibly empty rather
-          // than leaving it spinning forever.
-          params.successCallback([], 0)
-        }
-      }
-    },
-  }
+function createDatasource() {
+  const server = createServer()
+  const version = tableVersionHash.value
+  return createRowPages({
+    known: knownRows,
+    load: server.getData,
+    isShown: () => version === tableVersionHash.value,
+    failure: pageFailure,
+    rowCount: () => rowCount.value,
+  })
+}
+
+/** Scrolling to rows that could not be loaded, or within them, asks for them again. */
+function retryPages({ api }: BodyScrollEndEvent) {
+  if (!datasource.value || !config.canExecuteExpression) return
+  datasource.value.retryInView(api.getFirstDisplayedRowIndex(), api.getLastDisplayedRowIndex())
 }
 
 function escapeHTML(str: string) {
@@ -534,15 +539,22 @@ function refresh() {
   })
   columnDefs.value = view.columnDefs
   if (view.rowData !== undefined) rowData.value = view.rowData
+  firstRows.value = view.firstRows
   isTruncated.value = view.isTruncated
   dataGroupingMap.value = view.dataGrouping
   rowCount.value = view.rowCount
   showRowCount.value = view.showRowCount
-
-  // If data is truncated, we cannot rely on sorting/filtering so will disable.
-  defaultColDef.value.filter = !isTruncated.value
-  defaultColDef.value.sortable = !isTruncated.value
 }
+
+// Sorted while the limit let all the rows through, the table would keep that order under the label
+// that says it is not sorted, with no way to undo it.
+watch(
+  isTruncated,
+  (truncated) => {
+    if (truncated) grid.value?.gridApi?.applyColumnState({ defaultState: { sort: null } })
+  },
+  { flush: 'post' },
+)
 
 const colTypeMap = computed(() => viewFlags.value.columnTypes)
 
@@ -658,10 +670,12 @@ config.setToolbar(
         :textFormatOption="textFormatterSelected"
         :datasource="datasource"
         :isServerSideModel="isSSRM"
-        :gridIdHash="tableVersionHash"
+        :gridIdHash="isSSRM ? tableVersionHash : null"
+        :keepColumnState="true"
         :keepScrollOnNewData="rowsOfSameTable"
         :getContextMenuItems="getContextMenuItems"
         @sortOrFilterUpdated="checkSortAndFilter"
+        @bodyScrollEnd="retryPages"
         @columnVisibleChanged="onColumnStateChange"
         @columnMoved="onColumnStateChange"
       />

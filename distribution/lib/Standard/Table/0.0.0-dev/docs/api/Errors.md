@@ -51,9 +51,6 @@
 - type Ignored_NaN_Values
     - Warning column:Standard.Base.Data.Text.Text rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
     - to_display_text self -> Standard.Base.Any.Any
-- type Ignored_Nothing_Values
-    - Warning column:Standard.Base.Data.Text.Text rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
-    - to_display_text self -> Standard.Base.Any.Any
 - type Inexact_Type_Coercion
     - Warning requested_type:Standard.Table.Value_Type.Value_Type actual_type:Standard.Table.Value_Type.Value_Type unavailable:Standard.Base.Data.Boolean.Boolean= extra_message:Standard.Base.Data.Text.Text=
     - to_display_text self -> Standard.Base.Any.Any

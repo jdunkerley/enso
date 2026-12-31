@@ -30,13 +30,16 @@ type Helper
 prepare_visualization : Any -> Integer -> Text
 prepare_visualization y max_rows=1000 = time_visualization Visualization ("prepare_visualization: " + (short_display y)) <|
     if y.is_error then View_Json.error_json y.catch.to_display_text else
-        x = Warning.set y []
+        # Taking the warnings off copies most lists, also one without a warning.
+        x = if Warning.get_all y . is_empty then y else Warning.set y []
         case x of
             f : Function -> View_Json.value_json (JS_Object.from_pairs [['_display_text_', '[Function '+f.to_text+']']])
             _ ->
-                vt = Viz_Table.from x
+                # From `y`: a list without its warnings is another object, and so its view would have
+                # another version than its pages, which are made from the value itself.
+                vt = Viz_Table.from y
                 actions = if vt.has_actions then Viz_Actions.for x else Viz_Actions.none
-                actions.add_to_json (vt.table_view_json max_rows)
+                Warning.set (actions.add_to_json (vt.table_view_json max_rows)) []
 
 ## ---
    private: true

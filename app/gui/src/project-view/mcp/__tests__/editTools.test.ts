@@ -307,7 +307,7 @@ test('add_nodes in Live mode is refused by the session, and nothing is created',
     enablesOutput: () => false,
     saveVersion: async () => {},
     watchGraphUpdate: () => ({ updated: async () => true, cancel: () => {} }),
-    watchExecution: () => ({ settled: async () => true, cancel: () => {} }),
+    watchExecution: () => ({ editApplied: () => {}, settled: async () => true, cancel: () => {} }),
     now: () => 0,
     setTimeout: () => undefined,
     clearTimeout: () => {},
@@ -329,7 +329,9 @@ test('add_nodes adds a note when execution has not finished', async () => {
 
 test('add_nodes says so when a new node is not in the graph yet', async () => {
   const { deps } = makeDeps({
-    createNodes: vi.fn(async () => Ok([asNodeId(crypto.randomUUID() as ExternalId)])),
+    createNodes: vi.fn<EditToolDeps['createNodes']>(async () =>
+      Ok([asNodeId(crypto.randomUUID() as ExternalId)]),
+    ),
   })
   const result = valueOf(await addNodes(deps, { statements: ['c = 1'] }))
   expect(result).toEqual({ nodes: [], settled: true, note: MISSING_NODES_NOTE })

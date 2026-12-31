@@ -9,6 +9,12 @@ from Standard.Test import all
 type Point
     Value x y
 
+## The table view of a list, at most `max_rows` rows of it sent with the view.
+vector_view list max_rows = Viz_Table.from list . table_view_json max_rows
+dictionary_view dict max_rows = Viz_Table.from dict . table_view_json max_rows
+hashset_view set max_rows = Viz_Table.from set . table_view_json max_rows
+js_object_view object max_rows = Viz_Table.from object . table_view_json max_rows
+
 ## A source with the `"view_pieces"` capability and nothing else.
 type Pieces_Source
     Value rows
@@ -23,14 +29,14 @@ add_specs suite_builder =
     suite_builder.group "The table view writer" group_builder->
         group_builder.specify "writes a grid with links, a row count, an index and options" <|
             columns = [View_Column.Value "key" (View_Link.Value "at {{#key}}" "value"), View_Column.Value "value" number_format=False]
-            text = grid_json (columns.map .to_json_text) ['["a"]', '[1]'] 1 (View_Link.Value "at {{#index}}") options=["disable_sort_when_partial"]
-            text . should_equal '{"kind":"grid","row_count":1,"columns":[{"name":"key","link":{"action":"at {{#key}}","label":"value"}},{"name":"value","number_format":false}],"index":{"action":"at {{#index}}"},"data":[["a"],[1]],"options":{"disable_sort_when_partial":true}}'
+            text = grid_json (columns.map .to_json_text) ['["a"]', '[1]'] 1 (View_Link.Value "at {{#index}}") options=["status_bar"]
+            text . should_equal '{"kind":"grid","row_count":1,"columns":[{"name":"key","link":{"action":"at {{#key}}","label":"value"}},{"name":"value","number_format":false}],"index":{"action":"at {{#index}}"},"data":[["a"],[1]],"options":{"status_bar":true}}'
 
         group_builder.specify "writes a minimal grid" <|
             grid_json [(View_Column.Value "x").to_json_text] ['[]'] . should_equal '{"kind":"grid","columns":[{"name":"x"}],"data":[[]]}'
 
         group_builder.specify "writes several options in order" <|
-            grid_json [(View_Column.Value "x").to_json_text] ['[]'] options=["status_bar", "disable_sort_when_partial"] . should_equal '{"kind":"grid","columns":[{"name":"x"}],"data":[[]],"options":{"status_bar":true,"disable_sort_when_partial":true}}'
+            grid_json [(View_Column.Value "x").to_json_text] ['[]'] options=["status_bar", "other"] . should_equal '{"kind":"grid","columns":[{"name":"x"}],"data":[[]],"options":{"status_bar":true,"other":true}}'
 
         group_builder.specify "renders cells with Viz_Cell" <|
             cells_json [1, "a", Nothing, Date.new 2020 1 2] . should_equal '[1,"a",null,{"_display_text_":"2020-01-02","type":"Date","constructor":"new","day":2,"month":1,"year":2020}]'
@@ -38,7 +44,7 @@ add_specs suite_builder =
         group_builder.specify "writes a value, an error, a page and distinct values" <|
             value_json "hello" . should_equal '{"kind":"value","value":"hello"}'
             error_json 'a "b"' . should_equal '{"kind":"error","error":"a \\"b\\""}'
-            rows_page_json 3 "[2,1]" ['["c","b"]'] . should_equal '{"row_count":3,"index":[2,1],"data":[["c","b"]]}'
+            rows_page_json 3 "[2,1]" ['["c","b"]'] "v" . should_equal '{"row_count":3,"index":[2,1],"data":[["c","b"]],"version_hash":"v"}'
             distinct_json '["a"]' . should_equal '{"values":["a"]}'
             distinct_json Nothing . should_equal '{"values":null}'
 
@@ -60,31 +66,27 @@ add_specs suite_builder =
 
     suite_builder.group "The table views of vectors and collections" group_builder->
         index = '"index":{"action":"at {{#index}}"}'
-        options = '"options":{"disable_sort_when_partial":true}'
         value_column = '[{"name":"Value","number_format":false}]'
 
         group_builder.specify "shows an empty vector as an empty Value column" <|
-            expected = '{"kind":"grid","row_count":0,"columns":' + value_column + ',' + index + ',"data":[[]],' + options + '}'
+            expected = '{"kind":"grid","row_count":0,"columns":' + value_column + ',' + index + ',"data":[[]]}'
             vector_view [] 1000 . should_equal expected
 
         group_builder.specify "shows a vector of only Nothing as Value cells" <|
-            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[null,null]],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[null,null]]}'
             vector_view [Nothing, Nothing] 1000 . should_equal expected
 
         group_builder.specify "does not pad or fail when the row limit exceeds the length" <|
-            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[1,2]],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[1,2]]}'
             vector_view [1, 2] 10 . should_equal expected
             (vector_view [[1, 2], [3, 4]] 10 . parse_json) . get "data" . should_equal [[1, 3], [2, 4]]
 
-        group_builder.specify "shows no rows, but counts them, for a limit of zero or less" <|
-            expected = '{"kind":"grid","row_count":3,"columns":' + value_column + ',' + index + ',"data":[[]],' + options + '}'
-            vector_view [1, 2, 3] 0 . should_equal expected
-            vector_view [1, 2, 3] -5 . should_equal expected
-            vector_view [[1, 2], [3, 4], [5, 6]] 0 . should_equal expected
-            vector_view [Point.Value 1 2, Point.Value 3 4, Point.Value 5 6] -1 . should_equal expected
+        group_builder.specify "sends a list of up to a page whole, whatever the row limit" <|
+            expected = '{"kind":"grid","row_count":3,"columns":' + value_column + ',' + index + ',"data":[[1,2,3]]}'
+            [2, 0, -5].each limit-> vector_view [1, 2, 3] limit . should_equal expected
 
         group_builder.specify "pins a vector whose rows are all empty or Nothing: a grid with no columns" <|
-            expected = '{"kind":"grid","row_count":2,"columns":[],' + index + ',"data":[],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":[],' + index + ',"data":[]}'
             vector_view [[], []] 1000 . should_equal expected
             vector_view [[], Nothing] 1000 . should_equal expected
 
@@ -116,22 +118,16 @@ add_specs suite_builder =
             js_object_view (JS_Object.from_pairs []) 10 . parse_json . get "data" . should_equal [[], []]
             js_object_view (JS_Object.from_pairs []) 10 . parse_json . get "row_count" . should_equal 0
 
-        group_builder.specify "counts the entries past the limit of a Dictionary, Hashset and JS_Object" <|
-            dict = Dictionary.from_vector [["a", 1], ["b", 2], ["c", 3]]
-            dict_json = dictionary_view dict 2 . parse_json
-            dict_json.get "row_count" . should_equal 3
-            dict_json.get "data" . map .length . should_equal [2, 2]
-            hashset_json = hashset_view (Hashset.from_vector [1, 2, 3]) 2 . parse_json
-            hashset_json.get "row_count" . should_equal 3
-            hashset_json.get "data" . map .length . should_equal [2]
-            object = JS_Object.from_pairs [["a", 1], ["b", 2], ["c", 3]]
-            object_json = js_object_view object 2 . parse_json
-            object_json.get "row_count" . should_equal 3
-            object_json.get "data" . should_equal [["a", "b"], [1, 2]]
-            dictionary_view dict 0 . parse_json . get "data" . should_equal [[], []]
-            dictionary_view dict -1 . parse_json . get "row_count" . should_equal 3
-            hashset_view (Hashset.from_vector [1, 2, 3]) -1 . parse_json . get "data" . should_equal [[]]
-            js_object_view object -1 . parse_json . get "data" . should_equal [[], []]
+        group_builder.specify "sends a Dictionary, Hashset and JS_Object of up to a page whole, whatever the row limit" <|
+            pairs = [["a", 1], ["b", 2], ["c", 3]]
+            [2, 0, -1].each limit->
+                dict = Dictionary.from_vector pairs
+                dict_json = dictionary_view dict limit . parse_json
+                dict_json.get "row_count" . should_equal 3
+                dict_json.get "data" . should_equal [dict.to_vector.map .first, dict.to_vector.map .second]
+                dict_json.contains_key "server" . should_be_false
+                hashset_view (Hashset.from_vector [1, 2, 3]) limit . parse_json . get "data" . should_equal [Hashset.from_vector [1, 2, 3] . to_vector]
+                js_object_view (JS_Object.from_pairs pairs) limit . parse_json . get "data" . should_equal [["a", "b", "c"], [1, 2, 3]]
 
         group_builder.specify "leaves no warning on a view" <|
             warned = Warning.attach "w" [1, 2, 3]

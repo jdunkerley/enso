@@ -12,7 +12,10 @@ import type { VersioningStatus } from 'enso-common/src/services/ProjectManager/t
  * Query options for the versioning status of `path`. Disabled, and resolving to `null`, without a
  * path or a local backend, so a caller with nothing selected needs no placeholder path.
  */
-export function localVersioningStatusQueryOptions(backend: LocalBackend | null, path: Path | null) {
+export function localVersioningStatusQueryOptions(
+  backend: Pick<LocalBackend, 'versioningStatus'> | null,
+  path: Path | null,
+) {
   return {
     queryKey: [BackendType.local, 'versioningStatus', path] as const,
     queryFn: (): Promise<VersioningStatus | null> =>

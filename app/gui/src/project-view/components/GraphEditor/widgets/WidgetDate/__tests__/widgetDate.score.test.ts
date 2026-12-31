@@ -1,6 +1,6 @@
 /** @file Which inputs the date widget takes, and where it ranks. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as argumentNameWidget } from '@/components/GraphEditor/widgets/WidgetArgumentName.vue'
 import { widgetDefinition as dateWidget } from '@/components/GraphEditor/widgets/WidgetDate.vue'
 import { widgetDefinition as functionWidget } from '@/components/GraphEditor/widgets/WidgetFunction.vue'
@@ -12,7 +12,7 @@ import { typeDefaultConfig } from '../../__tests__/typeDefaultFixture'
 import { DATE_TYPE } from '../dateExpression'
 
 function score(input: WidgetInput): Score {
-  return dateWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return dateWidget.score({ input } as Parameters<typeof dateWidget.score>[0], {} as GraphDb)
 }
 
 /** The widget input for the node of the parsed `code` that has the code `subject`. */
@@ -102,7 +102,9 @@ describe('the date widget scores', () => {
   })
 
   test('an argument that has its own dropdown Mismatch, so it gets no second one', async () => {
-    const singleChoice = { dynamicConfig: { kind: 'Single_Choice', values: [] } } as never
+    const singleChoice: Partial<WidgetInput> = {
+      dynamicConfig: { kind: 'Single_Choice', values: [] },
+    }
     expect(score(placeholder({ ...typedArgument(DATE_TYPE), ...singleChoice }))).toBe(
       Score.Mismatch,
     )

@@ -1197,6 +1197,63 @@ test('Autoscoped constructors', async ({ editorPage }) => {
   ])
 })
 
+test('The wheel scrolls a table with rows out of view, not the canvas', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const rows = Array.from({ length: 40 }, (_, i) => `'${i}'`).join(', ')
+  const node = await actions.createTableNode(page, `[['a', [${rows}]]]`)
+  const viewport = node.locator('.WidgetTableEditor .ag-grid-viewport')
+  const scrolled = () => viewport.evaluate((element) => element.scrollTop)
+  await expect(node.locator('.WidgetTableEditor .ag-cell').first()).toBeVisible()
+  const before = await node.boundingBox()
+
+  await node.locator('.WidgetTableEditor .ag-cell').first().hover()
+  await page.mouse.wheel(0, 200)
+  await expect.poll(scrolled).toBeGreaterThan(0)
+  expect(await node.boundingBox()).toEqual(before)
+
+  // As over a table visualization, Ctrl+wheel does not zoom the canvas from here.
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -200)
+  await page.keyboard.up('Control')
+  expect(await node.boundingBox()).toEqual(before)
+})
+
+test('The wheel scrolls a table with columns out of view, not the canvas', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const columns = Array.from({ length: 12 }, (_, i) => `['column ${i}', ['1']]`).join(', ')
+  const node = await actions.createTableNode(page, `[${columns}]`)
+  const viewport = node.locator('.WidgetTableEditor .ag-grid-viewport')
+  const scrolled = () => viewport.evaluate((element) => element.scrollLeft)
+  await expect(node.locator('.WidgetTableEditor .ag-cell').first()).toBeVisible()
+  const before = await node.boundingBox()
+
+  await node.locator('.WidgetTableEditor .ag-cell').first().hover()
+  await page.mouse.wheel(200, 0)
+  await expect.poll(scrolled).toBeGreaterThan(0)
+  expect(await node.boundingBox()).toEqual(before)
+})
+
+test('The wheel moves the canvas over a table with nothing to scroll', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = await actions.createTableNode(page)
+  const widget = node.locator('.WidgetTableEditor')
+  await expect(widget.locator('.ag-cell').first()).toBeVisible()
+  const before = (await node.boundingBox())!
+
+  await widget.locator('.ag-cell').first().hover()
+  await page.mouse.wheel(0, 100)
+  await expect.poll(async () => (await node.boundingBox())!.y).toBeLessThan(before.y)
+})
+
 test('Table widget', async ({ editorPage, page }) => {
   await editorPage
 

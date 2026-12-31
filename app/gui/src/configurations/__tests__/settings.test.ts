@@ -20,7 +20,7 @@ const getText = ((id: string) => TEXTS[id] ?? id) as GetText
 
 type Section = SettingsSearchableSection<SettingsSearchableEntry>
 
-const FORM: SettingsSearchableEntry = { type: 'form', inputs: [{ nameId: 'emailSettingsInput' }] }
+const FORM: SettingsSearchableEntry = { type: 'form', inputs: [{ nameId: 'emailLabel' }] }
 const CUSTOM: SettingsSearchableEntry = {
   type: 'custom',
   aliasesId: 'fooSettingsCustomEntryAliases' as never,

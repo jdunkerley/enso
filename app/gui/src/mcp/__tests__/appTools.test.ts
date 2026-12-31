@@ -190,7 +190,7 @@ function makeDeps(overrides: Partial<AppToolDeps> = {}): AppToolDeps {
 async function run(deps: AppToolDeps, tool: string, args: Record<string, unknown> = {}) {
   const handler = appToolHandlers(() => deps)[tool]
   if (handler == null) throw new Error(`no handler ${tool}`)
-  return handler(args, { kind: 'external', name: 'claude-code' })
+  return handler(args, { kind: 'external', name: 'claude-code' }, Infinity)
 }
 
 function value(result: McpToolResult) {
@@ -506,8 +506,7 @@ describe('create_project', () => {
   })
 
   test('creates in a given folder', async () => {
-    const deps = makeDeps()
-    deps.listDirectory = async () => []
+    const deps = makeDeps({ listDirectory: async () => [] })
     await run(deps, 'create_project', { name: 'Sales', directory: `${ROOT}/data/` })
     expect(deps.createProject).toHaveBeenCalledWith('Sales', `${ROOT}/data`)
   })

@@ -102,7 +102,8 @@ function makeDeps(
       // The action runs at the session's turn, which is later than the call.
       await Promise.resolve()
       beforeTurn()
-      runOptions.push(options as EditRunOptions<readonly string[]>)
+      // This tool's action returns the ids, whatever `T` says here.
+      runOptions.push(options as EditRunOptions<unknown> as EditRunOptions<readonly string[]>)
       const result = await action()
       if (result.ok) actionValues.push(result.value)
       return result.ok ? Ok({ value: result.value, settled }) : result
