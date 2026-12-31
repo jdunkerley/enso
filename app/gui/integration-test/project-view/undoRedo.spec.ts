@@ -79,3 +79,25 @@ test('Removing node', async ({ editorPage, page }) => {
   await expect(locate.graphNode(page)).toHaveCount(nodesCount - 1)
   await expect(deletedNode).toBeHidden()
 })
+
+test('Moving a node with an arrow key, deselected before the key is released', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = locate.graphNodeByBinding(page, 'ten')
+  const left = async () => (await node.boundingBox())!.x
+  await node.locator('.grab-handle').click()
+  await expect(node).toBeSelected()
+  const start = await left()
+  await page.keyboard.down('ArrowRight')
+  await expect.poll(left).toBeGreaterThan(start + 20)
+  await page.keyboard.press('Escape')
+  await expect(node).not.toBeSelected()
+  const end = await left()
+  await page.keyboard.up('ArrowRight')
+  expect(Math.abs((await left()) - end)).toBeLessThan(2)
+  // The move is saved: it can be undone.
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect.poll(left).toBeCloseTo(start)
+})

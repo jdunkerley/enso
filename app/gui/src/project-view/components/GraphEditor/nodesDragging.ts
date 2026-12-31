@@ -1,6 +1,7 @@
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import type { NodeId } from '$/providers/openedProjects/graph'
 import { useApproach } from '@/composables/animation'
+import type { PointerEventType } from '@/composables/events'
 import { useGraphSelection } from '@/providers/graphSelection'
 import { partitionPoint } from '@/util/data/array'
 import type { Opt } from '@/util/data/opt'
@@ -329,20 +330,33 @@ export function useNodesDragging() {
     currentDrag = undefined
   })
 
+  function startOrUpdate(movedId: NodeId, offset: Vec2) {
+    currentDrag ??= new CurrentDrag(movedId)
+    currentDrag.updateOffset(offset)
+  }
+  function finishDrag() {
+    const drag = currentDrag
+    currentDrag = undefined
+    drag?.finishDragging()
+  }
+  function cancelDrag() {
+    const drag = currentDrag
+    currentDrag = undefined
+    drag?.cancelDragging()
+  }
   return {
-    startOrUpdate(movedId: NodeId, offset: Vec2) {
-      currentDrag ??= new CurrentDrag(movedId)
-      currentDrag.updateOffset(offset)
-    },
-    finishDrag() {
-      const drag = currentDrag
-      currentDrag = undefined
-      drag?.finishDragging()
-    },
-    cancelDrag() {
-      const drag = currentDrag
-      currentDrag = undefined
-      drag?.cancelDragging()
+    startOrUpdate,
+    finishDrag,
+    cancelDrag,
+    /**
+     * A step of moving the selected nodes with the arrow keys. The selection may go while a key is
+     * held (Escape, another method is opened): the nodes stop there, and the end of the move is still
+     * the end of the drag.
+     */
+    moveByArrows(oneOfMoved: NodeId | undefined, offset: Vec2, type: PointerEventType) {
+      if (oneOfMoved != null) startOrUpdate(oneOfMoved, offset)
+      if (type === 'stop') finishDrag()
+      else if (type === 'cancel') cancelDrag()
     },
   }
 }

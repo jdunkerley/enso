@@ -5,11 +5,11 @@
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { useNodesDragging } from '@/components/GraphEditor/nodesDragging'
 import { assert } from '@/util/assert'
-import type { Ast } from '@/util/ast'
+import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { effectScope, nextTick, watchEffect } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 const { project, selection } = vi.hoisted(() => ({
@@ -275,4 +275,150 @@ test('the dragged nodes snap to the others, not to one another', async () => {
     else store.nodeRects.set(id, new Rect(new Vec2(-5000, -5000), new Vec2(160, 32)))
   await drag('beside', -893, 0)
   await vi.waitFor(() => expect(drawn('beside').x).toBe(0))
+})
+
+test('nodes moved with the arrow keys are saved where they are drawn when their selection goes', async () => {
+  const { nodeId, dragging, drawn, saved, undo } = await setup()
+  dragging.moveByArrows(nodeId('beside'), Vec2.Zero, 'start')
+  dragging.moveByArrows(nodeId('beside'), new Vec2(40, 0), 'move')
+  await nextTick()
+  // Escape, with the key still held.
+  dragging.moveByArrows(undefined, new Vec2(70, 0), 'move')
+  dragging.moveByArrows(undefined, new Vec2(90, 0), 'stop')
+  expect(drawn('beside')).toEqual(new Vec2(940, 100))
+  expect(saved('beside')).toEqual({ x: 940, y: 100 })
+  expect(undo.undoStack).toHaveLength(1)
+  // The next move is one of its own.
+  dragging.moveByArrows(nodeId('below'), new Vec2(10, 0), 'start')
+  dragging.moveByArrows(nodeId('below'), new Vec2(10, 0), 'stop')
+  expect(saved('beside')).toEqual({ x: 940, y: 100 })
+  expect(saved('below')).toEqual({ x: 10, y: 500 })
+})
+
+test('another method opened while an arrow key is held ends the drag without a trace', async () => {
+  const { store, nodeId, module, dragging, drawn, saved, writes } = await setup()
+  const method = module.getMethodAst()
+  assert(method.ok)
+  dragging.moveByArrows(nodeId('beside'), new Vec2(40, 0), 'start')
+  await nextTick()
+  const watchContext = { watchEffect: () => Object.assign(() => {}, {}) as never }
+  const other = Ast.parseModule('other =\n    1\n').statements().next().value
+  assert(other instanceof Ast.FunctionDef)
+  store.db.updateNodes(other, watchContext)
+  expect(store.db.nodeIdToNode.has(nodeId('beside'))).toBe(false)
+  dragging.moveByArrows(undefined, new Vec2(90, 0), 'stop')
+  expect(writes()).toBe(0)
+  store.db.updateNodes(method.value, { watchEffect })
+  expect(saved('beside')).toEqual({ x: 900, y: 100 })
+  expect(drawn('beside')).toEqual(new Vec2(900, 100))
+})
+
+test('the graph closed during a drag leaves no draft behind, and writes nothing', async () => {
+  const { nodeId, drawn, writes } = await setup()
+  const view = effectScope()
+  const dragging = view.run(() => useNodesDragging())!
+  const line = drawn('gross')
+  dragging.startOrUpdate(nodeId('beside'), new Vec2(40, 70))
+  await nextTick()
+  expect(drawn('beside')).toEqual(new Vec2(940, 170))
+  view.stop()
+  expect(drawn('beside')).toEqual(new Vec2(900, 100))
+  const next = effectScope()
+  next.run(() => useNodesDragging())!.startOrUpdate(nodeId('gross'), new Vec2(40, 70))
+  await nextTick()
+  expect(drawn('gross')).not.toEqual(line)
+  next.stop()
+  await nextTick()
+  expect(drawn('gross')).toEqual(line)
+  expect(writes()).toBe(0)
+})
+
+test.each([
+  ['clicked', []],
+  [
+    'dragged back to its start',
+    [
+      [700, 40],
+      [0, 0],
+    ],
+  ],
+] as const)('a pushed node that is only %s keeps its home', async (_, offsets) => {
+  const { store, nodeId, drag, dragging, picture, metadata, writes } = await setup()
+  store.setNodeVisualization(nodeId('gross'), { visible: true, height: 400 })
+  await nextTick()
+  const [before, written] = [picture(), writes()]
+  await drag('below', 0, 0)
+  for (const [x, y] of offsets) await drag('below', x, y)
+  dragging.finishDrag()
+  await nextTick()
+  expect(metadata('below').get('displaced')?.home).toEqual({ x: 0, y: 500 })
+  expect(picture()).toEqual(before)
+  expect(writes()).toBe(written)
+})
+
+test('a line of a frame that something else moves leaves the drag, and is drawn there', async () => {
+  const { store, nodeId, drag, dragging, fromElsewhere, drawn, saved } = await setup()
+  const origin = store.openFrames.get(nodeId('host'))!.layout.contentOrigin
+  store.setNodePositions([[nodeId('gross'), origin.add(new Vec2(20, 20))]])
+  await nextTick()
+  await drag('gross', 40, 70)
+  expect(drawn('gross')).toEqual(origin.add(new Vec2(60, 90)))
+  const place = { x: 200, y: 30, inFrame: true } as const
+  await fromElsewhere((metadata) => metadata.set('position', place), 'gross')
+  await drag('gross', 50, 80)
+  await nextTick()
+  expect(drawn('gross')).toEqual(origin.add(new Vec2(200, 30)))
+  dragging.finishDrag()
+  expect(saved('gross')).toEqual(place)
+})
+
+test('a node that moves into a frame leaves the drag, and so does a line that moves out', async () => {
+  const { store, nodeId, drag, dragging, module, saved } = await setup()
+  const write = async (code: string) => {
+    module.edit((edit) => (edit.root() as Ast.MutableBodyBlock).syncToCode(code))
+    await nextTick()
+    await nextTick()
+  }
+  const line = '    beside = prices.take 6\n'
+  const inside = CODE.replace(line, '').replace('item->\n', `item->\n    ${line}`)
+  const host = nodeId('host')
+  await drag('beside', 40, 70)
+  await write(inside)
+  const node = () => store.db.nodeIdToNode.get(nodeId('beside'))!
+  expect(node().frameHost).toBe(host)
+  await drag('beside', 50, 80)
+  const stacked = () => {
+    const { layout, frame } = store.openFrames.get(host)!
+    return layout.body[frame.body.findIndex((line) => line.externalId === nodeId('beside'))]!
+  }
+  expect(node().position).toEqual(stacked())
+  expect(stacked().x).toBeLessThan(500)
+  dragging.finishDrag()
+  expect(saved('beside')).toEqual({ x: 900, y: 100 })
+  // And out again, dragged as a line: it is at its saved place in the scene.
+  await drag('beside', 40, 70)
+  await write(CODE)
+  await drag('beside', 50, 80)
+  expect(node().frameHost).toBeUndefined()
+  expect(node().position).toEqual(new Vec2(900, 100))
+  dragging.finishDrag()
+  expect(saved('beside')).toEqual({ x: 900, y: 100 })
+})
+
+test('the draft of a node goes at once when the node moves into a frame', async () => {
+  const { store, nodeId, module } = await setup()
+  const id = nodeId('beside')
+  store.startNodesDrag([id])
+  store.dragNodePositions([[id, new Vec2(940, 170)]])
+  const line = '    beside = prices.take 6\n'
+  module.edit((edit) =>
+    (edit.root() as Ast.MutableBodyBlock).syncToCode(
+      CODE.replace(line, '').replace('item->\n', `item->\n    ${line}`),
+    ),
+  )
+  await nextTick()
+  const node = store.db.nodeIdToNode.get(id)!
+  expect(node.frameHost).toBe(nodeId('host'))
+  expect(store.db.placeOf(id)).toEqual(node.position)
+  expect(node.position).not.toEqual(new Vec2(940, 170))
 })
