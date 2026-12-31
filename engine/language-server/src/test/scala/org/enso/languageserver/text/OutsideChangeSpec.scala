@@ -23,12 +23,13 @@ class OutsideChangeSpec extends AnyWordSpec with Matchers {
 
   private val cases: Vector[Case] = {
     val stream = getClass.getResourceAsStream("outside-change-cases.json")
-    val text   = Using.resource(Source.fromInputStream(stream, "UTF-8"))(_.mkString)
+    val text =
+      Using.resource(Source.fromInputStream(stream, "UTF-8"))(_.mkString)
     decode[Vector[Case]](text).fold(throw _, identity)
   }
 
   private def metadata(name: String): String =
-    s"\n\n\n#### METADATA ####\n[]\n{\"$name\":1}"
+    "\n\n\n#### METADATA ####\n[]\n" + s"""{"$name":1}"""
 
   "OutsideChange.merge" should {
     cases.foreach { it =>

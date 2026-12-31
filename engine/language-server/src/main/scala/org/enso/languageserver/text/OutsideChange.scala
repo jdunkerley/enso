@@ -113,19 +113,23 @@ object OutsideChange {
     private val MaxPairs = 4000000L
 
     def of(base: Vector[String], other: Vector[String]): Diff = {
-      val start  = commonPrefix(base, other)
-      val end    = commonPrefix(base.drop(start).reverse, other.drop(start).reverse)
-      val a      = base.slice(start, base.length - end)
-      val b      = other.slice(start, other.length - end)
-      val added  = Map.newBuilder[Int, Vector[String]]
+      val start = commonPrefix(base, other)
+      val end =
+        commonPrefix(base.drop(start).reverse, other.drop(start).reverse)
+      val a       = base.slice(start, base.length - end)
+      val b       = other.slice(start, other.length - end)
+      val added   = Map.newBuilder[Int, Vector[String]]
       val removed = Set.newBuilder[Int]
       if (a.length.toLong * b.length > MaxPairs) {
-        added += start    -> b
+        added += start -> b
         removed ++= start until (start + a.length)
       } else {
         // common(i)(j): the longest common subsequence of a from i and b from j
         val common = Array.ofDim[Int](a.length + 1, b.length + 1)
-        for (i <- a.indices.reverse; j <- b.indices.reverse) {
+        for {
+          i <- a.indices.reverse
+          j <- b.indices.reverse
+        } {
           common(i)(j) =
             if (a(i) == b(j)) common(i + 1)(j + 1) + 1
             else common(i + 1)(j).max(common(i)(j + 1))

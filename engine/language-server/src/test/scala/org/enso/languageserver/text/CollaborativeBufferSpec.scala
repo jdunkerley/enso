@@ -1,13 +1,6 @@
 package org.enso.languageserver.text
 
-import akka.actor.{
-  Actor,
-  ActorIdentity,
-  ActorRef,
-  ActorSystem,
-  Identify,
-  Props
-}
+import akka.actor.{Actor, ActorIdentity, ActorRef, ActorSystem, Identify, Props}
 import akka.testkit.{ImplicitSender, TestKit, TestProbe}
 import org.apache.commons.io.FileUtils
 import org.enso.languageserver.boot.{StartupConfig, TimingsConfig}
@@ -128,7 +121,10 @@ class CollaborativeBufferSpec
     "be noticed when its time did not change, or went back" in withFile { t =>
       val time = Files.getLastModifiedTime(t.file)
       Files.writeString(t.file, "original\noutside")
-      Files.setLastModifiedTime(t.file, FileTime.fromMillis(time.toMillis - 5000))
+      Files.setLastModifiedTime(
+        t.file,
+        FileTime.fromMillis(time.toMillis - 5000)
+      )
       t.edit(t.client, "typed\n")
       t.close(t.client)
       t.onDisk shouldEqual "typed\noriginal\noutside"
@@ -263,8 +259,8 @@ class CollaborativeBufferSpec
         t.publishChange()
         t.read() shouldEqual Some("two\none\noriginal")
         t.controller(other).fishForSpecificMessage(5.seconds) {
-        case it if it == FileAutoSaved(t.path) => ()
-      }
+          case it if it == FileAutoSaved(t.path) => ()
+        }
         t.onDisk shouldEqual "two\none\noriginal"
         t.runtimeEdits() shouldEqual Nil
     }
@@ -344,7 +340,7 @@ class CollaborativeBufferSpec
       private var asker: ActorRef = _
       override def receive: Receive = {
         case _: FileManagerProtocol.WriteFileIfUnchangedResult if holdWrites =>
-        case it if sender() == realFileManager => asker ! it
+        case it if sender() == realFileManager                               => asker ! it
         case it =>
           asker = sender()
           realFileManager ! it

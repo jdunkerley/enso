@@ -20,8 +20,8 @@ import org.enso.languageserver.event.{
 }
 import org.enso.languageserver.filemanager.{
   FileEvent,
-  FileNotFound,
   FileManagerProtocol,
+  FileNotFound,
   FileSystemFailure,
   GenericFileSystemFailure,
   OperationTimeout,
@@ -578,7 +578,14 @@ class CollaborativeBuffer(
     scheduleTakeIn()
     context.become {
       case TakeInFile =>
-        takeIn(buffer, clients, lockHolder, autoSave, resuming, readsOfEmptyFile)
+        takeIn(
+          buffer,
+          clients,
+          lockHolder,
+          autoSave,
+          resuming,
+          readsOfEmptyFile
+        )
       case _ => stash()
     }
   }
