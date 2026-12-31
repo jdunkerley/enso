@@ -163,6 +163,8 @@ test('rows of an old method that fill in as the engine answers move nothing; lat
   const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
   await today.rows(true)
   await vi.advanceTimersByTimeAsync(700)
+  // Nearer than what is open keeps by itself: the rows are 120 px high.
+  await today.move({ n: new Vec2(0, 130) })
   const ctx = setupHomes({}, { from: today.module.doc })
   onTestFinished(() => ctx.scope.stop())
   const grow = async (height: number) => {
@@ -174,13 +176,30 @@ test('rows of an old method that fill in as the engine answers move nothing; lat
   await grow(64)
   await vi.advanceTimersByTimeAsync(60_000)
   await grow(92)
-  expect(ctx.drawn('n').y).toBe(152)
+  expect(ctx.drawn('n').y).toBe(130)
   ctx.endRun()
   await grow(120)
-  expect(ctx.drawn('n').y).toBe(152)
+  expect(ctx.drawn('n').y).toBe(130)
   await grow(148)
-  expect(ctx.drawn('n').y).toBe(180)
+  expect(ctx.drawn('n').y).toBe(158)
   expect(ctx.saved()).toEqual(today.saved())
+})
+
+test('nor do they when the method has run before they are filled in', async () => {
+  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
+  await today.rows(true)
+  await vi.advanceTimersByTimeAsync(700)
+  // Nearer than what is open keeps by itself: the rows are 120 px high.
+  await today.move({ n: new Vec2(0, 130) })
+  const ctx = setupHomes({}, { from: today.module.doc })
+  onTestFinished(() => ctx.scope.stop())
+  ctx.endRun()
+  for (const height of [64, 92, 120]) {
+    ctx.rowsSize.b = new Vec2(200, height)
+    await ctx.settle()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ctx.drawn('n').y).toBe(130)
+  }
 })
 
 test('what the user writes into a node of an old method makes room at once', async () => {
