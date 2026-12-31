@@ -29,6 +29,7 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, TimeUnit}
 import java.util.logging.Level
+import scala.collection.mutable.ListBuffer
 
 @scala.annotation.nowarn("msg=multiarg infix syntax")
 class RuntimeAsyncCommandsTest
@@ -1008,6 +1009,20 @@ class RuntimeAsyncCommandsTest
 
   private val main = "Enso_Test.Test.Main"
 
+  /** What the helpers below have received since the program was started. */
+  private val received = ListBuffer[Api.Response]()
+
+  /** Receives until a message is accepted, and says whether one was in time. */
+  private def receiveUntil(accepts: Api.Response => Boolean): Boolean =
+    Iterator
+      .continually(context.receiveWithTimeout(30))
+      .takeWhile(_.isDefined)
+      .flatten
+      .exists { response =>
+        received += response
+        accepts(response)
+      }
+
   /** What an [[encounter]] of a compilation and the guest thread gave. */
   private case class Encounter(
     compiledOnGuest: Seq[String],
@@ -1171,6 +1186,7 @@ class RuntimeAsyncCommandsTest
         )
       )
     )
+    received.clear()
     // the first compilation can take longer than one wait
     Iterator
       .continually(context.out.awaitOnText("started"))
@@ -1188,22 +1204,14 @@ class RuntimeAsyncCommandsTest
         Api.RecomputeContextRequest(contextId, None, None, Seq())
       )
     )
-    Iterator
-      .continually(context.receiveWithTimeout(30))
-      .takeWhile(_.isDefined)
-      .flatten
-      .exists(
-        _ == Api.Response(requestId, Api.RecomputeContextResponse(contextId))
-      ) shouldBe true
+    receiveUntil(
+      _ == Api.Response(requestId, Api.RecomputeContextResponse(contextId))
+    ) shouldBe true
   }
 
   /** Receives until an execution completes, and says whether one did. */
   private def completes(contextId: UUID): Boolean =
-    Iterator
-      .continually(context.receiveWithTimeout(30))
-      .takeWhile(_.isDefined)
-      .flatten
-      .contains(context.executionComplete(contextId))
+    receiveUntil(_ == context.executionComplete(contextId))
 
   private def withLatch(body: CountDownLatch => Unit): Unit = {
     val latch = new CountDownLatch(1)
@@ -1247,56 +1255,138 @@ class RuntimeAsyncCommandsTest
           .shouldBeOfTheJobAlone()
     }
 
-  // the same for a visualization the execution evaluates at its end: its
-  // function is looked up in the module, as the function of an execution is
-  it should "not look up a visualization's function for an aborted execution while a job compiles the module" in withLatch {
-    latch =>
-      val contextId  = UUID.randomUUID()
-      val (_, idMap) = startWaitingProgram(contextId)
-      val deferred   = new CountDownLatch(1)
-      observing("org.enso.interpreter.instrument.job.UpsertVisualizationJob") {
-        message =>
-          if (message.startsWith("Deferred visualization")) {
-            deferred.countDown()
-          }
-      } {
-        context.send(
-          Api.Request(
-            UUID.randomUUID(),
-            Api.AttachVisualization(
-              UUID.randomUUID(),
-              idMap.values.head._2,
-              Api.VisualizationConfiguration(
-                contextId,
-                Api.VisualizationExpression
-                  .ModuleMethod(
-                    Api.MethodPointer(main, main, "show"),
-                    Vector()
-                  ),
-                main
-              )
+  /** Attaches a visualization by a method of the module, while the program
+    * runs: the execution sets it up at its end. Ends the program, but keeps
+    * the guest thread busy, so that the set-up waits.
+    *
+    * @param body gets the context, the program's id map, the visualization,
+    *             and a function that lets the guest thread go on
+    */
+  private def withWaitingSetUp(
+    body: (UUID, model.IdMap, UUID, () => Unit) => Unit
+  ): Unit = withLatch { latch =>
+    val contextId       = UUID.randomUUID()
+    val visualizationId = UUID.randomUUID()
+    val (_, idMap)      = startWaitingProgram(contextId)
+    val deferred        = new CountDownLatch(1)
+    observing("org.enso.interpreter.instrument.job.UpsertVisualizationJob") {
+      message =>
+        if (message.startsWith("Deferred visualization")) {
+          deferred.countDown()
+        }
+    } {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.AttachVisualization(
+            visualizationId,
+            idMap.values.head._2,
+            Api.VisualizationConfiguration(
+              contextId,
+              Api.VisualizationExpression
+                .ModuleMethod(
+                  Api.MethodPointer(main, main, "show"),
+                  Vector()
+                ),
+              main
             )
           )
         )
-        deferred.await(30, TimeUnit.SECONDS) shouldBe true
-      }
-      // the guest thread is busy when the program has ended
-      val busy = new CountDownLatch(1)
-      try {
-        context.context
-          .getBindings(LanguageInfo.ID)
-          .invokeMember(MethodNames.TopScope.LEAK_CONTEXT)
-          .asHostObject[EnsoContext]()
-          .getThreadManager
-          .submit(() => busy.await(60, TimeUnit.SECONDS))
-        latch.countDown()
-        comesToHold(
-          doesJobWaitIn("evaluateVisualizationFunction")
-        ) shouldBe true
+      )
+      deferred.await(30, TimeUnit.SECONDS) shouldBe true
+    }
+    val busy = new CountDownLatch(1)
+    try {
+      context.context
+        .getBindings(LanguageInfo.ID)
+        .invokeMember(MethodNames.TopScope.LEAK_CONTEXT)
+        .asHostObject[EnsoContext]()
+        .getThreadManager
+        .submit(() => busy.await(60, TimeUnit.SECONDS))
+      latch.countDown()
+      comesToHold(doesJobWaitIn("evaluateVisualizationFunction")) shouldBe true
+      body(contextId, idMap, visualizationId, () => busy.countDown())
+    } finally busy.countDown()
+  }
 
-        encounter(contextId, idMap, parsed = true)(busy.countDown())
-          .shouldBeOfTheJobAlone()
-      } finally busy.countDown()
+  /** Receives until a visualization has an outcome, and what comes in the two
+    * seconds after that.
+    *
+    * @return all its outcomes since the program was started: its values, and
+    *         the messages of its failures
+    */
+  private def outcomesOf(visualizationId: UUID): Seq[String] = {
+    val outcome: PartialFunction[Api.Response, String] = {
+      case Api.Response(
+            _,
+            Api.VisualizationUpdate(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              data
+            )
+          ) =>
+        new String(data)
+      case Api.Response(
+            _,
+            Api.VisualizationExpressionFailed(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              message,
+              _
+            )
+          ) =>
+        s"expression failed: $message"
+      case Api.Response(
+            _,
+            Api.VisualizationEvaluationFailed(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              message,
+              _
+            )
+          ) =>
+        s"evaluation failed: $message"
+    }
+    if (!received.exists(outcome.isDefinedAt)) {
+      receiveUntil(outcome.isDefinedAt)
+    }
+    received ++= Iterator
+      .continually(context.receiveWithTimeout(2))
+      .takeWhile(_.isDefined)
+      .flatten
+    received.toSeq.collect(outcome)
+  }
+
+  // the same for a visualization the execution evaluates at its end: its
+  // function is looked up in the module, as the function of an execution is
+  it should "not look up a visualization's function for an aborted execution while a job compiles the module" in withWaitingSetUp {
+    (contextId, idMap, visualizationId, release) =>
+      encounter(contextId, idMap, parsed = true)(release())
+        .shouldBeOfTheJobAlone()
+      // the execution that took the place of the aborted one sets it up
+      outcomesOf(visualizationId) shouldEqual Seq("2")
+  }
+
+  // a refused push asks for no execution, so it must not abort the one that
+  // is setting the visualization up
+  it should "answer a visualization that is being set up when a push is refused" in withWaitingSetUp {
+    (contextId, _, visualizationId, release) =>
+      val requestId = UUID.randomUUID()
+      context.send(
+        Api.Request(
+          requestId,
+          Api.PushContextRequest(
+            contextId,
+            Api.StackItem.ExplicitCall(
+              Api.MethodPointer(main, main, "main"),
+              None,
+              Vector()
+            )
+          )
+        )
+      )
+      receiveUntil(
+        _ == Api.Response(requestId, Api.InvalidStackItemError(contextId))
+      ) shouldBe true
+      release()
+      outcomesOf(visualizationId) shouldEqual Seq("2")
   }
 
   // the other half of #1001: the execution aborted is itself compiling its
