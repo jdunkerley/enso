@@ -147,6 +147,7 @@ add_specs suite_builder =
             s.normalize Normalization.NFD . codepoints . should_equal [978, 769]
             s.normalize Normalization.NFKC . codepoints . should_equal [910]
             s.normalize Normalization.NFKD . codepoints . should_equal [933, 769]
+            s.normalize ..NFC . codepoints . should_equal [979]
             s.normalize Normalization.NFKCCasefold . codepoints . should_equal [973]
 
         group_builder.specify "should correctly handle case-insensitive equality" <|
@@ -858,6 +859,15 @@ add_specs suite_builder =
             str.is_digit -5 . should_be_false
             str.is_digit -100 . should_fail_with Index_Out_Of_Bounds
 
+        group_builder.specify "should not take a digit with a combining mark for a digit" <|
+            '0\u{301}'.is_digit . should_be_false
+            # A keycap emoji.
+            '1\u{fe0f}\u{20e3}'.is_digit . should_be_false
+            '10\u{301}2'.is_digit 0 . should_be_true
+            '10\u{301}2'.is_digit 1 . should_be_false
+            '10\u{301}2'.is_digit 2 . should_be_true
+            '7\u{301}7'.trim ..Both _.is_digit . should_equal '7\u{301}'
+
         group_builder.specify "should be able to check if a text consists only of whitespace" <|
             '  \t\n'.is_whitespace . should_be_true
             'AB'.is_whitespace . should_be_false
@@ -1142,6 +1152,7 @@ add_specs suite_builder =
                 "Hello World!".locate "J" . should_equal Nothing
                 "Hello World!".locate "o" . should_equal (Span.Value (4.up_to 5) "Hello World!")
                 "Hello World!".locate "o" mode=Matching_Mode.Last . should_equal (Span.Value (7.up_to 8) "Hello World!")
+                "Hello World!".locate "o" ..Last . should_equal (Span.Value (7.up_to 8) "Hello World!")
 
             example_2 =
                 term = "straße"

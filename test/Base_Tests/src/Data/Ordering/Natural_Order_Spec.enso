@@ -59,6 +59,14 @@ add_specs suite_builder = suite_builder.group "Natural Order" group_builder->
 
         ["1.0002", "1.0001", "1.01", "1.1", "1.10", "1.2", "2", "0", "1.20"].sort by=Natural_Order.compare . should_equal ["0", "1.0001", "1.01", "1.1", "1.0002", "1.2", "1.10", "1.20", "2"]
 
+    group_builder.specify "does not treat a digit with a combining mark as part of a number" <|
+        # A keycap emoji, and a digit with an accent.
+        ['a1\u{fe0f}\u{20e3}', '12\u{301}', '3\u{301}'].each text->
+            Natural_Order.compare text text . should_equal Ordering.Equal
+        Natural_Order.compare 'a2' 'a1\u{fe0f}\u{20e3}' . should_equal Ordering.Less
+        Natural_Order.compare '12\u{301}' '2' . should_equal Ordering.Less
+        ['a1\u{fe0f}\u{20e3}', 'a10', 'a2'].sort by=Natural_Order.compare . should_equal ['a2', 'a10', 'a1\u{fe0f}\u{20e3}']
+
 main filter=Nothing =
     suite = Test.build suite_builder->
         add_specs suite_builder

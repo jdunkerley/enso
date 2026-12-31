@@ -1,6 +1,8 @@
 /** @file The calendar alone: it opens on the shown month, marks the selected day and emits picks. */
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { ConfigProvider } from 'reka-ui'
 import { afterEach, describe, expect, test } from 'vitest'
+import { h } from 'vue'
 import DateCalendar from '../DateCalendar.vue'
 
 let mounted: VueWrapper | undefined
@@ -22,6 +24,18 @@ describe('the calendar', () => {
     await flushPromises()
     expect(document.querySelector('.heading')?.textContent).toContain('2020')
     expect(day(15).hasAttribute('data-selected')).toBe(true)
+  })
+
+  test('its weeks start on Sunday, in a locale whose weeks start on Monday too', async () => {
+    mounted = mount(
+      () => h(ConfigProvider, { locale: 'en-GB' }, { default: () => h(DateCalendar, props) }),
+      { attachTo: document.body },
+    )
+    await flushPromises()
+    const firstDays = Array.from(document.querySelectorAll('tbody tr'), (week) =>
+      week.querySelector('[data-value]')?.getAttribute('data-value'),
+    )
+    expect(firstDays.slice(0, 2)).toEqual(['2019-12-29', '2020-01-05'])
   })
 
   test('a click emits the day, the selected one included', async () => {

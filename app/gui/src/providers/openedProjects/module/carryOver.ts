@@ -2,6 +2,7 @@
 import { ARGUMENT_ROWS_KEY } from '$/providers/openedProjects/graph/argumentRows'
 import { equalityDeep } from 'lib0/function'
 import { type Ast, type MutableAst, type NodeMetadataFields, printWithSpans } from 'ydoc-shared/ast'
+import { isOnlyOfAnswers } from 'ydoc-shared/changesSeen'
 import { applyTextEdits, textChangeToEdits } from 'ydoc-shared/util/data/text'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import type * as Y from 'yjs'
@@ -168,8 +169,10 @@ export function recordOwnTexts(
 ): () => void {
   record.clear()
   record.record(text(), true)
-  const afterTransaction = (transaction: Y.Transaction) =>
-    record.record(text(), isFromServer(transaction.origin))
+  const afterTransaction = (transaction: Y.Transaction) => {
+    // Such as an answer of another GUI: it does not say what text the server has.
+    if (!isOnlyOfAnswers(transaction)) record.record(text(), isFromServer(transaction.origin))
+  }
   ydoc.on('afterTransaction', afterTransaction)
   return () => {
     ydoc.off('afterTransaction', afterTransaction)

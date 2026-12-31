@@ -11,9 +11,8 @@ import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.callable.CallerInfo;
 import org.enso.interpreter.runtime.callable.function.Function;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.state.State;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
 import org.enso.interpreter.runtime.warning.Warning;
 
 /**
@@ -92,15 +91,11 @@ public class TailCallException extends ControlFlowException {
 
   @CompilerDirectives.TruffleBoundary
   private static EnsoHashMap mergeDistinct(EnsoHashMap collected, EnsoHashMap added) {
-    var room =
-        EnsoContext.get(null).getWarningsLimit() - HashMapSizeNode.getUncached().execute(collected);
-    if (room <= 0) {
-      return collected;
-    }
     var interop = InteropLibrary.getUncached();
-    for (var warning : Warning.fromMapToArray(added)) {
-      if (!interop.isHashEntryExisting(collected, warning.getSequenceId())) {
-        return HashMapInsertAllNode.getUncached().executeInsertAll(null, collected, added, room);
+    for (var warning : added.getValues()) {
+      if (!interop.isHashEntryExisting(collected, ((Warning) warning).getSequenceId())) {
+        var limit = EnsoContext.get(null).getWarningsLimit();
+        return MergeWarningsNode.getUncached().execute(null, collected, added, limit);
       }
     }
     return collected;

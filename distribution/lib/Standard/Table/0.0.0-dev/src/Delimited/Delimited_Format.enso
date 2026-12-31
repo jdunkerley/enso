@@ -200,7 +200,7 @@ type Delimited_Format
        Create a clone of this with value parsing.
        A custom `Data_Formatter` can be provided to customize parser options.
     with_parsing : Data_Formatter -> Delimited_Format
-    with_parsing self (value_formatter=Data_Formatter.Value) =
+    with_parsing self (value_formatter : Data_Formatter = ..Value) =
         self.clone value_formatter=value_formatter
 
     ## ---

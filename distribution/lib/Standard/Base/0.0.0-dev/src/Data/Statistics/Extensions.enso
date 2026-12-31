@@ -67,7 +67,7 @@ Vector.compute_bulk self statistics:Vector=[..Count, ..Sum] =
    icon: math
    ---
    Compute a single running statistic on the vector (ignoring Nothing and NaN
-   values).
+   values). Except for a count, there is a warning if Nothing values were ignored.
 
    ## Arguments
     - `statistic`: Statistic to calculate.
@@ -81,7 +81,8 @@ Vector.running self statistic:Statistic=..Count =
      statistics: always
    ---
    Compute a set running statistics on the vector (ignoring Nothing and NaN
-   values).
+   values). Unless only a count is computed, there is a warning if Nothing values
+   were ignored.
 
    ## Arguments
     - `statistics`: Set of statistics to calculate.
