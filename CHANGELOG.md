@@ -598,6 +598,9 @@
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
+- [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
+  values have no common type, such as numbers and text, to text and warn, as
+  `union` does, instead of making a `Mixed` column.][1212]
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -700,6 +703,7 @@
 
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
