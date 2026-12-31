@@ -14,7 +14,7 @@ import org.enso.compiler.core.ir.expression.Application
 import org.enso.compiler.pass.analyse.DependencyInfo
 import org.enso.compiler.suggestions.SimpleUpdate
 import org.enso.interpreter.instrument.execution.model.PendingEdit
-import org.enso.text.editing.model.{IdMap, TextEdit}
+import org.enso.text.editing.model.{IdMap, Range, TextEdit}
 import org.enso.text.editing.{IndexedSource, TextEditor}
 
 import java.util.UUID
@@ -62,12 +62,14 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
     */
   def build(edits: Seq[PendingEdit], idMap: Option[IdMap]): Changeset[A] =
     try buildFromDependencies(edits, idMap)
-    catch {
-      case _: CompilerError =>
-        val ids = Set.newBuilder[UUID @ExternalID]
-        IR.preorder(ir, _.getExternalId.foreach(ids.addOne))
-        Changeset(source, ir, None, ids.result(), idMap)
-    }
+    catch { case _: CompilerError => invalidateAll(idMap) }
+
+  /** The changeset that invalidates every node. */
+  def invalidateAll(idMap: Option[IdMap]): Changeset[A] = {
+    val ids = Set.newBuilder[UUID @ExternalID]
+    IR.preorder(ir, _.getExternalId.foreach(ids.addOne))
+    Changeset(source, ir, None, ids.result(), idMap)
+  }
 
   @throws[CompilerError]
   private def buildFromDependencies(
@@ -75,28 +77,7 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
     idMap: Option[IdMap]
   ): Changeset[A] = {
 
-    val simpleEditOptionFromSetValue: Option[PendingEdit.SetExpressionValue] =
-      edits.collect { case edit: PendingEdit.SetExpressionValue =>
-        edit
-      }.lastOption
-
-    // Try to detect if the text edit is a simple edit
-    val simpleEditFromTextEditOption = edits match {
-      case Seq(first) => Some(first)
-      case Seq(head, realEdit) =>
-        val firstAffected = invalidated(Seq(head.edit))
-        if (firstAffected.isEmpty) {
-          Some(realEdit)
-        } else {
-          None
-        }
-      case _ => None
-    }
-
-    val simpleEditOption =
-      simpleEditOptionFromSetValue.orElse(simpleEditFromTextEditOption)
-
-    val simpleUpdateOption = simpleEditOption
+    val simpleUpdateOption = simpleEdit(edits)
       .filter(e => e.edit.range.start.line == e.edit.range.end.line)
       .map(e => (e, invalidated(Seq(e.edit))))
       .filter(_._2.size == 1)
@@ -151,6 +132,32 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
       }
 
     Changeset(source, ir, simpleUpdateOption, compute(edits.map(_.edit)), idMap)
+  }
+
+  /** The only edit that changes the code, if there is one that can be measured
+    * in the source as it is.
+    *
+    * Each edit is made to the text that those before it have left, so its
+    * positions are only right in the source if the others change nothing before
+    * it: they must be on the lines below.
+    */
+  private def simpleEdit(edits: Seq[PendingEdit]): Option[PendingEdit] = {
+    def isAbove(edit: PendingEdit, other: PendingEdit): Boolean =
+      edit.edit.range.end.line < other.edit.range.start.line &&
+      !edit.edit.text.contains('\n')
+    def changesNothing(edit: PendingEdit): Boolean =
+      invalidated(Seq(edit.edit)).isEmpty
+
+    ChangesetBuilder.mergeValues(edits) match {
+      case Seq(only) => Some(only)
+      case Seq(first, second)
+          if isAbove(second, first) && changesNothing(first) =>
+        Some(second)
+      case Seq(first, second)
+          if isAbove(first, second) && changesNothing(second) =>
+        Some(first)
+      case _ => None
+    }
   }
 
   /** Traverses the IR and returns a list of all IR nodes affected by the edit
@@ -320,6 +327,34 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
 object ChangesetBuilder {
 
   type Symbol = String
+
+  /** Makes one edit of those that set the value of the same expression one after
+    * the other, as while a slider is moved.
+    */
+  private def mergeValues(edits: Seq[PendingEdit]): Seq[PendingEdit] =
+    edits.foldLeft(Vector[PendingEdit]()) {
+      case (
+            before :+ (previous: PendingEdit.SetExpressionValue),
+            next: PendingEdit.SetExpressionValue
+          ) if previous.id == next.id && replacesTextOf(next, previous) =>
+        val edit = TextEdit(previous.edit.range, next.edit.text)
+        before :+ next.copy(edit = edit)
+      case (all, next) => all :+ next
+    }
+
+  /** Whether an edit replaces all that the edit before it has written. */
+  private def replacesTextOf(
+    edit: PendingEdit,
+    previous: PendingEdit
+  ): Boolean = {
+    val start = previous.edit.range.start
+    val text  = previous.edit.text
+    !text.contains('\n') &&
+    edit.edit.range == Range(
+      start,
+      start.copy(character = start.character + text.length)
+    )
+  }
 
   /** An identifier of IR node.
     *

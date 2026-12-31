@@ -242,4 +242,74 @@ class RuntimeTextEditsTest
     )
     context.consumeOut shouldEqual List("Welcome!")
   }
+
+  // the second edit is made to the text that the first one has left
+  it should "apply an edit that waits with one that adds a line above it" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val code =
+      """from Standard.Base import all
+        |
+        |main = IO.println "Hello World!"
+        |""".stripMargin.linesIterator.mkString("\n")
+    val mainFile = context.writeMain(code)
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(Api.Request(requestId, Api.OpenFileRequest(mainFile, code)))
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    def awaitCompletion(): Unit = {
+      var response = context.receiveWithTimeout(60)
+      while (!response.contains(context.executionComplete(contextId))) {
+        response should not be empty
+        response = context.receiveWithTimeout(60)
+      }
+    }
+    def edit(
+      from: model.Position,
+      to: model.Position,
+      text: String,
+      execute: Boolean
+    ): Unit =
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            mainFile,
+            Seq(TextEdit(model.Range(from, to), text)),
+            execute = execute,
+            idMap   = None
+          )
+        )
+      )
+    awaitCompletion()
+    context.consumeOut shouldEqual List("Hello World!")
+
+    edit(model.Position(1, 0), model.Position(1, 0), "\n", execute    = false)
+    edit(model.Position(3, 19), model.Position(3, 31), "Meh", execute = true)
+    awaitCompletion()
+    context.consumeOut shouldEqual List("Meh")
+
+    // the text of the engine is still that of the client
+    edit(model.Position(3, 19), model.Position(3, 22), "Bye", execute = true)
+    awaitCompletion()
+    context.consumeOut shouldEqual List("Bye")
+  }
 }
