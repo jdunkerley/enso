@@ -51,7 +51,6 @@ import {
   reactive,
   ref,
   shallowReactive,
-  watch,
   type DeepReadonly,
   type Ref,
   type WatchStopHandle,
@@ -148,40 +147,8 @@ export class GraphDb {
    * none because a part of the call is not in the module (`stale`). A node inside a frame hosts
    * none.
    */
-  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (id, entry) => {
-    void this.frameRereadCount.get(id)
-    return entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME
-  })
-
-  /**
-   * How many times the frame of each node has been asked to be read again. Nothing tells a computed
-   * that the ids an edit removed came back as others: a whole body line replaced in the code editor
-   * leaves the node's frame empty for good without a re-read (`functionFrame.spec.ts`, "replacing a
-   * whole line of the lambda in one edit works"). A reader that finds the frame stale asks for it
-   * from the watcher below, never from the computed itself.
-   */
-  private readonly frameRereadCount = shallowReactive(new Map<NodeId, number>())
-  private readonly frameRereadsLeft = new Map<NodeId, number>()
-  private readonly staleFrameWatcher = watch(
-    () => {
-      const stale: NodeId[] = []
-      for (const id of this.nodeIdToNode.keys())
-        if (this.nodeFrameReads.lookup(id)?.stale) stale.push(id)
-      return stale
-    },
-    (stale) => {
-      const staleSet = new Set(stale)
-      for (const id of [...this.frameRereadsLeft.keys()])
-        if (!staleSet.has(id)) this.frameRereadsLeft.delete(id)
-      for (const id of stale) {
-        // Each node has its own few tries: one that stays stale is given up on, the others go on.
-        const left = this.frameRereadsLeft.get(id) ?? FRAME_REREADS
-        if (left <= 0) continue
-        this.frameRereadsLeft.set(id, left - 1)
-        setTimeout(() => this.frameRereadCount.set(id, (this.frameRereadCount.get(id) ?? 0) + 1), 0)
-      }
-    },
-    { immediate: true },
+  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
+    entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME,
   )
 
   /** The function frame of the node, open or closed. */
@@ -191,8 +158,8 @@ export class GraphDb {
 
   /**
    * Whether the node's frame could not be read because a part of its call is not in the module (an
-   * edit is half done, or the re-reads ran out): there is no frame to tell it from a node that
-   * holds none, and nothing may be concluded from the absence.
+   * edit is half done): there is no frame to tell it from a node that holds none, and nothing may be
+   * concluded from the absence.
    */
   isNodeFrameStale(id: NodeId): boolean {
     return this.nodeFrameReads.lookup(id)?.stale ?? false
@@ -1380,8 +1347,6 @@ const NO_FRAME_FIELDS = {
   frameLegacyCall: undefined,
 } satisfies ReturnType<typeof frameFieldsOfMetadata>
 
-/** How many times in a row the frame of a node is read again after finding its AST not whole. */
-const FRAME_REREADS = 20
 const NO_FRAME = { frame: undefined, stale: false } as const
 
 /** Source code data of the specific node. */
