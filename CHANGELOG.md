@@ -7,6 +7,13 @@
   it, one to a line, to drag, change, remove and add. In a node whose arguments
   are in rows, a list opens the same way inside the node, and each item takes a
   connection of its own.][1171]
+- [A component that something open moves aside keeps the place you gave it, and
+  goes back there when that is closed, in whatever order things were opened,
+  moved and closed. Undo and redo around function frames, visualizations and
+  arguments in rows go exactly one step at a time. The first time you change the
+  layout of a function saved by an older version, the places of all its
+  components are saved in the new way, in one step: expect one larger change of
+  the project's file.][1147]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -603,6 +610,9 @@
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
+- [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
+  values have no common type, such as numbers and text, to text and warn, as
+  `union` does, instead of making a `Mixed` column.][1212]
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -705,11 +715,13 @@
 
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1171]: https://github.com/jdunkerley/enso/pull/1171
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997

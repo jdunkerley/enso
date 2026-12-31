@@ -108,8 +108,8 @@ fan_out_to_rows table input_column_id:Text function column_names=[input_column_i
    Column_Count_Mismatch will be added as a warning. (It is expected that the
    caller of this private method will ensure that the provided function will
    produce inner vectors of the correct length, but we check for it anyway.)
-fan_out_to_rows_and_columns : Table -> Text | Integer -> (Any -> Vector (Vector Any)) -> Vector Text -> Boolean -> (Integer -> Any) -> Problem_Behavior -> Table
-fan_out_to_rows_and_columns table input_column_id function column_names at_least_one_row=False column_builder=make_string_builder on_problems:Problem_Behavior=..Report_Error =
+fan_out_to_rows_and_columns : Table -> Text | Integer -> (Any -> Vector (Vector Any)) -> Vector Text -> Boolean -> (Integer -> Any) -> Problem_Behavior -> (Column -> Column) -> Table
+fan_out_to_rows_and_columns table input_column_id function column_names at_least_one_row=False column_builder=make_string_builder on_problems:Problem_Behavior=..Report_Error finish_column=(x-> x) =
     problem_builder = Problem_Builder.new
     unique = table.column_naming_helper.create_unique_name_strategy
 
@@ -129,7 +129,7 @@ fan_out_to_rows_and_columns table input_column_id function column_names at_least
     # Make output columns unique.
     output_columns = raw_output_columns.map column->
         column_name = unique.make_unique column.name
-        column.rename column_name
+        finish_column (column.rename column_name)
 
     # Build the new table with a mask
     order_mask = order_mask_positions.to_vector

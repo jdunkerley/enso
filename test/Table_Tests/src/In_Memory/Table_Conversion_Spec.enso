@@ -3,7 +3,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Table, Column, Prefix_Name, Value_Type
-from Standard.Table.Errors import No_Such_Column
+from Standard.Table.Errors import No_Common_Type, No_Such_Column
 from Standard.Table.Extensions.Table_Conversions import all
 
 from Standard.Test import all
@@ -271,7 +271,58 @@ add_specs suite_builder =
             expected = Table.new [["aaa", [1, 2]], ["expanded last", ["Smith", Nothing]], ["expanded height", [Nothing, 1.9]], ["expanded foo", [Nothing, Nothing]], ["ccc", [5, 6]]]
             table.expand_column "bbb" ["last", "height", "foo"] "expanded " . should_equal expected
 
+        group_builder.specify "Converts a field whose values have no common type to text, as union does" <|
+            objects = [JS_Object.from_pairs [["a", 1], ["b", True]], JS_Object.from_pairs [["a", "x"], ["b", 2]]]
+            result = Table.new [["o", objects]] . expand_column "o"
+            unioned = Table.new [["o a", [1]]] . union (Table.new [["o a", ["x"]]])
+
+            result.at "o a" . to_vector . should_equal ["1", "x"]
+            result.at "o a" . to_vector . should_equal (unioned.at "o a" . to_vector)
+            result.at "o a" . value_type . should_equal Value_Type.Char
+            ## Boolean and Integer have a common type in `union`.
+            result.at "o b" . to_vector . should_equal [1, 2]
+            result.at "o b" . value_type . should_equal Value_Type.Integer
+
+            warning = Problems.expect_only_warning No_Common_Type result
+            warning.related_column_name . should_equal "o a"
+            warning.to_display_text . should_contain "converted to text"
+
+        group_builder.specify "Keeps a field Mixed when a value is not a simple one" <|
+            nested = JS_Object.from_pairs [["b", 2]]
+            objects = [JS_Object.from_pairs [["a", 1], ["c", My_Mod_Type.Value 1]], JS_Object.from_pairs [["a", nested], ["c", "x"]], JS_Object.from_pairs [["a", "x"], ["c", 2]]]
+            result = Table.new [["o", objects]] . expand_column "o"
+
+            result.at "o a" . value_type . should_equal Value_Type.Mixed
+            result.at "o a" . to_vector . should_equal [1, nested, "x"]
+            result.at "o c" . value_type . should_equal Value_Type.Mixed
+            Problems.assume_no_problems result
+
+        group_builder.specify "Widens dates and date-times to date-time, as union does" <|
+            date = Date.new 2023 1 2
+            date_time = Date_Time.new 2023 3 4 5 6 7
+            objects = [Dictionary.singleton "d" date, Dictionary.singleton "d" date_time]
+            result = Table.new [["o", objects]] . expand_column "o"
+            result.at "o d" . value_type . should_equal Value_Type.Date_Time
+
     suite_builder.group "expand_to_rows" group_builder->
+        group_builder.specify "Converts values with no common type to text, with a warning" <|
+            table = Table.new [["aaa", [1, 2, 3]], ["bbb", [[1, "x"], [2.5, Nothing], True]]]
+            result = table.expand_to_rows "bbb"
+
+            result.at "bbb" . to_vector . should_equal ["1", "x", "2.5", Nothing, "True"]
+            result.at "bbb" . value_type . should_equal Value_Type.Char
+            result.column_names . should_equal ["aaa", "bbb"]
+            warning = Problems.expect_only_warning No_Common_Type result
+            warning.related_column_name . should_equal "bbb"
+
+        group_builder.specify "Keeps a column Mixed when a value is not a simple one" <|
+            custom = My_Mod_Type.Value 2
+            table = Table.new [["aaa", [1, 2]], ["bbb", [[1, custom], ["x"]]]]
+            result = table.expand_to_rows "bbb"
+            result.at "bbb" . value_type . should_equal Value_Type.Mixed
+            result.at "bbb" . to_vector . should_equal [1, custom, "x"]
+            Problems.assume_no_problems result
+
         group_builder.specify "Can expand single values" <|
             values_to_expand = [3, 4]
             table = Table.new [["aaa", [1, 2]], ["bbb", values_to_expand], ["ccc", [5, 6]]]
@@ -307,7 +358,7 @@ add_specs suite_builder =
         group_builder.specify "Can expand Pairs" <|
             values_to_expand = [Pair.new 10 20, Pair.new "a" 30, Pair.new 40 50]
             table = Table.new [["aaa", [1, 2, 3]], ["bbb", values_to_expand], ["ccc", [5, 6, 7]]]
-            expected = Table.new [["aaa", [1, 1, 2, 2, 3, 3]], ["bbb", [10, 20, "a", 30, 40, 50]], ["ccc", [5, 5, 6, 6, 7, 7]]]
+            expected = Table.new [["aaa", [1, 1, 2, 2, 3, 3]], ["bbb", ["10", "20", "a", "30", "40", "50"]], ["ccc", [5, 5, 6, 6, 7, 7]]]
             table.expand_to_rows "bbb" . should_equal expected
 
         group_builder.specify "Can expand Ranges" <|
@@ -340,7 +391,8 @@ add_specs suite_builder =
 
         group_builder.specify "Can expand mixed columns" <|
             values_to_expand = [[10, 11], 22.up_to 26, (Date.new 2020 02 28).up_to (Date.new 2020 03 01)]
-            values_expanded = [10, 11, 22, 23, 24, 25, Date.new 2020 02 28, Date.new 2020 02 29]
+            ## Numbers and dates have no common type, so they become text.
+            values_expanded = ["10", "11", "22", "23", "24", "25", "2020-02-28", "2020-02-29"]
             table = Table.new [["aaa", [1, 2, 3]], ["bbb", values_to_expand], ["ccc", [5, 6, 7]]]
             expected = Table.new [["aaa", [1, 1, 2, 2, 2, 2, 3, 3]], ["bbb", values_expanded], ["ccc", [5, 5, 6, 6, 6, 6, 7, 7]]]
             table.expand_to_rows "bbb" . should_equal expected
