@@ -6,6 +6,7 @@ import org.enso.compiler.core.IR
 import org.enso.compiler.core.ir.{
   CallArgument,
   DefinitionArgument,
+  Empty,
   Expression,
   Module,
   Name,
@@ -83,7 +84,13 @@ case object DocumentationComments extends IRPass {
   private def resolveExpression(ir: Expression): Expression =
     ir.transformExpressions({
       case block: Expression.Block =>
-        val newLines       = resolveList(block.expressions :+ block.returnValue)
+        val newLines =
+          resolveList(block.expressions :+ block.returnValue) match {
+            // a block of nothing but documentation is an empty one, as a block
+            // of nothing but comments is (`TreeToIr.translateBodyBlock`)
+            case Nil   => List(new Empty(block.identifiedLocation))
+            case lines => lines
+          }
         val newExpressions = newLines.init.map(resolveExpression)
         val newReturn      = resolveExpression(newLines.last)
         block

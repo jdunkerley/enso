@@ -28,7 +28,7 @@ public final class ThreadManager extends GuestCodeExecutor {
   private final AtomicLong interrupts = new AtomicLong();
 
   ThreadManager(ThreadExecutors th, int throughput, Env env) {
-    super(th.newScheduledThreadPool(throughput, "guest-code", false));
+    super(th.newGuestThreadPool(throughput, "guest-code"));
     this.threads = th;
   }
 

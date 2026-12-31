@@ -16,8 +16,7 @@ import { setupGatewayClient, WSSharedDoc, YjsConnection, type YjsSocket } from '
 // The node metadata's file form, as the server writes and reads it back.
 export { applyNodeMetadataFromFile, nodeMetadataToFile } from './edits'
 export { tryParseMetadataOrFallback } from './fileFormat'
-export { documentRefusal, unknownDocument } from './handshake'
-export { InspectManager } from './inspect.js'
+export { documentRefusal, handshakeRefusal } from './handshake'
 export { NodeYdocHost, type YdocListenRequest } from './nodeHost'
 export { originAllowed } from './origin'
 export { deserializeIdMap, docName, setupGatewayClient, WSSharedDoc, YjsConnection, type YjsSocket }

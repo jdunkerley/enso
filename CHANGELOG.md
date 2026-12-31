@@ -5,6 +5,11 @@
 - [Typing a comment no longer runs the program again: neither the comment of a
   component nor the documentation of a function. A program that is running goes
   on.][1130]
+- [Settings are shorter to read: each setting's explanation is now behind an (i)
+  beside its name, which opens on hover, keyboard focus or click. Warnings and
+  costs stay in view, searching Settings also finds the words of an explanation
+  and shows it, and the Mapbox explanation is no longer drawn inside the empty
+  token field.][1157]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
@@ -687,6 +692,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1130]: https://github.com/jdunkerley/enso/pull/1130

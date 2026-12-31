@@ -563,6 +563,7 @@ export class LocalBackend extends backend.Backend {
           cachedProject.languageServerYdocAddress ?
             ipWithSocketToAddress(cachedProject.languageServerYdocAddress)
           : backend.Address('ws://localhost:5976'),
+        ydocToken: cachedProject.languageServerYdocToken,
         packageName: cachedProject.projectNormalizedName,
         projectId,
         state: {

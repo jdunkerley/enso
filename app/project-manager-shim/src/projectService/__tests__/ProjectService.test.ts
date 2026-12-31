@@ -6,8 +6,11 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner, findEnsoExecutable } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
+
+allowForRealIo()
 
 /** A filesystem path. */
 type Path = Newtype<string, 'Path'>

@@ -164,6 +164,26 @@ describe('SettingsPage', () => {
     expect(sidebarButton(getText('localSettingsTab')).className).toContain('bg-white')
   })
 
+  test('the search finds the words of an explanation, and shows that explanation', async () => {
+    await mountWithProviders(SettingsPage)
+    const user = userEvent.setup()
+    // Only in the explanation of the code ligatures setting.
+    await user.type(searchBox(), 'operators')
+    await flushPromises()
+    expect(sidebarTabs()).toEqual([getText('appearanceSettingsTab')])
+    expect(document.body.textContent).toContain(getText('codeLigaturesSetting'))
+    const explanation = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="help-text"]')].find(
+        (text) => text.textContent.trim() === getText('codeLigaturesSettingDescription'),
+      )
+    expect(explanation()?.hidden).toBe(false)
+    // A match on the setting's own name needs no explanation shown.
+    await user.clear(searchBox())
+    await user.type(searchBox(), 'ligatures')
+    await flushPromises()
+    expect(explanation()?.hidden).toBe(true)
+  })
+
   test('the search narrows the tabs, sections and entries', async () => {
     await mountWithProviders(SettingsPage)
     const user = userEvent.setup()

@@ -234,6 +234,10 @@ description and ticks it off. The flake baseline it compares against is
   of starting a selection brush. `toggleDocsAssetPanel` (and so the `editorPage`
   fixture) waits for the panel's `data-transitioning` marker to clear; do the
   same after anything else that resizes the viewport.
+- **The same for a visualization going fullscreen.** "Exit Fullscreen" shows at
+  once, while the panel still grows; a canvas or plot sized from a resize
+  observer is a frame behind it, so a box measured or a press made then can
+  miss. For a scatter plot use `actions.enterScatterplotFullscreen`.
 - The engine log stream (`GET /api/engine-logs/stream`) is mocked in
   `mock/localApi.ts`. With no events it answers `end` (`not-open`), and the
   client retries with backoff. A spec adds events with `addEngineLogEvent` /
