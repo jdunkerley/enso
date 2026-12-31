@@ -54,6 +54,10 @@ vi.mock('$/providers/backends', async () => {
       }),
   }
 })
+// Each test draws the whole page, the keyboard shortcuts tab included, so it takes seconds, and more
+// on a busy machine: the same limit as `KeyboardShortcutsSettingsSection.test.ts`.
+vi.setConfig({ testTimeout: 30_000 })
+
 const { getText } = useText()
 const TAB_PARAM = 'cloud-ide_SettingsTab'
 
@@ -167,33 +171,31 @@ describe('SettingsPage', () => {
   test('the search narrows the tabs, sections and entries', async () => {
     await mountWithProviders(SettingsPage)
     const user = userEvent.setup()
+    // Each query goes in at once: typed letter by letter, the page renders for every letter, which
+    // took most of the test's time and more than its limit on a busy machine.
+    async function search(query: string) {
+      await user.clear(searchBox())
+      await user.paste(query)
+      await flushPromises()
+    }
     // By an entry's aliases.
-    await user.type(searchBox(), 'ligatures')
-    await flushPromises()
+    await search('ligatures')
     expect(sidebarTabs()).toEqual([getText('appearanceSettingsTab')])
     expect(headings()).toEqual([getText('codeSettingsSection')])
     expect(document.body.textContent).toContain(getText('codeLigaturesSetting'))
     expect(document.body.textContent).not.toContain(getText('handwrittenCommentsSetting'))
     // By a form input's label.
-    await user.clear(searchBox())
-    await user.type(searchBox(), 'root folder')
-    await flushPromises()
+    await search('root folder')
     expect(sidebarTabs()).toEqual([getText('localSettingsTab')])
     // By a rebindable action's name.
-    await user.clear(searchBox())
-    await user.type(searchBox(), getText('duplicateShortcut'))
-    await flushPromises()
+    await search(getText('duplicateShortcut'))
     expect(sidebarTabs()).toContain(getText('keyboardShortcutsSettingsTab'))
     // By a contributed entry's aliases, keeping only that section.
-    await user.clear(searchBox())
-    await user.type(searchBox(), 'profile picture')
-    await flushPromises()
+    await search('profile picture')
     expect(sidebarTabs()).toEqual([getText('localSettingsTab')])
     expect(document.querySelector('[data-testid="contributed"]')).not.toBeNull()
     // Nothing.
-    await user.clear(searchBox())
-    await user.type(searchBox(), 'zzzz')
-    await flushPromises()
+    await search('zzzz')
     expect(sidebarTabs()).toEqual([])
     expect(document.body.textContent).toContain(getText('noResultsFound'))
   })
