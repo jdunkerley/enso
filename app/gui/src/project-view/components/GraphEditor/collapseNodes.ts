@@ -15,7 +15,7 @@ import { performCollapse, prepareCollapsedInfo } from './collapsing'
 
 export interface CollapseDeps {
   readonly module: Pick<ModuleStore, 'edit' | 'root'>
-  readonly graphStore: Pick<GraphStore, 'db' | 'currentMethod' | 'visibleArea' | 'releasePushedBy'>
+  readonly graphStore: Pick<GraphStore, 'db' | 'currentMethod' | 'visibleArea' | 'editLayout'>
   /** Where the call node goes, given the areas of the nodes collapsed. */
   readonly placeCollapsedNode: (collapsedNodeRects: Iterable<Rect>) => Vec2
   /** Where the output node of the new function goes, given the areas of the nodes moved into it. */
@@ -69,16 +69,21 @@ export function collapseNodes(
     )
     const collapsedCall = edit.get(collapsedCallRoot)
     const position = deps.placeCollapsedNode(selectedNodeRects)
-    collapsedCall.mutableNodeMetadata().set('position', position.xy())
 
     const collapsedNodeRects = [
       ...iter.filterDefined(iter.map(collapsedNodeIds, graphStore.visibleArea)),
     ]
     const outputPosition = deps.placeOutputNode(collapsedNodeRects)
-    edit.get(outputAstId).mutableNodeMetadata().set('position', outputPosition.xy())
 
     // The collapsed nodes leave this graph: what they were pushing returns.
-    graphStore.releasePushedBy(selected, edit)
+    graphStore.editLayout({
+      removed: selected,
+      created: [
+        [collapsedCall, position.xy()],
+        [edit.get(outputAstId), outputPosition.xy()],
+      ],
+      edit,
+    })
     // A node's id is the external id of its root expression: here, the call.
     return Ok({ name: collapsedName, callNode: asNodeId(collapsedCall.externalId) })
   })

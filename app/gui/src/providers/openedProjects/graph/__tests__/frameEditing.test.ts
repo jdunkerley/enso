@@ -443,7 +443,7 @@ test('deleting a body line works on the live module, as the app edits it', async
 test('a body node put where it is laid out (a click) writes nothing', async () => {
   const { store, nodeId, metadataOf } = await liveFrame()
   const laidOut = store.db.nodeIdToNode.get(nodeId('grossExpr'))!.position
-  store.setNodePosition(nodeId('grossExpr'), laidOut)
+  store.setNodePositions([[nodeId('grossExpr'), laidOut]])
   await nextTick()
   expect(metadataOf('grossExpr').get('position')).toBeUndefined()
   expect(metadataOf('roundExpr').get('position')).toBeUndefined()
@@ -1495,29 +1495,25 @@ async function liveThree() {
   return { ...ctx, undo, saved, origin, drawn }
 }
 
-test.each(['setNodePositions', 'writeNodePositions'] as const)(
-  'two lines of a frame no one edited moved together (%s) both keep their places, the third its drawn one; one undo restores the stack',
-  async (entry) => {
-    const { store, module, nodeId, undo, saved, origin, drawn } = await liveThree()
-    const stacked = drawn()
-    const moves = [
-      [nodeId('secondExpr'), origin().add(new Vec2(300, 40))],
-      [nodeId('thirdExpr'), origin().add(new Vec2(320, 200))],
-    ] as const
-    if (entry === 'setNodePositions') store.setNodePositions(moves)
-    else module.batchEdits(() => store.writeNodePositions(moves))
-    await nextTick()
-    expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
-    expect(saved('thirdExpr')).toEqual({ x: 320, y: 200, inFrame: true })
-    // The line not moved is saved where it was drawn, so that it does not jump.
-    expect(saved('firstExpr')).toEqual({ ...stacked[0]!.xy(), inFrame: true })
-    expect(drawn()).toEqual([stacked[0], new Vec2(300, 40), new Vec2(320, 200)])
-    undo.undo()
-    await nextTick()
-    for (const name of THREE_LINES) expect(saved(name)).toBeUndefined()
-    expect(drawn()).toEqual(stacked)
-  },
-)
+test('two lines of a frame no one edited moved together both keep their places, the third its drawn one; one undo restores the stack', async () => {
+  const { store, nodeId, undo, saved, origin, drawn } = await liveThree()
+  const stacked = drawn()
+  const moves = [
+    [nodeId('secondExpr'), origin().add(new Vec2(300, 40))],
+    [nodeId('thirdExpr'), origin().add(new Vec2(320, 200))],
+  ] as const
+  store.setNodePositions(moves)
+  await nextTick()
+  expect(saved('secondExpr')).toEqual({ x: 300, y: 40, inFrame: true })
+  expect(saved('thirdExpr')).toEqual({ x: 320, y: 200, inFrame: true })
+  // The line not moved is saved where it was drawn, so that it does not jump.
+  expect(saved('firstExpr')).toEqual({ ...stacked[0]!.xy(), inFrame: true })
+  expect(drawn()).toEqual([stacked[0], new Vec2(300, 40), new Vec2(320, 200)])
+  undo.undo()
+  await nextTick()
+  for (const name of THREE_LINES) expect(saved(name)).toBeUndefined()
+  expect(drawn()).toEqual(stacked)
+})
 
 test('a drag that comes to nothing in a frame no one edited leaves it so: no place stays saved, the lines are stacked again', async () => {
   const { store, module, nodeId, saved, origin, drawn } = await liveThree()

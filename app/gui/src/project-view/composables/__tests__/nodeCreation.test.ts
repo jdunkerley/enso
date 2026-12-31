@@ -66,7 +66,7 @@ test('createNodes runs inSameEdit inside the same edit, with the new identifiers
     visibleNodeAreas: [],
     generateLocallyUniqueIdent: (prefix: string) => `${prefix}1`,
     doAfterUpdate: () => {},
-    saveLostPlaces: vi.fn(),
+    editLayout: vi.fn(),
   }
   const { createNodes } = useNodeCreation(
     moduleStore as never,
@@ -87,7 +87,10 @@ test('createNodes runs inSameEdit inside the same edit, with the new identifiers
     (_edit, identifiers) => seen.push([...identifiers]),
   )
   expect(edits).toBe(1)
-  expect(graphStore.saveLostPlaces).toHaveBeenCalledExactlyOnceWith(module)
+  expect(graphStore.editLayout).toHaveBeenCalledExactlyOnceWith({
+    created: [[expect.anything(), { x: 0, y: 0 }]],
+    edit: module,
+  })
   expect(seen).toEqual([['end1']])
 })
 
@@ -109,7 +112,7 @@ test('createNodes: namePrefix names the node but is not a rename', () => {
     visibleNodeAreas: [],
     generateLocallyUniqueIdent: (prefix: string) => `${prefix}1`,
     doAfterUpdate: () => {},
-    saveLostPlaces: () => {},
+    editLayout: () => {},
   }
   const { createNodes } = useNodeCreation(
     moduleStore as never,

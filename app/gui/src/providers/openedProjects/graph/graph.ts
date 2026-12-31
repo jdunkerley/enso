@@ -4,7 +4,11 @@ import {
   lanesWidth,
   savedCallOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
-import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
+import {
+  createDisplacement,
+  type GraphChange,
+  type NodeChange,
+} from '$/providers/openedProjects/graph/displacement'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
   insertFrameStatements,
@@ -536,11 +540,7 @@ export function createGraphStore(
       const lhs = innermost.lhs?.code()
       if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
     }
-    // A line of a frame pushes nothing outside it: its frame lays it out.
-    releasePushedBy(
-      [...deleted].filter((id) => db.nodeIdToNode.get(id)?.frameHost == null),
-      edit,
-    )
+    editLayout({ removed: deleted, edit })
   }
 
   /**
@@ -599,14 +599,10 @@ export function createGraphStore(
     })
   }
 
-  function setNodePosition(nodeId: NodeId, position: Vec2, edit?: MutableModule) {
-    writeNodePositions([[nodeId, position]], edit)
-  }
-
   /**
-   * Set nodes' positions, displacing nothing (see {@link setNodePositions} for a move by hand). The
+   * Set nodes' positions, displacing nothing (only {@link editLayout} lays out). The
    * lines of a frame given together are one move of that frame (see {@link setBodyNodePlaces}).
-   * Call it at most once per frame per transaction, for the same reason as `setNodePositions`.
+   * Call it at most once per frame per transaction, for the same reason as `editLayout`.
    */
   function writeNodePositions(moves: Iterable<readonly [NodeId, Vec2]>, edit?: MutableModule) {
     const byFrame = new Map<NodeId, Map<NodeId, Vec2>>()
@@ -642,7 +638,8 @@ export function createGraphStore(
 
   /**
    * Save the places of the nodes whose saved position an undo of this client removed (see
-   * `lastPlaces.ts`). Every layout edit of the user calls it first: what it writes goes over it.
+   * `lastPlaces.ts`). Every layout edit of the user calls it first (`editLayout` does): what the edit
+   * writes goes over it.
    */
   function saveLostPlaces(edit?: MutableModule, except?: ReadonlySet<NodeId>) {
     for (const [id, position] of db.lastPlaces.toSave()) {
@@ -888,19 +885,53 @@ export function createGraphStore(
     readDisplaced: (id, edit) =>
       module.mutableNodeMetadata(db.idFromExternal(id), edit)?.get('displaced'),
     write: (id, { position, displaced }, edit) => {
-      setNodePosition(id, position, edit)
+      writeNodePositions([[id, position]], edit)
       module.mutableNodeMetadata(db.idFromExternal(id), edit)?.set('displaced', displaced)
     },
   })
 
   /**
-   * Lay out around nodes about to change (see `displacement.afterChange`), recording the frame
-   * sizes the layout was given.
+   * One edit of the layout by the user: what it opens, closes, resizes, moves, creates and removes,
+   * **in one call**, before anything else of the edit is written. The nodes around it make room and
+   * return in the same edit, and so in the same undo step.
+   *
+   * Call it once per outer transaction. It is worked out from the node database, which is updated only
+   * when the transaction commits: a second call in the same edit would see the graph as it was before
+   * the first, and write old places back.
+   *
+   * It is the only way to change a node's place: outside this file nothing writes a `position`
+   * (`positionWrites.test.ts`).
    */
-  function layOut(changes: ReadonlyMap<NodeId, NodeChange>) {
-    displacement.afterChange(changes, true)
-    for (const [id, change] of changes)
-      if ('frame' in change) frameRelayout.record(id, change.frame)
+  function editLayout(change: LayoutEdit) {
+    if (change.edit) editLayoutIn(change)
+    else module.batchEdits(() => editLayoutIn(change))
+  }
+
+  /** {@link editLayout} inside a batch that is open already. */
+  function editLayoutIn({ changed, moved, created, removed, edit }: LayoutEdit) {
+    saveLostPlaces(edit, removed)
+    // A line of a frame is part of its host's box: the displacement does not see it, and a frame that
+    // grows is laid out by `frameRelayout`.
+    const isOutside = (id: NodeId) => !isFrameBodyNode(id)
+    layOut(
+      {
+        changed: changed && new Map([...changed].filter(([id]) => isOutside(id))),
+        moved: moved && new Map([...moved].filter(([id]) => isOutside(id))),
+        removed: removed && new Set([...removed].filter(isOutside)),
+      },
+      edit,
+    )
+    if (moved) writeNodePositions(moved, edit)
+    for (const [ast, position] of created ?? []) ast.mutableNodeMetadata().set('position', position)
+  }
+
+  /** Lay out around nodes about to change, recording the frame sizes the layout was given. */
+  function layOut(change: GraphChange, edit?: MutableModule) {
+    const { changed = new Map(), moved = new Map(), removed = new Set() } = change
+    if (changed.size === 0 && moved.size === 0 && removed.size === 0) return
+    displacement.layOut(change, edit)
+    for (const [id, update] of changed)
+      if ('frame' in update) frameRelayout.record(id, update.frame)
   }
 
   // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
@@ -911,7 +942,7 @@ export function createGraphStore(
     frameSize: (hostId) => frames.frameSize(hostId),
     layOut: (sizes) =>
       module.batchEdits(
-        () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
+        () => layOut({ changed: new Map(Array.from(sizes, ([id, frame]) => [id, { frame }])) }),
         'local:derivedMetadata',
       ),
   })
@@ -955,16 +986,16 @@ export function createGraphStore(
   function layOutRows(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): boolean {
     layingOutRows = sizes
     try {
-      const moved = displacement.afterChange(
-        new Map(
+      const moved = displacement.layOut({
+        changed: new Map(
           Array.from(sizes, ([id, size]) => {
             const bare = size ?? bareSizeOf(id)
             return [id, bare ? { bare } : {}]
           }),
         ),
         // With a layout of its own already there, a node pushes nothing new.
-        [...sizes.values()].some((size) => size != null),
-      )
+        pushes: [...sizes.values()].some((size) => size != null),
+      })
       for (const [id, size] of sizes) rowsRelayout.record(id, drawsInRows(id) ? size : undefined)
       return moved
     } finally {
@@ -1173,20 +1204,17 @@ export function createGraphStore(
 
   /**
    * Set nodes' visualization metadata, making room for a visualization that grows and letting the
-   * neighbours back when it shrinks, in the same edit. `positions` moves nodes in that edit too:
-   * the left resize handle changes a width and a position together.
+   * neighbours back when it shrinks, in the same edit. `left` is a node's new left edge: the left
+   * resize handle changes a width and a horizontal place together.
    *
-   * Call it at most once per outer transaction, passing every node in one call: do not call it, or
-   * `setNodeVisualization`, in a loop inside `batchEdits` or an edit, because the node database it
-   * lays out against is updated only when the transaction commits.
+   * A layout edit ({@link editLayout}): once per outer transaction, with every node in one call.
    */
   function setNodesVisualization(
-    updates: Iterable<readonly [NodeId, Partial<VisualizationMetadata>]>,
-    positions?: ReadonlyMap<NodeId, Vec2>,
+    updates: Iterable<readonly [NodeId, Partial<VisualizationMetadata>, left?: number | undefined]>,
   ) {
     module.batchEdits(() => {
       const changes = new Map<NodeId, { vis: VisualizationMetadata | undefined; position?: Vec2 }>()
-      for (const [nodeId, update] of updates) {
+      for (const [nodeId, update, left] of updates) {
         const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
         if (!metadata) continue
         const data = Object.assign(
@@ -1195,17 +1223,26 @@ export function createGraphStore(
           update,
         )
         const vis = visMetadataEquals(data, VIS_METADATA_DEFAULTS) ? undefined : data
-        const position = positions?.get(nodeId)
-        changes.set(nodeId, { vis, ...(position ? { position } : {}) })
+        const place = left != null ? placeWithoutGrowth(nodeId) : undefined
+        changes.set(nodeId, { vis, ...(place ? { position: new Vec2(left!, place.y) } : {}) })
       }
-      saveLostPlaces()
       // Lay out first: until this edit commits, the node database describes the graph as it was.
-      layOut(withHostFrames(changes))
+      editLayoutIn({ changed: withHostFrames(changes) })
+      const moved: [NodeId, Vec2][] = []
       for (const [nodeId, { vis, position }] of changes) {
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('visualization', vis)
-        if (position) setNodePosition(nodeId, position)
+        if (position) moved.push([nodeId, position])
       }
+      writeNodePositions(moved)
     })
+  }
+
+  /** Where a node is in the scene, for a line of a frame when nothing in the frame has grown. */
+  function placeWithoutGrowth(nodeId: NodeId): Vec2 | undefined {
+    const host = db.nodeIdToNode.get(nodeId)?.frameHost
+    if (host == null) return db.placeOf(nodeId)
+    const place = frames.bodyHomes(host).get(nodeId)
+    return place && frames.openFrames.value.get(host)?.layout.contentOrigin.add(place)
   }
 
   /**
@@ -1237,9 +1274,9 @@ export function createGraphStore(
   function setNodeVisualization(
     nodeId: NodeId,
     update: Partial<VisualizationMetadata>,
-    position?: Vec2,
+    left?: number,
   ) {
-    setNodesVisualization([[nodeId, update]], position && new Map([[nodeId, position]]))
+    setNodesVisualization([[nodeId, update, left]])
   }
 
   /**
@@ -1247,21 +1284,11 @@ export function createGraphStore(
    * return, and every node given forgets the place it was pushed from, even one whose position
    * does not change.
    *
-   * Call it at most once per outer transaction, passing every node in one call: do not call it in a
-   * loop inside `batchEdits` or an edit, because the node database it lays out against is updated
-   * only when the transaction commits.
+   * A layout edit ({@link editLayout}): once per outer transaction, with every node in one call.
    */
   function setNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
-    const positions = new Map(moves)
-    if (positions.size === 0) return
-    // A node in a frame is part of its host's box: the displacement does not see it, and a frame
-    // that grows is laid out by `frameRelayout`.
-    const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
-    module.batchEdits(() => {
-      saveLostPlaces()
-      if (outside.size > 0) displacement.afterMove(outside)
-      writeNodePositions(positions)
-    })
+    const moved = new Map(moves)
+    if (moved.size > 0) editLayout({ moved })
   }
 
   /**
@@ -1280,14 +1307,15 @@ export function createGraphStore(
       if (openChanges && !frame.open && node.argumentRows) rowsRelayout.begin([nodeId], true)
       module.batchEdits(() => {
         if (openChanges) {
-          saveLostPlaces()
           let size: Vec2 | undefined
           if (frame.open) openingFrame = nodeId
           try {
             size = frame.open ? frames.frameSize(nodeId) : undefined
             // The frame hangs from one line: a node in rows is put on it.
             const bare = frame.open && node.argumentRows ? bareSizeOf(nodeId) : undefined
-            layOut(new Map([[nodeId, { frame: size, ...(bare ? { bare } : {}) }]]))
+            editLayoutIn({
+              changed: new Map([[nodeId, { frame: size, ...(bare ? { bare } : {}) }]]),
+            })
           } finally {
             openingFrame = undefined
           }
@@ -1476,13 +1504,6 @@ export function createGraphStore(
     },
     { immediate: true },
   )
-
-  /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
-  function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
-    const removed = new Set(ids)
-    saveLostPlaces(edit, removed)
-    displacement.afterRemoval(removed, edit)
-  }
 
   function updateNodeRect(nodeId: NodeId, rect: Rect) {
     nodeRects.set(nodeId, rect)
@@ -2177,8 +2198,6 @@ export function createGraphStore(
     getNodeColorOverride,
     setNodeCachedAppearances,
     setNodeContent,
-    setNodePosition,
-    writeNodePositions,
     startNodesDrag,
     dragNodePositions,
     savedPlaceOf,
@@ -2206,8 +2225,7 @@ export function createGraphStore(
     frameInputHosts: frames.inputHosts,
     frameInputAnimations,
     frameOutputEdges: frames.outputEdges,
-    releasePushedBy,
-    saveLostPlaces,
+    editLayout,
     updateNodeRect,
     updateNodeOutputAnim,
     addPortInstance,
@@ -2262,6 +2280,14 @@ export type Edge = ConnectedEdge | UnconnectedEdge
 export interface ConnectedEdge {
   source: AstId
   target: PortId
+}
+
+/** What one edit does to the layout: see `editLayout`. */
+export interface LayoutEdit extends Pick<GraphChange, 'changed' | 'moved' | 'removed'> {
+  /** Nodes that exist only in `edit`, with the positions to save: they push nothing yet. */
+  created?: Iterable<readonly [Ast.MutableAst, NodePositionMetadata]> | undefined
+  /** The edit that all this is a part of; absent, it is an edit of its own. */
+  edit?: MutableModule | undefined
 }
 
 /** Where edges go into a row of an open node. */

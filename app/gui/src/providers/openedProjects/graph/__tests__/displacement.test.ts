@@ -55,7 +55,7 @@ function graph(specs: Spec[]) {
   })
   /** What the store does: lay out, then write the change itself. */
   function change(id: string, update: NodeChange, adds = true) {
-    displacement.afterChange(new Map([[id as NodeId, update]]), adds)
+    displacement.layOut({ changed: new Map([[id as NodeId, update]]), pushes: adds })
     const node = nodes.get(id as NodeId)!
     if ('vis' in update) node.vis = update.vis ?? undefined
     if ('frame' in update) node.frame = update.frame
@@ -124,13 +124,12 @@ test('several nodes changing at once are handled top to bottom, whatever the ord
     { id: 'B', x: 0, y: 52 },
     { id: 'C', x: 0, y: 104 },
   ])
-  g.displacement.afterChange(
-    new Map([
+  g.displacement.layOut({
+    changed: new Map([
       ['B' as NodeId, { vis: SHOWN }],
       ['A' as NodeId, { vis: SHOWN }],
     ]),
-    true,
-  )
+  })
   expect(g.y('B')).toBe(202)
   expect(g.y('C')).toBe(404)
 })
@@ -169,17 +168,56 @@ test('a move by hand forgets the home of every node given, moved or not', () => 
   expect(g.y('B')).toBe(202)
   expect(g.y('C')).toBe(202)
   // Tidy up gives B its current place and moves C: both are where the user wants them now.
-  g.displacement.afterMove(
-    new Map([
+  g.displacement.layOut({
+    moved: new Map([
       ['B' as NodeId, new Vec2(0, 202)],
       ['C' as NodeId, new Vec2(400, 202)],
     ]),
-  )
+  })
   expect(g.displaced.size).toBe(0)
   expect(g.y('B')).toBe(202)
   expect(g.x('C')).toBe(400)
   g.change('A', { vis: undefined })
   expect(g.y('B')).toBe(202)
+})
+
+test('a moved pusher and a pushed node given with it leave the others alone (#742)', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 52 },
+    { id: 'D', x: 0, y: 280 },
+  ])
+  g.change('A', { vis: SHOWN })
+  expect(g.y('B')).toBe(202)
+  expect(g.y('D')).toBe(280)
+  // Align gives both, and moves only `A`: below its new place `B` would be pushed onto `D`.
+  g.displacement.layOut({
+    moved: new Map([
+      ['A' as NodeId, new Vec2(0, 100)],
+      ['B' as NodeId, new Vec2(0, 202)],
+    ]),
+  })
+  expect(g.y('B')).toBe(202)
+  expect(g.y('D')).toBe(280)
+  expect(g.displaced.size).toBe(0)
+})
+
+test('one edit removes a pusher, moves one node and opens another', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 52 },
+    { id: 'C', x: 400, y: 0 },
+    { id: 'E', x: 400, y: 52 },
+    { id: 'M', x: 800, y: 0 },
+  ])
+  g.change('A', { vis: SHOWN })
+  g.displacement.layOut({
+    removed: new Set(['A' as NodeId]),
+    changed: new Map([['C' as NodeId, { vis: SHOWN }]]),
+    moved: new Map([['M' as NodeId, new Vec2(800, 300)]]),
+  })
+  expect(g.y('B')).toBe(52)
+  expect(g.y('E')).toBe(202)
 })
 
 test('removing a pusher returns the nodes it pushed', () => {
@@ -188,7 +226,7 @@ test('removing a pusher returns the nodes it pushed', () => {
     { id: 'B', x: 0, y: 52 },
   ])
   g.change('A', { vis: SHOWN })
-  g.displacement.afterRemoval(['A' as NodeId])
+  g.displacement.layOut({ removed: new Set(['A' as NodeId]) })
   expect(g.y('B')).toBe(52)
 })
 
@@ -225,7 +263,7 @@ test('a host removed with its frame open puts back what the frame pushed', () =>
   expect(g.y('B')).toBe(252)
   // Gone (undo, another client): the layout of its frame closing is all that is left to say so.
   g.nodes.delete('A' as NodeId)
-  g.displacement.afterChange(new Map([['A' as NodeId, { frame: undefined }]]), true)
+  g.displacement.layOut({ changed: new Map([['A' as NodeId, { frame: undefined }]]) })
   expect(g.y('B')).toBe(52)
   expect(g.displaced.size).toBe(0)
 })
@@ -271,7 +309,7 @@ function moveAllByHand(g: ReturnType<typeof graph>, moves: Record<string, [numbe
   const positions = new Map(
     Object.entries(moves).map(([id, [x, y]]) => [id as NodeId, new Vec2(x, y)] as const),
   )
-  g.displacement.afterMove(positions)
+  g.displacement.layOut({ moved: positions })
   for (const [id, position] of positions) g.nodes.get(id)!.position = position
 }
 

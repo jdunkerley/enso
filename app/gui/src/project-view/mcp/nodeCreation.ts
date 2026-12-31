@@ -7,6 +7,7 @@
  * (`Ast.Assignment.new`, `insertNodeStatements`, `addDetectedImports`) and places them with the
  * same placement function (`usePlacement`).
  */
+import type { GraphStore } from '$/providers/openedProjects/graph'
 import { asNodeId, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
 import { inferPrefixFromAst, insertNodeStatements } from '@/composables/nodeCreation'
@@ -27,6 +28,8 @@ export interface McpNodeCreationDeps {
   readonly addDetectedImports: (edit: Ast.MutableModule, scope: Ast.Ast) => void
   /** A name not used in the method nor in `taken`, from `prefix` (`graph.generateLocallyUniqueIdent`). */
   readonly generateName: (prefix: string | undefined, taken: Set<Identifier>) => Identifier
+  /** Saves where the new nodes go (`graph.editLayout`). */
+  readonly editLayout: GraphStore['editLayout']
   /** The areas of the nodes on screen, which the new ones must not overlap. */
   readonly nodeAreas: Iterable<Rect>
   /** The area of the node the new ones go after: `after`, else the method's last node. */
@@ -89,6 +92,7 @@ export function createMcpNodes(
     if (!imports.ok) return imports
     const statements: Ast.Owned<Ast.MutableStatement>[] = []
     const created: CreatedNode[] = []
+    const places: [Ast.MutableExpression, Vec2][] = []
     for (const [index, { binding, expression }] of nodes.entries()) {
       const rhs = Ast.parseExpression(expression, edit)
       if (rhs == null) return Err(`\`${quote(expression)}\` is not an expression.`)
@@ -96,13 +100,14 @@ export function createMcpNodes(
         (binding as Identifier | undefined) ?? deps.generateName(inferPrefixFromAst(rhs), taken)
       taken.add(name)
       const position = positions[index]!
-      rhs.setNodeMetadata({ position: position.xy() })
+      places.push([rhs, position])
       const assignment = Ast.Assignment.new(name, rhs, { edit })
       deps.addDetectedImports(edit, assignment)
       statements.push(assignment)
       created.push({ id: asNodeId(rhs.externalId), position })
     }
     insertNodeStatements(edit.getVersion(methodAst.value).bodyAsBlock(), statements)
+    deps.editLayout({ created: places.map(([rhs, position]) => [rhs, position.xy()]), edit })
     return Ok(created)
   })
 }
