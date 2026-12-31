@@ -493,8 +493,8 @@ A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by
   stays one line. Selecting a node does not show its hidden arguments, except
   those the method's doc front matter marks `selected`. A parameter that takes a
   function has a second entry, "Create function for …", where the `+` of a shown
-  one would be offered (`WidgetFunctionCreate/createFunction.ts` writes both),
-  and only while the call has no function: the node's frame would be that one.
+  one would be offered (`WidgetFunctionCreate/createFunction.ts` writes both).
+  Neither is offered once the call holds a function (`functionWouldBeFrame`).
 - Operator chains (`util/operatorChain.ts`, `chainRole`): a run of operators
   with the same precedence (from the parser, `Ast.binaryOperatorInfo`) is one
   flat row; an operand that is a chain of a different precedence, or one in

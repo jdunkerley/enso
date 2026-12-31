@@ -2,7 +2,6 @@
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { requiredImportsForTypeName } from '$/providers/openedProjects/module/imports'
 import { holdingCall, inRows, savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
-import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, type MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   Score,
@@ -251,17 +250,11 @@ const showParameterMenu = computed(
 )
 /**
  * Whether the menu offers to create the function of an argument that takes one: under the rules of
- * the `+` of a shown argument, and only while the call has no function yet, or the node's frame
- * would be that one and not the new one.
+ * the `+` of a shown argument (so not for a call that holds a function already).
  */
-const canCreateFunction = computed(() => {
-  const expression = nodeId.value && graph.value.db.nodeIdToNode.get(nodeId.value)?.innerExpr
-  return (
-    expression != null &&
-    functionWouldBeFrame(graph.value.db, nodeId.value, prefixCallsOf(props.input.value)) &&
-    functionFrameOf(expression) == null
-  )
-})
+const canCreateFunction = computed(() =>
+  functionWouldBeFrame(graph.value.db, nodeId.value, prefixCallsOf(props.input.value)),
+)
 
 /** Create the function of a hidden parameter, which is written as a named argument. */
 function createParameterFunction(parameter: HiddenParameter) {
