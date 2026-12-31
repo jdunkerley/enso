@@ -885,11 +885,11 @@ fn import() {
         @"Expected identifier: (BodyBlock #((Import () ((Ident from) (PropertyAccess (PropertyAccess (PropertyAccess (Ident Standard) Base) Data) Array)) ((Ident import) (Invalid)) () () ())))");
 }
 
-/// How far a comment is indented means nothing below an import or an export (#1180).
+/// How far a comment is indented means nothing below an import, an export or `private` (#1180).
 #[test]
 fn comment_indented_under_import() {
     let parse = |code: &str| {
-        let tree = enso_parser_debug::test::parse_module(code);
+        let tree = parse_module(code);
         let error = enso_parser_debug::test::first_error(&tree);
         (error.map(|e| e.to_string()), enso_parser_debug::to_s_expr(&tree, code).to_string())
     };
@@ -903,6 +903,7 @@ fn comment_indented_under_import() {
         "polyglot java import java.net.URI as Java_URI",
         "export A.B",
         "from A.B export C",
+        "private",
     ];
     let comments = ["    ## c", "    # c", "\n    ## c\n", "    # c\n        # deeper\n    ## c"];
     for header in headers {
@@ -913,7 +914,7 @@ fn comment_indented_under_import() {
             assert_eq!(expected.0, None, "{indented}");
             assert_eq!(parse(&indented), expected, "{indented}");
         }
-        // Only comments: code indented under an import is still an error.
+        // Only comments: code indented under one of these lines is still an error.
         assert!(parse(&format!("{header}\n    # c\n    main = 1")).0.is_some(), "{header}");
     }
 }

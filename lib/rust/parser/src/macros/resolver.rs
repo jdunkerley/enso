@@ -360,9 +360,10 @@ impl<'s> ResolverState<'s> {
             debug_assert_eq!(macros_start, self.macros.len());
             debug_assert_eq!(items, self.items.len());
             let block: Box<[_]> = self.lines.drain(outputs_start..).collect();
-            // A comment indented below an import or an export is no block of it (#1180): how far
-            // a comment is indented means nothing, so its lines follow that line as its siblings.
-            if only_comments(&block) && self.in_import_line() {
+            // A comment indented below an import, an export or `private` is no block of it
+            // (#1180): how far a comment is indented means nothing, so its lines follow that line
+            // as its siblings.
+            if only_comments(&block) && self.in_blockless_line() {
                 self.finish_current_line();
                 push_comment_lines(&mut self.lines, block);
             } else {
@@ -371,14 +372,21 @@ impl<'s> ResolverState<'s> {
         }
     }
 
-    /// Whether the line still open in the current scope begins an import or an export.
-    fn in_import_line(&self) -> bool {
-        self.groups.is_empty()
-            && self.macros.get(self.macro_scope_start()).is_some_and(|mac| {
+    /// Whether the line still open in the current scope takes no block: an import, an export, or
+    /// `private` on its own.
+    fn in_blockless_line(&self) -> bool {
+        if !self.groups.is_empty() {
+            return false;
+        }
+        match self.macros.get(self.macro_scope_start()) {
+            Some(mac) => {
                 let first = &self.segments[mac.segments_start];
                 first.items_start == self.items_start()
                     && matches!(**first.header.code, "import" | "export" | "from" | "polyglot")
-            })
+            }
+            None => matches!(&self.items[self.items_start()..],
+                [Item::Token(token)] if **token.code == "private"),
+        }
     }
 
     fn start_group(&mut self, open: token::OpenSymbol<'s>) {
