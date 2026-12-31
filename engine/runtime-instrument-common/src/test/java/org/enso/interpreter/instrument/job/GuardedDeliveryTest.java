@@ -4,17 +4,27 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.enso.interpreter.instrument.CallSampleParams;
+import org.enso.interpreter.instrument.Endpoint;
 import org.enso.interpreter.instrument.ExecutionContextManager;
 import org.enso.interpreter.instrument.StoredSample;
 import org.enso.interpreter.instrument.UnevaluatedVisualization;
 import org.enso.polyglot.runtime.Runtime$Api$CallSample;
 import org.enso.polyglot.runtime.Runtime$Api$CallSampleStatus$Sampled;
+import org.enso.polyglot.runtime.Runtime$Api$Response;
 import org.enso.polyglot.runtime.Runtime$Api$VisualizationConfiguration;
+import org.enso.polyglot.runtime.Runtime$Api$VisualizationContext;
 import org.enso.polyglot.runtime.Runtime$Api$VisualizationExpression$Text;
+import org.enso.polyglot.runtime.Runtime$Api$VisualizationUpdate;
+import org.enso.polyglot.runtime.serde.ApiSerde;
+import org.graalvm.polyglot.io.MessageEndpoint;
 import org.junit.Test;
 import scala.Option;
 import scala.Tuple2;
@@ -135,6 +145,48 @@ public class GuardedDeliveryTest {
 
     assertTrue("the other thread got the manager while the outcome was prepared", other.get());
     assertEquals(java.util.List.of("prepared"), sent);
+  }
+
+  // the manager's lock is held while an outcome is sent, and every command waits for it: a large
+  // result is serialized before
+  @Test
+  public void aPreparedResponseIsSerializedAlready() {
+    var sent = new ArrayList<ByteBuffer>();
+    var endpoint = new Endpoint(null);
+    endpoint.setClient(new RecordingClient(sent));
+    var data = "outcome".getBytes(StandardCharsets.UTF_8);
+    var update =
+        new Runtime$Api$VisualizationUpdate(
+            new Runtime$Api$VisualizationContext(visualization, contextId, expression), data);
+
+    var prepared = endpoint.prepare(new Runtime$Api$Response(Option.empty(), update));
+    // it would be seen if the response were serialized only now
+    Arrays.fill(data, (byte) '-');
+    endpoint.sendToClient(prepared);
+
+    assertEquals(1, sent.size());
+    var response = (Runtime$Api$Response) ApiSerde.deserializeApiEnvelope(sent.get(0)).get();
+    var payload = (Runtime$Api$VisualizationUpdate) response.payload();
+    assertEquals("outcome", new String(payload.data(), StandardCharsets.UTF_8));
+  }
+
+  private record RecordingClient(List<ByteBuffer> sent) implements MessageEndpoint {
+    @Override
+    public void sendText(String text) {}
+
+    @Override
+    public void sendBinary(ByteBuffer data) {
+      sent.add(data);
+    }
+
+    @Override
+    public void sendPing(ByteBuffer data) {}
+
+    @Override
+    public void sendPong(ByteBuffer data) {}
+
+    @Override
+    public void sendClose() {}
   }
 
   // round 5, item 1: one outcome per (registration, entry); a modify is a new registration, and
