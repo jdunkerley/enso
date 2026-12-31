@@ -12,7 +12,7 @@ const drag = (dx: number) => new Rect(new Vec2(100 + dx, 50), new Vec2(200 - dx,
 test('a left drag inwards past the floor keeps the right edge fixed', () => {
   expect(handleResize(drag(60), { left: true }, 120)).toEqual({
     width: 200,
-    position: new Vec2(100, 50),
+    left: 100,
   })
 })
 
@@ -21,7 +21,7 @@ test('a left drag inwards is floored at the node width when that is wider', () =
   const dragged = new Rect(new Vec2(250, 50), new Vec2(250, 150))
   expect(handleResize(dragged, { left: true }, 300)).toEqual({
     width: 300,
-    position: new Vec2(200, 50),
+    left: 200,
   })
 })
 
@@ -29,14 +29,14 @@ test('a left drag onto the right edge still sends the width with the position', 
   const collapsed = new Rect(new Vec2(300, 50), new Vec2(0, 150))
   expect(handleResize(collapsed, { left: true }, 120)).toEqual({
     width: 200,
-    position: new Vec2(100, 50),
+    left: 100,
   })
 })
 
 test('a left drag outwards widens and moves left by the same amount', () => {
   expect(handleResize(drag(-40), { left: true }, 120)).toEqual({
     width: 240,
-    position: new Vec2(60, 50),
+    left: 60,
   })
 })
 

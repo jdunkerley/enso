@@ -34,14 +34,14 @@ const selection = useGraphSelection()
 const dragging = useNodesDragging()
 const navigator = injectGraphNavigator()
 
-function resizeVisualization(id: NodeId, { width, height, position }: VisualizationResize) {
+function resizeVisualization(id: NodeId, { width, height, left }: VisualizationResize) {
   graph.value.setNodeVisualization(
     id,
     {
       ...(width != null ? { width } : {}),
       ...(height != null ? { height } : {}),
     },
-    position,
+    left,
   )
 }
 

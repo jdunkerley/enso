@@ -57,6 +57,7 @@ export function editDeps(
             m.addDetectedImports(edit, scope)
           },
           generateName: (prefix, taken) => g.generateLocallyUniqueIdent(prefix, taken),
+          editLayout: (change) => g.editLayout(change),
           nodeAreas: g.visibleNodeAreas,
           anchorArea: anchor != null ? nodeArea(g, anchor) : undefined,
           viewport: editor.viewport(),
