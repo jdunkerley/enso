@@ -103,7 +103,8 @@ The pop-up and the open node show the same rows:
 - a handle to drag, the item's number, the item's own widget and a remove
   button;
 - "Add item", which does what the list's ＋ does today, including opening the
-  column picker where the argument has one;
+  column picker where the argument has one; where the type says nothing and the
+  items are all texts, or all numbers, it adds an empty text or a 0;
 - "Paste".
 
 The pop-up hangs below the list, shows eight rows and scrolls. It closes on

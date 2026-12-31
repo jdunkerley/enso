@@ -1,7 +1,9 @@
 /** @file The element type of a `Vector`-typed argument. */
+import { Ast } from '@/util/ast'
 import { describe, expect, test } from 'vitest'
 import {
   defaultItemCode,
+  itemLikeOthers,
   vectorElementType,
   vectorItemDefault,
   vectorItemKind,
@@ -108,4 +110,18 @@ test('vectorItemKind is the kind whose default (and imports) a new item takes', 
   expect(vectorItemKind({ kind: 'Any_To_Target' })).toBeUndefined()
   expect(vectorItemKind({ kind: 'Union', kinds: [{ label: 'Nothing', config: null }] })).toBeNull()
   expect(vectorItemDefault(union as never)).toBe("Enso_Secret.get ''")
+})
+
+test.each([
+  ['[\'a\', "b"]', "''"],
+  ['[1, -2.5]', '0'],
+  ['[1, extra, _]', '0'],
+  ["['a', extra]", "''"],
+  ["[1, 'a']", undefined],
+  ['[1, Date.today]', undefined],
+  ['[extra, _]', undefined],
+  ['[]', undefined],
+])('a new item in %s: %s', (list, expected) => {
+  const items = [...(Ast.parseExpression(list) as Ast.MutableVector).values()]
+  expect(itemLikeOthers(items)).toBe(expected)
 })

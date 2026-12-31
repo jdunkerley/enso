@@ -6,7 +6,15 @@ import { useRaf } from '@/composables/animation'
 import { useEvent } from '@/composables/events'
 import { useAppClass } from '@/providers/appClass'
 import { Vec2 } from '@/util/data/vec2'
-import { computed, type Ref, ref, shallowReactive, watchEffect, watchPostEffect } from 'vue'
+import {
+  computed,
+  nextTick,
+  type Ref,
+  ref,
+  shallowReactive,
+  watchEffect,
+  watchPostEffect,
+} from 'vue'
 import { Range } from 'ydoc-shared/util/data/range'
 
 const props = defineProps<{
@@ -49,6 +57,10 @@ const props = defineProps<{
   noDragging?: boolean
   /** Attributes of the element that holds all of an item: its handle, its content and its button. */
   itemAttributes?: (item: T) => Record<string, string | undefined>
+  /** The number of the first item, where `items` are only some of a list. */
+  firstNumber?: number
+  /** Whether a click is not for the list's buttons, but for what the list is on. */
+  ignoresClick?: (event: MouseEvent) => boolean
 }>()
 const emit = defineEmits<{
   addItem: []
@@ -253,7 +265,13 @@ interface DropHoverInfo {
 }
 
 function areaDragOver(e: DragEvent) {
-  if (props.noDragging) return
+  if (props.noDragging) {
+    // Dropped here an item stays where it is. (Anywhere else outside its list, it is removed.)
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+    return
+  }
   const metaMime = e.dataTransfer?.types.find((ty) => ty.startsWith(dragMetaMimePrefix))
   const typesMatch = e.dataTransfer?.types.includes(mimeType.value)
   if (!metaMime || (!typesMatch && draggedKey.value == null)) return
@@ -413,6 +431,20 @@ function deleteItem(index: number) {
   emit('remove', index)
 }
 
+/** Remove the item with its button; from the keyboard, the focus goes on to the next one's. */
+function pressRemove(index: number) {
+  const button = document.activeElement
+  const byKeyboard = button?.matches(':focus-visible') ?? false
+  const list = button?.closest('.DraggableList')
+  deleteItem(index)
+  if (!byKeyboard || !list) return
+  void nextTick(() => {
+    const buttons = list.querySelectorAll<HTMLElement>(':scope > li > * > .iconWrapper button')
+    const next = buttons[Math.min(index, buttons.length - 1)]
+    next?.focus({ preventScroll: true })
+  })
+}
+
 const handlesDrawn = computed(() => props.showHandles || (props.keepHandlesRoom ?? false))
 
 const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as const)
@@ -432,7 +464,11 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
     }"
     :css="dropInfo != null || draggedKey != null"
     @pointerdown="
-      !$event.shiftKey && !$event.altKey && !$event.metaKey && $event.stopImmediatePropagation()
+      !props.ignoresClick?.($event) &&
+      !$event.shiftKey &&
+      !$event.altKey &&
+      !$event.metaKey &&
+      $event.stopImmediatePropagation()
     "
   >
     <!-- Before the first item; what is in it needs a `key`, as in `after`. -->
@@ -472,8 +508,9 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
                 <SvgButton
                   class="item-button"
                   name="close"
-                  title="Remove item"
-                  @activate="deleteItem(entry.index)"
+                  :title="`Remove item ${(props.firstNumber ?? 1) + entry.index}`"
+                  :ignoresClick="props.ignoresClick"
+                  @activate="pressRemove(entry.index)"
                   @pointerenter="entry.hintDeletable.value = true"
                   @pointerleave="entry.hintDeletable.value = false"
                 />
@@ -502,6 +539,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
           class="item-button after-last-item"
           name="vector_add"
           title="Add a new item"
+          :ignoresClick="props.ignoresClick"
           @activate="addItem"
         />
       </div>

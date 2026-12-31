@@ -13,6 +13,7 @@ import type {
   WidgetUpdate,
 } from '$/providers/openedProjects/widgetRegistry'
 import { disconnectHidden } from '@/components/GraphEditor/widgets/WidgetVector/disconnectHidden'
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import { usePortRect } from '@/composables/portRect'
 import { ARGUMENT_ROW_ATTRIBUTE, injectArgumentRow, injectCallRows } from '@/providers/argumentRow'
 import { injectListPopup } from '@/providers/listPopup'
@@ -55,6 +56,12 @@ function onUpdate(update: WidgetUpdate): HandledUpdate {
   return updateCallback({ edit, portUpdate: replaced, directInteraction })
 }
 
+function open(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  if (element.value) emit('open', element.value)
+}
+
 watchEffect(
   (onCleanup) => {
     const { externalId } = tree
@@ -79,11 +86,11 @@ watchEffect(
     aria-haspopup="dialog"
     :aria-label="label"
     v-bind="{ [ARGUMENT_ROW_ATTRIBUTE]: port }"
-    @pointerdown.stop
+    @pointerdown="keepPressUnlessNodeClick"
     @mousedown.prevent
     @keydown.enter.stop
     @keydown.space.stop
-    @click.stop="element && emit('open', element)"
+    @click="open"
   >
     {{ text }}
   </button>

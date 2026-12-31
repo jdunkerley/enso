@@ -237,9 +237,9 @@ test.describe('In rows', () => {
     for (const dy of [0, 6, 12, 18, 22]) await page.mouse.move(target.x + 20, target.y + dy)
     await expect(node.getByTestId('dragPlaceholder')).toHaveCount(1)
     await page.mouse.up()
-    await expect(textsOf(node)).toHaveText(['region', 'status', 'id', 'tax'])
+    await expect(textsOf(node)).toHaveText(['region', 'status', 'id', 'tax', ''])
     expect(await lineOf(page, 'rows')).toBe(
-      `rows = Data.read ['region', 'status', 'id', 'tax', extra, _] on_problems=Report_Warning`,
+      `rows = Data.read ['region', 'status', 'id', 'tax', extra, ''] on_problems=Report_Warning`,
     )
   })
 
@@ -360,12 +360,12 @@ test.describe('The pop-up', () => {
     const target = await box(rowsOf(popup).nth(2))
     for (const dy of [0, 6, 12, 18, 22]) await page.mouse.move(target.x + 20, target.y + dy)
     await page.mouse.up()
-    await expect(textsOf(popup)).toHaveText(['surname', 'region', 'id', 'tax'])
+    await expect(textsOf(popup)).toHaveText(['surname', 'region', 'id', 'tax', ''])
     await expect(popup).toHaveCount(1)
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'long')).toBe(
-      `long = Data.read ['surname', 'region', 'id', 'tax', extra, _] on_problems=Report_Warning`,
+      `long = Data.read ['surname', 'region', 'id', 'tax', extra, ''] on_problems=Report_Warning`,
     )
   })
 

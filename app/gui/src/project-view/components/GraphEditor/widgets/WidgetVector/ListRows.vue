@@ -4,6 +4,7 @@
  * that removes it, with "Add item" after the last. An open node and a list's pop-up draw the same.
  */
 import ArgumentRowProvider from '@/components/GraphEditor/ArgumentRowProvider'
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
@@ -61,9 +62,16 @@ if (!inPopup)
 
 /** Only a click on an item is one on the list: the column picker opens on one. */
 function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
   const { target } = event
   if (!(target instanceof Element && target.closest('[data-testid="list-item-content"]')))
     event.stopPropagation()
+}
+
+function press(event: MouseEvent, action: () => void) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  action()
 }
 </script>
 
@@ -81,6 +89,8 @@ function onClick(event: MouseEvent) {
       noAddButton
       :noDragging="noDragging"
       :itemAttributes="itemAttributes"
+      :firstNumber="start + 1"
+      :ignoresClick="isNodeClick"
       :getKey="(ast) => ast.id"
       dragMimeType="application/x-enso-ast-node"
       :toPlainText="Ast.serializeExpression"
@@ -110,11 +120,11 @@ function onClick(event: MouseEvent) {
         type="button"
         class="textButton clickable"
         data-testid="add-list-item"
-        @pointerdown.stop
+        @pointerdown="keepPressUnlessNodeClick"
         @mousedown.prevent
         @keydown.enter.stop
         @keydown.space.stop
-        @click.stop="emit('addItem')"
+        @click="press($event, () => emit('addItem'))"
       >
         <SvgIcon name="vector_add" />Add item
       </button>

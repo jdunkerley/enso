@@ -18,6 +18,7 @@ import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/edi
 import { isTypeDefault } from '$/providers/openedProjects/widgetRegistry/typeDefaults'
 import {
   defaultItemCode,
+  itemLikeOthers,
   vectorElementType,
   vectorItemConfig,
   vectorItemKind,
@@ -34,6 +35,7 @@ import {
   moveItem,
   removeItem,
 } from '@/components/GraphEditor/widgets/WidgetVector/listItems'
+import { isNodeClick } from '@/bindings'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import { PORT_AREA_ATTRIBUTE, REFUSES_EDGES_ATTRIBUTE } from '@/composables/selection'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
@@ -127,7 +129,8 @@ const defaultItem = computed(() => {
   const typed =
     (defaultItemKind.value !== undefined ? kindDefaultCode(defaultItemKind.value) : undefined) ??
     defaultItemCode(itemType.value)
-  return (typed != null ? Ast.parseExpression(typed) : undefined) ?? DEFAULT_ITEM.value
+  const code = typed ?? itemLikeOthers(value.value)
+  return (code != null ? Ast.parseExpression(code) : undefined) ?? DEFAULT_ITEM.value
 })
 
 const addKindImports = useKindImports()
@@ -142,7 +145,16 @@ function handleAddItem() {
 }
 
 function handleRemove(index: number) {
+  const byKeyboard = root.value?.querySelector(':focus-visible') != null
   doEdit((ast) => removeItem(ast, index))
+  // The last item takes the rows with it. (Any other leaves the focus to the next one.)
+  if (byKeyboard)
+    void nextTick(() => document.activeElement === document.body && arrowFocus.focusArrow())
+}
+
+/** Delete and Backspace on a control of the list are not for the node. */
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Delete' || event.key === 'Backspace') event.stopPropagation()
 }
 
 function handleReorder(oldIndex: number, newIndex: number) {
@@ -422,9 +434,10 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     :class="{ widgetParent: !rows, listRows: rows, outermost }"
     data-testid="list"
     v-bind="edgeAttributes"
+    @keydown="onKeydown"
   >
     <template v-if="rows">
-      <div class="head" @click.stop>
+      <div class="head" @click="(e) => !isNodeClick(e) && e.stopPropagation()">
         <span class="chip widgetSingleLine">
           <span class="token">[ … ]</span>
           <ArgumentRowsToggle
@@ -473,6 +486,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         :keepHandlesRoom="argumentRow?.row.value != null"
         :noDragging="popup != null"
         :itemAttributes="itemAttributes"
+        :ignoresClick="isNodeClick"
         :getKey="(ast) => ast.id"
         dragMimeType="application/x-enso-ast-node"
         :toPlainText="Ast.serializeExpression"
