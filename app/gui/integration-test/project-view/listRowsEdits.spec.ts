@@ -169,9 +169,10 @@ test.describe('Edges and lists', () => {
     const target = await node.getAttribute('data-node-id')
     const edge = page.locator(`.GraphEdge[data-target-node-id="${target}"]`)
     await expect(edge).toHaveCount(1)
+    // The end is lifted within 10 px of it.
     const near = await edge.locator('path.io').evaluate((element) => {
       const path = element as unknown as SVGPathElement
-      const point = path.getPointAtLength(path.getTotalLength() - 14)
+      const point = path.getPointAtLength(path.getTotalLength() - 7)
       const { x, y } = point.matrixTransform(path.getScreenCTM()!)
       return { x, y }
     })
@@ -179,6 +180,7 @@ test.describe('Edges and lists', () => {
     await page.mouse.down()
     const at = { x: count.x + count.width / 2, y: count.y + count.height / 2 }
     await page.mouse.move(at.x + 60, at.y - 30, { steps: 4 })
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
     await page.mouse.move(at.x, at.y, { steps: 4 })
     await page.mouse.up()
     await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(0)
@@ -295,6 +297,7 @@ test.describe('Keys and typing in the pop-up', () => {
     `    long = Data.read [${quoted(NAMES)}]
     calls = Data.read [${NESTED}, 'b', 'c', 'd']
     deep = Data.read [[1, 2, 3, 4], 5]
+    lists = Data.read [${Array.from({ length: 12 }, () => '[1, 2]').join(', ')}]
     other = 1
 `,
     {
@@ -302,6 +305,7 @@ test.describe('Keys and typing in the pop-up', () => {
       calls: { x: 0, y: 450 },
       deep: { x: 0, y: 900 },
       other: { x: 700, y: 0 },
+      lists: { x: 0, y: 650 },
     },
   )
 
@@ -333,7 +337,7 @@ test.describe('Keys and typing in the pop-up', () => {
     await page.keyboard.press('Delete')
     await page.keyboard.press('ControlOrMeta+V')
     await page.keyboard.press('ControlOrMeta+A')
-    await expect(locate.graphNode(page)).toHaveCount(4)
+    await expect(locate.graphNode(page)).toHaveCount(5)
     await expect(page.locator('.GraphNode.selected')).toHaveCount(1)
     // Undo and redo are for the pop-up too.
     await page.keyboard.press('ControlOrMeta+Z')
@@ -341,6 +345,16 @@ test.describe('Keys and typing in the pop-up', () => {
     await page.keyboard.press('ControlOrMeta+Shift+Z')
     await expect(rowsOf(popup)).toHaveCount(4)
     await expect(popup).toHaveCount(1)
+  })
+
+  test('an item added to a list of lists is brought into sight', async ({ page, editorPage }) => {
+    await answer(page, 'lists')
+    await arrowOf(nodeAt(editorPage, 'lists')).last().click()
+    const popup = popupOf(page)
+    await expect(popup).toContainText('12 items')
+    await popup.getByTestId('add-list-item').click()
+    await expect(popup).toContainText('13 items')
+    await expect(numbersOf(popup).last()).toBeInViewport()
   })
 
   test('a press outside keeps what was typed', async ({ page, editorPage }) => {

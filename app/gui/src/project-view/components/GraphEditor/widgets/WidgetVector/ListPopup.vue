@@ -76,7 +76,7 @@ async function showFrom(index: number, inSight: number, edge: 'top' | 'bottom') 
   await nextTick()
   // Only the list is scrolled, never what the pop-up is in: `scrollIntoView` would.
   const list = scroller()
-  const row = list?.querySelectorAll('li')[inSight - start.value]
+  const row = list?.querySelectorAll(':scope > li')[inSight - start.value]
   if (!list || !row) return
   const top = row.offsetTop - list.offsetTop
   list.scrollTop = edge === 'top' ? top : top + row.offsetHeight - list.clientHeight + 8

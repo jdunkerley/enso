@@ -564,6 +564,10 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
   of the item's line) or for none (`data-refuses-edges`, on the list): dropped
   on a bracket, the count or a button it would replace the whole list. An empty
   list takes it. See `useGraphHover`.
+- Disconnecting an edge at the count (`disconnectHidden.ts`) does only what the
+  code says by itself, since no widget of the call is there to know its
+  parameters: a named or last argument goes, any other value becomes `_` in its
+  place. It renames nothing, which the drawn call does (`WidgetFunction`).
 - **Edit a list with `listItems.ts`**: `[1,, 2,]` has two items and four slots,
   so an item's index is not its slot in the AST.
 - While the pop-up is open nothing is dragged from or to the node's copy of the

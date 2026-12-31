@@ -30,6 +30,9 @@
 - type Forbidden_Operation
     - Error message:Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any
+- type Ignored_Nothing_Values
+    - Warning column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
+    - to_display_text self -> Standard.Base.Any.Any
 - type Incomparable_Values
     - Error left:Standard.Base.Any.Any right:Standard.Base.Any.Any
     - handle_errors ~function:Standard.Base.Any.Any -> Standard.Base.Any.Any
