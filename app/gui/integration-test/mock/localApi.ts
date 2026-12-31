@@ -80,6 +80,7 @@ const RECENT_LIMIT = 20
 
 const languageServerJsonAddress = { host: '127.0.0.1', port: 1235 }
 const languageServerYdocAddress = { host: '127.0.0.1', port: 1233 }
+const languageServerYdocToken = 'mock-ydoc-token'
 
 const INITIAL_CALLS_OBJECT = {
   getRootDirectory: array<object>(),
@@ -592,6 +593,7 @@ export async function mockLocalApi(page: Page) {
         projectId: params.projectId,
         languageServerJsonAddress,
         languageServerYdocAddress,
+        languageServerYdocToken,
         projectNamespace: 'local',
         projectName: project.metadata.projectName,
         projectNormalizedName: project.metadata.projectNormalizedName,
@@ -929,6 +931,11 @@ export async function mockLocalApi(page: Page) {
       const room = parsedUrl.pathname.substring('/project/'.length)
       const lsChannelName = parsedUrl.searchParams.get('ls')
       const dataChannelName = parsedUrl.searchParams.get('data')
+      // As the real listener does: a socket without the open's token gets nowhere.
+      if (parsedUrl.searchParams.get('token') !== languageServerYdocToken) {
+        void wsRoute.close({ code: 1008, reason: 'no token' })
+        return
+      }
 
       const mockWs = new MockWs(wsRoute)
       const wsDoc = new WSSharedDoc()
