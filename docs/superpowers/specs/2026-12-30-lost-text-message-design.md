@@ -23,16 +23,9 @@ document. An external editor, git and a GUI elsewhere all arrive as a change of
 the file. So there are always two sides: one GUI, and the server that brings in
 the file.
 
-**Two browser tabs on the development server are an exception, by mistake.**
-`y-websocket` passes every update to the other tabs of the same origin, under a
-key without the session (`attachProvider`,
-`app/gui/src/project-view/util/crdt.ts`). A project that is open in both has one
-address, so their documents become one. Tried with two providers: each tab then
-takes the other's session for a new one of its own and starts to rebuild its
-stores, both have the module document of one session, and what one tab types
-reaches the other without going to that tab's server. #1078 keeps such a tree
-sound, but does not see to it that such an edit is saved. The build switches
-this off (`disableBc: true`, with a test). It can also go in before, by itself.
+**Two browser tabs on the development server** do not share a document either.
+They did, by a broadcast of `y-websocket` between the tabs of one origin, which
+`attachProvider` now switches off.
 
 ## What the user sees
 
@@ -194,7 +187,6 @@ answers.
   are missed and the messages without a loss are counted, and have a limit. For
   messages without a collision it is what is measured with these seeds, which
   should be none.
-- **Two providers of one address** do not share a document.
 - **Put it back:** each condition by itself, a change between the message and
   the click, one undo step.
 - **Playwright:** the toast with one line and with many, with and without Put it
