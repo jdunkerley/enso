@@ -295,3 +295,88 @@ test('Without a selection the component is bounded by all the points', async ({
     "filter 'x' (..Between 0 2) . filter 'y' (..Between 1 3)",
   )
 })
+
+const zone = { type: 'Time_Zone', constructor: 'parse', id: 'Europe/London' }
+
+/** Date and time x values, as Enso sends them, and the code of the first two. */
+const TEMPORAL = [
+  {
+    type: 'Date',
+    values: [
+      { year: 2026, month: 1, day: 31 },
+      { year: 2026, month: 2, day: 28 },
+      { year: 2026, month: 12, day: 31 },
+    ],
+    bounds: ['(Date.new 2026 1 31)', '(Date.new 2026 2 28)'],
+  },
+  {
+    type: 'Date_Time',
+    values: [
+      {
+        year: 2026,
+        month: 1,
+        day: 31,
+        hour: 10,
+        minute: 30,
+        second: 0,
+        nanosecond: 123000000,
+        zone,
+      },
+      {
+        year: 2026,
+        month: 2,
+        day: 28,
+        hour: 23,
+        minute: 59,
+        second: 59,
+        nanosecond: 999000500,
+        zone,
+      },
+      { year: 2026, month: 12, day: 31, hour: 0, minute: 0, second: 0, nanosecond: 0, zone },
+    ],
+    bounds: [
+      "(Date_Time.new 2026 1 31 10 30 0 nanosecond=123000000 zone=(Time_Zone.parse 'Europe/London'))",
+      "(Date_Time.new 2026 2 28 23 59 59 nanosecond=999000500 zone=(Time_Zone.parse 'Europe/London'))",
+    ],
+  },
+  {
+    // `Time_Of_Day` is the constructor's type; the column's is `Time`.
+    type: 'Time_Of_Day',
+    values: [
+      { hour: 9, minute: 30, second: 0, nanosecond: 5000000 },
+      { hour: 12, minute: 0, second: 0, nanosecond: 0 },
+      { hour: 23, minute: 59, second: 59, nanosecond: 999000000 },
+    ],
+    bounds: ['(Time_Of_Day.new 9 30 0 nanosecond=5000000)', '(Time_Of_Day.new 12 0 0)'],
+  },
+]
+
+for (const { type, values, bounds } of TEMPORAL) {
+  test(`The component of a selection on ${type} values writes them`, async ({
+    editorPage,
+    page,
+    localApi,
+  }) => {
+    await showScatterplot(page, editorPage, localApi, {
+      ...SCATTER_DATA,
+      data: values.map((x, i) => ({
+        x: { type, constructor: 'new', ...x },
+        y: i + 1,
+        row_number: i,
+      })),
+      x_value_type: type === 'Time_Of_Day' ? 'Time' : type,
+    })
+    await page.getByRole('button', { name: 'Enable Selection' }).click()
+    // Around the first two points.
+    const first = (await page.locator('.scatterPoint').nth(0).boundingBox())!
+    const second = (await page.locator('.scatterPoint').nth(1).boundingBox())!
+    await page.mouse.move(first.x - 8, first.y + first.height + 8)
+    await page.mouse.down()
+    await page.mouse.move(second.x + second.width + 8, second.y - 8, { steps: 5 })
+    await page.mouse.up()
+    await createFromSelection(page).click()
+    expect(await filterCode(page)).toContain(
+      `filter 'x' (..Between ${bounds[0]} ${bounds[1]}) . filter 'y' (..Between 1 2)`,
+    )
+  })
+}

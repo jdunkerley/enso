@@ -304,10 +304,8 @@ function brushNode(
       action(SCATTER_TABLE_ACTIONS, 'brush_filter'),
       series,
       x,
-      minX,
-      maxX,
-      minY,
-      maxY,
+      [minX, maxX],
+      [minY, maxY],
     ),
   )
 }

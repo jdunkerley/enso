@@ -9,6 +9,11 @@ import { defineKeybinds } from '@/util/visualizationBuiltins'
 import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
 import { brushFilterPattern, rowPattern } from './ScatterplotVisualization/scatterNodes'
 import { seriesColors, seriesEntries } from './ScatterplotVisualization/scatterSeries'
+import {
+  temporalBounds,
+  temporalDate,
+  type TemporalValue,
+} from './ScatterplotVisualization/scatterTemporal'
 import type { ToolbarItem } from './toolbar'
 import { findAction, parseVizActions, plainActionToolbar } from './vizActions'
 
@@ -74,7 +79,7 @@ interface Focus {
 }
 
 interface Point {
-  x: number | DateObj | Date
+  x: number | TemporalValue | Date
   y: number
   label?: string
   color?: string
@@ -82,6 +87,8 @@ interface Point {
   size?: number
   series?: string
   row_number: number
+  /** A date or time x as Enso sent it, which the node of a selection is written from. */
+  temporal?: TemporalValue
 }
 
 interface PointsConfiguration {
@@ -108,15 +115,6 @@ interface Color {
   red: number
   green: number
   blue: number
-}
-
-interface DateObj {
-  day?: number
-  month?: number
-  year?: number
-  hour?: number
-  minute?: number
-  second?: number
 }
 </script>
 
@@ -156,17 +154,6 @@ const SHAPE_TO_SYMBOL: Record<string, d3.SymbolType> = {
   triangle: d3.symbolTriangle,
 }
 
-const createDateTime = (x: DateObj) => {
-  const dateTime = new Date()
-  if (x.day != null) dateTime.setDate(x.day)
-  if (x.month != null) dateTime.setMonth(x.month - 1)
-  if (x.year != null) dateTime.setFullYear(x.year)
-  if (x.hour != null) dateTime.setHours(x.hour)
-  if (x.minute != null) dateTime.setMinutes(x.minute)
-  if (x.second != null) dateTime.setSeconds(x.second)
-  return dateTime
-}
-
 const data = computed<Data>(() => {
   let rawData = props.data
   const unfilteredData =
@@ -184,7 +171,10 @@ const data = computed<Data>(() => {
   if (isTimeSeries) {
     data = unfilteredData
       .filter((point) => typeof point.y === 'number' && !Number.isNaN(point.y))
-      .map((point) => ({ ...point, x: createDateTime(point.x as DateObj) }))
+      .map((point) => {
+        const temporal = point.x as TemporalValue
+        return { ...point, x: temporalDate(temporal), temporal }
+      })
   } else {
     data = unfilteredData.filter(
       (point) =>
@@ -634,23 +624,37 @@ const selectedPoints = computed(() => {
   })
 })
 
+/**
+ * The x bounds and the y bounds of the node of the selected points, or of all the points shown with
+ * no selection; `undefined` when there are none to write.
+ */
+const filterBounds = computed(() => {
+  const points = selectedPoints.value ?? getPlotData(data.value)
+  // A series' value that is no number is not drawn, and bounds nothing.
+  const yItems = points.map((d) => d.y).filter((y) => Number.isFinite(y))
+  if (yItems.length === 0) return undefined
+  const y = [Math.min(...yItems), Math.max(...yItems)] as const
+  if (!data.value.isTimeSeries) {
+    const xItems = points.map((d) => d.x as number)
+    return { x: [Math.min(...xItems), Math.max(...xItems)] as const, y }
+  }
+  const code = temporalBounds(points.flatMap((d) => d.temporal ?? []))
+  if (code == null) return undefined
+  const [min, max] = code.map(
+    (text) => (module: Ast.MutableModule) => Ast.parseExpression(text, module)!,
+  )
+  return { x: [min!, max!] as const, y }
+})
+
 const createNewFilterNode = () => {
   const action = brushAction.value
-  if (action == null) return
+  const bounds_ = filterBounds.value
+  if (action == null || bounds_ == null) return
   const seriesLabels = Object.keys(data.value.axis)
     .filter((s) => s != 'x')
     .map((s) => data.value.axis[s as keyof AxesConfiguration].label)
   const xColName = data.value.axis.x.label
-  // With no selection, all the points shown.
-  const points = selectedPoints.value ?? getPlotData(data.value)
-  const xItems = points.map((d) => d.x as number)
-  const minX = Math.min(...xItems)
-  const maxX = Math.max(...xItems)
-  // A series' value that is no number is not drawn, and bounds nothing.
-  const yItems = points.map((d) => d.y).filter((y) => Number.isFinite(y))
-  const minY = Math.min(...yItems)
-  const maxY = Math.max(...yItems)
-  const pattern = brushFilterPattern(action, seriesLabels, xColName, minX, maxX, minY, maxY)
+  const pattern = brushFilterPattern(action, seriesLabels, xColName, bounds_.x, bounds_.y)
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
 
@@ -660,7 +664,7 @@ function createNode(rowNumber: number) {
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
 
-function formatXPoint(x: Date | number | DateObj) {
+function formatXPoint(x: Date | number | TemporalValue) {
   if (data.value.isTimeSeries && x instanceof Date) {
     switch (data.value.x_value_type) {
       case 'Time':
@@ -906,8 +910,9 @@ function useScatterplotVizToolbar() {
         {
           icon: 'add_to_graph_editor',
           title: 'Create component of selected points',
-          // A selection that holds no point has no bounds to filter by.
-          disabled: () => !createNewFilterNodeEnabled.value || selectedPoints.value?.length === 0,
+          // Also with nothing to bound the filter by: an empty selection, or date-times in more
+          // than one zone.
+          disabled: () => !createNewFilterNodeEnabled.value || filterBounds.value == null,
           onClick: createNewFilterNode,
         } satisfies ToolbarItem,
       ]

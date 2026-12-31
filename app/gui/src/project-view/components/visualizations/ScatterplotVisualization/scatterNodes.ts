@@ -4,7 +4,7 @@
  * `../__tests__/vizNodeTextSnapshot.test.ts`.
  */
 import type { Pattern } from '@/util/ast/match'
-import { actionPattern, chainPattern, type VizAction } from '../vizActions'
+import { actionPattern, chainPattern, type ActionScalar, type VizAction } from '../vizActions'
 
 /**
  * The node filtering the x column to `minX..maxX` and each series to `minY..maxY`: the `brush_filter`
@@ -14,10 +14,8 @@ export function brushFilterPattern(
   action: VizAction,
   series: string[],
   xColName: string,
-  minX: number,
-  maxX: number,
-  minY: number,
-  maxY: number,
+  [minX, maxX]: readonly [ActionScalar, ActionScalar],
+  [minY, maxY]: readonly [number, number],
 ): Pattern | undefined {
   return chainPattern([
     { template: action.template, values: { column: xColName, min: minX, max: maxX } },
