@@ -13,8 +13,8 @@ max_columns = 250
 ## ---
    private: true
    ---
-   The rows of a page the IDE asks for (`cacheBlockSize` in its
-   AgGridTableView.vue), and the most rows a longer list sends with its view.
+   The rows of a page the IDE asks for: must be the same as `cacheBlockSize` in
+   its AgGridTableView.vue. A list no longer than this is sent whole.
 server_page_rows = 1000
 
 ## The JSON array of the first `count` values, each rendered.
@@ -200,9 +200,11 @@ error_json (message : Text) -> Text = '{"kind":"error","error":' + message.to_js
    private: true
    ---
    A page of the server-side rows: `index` holds each row's number (in the
-   table before sorting and filtering), `data` one JSON array per column.
-rows_page_json (row_count : Integer) (index : Text) (data : Vector Text) -> Text =
-    '{"row_count":' + row_count.to_text + ',"index":' + index + ',"data":[' + (data.join ",") + ']}'
+   table before sorting and filtering), `data` one JSON array per column, and
+   `version_hash` the version of the value the rows are of, as in its view: the
+   IDE leaves out the rows of a value it no longer shows.
+rows_page_json (row_count : Integer) (index : Text) (data : Vector Text) (version_hash : Text) -> Text =
+    '{"row_count":' + row_count.to_text + ',"index":' + index + ',"data":[' + (data.join ",") + '],"version_hash":' + version_hash.to_json + '}'
 
 ## ---
    private: true

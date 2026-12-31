@@ -2,11 +2,13 @@ from Standard.Base import all
 import Standard.Base.Network.Email.Email_Send_Response.Send_Response
 
 import project.Internal.Columns_Source.Columns_Source
-import project.Internal.List_Source.List_Source
-import project.Internal.View_Source.View_Source
+import project.Internal.List_Source
 import project.Internal.View_Json
+import project.Internal.View_Source.View_Source
 import project.Viz_Column_Kind.Viz_Column_Kind
 import project.Viz_Cell.Viz_Cell
+
+polyglot java import org.enso.base.cache.ListVersion
 
 ## ---
    private: true
@@ -216,15 +218,17 @@ Viz_Table.from (that:Any) = Viz_Table.from_view (_-> View_Json.value_view that)
 ## ---
    private: true
    ---
-Viz_Table.from (that:Vector) = _list_view that that
+Viz_Table.from (that:Vector) = _list_table that that
 
 ## ---
    private: true
    ---
-Viz_Table.from (that:Array) = _list_view that.to_vector that
+Viz_Table.from (that:Array) = _list_table that.to_vector that
 
-private _list_view (list : Vector) identity -> Viz_Table =
-    Viz_Table.from_source (List_Source.Value (Warning.clear list) (Warning.clear identity))
+## The table of a `list` made from `value`, or `value` itself.
+private _list_table (list : Vector) value -> Viz_Table =
+    # Twice: see `ListVersion`.
+    Viz_Table.from_source (List_Source.list_source list (ListVersion.of value value))
 
 ## ---
    private: true

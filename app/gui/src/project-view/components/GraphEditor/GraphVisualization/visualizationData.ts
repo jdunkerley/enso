@@ -112,6 +112,13 @@ export function useVisualizationData({
     },
   )
 
+  const canExecuteExpression = computed(() => {
+    const source = toValue(dataSource)
+    return (
+      source?.type === 'node' && !source.preview && !graph.isFrameBodyNode(source.nodeId as NodeId)
+    )
+  })
+
   const executeExpression = async (
     expressionFunction: (nodeIdentifier: string) => Ast.Owned<Ast.Expression>,
     timeoutMs?: number | null,
@@ -390,6 +397,7 @@ export function useVisualizationData({
       (toolbarDefinition.value = definition),
     visualizationDefinedToolbar: computed(() => toValue(toolbarDefinition.value)),
     toolbarOverlay,
+    canExecuteExpression,
     executeExpression,
   }
 }

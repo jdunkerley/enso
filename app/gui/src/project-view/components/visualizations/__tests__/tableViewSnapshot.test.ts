@@ -102,6 +102,7 @@ function viewSnapshot(name: string) {
     columns: describeColumns(view.columnDefs, view.rowData ?? view.firstRows, created),
     rowData: view.rowData === undefined ? 'unchanged (server-side rows)' : plain(view.rowData),
     firstRows: plain(view.firstRows),
+    isTruncated: view.isTruncated,
     rowCount: view.rowCount,
     showRowCount: view.showRowCount,
     numberGrouping: Object.fromEntries(

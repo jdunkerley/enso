@@ -18,7 +18,7 @@
 - max_columns -> Standard.Base.Any.Any
 - max_inline_cells -> Standard.Base.Any.Any
 - missing_cell -> Standard.Base.Any.Any
-- rows_page_json row_count:Standard.Base.Data.Numbers.Integer index:Standard.Base.Data.Text.Text data:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text) -> Standard.Base.Data.Text.Text
+- rows_page_json row_count:Standard.Base.Data.Numbers.Integer index:Standard.Base.Data.Text.Text data:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text) version_hash:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text
 - server_page_rows -> Standard.Base.Any.Any
 - table_view viz:Standard.Visualization.Viz_Table.Viz_Table view:Standard.Visualization.Internal.View_Json.Table_View -> Standard.Base.Data.Text.Text
 - value_json value:Standard.Base.Any.Any -> Standard.Base.Data.Text.Text

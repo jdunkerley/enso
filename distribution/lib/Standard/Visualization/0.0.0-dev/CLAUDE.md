@@ -58,10 +58,12 @@ components and workflows should not.
   `app/gui/src/project-view/components/visualizations/TableVisualization/tableView.ts`.
 - `src/Internal/List_Source.enso` — the view of a vector or array. Up to
   `View_Json.server_page_rows` items are sent whole. A longer list sends its
-  first rows and is paged and sorted here (`server_rows`), whatever the row
-  limit; it has no filters, as its columns have no value type. Note [A Long List
-  Is Known By Identity] says how its order is kept from page to page. A
-  dictionary, hashset or `JS_Object` still sends only `max_rows` entries.
+  first `max_rows` rows (a page at least) and is paged and sorted here
+  (`server_rows`); it has no filters, as its columns have no value type. The row
+  limit counts only where the GUI has no pages: a preview, a function frame.
+  Note [A Long List Is Known By Its Version] says how its order is kept from
+  page to page without keeping the list. A dictionary, hashset or `JS_Object`
+  still sends only `max_rows` entries.
 - `src/Geo_Map.enso`, `src/Scatter_Plot.enso` — per-visualization preprocessors.
 - `visualizations/Geo_Map.vue` — the Geo Map view, shipped by this library
   (`Id.Library "Standard.Visualization" "Geo Map"`; no longer in the GUI). Its
@@ -194,9 +196,12 @@ until the user sorts) and `options` (`status_bar`). A link action is an explicit
 template: `{{#field}}` (a number when it is a decimal numeral), `{{@field}}` (as
 it is), `{{#index}}` (the row number). A cell is `null`, a boolean, a finite
 number, text, or an object starting with `_display_text_`; `{"_missing_":true}`
-is a cell its row lacks. A row page is `{"row_count","index","data"}`; distinct
-values `{"values"}`. Changing it means regenerating the goldens and keeping the
-GUI snapshot (`__tests__/tableViewSnapshot.test.ts`) unchanged.
+is a cell its row lacks. A row page is
+`{"row_count","index","data","version_hash"}`, the version that of the value
+paged: the GUI leaves out a page whose version is not its view's (the node ran
+again meanwhile); distinct values `{"values"}`. Changing it means regenerating
+the goldens and keeping the GUI snapshot (`__tests__/tableViewSnapshot.test.ts`)
+unchanged.
 
 ## How the GUI reaches this library
 
