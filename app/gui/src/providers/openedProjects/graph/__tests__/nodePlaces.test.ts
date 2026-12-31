@@ -349,6 +349,21 @@ describe('saved sizes', () => {
     expect(setup({ ...node, bare: new Vec2(140, 32) }, c).x('c')).toBe(130)
   })
 
+  test('the same when its row is measured after the first picture, and the frame later', async () => {
+    const c = { id: id('c'), home: home(130, 0) }
+    const { update, x, y } = setup(
+      { ...COLUMN[0]!, ...UNMEASURED, cached: saved(182) },
+      COLUMN[1]!,
+      c,
+    )
+    expect(x('c')).toBe(230)
+    await update('a', { bare: new Vec2(140, 32) })
+    expect(x('c')).toBe(130)
+    expect(y('b')).toBe(214)
+    await update('a', { frame: new Vec2(200, 90), isMeasured: true })
+    expect(y('b')).toBe(122)
+  })
+
   test('the metadata of a visualization counts, not a size saved with it', () => {
     const cached = saved(900)
     const { y } = setup(

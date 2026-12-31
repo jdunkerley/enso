@@ -237,6 +237,38 @@ describe('what is written', () => {
     expect(ctx.store.canSaveSizes).toBe(true)
   })
 
+  test('nothing when only the run of the method that was left has ended', async () => {
+    const ctx = await setup(COLUMN)
+    ctx.endRun(false)
+    expect(ctx.store.canSaveSizes).toBe(false)
+    // The engine works on it.
+    for (const { innerExpr } of ctx.store.db.nodeIdToNode.values())
+      ctx.registry.db.set(innerExpr.externalId, {
+        typeInfo: undefined,
+        methodCall: undefined,
+        payload: { type: 'Pending' },
+        profilingInfo: [],
+        evaluationId: 1,
+      })
+    ctx.endRun(false)
+    expect(ctx.store.canSaveSizes).toBe(false)
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(true)
+  })
+
+  test('a height that the user gives a line of a frame', async () => {
+    const before = await setup(COLUMN)
+    await before.toggle('a', true)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    await ctx.rest()
+    await ctx.step(() => {
+      ctx.store.setNodeHeight(ctx.nodeId('aBody'), 120)
+      ctx.bodySize.a = new Vec2(ROW.x, 120)
+    })
+    expect(ctx.store.canSaveSizes).toBe(true)
+    expect(ctx.cached().a?.openSize).toEqual(extentOf(ctx, 'a'))
+  })
+
   test.each(['b', 'a', 'aBody'] as const)(
     'nothing when %s is selected and shows more; nothing moves either',
     async (name) => {

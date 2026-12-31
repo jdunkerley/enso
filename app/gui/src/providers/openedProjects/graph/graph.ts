@@ -913,6 +913,8 @@ export function createGraphStore(
     beforeFrameResized(id: NodeId, size: { width: number; height: number } | undefined): void
     /** Rows of these nodes are about to be opened or closed; `inRows`: whether they are in rows then. */
     beforeRowsChanged(ids: readonly NodeId[], inRows: boolean): void
+    /** The user is about to give a node another height. */
+    beforeHeightChanged(): void
     /** The batch of an edit has ended: the nodes are drawn where it leaves them. */
     edited(): void
     moduleUpdated(update: Ast.ModuleUpdate): void
@@ -1083,6 +1085,7 @@ export function createGraphStore(
       beforeFrameCreated: (_, edit) => saveLostPlaces(edit),
       beforeFrameResized: () => saveLostPlaces(),
       beforeRowsChanged: () => saveLostPlaces(),
+      beforeHeightChanged: () => saveLostPlaces(),
       edited() {},
       moduleUpdated(update) {
         // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
@@ -1130,7 +1133,17 @@ export function createGraphStore(
       ranAt.value = undefined
       hasEdited.value = false
     })
-    const ended = () => void (ranAt.value ??= Date.now())
+    // The engine does not say what it ran: it may be the method that was left, still running then.
+    const hasValues = () => {
+      for (const { innerExpr } of db.nodeIdToNode.values()) {
+        const type = db.getExpressionInfo(innerExpr.externalId)?.payload.type
+        if (type != null && type !== 'Pending') return true
+      }
+      return false
+    }
+    const ended = () => {
+      if (hasValues()) ranAt.value ??= Date.now()
+    }
     const context = proj.executionContext
     context.on('executionComplete', ended)
     context.on('executionFailed', ended)
@@ -1388,6 +1401,10 @@ export function createGraphStore(
         const frame = frames.frameExtent(id, undefined, { ...SETTLED, userSize })
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
+      beforeHeightChanged() {
+        hasEdited.value = true
+        saveLostPlaces()
+      },
       beforeRowsChanged(ids, inRows) {
         hasEdited.value = true
         saveLostPlaces()
@@ -1594,7 +1611,7 @@ export function createGraphStore(
       },
       (metadata) =>
         module.batchEdits(() => {
-          saveLostPlaces()
+          layoutRules.beforeHeightChanged()
           const pos = positionOf(metadata)
           if (pos && pos.h !== height)
             metadata.set('position', normalizePosition({ ...pos, h: height }))

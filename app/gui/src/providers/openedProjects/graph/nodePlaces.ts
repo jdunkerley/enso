@@ -194,7 +194,11 @@ export function useNodePlaces(
       const { id, bare, vis, frame, rows, isMeasured, isChanging, savedSize } = node
       const last = used.get(id)
       // Not measured (any more, when it was away): as it was last.
-      if (!isMeasured && last?.savedSize === savedSize && isKnown(last)) continue
+      if (!isMeasured && last?.savedSize === savedSize && isKnown(last)) {
+        // But for its row, if that is measured before the rest.
+        if (last.isCached && bare) used.set(id, { ...last, ...(savedSizeOf(node) ?? { bare }) })
+        continue
+      }
       const saved = isMeasured || (last && isKnown(last)) ? undefined : savedSizeOf(node)
       if (saved) {
         used.set(id, { ...saved, savedSize, isCached: true })

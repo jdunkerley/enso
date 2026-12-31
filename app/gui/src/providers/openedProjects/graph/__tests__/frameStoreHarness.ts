@@ -139,8 +139,19 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     eid,
     nodeId,
     executionContext,
-    /** The engine has run the method. */
-    endRun: () => runEvents.emit('executionComplete', []),
+    /** The engine has run a method: this one, whose nodes have values then, or another. */
+    endRun: (ofThisMethod = true) => {
+      if (ofThisMethod)
+        for (const { innerExpr } of store.db.nodeIdToNode.values())
+          registry.db.set(innerExpr.externalId, {
+            typeInfo: undefined,
+            methodCall: undefined,
+            payload: { type: 'Value' },
+            profilingInfo: [],
+            evaluationId: 1,
+          })
+      runEvents.emit('executionComplete', [])
+    },
     registry,
     scope,
     ordinaryErrors,
