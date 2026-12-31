@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [A type name that does not fit in a visualization's toolbar is no longer cut
+  short: it is hidden, and shown when the pointer is over its place.][NNNN]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -702,6 +704,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
