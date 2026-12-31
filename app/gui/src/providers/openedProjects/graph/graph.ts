@@ -1122,13 +1122,15 @@ export function createGraphStore(
 
   /** Whether the engine has run the method, and whether the user has edited it, since it was opened. */
   function useMethodState() {
-    const [hasRun, hasEdited] = [ref(false), ref(false)]
+    /** When its first run ended. */
+    const ranAt = ref<number>()
+    const hasEdited = ref(false)
     const top = () => proj.executionContext.getStackTop()
     watch(top, () => {
-      hasRun.value = false
+      ranAt.value = undefined
       hasEdited.value = false
     })
-    const ended = () => void (hasRun.value = true)
+    const ended = () => void (ranAt.value ??= Date.now())
     const context = proj.executionContext
     context.on('executionComplete', ended)
     context.on('executionFailed', ended)
@@ -1142,7 +1144,7 @@ export function createGraphStore(
       () => top() === first && ended(),
       () => {},
     )
-    return { hasRun, hasEdited }
+    return { ranAt, hasEdited }
   }
 
   /**
@@ -1207,13 +1209,13 @@ export function createGraphStore(
     // Before the first layout, which reads it.
     const sizes = useRowSizes()
     unselectedSizeOf = sizes.unselectedSize
-    const { hasRun, hasEdited } = useMethodState()
-    const canSaveSizes = computed(() => hasRun.value || hasEdited.value)
-    const places = useNodePlaces(
-      nodesToDerive,
-      (places) => db.setPlaces(places),
-      (measuredAt) => !hasEdited.value && (!hasRun.value || Date.now() - measuredAt <= ARRIVAL_MS),
-    )
+    const { ranAt, hasEdited } = useMethodState()
+    const canSaveSizes = computed(() => ranAt.value != null || hasEdited.value)
+    /** Whether nodes may still grow for what the engine answered, all measured first at `measuredAt`. */
+    const isArriving = (measuredAt: number) =>
+      !hasEdited.value &&
+      (ranAt.value == null || Date.now() - Math.max(measuredAt, ranAt.value) <= ARRIVAL_MS)
+    const places = useNodePlaces(nodesToDerive, (places) => db.setPlaces(places), isArriving)
 
     function* nodesToDerive(): Generator<PlacesNode> {
       for (const [id, node] of db.nodeIdToNode.entries()) {

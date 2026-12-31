@@ -363,9 +363,9 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   pushed: solving again would take the saved places for the grown size, and the
   nodes would jump back under it.
 - While nodes arrive, growth is not a change since: rows and widgets fill in as
-  the engine answers, into the sizes they were saved with. So until the method
-  has run, and 5 seconds have passed since all was measured first, or until the
-  user edits the method, it is solved again for every change of size.
+  the engine answers, into the sizes they were saved with. So it is solved again
+  for every change of size until 5 seconds after the method's first run ended
+  and all was measured, or until the user edits the method.
 - So two clients that measured in another order can hold different homes. Each
   writes homes that draw what it shows, and the first to write decides.
 - The first layout edit writes the solved values of all unmarked nodes, marked,

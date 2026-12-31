@@ -175,11 +175,14 @@ test('rows of an old method that fill in as the engine answers move nothing; lat
   // While the method has not run, however long that takes.
   await grow(64)
   await vi.advanceTimersByTimeAsync(60_000)
-  await grow(92)
+  await grow(108)
   expect(ctx.drawn('n').y).toBe(130)
   ctx.endRun()
   await grow(120)
   expect(ctx.drawn('n').y).toBe(130)
+  await vi.advanceTimersByTimeAsync(5000)
+  // A later run changes nothing about that.
+  ctx.endRun()
   await grow(148)
   expect(ctx.drawn('n').y).toBe(158)
   expect(ctx.saved()).toEqual(today.saved())
@@ -194,6 +197,8 @@ test('nor do they when the method has run before they are filled in', async () =
   const ctx = setupHomes({}, { from: today.module.doc })
   onTestFinished(() => ctx.scope.stop())
   ctx.endRun()
+  // The project is in a tab that is not shown: its nodes are drawn later.
+  await vi.advanceTimersByTimeAsync(10_000)
   for (const height of [64, 92, 120]) {
     ctx.rowsSize.b = new Vec2(200, height)
     await ctx.settle()
