@@ -84,6 +84,7 @@ interface PlaceholderOverrides {
   readonly versionOnCloseWarning: [title: string, warning: string]
   readonly localVersionsNotEnabled: [repository: string]
   readonly localVersionsOptedOut: [repository: string]
+  readonly aboutSetting: [setting: string]
   readonly localVersionsEnabled: [repository: string]
   readonly secretsDeleteActionText: [name: string]
   readonly secretsLoadFailed: [reason: string]

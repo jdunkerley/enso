@@ -22,9 +22,8 @@ const { getText } = useText()
 
 const isEditable = computed(() => settingsValue(data.editable ?? true, context.value))
 const hidden = computed(() => settingsValue(data.hidden ?? false, context.value))
-const description = computed(() =>
-  data.descriptionId != null ? getText(data.descriptionId) : undefined,
-)
+/** The input's explanation, behind its (i). */
+const help = computed(() => (data.descriptionId != null ? getText(data.descriptionId) : undefined))
 const comboBox = computed(() =>
   data.type === 'comboBox' ? settingsValue(data.comboBox, context.value) : undefined,
 )
@@ -35,7 +34,7 @@ const comboBox = computed(() =>
     v-if="comboBox != null"
     :name="data.name"
     :label="getText(data.nameId)"
-    :description="description"
+    :help="help"
     :items="comboBox.items"
     :toOptionText="comboBox.optionText"
   >
@@ -51,7 +50,7 @@ const comboBox = computed(() =>
     :label="getText(data.nameId)"
     :hidden="hidden"
     :autocomplete="data.autoComplete"
-    :description="description"
+    :help="help"
   />
   <Input
     v-else
@@ -62,6 +61,6 @@ const comboBox = computed(() =>
     :label="getText(data.nameId)"
     :hidden="hidden"
     :autocomplete="data.autoComplete"
-    :description="description"
+    :help="help"
   />
 </template>
