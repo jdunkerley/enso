@@ -861,10 +861,16 @@ const EMPTY_BLOB = /^(?:e69de29bb2d1d643|473a0f4c3be8a936)/
  *
  * With `movedTo`, where the project's files are now, they are compared with those there, under the
  * attributes of their new place. The number of git calls does not grow with the number of files.
+ * `env` names the index to read, when it is not the repository's.
  */
-async function stagedState(repoRoot: string, relative: string, movedTo?: string): Promise<Staged> {
-  const run = (args: readonly string[], input?: string) =>
-    runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
+async function stagedState(
+  repoRoot: string,
+  relative: string,
+  movedTo?: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<Staged> {
+  const run = (args: readonly string[]) =>
+    runGit(repoRoot, args, { queueKey: repoRoot, ...(env != null ? { env } : {}) })
   const split = (output: string) => output.split('\0').filter((field) => field !== '')
   const pathspecs = projectPathspecs(relative)
   const cached = ['diff', '--cached', '--no-renames', '-z']
@@ -898,7 +904,7 @@ async function stagedState(repoRoot: string, relative: string, movedTo?: string)
 
   const changed =
     movedTo == null ?
-      await editedSinceStaged(repoRoot, candidates)
+      await editedSinceStaged(repoRoot, candidates, env)
     : await differingAt(repoRoot, relative, movedTo, candidates)
   if (changed.length === 0) return { held: [], any }
 
@@ -938,6 +944,7 @@ async function hashFiles(repoRoot: string, paths: readonly string[]): Promise<st
 async function editedSinceStaged(
   repoRoot: string,
   staged: ReadonlyMap<string, string>,
+  env: Readonly<Record<string, string>> | undefined,
 ): Promise<string[]> {
   const changed: string[] = []
   const binary: string[] = []
@@ -957,7 +964,7 @@ async function editedSinceStaged(
           '--',
           ...batch.map(literal),
         ],
-        { queueKey: repoRoot },
+        { queueKey: repoRoot, ...(env != null ? { env } : {}) },
       )
     ).split('\0')
     for (let i = 0; i < fields.length; i++) {
@@ -1904,8 +1911,12 @@ export class LocalVersioning {
    * failure is ignored.
    */
   private maintain(repoRoot: string): void {
-    const args = [...AUTOMATIC, 'gc', '--auto', '--quiet']
-    void exclusive(repoRoot, () => runGit(repoRoot, args, { queueKey: repoRoot })).catch(() => {})
+    const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+    void exclusive(repoRoot, async () => {
+      // `git commit` starts none where this is off; `gc --auto` does not look. Unset: exit 1.
+      const auto = await run(['config', '--bool', 'maintenance.auto']).catch(() => '')
+      if (auto.trim() !== 'false') await run([...AUTOMATIC, 'gc', '--auto', '--quiet'])
+    }).catch(() => {})
   }
 
   /**
@@ -1968,12 +1979,24 @@ export class LocalVersioning {
       }
       if (toAdd.length === 0) return { id: null }
 
+      // The check for what is staged and the version are both made from one copy of the index:
+      // what is staged after it is taken is the user's, and stays.
+      const copy = path.join(directory, 'index')
+      const indexFile = await indexPath(repoRoot)
+      const env = { GIT_INDEX_FILE: copy }
+      const takeIndex = async () => {
+        await copyIndex(indexFile, copy)
+        return readIndex(copy)
+      }
+      let content = await takeIndex()
+
       let staged = false
       const moving: string[] = []
       for (const [i, relative] of allRelatives.entries()) {
         if (!toAdd.includes(relative)) continue
         const movedFrom = i === 0 && movedTo != null
-        const state = await stagedState(repoRoot, relative, movedFrom ? movedTo : undefined)
+        const newPlace = movedFrom ? movedTo : undefined
+        const state = await stagedState(repoRoot, relative, newPlace, env)
         staged ||= state.any
         // A move cannot be refused: it has happened. The staged copies get a version of their own.
         if (movedFrom) moving.push(...state.held)
@@ -1985,15 +2008,12 @@ export class LocalVersioning {
       if (moving.length > 0) {
         await commitStaged(repoRoot, moving.map(literal), [STAGED_COPY_MESSAGE])
         ;[parent, parentTree] = await head()
+        content = await takeIndex()
       }
 
-      // Everything from here on is staged in a copy of the index. It starts as the index is, so
-      // that what only the index says (a file added despite an ignore rule, a mode) is saved.
-      const copy = path.join(directory, 'index')
-      const indexFile = await indexPath(repoRoot)
-      await copyIndex(indexFile, copy)
-      const read: IndexRead = { file: indexFile, content: await readIndex(copy) }
-      const env = { GIT_INDEX_FILE: copy }
+      // Everything from here on is staged in the copy. It starts as the index is, so that what
+      // only the index says (a file added despite an ignore rule, a mode) is saved.
+      const read: IndexRead = { file: indexFile, content }
       const index = (args: readonly string[], input?: string) =>
         runGit(repoRoot, args, {
           queueKey: repoRoot,

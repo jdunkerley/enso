@@ -670,6 +670,63 @@ describe('what the user does with git while a version is saved', () => {
   })
 })
 
+describe('a repository set up in less usual ways', () => {
+  test('keeps its split index whole through a save and a move out', async () => {
+    await withRepo(async (root, versioning, a) => {
+      for (const [key, value] of [
+        ['core.splitIndex', 'true'],
+        ['splitIndex.maxPercentChange', '0'],
+        ['splitIndex.sharedIndexExpire', 'now'],
+      ]) {
+        await git(root, 'config', key!, value!)
+      }
+      await git(root, 'update-index', '--split-index')
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      await save(versioning, a)
+      expect(await git(root, 'ls-files')).toContain('A/x.txt')
+      const outside = path.join(path.dirname(root), 'A')
+      await fs.rename(a, outside)
+      await versioning.commitMove(a, outside, 'Moved')
+      expect(await git(root, 'ls-files')).toContain('B/y.txt')
+    })
+  })
+
+  test('keeps a copy staged, and edited again, while the save is at work', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'new.txt': 'new\n' })
+      let checked = false
+      // Just after the check of what is staged.
+      const afterTheCheck = (args: readonly string[]) => {
+        if (checked) return true
+        checked = args.includes('diff') && args.includes('--cached')
+        return false
+      }
+      await justBefore(
+        afterTheCheck,
+        () => stageThenEdit(root, 'A/x.txt'),
+        async () => {
+          await save(versioning, a).catch(() => {})
+        },
+      )
+      expect(await git(root, 'show', ':A/x.txt')).toBe('staged')
+    })
+  })
+
+  test('is not packed where automatic maintenance is turned off', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'maintenance.auto', 'false')
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      vi.mocked(runGit).mockClear()
+      await save(versioning, a)
+      const calls = () => vi.mocked(runGit).mock.calls.map(([, args]) => args)
+      await vi.waitFor(() => expect(calls().flat()).toContain('maintenance.auto'))
+      // Queued behind the maintenance.
+      await versioning.status(a)
+      expect(calls().flat()).not.toContain('gc')
+    })
+  })
+})
+
 describe('after a save', () => {
   test('git is let pack the repository, and its failure is ignored', async () => {
     await withRepo(async (_root, versioning, a) => {

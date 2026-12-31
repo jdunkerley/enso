@@ -1125,6 +1125,10 @@ new one as an alias (`will not add file alias`). So (#641):
   out of git, a staged mode) is saved as told. A save cut off or failing before
   the commit leaves nothing staged. It is not committed while another git holds
   the index (`assertIndexFree`).
+- The check for what is staged and the version are made from one copy of the
+  index, so what is staged after it was taken stays the user's. Every call on a
+  temporary index writes it whole (`ON_ANOTHER_INDEX` in `git.ts`): with
+  `core.splitIndex` it could delete the shared file the real index needs.
 - **After the commit the index follows `HEAD`** (`followHead`), for the
   project's paths, and only in entries that still are what the save read: what
   the user staged or committed meanwhile stays. The new index is made from a
@@ -1135,7 +1139,8 @@ new one as an alias (`will not add file alias`). So (#641):
 - The user's git at work (`HEAD` moved, or the index locked) makes a save try
   once more (`GitBusyError`).
 - After a save `git gc --auto` runs under the repository's lock, unawaited
-  (`maintain`): `commit-tree` starts no maintenance.
+  (`maintain`): `commit-tree` starts no maintenance. Not where
+  `maintenance.auto` is false.
 - `commitStaged` commits entries of the real index over `HEAD`, through a
   temporary index: moves out, restored versions, and the staged copies kept
   before a move. Index entries go from one git call to the next as bytes
@@ -1187,6 +1192,11 @@ at the first failure, not the ones after it.
 - The check for older ignore rules reads each `.gitignore` of the version with
   the filters the attributes give it now: a `.gitattributes` in that version
   which changes how `.gitignore` itself is checked out is not seen.
+- While a save runs: a file staged below a path that the save records as a file,
+  and a switch to another branch at the same commit, are not seen (`git commit`
+  has the same window for the switch).
+- A staged submodule commit that differs from the checked-out one is not kept.
+- A crash in the instant `index.lock` is held leaves the lock, as git would.
 
 ## Engine logs (`src/engineLogs/`)
 
