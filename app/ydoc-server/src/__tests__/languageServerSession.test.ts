@@ -390,7 +390,7 @@ describe('Edits made at the same time', () => {
     },
   )
 
-  test('by one person, as an edit that was refused is taken back', async () => {
+  test('by one person, after an edit that was refused: both are kept', async () => {
     const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
@@ -398,15 +398,18 @@ describe('Edits made at the same time', () => {
     session = gui.session
     const module = new Ast.MutableModule(gui.guiDoc)
     // The session opens the file again, which has the text from before; the next edit arrives first.
-    ls.state.failNextEdit = true
+    ls.state.failNextEdits = 1
     module.syncToCode(method(EXTRACTED))
     gui.deliver()
-    module.syncToCode(method('b = bar 2\n    x = foo b'))
+    const both = method('b = bar 2\n    x = foo b')
+    module.syncToCode(both)
     gui.deliver()
-    await vi.waitFor(() => expect(repaired).toHaveBeenCalled())
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(both))
+    expect(repaired).not.toHaveBeenCalled()
 
     const serverDoc = session.model.modules.get('Main.enso')!
     Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    expect(module.root()!.code()).toBe(both)
     module.syncToCode(method('later = 2'))
     gui.deliver()
     await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))

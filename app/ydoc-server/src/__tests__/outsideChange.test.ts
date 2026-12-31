@@ -32,8 +32,8 @@ function textServer(content: string) {
   let known = content
   let autoSave: ReturnType<typeof setTimeout> | undefined
   let settling: ReturnType<typeof setTimeout> | undefined
-  let held: (() => void)[] = []
-  let waitingReads: (() => void)[] = []
+  const held: (() => void)[] = []
+  const waitingReads: (() => void)[] = []
   const rejected: string[] = []
   let channel: YjsChannel<string> | undefined
   const notify = (method: string, params: object) =>
