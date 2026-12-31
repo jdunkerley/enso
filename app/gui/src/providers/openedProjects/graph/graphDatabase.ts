@@ -1124,6 +1124,9 @@ export class GraphDb {
         if (newPos && newPosVec) this.lastPlaces.arrived(nodeId, newPos)
         const place = newPosVec ?? scenePositionFromMetadata(backTo)
         if (place) node.home = newPosVec ? newPos : backTo
+        // Its first placing is undone: it pushes nothing any more. It stays where it is drawn, though: placed
+        // again by itself, that would be saved, and the redo could not bring its own place back.
+        else if (this.savesHomes && !newPos && !this.lastPlaces.lost(nodeId)) node.home = undefined
         if (place && !this.savesHomes) this.setPlace(nodeId, node, place)
       }
       // The height is saved in the position: with no position (an undo of the first resize of a line

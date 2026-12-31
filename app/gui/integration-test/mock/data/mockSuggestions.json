@@ -1965,5 +1965,41 @@
     "isStatic": false,
     "documentation": " ---\nprivate: true\n---",
     "annotations": []
+  },
+  {
+    "type": "method",
+    "module": "Standard.Base.Data.Vector",
+    "name": "arrange",
+    "arguments": [
+      {
+        "name": "self",
+        "reprType": "Standard.Base.Data.Vector.Vector",
+        "isSuspended": false,
+        "hasDefault": false,
+        "defaultValue": null,
+        "tagValues": null
+      },
+      {
+        "name": "on",
+        "reprType": "((item : Standard.Base.Any.Any) -> Standard.Base.Any.Any) | Standard.Base.Nothing.Nothing",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Nothing",
+        "tagValues": null
+      },
+      {
+        "name": "by",
+        "reprType": "(Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering | Standard.Base.Nothing.Nothing)) | Standard.Base.Nothing.Nothing",
+        "isSuspended": false,
+        "hasDefault": true,
+        "defaultValue": "Nothing",
+        "tagValues": null
+      }
+    ],
+    "selfType": "Standard.Base.Data.Vector.Vector",
+    "returnType": "Standard.Base.Data.Vector.Vector",
+    "isStatic": false,
+    "documentation": " ---\nprivate: true\n---",
+    "annotations": []
   }
 ]
