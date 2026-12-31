@@ -45,6 +45,8 @@ export interface UseVisualizationDataOptions {
   selectedVis: ToValue<Opt<VisualizationIdentifier>>
   typeinfo: ToValue<TypeInfo | undefined>
   dataSource: ToValue<VisualizationDataSource | RawDataSource | undefined>
+  /** Whether the visualization is on screen. */
+  shown: ToValue<boolean>
 }
 
 /**
@@ -59,6 +61,7 @@ export function useVisualizationData({
   selectedVis,
   dataSource,
   typeinfo,
+  shown,
 }: UseVisualizationDataOptions) {
   const visPreprocessor = ref(DEFAULT_VISUALIZATION_CONFIGURATION)
   const vueError = ref<Error>()
@@ -162,7 +165,8 @@ export function useVisualizationData({
     }),
     true,
   )
-  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig, true)
+  const { data: nodeVisualizationData, pending: refreshing } =
+    projectStore.useLatestVisualizationData(nodeVisualizationConfig, true)
 
   // When a node visualization switches preprocessors, the old payload can remain visible until the
   // new attachment starts producing updates. Keep the visualization in loading state during that gap.
@@ -265,9 +269,25 @@ export function useVisualizationData({
     visPreprocessor.value = { visualizationModule, expression, positionalArgumentsExpressions }
   }
 
+  /** Ask as the visualization does when it is first shown. */
   function switchToDefaultPreprocessor() {
-    visPreprocessor.value = DEFAULT_VISUALIZATION_CONFIGURATION
+    updatePreprocessor(
+      ...(defaultPreprocessor ?? [
+        DEFAULT_VISUALIZATION_CONFIGURATION.visualizationModule,
+        DEFAULT_VISUALIZATION_CONFIGURATION.expression,
+        ...DEFAULT_VISUALIZATION_CONFIGURATION.positionalArgumentsExpressions,
+      ]),
+    )
   }
+  let defaultPreprocessor: Readonly<Parameters<typeof updatePreprocessor>> | undefined
+
+  // What the user chose is asked for as long as the panel exists, unless it failed: what is shown
+  // again then starts afresh. While the failure is on screen, it stays.
+  watchEffect(() => {
+    if (toValue(shown)) return
+    if (nodeVisualizationData.value?.ok === false && !refreshing.value)
+      switchToDefaultPreprocessor()
+  })
 
   watch(
     () => [currentVisualization.value, visualization.value],
@@ -281,11 +301,8 @@ export function useVisualizationData({
       visualization.value = undefined
       const module = await visualizationStore.get(currentVisualization.value).value
       if (module) {
-        if (module.defaultPreprocessor != null) {
-          updatePreprocessor(...module.defaultPreprocessor)
-        } else {
-          switchToDefaultPreprocessor()
-        }
+        defaultPreprocessor = module.defaultPreprocessor
+        switchToDefaultPreprocessor()
         visualization.value = module.default
       } else {
         switch (currentVisualization.value.module.kind) {
@@ -320,10 +337,10 @@ export function useVisualizationData({
 
   const effectiveVisualization = computed(() => {
     if (unobservedReason.value != null) return NotObservedVisualization
-    const visualizationIsReady = toValue(dataSource)?.type !== 'node' || !preprocessorLoading.value
+    // Whatever the visualization is, it cannot read a failure: it would show as no data at all.
     if (
       vueError.value ||
-      (!visualizationIsReady && nodeVisualizationData.value && !nodeVisualizationData.value.ok) ||
+      (nodeVisualizationData.value && !nodeVisualizationData.value.ok) ||
       (expressionVisualizationData.value && !expressionVisualizationData.value.ok)
     ) {
       return LoadingErrorVisualization
@@ -334,9 +351,19 @@ export function useVisualizationData({
     return visualization.value
   })
 
-  /** Whether the view on screen is the real one, the loading one or the error one. */
+  /**
+   * Whether the view on screen is the real one, the loading one or the error one. One that asked for
+   * other data (another row limit, say) is loading too, while it shows the data it had: that a
+   * visualization is on screen is `isVisualizationShown`.
+   */
+  const isVisualizationShown = computed(
+    () =>
+      effectiveVisualization.value !== LoadingErrorVisualization &&
+      effectiveVisualization.value !== LoadingVisualization,
+  )
   const status = computed<VisualizationStatus>(() =>
-    effectiveVisualization.value === LoadingErrorVisualization ? 'error'
+    refreshing.value ? 'loading'
+    : effectiveVisualization.value === LoadingErrorVisualization ? 'error'
     : effectiveVisualization.value === LoadingVisualization ? 'loading'
     : 'ready',
   )
@@ -353,6 +380,9 @@ export function useVisualizationData({
     effectiveVisualization,
     effectiveVisualizationData,
     status,
+    isVisualizationShown,
+    refreshing,
+    preprocessorArguments: computed(() => visPreprocessor.value.positionalArgumentsExpressions),
     updatePreprocessor,
     allVisualizations,
     currentVisualization,

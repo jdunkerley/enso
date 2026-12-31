@@ -71,6 +71,9 @@ test('iconOfNode prefers the cached icon to the type until suggestions are loade
   const suggestionsLoaded = ref(false)
   const db = GraphDb.Mock(registry, new SuggestionDb(), undefined, suggestionsLoaded)
   db.mockNode('node1', id)
+  // Cached sizes alone say nothing about the icon.
+  db.nodeIdToNode.get(id)!.cachedAppearance = { bareSize: { width: 160, height: 32 } }
+  expect(iconOfNode(id, db)).toBe('text_input')
   db.nodeIdToNode.get(id)!.cachedAppearance = { icon: 'table' }
   expect(iconOfNode(id, db)).toBe('table')
   // The writer asks for the icon from current data alone, which the flag does not change.
