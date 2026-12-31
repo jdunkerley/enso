@@ -1816,10 +1816,36 @@ export function mockExecutionEnvironment(): string | undefined {
   return lastExecutionEnvironment
 }
 
-/** Forget the session replacements of an earlier test. */
-export function resetMockYdocServer() {
+/**
+ * Forget the pages an earlier test connected: its session replacements, its documents (an edit
+ * made "by another client" must not reach them), its visualization slots and what it asked for.
+ */
+function resetMockYdocServer() {
   mockServerSession = 'mock-server-session-0'
   mockIndexDocs.clear()
+  mockModuleDocs.clear()
+  mockMainDocs.clear()
+  visSlotsMaps.clear()
+  visualizationRequests.length = 0
+  mockModuleUpdateLog.length = 0
+  lastExecutionEnvironment = undefined
+}
+
+/**
+ * Put every override and record of the mock back to what a worker starts with. They are state of
+ * this module, which outlives a test; the automatic `mockState` fixture (`base.ts`) calls this
+ * before each one.
+ */
+export function resetMockState() {
+  restoreMockMainFile()
+  restoreMockImages()
+  restoreMockWidgetConfigurations()
+  clearPreprocessorOverrides()
+  clearMockExecutionContexts()
+  restoreMockCallSamples()
+  resetMockYdocServer()
+  brokenPageRequests = 0
+  mockCallSampleSnapshot = 0
 }
 
 export const mockYdocProvider = (room: string, doc: Doc) => {

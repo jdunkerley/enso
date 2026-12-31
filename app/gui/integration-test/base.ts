@@ -6,6 +6,7 @@ import { test as base, expect as baseExpect, type Locator, type Page } from 'pla
 import DrivePageActions from './actions/DrivePageActions'
 import type EditorPageActions from './actions/EditorPageActions'
 import { mockLocalApi, type MockLocalApi } from './mock/localApi'
+import { resetMockState } from './mock/lsHandler'
 import { recordCloudRequests, registerMocks } from './mock/registerMocks'
 
 export type * from 'playwright/test'
@@ -34,6 +35,11 @@ export const test = base.extend<{
    * each is aborted unless a later route answers it, and a test that leaves one recorded fails.
    */
   cloudRequests: string[]
+  /**
+   * The mock's module state, reset before each test. Automatic, so that it is set up before
+   * `beforeEach` hooks and the other fixtures, whose own overrides then stay.
+   */
+  mockState: void
   localApi: MockLocalApi
   drivePage: DrivePageActions
   editorPage: EditorPageActions
@@ -47,6 +53,15 @@ export const test = base.extend<{
       const requests = await recordCloudRequests(page)
       await use(requests)
       baseExpect(requests, 'requests to Enso Cloud').toEqual([])
+    },
+    { auto: true },
+  ],
+  mockState: [
+    // Playwright reads a fixture's dependencies from this pattern: it has none.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      resetMockState()
+      await use()
     },
     { auto: true },
   ],
