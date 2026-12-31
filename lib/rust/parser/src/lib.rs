@@ -170,10 +170,7 @@ impl Parser {
     fn run<'s>(&self, code: &'s str, root_context: RootContext) -> Tree<'s> {
         let resolver = macros::resolver::Resolver::new(&self.macros, root_context);
         let ParseResult { value, internal_error } = Lexer::new(code, resolver).finish();
-        if internal_error.is_some() {
-            return value.with_error(SyntaxError::Internal);
-        }
-        value
+        if internal_error.is_some() { unparsed(code) } else { value }
     }
 }
 
@@ -181,6 +178,25 @@ impl Default for Parser {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The tree of a text that a bug in this crate kept from being parsed: a block of one invalid line
+/// that contains the whole text.
+///
+/// A binding uses it for an input that made the parser panic, so that the bug is a syntax error in
+/// the program of the user rather than the end of the process.
+pub fn unparsed(code: &str) -> Tree<'_> {
+    let start = source::code::Location::default();
+    let text = syntax::Token(
+        Code::empty(start),
+        Code::from_str_at_location(code, start),
+        token::Variant::invalid(),
+    );
+    let line = syntax::tree::block::Line {
+        newline: token::newline(Code::empty(start), Code::empty(start)),
+        expression: Some(syntax::tree::to_ast(text).with_error(SyntaxError::Internal)),
+    };
+    Tree::body_block(vec![line])
 }
 
 // == Parsing helpers ==

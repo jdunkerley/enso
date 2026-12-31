@@ -59,7 +59,7 @@ where
     pub fn run(&mut self, start: usize, items: &mut Vec<Item<'s>>) -> Option<Operand<'s>> {
         if let Some(Item::Block(_)) = items.last() {
             let Some(Item::Block(lines)) = items.pop() else { unreachable!() };
-            let block_context = match items.last() {
+            let block_context = match items[start..].last() {
                 Some(Item::Token(token)) => match token.operator_properties() {
                     Some(properties) if properties.rhs_is_expression() => BlockContext::Body,
                     _ => BlockContext::ArgumentOrOperator,
