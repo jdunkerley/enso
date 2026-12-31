@@ -230,20 +230,24 @@ private _list_table (list : Vector) value -> Viz_Table =
     # Twice: see `ListVersion`.
     Viz_Table.from_source (List_Source.list_source list (ListVersion.of value value))
 
-## ---
-   private: true
-   ---
-Viz_Table.from (that:Dictionary) = Viz_Table.from_view (max_rows-> View_Json.dictionary_view that max_rows)
+## The table of the `entries` of `value`.
+private _entries_table (entries : Vector) value layout -> Viz_Table =
+    Viz_Table.from_source (List_Source.entries_source entries (ListVersion.of value value) layout)
 
 ## ---
    private: true
    ---
-Viz_Table.from (that:Hashset) = Viz_Table.from_view (max_rows-> View_Json.hashset_view that max_rows)
+Viz_Table.from (that:Dictionary) = _entries_table that.to_vector that List_Source.dictionary_layout
 
 ## ---
    private: true
    ---
-Viz_Table.from (that:JS_Object) = Viz_Table.from_view (max_rows-> View_Json.js_object_view that max_rows)
+Viz_Table.from (that:Hashset) = _entries_table that.to_vector that List_Source.hashset_layout
+
+## ---
+   private: true
+   ---
+Viz_Table.from (that:JS_Object) = _entries_table that.to_vector that List_Source.js_object_layout
 
 ## ---
    private: true

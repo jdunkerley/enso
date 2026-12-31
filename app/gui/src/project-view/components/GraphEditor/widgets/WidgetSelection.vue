@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import {
   Score,
@@ -224,7 +225,9 @@ const dropDownInteraction = WidgetEditHandler.New(props, {
   },
 })
 
-function toggleDropdownWidget() {
+function toggleDropdownWidget(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
   if (!dropDownInteraction.value.isActive()) dropDownInteraction.value.start()
   else dropDownInteraction.value.cancel()
 }
@@ -346,7 +349,7 @@ declare module '$/providers/openedProjects/widgetRegistry' {
     ref="widgetRoot"
     class="WidgetSelection widgetParent clickable"
     @pointerdown.prevent
-    @click.stop="toggleDropdownWidget"
+    @click="toggleDropdownWidget"
     @keydown.enter.stop
     @pointerover="isHovered = true"
     @pointerout="isHovered = false"

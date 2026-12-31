@@ -141,3 +141,11 @@ export const selectionMouseBindings = defineKeybinds('selection', {
 export const nodeEditBindings = defineKeybinds('node-edit', {
   edit: ['Mod+PointerMain'],
 })
+
+/**
+ * Whether a press or click is the node's, not the widget's under it: with Ctrl (Cmd on macOS) it
+ * opens the node's code, or adds to the selection. A widget that takes clicks lets it through.
+ */
+export function isNodeClick(event: MouseEvent): boolean {
+  return event.ctrlKey || event.metaKey
+}

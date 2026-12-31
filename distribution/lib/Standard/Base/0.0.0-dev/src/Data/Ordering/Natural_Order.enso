@@ -40,10 +40,13 @@ compare text1 text2 case_sensitivity=Case_Sensitivity.Sensitive =
     iter2 = BreakIterator.getCharacterInstance
     iter2.setText text2
 
-    ## check if a single character is between '0' and '9'
+    ## Check if a character (a grapheme cluster) is a digit between '0' and '9'
+       alone: with a combining mark it is not a part of a number.
     ascii_code_zero = 48
     ascii_code_nine = 57
-    is_digit = character -> character>=ascii_code_zero && character<=ascii_code_nine
+    is_digit grapheme =
+        chars = Text_Utils.get_chars grapheme
+        chars.length == 1 && chars.at 0 >= ascii_code_zero && chars.at 0 <= ascii_code_nine
 
     ## Find the end of a number and then return the substring, value and new
        indices of the bounds of the next character. If the end of the text has
@@ -54,8 +57,7 @@ compare text1 text2 case_sensitivity=Case_Sensitivity.Sensitive =
             new_next = iter.next
             if (new_next == -1) then (Pair.new next True) else
                 substring = Text_Utils.substring text next new_next
-                character = Text_Utils.get_chars substring . at 0
-                if (is_digit character).not then (Pair.new next False) else
+                if (is_digit substring).not then (Pair.new next False) else
                     @Tail_Call loop text new_next iter
 
         pair = loop text next iter
@@ -80,12 +82,10 @@ compare text1 text2 case_sensitivity=Case_Sensitivity.Sensitive =
             Pair.Value False True -> Ordering.Greater
             Pair.Value False False ->
                 substring1 = Text_Utils.substring text1 prev1 next1
-                first_char_1 = Text_Utils.get_chars substring1 . at 0
 
                 substring2 = Text_Utils.substring text2 prev2 next2
-                first_char_2 = Text_Utils.get_chars substring2 . at 0
 
-                tmp = Pair.new (is_digit first_char_1) (is_digit first_char_2)
+                tmp = Pair.new (is_digit substring1) (is_digit substring2)
                 ## ToDo: Move to case on second block
                    Appears to be an issue using a nested case statement on a pair
                    https://www.pivotaltracker.com/story/show/181280737

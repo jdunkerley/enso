@@ -17,43 +17,6 @@ max_columns = 250
    its AgGridTableView.vue. A list no longer than this is sent whole.
 server_page_rows = 1000
 
-## The JSON array of the first `count` values, each rendered.
-private _rendered_json (count : Integer) (value_at : Integer -> Any) -> Text =
-    (0.up_to count . map i-> Viz_Cell.render_value (value_at i)) . to_json
-
-## ---
-   private: true
-   ---
-   The view of a Dictionary: a `key` column that links to the entry, and a
-   `value` column. Shows at most `max_items` entries.
-dictionary_view (dict : Dictionary) (max_items : Integer) -> Text =
-    pairs = dict.to_vector
-    shown = pairs.length.min max_items . max 0
-    columns = [View_Column.Value "key" (View_Link.Value "at {{#key}}" "value"), View_Column.Value "value"]
-    keys = (0.up_to shown . map i-> (pairs.at i . first).to_text) . to_json
-    Warning.clear <| grid_json (columns.map .to_json_text) [keys, _rendered_json shown (i-> pairs.at i . second)] dict.size
-
-## ---
-   private: true
-   ---
-   The view of a Hashset: one `key` column. Shows at most `max_items` items.
-hashset_view (hashset : Hashset) (max_items : Integer) -> Text =
-    items = hashset.to_vector
-    shown = items.length.min max_items . max 0
-    Warning.clear <| grid_json [(View_Column.Value "key").to_json_text] [_rendered_json shown (i-> items.at i)] hashset.size
-
-## ---
-   private: true
-   ---
-   The view of a JS_Object: `key` and `value` columns. Shows at most
-   `max_items` fields.
-js_object_view (js_object : JS_Object) (max_items : Integer) -> Text =
-    fields = js_object.field_names
-    shown = fields.length.min max_items . max 0
-    columns = [View_Column.Value "key", View_Column.Value "value"]
-    keys = (0.up_to shown . map i-> fields.at i) . to_json
-    Warning.clear <| grid_json (columns.map .to_json_text) [keys, _rendered_json shown (i-> js_object.get (fields.at i))] fields.length
-
 ## ---
    private: true
    ---

@@ -861,7 +861,7 @@ Text.insert self index:Integer that:Text =
    icon: metadata
    ---
    Returns if a character from the text at the specified index (0-based) is a
-   digit (0-9).
+   digit (0-9). A digit with a combining mark, such as an accent, is not one.
 
    ## Arguments
     - index: The location in the text to get the character from. The index is
@@ -887,8 +887,8 @@ Text.insert self index:Integer that:Text =
 Text.is_digit : Integer -> Boolean ! Index_Out_Of_Bounds
 Text.is_digit self index:Integer=0 =
     grapheme = self.at index
-    char = (Text_Utils.get_chars grapheme).at 0
-    char>=48 && char<=57
+    chars = Text_Utils.get_chars grapheme
+    chars.length == 1 && chars.at 0 >= 48 && chars.at 0 <= 57
 
 ## ---
    group: Logical

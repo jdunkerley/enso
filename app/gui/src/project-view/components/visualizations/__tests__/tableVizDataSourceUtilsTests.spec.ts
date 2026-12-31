@@ -80,6 +80,26 @@ describe('a set filter on a column', () => {
     ])
     expect(request).toContain("[(..Is_In ['a', 'b'])]")
   })
+  test('a text filter on a column without a type, the keys of a dictionary, writes Text', () => {
+    const filterModel = { key: { filterType: 'text', type: 'contains', filter: '17' } }
+    const { filterColumnIndexList, filterActions, valueList } = convertFilterModel(
+      makeFilterModelList(filterModel),
+      ['key', 'value'],
+      new Map(),
+    )
+    const request = createExpressionRowTemplate(
+      'Standard.Visualization.Table.Visualization',
+      'get_rows_for_table',
+      '0',
+      'Nothing',
+      'Nothing',
+      filterColumnIndexList as string[],
+      filterActions as string[],
+      valueList as unknown as string[],
+    )('x').code()
+    expect(request).toContain("[0], [(..Contains '17')]")
+  })
+
   test('asks for the rows through Standard.Base', () => {
     const request = rowsRequest({ name: { filterType: 'set', values: ['a'] } }, [['name', 'Char']])
     expect(request).toMatch(

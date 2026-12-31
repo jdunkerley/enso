@@ -1,8 +1,9 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.Column_Kind.Column_Kind
+import Standard.Base.Runtime.Ref.Ref
 
-from Standard.Table import Table
+from Standard.Table import Sort_Column, Table
 import Standard.Database.Connection.Database
 import Standard.Database.Extensions.Upload_Table
 from Standard.SQLite import SQLite
@@ -11,6 +12,18 @@ from Standard.Visualization.Viz_Column_Kind import Viz_Column_Kind
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header, Viz_Unsupported
 
 from Standard.Test import all
+
+## Counts how often it is asked for `amount`.
+type Counted
+    Value amount (asked : Ref)
+
+type Counted_Comparator
+    compare x y =
+        x.asked.modify (_ + 1)
+        Ordering.compare x.amount y.amount
+    hash x = Ordering.hash x.amount
+
+Comparable.from that:Counted = Comparable.new that Counted_Comparator
 
 add_specs suite_builder =
     suite_builder.group "Viz_Table from columns" group_builder->
@@ -149,6 +162,44 @@ add_specs suite_builder =
         group_builder.specify "filters by several columns, then sorts" <|
             conditions = [Filter_Condition.Greater 1, Filter_Condition.Equal "b"]
             check (page 0 [0] [-1] [0, 1] conditions) 2 [4, 0] [[5, 3], ["b", "b"]]
+
+        big_table = Table.new [["n", Vector.new 3500 i-> (i * 7919) % 101], ["s", Vector.new 3500 i-> if i % 9 == 0 then Nothing else "t" + (i % 13).to_text], ["m", Vector.new 3500 i-> if i % 2 == 0 then i else i.to_text], ["f", Vector.new 3500 i-> i / 7]]
+
+        group_builder.specify "gives the rows that sorting and filtering the whole table gives" <|
+            numbered = big_table.add_row_number "#"
+            filters = [[Nothing, Nothing, numbered], [[0], [Filter_Condition.Less 50], numbered.filter "n" (..Less 50)], [[1, 0], [Filter_Condition.Equal "t5", Filter_Condition.Greater 10], numbered.filter "s" (..Equal "t5") . filter "n" (..Greater 10)], [[0], [Filter_Condition.Greater 1000], numbered.filter "n" (..Greater 1000)]]
+            sorts = [[Nothing, Nothing, []], [[0], [-1], [Sort_Column.Name "n" ..Descending]], [[1, 0], [1, -1], [Sort_Column.Name "s", Sort_Column.Name "n" ..Descending]], [[-1], [-1], [Sort_Column.Name "#" ..Descending]]]
+            source = Viz_Table.from big_table
+            filters.each f-> sorts.each s->
+                expected = if s.at 2 . is_empty then f.at 2 else f.at 2 . sort (s.at 2)
+                [0, 1000, 3000].each start->
+                    json = source.server_rows_json start (s.at 0) (s.at 1) (f.at 0) (f.at 1) . parse_json
+                    json.get "row_count" . should_equal expected.row_count
+                    rows column = expected.at column . to_vector . drop start . take 1000
+                    json.get "index" . should_equal (rows "#")
+                    ["n", "s", "m", "f"].each_with_index i-> name-> json.get "data" . at i . should_equal (rows name)
+
+        group_builder.specify "keeps the order from one page to the next, also when a filter is added" <|
+            asked = Ref.new 0
+            source = Viz_Table.from (Table.new [["n", 0.up_to 1500 . to_vector], ["c", Vector.new 1500 i-> Counted.Value ((i * 7919) % 1501) asked]])
+            page start filter_columns=Nothing filter_conditions=Nothing =
+                source.server_rows_json start [1] [1] filter_columns filter_conditions . parse_json . get "index"
+            first = page 0
+            after_first = asked.get
+            (after_first > 0) . should_be_true
+            second = page 1000
+            second.length . should_equal 500
+            all = first + second
+            page 0 [0] [Filter_Condition.Less 700] . should_equal (all.filter (_ < 700))
+            asked.get . should_equal after_first
+            source.server_rows_json 0 [1] [-1] Nothing Nothing
+            (asked.get > after_first) . should_be_true
+
+        group_builder.specify "has another order for another table" <|
+            order values = Viz_Table.from (Table.new [["n", values]]) . server_rows_json 0 [0] [1] Nothing Nothing . parse_json . get "index"
+            order [3, 1, 2] . should_equal [1, 2, 0]
+            order [1, 2, 3] . should_equal [0, 1, 2]
+            order [2, 3, 1] . should_equal [2, 0, 1]
 
         group_builder.specify "lists a column's distinct values, after the filters" <|
             distinct column filter_columns=Nothing filter_conditions=Nothing =

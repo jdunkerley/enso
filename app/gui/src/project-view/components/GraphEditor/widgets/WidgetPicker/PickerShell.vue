@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 /**
  * @file What the date and time-of-day widgets have in common: the argument's own widgets (its code,
  * with ports), a selection arrow under it, and a menu that opens under it as a popover floating
@@ -101,10 +102,10 @@ const isWholeNode = computed(() => {
 })
 
 function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
   if (isWholeNode.value) {
-    const modified = event.ctrlKey || event.metaKey || event.shiftKey
     const node = widgetRoot.value?.closest('.GraphNode')
-    if (modified || !node?.classList.contains('selected')) return
+    if (event.shiftKey || !node?.classList.contains('selected')) return
   }
   event.stopPropagation()
   toggleMenu()

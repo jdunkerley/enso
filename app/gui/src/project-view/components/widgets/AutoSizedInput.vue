@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import { useAutoBlur } from '@/util/autoBlur'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { computed, ref, type StyleValue } from 'vue'
@@ -30,6 +31,16 @@ const getTextWidth = (text: string) => getTextWidthByFont(text, cssFont.value)
 const inputWidth = computed(() => getTextWidth(model.value || placeholder) + ADDED_WIDTH_PX)
 const inputStyle = computed<StyleValue>(() => ({ width: `${inputWidth.value}px` }))
 
+// A click that is the node's neither focuses the input nor is kept from the node.
+function onPointerDown(event: PointerEvent) {
+  if (isNodeClick(event)) event.preventDefault()
+  else event.stopPropagation()
+}
+
+function onClick(event: MouseEvent) {
+  if (!isNodeClick(event)) event.stopPropagation()
+}
+
 function onEnterDown(event: KeyboardEvent) {
   event.stopPropagation()
   inputNode.value?.blur()
@@ -52,8 +63,8 @@ defineExpose({
     class="AutoSizedInput input"
     :placeholder="placeholder"
     :style="inputStyle"
-    @pointerdown.stop
-    @click.stop
+    @pointerdown="onPointerDown"
+    @click="onClick"
     @contextmenu.stop
     @keydown.backspace.stop
     @keydown.delete.stop

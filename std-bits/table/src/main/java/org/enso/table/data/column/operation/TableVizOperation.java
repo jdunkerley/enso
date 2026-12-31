@@ -70,6 +70,13 @@ public class TableVizOperation {
     return jsonCache().computeIfAbsent(cacheKey, _ -> applyImpl(start, fullStorage, finalLength));
   }
 
+  /** As {@link #makeJSONForColumn}, for the cells of the given rows in their order. */
+  public static String makeJSONForRows(Column column, long[] rows) {
+    var fullStorage = ColumnStorageWithInferredStorage.resolveStorage(column);
+    var cells = new Column(column.getName(), fullStorage).mask(rows);
+    return applyImpl(0, cells.getStorage(), rows.length);
+  }
+
   private static String applyImpl(long start, ColumnStorage<?> fullStorage, long finalLength) {
     if (start >= fullStorage.getSize()) {
       // If the start is beyond the size of the storage, return an empty array.

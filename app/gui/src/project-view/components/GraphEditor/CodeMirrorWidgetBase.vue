@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import type {
   HandledUpdate,
   WidgetInput,
@@ -141,6 +142,11 @@ function onEnter(event: KeyboardEvent) {
   }
 }
 
+// Keeps CodeMirror from taking a press that is the node's.
+function onPointerDownCapture(event: PointerEvent) {
+  if (isNodeClick(event)) event.preventDefault()
+}
+
 defineExpose({
   focusAndSelect,
 })
@@ -150,12 +156,13 @@ defineExpose({
   <CodeMirrorRoot
     ref="editorRoot"
     class="CodeMirrorWidgetBase widgetApplyPadding"
+    passNodeClicks
     @focusin="editing.start()"
     @keydown.enter="onEnter"
     @keydown.tab.stop.capture="accepted"
     @keydown.up.stop
     @keydown.down.stop
-    @click.stop
+    @pointerdown.capture="onPointerDownCapture"
     @wheel.stop.passive
   >
     <VueHostRender :host="vueHost" />
