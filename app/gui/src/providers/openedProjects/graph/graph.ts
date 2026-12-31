@@ -2268,8 +2268,10 @@ export function createGraphStore(
    */
   function pickInCodeOrder(ids: Set<NodeId>): NodeId[] {
     if (ids.size === 0) return []
-    const func = unwrap(getExecutedMethodAst())
-    const body = func.bodyExpressions()
+    const func = getExecutedMethodAst()
+    // The method can be gone while its nodes are still selected.
+    if (!func.ok) return []
+    const body = func.value.bodyExpressions()
     const result: NodeId[] = []
     for (const expr of body) {
       const nodeId = nodeIdFromOuterAst(expr)
