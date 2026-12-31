@@ -1,5 +1,17 @@
 import { svgUseHref } from '@/util/icons'
-import type { Column, GridApi, IRowNode, MenuItemDef } from 'ag-grid-community'
+import type { Column, DefaultMenuItem, GridApi, IRowNode, MenuItemDef } from 'ag-grid-community'
+
+/**
+ * A column's own entries for our popup menus, set as its `colDef.context`. AG Grid's
+ * `mainMenuItems` and `contextMenuItems` column options are Enterprise's: Community logs an error
+ * for a grid that has them.
+ */
+export interface ColumnMenus<Item = DefaultMenuItem | MenuItemDef> {
+  /** The header's menu. */
+  mainMenuItems?: Item[]
+  /** A cell's menu; without it, the grid's `getContextMenuItems`. */
+  contextMenuItems?: Item[]
+}
 
 /**
  * Build the `icon` HTML for a menu item from an Enso sprite icon name.

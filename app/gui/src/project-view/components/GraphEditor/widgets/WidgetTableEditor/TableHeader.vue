@@ -2,6 +2,7 @@
 import GridPopupMenu from '@/components/GridPopupMenu.vue'
 import {
   resolveGridMenuItems,
+  type ColumnMenus,
   type GridMenuItem,
 } from '@/components/shared/AgGridTableView/gridPopupMenuItems'
 import SvgButton from '@/components/SvgButton.vue'
@@ -104,20 +105,8 @@ function onMouseRightClick(event: MouseEvent) {
   if (editing.value) return
   event.preventDefault()
   event.stopPropagation()
-  const colDef = props.column.getColDef()
-  const rawMainMenuItems = colDef.mainMenuItems
-  const rawItems =
-    typeof rawMainMenuItems === 'function' ?
-      rawMainMenuItems({
-        api: props.api,
-        context: props.context,
-        column: props.column,
-        // Required since AG Grid v36. Null is the documented value for "not a column group", which
-        // is always the case here: this handler only runs for a column's own header menu.
-        columnGroup: null,
-        defaultItems: [],
-      })
-    : (rawMainMenuItems ?? [])
+  const menus: ColumnMenus | undefined = props.column.getColDef().context
+  const rawItems = menus?.mainMenuItems ?? []
   if (!rawItems.length) return
   columnMenuState.value = {
     point: { x: event.clientX, y: event.clientY },
@@ -128,7 +117,7 @@ function onMouseRightClick(event: MouseEvent) {
     // as a structural mismatch even though every actual action here only reads `node` and `api`
     // (see `commonContextMenuActions`). The cast documents that the narrower call is intentional and
     // safe for every item this codebase produces (same cast as `AgGridTableView.vue`'s
-    // `resolveColumnOrGridContextMenuItems` caller, for the analogous `contextMenuItems` case).
+    // `resolveColumnOrGridContextMenuItems` caller, for the analogous cell menu).
     items: resolveGridMenuItems(rawItems as Parameters<typeof resolveGridMenuItems>[0], {
       api: props.api,
       column: props.column,
