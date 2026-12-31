@@ -1,10 +1,11 @@
 import type { GraphStore, NodeId } from '$/providers/openedProjects/graph'
 import type { NodeType } from '$/providers/openedProjects/graph/graphDatabase'
+import type { CachedSizes } from '$/providers/openedProjects/graph/nodePlaces'
 import type { NodeColorSource } from '@/composables/nodeColors'
 import { sanitizeCachedAppearance } from '@/util/cachedAppearance'
 import { DEFAULT_ICON, iconOfNode } from '@/util/getIconName'
-import { computed, watch } from 'vue'
-import type { CachedAppearance } from 'ydoc-shared/ast'
+import { computed, onScopeDispose, watch } from 'vue'
+import type { CachedAppearance, CachedSize } from 'ydoc-shared/ast'
 
 /** What {@link appearanceToCache} needs to know about a node. */
 export interface AppearanceInput {
@@ -76,6 +77,34 @@ export function appearanceToWrite(
   return computed
 }
 
+/**
+ * How long the sizes must stay the same before they are saved. Nodes grow while their widgets fill in:
+ * without it, a project that is only opened would get sizes on the way to those it already has.
+ */
+export const SIZES_SETTLE_MS = 1000
+
+function sameSizes(a: CachedSizes | undefined, b: CachedSizes | undefined) {
+  const isSame = (a: CachedSize | undefined, b: CachedSize | undefined) =>
+    a?.width === b?.width && a?.height === b?.height
+  return isSame(a?.bareSize, b?.bareSize) && isSame(a?.openSize, b?.openSize)
+}
+
+/**
+ * Whether to write `computed`, the sizes this client has just computed for a node (empty: it is neither
+ * open nor pushed): as {@link appearanceToWrite}, but for one thing. A client's first computation removes
+ * no size, unless the node `wasHeld` open or pushed here: that is for the client whose node stops being so.
+ */
+export function sizesToWrite(
+  computed: CachedSizes,
+  lastComputed: CachedSizes | undefined,
+  stored: CachedSizes | undefined,
+  wasHeld = false,
+): boolean {
+  if (sameSizes(computed, stored)) return false
+  if (lastComputed == null) return computed.bareSize != null || wasHeld
+  return !sameSizes(computed, lastComputed)
+}
+
 interface ComputedAppearance {
   id: NodeId
   computed: CachedAppearance
@@ -85,10 +114,12 @@ interface ComputedAppearance {
 /**
  * Keep each node's `cachedAppearance` metadata in step with its computed colour and icon, so that
  * the next time the project is opened, nodes can be shown in their colours before they are
- * recomputed. Changes seen together are written in one batch, off the undo stack.
+ * recomputed. The sizes of open and pushed nodes are saved with it (`GraphStore.sizesToCache`), also
+ * while a node waits for its value, once `GraphStore.canSaveSizes` and they stay the same for
+ * {@link SIZES_SETTLE_MS}. Changes seen together are written in one batch, off the undo stack.
  *
  * `ready` must stay false until the suggestion database is loaded; otherwise a group-coloured node
- * would be cached with its type colour first and rewritten moments later.
+ * would be cached with its type colour first and rewritten moments later. The sizes do not wait for it.
  */
 export function useNodeAppearanceCache(
   graph: GraphStore,
@@ -97,6 +128,9 @@ export function useNodeAppearanceCache(
 ) {
   /** What this client last computed for each node; see {@link appearanceToWrite}. */
   const lastComputed = new Map<NodeId, CachedAppearance>()
+  const lastSizes = new Map<NodeId, CachedSizes>()
+  /** The nodes that were open or pushed here, also before their sizes could be saved. */
+  const held = new Set<NodeId>()
   const appearances = computed(() => {
     const result: ComputedAppearance[] = []
     if (!ready()) return result
@@ -138,5 +172,42 @@ export function useNodeAppearanceCache(
       if (writes.size > 0) graph.setNodeCachedAppearances(writes)
     },
     { flush: 'post' },
+  )
+
+  function writeSizes(sizes: ReadonlyMap<NodeId, CachedSizes>) {
+    for (const ids of [lastSizes, held])
+      for (const id of ids.keys()) if (!graph.db.nodeIdToNode.has(id)) ids.delete(id)
+    const writes = new Map<NodeId, CachedSizes>()
+    for (const [id, computed] of sizes) {
+      const stored = graph.db.nodeIdToNode.get(id)?.cachedAppearance
+      if (sizesToWrite(computed, lastSizes.get(id), stored, held.has(id))) writes.set(id, computed)
+      lastSizes.set(id, computed)
+    }
+    if (writes.size > 0) graph.setNodeCachedAppearances(new Map(), writes)
+  }
+  /** What is written when the time is over, or was. */
+  let scheduled: ReadonlyMap<NodeId, CachedSizes> | undefined
+  let settling: ReturnType<typeof setTimeout> | undefined
+  onScopeDispose(() => clearTimeout(settling))
+  watch(
+    [() => graph.sizesToCache, () => graph.canSaveSizes] as const,
+    ([sizes, canSave]) => {
+      for (const [id, { bareSize }] of sizes ?? []) if (bareSize) held.add(id)
+      const next = canSave ? sizes : undefined
+      if (next && scheduled && sameSizesOfAll(next, scheduled)) return
+      clearTimeout(settling)
+      scheduled = next
+      if (next) settling = setTimeout(() => writeSizes(next), SIZES_SETTLE_MS)
+    },
+    { immediate: true },
+  )
+}
+
+function sameSizesOfAll(
+  a: ReadonlyMap<NodeId, CachedSizes>,
+  b: ReadonlyMap<NodeId, CachedSizes>,
+): boolean {
+  return (
+    a.size === b.size && [...a].every(([id, sizes]) => b.has(id) && sameSizes(sizes, b.get(id)))
   )
 }

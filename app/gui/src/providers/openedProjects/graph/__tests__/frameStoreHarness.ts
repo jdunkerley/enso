@@ -18,6 +18,7 @@ import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
+import { ObservableV2 } from 'lib0/observable'
 import { vi } from 'vitest'
 import { effectScope, onScopeDispose, reactive, shallowReactive, type EffectScope } from 'vue'
 import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
@@ -70,7 +71,10 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     live ? liveModule(parsedAst.module, scope, from) : staticModule(parsedAst, code, getSpan)
   const mod = module.ast
   const ast = live ? (mod.root() as Ast.MutableBodyBlock) : parsedAst
+  const runEvents = new ObservableV2<{ executionComplete(): void; executionFailed(): void }>()
   const executionContext = shallowReactive({
+    on: runEvents.on.bind(runEvents),
+    off: runEvents.off.bind(runEvents),
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
     frameSamples: shallowReactive(new Map<ExternalId, FrameSample>()),
@@ -91,6 +95,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const proj = {
     moduleProjectPath: Ok(pointer.module),
     executionContext,
+    firstExecution: new Promise<void>(() => {}),
     computedValueRegistry: registry,
     dataflowErrors: { lookup: lookupIn(ordinaryErrors) },
     bodyDataflowErrors: { db: bodyErrorDb, lookup: lookupIn(bodyErrors) },
@@ -119,6 +124,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     eid,
     nodeId,
     executionContext,
+    /** The engine has run the method. */
+    endRun: () => runEvents.emit('executionComplete', []),
     registry,
     scope,
     ordinaryErrors,
@@ -235,10 +242,15 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc)
     mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
     ),
-    getMethodAst: () => {
+    /** The method of that name, else the first (a test may change the method to none). */
+    getMethodAst: (method: MethodPointer | undefined) => {
       const root = mod.root()
-      const func = root instanceof Ast.BodyBlock ? iter.first(root.statements()) : undefined
-      return func instanceof Ast.FunctionDef ? Ok(func) : Err('no method')
+      const functions =
+        root instanceof Ast.BodyBlock ?
+          [...root.statements()].filter((statement) => statement instanceof Ast.FunctionDef)
+        : []
+      const func = functions.find(({ name }) => name.code() === method?.name) ?? functions[0]
+      return func ? Ok(func) : Err('no method')
     },
     setWidgetMetadata: (id: Ast.AstId, key: string, metadata: unknown) =>
       mod.tryGet(id)?.setWidgetMetadata(key, metadata),
