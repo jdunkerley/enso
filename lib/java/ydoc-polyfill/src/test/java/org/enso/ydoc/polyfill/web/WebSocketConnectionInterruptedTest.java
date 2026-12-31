@@ -23,23 +23,37 @@ import org.junit.Test;
 
 public class WebSocketConnectionInterruptedTest {
 
+  /** The connection's thread is interrupted while it waits for the executor. */
   @Test
   public void interruptThreadBeforeExecution() throws Exception {
+    connectThroughAnInterruptingExecutor(new MockExecutor(false), "");
+  }
+
+  /**
+   * The answer is there before the thread asks for it, so its wait never sees the interrupt. The
+   * server's {@code verifyClient} is waited for in the same way.
+   */
+  @Test
+  public void interruptThreadAfterExecution() throws Exception {
+    connectThroughAnInterruptingExecutor(new MockExecutor(true), ", verifyClient: () => undefined");
+  }
+
+  private void connectThroughAnInterruptingExecutor(MockExecutor mockExecutor, String serverOptions)
+      throws Exception {
     var port = TimedLock.freePort();
-    var mockExecutor = new MockExecutor();
     var ctx = WebEnvironment.createContext(HostAccess.ALL).build();
     WebEnvironment.initialize(ctx, mockExecutor);
     var server =
         """
         let ret = [ null ]
-        let wss = new WebSocketServer({host: 'localhost', port: %d});
+        let wss = new WebSocketServer({host: 'localhost', port: %d%s});
         wss.onconnect = function() {
           ret[0] = "Successfully connected";
         };
         wss.start();
         ret
         """
-            .formatted(port);
+            .formatted(port, serverOptions);
     // Waits until the server listens, and fails here if creating it throws.
     var res = onExecutor(mockExecutor, () -> ctx.eval("js", server));
 
@@ -94,8 +108,14 @@ public class WebSocketConnectionInterruptedTest {
   private static final class MockExecutor implements ScheduledExecutorService, Runnable {
     private final Thread thread;
     private final BlockingDeque<Runnable> run = new LinkedBlockingDeque<>();
+    private final boolean answerFirst;
 
-    public MockExecutor() {
+    /**
+     * @param answerFirst whether a submitted task is done before its submitter is interrupted, or
+     *     runs only once the submitter's wait has seen the interrupt
+     */
+    public MockExecutor(boolean answerFirst) {
+      this.answerFirst = answerFirst;
       thread = Thread.ofPlatform().name("mock executor").start(this);
     }
 
@@ -121,8 +141,16 @@ public class WebSocketConnectionInterruptedTest {
     @Override
     public <T> Future<T> submit(Callable<T> clbl) {
       var f = new CompletableFuture<T>();
+      var submitter = Thread.currentThread();
+      if (!answerFirst) {
+        submitter.interrupt();
+      }
       execute(
           () -> {
+            // The wait that sees the interrupt clears it.
+            while (!answerFirst && submitter.isInterrupted()) {
+              Thread.onSpinWait();
+            }
             try {
               var r = clbl.call();
               f.complete(r);
@@ -130,11 +158,12 @@ public class WebSocketConnectionInterruptedTest {
               f.completeExceptionally(t);
             }
           });
-      //
-      // this generates an InterruptedException as soon as
-      // someone calls `f.get()`
-      //
-      Thread.currentThread().interrupt();
+      if (answerFirst) {
+        while (!f.isDone()) {
+          Thread.onSpinWait();
+        }
+        submitter.interrupt();
+      }
       return f;
     }
 
