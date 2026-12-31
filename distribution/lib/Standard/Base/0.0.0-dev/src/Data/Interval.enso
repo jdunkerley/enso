@@ -99,7 +99,7 @@ type Interval
              example_inclusive = Interval.new 0 0 Interval_Type.Inclusive
        ```
     new : Number -> Number -> Interval_Type -> Interval
-    new start end interval_type=Interval_Type.End_Exclusive = case interval_type of
+    new start end (interval_type : Interval_Type = ..End_Exclusive) = case interval_type of
         Interval_Type.Inclusive -> Interval.Between (Bound.Inclusive start) (Bound.Inclusive end)
         Interval_Type.Start_Exclusive -> Interval.Between (Bound.Exclusive start) (Bound.Inclusive end)
         Interval_Type.End_Exclusive -> Interval.Between (Bound.Inclusive start) (Bound.Exclusive end)

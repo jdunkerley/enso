@@ -5,6 +5,6 @@
     - is_empty self -> Standard.Base.Any.Any
     - is_normalized self -> Standard.Base.Data.Boolean.Boolean
     - length self -> Standard.Base.Data.Numbers.Integer
-    - normalize self normalization:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - normalize self normalization:Standard.Base.Data.Text.Normalization.Normalization= -> Standard.Base.Any.Any
     - not_empty self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
