@@ -7,7 +7,7 @@ import org.enso.common.CachePreferences
 import org.enso.compiler.{data, CompilerResult}
 import org.enso.compiler.context._
 import org.enso.compiler.Implicits.AsMetadata
-import org.enso.compiler.core.{CodeComparison, ExternalID, IR}
+import org.enso.compiler.core.{ExternalID, IR, ProgramText}
 import org.enso.compiler.core.ir
 import org.enso.compiler.core.ir.{expression, Location}
 import org.enso.compiler.data.BindingsMap
@@ -115,7 +115,8 @@ class EnsureCompiledJob(
         )
       case _ =>
     }
-    applyEdits(new File(module.getPath)).map { case (changeset, need) =>
+    val file = new File(module.getPath)
+    applyEdits(file).map { case (changeset, need) =>
       val idsBefore =
         if (need == RunNeed.IfIdsMoved) clientIds(module, changeset.source)
         else Set[UUID]()
@@ -137,6 +138,10 @@ class EnsureCompiledJob(
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
           module.getSource()
+          if (need != RunNeed.No && ctx.state.programs.takeOldValues(file)) {
+            ctx.contextManager.getAllContexts.values
+              .foreach(CacheInvalidation.invalidateAll)
+          }
           val isProgramKept = need == RunNeed.IfIdsMoved && !isRunNeeded
           invalidateCaches(
             module,
@@ -303,14 +308,16 @@ class EnsureCompiledJob(
               pendingEdits.length,
               idMap.map(_.values.length)
             )
-            val edits = pendingEdits.map(_.edit)
+            val edits              = pendingEdits.map(_.edit)
+            val (executed, others) = pendingEdits.partition(_.execute)
             val need =
-              if (pendingEdits.exists(e => e.execute && e.changesProgram))
-                RunNeed.AskedFor
-              else if (pendingEdits.forall(_.changesProgram)) RunNeed.No
-              else if (pendingEdits.exists(_.changesProgram))
-                RunNeed.NotAskedFor
+              if (executed.isEmpty) RunNeed.No
+              else if (executed.exists(_.changesProgram)) RunNeed.AskedFor
+              else if (others.exists(_.changesProgram)) RunNeed.NotAskedFor
               else RunNeed.IfIdsMoved
+            if (need == RunNeed.NotAskedFor) {
+              ctx.state.programs.runAskedFor(file, None)
+            }
             val isCompiled = pendingEdits.isEmpty || need != RunNeed.No
             val module = ctx.executionService.getContext
               .getModuleForFile(file)
@@ -356,16 +363,17 @@ class EnsureCompiledJob(
     after: IR,
     idsAfter: Set[UUID]
   ): Boolean = {
-    def externalIds(ir: IR): Vector[UUID] = {
-      val builder = Vector.newBuilder[UUID]
-      IR.preorder(ir, _.getExternalId.foreach(builder.addOne))
+    def externalIds(ir: IR): Vector[Option[UUID]] = {
+      val builder = Vector.newBuilder[Option[UUID]]
+      IR.preorder(ir, node => builder.addOne(node.getExternalId))
       builder.result()
     }
+    // both have the same nodes, in the same order
     val all      = externalIds(before)
     val allAfter = externalIds(after)
     all.size == allAfter.size && all.lazyZip(allAfter).forall { (id, idAfter) =>
       id == idAfter ||
-      (!idsBefore.contains(id) && !idsAfter.contains(idAfter))
+      (!id.exists(idsBefore) && !idAfter.exists(idsAfter))
     }
   }
 
@@ -375,7 +383,7 @@ class EnsureCompiledJob(
   private def clientIds(module: Module, text: Rope): Set[UUID] = {
     val mapped = Option(module.getIdMap).toSeq.flatMap(_.values.values.asScala)
     val written = UuidPattern
-      .findAllIn(CodeComparison.metadataOf(text.toString))
+      .findAllIn(new ProgramText(text.toString).metadata)
       .map(UUID.fromString)
     mapped.toSet ++ written
   }

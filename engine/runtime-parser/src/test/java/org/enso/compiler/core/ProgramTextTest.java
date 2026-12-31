@@ -2,11 +2,26 @@ package org.enso.compiler.core;
 
 import static org.junit.Assert.assertEquals;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.enso.syntax2.Either;
+import org.enso.syntax2.TextElement;
+import org.enso.syntax2.Token;
+import org.enso.syntax2.Tree;
 import org.junit.Test;
 
-public class CodeComparisonTest {
+public class ProgramTextTest {
   private static final String PROGRAM =
       """
       from Standard.Base import all
@@ -38,14 +53,18 @@ public class CodeComparisonTest {
           [x, y, z, text, w]
       """;
 
+  private static boolean isSame(String before, String after) {
+    return new ProgramText(before).isSameProgram(new ProgramText(after));
+  }
+
   private static void assertSame(String before, String after) {
-    assertEquals(before + "\n---\n" + after, true, CodeComparison.isSameProgram(before, after));
-    assertEquals(after + "\n---\n" + before, true, CodeComparison.isSameProgram(after, before));
+    assertEquals(before + "\n---\n" + after, true, isSame(before, after));
+    assertEquals(after + "\n---\n" + before, true, isSame(after, before));
   }
 
   private static void assertDifferent(String before, String after) {
-    assertEquals(before + "\n---\n" + after, false, CodeComparison.isSameProgram(before, after));
-    assertEquals(after + "\n---\n" + before, false, CodeComparison.isSameProgram(after, before));
+    assertEquals(before + "\n---\n" + after, false, isSame(before, after));
+    assertEquals(after + "\n---\n" + before, false, isSame(after, before));
   }
 
   private static void assertSameAfter(String from, String to) {
@@ -92,10 +111,17 @@ public class CodeComparisonTest {
   }
 
   @Test
-  public void blankLinesAndSpaces() {
+  public void blankLinesAndSpacesAtTheEnd() {
     assertSameAfter("    x = 1\n", "\n    x = 1\n\n\n");
     assertSameAfter("    x = 1\n", "    x = 1   \n");
-    assertSameAfter("    x = 1\n", "    x  =  1\n");
+    assertSameAfter("fn x y =\n", "\n\n\nfn x y =\n");
+  }
+
+  @Test
+  public void spacesInTheCode() {
+    assertDifferentAfter("    x = 1\n", "    x  =  1\n");
+    assertDifferentAfter("    x + y\n", "    x+y\n");
+    assertDifferentAfter("    x + y\n", "      x + y\n");
   }
 
   @Test
@@ -141,6 +167,102 @@ public class CodeComparisonTest {
     assertDifferentAfter("        2\n", "        ## why\n        2\n");
     var before = "main =\n    if True then\n        1\n    else\n        2\n";
     assertDifferent(before, before.replace("    else", "    ## why\n    else"));
+    // in parentheses, too, the `else` is joined with its `if`
+    before = "main =\n    if True then 1\n    (else 2)\n";
+    assertDifferent(before, before.replace("    (else", "    ## why\n    (else"));
+    before = before.replace("(else 2)", "((else 2))");
+    assertDifferent(before, before.replace("    ((else", "    ## why\n    ((else"));
+    // the documentation of another statement keeps nothing apart
+    before = "main =\n    x = 1\n    (x)\n";
+    assertSame(before, before.replace("    (x)", "    ## why\n    (x)"));
+  }
+
+  /** What the parser tells of all trees and tokens; `ProgramText` has to know all of it. */
+  @Test
+  public void everythingInTheTreesIsDecidedAbout() {
+    var positions = Set.of("getStartWhitespace", "getStartCode", "getEndCode");
+    var texts = Set.of("getWhitespace", "codeRepr");
+    assertEquals(
+        "Decide in ProgramText whether the new part of a tree makes another program",
+        union(positions, texts, Set.of("getWarnings", "uuid")),
+        methodsOf(Tree.class));
+    assertEquals(
+        "Decide in ProgramText whether the new part of a token makes another program",
+        union(positions, texts, Set.of("getCodeLenUtf16", "getCodeLenLineChars16")),
+        methodsOf(Token.class));
+    assertEquals(
+        union(methodsOf(Tree.class), methodsOf(Token.class)), new TreeSet<>(ProgramText.IGNORED));
+
+    var texted = Set.of("source", "startWhitespace", "startCode", "endCode");
+    assertEquals(
+        "Decide in ProgramText about the new field of a tree",
+        union(texted, Set.of("uuid", "fieldWarnings")),
+        fieldsOf(Tree.class, "fieldSpan"));
+    assertEquals(
+        "Decide in ProgramText about the new field of a token",
+        union(texted),
+        fieldsOf(Token.class, "fieldLeftOffset", "fieldCode"));
+  }
+
+  /** `ProgramText` compares what the getters give: none may be missing. */
+  @Test
+  public void everyFieldOfATreeHasAGetter() throws Exception {
+    var seen = new HashSet<Class<?>>();
+    var toSee = new ArrayDeque<Class<?>>(List.of(Tree.class, Token.class, TextElement.class));
+    while (!toSee.isEmpty()) {
+      var type = toSee.remove();
+      if (!seen.add(type)) {
+        continue;
+      }
+      toSee.addAll(Arrays.asList(type.getDeclaredClasses()));
+      for (var field : type.getDeclaredFields()) {
+        if (Modifier.isStatic(field.getModifiers())) {
+          continue;
+        }
+        typesIn(field.getGenericType()).stream()
+            .filter(t -> t.getPackage() == Tree.class.getPackage())
+            .forEach(toSee::add);
+      }
+      if (type != Tree.class && type != Token.class && type != Either.class) {
+        assertEquals(type.getName(), fieldsOf(type).size(), methodsOf(type).size());
+      }
+    }
+    assertEquals("Classes: " + seen.size(), true, seen.size() > 90);
+  }
+
+  private static Set<Class<?>> typesIn(Type type) {
+    var types = new HashSet<Class<?>>();
+    if (type instanceof Class<?> aClass && aClass.getPackage() != null) {
+      types.add(aClass);
+    } else if (type instanceof ParameterizedType generic) {
+      types.addAll(typesIn(generic.getRawType()));
+      for (var argument : generic.getActualTypeArguments()) {
+        types.addAll(typesIn(argument));
+      }
+    }
+    return types;
+  }
+
+  private static Set<String> methodsOf(Class<?> type) {
+    return Arrays.stream(type.getDeclaredMethods())
+        .filter(m -> Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers()))
+        .filter(m -> m.getParameterCount() == 0)
+        .map(Method::getName)
+        .filter(name -> !Set.of("hashCode", "toString").contains(name))
+        .collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static Set<String> fieldsOf(Class<?> type, String... prefixesOfPositions) {
+    return Arrays.stream(type.getDeclaredFields())
+        .filter(f -> !Modifier.isStatic(f.getModifiers()))
+        .map(Field::getName)
+        .filter(name -> Arrays.stream(prefixesOfPositions).noneMatch(name::startsWith))
+        .collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  @SafeVarargs
+  private static Set<String> union(Set<String>... sets) {
+    return Arrays.stream(sets).flatMap(Set::stream).collect(Collectors.toCollection(TreeSet::new));
   }
 
   /** The IR without its positions and ids. */
@@ -163,7 +285,7 @@ public class CodeComparisonTest {
         var edited = new ArrayList<>(lines);
         edited.add(at, added);
         var after = String.join("\n", edited) + "\n";
-        if (CodeComparison.isSameProgram(program, after)) {
+        if (isSame(program, after)) {
           same++;
           assertEquals(added + " at " + at, code(before), code(EnsoParser.compile(after)));
         }
@@ -172,7 +294,7 @@ public class CodeComparisonTest {
         var edited = new ArrayList<>(lines);
         edited.set(at, lines.get(at) + " # c");
         var after = String.join("\n", edited) + "\n";
-        if (CodeComparison.isSameProgram(program, after)) {
+        if (isSame(program, after)) {
           same++;
           assertEquals("end of " + at, code(before), code(EnsoParser.compile(after)));
         }

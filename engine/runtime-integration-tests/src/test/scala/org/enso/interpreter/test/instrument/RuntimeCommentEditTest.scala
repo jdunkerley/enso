@@ -28,7 +28,11 @@ class RuntimeCommentEditTest
 
   private val moduleName = "Enso_Test.Test.Main"
 
-  class TestContext extends InstrumentTestContext("Test") {
+  /** @param strict whether an error in the code makes a compilation fail, as
+    *                in no language server
+    */
+  class TestContext(strict: Boolean = false)
+      extends InstrumentTestContext("Test") {
     val out: ByteArrayOutputStream = new ByteArrayOutputStream()
     protected val context: Context =
       Context
@@ -48,7 +52,7 @@ class RuntimeCommentEditTest
         .option(RuntimeOptions.ENABLE_PROGRESS_REPORT, "false")
         .option(RuntimeOptions.ENABLE_GLOBAL_SUGGESTIONS, "false")
         .option(RuntimeOptions.ENABLE_EXECUTION_TIMER, "false")
-        .option(RuntimeOptions.STRICT_ERRORS, "false")
+        .option(RuntimeOptions.STRICT_ERRORS, strict.toString)
         .option(
           RuntimeOptions.DISABLE_IR_CACHES,
           InstrumentTestContext.DISABLE_IR_CACHE
@@ -68,9 +72,11 @@ class RuntimeCommentEditTest
   /** Everything received since the program was opened. */
   private val received = ListBuffer[Api.Response]()
 
-  override protected def beforeEach(): Unit = {
+  override protected def beforeEach(): Unit = startContext()
+
+  private def startContext(strict: Boolean = false): Unit = {
     received.clear()
-    context = new TestContext
+    context = new TestContext(strict)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -184,7 +190,8 @@ class RuntimeCommentEditTest
     at: Int,
     length: Int,
     text: String,
-    withIds: Boolean = true
+    withIds: Boolean = true,
+    execute: Boolean = true
   ): Unit = {
     val range = model.Range(positionOf(at), positionOf(at + length))
     code = code.patch(at, text, length)
@@ -193,7 +200,7 @@ class RuntimeCommentEditTest
         Api.EditFileNotification(
           context.pkg.mainFile,
           Seq(model.TextEdit(range, text)),
-          execute = true,
+          execute = execute,
           idMap   = Option.when(withIds)(idMap)
         )
       )
@@ -202,6 +209,41 @@ class RuntimeCommentEditTest
 
   private def replace(from: String, to: String): Unit =
     edit(code.indexOf(from), from.length, to)
+
+  /** Gives `x` the value 5 in the code, without sending it. */
+  private def withOtherValue(code: String): String = {
+    nodes = nodes.map {
+      case ("3", id) => "5" -> id
+      case node      => node
+    }
+    code.replace("x = 3", "x = 5")
+  }
+
+  /** The same as an edit that is not to be executed. */
+  private def sendOtherValueUnexecuted(): Unit = {
+    val at      = code.indexOf("x = 3") + "x = ".length
+    val updated = withOtherValue(code)
+    val range   = model.Range(positionOf(at), positionOf(at + 1))
+    code = updated
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(range, "5")),
+          execute = false,
+          idMap   = Some(idMap)
+        )
+      )
+    )
+  }
+
+  private def open(text: String): Unit = {
+    val requestId = UUID.randomUUID()
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(context.pkg.mainFile, text))
+    )
+    receiveUntil(_ == Api.Response(Some(requestId), Api.OpenFileResponse))
+  }
 
   private def insertBefore(anchor: String, text: String): Unit =
     edit(code.indexOf(anchor), 0, text)
@@ -323,14 +365,13 @@ class RuntimeCommentEditTest
     }
   }
 
-  /** Waits until so many edits have been taken in: it is decided then whether
-    * each stops the program.
+  /** Runs `body` while `onMessage` gets every message a logger logs, on the
+    * thread that logs it.
     */
-  private def awaitEditsHandled(count: Int)(send: => Unit): Unit = {
-    val handled = new CountDownLatch(count)
-    val logger = LoggerFactory.getLogger(
-      "org.enso.interpreter.instrument.command.Command"
-    ) match {
+  private def observing(
+    name: String
+  )(onMessage: String => Unit)(body: => Unit): Unit = {
+    val logger = LoggerFactory.getLogger(name) match {
       case logger: ch.qos.logback.classic.Logger => logger
       case other =>
         fail(s"Expected a logback logger, got ${other.getClass}")
@@ -338,20 +379,28 @@ class RuntimeCommentEditTest
     val previousLevel = logger.getLevel
     val handle = ObservedMessage.observe(
       logger,
-      { message: ObservedMessage =>
-        val text = message.getFormattedMessage
-        if (text.startsWith("Command") && text.contains("EditFileCmd")) {
-          handled.countDown()
-        }
-      }
+      { message: ObservedMessage => onMessage(message.getFormattedMessage) }
     )
     logger.setLevel(ch.qos.logback.classic.Level.TRACE)
-    try {
-      send
-      handled.await(60, TimeUnit.SECONDS) shouldBe true
-    } finally {
+    try body
+    finally {
       logger.setLevel(previousLevel)
       handle.close()
+    }
+  }
+
+  /** Waits until so many edits have been taken in: it is decided then whether
+    * each stops the program.
+    */
+  private def awaitEditsHandled(count: Int)(send: => Unit): Unit = {
+    val handled = new CountDownLatch(count)
+    observing("org.enso.interpreter.instrument.command.Command") { message =>
+      if (message.startsWith("Command") && message.contains("EditFileCmd")) {
+        handled.countDown()
+      }
+    } {
+      send
+      handled.await(60, TimeUnit.SECONDS) shouldBe true
     }
   }
 
@@ -457,6 +506,148 @@ class RuntimeCommentEditTest
     updatesIn(received).map(_.expressionId).toSet should contain(
       id("plus_one x")
     )
+  }
+
+  it should "run once for a comment that comes with an id on another expression" in {
+    runOnce()
+    // the neighbours have no id: the ids are the same ones, in the same order
+    nodes = nodes.map {
+      case ("3", id) => "7" -> id
+      case node      => node
+    }
+    replace("x = 3\n", "x = 3 # why\n")
+    receiveUntil(isCompletion)
+    runsIn(drain()) shouldEqual 0
+    updatesIn(received).map(_.expressionId).toSet should contain(id("7"))
+  }
+
+  it should "run once for a comment after an edit that was not executed" in {
+    runOnce()
+    val vis = attach(id("plus_one x"))
+    awaitValue(vis) shouldEqual Seq("4")
+    sendOtherValueUnexecuted()
+    runsIn(drain()) shouldEqual 0
+    replace("unused = 7\n", "unused = 7 # w\n")
+    receiveUntil(isCompletion)
+    runsIn(drain()) shouldEqual 0
+    valuesOf(vis).last shouldEqual "6"
+    // that execution was for both
+    replace("unused = 7 # w\n", "unused = 7 # why\n")
+    runsIn(drain()) shouldEqual 0
+  }
+
+  for (
+    (kind, sendBoth) <- Seq[(String, () => Unit)](
+      (
+        "then a comment",
+        () => {
+          sendOtherValueUnexecuted()
+          replace("unused = 7\n", "unused = 7 # w\n")
+        }
+      ),
+      (
+        "after a comment",
+        () => {
+          replace("unused = 7\n", "unused = 7 # w\n")
+          sendOtherValueUnexecuted()
+        }
+      )
+    )
+  )
+    it should s"run an edit that is not executed, $kind, while the program runs" in {
+      runOnce()
+      val vis = attach(id("plus_one x"))
+      awaitValue(vis) shouldEqual Seq("4")
+      withLatch { latch =>
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.RecomputeContextRequest(contextId, None, None, Seq())
+          )
+        )
+        awaitPrinted("started", 1)
+        awaitEditsHandled(2)(sendBoth())
+        latch.countDown()
+        receiveUntil(_ => valuesOf(vis).lastOption.contains("6"))
+        drain()
+      }
+      replace("unused = 7 # w\n", "unused = 7 # why\n")
+      runsIn(drain()) shouldEqual 0
+    }
+
+  for (closes <- Seq(false, true))
+    it should s"run once for a comment after the file is opened with another text (closed before: $closes)" in {
+      runOnce()
+      val vis = attach(id("plus_one x"))
+      awaitValue(vis) shouldEqual Seq("4")
+      if (closes) {
+        context.send(
+          Api.Request(Api.CloseFileNotification(context.pkg.mainFile))
+        )
+      }
+      code = withOtherValue(code)
+      open(code)
+      runsIn(drain()) shouldEqual 0
+      replace("unused = 7\n", "unused = 7 # w\n")
+      receiveUntil(isCompletion)
+      runsIn(drain()) shouldEqual 0
+      valuesOf(vis).last shouldEqual "6"
+      replace("unused = 7 # w\n", "unused = 7 # why\n")
+      runsIn(drain()) shouldEqual 0
+    }
+
+  it should "run nothing for a comment after the file is opened again with the same text" in {
+    runOnce()
+    context.send(Api.Request(Api.CloseFileNotification(context.pkg.mainFile)))
+    open(code)
+    replace("unused = 7\n", "unused = 7 # why\n")
+    runsIn(drain()) shouldEqual 0
+  }
+
+  // the IDE sends the place of a moved node so
+  it should "run nothing for a comment after an edit of the metadata" in {
+    openAndRun(idsInText = true)
+    receiveUntil(isCompletion)
+    drain()
+    val text = withMetadata
+    val line = text.count(_ == '\n') - 1
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(
+            model.TextEdit(
+              model.Range(model.Position(line, 1), model.Position(line, 1)),
+              "\"moved\": 1"
+            )
+          ),
+          execute = false,
+          idMap   = None
+        )
+      )
+    )
+    replace("unused = 7\n", "unused = 7 # why\n")
+    runsIn(drain()) shouldEqual 0
+  }
+
+  // nothing is known of the ids then
+  it should "run once for a comment whose compilation fails" in {
+    context.close()
+    startContext(strict = true)
+    runOnce()
+    replace("    unused = 7\n", "    unused = no_such_name\n")
+    receiveUntil(isCompletion)
+    drain()
+    replace("no_such_name\n", "no_such_name # why\n")
+    receiveUntil(isCompletion)
+    runsIn(drain()) shouldEqual 0
+  }
+
+  it should "run once for a change of the spaces in the code" in {
+    runOnce()
+    replace("n + 1", "n+1")
+    receiveUntil(isCompletion)
+    runsIn(drain()) shouldEqual 0
   }
 
   it should "run once for a comment that leaves the ids behind" in {

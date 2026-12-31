@@ -1,6 +1,5 @@
 package org.enso.interpreter.instrument.command
 
-import org.enso.compiler.core.CodeComparison
 import org.enso.interpreter.instrument.execution.RuntimeContext
 import org.enso.interpreter.instrument.execution.model.PendingEdit
 import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
@@ -40,10 +39,10 @@ class EditFileCmd(request: Api.EditFileNotification)
               request.edits.map(e => (e.range, e.text.length)),
               request.idMap.map(_.values.length)
             )
-            val changesProgram = !request.execute || !keepsProgram
+            val changes = changesProgram
             val edits =
               request.edits.map(edit =>
-                PendingEdit.ApplyEdit(edit, request.execute, changesProgram)
+                PendingEdit.ApplyEdit(edit, request.execute, changes)
               )
             ctx.state.pendingEdits.enqueue(request.path, edits)
             request.idMap.foreach { idMap =>
@@ -59,7 +58,7 @@ class EditFileCmd(request: Api.EditFileNotification)
                 ctx.state.pendingEdits.updateIdMap(request.path, idMap)
               }
             }
-            if (!changesProgram) {
+            if (request.execute && !changes) {
               logger.trace("The edit does not change the program.")
               ctx.jobProcessor.run(compileJob())
             } else if (request.execute) {
@@ -79,10 +78,9 @@ class EditFileCmd(request: Api.EditFileNotification)
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The IDE sends an edit for each key typed in a comment, and each one stopped
    * the program and ran it again (#999). An edit that leaves the program as it
-   * is (`CodeComparison`: comments, documentation, blank lines, spaces that mean
-   * nothing) is compiled, since the positions of the expressions, the
-   * documentation and the diagnostics come from the compilation, but nothing is
-   * executed for it:
+   * is (`ProgramText`: it changes only comments, documentation and blank lines)
+   * is compiled, since the positions of the expressions, the documentation and
+   * the diagnostics come from the compilation, but nothing is executed for it:
    *
    *   - It aborts nothing. A program that runs goes on, and the compilation waits
    *     for it, as that of a new id map alone always did.
@@ -94,37 +92,64 @@ class EditFileCmd(request: Api.EditFileNotification)
    *     whichever compilation applied it.
    *
    * What is compared is the text the edit is made to, with the edits that are
-   * still to be applied. The ids of the expressions are not part of the program:
-   * whether each is still on the same expression is only known once the new id
-   * map is compiled. If one is not, `EnsureCompiledJob` treats the edit as any
-   * other and asks for the executions itself. It does so too when edits that the
-   * client did not want executed are applied together with a comment.
+   * still to be applied. But the code can have changed since the last execution
+   * without another one: an edit that the client did not want executed, or a
+   * file opened again with another text. An edit after that has always asked for
+   * the execution of both, so a comment does, too, unless the program is by now
+   * the one of the last execution again (`FilePrograms`). If the comment comes
+   * first and such an edit is applied together with it, `EnsureCompiledJob` asks
+   * for the execution. What such a change made old was never invalidated, so the
+   * execution starts without any value.
    *
-   * A file whose code stays the same to the letter is left alone: its client has
-   * another reason to ask for an execution, such as new ids.
+   * The ids of the expressions are not part of the program: whether each is still
+   * on the same expression is only known once the new id map is compiled. If one
+   * is not, `EnsureCompiledJob` treats the edit as any other and asks for the
+   * executions itself.
+   *
+   * An edit to be executed that leaves the code as it is to the letter is
+   * executed: its client has another reason to ask for it, such as new ids.
    */
-  private def keepsProgram(implicit ctx: RuntimeContext): Boolean =
-    try {
-      val isKept = for {
-        module <- ctx.executionService.getContext
-          .getModuleForFile(request.path)
-          .toScala
-        source <- Option(module.getLiteralSource)
-        before <- JavaEditorAdapter
-          .applyEdits(
-            source,
-            ctx.state.pendingEdits.peek(request.path).map(_.edit)
-          )
-          .toOption
-        after <- JavaEditorAdapter.applyEdits(before, request.edits).toOption
-      } yield CodeComparison.isOnlyAnotherText(before.toString, after.toString)
-      isKept.getOrElse(false)
-    } catch {
-      // the edit itself must not be lost
-      case e @ (NonFatal(_) | _: StackOverflowError) =>
-        logger.warn("Cannot tell whether an edit changes the program.", e)
-        false
+  private def changesProgram(implicit ctx: RuntimeContext): Boolean = {
+    val programs = ctx.state.programs
+    val texts = for {
+      module <- ctx.executionService.getContext
+        .getModuleForFile(request.path)
+        .toScala
+      source <- Option(module.getLiteralSource)
+      before <- JavaEditorAdapter
+        .applyEdits(
+          source,
+          ctx.state.pendingEdits.peek(request.path).map(_.edit)
+        )
+        .toOption
+      after <- JavaEditorAdapter.applyEdits(before, request.edits).toOption
+    } yield (
+      programs.programOf(request.path, before.toString),
+      programs.programOf(request.path, after.toString)
+    )
+    val changes =
+      try {
+        texts.forall { case (before, after) =>
+          if (request.execute)
+            before.hasSameCode(after) ||
+            !before.isSameProgram(after) ||
+            !programs.hasOnlyRun(request.path, after)
+          else !before.isSameProgram(after)
+        }
+      } catch {
+        // the edit itself must not be lost
+        case e @ (NonFatal(_) | _: StackOverflowError) =>
+          logger.warn("Cannot tell whether an edit changes the program.", e)
+          true
+      }
+    if (request.execute) programs.runAskedFor(request.path, texts.map(_._1))
+    else if (changes) {
+      texts.foreach { case (before, _) =>
+        programs.changedWithoutRun(request.path, before)
+      }
     }
+    changes
+  }
 
   protected def compileJob(): EnsureCompiledJob = {
     new EnsureCompiledJob(Seq(request.path))
