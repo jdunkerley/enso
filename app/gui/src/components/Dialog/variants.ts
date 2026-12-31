@@ -29,7 +29,10 @@ export const DIALOG_MODAL_STYLES = tv({
 
 export const DIALOG_STYLES = tv({
   base: DIALOG_BACKGROUND({
-    className: 'w-full max-w-full flex flex-col text-left align-middle shadow-xl overflow-clip',
+    // `anywhere`, not `break-word`: a path or a file name has no spaces, and only this lets it
+    // shrink inside the flex layouts of a dialog, where it would else run past the edge.
+    className:
+      'w-full max-w-full flex flex-col text-left align-middle shadow-xl overflow-clip [overflow-wrap:anywhere]',
   }),
   variants: {
     type: {
