@@ -51,7 +51,8 @@ public class ThreadManagerShutdownTest {
       // has left the context, so that neither outlives the test
       closing.interrupt();
       closing.join(TimeUnit.SECONDS.toMillis(30));
-      throw new AssertionError("Still closing (ended by an interrupt: " + !closing.isAlive() + "): " + stack);
+      throw new AssertionError(
+          "Still closing (ended by an interrupt: " + !closing.isAlive() + "): " + stack);
     }
 
     closed.get();
