@@ -10,7 +10,7 @@ type Step = Y.UndoManager['undoStack'][number]
  *
  * It does not delete the nodes that the undone edit made. Another client may have used one since,
  * whose edit would then hold nothing. No edit deletes a node: one that no other refers to is not in
- * the tree.
+ * the tree. So that a module has a node does not say that it is in the code: `Module.isInTree` does.
  *
  * It does not leave a node without one of its fields. Where two clients set one field at once, one
  * value is kept. When the client whose value it is undoes its edit, `Y.UndoManager` deletes the
