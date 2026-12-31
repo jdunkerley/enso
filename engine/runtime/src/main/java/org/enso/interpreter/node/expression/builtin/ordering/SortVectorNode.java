@@ -362,7 +362,7 @@ public abstract class SortVectorNode extends Node {
             .limit(MAX_SORT_WARNINGS)
             .toArray(Warning[]::new);
     var reachedMaxCount = warnArray.length < warnings.size();
-    return WithWarnings.create(vector, MAX_SORT_WARNINGS, reachedMaxCount, warnArray);
+    return WithWarnings.create(ctx, vector, reachedMaxCount, warnArray);
   }
 
   private Object attachDifferentComparatorsWarning(Object vector, List<Group> groups) {

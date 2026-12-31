@@ -17,12 +17,11 @@ import org.enso.interpreter.runtime.control.TailCallException;
 import org.enso.interpreter.runtime.data.EnsoMultiValue;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.error.DataflowError;
 import org.enso.interpreter.runtime.error.PanicException;
 import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.warning.AppendWarningNode;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
 import org.enso.pkg.QualifiedName;
 
@@ -88,14 +87,12 @@ public abstract class BuiltinRootNode extends RootNode {
     }
 
     private void addWarnings(
-        VirtualFrame frame, HashMapInsertAllNode insertNode, EnsoHashMap newWarnings) {
+        VirtualFrame frame, MergeWarningsNode mergeNode, EnsoHashMap newWarnings) {
       if (this.warnings == null) {
         this.warnings = newWarnings;
       } else {
-        var room =
-            EnsoContext.get(insertNode).getWarningsLimit()
-                - HashMapSizeNode.getUncached().execute(this.warnings);
-        this.warnings = insertNode.executeInsertAll(frame, this.warnings, newWarnings, room);
+        var limit = EnsoContext.get(mergeNode).getWarningsLimit();
+        this.warnings = mergeNode.execute(frame, this.warnings, newWarnings, limit);
       }
     }
 
@@ -123,7 +120,7 @@ public abstract class BuiltinRootNode extends RootNode {
 
     @Child private WarningsLibrary warnings;
     @Child private AppendWarningNode appendWarningNode;
-    @Child private HashMapInsertAllNode mapInsertAllNode;
+    @Child private MergeWarningsNode mergeWarningsNode;
 
     private final BranchProfile errorsTaken = BranchProfile.create();
     private final BranchProfile sentinelTaken = BranchProfile.create();
@@ -154,12 +151,12 @@ public abstract class BuiltinRootNode extends RootNode {
       }
       if (warnings != null) {
         if (warnings.hasWarnings(value)) {
-          if (mapInsertAllNode == null) {
+          if (mergeWarningsNode == null) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
-            this.mapInsertAllNode = insert(HashMapInsertAllNode.build());
+            this.mergeWarningsNode = insert(MergeWarningsNode.build());
           }
           try {
-            context.addWarnings(frame, mapInsertAllNode, warnings.getWarnings(value, false));
+            context.addWarnings(frame, mergeWarningsNode, warnings.getWarnings(value, false));
             value = warnings.removeWarnings(value);
           } catch (UnsupportedMessageException ex) {
             throw raise(RuntimeException.class, ex);
