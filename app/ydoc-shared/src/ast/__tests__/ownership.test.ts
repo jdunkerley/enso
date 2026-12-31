@@ -20,6 +20,7 @@ import {
   FunctionDef,
   visitRecursive,
   type Ast,
+  type AstId,
   type MutableAst,
 } from '../tree'
 
@@ -470,6 +471,24 @@ describe('Undo', () => {
     a.undoManager.undo()
     a.expectSound()
     expect(a.text).toBe(method('x = 3'))
+  })
+
+  test('takes the nodes of the undone edit out of the tree, though the module has them', () => {
+    const a = Client.withText(method('x = 1')).fork(10)
+    a.edit((edit) => edit.syncToCode(method('x = 1\n    y = foo (bar 2)')))
+    const nodes: AstId[] = []
+    visitRecursive(lineExpression(a.module, 'y'), (ast) => !!nodes.push(ast.id))
+    const kept = lineExpression(a.module, 'x').id
+    const areInTree = () => nodes.map((id) => a.module.isInTree(id))
+    expect(nodes.length).toBeGreaterThan(3)
+    expect(areInTree()).toEqual(nodes.map(() => true))
+    a.undoManager.undo()
+    expect(nodes.every((id) => a.module.has(id))).toBe(true)
+    expect(areInTree()).toEqual(nodes.map(() => false))
+    expect(a.module.isInTree(kept)).toBe(true)
+    a.undoManager.redo()
+    expect(areInTree()).toEqual(nodes.map(() => true))
+    expect(a.module.isInTree('ast:App#1' as AstId)).toBe(false)
   })
 
   test('of a line leaves its nodes to the client that has used them since', () => {

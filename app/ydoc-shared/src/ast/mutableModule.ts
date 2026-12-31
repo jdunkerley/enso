@@ -50,6 +50,11 @@ export interface Module {
   getAny(node: AstId | SyncTokenId): Ast | Token
   getConcrete(child: RawNodeChild): NodeChild<Ast> | NodeChild<Token>
   has(id: AstId): boolean
+  /**
+   * Whether the node is a part of the code. A module also has nodes that are not: those that an edit
+   * took out of the tree, and those that an undone edit had made (`NodesUndoManager`).
+   */
+  isInTree(id: AstId): boolean
 }
 
 export interface ModuleUpdate {
@@ -499,6 +504,20 @@ export class MutableModule implements Module {
     const fields = this.nodes.get(id)
     assertDefined(fields)
     return referredIds(fields)
+  }
+
+  /** See {@link Module.isInTree}. */
+  isInTree(id: AstId): boolean {
+    const visited = new Set<AstId>()
+    for (let at = id; at !== ROOT_ID;) {
+      const parent = this.namedParent(at)
+      // A node that was taken out may name the parent it had.
+      if (parent == null || visited.has(at) || !this.has(parent)) return false
+      if (!this.referredIds(parent).includes(at)) return false
+      visited.add(at)
+      at = parent
+    }
+    return this.has(ROOT_ID)
   }
 
   /**
