@@ -5,7 +5,7 @@
  */
 import {
   makeArgument,
-  makeStaticMethod,
+  makeMethod,
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentPlaceholder, interpretCall } from '@/util/callTree'
@@ -13,7 +13,8 @@ import { isIdentifier } from '@/util/qualifiedName'
 import { expect, test } from 'vitest'
 import { parseTimeExpression, type TimeChoice } from '../timeExpression'
 
-const timeNew = makeStaticMethod('Standard.Base.Data.Time.Time_Of_Day.Time_Of_Day.new', {
+const timeNew = makeMethod('Standard.Base.Data.Time.Time_Of_Day.Time_Of_Day.new', {
+  isStatic: true,
   args: ['hour', 'minute', 'second', 'millisecond', 'microsecond', 'nanosecond'].map((name) =>
     makeArgument(name, 'Standard.Base.Data.Numbers.Integer'),
   ),

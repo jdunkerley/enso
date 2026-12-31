@@ -1,5 +1,6 @@
 import { initializeActions } from '@/providers/action'
 import { flushPromises, mount } from '@vue/test-utils'
+import type { ColDef } from 'ag-grid-community'
 import { describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, Suspense } from 'vue'
 import AgGridTableView from '../../AgGridTableView.vue'
@@ -36,9 +37,12 @@ vi.mock('../agGridModules', () => ({ agGridModules: [] }))
  * props), and when it unmounts it.
  */
 async function mountGrid() {
+  const columnDefs: ColDef[] = [
+    { field: 'value', colId: 'value', contextMenuItems: ['autoSizeThis'] },
+  ]
   const props = {
     rowData: [{ value: 1 }],
-    columnDefs: [{ field: 'value', colId: 'value', contextMenuItems: ['autoSizeThis'] }],
+    columnDefs,
     defaultColDef: {},
   }
   const SuspenseHost = defineComponent({

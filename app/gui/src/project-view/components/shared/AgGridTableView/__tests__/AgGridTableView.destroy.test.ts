@@ -1,4 +1,5 @@
 import { initializeActions } from '@/providers/action'
+import { assert } from '@/util/assert'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { ColDef } from 'ag-grid-community'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -44,8 +45,16 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** The grid API the view holds, which it exposes. */
+function heldApi(wrapper: VueWrapper) {
+  const view = wrapper.findComponent(AgGridTableView).vm
+  assert('gridApi' in view, 'The view exposes no gridApi')
+  return view.gridApi
+}
+
 describe('AgGridTableView range highlight after the grid is destroyed (#635)', () => {
   async function mountGrid() {
+    const columnDefs: ColDef[] = [{ field: 'value', colId: 'value' }]
     const SuspenseHost = defineComponent({
       setup() {
         initializeActions()
@@ -53,7 +62,7 @@ describe('AgGridTableView range highlight after the grid is destroyed (#635)', (
           h(Suspense, () =>
             h(AgGridTableView, {
               rowData: [{ value: 1 }],
-              columnDefs: [{ field: 'value', colId: 'value' }],
+              columnDefs,
               defaultColDef: {},
             }),
           )
@@ -69,8 +78,8 @@ describe('AgGridTableView range highlight after the grid is destroyed (#635)', (
 
   /** Evaluates the cell class rule exactly as AG Grid does when it renders a cell. */
   function isHighlighted(stub: VueWrapper) {
-    const rule = stub.props<ColDef>('defaultColDef' as never).cellClassRules
-      ?.communityCellRangeSelected
+    const { defaultColDef } = stub.props() as { defaultColDef: ColDef }
+    const rule = defaultColDef.cellClassRules?.communityCellRangeSelected
     expect(rule).toBeTypeOf('function')
     return (rule as RangeRule)({
       node: { rowIndex: 0 },
@@ -108,7 +117,7 @@ describe('AgGridTableView range highlight after the grid is destroyed (#635)', (
     const stub = wrapper.findComponent({ name: 'StubAgGridVue' })
     const api = fakeApi()
     stub.vm.$emit('gridReady', { api })
-    expect(wrapper.findComponent(AgGridTableView).vm.gridApi).toBe(api)
+    expect(heldApi(wrapper)).toBe(api)
 
     // Queue a repaint, then destroy the grid before the timer fires.
     pressCell(wrapper)
@@ -117,7 +126,7 @@ describe('AgGridTableView range highlight after the grid is destroyed (#635)', (
     vi.runAllTimers()
 
     expect(api.refreshCells).not.toHaveBeenCalled()
-    expect(wrapper.findComponent(AgGridTableView).vm.gridApi).toBeUndefined()
+    expect(heldApi(wrapper)).toBeUndefined()
     wrapper.unmount()
   })
 
@@ -129,7 +138,7 @@ describe('AgGridTableView range highlight after the grid is destroyed (#635)', (
     stub.vm.$emit('gridReady', { api: oldApi })
     stub.vm.$emit('gridReady', { api: newApi })
     stub.vm.$emit('gridPreDestroyed', { api: oldApi })
-    expect(wrapper.findComponent(AgGridTableView).vm.gridApi).toBe(newApi)
+    expect(heldApi(wrapper)).toBe(newApi)
     wrapper.unmount()
   })
 })

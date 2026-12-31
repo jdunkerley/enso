@@ -73,7 +73,9 @@ test('Collapsing gives the function the name asked for and the id of the call no
   expect(root.code()).toContain('add_two a =')
   expect(root.code()).toContain('    c = Main.add_two a')
   const main = Ast.findModuleMethod(root, 'main')
-  const call = [...main!.statement.bodyAsBlock().statements()].at(-1)
+  const statement = main!.statement
+  assert(statement instanceof Ast.MutableFunctionDef)
+  const call = [...statement.bodyAsBlock().statements()].at(-1)
   assert(call instanceof Ast.Assignment)
   expect(result.value.callNode).toBe(call.expression.externalId)
   expect(call.expression.nodeMetadata.get('position')).toEqual({ x: 10, y: 20 })
