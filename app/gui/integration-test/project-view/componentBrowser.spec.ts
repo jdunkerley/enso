@@ -1,5 +1,6 @@
+import * as Ast from '@/util/ast/abstract'
 import { expect, test, type Page } from 'integration-test/base'
-import { mockModuleUpdateLog, mockSlotLog } from 'integration-test/mock/lsHandler'
+import { editMockMain, mockModuleUpdateLog, mockSlotLog } from 'integration-test/mock/lsHandler'
 import { mockExpressionUpdate } from './expressionUpdates'
 import * as locate from './locate'
 
@@ -468,52 +469,147 @@ test('Editing existing nodes', async ({ editorPage, page }) => {
   await expect(node.locator('.WidgetText')).toBeHidden()
 })
 
-/** The code of the one-shot evaluations asked for since `mark`: the engine runs for each (#999). */
+// === Evaluations of the preview (#999) ===
+
+/** The code of the one-shot evaluations asked for since `mark`: the engine runs for each. */
 const evaluatedSince = (mark: number) =>
   mockSlotLog
     .slice(mark)
     .filter(({ op }) => op === 'attach')
     .flatMap(({ inFrame }) => inFrame ?? [])
+/** The same, of the preview only: the code it was asked to show. */
+const previewedSince = (mark: number) =>
+  evaluatedSince(mark).flatMap((code) => code.split(' <| ')[1] ?? [])
+const preview = (page: Page) => page.locator('.visualization-preview')
+
+/** Longer than the preview waits after a key (200 ms), for an evaluation that must not come. */
+const settle = (page: Page) => page.waitForTimeout(600)
+
+/** Open the browser on the node `final`, which has a value, and wait for its preview. */
+async function editFinal(page: Page) {
+  await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
+  const mark = mockSlotLog.length
+  const node = locate.graphNodeByBinding(page, 'final')
+  await locate.graphNodeIcon(node).click({ modifiers: ['ControlOrMeta'] })
+  await expect(locate.componentBrowserInput(page)).toHaveText('Main.func1 prod')
+  // The mock answers a node's own visualization with `node`, and an evaluation with its code.
+  await expect(preview(page)).toContainText('visualizedExpr: "node"')
+  return { mark, node }
+}
 
 test('Editing a node starts no run until its code is changed', async ({ editorPage, page }) => {
   await editorPage
-  const node = locate.graphNodeByBinding(page, 'final')
-  await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
-  const nodeId = await node.getAttribute('data-node-id')
-  const slots = mockSlotLog.length
   const updates = mockModuleUpdateLog.length
-
-  await locate.graphNodeIcon(node).click({ modifiers: ['ControlOrMeta'] })
-  await expect(locate.componentBrowserInput(page)).toHaveText('Main.func1 prod')
+  const { mark, node } = await editFinal(page)
+  await settle(page)
   // The preview is of the node's own value, which the engine has.
-  await expect
-    .poll(() => mockSlotLog.slice(slots).filter(({ op }) => op === 'attach'))
-    .toEqual([expect.objectContaining({ node: nodeId, inFrame: undefined })])
-  await expect(page.locator('.visualization-preview .LoadingVisualization')).toHaveCount(0)
+  expect(mockSlotLog.slice(mark).filter(({ op }) => op === 'attach')).toEqual([
+    expect.objectContaining({
+      node: await node.getAttribute('data-node-id'),
+      inFrame: undefined,
+    }),
+  ])
 
   await locate.componentBrowserInput(page).fill('Main.func1 prod 1')
+  await expect(preview(page)).toContainText('visualizedExpr: "Main.func1 prod 1"')
+  await settle(page)
+  expect(evaluatedSince(mark)).toHaveLength(1)
+
   await page.keyboard.press('Enter')
   await expect(locate.componentBrowser(page)).toBeHidden()
-  // One edit, and no evaluation of the code as it was. (What was typed may have been previewed.)
   await expect
     .poll(() => mockModuleUpdateLog.slice(updates).filter(({ codeChanged }) => codeChanged))
     .toHaveLength(1)
-  expect(evaluatedSince(slots).filter((code) => !code.endsWith('Main.func1 prod 1'))).toEqual([])
+  expect(evaluatedSince(mark)).toHaveLength(1)
+})
+
+test('The preview of changed code follows an edit of what it reads', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { mark } = await editFinal(page)
+  await locate.componentBrowserInput(page).fill('Main.func1 prod 1')
+  await expect(preview(page)).toContainText('visualizedExpr: "Main.func1 prod 1"')
+  await settle(page)
+  const before = previewedSince(mark).length
+  // Another window changes the node before it.
+  editMockMain((module) => {
+    const code = module.root()!.code()
+    expect(code).toContain('prod = sum * 3')
+    module.syncToCode(code.replace('prod = sum * 3', 'prod = sum * 4'))
+  })
+  await expect.poll(() => previewedSince(mark).length).toBe(before + 1)
+  await settle(page)
+  expect(previewedSince(mark)).toHaveLength(before + 1)
+  // One that changes no code (a node moved) changes no value.
+  editMockMain((module) => {
+    const nodes = [...module.root()!.children()].filter((child) => child instanceof Ast.FunctionDef)
+    module.getVersion(nodes[0]!).mutableNodeMetadata().set('position', { x: 1234, y: 5 })
+  })
+  await settle(page)
+  expect(previewedSince(mark)).toHaveLength(before + 1)
+})
+
+test('A node that is computed again while it is edited is not evaluated', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { mark } = await editFinal(page)
+  await mockExpressionUpdate(page, 'final', { payload: { type: 'Pending' } })
+  await settle(page)
+  expect(evaluatedSince(mark)).toEqual([])
+  await expect(preview(page)).toContainText('visualizedExpr: "node"')
+  await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
+  await settle(page)
+  expect(evaluatedSince(mark)).toEqual([])
+  // One that failed has no value to show: its code is evaluated, which tells why.
+  await mockExpressionUpdate(page, 'final', {
+    payload: { type: 'Panic', message: 'Failed', trace: [] },
+  })
+  await expect.poll(() => previewedSince(mark)).toEqual(['Main.func1 prod'])
 })
 
 test('Typing evaluates each previewed code once', async ({ editorPage, page }) => {
   await editorPage
   await locate.addNewNodeButton(page).click()
   await locate.componentBrowserInput(page).fill('4')
-  const slots = mockSlotLog.length
+  const mark = mockSlotLog.length
   await page.keyboard.press('Shift+Enter')
-  await expect(locate.jsonVisualization(page)).toContainText('visualizedExpr: "4"')
+  await expect(preview(page)).toContainText('visualizedExpr: "4"')
   await page.keyboard.type('5678')
-  await expect(locate.jsonVisualization(page)).toContainText('visualizedExpr: "45678"')
-  const evaluated = evaluatedSince(slots).filter((code) => code.includes('<|'))
-  expect(evaluated.length).toBeGreaterThanOrEqual(2)
-  expect(new Set(evaluated).size).toBe(evaluated.length)
-  await page.keyboard.press('Escape')
+  await expect(preview(page)).toContainText('visualizedExpr: "45678"')
+  await settle(page)
+  const previewed = previewedSince(mark)
+  expect(previewed).toContain('4')
+  expect(previewed).toContain('45678')
+  expect(new Set(previewed).size).toBe(previewed.length)
+})
+
+test('Typing the arguments of a picked component does not evaluate the code before them again', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  await locate.addNewNodeButton(page).click()
+  const content = locate.componentBrowserInput(page)
+  await content.fill('Table.ne')
+  await expect(locate.componentBrowserSelectedEntry(page)).toHaveText('Table.new')
+  const picked = mockSlotLog.length
+  await page.keyboard.press('Shift+Enter')
+  await expect(content).toHaveText('Table.new ')
+  await expect(locate.tableVisualization(page)).toBeVisible()
+  await expect.poll(() => previewedSince(picked)).toContain('Table.new')
+  // The table asks for its data with another row limit once it has some.
+  await settle(page)
+  const mark = mockSlotLog.length
+  await page.keyboard.type('123456')
+  await expect.poll(() => previewedSince(mark).at(-1)).toBe('Table.new 123456')
+  await settle(page)
+  const previewed = previewedSince(mark)
+  expect(previewed).not.toContain('Table.new')
+  expect(new Set(previewed).size).toBe(previewed.length)
 })
 
 test('Visualization preview: type-based visualization selection', async ({ editorPage, page }) => {

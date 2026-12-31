@@ -1507,6 +1507,15 @@ function writeSlotResponse(slot: YMap<unknown>, bytes: Uint8Array): void {
 /** The mocked module documents, to tell which expression ids the engine would execute. */
 const mockModuleDocs = new Set<Doc>()
 
+/**
+ * Edit the main module as another client does (another window, an MCP tool): the edit reaches the
+ * page through the module's document.
+ */
+export function editMockMain(edit: (module: Ast.MutableModule) => void) {
+  for (const doc of mockMainDocs) doc.transact(() => edit(new Ast.MutableModule(doc)))
+}
+const mockMainDocs = new Set<Doc>()
+
 /** Whether `id` is the external id of the body of a method of a mocked module. */
 function isMethodBodyId(id: string | undefined): boolean {
   if (id == null) return false
@@ -1768,6 +1777,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
       if (room === 'mock-Main.enso') applyMockOpenFrames(mod)
       mockModuleDocs.add(doc)
       if (room === 'mock-Main.enso') {
+        mockMainDocs.add(doc)
         // An edit of the code (not of metadata) is an execution of the contexts that sample.
         let lastCode = mod.root()?.code()
         doc.on('update', () => {
