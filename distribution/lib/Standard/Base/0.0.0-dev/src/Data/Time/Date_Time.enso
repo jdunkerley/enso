@@ -574,7 +574,9 @@ type Date_Time
 
        ## Arguments
        - `locale`: The locale that defines the notion of weeks of year. If no locale
-         is given, the ISO 8601 week of year is used.
+         is given, the ISO 8601 week of year is used: its weeks start on Monday,
+         not on Sunday as `Date_Period.Week` does by default, and week 1 is the
+         first with at least four days in the year.
 
        ## Examples
        ### The ISO week of a date-time at the start of a year
@@ -913,7 +915,8 @@ type Date_Time
        See `Date_Time.enso_epoch_start`.
 
        ## Arguments
-       - `period`: Which part of the date-time to return.
+       - `period`: Which part of the date-time to return. The week is the ISO 8601
+         week of year, whose weeks start on Monday, whatever first day `..Week` has.
 
        ## Examples
        ### The quarter of a date-time

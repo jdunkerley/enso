@@ -1639,6 +1639,8 @@ type Column
          period: always
        ---
        Gets the date part of the date/time value.
+       The week is the ISO 8601 week of year, whose weeks start on Monday, whatever
+       first day `..Week` has.
        Returns a column of `Integer` type.
     @period Date_Time_Helpers.make_period_selector_for_column
     date_part self (period : Date_Period | Time_Period = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
