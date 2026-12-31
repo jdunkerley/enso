@@ -51,7 +51,7 @@ import {
   prettyPrintDiff,
 } from './edits'
 import * as fileFormat from './fileFormat'
-import { mergeOutsideChange } from './outsideChange'
+import { mergeOutsideChange, updateForEarlierState } from './outsideChange'
 import { deserializeIdMap, idMapToArray, serializeIdMap } from './serialization'
 import { createVisualizationBridge, type VisualizationBridge } from './visualizationBridge'
 import { WSSharedDoc } from './ydoc'
@@ -416,6 +416,15 @@ export class LanguageServerSession {
   }
 }
 
+/** Change `module`, which has a root, to have the text `code`. */
+function syncToMergedCode(module: Ast.MutableModule, code: string) {
+  const edit = module.edit()
+  edit.getVersion(module.root()!).syncToCode(code)
+  const root = edit.root()
+  if (root instanceof Ast.BodyBlock) Ast.repair(root, edit)
+  module.applyEdit(edit)
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** `promise`'s value, or `undefined` if it has not settled by `deadline` (a `Date.now()` time). */
@@ -469,7 +478,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   doc: ModuleDoc = new ModuleDoc(new Y.Doc())
   readonly state: LsSyncState = LsSyncState.Closed
   readonly lastAction: Promise<void> = Promise.resolve()
-  updateToApply: Uint8Array | null = null
+  /** The GUI's updates that this copy does not have yet, in their order. */
+  private updatesToApply: Uint8Array[] = []
   syncedCode: string | null = null
   syncedIdMap: string | null = null
   syncedMetaJson: string | null = null
@@ -498,6 +508,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * were made to.
    */
   private commonContent: string | null = null
+  /**
+   * This copy of the module as it was before each of the last changes of the file, oldest first: what
+   * the GUI knows until it gets them (Note [Edits Made Before The GUI Got A Change]).
+   */
+  private beforeChanges: { readonly doc: Y.Doc; readonly until: number }[] = []
   cleanup = (): void => {}
   private readonly sharedDoc: Y.Doc
 
@@ -512,6 +527,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   static SAVE_RETRY_MS = 6_000
   /** How long the end of a session waits for edits that are on their way to the Language Server. */
   static DISPOSE_DEADLINE_MS = 3_000
+  /** How long a change of the file may take to get to the GUI, and an edit made meanwhile back. */
+  static CHANGE_UNSEEN_MS = 5_000
   /** After so many rejections in a row the file wins, and the edits are given up. */
   static MAX_REJECTIONS = 3
 
@@ -533,6 +550,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     const onTransportClosed = () => this.setState(LsSyncState.Closed)
     this.doc.ydoc.on('update', onLocalUpdate)
     sharedDoc.on('update', onRemoteUpdate)
+    // Note [Edits Made Before The GUI Got A Change]
+    sharedDoc.gcFilter = () => this.beforeChanges.length === 0
     this.ls.retain()
     this.ls.on('text/fileModifiedOnDisk', onFileModified)
     this.ls.on('file/rootRemoved', onFileRemoved)
@@ -540,6 +559,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     this.cleanup = () => {
       this.doc.ydoc.off('update', onLocalUpdate)
       sharedDoc.off('update', onRemoteUpdate)
+      sharedDoc.gcFilter = () => true
       this.ls.off('text/fileModifiedOnDisk', onFileModified)
       this.ls.off('file/rootRemoved', onFileRemoved)
       this.ls.off('transport/closed', onTransportClosed)
@@ -661,35 +681,39 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** Queue an update to the shared doc for the Language Server. */
   queueRemoteUpdate(update: Uint8Array, origin: unknown): void {
     if (origin === this) return
-    if (this.updateToApply != null) {
-      this.updateToApply = Y.mergeUpdates([this.updateToApply, update])
-    } else {
-      this.updateToApply = update
-    }
+    this.updatesToApply.push(update)
     this.trySyncRemoteUpdates()
   }
 
   /** Send the queued updates to the Language Server, if it is in sync. */
   trySyncRemoteUpdates(): void {
-    if (this.updateToApply == null) return
+    if (this.updatesToApply.length === 0) return
     // apply updates to the ls-representation doc if we are already in sync with the LS.
     if (!this.inState(LsSyncState.Synchronized)) return
-    const update = this.updateToApply
-    this.updateToApply = null
-    let isApplied = false
     try {
-      const moduleUpdate = new Ast.MutableModule(this.doc.ydoc).applyUpdate(update, 'remote')
-      isApplied = true
-      if (moduleUpdate || this.hasUnsentEdits) this.writeEdits(moduleUpdate)
+      const moduleUpdate = this.applyWaitingUpdates()
+      if (moduleUpdate || this.hasUnsentEdits) void this.writeEdits(moduleUpdate)
     } catch (error) {
       // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event of
       // a doc again after a listener threw, so no later edit would be saved or passed on.
       this.hasUnsentEdits = true
-      if (!isApplied)
-        this.updateToApply =
-          this.updateToApply ? Y.mergeUpdates([update, this.updateToApply]) : update
       console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
     }
+  }
+
+  /** Apply the GUI's updates to this copy. Those that cannot be, and the ones after them, stay. */
+  private applyWaitingUpdates(): Ast.ModuleUpdate | undefined {
+    let moduleUpdate: Ast.ModuleUpdate | undefined
+    for (let count = 0; this.updatesToApply.length > 0; count++) {
+      // One by one while it matters which of them the GUI made before it got a change.
+      const waiting = this.beforeChanges.length > 0 ? 1 : this.updatesToApply.length
+      const update = Y.mergeUpdates(this.updatesToApply.slice(0, waiting))
+      moduleUpdate = this.applyRemoteUpdate(update)
+      this.updatesToApply.splice(0, waiting)
+      // `moduleUpdate` describes only the last.
+      if (count > 0) this.hasUnsentEdits = true
+    }
+    return moduleUpdate
   }
 
   /**
@@ -845,17 +869,80 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     return this.reload()
   }
 
+  /* Note [Edits Made Before The GUI Got A Change]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A change of the file takes a moment to get to the GUI. An edit that a person makes before that
+   * is concurrent with the change, and of two concurrent edits of one block Yjs keeps only one: the
+   * line just typed was gone from the block, or the lines of the file were (#1079).
+   *
+   * So `beforeChanges` keeps the module as it was before the change, and the GUI's updates are
+   * applied to that copy as well (`updateForEarlierState`). If an update can be, the GUI had not seen
+   * the change: an update that builds on it refers to items the copy does not have, and Yjs holds it
+   * back. What it did to
+   * the text of the copy is then merged with the text here, as with every other outside change, and
+   * the tree is corrected if merging it with Yjs gave another text. A correction is a change that
+   * the GUI has to get, too, so it leaves a copy of its own.
+   *
+   * What the edit that lost had written is deleted in the shared doc, which would forget it before
+   * it even reports the update. While there are copies, it keeps what is deleted (`gcFilter`).
+   */
+  private applyRemoteUpdate(update: Uint8Array): Ast.ModuleUpdate | undefined {
+    const module = new Ast.MutableModule(this.doc.ydoc)
+    const edit = this.editMadeBeforeChange(update)
+    const before = edit && module.root()?.code()
+    const moduleUpdate = module.applyUpdate(update, 'remote')
+    const root = module.root()
+    if (edit == null || before == null || root == null) return moduleUpdate
+    const merged = mergeOutsideChange(edit.base, before, edit.edited)
+    if (root.code() === merged) return moduleUpdate
+    this.rememberBeforeChange()
+    this.doc.ydoc.transact(() => syncToMergedCode(module, merged), 'file')
+    this.hasUnsentEdits = true
+    return moduleUpdate
+  }
+
+  /** The text that `update` was made to, and what it made of it, if the GUI lacked a change then. */
+  private editMadeBeforeChange(
+    update: Uint8Array,
+  ): { readonly base: string; readonly edited: string } | undefined {
+    const now = Date.now()
+    this.beforeChanges = this.beforeChanges.filter(({ until }) => until >= now)
+    let edit: { base: string; edited: string } | undefined
+    try {
+      this.beforeChanges = this.beforeChanges.filter(({ doc }) => {
+        const module = new Ast.MutableModule(doc)
+        const base = module.root()?.code()
+        Y.applyUpdate(doc, updateForEarlierState(update, doc))
+        if (doc.store.pendingStructs != null) return false
+        const edited = module.root()?.code()
+        // The oldest copy that it can be applied to is what the GUI had.
+        if (edit == null && base != null && edited != null) edit = { base, edited }
+        return true
+      })
+    } catch (error) {
+      console.warn('Cannot tell what an edit was made to:', error)
+      this.beforeChanges = []
+      return undefined
+    }
+    return edit && edit.base !== edit.edited ? edit : undefined
+  }
+
+  private rememberBeforeChange() {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(this.doc.ydoc))
+    this.beforeChanges.push({ doc, until: Date.now() + ModulePersistence.CHANGE_UNSEEN_MS })
+    if (this.beforeChanges.length > 8) this.beforeChanges.shift()
+  }
+
   /**
    * Put the edits that wait for the Language Server into this copy of the module, before the contents
    * of the file are: merged as text they are all kept, whereas of two concurrent edits of one block
    * of the tree only one would be.
    */
   private takeWaitingEdits() {
-    const update = this.updateToApply
-    if (update == null || this.commonContent == null) return
+    if (this.updatesToApply.length === 0 || this.commonContent == null) return
     try {
-      new Ast.MutableModule(this.doc.ydoc).applyUpdate(update, 'remote')
-      this.updateToApply = null
+      this.applyWaitingUpdates()
       this.hasUnsentEdits = true
     } catch (error) {
       // It stays in the queue: `trySyncRemoteUpdates` tries again, and reports it.
@@ -876,6 +963,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         splitFileContents(this.commonContent)
       : undefined
     let isMerged = false
+    if (
+      this.commonContent != null &&
+      splitFileContents(this.commonContent).code !== contentsReceived.code
+    )
+      this.rememberBeforeChange()
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived
@@ -893,13 +985,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         commonMeta = fileFormat.tryParseMetadataOrFallback(common.metadataJson).ide
         const ours = editedRoot.code()
         const merged = mergeOutsideChange(common.code, code, ours)
-        if (merged !== ours) {
-          const edit = syncModule.edit()
-          edit.getVersion(editedRoot).syncToCode(merged)
-          const mergedRoot = edit.root()
-          if (mergedRoot instanceof Ast.BodyBlock) Ast.repair(mergedRoot, edit)
-          syncModule.applyEdit(edit)
-        }
+        if (merged !== ours) syncToMergedCode(syncModule, merged)
       } else if (code !== this.syncedCode) {
         const syncRoot = syncModule.root()
         if (syncRoot) {
@@ -1199,7 +1285,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         resolve(covered)
       }
       // Registered after the constructor's own listener, so the update is already queued for the
-      // Language Server (`updateToApply`) when this sees it.
+      // Language Server (`updatesToApply`) when this sees it.
       const onUpdate = () => {
         if (moduleStateCovers(this.sharedDoc, wanted)) done(true)
       }
@@ -1210,7 +1296,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
 
   /** Wait, until `deadline`, for every queued edit to have reached the Language Server. */
   private async waitForSync(where: string, deadline: number): Promise<Result<void>> {
-    while (this.updateToApply != null || !this.inState(LsSyncState.Synchronized)) {
+    while (this.updatesToApply.length > 0 || !this.inState(LsSyncState.Synchronized)) {
       if (
         this.inState(
           LsSyncState.Closed,
@@ -1293,7 +1379,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** Whether edits are on their way to the Language Server, after starting any that can go. */
   private isSending(): boolean {
     if (this.inState(LsSyncState.Synchronized)) {
-      if (this.updateToApply != null) this.trySyncRemoteUpdates()
+      if (this.updatesToApply.length > 0) this.trySyncRemoteUpdates()
       else if (this.hasUnsentEdits) this.trySendUnsentEdits()
     }
     return this.inState(LsSyncState.WritingFile, LsSyncState.Reloading)

@@ -1,4 +1,6 @@
 /** @file Merges a change of a file with edits that did not reach the Language Server. */
+import * as encoding from 'lib0/encoding'
+import * as Y from 'yjs'
 
 /**
  * More pairs of lines than this are not compared: the lines between those that the texts start and
@@ -35,7 +37,7 @@ function union(first: string[], second: string[]): string[] {
   const start = commonPrefix(first, second)
   const firstRest = first.slice(start)
   const secondRest = second.slice(start)
-  const end = commonPrefix(firstRest.toReversed(), secondRest.toReversed())
+  const end = commonSuffix(firstRest, secondRest)
   return [
     ...first.slice(0, first.length - end),
     ...secondRest.slice(0, secondRest.length - end),
@@ -49,6 +51,12 @@ function commonPrefix(a: string[], b: string[]): number {
   return length
 }
 
+function commonSuffix(a: string[], b: string[]): number {
+  let length = 0
+  while (length < a.length && length < b.length && a.at(-1 - length) === b.at(-1 - length)) length++
+  return length
+}
+
 interface LineDiff {
   /** The lines added before each line of the base, and at its end. */
   added: Map<number, string[]>
@@ -58,7 +66,7 @@ interface LineDiff {
 
 function diffLines(base: string[], other: string[]): LineDiff {
   const start = commonPrefix(base, other)
-  const end = commonPrefix(base.slice(start).toReversed(), other.slice(start).toReversed())
+  const end = commonSuffix(base.slice(start), other.slice(start))
   const a = base.slice(start, base.length - end)
   const b = other.slice(start, other.length - end)
   const added = new Map<number, string[]>()
@@ -100,4 +108,41 @@ function diffLines(base: string[], other: string[]): LineDiff {
   }
   endChange()
   return { added, removed }
+}
+
+/**
+ * `update`, as an `update` event of a doc gave it, made fit for `earlier`, an earlier state of that
+ * doc: without the deletions of items that `earlier` does not have.
+ *
+ * Such an event does not give the update that a client sent, but what merging it changed. Where the
+ * client's edit lost against a concurrent one, its items are in the update as deleted, and where it
+ * won, those of the other edit are. In the earlier state, where there was no such other edit, neither
+ * is.
+ */
+export function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
+  const { ds } = Y.decodeUpdate(update)
+  const encode = (isKept: (client: number, clock: number) => boolean) => {
+    const encoder = encoding.createEncoder()
+    const kept = Array.from(
+      ds.clients,
+      ([client, items]) => [client, items.filter((item) => isKept(client, item.clock))] as const,
+    ).filter(([, items]) => items.length > 0)
+    encoding.writeVarUint(encoder, kept.length)
+    for (const [client, items] of kept) {
+      encoding.writeVarUint(encoder, client)
+      encoding.writeVarUint(encoder, items.length)
+      for (const { clock, len } of items) {
+        encoding.writeVarUint(encoder, clock)
+        encoding.writeVarUint(encoder, len)
+      }
+    }
+    return encoding.toUint8Array(encoder)
+  }
+  // An update is its items, and then its delete set.
+  const items = update.subarray(0, update.length - encode(() => true).length)
+  const deletes = encode((client, clock) => clock < Y.getState(earlier.store, client))
+  const result = new Uint8Array(items.length + deletes.length)
+  result.set(items)
+  result.set(deletes, items.length)
+  return result
 }

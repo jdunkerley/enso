@@ -235,7 +235,18 @@ describe('A file that another program changes while it is open', () => {
     const serverDoc = session.model.modules.get('Main.enso')!
     // The GUI gets the server's updates at once.
     Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
-    serverDoc.on('update', (update: Uint8Array) => Y.applyUpdate(gui.guiDoc, update))
+    const toGui: Uint8Array[] = []
+    let isGuiSlow = false
+    const catchUp = () => {
+      isGuiSlow = false
+      for (const update of toGui.splice(0)) Y.applyUpdate(gui.guiDoc, update)
+    }
+    serverDoc.on('update', (update: Uint8Array) => {
+      toGui.push(update)
+      if (!isGuiSlow) catchUp()
+    })
+    /** From now on the GUI gets no update of the server, until `catchUp`. */
+    const slowDown = () => (isGuiSlow = true)
     const module = () => new Ast.MutableModule(gui.guiDoc)
     const shown = () => module().root()!.code()
     const type = (change: (code: string) => string) => {
@@ -247,7 +258,7 @@ describe('A file that another program changes while it is open', () => {
         expect(ls.code()).toBe(code)
         expect(shown()).toBe(code)
       })
-    return { ls, gui, module, shown, type, settled }
+    return { ls, gui, module, shown, type, settled, slowDown, catchUp }
   }
   const add = (line: string) => (code: string) =>
     code.replace('    end\n', `    ${line}\n    end\n`)
@@ -292,6 +303,39 @@ describe('A file that another program changes while it is open', () => {
     await sleep(5)
     type(add('typed = 2'))
     await settled(program('a = 1', 'outside = 0', 'typed = 2', 'end'))
+  })
+
+  test('and lines are typed before the GUI has got the change: all are kept', async () => {
+    const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    slowDown()
+    ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+    await sleep(60)
+    type(add('typed1 = 1'))
+    await sleep(20)
+    type(add('typed2 = 2'))
+    await sleep(20)
+    catchUp()
+    type(add('typed3 = 3'))
+    await settled(program('a = 1', 'outside = 0', 'typed1 = 1', 'typed2 = 2', 'typed3 = 3', 'end'))
+  })
+
+  test('twice before the GUI has got the first change, with lines typed in between', async () => {
+    const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    slowDown()
+    ls.changeOutside(program('a = 1', 'outside1 = 0', 'end'))
+    await sleep(60)
+    type(add('typed1 = 1'))
+    await vi.waitFor(() => expect(ls.code()).toContain('typed1'))
+    ls.changeOutside(
+      ls.state.disk.replace('    outside1 = 0\n', '    outside1 = 0\n    outside2 = 0\n'),
+    )
+    await sleep(60)
+    type(add('typed2 = 2'))
+    await sleep(20)
+    catchUp()
+    await settled(
+      program('a = 1', 'outside1 = 0', 'outside2 = 0', 'typed1 = 1', 'typed2 = 2', 'end'),
+    )
   })
 
   test('twice, with edits in between', async () => {

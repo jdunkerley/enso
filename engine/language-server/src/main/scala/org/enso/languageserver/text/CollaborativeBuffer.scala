@@ -297,7 +297,7 @@ class CollaborativeBuffer(
       scheduleTakeIn()
 
     case TakeInFile =>
-      takeIn(buffer, clients, lockHolder, autoSave, closing = None)
+      takeIn(buffer, clients, lockHolder, autoSave, resuming = None)
 
     case ReadCollaborativeBuffer(_) =>
       // Not the old contents when newer ones are about to be read.
@@ -353,7 +353,7 @@ class CollaborativeBuffer(
       timeoutCancellable.cancel()
       val savedBuffer = buffer.withContentsOnDisk(buffer.contents.toString)
       reason match {
-        case SaveReason.AutoSave(_) =>
+        case SaveReason.AutoSave(_, _) =>
           clients.values.foreach {
             _.rpcController ! FileAutoSaved(bufferPath)
           }
@@ -369,6 +369,24 @@ class CollaborativeBuffer(
             clientId,
             replyTo,
             autoSave
+          )
+      }
+
+    case FileManagerProtocol.WriteFileIfUnchangedResult(Right(false))
+        if reason.attemptsLeft == 0 =>
+      timeoutCancellable.cancel()
+      logger.warn("[{}] keeps being changed outside.", bufferPath)
+      reason match {
+        case SaveReason.Close(clientId, replyTo, _) =>
+          reportEditsNotSaved()
+          closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+        case _ =>
+          scheduleTakeIn()
+          edited(
+            buffer,
+            clients,
+            lockHolder,
+            upsertAutoSaveTimer(autoSave, reason.clientId)
           )
       }
 
@@ -388,10 +406,7 @@ class CollaborativeBuffer(
         clients,
         lockHolder,
         autoSave,
-        reason match {
-          case close: SaveReason.Close => Some(close)
-          case _                       => None
-        }
+        reason.afterMerge
       )
 
     case _ =>
@@ -425,7 +440,7 @@ class CollaborativeBuffer(
   ): Unit = {
     logger.warn("Could not save [{}]: {}", bufferPath, failure)
     reason match {
-      case SaveReason.AutoSave(clientId) =>
+      case SaveReason.AutoSave(clientId, _) =>
         edited(
           buffer,
           clients,
@@ -464,7 +479,7 @@ class CollaborativeBuffer(
         clients,
         lockHolder,
         autoSave,
-        SaveReason.Close(clientId, replyTo, attemptsLeft = 3)
+        SaveReason.Close(clientId, replyTo)
       )
     } else {
       closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
@@ -549,13 +564,13 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable],
-    closing: Option[SaveReason.Close],
+    resuming: Option[SaveReason],
     readsOfEmptyFile: Int = 0
   ): Unit = {
     scheduleTakeIn()
     context.become {
       case TakeInFile =>
-        takeIn(buffer, clients, lockHolder, autoSave, closing, readsOfEmptyFile)
+        takeIn(buffer, clients, lockHolder, autoSave, resuming, readsOfEmptyFile)
       case _ => stash()
     }
   }
@@ -565,7 +580,7 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable],
-    closing: Option[SaveReason.Close],
+    resuming: Option[SaveReason],
     readsOfEmptyFile: Int = 0
   ): Unit = {
     takeInTimer = None
@@ -578,7 +593,7 @@ class CollaborativeBuffer(
         clients,
         lockHolder,
         autoSave,
-        closing,
+        resuming,
         readsOfEmptyFile,
         timeoutCancellable
       )
@@ -590,7 +605,7 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable],
-    closing: Option[SaveReason.Close],
+    resuming: Option[SaveReason],
     readsOfEmptyFile: Int,
     timeoutCancellable: Cancellable
   ): Receive = {
@@ -600,14 +615,14 @@ class CollaborativeBuffer(
       timeoutCancellable.cancel()
       val onDisk = content.content
       if (buffer.fileWithMetadata.isKnown(Some(onDisk))) {
-        tookIn(buffer, clients, lockHolder, autoSave, closing)
+        tookIn(buffer, clients, lockHolder, autoSave, resuming)
       } else if (onDisk.isEmpty && readsOfEmptyFile < MaxReadsOfEmptyFile) {
         settle(
           buffer,
           clients,
           lockHolder,
           autoSave,
-          closing,
+          resuming,
           readsOfEmptyFile + 1
         )
       } else {
@@ -639,12 +654,12 @@ class CollaborativeBuffer(
         clients.values.foreach {
           _.rpcController ! FileModifiedOnDisk(bufferPath)
         }
-        tookIn(newBuffer, clients, lockHolder, autoSave, closing)
+        tookIn(newBuffer, clients, lockHolder, autoSave, resuming)
       }
 
     case FileManagerProtocol.ReadFileWithAttributesResult(Left(failure)) =>
       timeoutCancellable.cancel()
-      takeInFailed(failure, buffer, clients, lockHolder, autoSave, closing)
+      takeInFailed(failure, buffer, clients, lockHolder, autoSave, resuming)
 
     case IOTimeout =>
       takeInFailed(
@@ -653,7 +668,7 @@ class CollaborativeBuffer(
         clients,
         lockHolder,
         autoSave,
-        closing
+        resuming
       )
 
     case Status.Failure(failure) =>
@@ -664,50 +679,49 @@ class CollaborativeBuffer(
         clients,
         lockHolder,
         autoSave,
-        closing
+        resuming
       )
 
     case _ => stash()
   }
 
-  /** Goes on after the file was read: with the close, or with editing. */
+  /** Goes on after the file was read: with the save that found the change, if
+    * the file does not have everything yet, or with editing.
+    */
   private def tookIn(
     buffer: Buffer,
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable],
-    closing: Option[SaveReason.Close]
+    resuming: Option[SaveReason]
   ): Unit =
-    closing match {
-      case Some(close) if buffer.hasUnsavedEdits && close.attemptsLeft > 0 =>
-        saveFile(
-          buffer,
-          clients,
-          lockHolder,
-          autoSave,
-          close.copy(attemptsLeft = close.attemptsLeft - 1)
-        )
-      case Some(close) =>
-        if (buffer.hasUnsavedEdits) reportEditsNotSaved()
-        closed(
-          buffer,
-          clients,
-          lockHolder,
-          close.clientId,
-          close.replyTo,
-          autoSave
-        )
-      case None =>
-        val saver = lockHolder.map(_.clientId).orElse(clients.keys.headOption)
+    resuming match {
+      case Some(reason) if buffer.hasUnsavedEdits =>
+        saveFile(buffer, clients, lockHolder, autoSave, reason)
+      case Some(SaveReason.Close(clientId, replyTo, _)) =>
+        closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+      case _ =>
         edited(
           buffer,
           clients,
           lockHolder,
-          saver
-            .filter(_ => buffer.hasUnsavedEdits && autoSave.isEmpty)
-            .fold(autoSave)(upsertAutoSaveTimer(autoSave, _))
+          withAutoSave(buffer, clients, lockHolder, autoSave)
         )
     }
+
+  /** The timers, with one more if the buffer has edits that none would save. */
+  private def withAutoSave(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable]
+  ): Map[ClientId, Cancellable] =
+    if (buffer.hasUnsavedEdits && autoSave.isEmpty) {
+      lockHolder
+        .map(_.clientId)
+        .orElse(clients.keys.headOption)
+        .fold(autoSave)(upsertAutoSaveTimer(autoSave, _))
+    } else autoSave
 
   private def takeInFailed(
     failure: FileSystemFailure,
@@ -715,36 +729,24 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable],
-    closing: Option[SaveReason.Close]
+    resuming: Option[SaveReason]
   ): Unit = {
     logger.warn(
       "[{}] was changed outside and cannot be read, so its open contents stay as they are: {}",
       bufferPath,
       failure
     )
-    closing match {
-      case Some(close) =>
+    resuming match {
+      case Some(SaveReason.Close(clientId, replyTo, _)) =>
         reportEditsNotSaved()
-        closed(
-          buffer,
-          clients,
-          lockHolder,
-          close.clientId,
-          close.replyTo,
-          autoSave
-        )
-      case None =>
-        val saver = lockHolder.map(_.clientId).orElse(clients.keys.headOption)
+        closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+      case _ =>
         edited(
           buffer,
           clients,
           lockHolder,
-          saver
-            .filter(_ =>
-              failure != FileNotFound &&
-              buffer.hasUnsavedEdits && autoSave.isEmpty
-            )
-            .fold(autoSave)(upsertAutoSaveTimer(autoSave, _))
+          if (failure == FileNotFound) autoSave
+          else withAutoSave(buffer, clients, lockHolder, autoSave)
         )
     }
   }
@@ -1139,21 +1141,41 @@ object CollaborativeBuffer {
     * @see [[SaveReason.Request]] a client asked for it
     * @see [[SaveReason.Close]] a client closed the file, or its session ended
     */
-  sealed private trait SaveReason { def clientId: ClientId }
+  sealed private trait SaveReason {
+    def clientId: ClientId
+
+    /** How many times the save may still find that the file was changed. */
+    def attemptsLeft: Int
+
+    /** The save to go on with after such a change was merged. */
+    def afterMerge: Option[SaveReason]
+  }
 
   private object SaveReason {
-    case class AutoSave(clientId: ClientId) extends SaveReason
-    case class Request(clientId: ClientId, replyTo: ActorRef) extends SaveReason
+    private val Attempts = 4
 
-    /** @param replyTo who waits for the close, if anyone
-      * @param attemptsLeft how many times the buffer is still merged with a file
-      * that keeps changing
-      */
+    case class AutoSave(clientId: ClientId, attemptsLeft: Int = Attempts)
+        extends SaveReason {
+      def afterMerge: Option[SaveReason] =
+        Some(copy(attemptsLeft = attemptsLeft - 1))
+    }
+
+    /** @param replyTo the client's request, which fails if the file was changed */
+    case class Request(clientId: ClientId, replyTo: ActorRef)
+        extends SaveReason {
+      def attemptsLeft: Int              = Attempts
+      def afterMerge: Option[SaveReason] = None
+    }
+
+    /** @param replyTo who waits for the close, if anyone */
     case class Close(
       clientId: ClientId,
       replyTo: Option[ActorRef],
-      attemptsLeft: Int
-    ) extends SaveReason
+      attemptsLeft: Int = Attempts
+    ) extends SaveReason {
+      def afterMerge: Option[SaveReason] =
+        Some(copy(attemptsLeft = attemptsLeft - 1))
+    }
   }
 
   /** Creates a configuration object used to create a [[CollaborativeBuffer]]
