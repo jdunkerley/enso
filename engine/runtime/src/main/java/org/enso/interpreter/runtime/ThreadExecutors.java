@@ -3,6 +3,7 @@ package org.enso.interpreter.runtime;
 import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.TruffleLogger;
+import com.oracle.truffle.api.TruffleSafepoint;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
@@ -54,7 +55,7 @@ final class ThreadExecutors {
       for (var t : threads.keySet()) {
         try {
           // wait for threads, but don't deadlock
-          if (t.join(Duration.ofSeconds(10))) {
+          if (waitFor(t::join, Duration.ofSeconds(10))) {
             continue;
           }
         } catch (InterruptedException ex) {
@@ -63,6 +64,18 @@ final class ThreadExecutors {
         logger.log(Level.WARNING, "Cannot shutdown {0} thread", t.getName());
       }
     }
+  }
+
+  /** Says what keeps the context from closing. */
+  void logStillRunning(Thread thread) {
+    var stack = new StringBuilder();
+    for (var frame : thread.getStackTrace()) {
+      stack.append(System.lineSeparator()).append("    at ").append(frame);
+    }
+    logger.log(
+        Level.WARNING,
+        "Closing the context still waits for thread {0}:{1}",
+        new Object[] {thread.getName(), stack});
   }
 
   private void shutdownPools() {
@@ -74,12 +87,87 @@ final class ThreadExecutors {
       p.shutdown();
       boolean success;
       try {
-        success = p.awaitTermination(10, TimeUnit.SECONDS);
+        success =
+            waitFor(
+                limit -> p.awaitTermination(limit.toNanos(), TimeUnit.NANOSECONDS),
+                Duration.ofSeconds(10));
       } catch (InterruptedException ex) {
         success = false;
       }
       if (!success) {
         logger.log(Level.WARNING, "Cannot shutdown {0} thread pool", next.getValue());
+      }
+    }
+  }
+
+  /* Note [Closing Lets Safepoints Pass]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The thread that closes a context waits, in the context, for the guest
+   * threads to end. A guest thread can itself be waiting for every thread in the
+   * context to reach a safepoint: Truffle does that when a language is used for
+   * the first time in a context with more than one thread, as the first look-up
+   * of a Java class does. With a plain `join` or `awaitTermination` the two
+   * waited for each other for ever (#1096). So every wait of a closing thread
+   * goes through `waitFor`, which lets the thread run what others ask of it at a
+   * safepoint, and then waits on.
+   */
+
+  /** A wait that says whether what it waited for has come within the limit. */
+  interface TimedWait {
+    boolean waitFor(Duration limit) throws InterruptedException;
+  }
+
+  /**
+   * Waits on a thread that has entered the context, and lets safepoints pass meanwhile (Note
+   * [Closing Lets Safepoints Pass]).
+   *
+   * @param wait the wait, which is started again after a safepoint
+   * @param limit how long to wait in all
+   * @return whether what it waited for has come
+   * @throws InterruptedException if the thread is interrupted, but not for a safepoint
+   */
+  static boolean waitFor(TimedWait wait, Duration limit) throws InterruptedException {
+    var start = System.nanoTime();
+    var interrupter = new SafepointInterrupter();
+    Boolean hasCome =
+        TruffleSafepoint.getCurrent()
+            .setBlockedFunction(
+                null,
+                interrupter,
+                w -> {
+                  try {
+                    return w.waitFor(limit.minusNanos(System.nanoTime() - start));
+                  } catch (InterruptedException ex) {
+                    if (interrupter.isForSafepoint) {
+                      throw ex;
+                    }
+                    return null;
+                  }
+                },
+                wait,
+                null,
+                null);
+    if (hasCome == null) {
+      throw new InterruptedException();
+    }
+    return hasCome;
+  }
+
+  /** Interrupts a waiting thread for a safepoint, and remembers that it did. */
+  private static final class SafepointInterrupter implements TruffleSafepoint.Interrupter {
+    private volatile boolean isForSafepoint;
+
+    @Override
+    public void interrupt(Thread thread) {
+      isForSafepoint = true;
+      thread.interrupt();
+    }
+
+    @Override
+    public void resetInterrupted() {
+      if (isForSafepoint) {
+        isForSafepoint = false;
+        Thread.interrupted();
       }
     }
   }
