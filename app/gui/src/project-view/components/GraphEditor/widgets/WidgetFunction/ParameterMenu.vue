@@ -4,8 +4,8 @@
  * the call is not showing. Picking one asks for it to be inserted. A parameter that takes a
  * function has a second entry, which asks for the function to be created. The button keeps pointer
  * presses to itself, so that pressing it neither drags the node nor selects it. The open menu is an
- * interaction of its own, so that Escape, a
- * click elsewhere (on the node too) and another menu opening all close it.
+ * interaction of its own, so that Escape, a click elsewhere (on the node too) and another menu
+ * opening all close it.
  */
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
 import type { HiddenParameter } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
