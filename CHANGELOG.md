@@ -8,7 +8,7 @@
   arguments in rows go exactly one step at a time. The first time you change the
   layout of a function saved by an older version, the places of all its
   components are saved in the new way, in one step: expect one larger change of
-  the project's file.][NNNN]
+  the project's file.][1147]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
@@ -693,7 +693,7 @@
 
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1064]: https://github.com/jdunkerley/enso/pull/1064
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
