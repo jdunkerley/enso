@@ -123,7 +123,10 @@ class ReentrantLocking extends Locking {
     }
   }
 
-  private def acquireReadCompilationLock(where: Class[_]): Long = {
+  private def acquireReadCompilationLock(
+    where: Class[_],
+    aheadOfWaiting: Boolean
+  ): Long = {
     // CloseFileCmd does:
     //   ctx.locking.acquireReadCompilationLock()
     //   ctx.locking.acquireFileLock(request.path)
@@ -136,16 +139,46 @@ class ReentrantLocking extends Locking {
       pendingEditsLock,
       s"Cannot acquire compilation read lock when having pending edits lock [${where.getSimpleName}]"
     )
-    logLockAcquisition(compilationLock.readLock(), "read compilation", where)
+    val lock = compilationLock.readLock()
+    if (aheadOfWaiting) {
+      val start = System.currentTimeMillis()
+      // without a time limit, `tryLock` does not queue
+      while (!lock.tryLock()) Thread.sleep(1)
+      val now = System.currentTimeMillis()
+      logger.trace(
+        "Waited [{}] {}ms for the read compilation",
+        where.getSimpleName,
+        now - start
+      )
+      now
+    } else logLockAcquisition(lock, "read compilation", where)
   }
 
   private def releaseReadCompilationLock(): Unit =
     compilationLock.readLock().unlock()
 
-  def withReadCompilationLock[T](where: Class[_], callable: Callable[T]): T = {
+  /** @inheritdoc */
+  override def withReadCompilationLock[T](
+    where: Class[_],
+    callable: Callable[T]
+  ): T =
+    withReadCompilationLock(where, aheadOfWaiting = false, callable)
+
+  /** @inheritdoc */
+  override def withReadCompilationLockAheadOfWaiting[T](
+    where: Class[_],
+    callable: Callable[T]
+  ): T =
+    withReadCompilationLock(where, aheadOfWaiting = true, callable)
+
+  private def withReadCompilationLock[T](
+    where: Class[_],
+    aheadOfWaiting: Boolean,
+    callable: Callable[T]
+  ): T = {
     var lockTimestamp: Long = 0
     try {
-      lockTimestamp = acquireReadCompilationLock(where)
+      lockTimestamp = acquireReadCompilationLock(where, aheadOfWaiting)
       callable.call()
     } catch {
       case _: InterruptedException =>

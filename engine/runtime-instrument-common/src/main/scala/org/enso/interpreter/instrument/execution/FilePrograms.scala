@@ -1,6 +1,7 @@
 package org.enso.interpreter.instrument.execution
 
 import org.enso.compiler.core.ProgramText
+import org.enso.interpreter.instrument.execution.model.PendingEdit
 
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -21,6 +22,12 @@ final class FilePrograms {
     */
   private val leftWithoutRun =
     new ConcurrentHashMap[File, List[ProgramText]]()
+
+  /** The files that got another text as a whole since the last execution that
+    * an edit asked for. The changeset of the next edit does not know what is
+    * different.
+    */
+  private val replaced = ConcurrentHashMap.newKeySet[File]()
 
   /** The files whose values are of another program than the one an execution
     * was asked for.
@@ -50,15 +57,42 @@ final class FilePrograms {
     )
   }
 
+  /** Notes that a file gets another text as a whole.
+    *
+    * @param file the file
+    * @param before the text it had, if it was read
+    * @param dropped the edits that were still to be applied to that text
+    */
+  def textReplaced(
+    file: File,
+    before: Option[ProgramText],
+    dropped: Seq[PendingEdit]
+  ): Unit = {
+    before.foreach { program =>
+      changedWithoutRun(file, program)
+      replaced.add(file)
+    }
+    // the execution that they asked for is still to come
+    if (dropped.exists(edit => edit.execute && edit.changesProgram)) {
+      withOldValues.add(file)
+    }
+  }
+
   /** Notes that an execution of the file is asked for.
     *
     * @param file the file
-    * @param before the text it had before the edit that asks
+    * @param before the text it had before the edit that asks, if that is known
     */
   def runAskedFor(file: File, before: Option[ProgramText]): Unit = {
-    if (!before.forall(hasOnlyRun(file, _))) withOldValues.add(file)
+    val isReplaced = replaced.remove(file)
+    if (isReplaced || !before.exists(hasOnlyRun(file, _))) {
+      withOldValues.add(file)
+    }
     val _ = leftWithoutRun.remove(file)
   }
+
+  /** Whether the next compilation has to call `takeOldValues`. */
+  def hasOldValues(file: File): Boolean = withOldValues.contains(file)
 
   /** Whether the values of an earlier execution may not be used for the one
     * asked for: no edit has said which of them the code left without an

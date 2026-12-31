@@ -30,6 +30,10 @@ trait PendingEdits {
 
   /** Update the IdMap of the file.
     *
+    * It has all the ids of the file, where they are after the edits made so far,
+    * so nothing of an earlier one is kept: an old position of an id would by now
+    * be that of another expression.
+    *
     * @param file the edited file
     * @param idMap the new updated IdMap
     */

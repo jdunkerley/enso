@@ -1,11 +1,9 @@
 package org.enso.interpreter.instrument.command
 
-import org.enso.compiler.core.ProgramText
 import org.enso.interpreter.instrument.execution.RuntimeContext
 import org.enso.polyglot.runtime.Runtime.Api
 
 import scala.concurrent.ExecutionContext
-import scala.jdk.OptionConverters.RichOptional
 
 /** A command that opens a file.
   *
@@ -27,29 +25,27 @@ class OpenFileCmd(
       request.path,
       this.getClass,
       () =>
-        ctx.executionService.hasModuleSources(request.path, request.contents)
+        ctx.executionService
+          .hasModuleSources(request.path, request.contents) &&
+        ctx.locking.withPendingEditsLock(
+          this.getClass,
+          () => ctx.state.pendingEdits.peek(request.path).isEmpty
+        )
     )
     if (hasText) {
       respond()
     } else {
-      ctx.locking.withReadCompilationLock(
+      ctx.locking.withReadCompilationLockAheadOfWaiting(
         this.getClass,
         () =>
           ctx.locking.withFileLock(
             request.path,
             this.getClass,
             () => {
-              // Note [A Comment Runs Nothing] in EditFileCmd
-              ctx.executionService.getContext
-                .getModuleForFile(request.path)
-                .toScala
-                .flatMap(module => Option(module.getLiteralSource))
-                .foreach { before =>
-                  ctx.state.programs.changedWithoutRun(
-                    request.path,
-                    new ProgramText(before.toString)
-                  )
-                }
+              ctx.locking.withPendingEditsLock(
+                this.getClass,
+                () => ReplacedText.dropEdits(request.path)
+              )
               ctx.executionService.setModuleSources(
                 request.path,
                 request.contents

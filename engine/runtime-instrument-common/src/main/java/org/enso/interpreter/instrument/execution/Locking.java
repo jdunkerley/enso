@@ -104,6 +104,16 @@ public interface Locking {
   ContextLock getOrCreateContextLock(UUID contextId);
 
   /**
+   * Like {@link #withReadCompilationLock(Class, Callable)}, but waits only for a compilation that
+   * is at work, not for those that wait for the lock themselves (for example until a program ends).
+   *
+   * @param where the class requesting the lock
+   * @param callable code to be executed while holding the lock
+   * @return the result of calling `callable` or null, if no result is expected
+   */
+  <T> T withReadCompilationLockAheadOfWaiting(Class<?> where, Callable<T> callable);
+
+  /**
    * If one can enter write compilation lock without blocking, then invokes {@code action.run()}
    * while holding the lock and releasing it then. In such case this method returns {@code true}.
    * Otherwise it performs no action and returns {@code false}.
