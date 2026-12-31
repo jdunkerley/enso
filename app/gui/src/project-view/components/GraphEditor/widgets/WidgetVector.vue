@@ -18,6 +18,7 @@ import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/edi
 import { isTypeDefault } from '$/providers/openedProjects/widgetRegistry/typeDefaults'
 import {
   defaultItemCode,
+  itemLikeOthers,
   vectorElementType,
   vectorItemConfig,
   vectorItemKind,
@@ -34,6 +35,7 @@ import {
   moveItem,
   removeItem,
 } from '@/components/GraphEditor/widgets/WidgetVector/listItems'
+import { isNodeClick } from '@/bindings'
 import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { listContent, pastedItems } from '@/components/GraphEditor/widgets/WidgetVector/pasteItems'
 import DraggableList from '@/components/widgets/DraggableList.vue'
@@ -130,7 +132,8 @@ const defaultItem = computed(() => {
   const typed =
     (defaultItemKind.value !== undefined ? kindDefaultCode(defaultItemKind.value) : undefined) ??
     defaultItemCode(itemType.value)
-  return (typed != null ? Ast.parseExpression(typed) : undefined) ?? DEFAULT_ITEM.value
+  const code = typed ?? itemLikeOthers(value.value)
+  return (code != null ? Ast.parseExpression(code) : undefined) ?? DEFAULT_ITEM.value
 })
 
 const addKindImports = useKindImports()
@@ -163,13 +166,18 @@ async function handlePaste() {
     pasteToast.show('Pasting failed, and the list was not changed.')
   }
 }
-/** `Mod+V` on the list itself, its arrow and buttons included. (Its pop-up has its own.) */
-function onKeydown(event: KeyboardEvent) {
-  if (isListPaste(event)) void handlePaste()
+function handleRemove(index: number) {
+  const byKeyboard = root.value?.querySelector(':focus-visible') != null
+  doEdit((ast) => removeItem(ast, index))
+  // The last item takes the rows with it. (Any other leaves the focus to the next one.)
+  if (byKeyboard)
+    void nextTick(() => document.activeElement === document.body && arrowFocus.focusArrow())
 }
 
-function handleRemove(index: number) {
-  doEdit((ast) => removeItem(ast, index))
+/** On a control of the list, `Mod+V` is for the list, and Delete and Backspace not for the node. */
+function onKeydown(event: KeyboardEvent) {
+  if (isListPaste(event)) void handlePaste()
+  else if (event.key === 'Delete' || event.key === 'Backspace') event.stopPropagation()
 }
 
 function handleReorder(oldIndex: number, newIndex: number) {
@@ -452,7 +460,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     @keydown="onKeydown"
   >
     <template v-if="rows">
-      <div class="head" @click.stop>
+      <div class="head" @click="(e) => !isNodeClick(e) && e.stopPropagation()">
         <span class="chip widgetSingleLine">
           <span class="token">[ … ]</span>
           <ArgumentRowsToggle
@@ -502,6 +510,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         :keepHandlesRoom="argumentRow?.row.value != null"
         :noDragging="popup != null"
         :itemAttributes="itemAttributes"
+        :ignoresClick="isNodeClick"
         :getKey="(ast) => ast.id"
         dragMimeType="application/x-enso-ast-node"
         :toPlainText="Ast.serializeExpression"

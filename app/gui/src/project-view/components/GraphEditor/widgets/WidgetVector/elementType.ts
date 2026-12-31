@@ -5,6 +5,7 @@ import { DATE_TYPE } from '@/components/GraphEditor/widgets/WidgetDate/dateExpre
 import { DATE_TIME_TYPE } from '@/components/GraphEditor/widgets/WidgetDateTime/dateTimeExpression'
 import { kindDefaultCode } from '@/components/GraphEditor/widgets/WidgetKindPicker/kindMatch'
 import { TIME_OF_DAY_TYPE } from '@/components/GraphEditor/widgets/WidgetTimeOfDay/timeExpression'
+import { Ast } from '@/util/ast'
 
 /**
  * What a new item of a list of these types starts as, when the argument's own `Vector_Editor` does
@@ -19,6 +20,21 @@ const DEFAULT_ITEMS: Readonly<Record<string, string>> = {
 /** The code a new item of a list of `elementType` starts as, if that type has one. */
 export function defaultItemCode(elementType: string | undefined): string | undefined {
   return elementType != null ? DEFAULT_ITEMS[elementType] : undefined
+}
+
+/**
+ * The code a new item starts as in a list of which only the items tell what it holds: a text or a
+ * number, when all are. (A connected value, or an unset one, does not tell.)
+ */
+export function itemLikeOthers(items: readonly Ast.Ast[]): string | undefined {
+  const values = items.filter(
+    (item) => !(item instanceof Ast.Ident || item instanceof Ast.Wildcard),
+  )
+  if (values.length === 0) return undefined
+  if (values.every((item) => item instanceof Ast.TextLiteral)) return "''"
+  const isNumber = (item: Ast.Ast) =>
+    (item instanceof Ast.NegationApp ? item.argument : item) instanceof Ast.NumericLiteral
+  return values.every(isNumber) ? '0' : undefined
 }
 
 export const VECTOR_TYPE = 'Standard.Base.Data.Vector.Vector'

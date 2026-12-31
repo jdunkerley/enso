@@ -51,19 +51,20 @@ components and workflows should not.
   messages (the view, a server row page, a column's distinct values). Public:
   Table, Database and XML build their views with `grid_json`, `View_Column`,
   `View_Link`, `value_json`, `error_json`, `table_view`. It also holds the views
-  of the built-in values other than lists: `dictionary_view`, `hashset_view`,
-  `js_object_view` and `value_view` (any other value). Libraries write their own
-  with `Viz_Table.from_columns` or `from_view`. The GUI reads the messages with
-  the zod schema in
+  of a value that is no list and has no entries (`value_view`). Libraries write
+  their own with `Viz_Table.from_columns` or `from_view`. The GUI reads the
+  messages with the zod schema in
   `app/gui/src/project-view/components/visualizations/TableVisualization/tableView.ts`.
-- `src/Internal/List_Source.enso` — the view of a vector or array. Up to
+- `src/Internal/List_Source.enso` — the view of a vector or array, and of the
+  entries of a dictionary, hashset or `JS_Object` (no row numbers). Up to
   `View_Json.server_page_rows` items are sent whole. A longer list sends its
   first `max_rows` rows (a page at least) and is paged and sorted here
-  (`server_rows`); it has no filters, as its columns have no value type. The row
+  (`server_rows`); its columns have no value type, and so no filters but one:
+  the keys of a dictionary are links, which the GUI filters as text. The row
   limit counts only where the GUI has no pages: a preview, a function frame.
   Note [A Long List Is Known By Its Version] says how its order is kept from
-  page to page without keeping the list. A dictionary, hashset or `JS_Object`
-  still sends only `max_rows` entries.
+  page to page without keeping the list. An in-memory table keeps its order in
+  the same way (`In_Memory_Viz_Source` in Table, `RecentValues.TABLE_ORDERS`).
 - `src/Geo_Map.enso`, `src/Scatter_Plot.enso` — per-visualization preprocessors.
 - `visualizations/Geo_Map.vue` — the Geo Map view, shipped by this library
   (`Id.Library "Standard.Visualization" "Geo Map"`; no longer in the GUI). Its

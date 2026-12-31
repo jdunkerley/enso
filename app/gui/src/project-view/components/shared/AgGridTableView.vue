@@ -215,7 +215,11 @@ import {
  * (see `GridPopupMenu.vue`'s own comment for the visualization-side half of that story). Do not
  * "fix" this by moving it back.
  */ import GridPopupMenu from '@/components/GridPopupMenu.vue'
-import { resolveGridMenuItems, type GridMenuItem } from './AgGridTableView/gridPopupMenuItems'
+import {
+  resolveGridMenuItems,
+  type ColumnMenus,
+  type GridMenuItem,
+} from './AgGridTableView/gridPopupMenuItems'
 
 const props = defineProps<AgGridTableViewProps<TData, TValue>>()
 const emit = defineEmits<{
@@ -531,8 +535,8 @@ function resolveColumnOrGridContextMenuItems(
     return resolved instanceof Promise ? [] : resolved
   }
 
-  const columnItems = event.column?.getColDef()?.contextMenuItems
-  if (columnItems != null) return resolve(columnItems)
+  const menus: ColumnMenus | undefined = event.column?.getColDef()?.context
+  if (menus?.contextMenuItems != null) return menus.contextMenuItems
   const gridItems = props.getContextMenuItems
   if (gridItems == null) return []
   return resolve(gridItems(params))
@@ -808,8 +812,6 @@ const customLocale = {
     @mouseover="onCellMouseOver"
   >
     <!-- The `cacheBlockSize` value of `1000` below must stay in sync with the backend's
-         `max_rows` in `get_rows_for_table`
-         (distribution/lib/Standard/Table/0.0.0-dev/src/Internal/In_Memory_Viz_Source.enso) and
          `server_page_rows`
          (distribution/lib/Standard/Visualization/0.0.0-dev/src/Internal/View_Json.enso) —
          nothing currently links them, so a one-sided change would silently break paging. -->

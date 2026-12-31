@@ -187,6 +187,19 @@ test.describe('Edges and lists', () => {
     expect(await lineOf(page, 'long')).toBe(`long = Data.read [${quoted(NAMES)}, src]`)
   })
 
+  test('deleting a node removes it from the arguments of an item that is not drawn', async ({
+    page,
+    editorPage,
+  }) => {
+    await editorPage
+    await expect(nodeAt(editorPage, 'hidden').getByTestId('hidden-items')).toHaveText('… +1')
+    await nodeAt(editorPage, 'src').click({ position: { x: 14, y: 14 } })
+    await page.keyboard.press('Delete')
+    await expect(nodeAt(editorPage, 'src')).toHaveCount(0)
+    expect(await lineOf(page, 'hidden')).toBe(`hidden = [1, 2, 3, Data.read 'x']`)
+    expect(await lineOf(page, 'long')).toBe(`long = Data.read [${quoted(NAMES)}, _]`)
+  })
+
   test('disconnecting an argument of an item that is not drawn removes the argument', async ({
     page,
     editorPage,
@@ -230,6 +243,9 @@ test.describe('Dragging', () => {
     const popup = popupOf(page)
     await expect(rowsOf(popup)).toHaveCount(5)
     await dragTo(page, node.locator('.handleWrapper').nth(1), rowsOf(popup).first())
+    // Nor does it take one.
+    await dragTo(page, popup.locator('.handleWrapper').nth(3), textsOf(node).first())
+    await expect(textsOf(popup)).toHaveText(NAMES)
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'long')).toBe(`long = Data.read [${quoted(NAMES)}]`)
@@ -283,12 +299,12 @@ test.describe('Dragging', () => {
     await expect(rowsOf(node)).toHaveCount(3)
     await node.getByTestId('add-list-item').click()
     await expect(rowsOf(node)).toHaveCount(4)
-    expect(await lineOf(page, 'gaps')).toBe('gaps = [1,, 2, 3, _,]')
+    expect(await lineOf(page, 'gaps')).toBe('gaps = [1,, 2, 3, 0,]')
     await dragTo(page, node.locator('.handleWrapper').nth(2), rowsOf(node).first())
-    await expect.poll(() => lineOf(page, 'gaps')).toBe('gaps = [3, 1,, 2, _,]')
+    await expect.poll(() => lineOf(page, 'gaps')).toBe('gaps = [3, 1,, 2, 0,]')
     await removeIn(node).nth(2).click()
     await expect(rowsOf(node)).toHaveCount(3)
-    expect(await lineOf(page, 'gaps')).toBe('gaps = [3, 1,, _,]')
+    expect(await lineOf(page, 'gaps')).toBe('gaps = [3, 1,, 0,]')
   })
 })
 
@@ -333,7 +349,8 @@ test.describe('Keys and typing in the pop-up', () => {
     await removeIn(popup).last().focus()
     await page.keyboard.press('Enter')
     await expect(rowsOf(popup)).toHaveCount(4)
-    await expect(popup).toBeFocused()
+    // On to the next item's button, here the last one's.
+    await expect(removeIn(popup).last()).toBeFocused()
     await page.keyboard.press('Delete')
     await page.keyboard.press('ControlOrMeta+V')
     await page.keyboard.press('ControlOrMeta+A')
@@ -355,6 +372,73 @@ test.describe('Keys and typing in the pop-up', () => {
     await popup.getByTestId('add-list-item').click()
     await expect(popup).toContainText('13 items')
     await expect(numbersOf(popup).last()).toBeInViewport()
+  })
+
+  test('nor while a control of the node has the focus', async ({ page, editorPage }) => {
+    await answer(page, 'long')
+    const node = nodeAt(editorPage, 'long')
+    await node.click({ position: { x: 14, y: 14 } })
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    await arrowOf(node).focus()
+    await page.keyboard.press('Delete')
+    await page.keyboard.press('ControlOrMeta+A')
+    await expect(node).toHaveCount(1)
+    await expect(page.locator('.GraphNode.selected')).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await page.keyboard.press('Enter')
+    await expect(popup).toHaveCount(0)
+  })
+
+  test('Tab goes from control to control, round in the pop-up, and back', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page, 'long')
+    await arrowOf(nodeAt(editorPage, 'long')).click()
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    /** What has the focus, by its name or its text. */
+    const focused = () =>
+      popup.evaluate((popup) => {
+        const { activeElement } = document
+        if (!popup.contains(activeElement)) return 'outside'
+        return activeElement?.getAttribute('aria-label') ?? activeElement?.textContent?.trim()
+      })
+    const order = [
+      ...NAMES.flatMap((name, i) => [name, `Remove item ${i + 1}`]),
+      ...(await popup.locator('.footer button').allTextContents()).map((text) => text.trim()),
+    ]
+    for (const stop of [...order, order[0], order[1]]) {
+      await page.keyboard.press('Tab')
+      await expect.poll(focused).toBe(stop)
+    }
+    for (const stop of [order[0], ...[...order].reverse(), order.at(-1)]) {
+      await page.keyboard.press('Shift+Tab')
+      await expect.poll(focused).toBe(stop)
+    }
+    // Typed text is kept, and Tab goes on from there.
+    await textsOf(popup).nth(1).click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('surname')
+    await page.keyboard.press('Tab')
+    await expect.poll(focused).toBe('Remove item 2')
+    await expect(textsOf(popup).nth(1)).toHaveText('surname')
+  })
+
+  test('modified clicks are plain ones in the pop-up', async ({ page, editorPage }) => {
+    await answer(page, 'long')
+    await arrowOf(nodeAt(editorPage, 'long')).click()
+    const popup = popupOf(page)
+    await popup.getByTestId('add-list-item').click({ modifiers: ['ControlOrMeta'] })
+    await expect(rowsOf(popup)).toHaveCount(6)
+    await removeIn(popup)
+      .last()
+      .click({ modifiers: ['Shift'] })
+    await expect(rowsOf(popup)).toHaveCount(5)
+    await expect(locate.componentBrowser(page)).toHaveCount(0)
+    await expect(page.locator('.GraphNode.selected')).toHaveCount(1)
   })
 
   test('a press outside keeps what was typed', async ({ page, editorPage }) => {
@@ -423,6 +507,78 @@ test.describe('Keys and typing in the pop-up', () => {
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     await expect(arrowOf(deep).last()).toBeFocused()
+  })
+})
+
+test.describe('Keys and clicks on rows in the node', () => {
+  useMain(
+    `    rows = Data.read [${quoted(NAMES)}]
+    other = 1
+`,
+    { rows: { x: -16, y: 0 }, other: { x: 700, y: 0 } },
+    ['rows'],
+  )
+
+  test('an item removed from the keyboard leaves the focus in the list', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page, 'rows')
+    const node = nodeAt(editorPage, 'rows')
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(removeIn(node)).toHaveCount(5)
+    await textsOf(node).nth(1).click()
+    await page.keyboard.press('Tab')
+    await expect(node.getByRole('button', { name: 'Remove item 2' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(textsOf(node)).toHaveText(['id', 'region', 'status', 'tax'])
+    await expect(node.getByRole('button', { name: 'Remove item 2' })).toBeFocused()
+    await page.keyboard.press('Delete')
+    await expect(node).toHaveCount(1)
+    for (const left of [3, 2]) {
+      await page.keyboard.press('Enter')
+      await expect(textsOf(node)).toHaveCount(left)
+    }
+    // With one item the list is on one line: its arrow has the focus.
+    await page.keyboard.press('Enter')
+    await expect(textsOf(node)).toHaveCount(1)
+    await expect(arrowOf(node)).toBeFocused()
+    await page.keyboard.press('Delete')
+    await expect(node).toHaveCount(1)
+    expect(await lineOf(page, 'rows')).toBe("rows = Data.read ['id']")
+  })
+
+  test('modified clicks on its controls are those of the node', async ({ page, editorPage }) => {
+    await answer(page, 'rows')
+    const node = nodeAt(editorPage, 'rows')
+    await node.click({ position: { x: 14, y: 14 } })
+    const controls = [
+      ...(await node.locator('.footer button').all()),
+      removeIn(node).nth(1),
+      arrowOf(node),
+      numbersOf(node).nth(1),
+      node.locator('.handleWrapper').nth(1),
+      node.getByTestId('item-count'),
+    ]
+    for (const control of controls) {
+      await expect(node).toBeSelected()
+      // Two clicks on a node within 200 ms are a double click.
+      await page.waitForTimeout(300)
+      await control.click({ modifiers: ['ControlOrMeta'] })
+      await expect(locate.componentBrowserInput(page)).toHaveText(/^Data.read ./)
+      await page.keyboard.press('Escape')
+      await expect(locate.componentBrowser(page)).toBeHidden()
+      await expect(rowsOf(node)).toHaveCount(5)
+    }
+    await page.waitForTimeout(300)
+    await numbersOf(node)
+      .nth(1)
+      .click({ modifiers: ['Shift'] })
+    await expect(node).not.toBeSelected()
+    await page.waitForTimeout(300)
+    await arrowOf(node).click({ modifiers: ['Shift'] })
+    await expect(node).toBeSelected()
+    await expect(rowsOf(node)).toHaveCount(5)
   })
 })
 
@@ -506,6 +662,24 @@ test.describe('A long list in the pop-up', () => {
     await expect(popup).toContainText('201 items')
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
+  })
+
+  test('the rows in the node take no item from it', async ({ page, editorPage }) => {
+    await answer(page, 'line', 'rows')
+    const node = nodeAt(editorPage, 'rows')
+    const count = node.getByTestId('hidden-items')
+    await node.click({ position: { x: 14, y: 14 } })
+    await actions.scrollGraphTo(page, count, 700)
+    await count.click()
+    const popup = popupOf(page)
+    await expect(numbersOf(popup).last()).toHaveText('201')
+    const rowInNode = node.locator('.listRows .number').nth(195)
+    await dragTo(page, popup.locator('.handleWrapper').last(), rowInNode)
+    await expect(popup).toContainText('201 items')
+    await expect(numbersOf(popup).last()).toHaveText('201')
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    expect(await lineOf(page, 'rows')).toBe(`rows = Data.read [${many(201)}]`)
   })
 
   test('gives the focus back to the count that opened it', async ({ page, editorPage }) => {

@@ -9,7 +9,7 @@ import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { MAX_ITEM_ROWS } from '$/providers/openedProjects/graph/argumentRows'
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
 import { isEditableElement, isTextControl, isTextControlShortcut } from '$/utils/event'
-import { graphBindings } from '@/bindings'
+import { APART_FROM_NODE_ATTRIBUTE, graphBindings } from '@/bindings'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
 import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { popupStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
@@ -156,13 +156,30 @@ onMounted(async () => {
 const focusRoot = () => root.value?.focus({ preventScroll: true })
 const isFocusLost = () => document.activeElement == null || document.activeElement === document.body
 
-/** An edit that ends, and a control that goes, leave the focus nowhere: the pop-up keeps it. */
-function keepFocus() {
-  void nextTick(() => {
+/**
+ * An edit that ends, and a control that goes, leave the focus nowhere: the pop-up takes it. Not at
+ * once: Tab ends the edit first, and then goes on from there.
+ */
+function keepFocus(event?: FocusEvent) {
+  if (event?.relatedTarget != null) return
+  setTimeout(() => {
     if (isFocusLost()) focusRoot()
   })
 }
-watch(() => [props.items, start.value], keepFocus)
+watch(
+  () => [props.items, start.value],
+  () => keepFocus(),
+)
+
+/** Tab goes round in the pop-up: before its first control and after its last there is a stop. */
+function goRound(event: FocusEvent, to: 'first' | 'last') {
+  const controls = [
+    ...(root.value?.querySelectorAll<HTMLElement>('button, input, [contenteditable="true"]') ?? []),
+  ].filter((control) => control.checkVisibility({ visibilityProperty: true }))
+  // From the pop-up itself, the stop before the first is only passed.
+  const isPassed = event.relatedTarget === root.value
+  controls.at(to === 'first' || isPassed ? 0 : -1)?.focus()
+}
 
 const undoAndRedo = graphBindings.handler({
   'graph.undo': () => module.value.undoManager.undo(),
@@ -213,6 +230,7 @@ useEvent(
       ref="root"
       class="ListPopup define-node-colors widgetPaddingRoot widgetOutOfLayout selected"
       data-testid="list-popup"
+      v-bind="{ [APART_FROM_NODE_ATTRIBUTE]: '' }"
       role="dialog"
       :aria-label="name ? `Items of ${name}` : 'Items of the list'"
       tabindex="-1"
@@ -223,6 +241,7 @@ useEvent(
       @click.stop
       @wheel.stop.passive
     >
+      <span tabindex="0" data-testid="focus-stop" @focus="goRound($event, 'last')" />
       <div class="header">
         <template v-if="name">{{ name }}: </template
         >{{ items.length === 1 ? '1 item' : `${items.length} items` }}
@@ -267,6 +286,7 @@ useEvent(
           </template>
         </ListRows>
       </div>
+      <span tabindex="0" data-testid="focus-stop" @focus="goRound($event, 'first')" />
     </div>
   </Teleport>
 </template>

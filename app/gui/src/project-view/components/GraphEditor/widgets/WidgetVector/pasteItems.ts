@@ -136,14 +136,17 @@ export function pastedItems(
         'Only an Enso vector can be pasted into this list: it holds neither texts nor numbers.',
       )
     case 'number': {
-      if (isOneNumberOrTwo(text)) return refuseNumberWithComma(text)
+      const unclear = numberWithCommas(text)
+      if (unclear != null) return refuseNumberWithCommas(unclear)
       const other = values.find((value) => !isNumber(value))
       if (other == null) return Ok(values)
       return Err(`“${shorten(other)}” is not a number, and this list holds numbers.`)
     }
     case 'unknown':
-      if (values.every(isNumber) && items.every(isNumberOrConnection))
-        return isOneNumberOrTwo(text) ? refuseNumberWithComma(text) : Ok(values)
+      if (values.every(isNumber) && items.every(isNumberOrConnection)) {
+        const unclear = numberWithCommas(text)
+        return unclear != null ? refuseNumberWithCommas(unclear) : Ok(values)
+      }
   }
   return Ok(values.map(textCode))
 }
@@ -164,13 +167,21 @@ function isNumber(value: string): boolean {
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)
 }
 
-/** One line that is one number to who separates the thousands, or the decimals, with a comma. */
-function isOneNumberOrTwo(text: string): boolean {
-  return !text.includes('\t') && /^-?[\d.]+,[\d.]+$/.test(text.trim())
+/**
+ * What in a line of numbers may be one number, to who separates the thousands or the decimals with a
+ * comma: two groups of digits, or groups of three. (Where a blank is beside a comma, it separates.)
+ */
+function numberWithCommas(text: string): string | undefined {
+  if (text.includes('\t') || /[\r\n]/.test(text.trim())) return undefined
+  return text
+    .trim()
+    .split(/\s+,\s*|,\s+/)
+    .find((part) => /^-?[\d.]+,[\d.]+$/.test(part) || /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(part))
 }
-function refuseNumberWithComma(text: string) {
+function refuseNumberWithCommas(number: string) {
+  const count = number.split(',').length === 2 ? 'two' : 'several'
   return Err(
-    `“${shorten(text.trim())}” could be one number or two. Put a space after the comma, or each number on a line of its own.`,
+    `“${shorten(number)}” could be one number or ${count}. Put a space after each comma, or each number on a line of its own.`,
   )
 }
 
@@ -187,7 +198,10 @@ function shorten(value: string): string {
 
 // === Lists that are written as such ===
 
-/** The items of a text in brackets: of a JSON array if it is one, else of an Enso vector. */
+/**
+ * The items of a text in brackets: of a JSON array if it is one, else of an Enso vector. What is both
+ * is read as JSON: `["C:\temp"]` has a tab in it then, and not a backslash as in Enso.
+ */
 function itemsOfList(code: string): Result<string[], string> {
   const json = parseJson(code)
   if (Array.isArray(json)) {
@@ -248,16 +262,18 @@ function itemsOfVector(code: string): Result<string[], string> | undefined {
   if (!(ast instanceof Ast.Vector)) return undefined
   let isValid = true
   Ast.visitRecursive(ast, (inner) => {
-    if (inner instanceof Ast.Invalid) isValid = false
+    if (inner instanceof Ast.Invalid || (inner instanceof Ast.Vector && hasGap(inner)))
+      isValid = false
   })
-  const slots = [...ast.enumerate()].map(([, item]) => item)
-  // A comma after the last item is only that; anywhere else an item is missing.
-  if (slots.at(-1) == null) slots.pop()
-  const items = slots.flatMap((item) => (item ? [item.code()] : []))
+  const items = Array.from(ast.values(), (item) => item.code())
   // An item may need lines of its own (`case … of`), which the list has no place for.
-  if (!isValid || items.length < slots.length || items.some((item) => /[\r\n]/.test(item)))
-    return undefined
+  if (!isValid || items.some((item) => /[\r\n]/.test(item))) return undefined
   return Ok(items)
+}
+
+/** Whether an item is missing: a comma after the last is only that. */
+function hasGap(list: Ast.Vector): boolean {
+  return [...list.enumerate()].some(([slot, item]) => !item && slot < list.length - 1)
 }
 
 /** Walk over the characters of `code` that are in no text literal. `'…'` has escapes, `"…"` none. */

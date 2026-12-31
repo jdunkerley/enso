@@ -44,6 +44,7 @@ test.each([
   ['texts', '["a", "b"]', ["'a'", "'b'"]],
   ['over several lines', '[\n  "a",\r\n  "b"\n]', ["'a'", "'b'"]],
   ['escapes', '["C:\\\\new", "two\\nlines", "\\u00e9"]', ["'C:\\\\new'", "'two\\nlines'", "'é'"]],
+  ["a backslash is JSON's, not Enso's", '["C:\\temp"]', ["'C:\\temp'"]],
   ['quotes and commas', '["say \\"hi\\"", "it\'s, x"]', ['\'say "hi"\'', "'it\\'s, x'"]],
   ['the other values', '[null, true, false, -2.5]', ['Nothing', 'True', 'False', '-2.5']],
   [
@@ -59,6 +60,8 @@ test.each([
 test.each([
   ['an item is missing', '[1,,2]'],
   ['at the start too', '[, 1]'],
+  ['in a list in it', '[1, [2,,3]]'],
+  ['a comment is in the way', '[1, # one\n2]'],
   ['a text with a line end in it', "['a\nb']"],
   ['a text that is not closed', "['a]"],
   ['an item that needs lines of its own', '[case x of\n    1 -> 2\n    _ -> 3, 4]'],
@@ -82,6 +85,8 @@ test.each([
   ['1\n2.5\n-3', ['1', '2.5', '-3']],
   ['1, 2, 3', ['1', '2', '3']],
   ['1,2,3', ['1', '2', '3']],
+  ['1,234,5', ['1', '234', '5']],
+  ['1 ,234', ['1', '234']],
   ['1, 25', ['1', '25']],
   ['1\ntwo', '“two” is not a number, and this list holds numbers.'],
   ['1,25\t\r\n', '“1,25” is not a number, and this list holds numbers.'],
@@ -89,13 +94,22 @@ test.each([
   expect(paste(text, 'number')).toEqual(expected)
 })
 
-test.each(['1,234', '1,25', '-1,25', '1.234,5', '1,234.5', ' 1,234\n'])(
-  'one number or two is not guessed: %j',
-  (text) => {
-    for (const holds of ['number', 'unknown'] as const)
-      expect(paste(text, holds)).toContain('could be one number or two')
-  },
-)
+test.each([
+  ['1,234', 'two'],
+  ['1,25', 'two'],
+  ['-1,25', 'two'],
+  ['1.234,5', 'two'],
+  ['1,234.5', 'two'],
+  [' 1,234\n', 'two'],
+  ['1,234,567', 'several'],
+  ['-1,234,567.89', 'several'],
+  ['1,234, 5,678', 'two'],
+  ['1, 5,678', 'two'],
+  ['12, 1,234,567', 'several'],
+])('one number or more is not guessed: %j', (text, count) => {
+  for (const holds of ['number', 'unknown'] as const)
+    expect(paste(text, holds)).toContain(`could be one number or ${count}`)
+})
 
 test.each([
   ['numbers among numbers are numbers', '4\n5', '[1, -2.5]', ['4', '5']],

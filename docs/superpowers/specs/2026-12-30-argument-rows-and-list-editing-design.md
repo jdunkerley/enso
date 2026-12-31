@@ -103,7 +103,8 @@ The pop-up and the open node show the same rows:
 - a handle to drag, the item's number, the item's own widget and a remove
   button;
 - "Add item", which does what the list's ＋ does today, including opening the
-  column picker where the argument has one;
+  column picker where the argument has one; where the type says nothing and the
+  items are all texts, or all numbers, it adds an empty text or a 0;
 - "Paste".
 
 The pop-up hangs below the list, shows eight rows and scrolls. It closes on
@@ -124,7 +125,8 @@ Pressing "Paste" adds the clipboard's values after the last item. So does
 paste, but a text field that has the focus keeps it.
 
 1. If the whole text is a JSON array or an Enso vector, its items are added as
-   they are. One that cannot be read, or has an item missing, is refused.
+   they are. One that cannot be read, or has an item missing, is refused. What
+   is both is read as JSON, with its escapes: `["C:\temp"]` has a tab in it.
 2. Otherwise it is split into lines and tabs, or at commas when it is a single
    line without tabs. Blank entries are dropped and spaces around values
    trimmed.
@@ -140,9 +142,9 @@ paste, but a text field that has the focus keeps it.
 
 An item that is a connection (a name) does not count as one of "all the items":
 what it is does not show in the code. A number with a leading zero is a code,
-and is written as text. One line that is a number with one comma in it (`1,25`)
-could be one number or two, and is refused where numbers are written. At most
-10,000 values are taken at once.
+and is written as text. A number with commas in it (`1,25`, `1,234,567`) could
+be one number or more, and is refused where numbers are written; `1,2,3` and
+`1, 25` are not. At most 10,000 values are taken at once.
 
 Refused means that nothing is added and a message says why. One paste is one
 edit and one undo step. Duplicates are kept.

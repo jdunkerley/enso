@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 /**
  * @file The arrow that puts a call's arguments, or a list's items, in rows and back on one line, or
  * opens the pop-up of a list that has no place for them: the function frame's arrow, with its meaning (pointing right it opens, pointing up it closes). It keeps its presses and
@@ -19,6 +20,12 @@ defineProps<{
   atNodeEnd?: boolean
 }>()
 const emit = defineEmits<{ toggle: [] }>()
+
+function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  emit('toggle')
+}
 </script>
 
 <template>
@@ -30,11 +37,11 @@ const emit = defineEmits<{ toggle: [] }>()
     :aria-label="label"
     :aria-haspopup="popup ? 'dialog' : undefined"
     :aria-expanded="open"
-    @pointerdown.stop
+    @pointerdown="keepPressUnlessNodeClick"
     @mousedown.prevent
     @keydown.enter.stop
     @keydown.space.stop
-    @click.stop="emit('toggle')"
+    @click="onClick"
   >
     <SvgIcon name="chevron_right" class="arrow" :class="{ up: open }" />
   </button>

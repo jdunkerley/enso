@@ -48,6 +48,12 @@ render only its own slot content. The icon is already on the row, drawn by
 
 ## File layout
 
+- **A widget that takes clicks lets the node's through** (#1185): Ctrl/Cmd opens
+  the node's code and Shift toggles its selection (in a text or number being
+  edited Shift extends the text selection). No `@click.stop` or
+  `@pointerdown.stop`; ask `isNodeClick` (`@/bindings`) first, and use
+  `keepPressUnlessNodeClick` for a control's `pointerdown`. Table cells keep
+  theirs (AG Grid's own selection).
 - `Widget*.vue` — leaf widgets registered with `defineWidget`.
 - `Widget*/` — folder beside a widget for its helper modules (no enforced
   pattern beyond colocation).
@@ -557,7 +563,13 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
 - **The pop-up has the keyboard while it is open**, also when the focus falls to
   the page's body (an edit that ends, a button that goes) or is on a control of
   the node: `ListPopup.vue` takes the keys before the graph, and passes on undo
-  and redo only.
+  and redo only. Tab goes round in it. Take back a lost focus only after the
+  key's own action (`keepFocus`): Tab ends an edit, which blurs the field, and
+  then goes on from there.
+- The pop-up is no part of the node for a modified click
+  (`APART_FROM_NODE_ATTRIBUTE`): `isNodeClick` is false in it.
+- A new item of a list of unknown type is like the others, a text or a number
+  (`itemLikeOthers`), since `_` cannot be typed into.
 - It draws `MAX_ITEM_ROWS` items at most, from `start` on, with "Show 200
   before" and "more". `ListRows.vue` takes and emits indexes of the whole list.
 - **An edge over a list** is for the item it is over (`data-port-area`, on all
@@ -566,8 +578,8 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
   list takes it. See `useGraphHover`.
 - Disconnecting an edge at the count (`disconnectHidden.ts`) does only what the
   code says by itself, since no widget of the call is there to know its
-  parameters: a named or last argument goes, any other value becomes `_` in its
-  place. It renames nothing, which the drawn call does (`WidgetFunction`).
+  parameters: an argument goes if no other can take its place
+  (`takesPositionalArgument`), any other value becomes `_` where it is.
 - **Edit a list with `listItems.ts`**: `[1,, 2,]` has two items and four slots,
   so an item's index is not its slot in the AST.
 - While the pop-up is open nothing is dragged from or to the node's copy of the
