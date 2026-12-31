@@ -272,12 +272,41 @@ test('A row of a multi-series plot counts by the points the selection holds', as
   localApi,
 }) => {
   await showScatterplot(page, editorPage, localApi, SERIES_DATA)
-  // Holds a=2 and b=20 at x=1, and a=3 at x=2, but not b=30.
+  // Holds a=2 and b=20 at x=1, and a=3 at x=2: two rows, each kept with all its values.
   await selectRanges(page, SERIES_DOMAIN, [0.7, 2.15], [1.5, 25])
   await createFromSelection(page).click()
   expect(await filterCode(page)).toContain(
-    "filter 'x' (..Between 1 2) . filter 'a' (..Between 2 20) . filter 'b' (..Between 2 20)",
+    "filter 'x' (..Between 1 2) . filter 'a' (..Between 2 3) . filter 'b' (..Between 20 30)",
   )
+})
+
+test('A selection of one series keeps its rows’ values of the others', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SERIES_DATA)
+  // The points of `a`, 1 to 3; those of `b`, 10 to 30, are above.
+  await selectRanges(page, SERIES_DOMAIN, [-0.1, 2.1], [0, 5])
+  await createFromSelection(page).click()
+  expect(await filterCode(page)).toContain(
+    "filter 'x' (..Between 0 2) . filter 'a' (..Between 1 3) . filter 'b' (..Between 10 30)",
+  )
+})
+
+test('A series with a value missing in the selected rows is not filtered', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  const data = SERIES_DATA.data.map((row, i) => (i === 1 ? { ...row, '(y_multi 0)': null } : row))
+  await showScatterplot(page, editorPage, localApi, { ...SERIES_DATA, data })
+  await selectRanges(page, SERIES_DOMAIN, [-0.1, 2.1], [0, 5])
+  await createFromSelection(page).click()
+  const code = await filterCode(page)
+  expect(code).toContain("filter 'x' (..Between 0 2) . filter 'a' (..Between 1 3)")
+  // A range of `b` would drop the row that has none.
+  expect(code).not.toContain("'b'")
 })
 
 test('A selection with no points makes no component', async ({ editorPage, page, localApi }) => {

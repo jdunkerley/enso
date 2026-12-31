@@ -32,44 +32,56 @@ describe('The brush filter node', () => {
   const brush = action('scatter_mem_table', 'brush_filter')
 
   test('filters the x column and one series', () => {
-    expect(text(brushFilterPattern(brush, ['y'], 'x', [0, 10], [-1.5, 3]))).toBe(
+    expect(text(brushFilterPattern(brush, 'x', [0, 10], [['y', -1.5, 3]]))).toBe(
       "operator1.filter 'x' (..Between 0 10) . filter 'y' (..Between -1.5 3)",
     )
   })
 
   test('filters each series, chained after the x column', () => {
-    expect(text(brushFilterPattern(brush, ['y', 'z'], 'x', [1, 2], [3, 4]))).toBe(
-      "operator1.filter 'x' (..Between 1 2) . filter 'y' (..Between 3 4) . filter 'z' (..Between 3 4)",
+    expect(
+      text(
+        brushFilterPattern(
+          brush,
+          'x',
+          [1, 2],
+          [
+            ['y', 3, 4],
+            ['z', 5, 6],
+          ],
+        ),
+      ),
+    ).toBe(
+      "operator1.filter 'x' (..Between 1 2) . filter 'y' (..Between 3 4) . filter 'z' (..Between 5 6)",
     )
   })
 
   test('writes bounds that JS prints with an exponent in plain decimal', () => {
-    expect(text(brushFilterPattern(brush, ['y'], 'x', [1e-7, 1e21], [0, 1]))).toBe(
+    expect(text(brushFilterPattern(brush, 'x', [1e-7, 1e21], [['y', 0, 1]]))).toBe(
       "operator1.filter 'x' (..Between 0.0000001 1000000000000000000000) . filter 'y' (..Between 0 1)",
     )
   })
 
   test('writes negative bounds at both ends', () => {
-    expect(text(brushFilterPattern(brush, ['y'], 'x', [-3, -1], [-20.5, -0.25]))).toBe(
+    expect(text(brushFilterPattern(brush, 'x', [-3, -1], [['y', -20.5, -0.25]]))).toBe(
       "operator1.filter 'x' (..Between -3 -1) . filter 'y' (..Between -20.5 -0.25)",
     )
   })
 
   test('keeps a column name that needs quoting as text', () => {
-    expect(text(brushFilterPattern(brush, ['b c'], "it's", [0, 1], [2, 3]))).toBe(
+    expect(text(brushFilterPattern(brush, "it's", [0, 1], [['b c', 2, 3]]))).toBe(
       "operator1.filter 'it\\'s' (..Between 0 1) . filter 'b c' (..Between 2 3)",
     )
   })
 
   test('keeps a column name that looks like a number as text', () => {
-    expect(text(brushFilterPattern(brush, ['2.5'], '1', [0, 1], [2, 3]))).toBe(
+    expect(text(brushFilterPattern(brush, '1', [0, 1], [['2.5', 2, 3]]))).toBe(
       "operator1.filter '1' (..Between 0 1) . filter '2.5' (..Between 2 3)",
     )
   })
 
   test('makes no node for a bound Enso cannot write', () => {
-    expect(brushFilterPattern(brush, ['y'], 'x', [Number.NaN, 1], [0, 1])).toBeUndefined()
-    expect(brushFilterPattern(brush, ['y'], 'x', [0, Infinity], [0, 1])).toBeUndefined()
+    expect(brushFilterPattern(brush, 'x', [Number.NaN, 1], [['y', 0, 1]])).toBeUndefined()
+    expect(brushFilterPattern(brush, 'x', [0, Infinity], [['y', 0, 1]])).toBeUndefined()
   })
 
   test('is offered by every pinned scatter plot of a table, and by no column or vector', () => {
@@ -83,7 +95,7 @@ describe('The brush filter node', () => {
     expect(tables.length).toBeGreaterThan(0)
     for (const golden of tables) {
       expect(
-        text(brushFilterPattern(action(golden, 'brush_filter'), ['y'], 'x', [0, 1], [2, 3])),
+        text(brushFilterPattern(action(golden, 'brush_filter'), 'x', [0, 1], [['y', 2, 3]])),
         golden,
       ).toBe("operator1.filter 'x' (..Between 0 1) . filter 'y' (..Between 2 3)")
     }

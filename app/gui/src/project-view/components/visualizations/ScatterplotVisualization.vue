@@ -7,7 +7,11 @@ import { partition } from '@/util/data/array'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { defineKeybinds } from '@/util/visualizationBuiltins'
 import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
-import { brushFilterPattern, rowPattern } from './ScatterplotVisualization/scatterNodes'
+import {
+  brushFilterPattern,
+  rowPattern,
+  type SeriesRange,
+} from './ScatterplotVisualization/scatterNodes'
 import { seriesColors, seriesEntries } from './ScatterplotVisualization/scatterSeries'
 import {
   inOneZone,
@@ -621,49 +625,72 @@ function getPlotData(data: Data): Point[] {
 
 const errorMessage = computed(() => data.value.error_message)
 
-/** The points drawn inside the brush's rectangle; `undefined` with no selection. */
-const selectedPoints = computed(() => {
+/** The keys under which a row holds the values of its series. */
+const seriesKeys = computed(() =>
+  data.value.is_multi_series ? Object.keys(data.value.axis).filter((key) => key != 'x') : ['y'],
+)
+
+const seriesValue = (row: Point, key: string): unknown => row[key as keyof Point]
+
+/**
+ * The rows with a point drawn inside the brush's rectangle, in any series; `undefined` with no
+ * selection.
+ */
+const selectedRows = computed(() => {
   if (brushExtent.value == null) return undefined
   const [[left, top], [right, bottom]] = brushExtent.value as [[number, number], [number, number]]
   const xScale_ = data.value.isTimeSeries ? xScaleTime.value : xScale.value
-  return getPlotData(data.value).filter((point) => {
-    const x = xScale_(Number(point.x))
-    const y = yScale.value(point.y)
-    return x >= left && x <= right && y >= top && y <= bottom
+  return data.value.data.filter((row) => {
+    const x = xScale_(Number(row.x))
+    if (!(x >= left && x <= right)) return false
+    return seriesKeys.value.some((key) => {
+      const value = seriesValue(row, key)
+      if (typeof value !== 'number') return false
+      const y = yScale.value(value)
+      return y >= top && y <= bottom
+    })
   })
 })
 
 /**
- * The x bounds and the y bounds of the node of the selected points, or of all the points shown with
- * no selection; `undefined` when there are none to write.
+ * The range of each series over `rows`. A series with a value missing in them has none: the range
+ * would drop that row.
+ */
+function seriesRanges(rows: Point[]): SeriesRange[] {
+  const axis = data.value.axis
+  return seriesKeys.value.flatMap((key) => {
+    const values = rows.map((row) => seriesValue(row, key))
+    if (!values.every((value): value is number => Number.isFinite(value))) return []
+    const column = axis[key as keyof AxesConfiguration].label
+    return [[column, Math.min(...values), Math.max(...values)] as const]
+  })
+}
+
+/**
+ * The x bounds and the series' ranges of the node of the selected rows, or of all the rows shown
+ * with no selection; `undefined` when there are none to write.
  */
 const filterBounds = computed(() => {
-  const points = selectedPoints.value ?? getPlotData(data.value)
-  // A series' value that is no number is not drawn, and bounds nothing.
-  const yItems = points.map((d) => d.y).filter((y) => Number.isFinite(y))
-  if (yItems.length === 0) return undefined
-  const y = [Math.min(...yItems), Math.max(...yItems)] as const
+  const rows = selectedRows.value ?? data.value.data
+  if (rows.length === 0) return undefined
+  const series = seriesRanges(rows)
   if (!data.value.isTimeSeries) {
-    const xItems = points.map((d) => d.x as number)
-    return { x: [Math.min(...xItems), Math.max(...xItems)] as const, y }
+    const xItems = rows.map((d) => d.x as number)
+    return { x: [Math.min(...xItems), Math.max(...xItems)] as const, series }
   }
-  const code = temporalBounds(points.flatMap((d) => d.temporal ?? []))
+  const code = temporalBounds(rows.flatMap((d) => d.temporal ?? []))
   if (code == null) return undefined
   const [min, max] = code.map(
     (text) => (module: Ast.MutableModule) => Ast.parseExpression(text, module)!,
   )
-  return { x: [min!, max!] as const, y }
+  return { x: [min!, max!] as const, series }
 })
 
 const createNewFilterNode = () => {
   const action = brushAction.value
   const bounds_ = filterBounds.value
   if (action == null || bounds_ == null) return
-  const seriesLabels = Object.keys(data.value.axis)
-    .filter((s) => s != 'x')
-    .map((s) => data.value.axis[s as keyof AxesConfiguration].label)
-  const xColName = data.value.axis.x.label
-  const pattern = brushFilterPattern(action, seriesLabels, xColName, bounds_.x, bounds_.y)
+  const pattern = brushFilterPattern(action, data.value.axis.x.label, bounds_.x, bounds_.series)
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
 
