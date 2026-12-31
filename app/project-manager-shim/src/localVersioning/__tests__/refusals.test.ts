@@ -6,7 +6,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
-import { runGit } from '../git.js'
+import { findRepoRoot, runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
@@ -97,7 +97,7 @@ describe('a restore that would bring back older ignore rules', () => {
       await writeFiles(a, { [ignoreFile]: '*.csv\n', 'data/secret.csv': 'secret' })
       await save(versioning, a)
       const error = await expectExposed(root, versioning, a, first, 'data/secret.csv')
-      expect(error).toContain('.git/info/exclude')
+      expect(error).toContain(path.join('.git', 'info', 'exclude'))
       // What the message says helps.
       await fs.appendFile(path.join(root, '.git', 'info', 'exclude'), '/A/data/secret.csv\n')
       await versioning.restore(a, first)
@@ -200,7 +200,9 @@ describe('contents staged and then edited again', () => {
       await expect(versioning.restore(a, first)).rejects.toThrow('A/x.txt')
       const blocked = (await versioning.status(a)).blocked
       expect(blocked).toContain('A/x.txt')
-      expect(blocked).toContain('git commit')
+      expect(blocked).toContain('git commit -m ')
+      // Where to run them: inside the project, the paths would match nothing, silently.
+      expect(blocked).toContain(`In the folder ${await findRepoRoot(root)}`)
       expect(blocked).toContain('git reset -- ')
       expect(await state(root)).toEqual(before)
       await git(root, 'add', '--', 'A/x.txt')
@@ -339,6 +341,56 @@ describe('contents staged and then edited again', () => {
     },
   )
 
+  test('is a staged empty file that was deleted', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'empty.txt': '' })
+      await git(root, 'add', '--', 'A/empty.txt')
+      await fs.rm(path.join(a, 'empty.txt'))
+      expect((await versioning.status(a)).blocked).toContain('A/empty.txt')
+    })
+  })
+
+  test('are not a file whose staged copy is on another branch', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'checkout', '-q', '-b', 'other')
+      await writeFiles(a, { 'x.txt': 'elsewhere\n' })
+      await git(root, 'commit', '-q', '-m', 'on another branch', '--', 'A/x.txt')
+      await git(root, 'checkout', '-q', '-')
+      await stageThenEdit(root, 'A/x.txt', 'elsewhere\n')
+      expect((await versioning.status(a)).blocked).toBeNull()
+    })
+  })
+
+  test('are not a file whose staged copy only a merge holds, however git log is set up', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'log.diffMerges', 'off')
+      const commit = async (content: string) => {
+        await writeFiles(a, { 'x.txt': content })
+        await git(root, 'commit', '-q', '-m', content, '--', 'A/x.txt')
+      }
+      await git(root, 'checkout', '-q', '-b', 'theirs')
+      await commit('theirs\n')
+      await git(root, 'checkout', '-q', '-')
+      await git(root, 'checkout', '-q', '-b', 'merged')
+      await commit('mine\n')
+      await git(root, 'merge', '-q', 'theirs').catch(() => {})
+      await writeFiles(a, { 'x.txt': 'resolved\n' })
+      await git(root, 'commit', '-q', '-a', '-m', 'merged')
+      await git(root, 'checkout', '-q', '-')
+      await stageThenEdit(root, 'A/x.txt', 'resolved\n')
+      expect((await versioning.status(a)).blocked).toBeNull()
+    })
+  })
+
+  test('a lock left on the branch is named, not taken for another commit', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const branch = await git(root, 'symbolic-ref', '--short', 'HEAD')
+      await writeFiles(root, { [`.git/refs/heads/${branch}.lock`]: '' })
+      await expect(save(versioning, a)).rejects.toThrow(`${branch}.lock`)
+    })
+  })
+
   test('are not what a failed save of the app leaves behind', async () => {
     await withRepo(async (root, versioning, a) => {
       await writeFiles(a, { 'mine.txt': 'mine\n' })
@@ -400,6 +452,32 @@ describe('what only looks like a staged copy edited again', () => {
     })
   })
 
+  test('is not CRLF staged in a file marked -diff, with only the line endings rewritten', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(root, { '.gitattributes': '*.dat -diff\n' })
+      await writeFiles(a, { 'n.dat': 'one\r\ntwo\r\n' })
+      await git(root, 'add', '--', 'A/n.dat')
+      await writeFiles(a, { 'n.dat': 'one\ntwo\n' })
+      expect((await versioning.status(a)).blocked).toBeNull()
+      await writeFiles(a, { 'n.dat': 'one\nthree\n' })
+      expect((await versioning.status(a)).blocked).toContain('A/n.dat')
+    })
+  })
+
+  test('is not a file added with git add -N and deleted, which a restore clears away', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      await save(versioning, a)
+      await writeFiles(a, { 'intent.txt': 'intent\n' })
+      await git(root, 'add', '-N', '--', 'A/intent.txt')
+      await fs.rm(path.join(a, 'intent.txt'))
+      expect((await versioning.status(a)).blocked).toBeNull()
+      const older = (await versioning.log(a)).at(-1)!.id
+      await versioning.restore(a, older)
+      expect(await read(path.join(a, 'x.txt'))).toBe('one\n')
+    })
+  })
+
   test('is not a staged file outside a sparse checkout', async () => {
     await withRepo(async (root, versioning, a) => {
       await writeFiles(a, { 'data/x.csv': 'x\n' })
@@ -437,46 +515,237 @@ describe('what only looks like a staged copy edited again', () => {
   })
 })
 
+/** Run `act` just before the first git call that `matches` picks, then carry on. */
+async function justBefore(
+  matches: (args: readonly string[]) => boolean,
+  act: () => Promise<unknown>,
+  body: () => Promise<void>,
+) {
+  const real = vi.mocked(runGit).getMockImplementation()!
+  let done = false
+  vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+    if (!done && matches(args)) {
+      done = true
+      await act()
+    }
+    return real(cwd, args, options)
+  })
+  try {
+    await body()
+  } finally {
+    vi.mocked(runGit).mockImplementation(real)
+  }
+}
+
+/** Picks the git call that follows the one that moves `HEAD`. */
+function afterTheCommit() {
+  let committed = false
+  return (args: readonly string[]) => {
+    if (committed) return true
+    committed = args.includes('update-ref')
+    return false
+  }
+}
+
+/** The git calls `operation` makes, in a repository where `count` files of `A` were staged. */
+async function callsWithStaged(
+  count: number,
+  operation: (
+    root: string,
+    versioning: LocalVersioning,
+    a: string,
+    files: string[],
+  ) => Promise<void>,
+) {
+  let used = 0
+  await withRepo(async (root, versioning, a) => {
+    const files = Array.from({ length: count }, (_, i) => `f${i}.txt`)
+    await writeFiles(a, Object.fromEntries(files.map((file) => [file, `${file}\n`])))
+    await git(root, 'add', '--', 'A')
+    await operation(root, versioning, a, files)
+    used = vi.mocked(runGit).mock.calls.length
+  })
+  return used
+}
+
+describe('git calls do not grow with the number of files', () => {
+  test('when a project with staged files is moved', async () => {
+    const calls = (count: number) =>
+      callsWithStaged(count, async (root, versioning, a) => {
+        const moved = path.join(root, 'C')
+        await fs.rename(a, moved)
+        vi.mocked(runGit).mockClear()
+        expect(await versioning.commitMove(a, moved, 'A to C')).toBeUndefined()
+      })
+    expect(await calls(12)).toBe(await calls(1))
+  })
+
+  test('when the status names staged files that were edited again', async () => {
+    const calls = (count: number) =>
+      callsWithStaged(count, async (_root, versioning, a, files) => {
+        await writeFiles(a, Object.fromEntries(files.map((file) => [file, 'edited\n'])))
+        vi.mocked(runGit).mockClear()
+        expect((await versioning.status(a)).blocked).toContain('A/f0.txt')
+      })
+    expect(await calls(12)).toBe(await calls(1))
+  })
+})
+
+describe('what the user does with git while a version is saved', () => {
+  test('stays staged: a change staged just after the commit', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n', 'new.txt': 'new\n' })
+      const stageByHand = async () => {
+        await writeFiles(a, { 'x.txt': 'by hand\n' })
+        await git(root, 'add', '--', 'A/x.txt')
+      }
+      await justBefore(afterTheCommit(), stageByHand, async () => {
+        expect(await save(versioning, a)).toBeTruthy()
+      })
+      expect(await git(root, 'show', ':A/x.txt')).toBe('by hand')
+      expect(await git(root, 'diff', '--cached', '--name-only')).toBe('A/x.txt')
+      expect(await git(root, 'show', 'HEAD:A/x.txt')).toBe('two')
+    })
+  })
+
+  test('is not undone: a commit just after the save’s own', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const commitByHand = async () => {
+        await writeFiles(a, { 'x.txt': 'by hand\n' })
+        await git(root, 'commit', '-q', '-m', 'by hand', '--', 'A/x.txt')
+      }
+      await justBefore(afterTheCommit(), commitByHand, async () => {
+        await save(versioning, a)
+      })
+      expect(await git(root, 'diff', '--cached', '--name-only')).toBe('')
+      expect(await git(root, 'show', 'HEAD:A/x.txt')).toBe('by hand')
+    })
+  })
+
+  test('is no success when the index cannot be updated afterwards', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const lock = path.join(root, '.git', 'index.lock')
+      const takeTheLock = () => fs.writeFile(lock, '')
+      await justBefore(afterTheCommit(), takeTheLock, async () => {
+        await expect(save(versioning, a)).rejects.toThrow(/was saved.*may be deleted/s)
+      })
+      await fs.rm(lock)
+      expect(await git(root, 'show', 'HEAD:A/x.txt')).toBe('two')
+      // The next save puts the index right.
+      expect((await versioning.status(a)).blocked).toBeNull()
+      await save(versioning, a)
+      expect(await git(root, 'status', '--porcelain', '--', 'A')).toBe('')
+    })
+  })
+
+  test('is taken in by a second try: a commit while the save was at work', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const commitByHand = () => git(root, 'commit', '--allow-empty', '-q', '-m', 'by hand')
+      const moves = (args: readonly string[]) => args.includes('update-ref')
+      await justBefore(moves, commitByHand, async () => {
+        expect(await save(versioning, a)).toBeTruthy()
+      })
+      expect(await git(root, 'log', '-2', '--format=%s')).toBe('saved\nby hand')
+    })
+  })
+
+  test('is said in plain words when commits go on arriving', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const real = vi.mocked(runGit).getMockImplementation()!
+      vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+        if (args.includes('update-ref'))
+          await git(root, 'commit', '--allow-empty', '-q', '-m', 'by hand')
+        return real(cwd, args, options)
+      })
+      try {
+        await expect(save(versioning, a)).rejects.toThrow(/^Another commit was being made/)
+      } finally {
+        vi.mocked(runGit).mockImplementation(real)
+      }
+    })
+  })
+})
+
+describe('after a save', () => {
+  test('git is let pack the repository, and its failure is ignored', async () => {
+    await withRepo(async (_root, versioning, a) => {
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const real = vi.mocked(runGit).getMockImplementation()!
+      let packed = 0
+      vi.mocked(runGit).mockImplementation((cwd, args, options) => {
+        if (!args.includes('gc')) return real(cwd, args, options)
+        expect(args).toContain('--auto')
+        packed++
+        return Promise.reject(new CommandError('git', 1, '', 'cannot pack'))
+      })
+      try {
+        expect(await save(versioning, a)).toBeTruthy()
+        await vi.waitFor(() => expect(packed).toBe(1))
+      } finally {
+        vi.mocked(runGit).mockImplementation(real)
+      }
+    })
+  })
+})
+
+/** What the app would leave behind: every file under `root` but git's objects. */
+async function fingerprint(root: string) {
+  const entries = await fs.readdir(root, { recursive: true, withFileTypes: true })
+  const lines = await Promise.all(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name))
+      .filter((file) => !file.includes(`${path.sep}objects${path.sep}`))
+      .map(async (file) => {
+        const stat = await fs.stat(file).catch(() => null)
+        return `${file} ${stat?.size} ${stat?.mtimeMs}`
+      }),
+  )
+  return lines.sort().join('\n')
+}
+
 /**
- * Run the operation `prepare` returns once per git call it makes, each time on a copy of the
- * repository it prepared, ending the app just before that call: `after` gets the repository as it
- * then stands, copied once more.
+ * Run the operation `prepare` returns, copying the repository before a git call whenever something
+ * in it has changed: each copy is what the app would leave if it ended there. `after` gets each.
  */
 async function endedAtEveryStep(
   prepare: (
     root: string,
     versioning: LocalVersioning,
     a: string,
-  ) => Promise<(project: string) => Promise<unknown>>,
+  ) => Promise<() => Promise<unknown>>,
   after: (root: string, versioning: LocalVersioning, a: string) => Promise<void>,
 ) {
   const real = vi.mocked(runGit).getMockImplementation()!
   await withRepo(async (root, versioning, a) => {
     const operation = await prepare(root, versioning, a)
-    const copy = async (from: string, name: string) => {
-      const to = path.join(path.dirname(root), name)
-      await fs.cp(from, to, { recursive: true, preserveTimestamps: true })
-      return to
-    }
-    for (let step = 1; ; step++) {
-      const work = await copy(root, `step-${step}`)
-      // A copy is another folder: it takes a consent of its own.
-      await versioning.enable(work)
-      let ended: string | undefined
-      let calls = 0
-      vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
-        if (++calls !== step) return real(cwd, args, options)
-        ended = await copy(work, `ended-${step}`)
-        throw new CommandError('git', 1, '', 'the app ended')
-      })
-      try {
-        await operation(path.join(work, 'A')).catch(() => {})
-      } finally {
-        vi.mocked(runGit).mockImplementation(real)
+    const copies: string[] = []
+    let seen = ''
+    vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+      const now = await fingerprint(root)
+      if (now !== seen) {
+        seen = now
+        const copy = path.join(path.dirname(root), `ended-${copies.length}`)
+        copies.push(copy)
+        await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
       }
-      if (ended == null) return
-      await versioning.enable(ended)
-      await after(ended, versioning, path.join(ended, 'A'))
+      return real(cwd, args, options)
+    })
+    try {
+      await operation()
+    } finally {
+      vi.mocked(runGit).mockImplementation(real)
+    }
+    // As it was, staged, and committed: fewer would mean the states went unseen.
+    expect(copies.length).toBeGreaterThan(1)
+    for (const copy of copies) {
+      // A copy is another folder: it takes a consent of its own.
+      await versioning.enable(copy)
+      await after(copy, versioning, path.join(copy, 'A'))
     }
   })
 }
@@ -552,7 +821,7 @@ describe('a save or a restore cut off at any step', () => {
       await writeFiles(a, { 'staged.txt': 'staged only\n' })
       await git(root, 'add', '--', 'A/staged.txt')
       await writeFiles(a, { 'x.txt': 'two\n', 'new.txt': 'new\n' })
-      return (project) => versioning.commit([project], 'cut off')
+      return () => versioning.commit([a], 'cut off')
     }, expectStillSaves)
   })
 
@@ -563,8 +832,27 @@ describe('a save or a restore cut off at any step', () => {
       await save(versioning, a)
       await writeFiles(a, { 'x.txt': 'three\n' })
       const [, older] = await versioning.log(a)
-      return (project) => versioning.restore(project, first || older!.id)
+      return () => versioning.restore(a, first || older!.id)
     }, expectStillSaves)
+  })
+
+  test('leaves nothing that stops another project’s save (move out)', async () => {
+    await endedAtEveryStep(
+      async (root, versioning, a) => {
+        await writeFiles(a, { 'staged.txt': 'staged only\n' })
+        await git(root, 'add', '--', 'A/staged.txt')
+        await writeFiles(a, { 'staged.txt': 'edited since\n' })
+        const outside = path.join(path.dirname(root), 'A')
+        await fs.rename(a, outside)
+        return async () => expect(await versioning.commitMove(a, outside, 'Moved')).toBeUndefined()
+      },
+      async (root, versioning) => {
+        const b = path.join(root, 'B')
+        await writeFiles(b, { 'new.txt': 'new\n' })
+        expect((await versioning.status(b)).blocked).toBeNull()
+        expect((await versioning.commit([b], 'after')).id).toBeTruthy()
+      },
+    )
   })
 
   test('by a lock on the index leaves the index as it was', async () => {

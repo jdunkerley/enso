@@ -120,12 +120,15 @@ Enso does not save a version of a project when that would lose something you are
 in the middle of doing with Git. It tells you which files are waiting:
 
 - **Files in conflict**, for example after a merge or `git stash apply`. Open
-  each file, make it say what you want, then run `git add <file>` and
-  `git commit`.
+  each file, make it say what you want, then run `git add -- <file>` and
+  `git commit -m "Resolve conflicts"`.
 - **A copy ready to be committed (staged), of a file you have since changed
   again**, for example after `git add`. To keep the staged copy, run
-  `git commit`. To drop it and keep the file as it is on your computer, run
-  `git reset -- <file>`.
+  `git commit -m "Keep the staged copy"`. To drop it and keep the file as it is
+  on your computer, run `git reset -- <file>`.
+
+Run these commands in the folder the message names, which is the top folder of
+your repository: from inside a project the file names would match nothing.
 
 Until you have done this, no version of that project is saved, also not when you
 close it. Your files are left as they are.

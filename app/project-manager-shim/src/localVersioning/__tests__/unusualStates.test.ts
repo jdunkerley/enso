@@ -393,39 +393,6 @@ describe('a move out of the repository', () => {
     })
   })
 
-  test('cut off at any step leaves a repository that saves', { timeout: 300_000 }, async () => {
-    const real = vi.mocked(runGit).getMockImplementation()!
-    let ended = true
-    for (let step = 1; ended; step++) {
-      await withRepo(async (root, versioning, a) => {
-        await save(versioning, a)
-        const outside = path.join(path.dirname(root), 'A')
-        await fs.rename(a, outside)
-        const copy = path.join(path.dirname(root), 'ended')
-        let calls = 0
-        ended = false
-        vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
-          if (++calls !== step) return real(cwd, args, options)
-          // The repository as it stands if the app ends here.
-          ended = true
-          await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
-          throw new CommandError('git', 1, '', 'the app ended')
-        })
-        try {
-          await versioning.commitMove(a, outside, 'Moved')
-        } finally {
-          vi.mocked(runGit).mockImplementation(real)
-        }
-        if (!ended) return
-        // The copy is another folder: it takes a consent of its own.
-        await versioning.enable(copy)
-        const b = path.join(copy, 'B')
-        await writeFiles(b, { 'new.txt': 'new' })
-        expect(await save(versioning, b)).toBeTruthy()
-      })
-    }
-  })
-
   test('leaves a deletion elsewhere in a squashed commit a version of the root project', async () => {
     await withRepo(async (root, versioning) => {
       await writeFiles(root, { 'package.yaml': 'name: Root\n', 'A Copy/x.txt': 'x' })

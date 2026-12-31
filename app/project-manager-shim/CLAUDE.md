@@ -1036,11 +1036,14 @@ Two states stop a save and a restore before anything changes, with a
   merge in progress does: git commits nothing while there are any.
 - **Contents staged and then edited again** (`stagedState`), in the paths being
   saved only: a save would replace the staged copy, which no version holds.
-  Whether a file was edited again is git's own answer (`git diff`, with line
-  endings left aside), so modes, times, line-ending conversion, files outside a
-  sparse checkout, names git cannot spell, `add -N` and a staged removal make no
+  Whether a file was edited again is git's own answer (`git diff` over the
+  staged files, line endings left aside; a deletion or a change of type always
+  counts), so modes, times, line-ending conversion, files outside a sparse
+  checkout, names git cannot spell, `add -N` and a staged removal make no
   difference. A staged copy whose content is elsewhere on disk (the file was
-  renamed) or in some version is not lost by saving, so it stops nothing.
+  renamed) or in a commit of any branch is not lost by saving, so it stops
+  nothing. It runs at every status poll: the number of git calls must not grow
+  with the number of files.
 
 `status` asks the same functions and reports the answer as `blocked`, which the
 GUI shows as for a merge (saving off, the reason in its tooltip). The close hook
@@ -1056,8 +1059,8 @@ old path.
 A restore is also refused when it would bring back older ignore rules under
 which the next save would add a file that is ignored now (`exposedByRestoring`):
 git is asked with the rules as they will be, laid out in an empty folder. The
-message says to move the files, and, when it would work, to list them in
-`.git/info/exclude`.
+message says to move the files, and, when it would work, to list them in the
+repository's `info/exclude`.
 
 ### Renames by case only
 
@@ -1119,12 +1122,20 @@ new one as an alias (`will not add file alias`). So (#641):
   project's paths in the copy, resets every other path there to `HEAD`, and
   commits the copy's tree. The copy starts as the index is, not as `HEAD`, so
   that what only the index says (a file added despite an ignore rule, one taken
-  out of git, a staged mode) is saved as told. Only then is the real index set
-  to the new commit for those paths (`followInIndex`), so a save cut off at any
-  step, or one that fails, leaves nothing staged that could later read as the
-  user's. If only that last step is lost, the next save finds the tree unchanged
-  and does it again. A save is not committed while another git holds the index
-  (`assertIndexFree`).
+  out of git, a staged mode) is saved as told. A save cut off or failing before
+  the commit leaves nothing staged. It is not committed while another git holds
+  the index (`assertIndexFree`).
+- **After the commit the index follows `HEAD`** (`followHead`), for the
+  project's paths, and only in entries that still are what the save read: what
+  the user staged or committed meanwhile stays. The new index is made from a
+  copy, then put in place only if the index has not changed (`installIndex`).
+  That holds `index.lock` over a comparison and a rename, never over a git call.
+  If it fails, the save fails, saying that the version was saved; the next save
+  finds the tree unchanged and does it again.
+- The user's git at work (`HEAD` moved, or the index locked) makes a save try
+  once more (`GitBusyError`).
+- After a save `git gc --auto` runs under the repository's lock, unawaited
+  (`maintain`): `commit-tree` starts no maintenance.
 - `commitStaged` commits entries of the real index over `HEAD`, through a
   temporary index: moves out, restored versions, and the staged copies kept
   before a move. Index entries go from one git call to the next as bytes
@@ -1173,6 +1184,9 @@ at the first failure, not the ones after it.
   recorded in a merge commit follows its first parent.
 - An edit made while a restore runs can be overwritten; this is accepted
   (#1039), as nothing short of swapping folders would close the gap.
+- The check for older ignore rules reads each `.gitignore` of the version with
+  the filters the attributes give it now: a `.gitattributes` in that version
+  which changes how `.gitignore` itself is checked out is not seen.
 
 ## Engine logs (`src/engineLogs/`)
 
