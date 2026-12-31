@@ -61,27 +61,18 @@ class FileManager(
         .map(FileManagerProtocol.WriteFileResult)
         .pipeTo(sender())
 
-    case FileManagerProtocol.WriteFileIfNotModified(
-          path,
-          lastRecordedModifiedTime,
-          content
-        ) =>
-      val isModified =
+    case FileManagerProtocol.WriteFileIfUnchanged(path, isExpected, content) =>
+      val result =
         for {
-          file  <- resolvePath(path)
-          attrs <- fs.info(file)
-        } yield attrs.lastModifiedTime.isAfter(lastRecordedModifiedTime)
-      val write =
-        for {
-          root <- findContentRoot(path.rootId)
-          file = path.toFile(root.file)
-          _     <- fs.write(file, content)
-          attrs <- fs.info(file)
-        } yield FileAttributes.fromFileSystemAttributes(root.file, path, attrs)
-      val result = ZIO.unlessZIO(isModified)(write)
+          file     <- resolvePath(path)
+          exists   <- fs.exists(file)
+          contents <- ZIO.when(exists)(fs.read(file))
+          expected = isExpected(contents)
+          _ <- ZIO.when(expected)(fs.write(file, content))
+        } yield expected
       exec
         .execTimed(config.timeout, result)
-        .map(FileManagerProtocol.WriteFileIfNotModifiedResult)
+        .map(FileManagerProtocol.WriteFileIfUnchangedResult)
         .pipeTo(sender())
 
     case FileManagerProtocol.WriteBinaryFile(path, contents) =>

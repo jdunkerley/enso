@@ -6,8 +6,6 @@ import org.enso.text.buffer.Rope
 import org.enso.text.editing.model.Position
 import org.enso.text.editing.model.Range
 
-import java.time.OffsetDateTime
-
 /** A buffer state representation.
   *
   * @param fileWithMetadata the file linked to the buffer.
@@ -42,33 +40,32 @@ case class Buffer(
     inMemory: Boolean = inMemory
   )(implicit versionCalculator: ContentBasedVersioning): Buffer =
     copy(
-      fileWithMetadata = fileWithMetadata.copy(
-        isEditedAfterModifiedOnDisk = fileWithMetadata.isModifiedOnDisk
-      ),
       contents = newContents,
       version  = versionCalculator.evalVersion(newContents.toString),
       inMemory = inMemory
     )
 
-  /** Create a buffer with new last modified time.
+  /** Create a buffer whose file has these contents on disk.
     *
-    * @param lastModifiedTime the last modified time of the underlying file
-    * @return the buffer with new last modified time
+    * @param contentsOnDisk the contents that were read or written
     */
-  def withLastModifiedTime(
-    lastModifiedTime: OffsetDateTime
-  ): Buffer =
-    copy(
-      fileWithMetadata = fileWithMetadata.copy(
-        lastModifiedTime = Some(lastModifiedTime)
+  def withContentsOnDisk(contentsOnDisk: String): Buffer =
+    copy(fileWithMetadata =
+      fileWithMetadata.copy(
+        contentsOnDisk   = Some(contentsOnDisk),
+        unconfirmedWrite = None
       )
     )
 
-  /** Set the modified-on-disk flag of the underlying file. */
-  def withModifiedOnDisk(flag: Boolean = true): Buffer =
-    copy(
-      fileWithMetadata = fileWithMetadata.copy(isModifiedOnDisk = flag)
+  /** Create a buffer whose contents are being written to its file. */
+  def withWriteStarted: Buffer =
+    copy(fileWithMetadata =
+      fileWithMetadata.copy(unconfirmedWrite = Some(contents.toString))
     )
+
+  /** Whether the file does not have the contents of the buffer. */
+  def hasUnsavedEdits: Boolean =
+    !fileWithMetadata.contentsOnDisk.contains(contents.toString)
 }
 
 object Buffer {

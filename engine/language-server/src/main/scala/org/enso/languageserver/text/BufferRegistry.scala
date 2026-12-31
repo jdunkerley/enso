@@ -141,6 +141,9 @@ class BufferRegistry(
         sender() ! ReadCollaborativeBufferResult(None)
       }
 
+    case CollaborativeBuffer.BufferStopped =>
+      context.become(running(registry.filter(_._2 != sender())))
+
     case Terminated(bufferRef) =>
       context.become(running(registry.filter(_._2 != bufferRef)))
 

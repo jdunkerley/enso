@@ -1,7 +1,6 @@
 package org.enso.languageserver.filemanager
 
 import java.io.File
-import java.time.OffsetDateTime
 
 object FileManagerProtocol {
 
@@ -45,25 +44,29 @@ object FileManagerProtocol {
     */
   case class WriteFileResult(result: Either[FileSystemFailure, FileAttributes])
 
-  /** Requests the Language Server write textual content to a file if it was not
-    * modified after `lastModifiedTime`.
+  /** Requests the Language Server write textual content to a file if the file
+    * still has the contents that the sender expects. The contents are compared,
+    * not the modification times: a time can be too coarse, moved back, or changed
+    * without a change of the file.
     *
     * @param path a path to a file
-    * @param lastModifiedTime a last recorded modification time of the file
+    * @param isExpected whether the file may have these contents, `None` being a
+    * file that does not exist
     * @param content a textual content
     */
-  case class WriteFileIfNotModified(
+  case class WriteFileIfUnchanged(
     path: Path,
-    lastModifiedTime: OffsetDateTime,
+    isExpected: Option[String] => Boolean,
     content: String
   )
 
-  /** Signals file manipulation status.
+  /** Signals the result of [[WriteFileIfUnchanged]].
     *
-    * @param result either file system failure or unit representing success
+    * @param result either file system failure, or whether the file was written;
+    * it was not if its contents are not the expected ones
     */
-  case class WriteFileIfNotModifiedResult(
-    result: Either[FileSystemFailure, Option[FileAttributes]]
+  case class WriteFileIfUnchangedResult(
+    result: Either[FileSystemFailure, Boolean]
   )
 
   /** Requests the Language Server read a file.

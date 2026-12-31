@@ -1,19 +1,25 @@
 package org.enso.languageserver.text
 
 import java.io.File
-import java.time.OffsetDateTime
 
-/** A file with extra info.
+/** A file with what is known of its contents on disk.
   *
   * @param file the underlying file
-  * @param isModifiedOnDisk is the file modified on disk
-  * @param isEditedAfterModifiedOnDisk was the buffer edited after the file was
-  * found to be modified on disk
-  * @param lastModifiedTime the last known modified time on disk
+  * @param contentsOnDisk the contents that the file had when the language server
+  * last read or wrote it, `None` if it did not exist
+  * @param unconfirmedWrite the contents of a write that is under way, or of one
+  * whose outcome is not known. The file may have a part of them
   */
 case class FileWithMetadata(
   file: File,
-  isModifiedOnDisk: Boolean                = false,
-  isEditedAfterModifiedOnDisk: Boolean     = false,
-  lastModifiedTime: Option[OffsetDateTime] = None
-)
+  contentsOnDisk: Option[String]   = None,
+  unconfirmedWrite: Option[String] = None
+) {
+
+  /** Whether these contents of the file are the language server's own, and not
+    * those of another program.
+    */
+  def isKnown(contents: Option[String]): Boolean =
+    contents == contentsOnDisk ||
+    contents.exists(it => unconfirmedWrite.exists(_.startsWith(it)))
+}
