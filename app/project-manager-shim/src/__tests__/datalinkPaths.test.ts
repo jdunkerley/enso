@@ -4,6 +4,9 @@ import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { createDatalink, isAcceptableDatalinkPath, updateDatalink } from '../datalinks.js'
 import { listEntriesForTest } from './listEntries.js'
+import { allowForRealIo } from './timeBudget.js'
+
+allowForRealIo()
 
 describe('isAcceptableDatalinkPath', () => {
   test.each([

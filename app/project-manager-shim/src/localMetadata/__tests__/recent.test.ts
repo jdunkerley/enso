@@ -2,8 +2,11 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { LocalMetadata, RECENT_FILE_NAME, RECENT_LIMIT } from '../index.js'
 import { createProject } from './testUtils.js'
+
+allowForRealIo()
 
 let root: string
 let userData: string

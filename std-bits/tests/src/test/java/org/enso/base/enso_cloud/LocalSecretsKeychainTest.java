@@ -2,6 +2,7 @@ package org.enso.base.enso_cloud;
 
 import static org.junit.Assert.*;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,12 +47,90 @@ public class LocalSecretsKeychainTest {
     assertNull(LocalSecrets.keychain.get());
   }
 
+  private static final String DAMAGED =
+      "The secrets key in your keychain is damaged. Your saved secrets cannot be read without it."
+          + " Repair or restore the key, then restart Enso, or reset your secrets in Enso's"
+          + " Settings.";
+
   @Test
-  public void anEmptyOrMalformedItemIsNoKey() {
+  public void anEmptyItemIsNoKey() {
     LocalSecrets.keychainReader = (service, account) -> "";
     assertNull(LocalSecrets.keychain.get());
-    LocalSecrets.keychainReader = (service, account) -> "not-a-key!!";
-    assertNull(LocalSecrets.keychain.get());
+  }
+
+  @Test
+  public void anItemThatIsNotAKeyIsADamagedKey() {
+    for (var item : List.of("hunter2 is not a key!!", "AAEC", "   ")) {
+      LocalSecrets.keychainReader = (service, account) -> item;
+      var error = assertThrows(LocalSecretException.class, () -> LocalSecrets.keychain.get());
+      assertEquals("DAMAGED_KEY", error.kind().name());
+      // Fixed words: nothing of the item, and no cause that might quote it.
+      assertEquals(DAMAGED, error.getMessage());
+      assertNull(error.getCause());
+    }
+  }
+
+  /* The app's `decodeKey` is tested with the same texts. */
+  @Test
+  public void theAppAndTheEngineAgreeOnWhatIsAKey() throws Exception {
+    var texts =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(LocalSecretStoreTest.FIXTURES.resolve("key-texts.json").toFile());
+    var key = LocalSecretStore.decodeKey(FIXTURE_KEY);
+    var wrong = new ArrayList<String>();
+    for (var text : texts.get("accepted")) {
+      try {
+        assertArrayEquals(key, LocalSecretStore.decodeKey(text.asText()));
+      } catch (IllegalArgumentException e) {
+        wrong.add("refused " + text);
+      }
+    }
+    for (var text : texts.get("rejected")) {
+      try {
+        LocalSecretStore.decodeKey(text.asText());
+        wrong.add("accepted " + text);
+      } catch (IllegalArgumentException e) {
+        // As it should be.
+      }
+    }
+    assertEquals(List.of(), wrong);
+    assertEquals(14, texts.get("accepted").size());
+    assertEquals(16, texts.get("rejected").size());
+  }
+
+  /* The app's keyring library fails to read such an item, so it is unreadable, not damaged. */
+  @Test
+  public void bytesThatAreNotTextAreNotAnItem() {
+    var utf8 = java.nio.charset.StandardCharsets.UTF_8;
+    var utf16 = java.nio.charset.StandardCharsets.UTF_16LE;
+    assertNull(OsKeychain.textOf(new byte[] {(byte) 0xff, 'a'}, utf8));
+    assertNull(OsKeychain.textOf(new byte[] {'a', 0, 'b'}, utf16));
+    assertEquals("ab", OsKeychain.textOf(new byte[] {'a', 0, 'b', 0}, utf16));
+    assertEquals("ab", OsKeychain.textOf(new byte[] {'a', 'b'}, utf8));
+  }
+
+  @Test
+  public void aDamagedKeyStopsOnlyWhatNeedsTheKey() throws Exception {
+    var home = tmp.getRoot().toPath();
+    var file = home.resolve(".enso").resolve("secrets.json");
+    LocalSecrets.open(null, FIXTURE_KEY, home, () -> null).create("a", "1");
+    var before = Files.readString(file);
+    LocalSecrets.keychainReader = (service, account) -> "damaged";
+    var s = LocalSecrets.open(null, null, home, LocalSecrets.keychain);
+    assertEquals(List.of("a"), s.list());
+    assertTrue(s.exists("a"));
+    for (var call :
+        List.<org.junit.function.ThrowingRunnable>of(
+            () -> s.read("a"),
+            () -> s.create("b", "2"),
+            () -> s.update("a", "2"),
+            () -> s.delete("a"))) {
+      assertEquals("DAMAGED_KEY", assertThrows(LocalSecretException.class, call).kind().name());
+    }
+    // The engine only reports.
+    assertEquals(before, Files.readString(file));
+    // A key from the environment is used, whatever the keychain holds.
+    assertEquals("1", LocalSecrets.open(null, FIXTURE_KEY, home, LocalSecrets.keychain).read("a"));
   }
 
   @Test

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -33,6 +34,19 @@ public class JvmOptionsTest {
     assertEquals(
         List.of("-Dpolyglot.engine.Mode=latency", "-XX:CICompilerCount=2"),
         JvmOptions.fromFile(component));
+  }
+
+  @Test
+  public void aRelaunchPutsTheJlinePathBeforeTheUsersOwn() throws Exception {
+    var component = component();
+    var option = "-Dlibrary.jline.path=";
+
+    assertEquals(
+        List.of(option + component.getPath()), Main.relaunchOptions(null, component, null));
+    // The JVM takes the last of the two.
+    assertEquals(
+        List.of(option + component.getPath(), option + "/mine"),
+        Main.relaunchOptions(Map.of("library.jline.path", "/mine"), component, null));
   }
 
   @Test

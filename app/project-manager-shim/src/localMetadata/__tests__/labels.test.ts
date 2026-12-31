@@ -3,9 +3,12 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { LABELS_FILE_NAME, LocalMetadata } from '../index.js'
 import { readPackageLabels, readProjectLabels, writePackageLabels } from '../packageYaml.js'
 import { createProject, readProjectJson } from './testUtils.js'
+
+allowForRealIo()
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 

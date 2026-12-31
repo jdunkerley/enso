@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { findGit, runGit } from '../git.js'
 import {
@@ -14,7 +15,7 @@ import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRe
 // Every test here runs dozens of real git processes; on Windows (process start-up, virus scanning
 // of the new files) a test takes 1–5 s unloaded, and vitest's default 5 s timeout failed several
 // of them whenever the machine was busy (#395). A timed-out test reports `STACK_TRACE_ERROR`.
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -1402,7 +1403,7 @@ describe('a restore that fails after saving', () => {
       )
       try {
         await expect(versioning.restore(a, v1)).rejects.toThrow(
-          "Restoring failed; your work was saved as the version 'Saved before restore' and can be restored from the list. (boom)",
+          "Restoring failed: some of the project's files may already be those of the chosen version. Your work from before the restore is saved as the version 'Saved before restore' and can be restored from the list. (boom)",
         )
       } finally {
         vi.mocked(runGit).mockImplementation(real)

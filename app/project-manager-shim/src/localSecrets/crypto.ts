@@ -49,12 +49,28 @@ export function encodeKey(key: Buffer): string {
   return key.toString('base64url')
 }
 
+/* Note [What Counts As A Key]
+ * ===========================
+ * The app and the engine read the same keychain item and `ENSO_SECRETS_KEY`, and each decides
+ * whether the text is a key: one rule for both, or one calls damaged what the other uses. Around the
+ * key there may be whitespace (as JavaScript knows it, a byte order mark and a non-breaking space
+ * included) and control characters up to U+0020. The key is base64url with up to two `=`, and 32
+ * bytes. It accepts everything either side accepted before. The Java `LocalSecretStore.decodeKey`
+ * follows it, and `test/fixtures/local-secrets/key-texts.json` holds both to it. */
+
+/** Whether `character` may stand before or after a key (Note [What Counts As A Key]). */
+const isAroundKey = (character: string) => character <= ' ' || /\s/.test(character)
+
 /**
- * Parse an unpadded (or padded) base64url key.
+ * Parse an unpadded (or padded) base64url key (Note [What Counts As A Key]).
  * @throws {Error} when it is not valid base64url or not 32 bytes.
  */
 export function decodeKey(text: string): Buffer {
-  const trimmed = text.trim()
+  let start = 0
+  let end = text.length
+  while (start < end && isAroundKey(text.charAt(start))) start += 1
+  while (end > start && isAroundKey(text.charAt(end - 1))) end -= 1
+  const trimmed = text.slice(start, end)
   if (!/^[A-Za-z0-9_-]*={0,2}$/.test(trimmed)) {
     throw new Error('The secrets key is not valid base64url.')
   }

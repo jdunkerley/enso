@@ -187,6 +187,8 @@ export async function mockLocalApi(page: Page) {
     keyCreated: '2045-01-01T00:00:00Z',
     /** The keychain cannot be read, until **Try again**. */
     keychainUnavailable: false,
+    /** The keychain's item for the key is not a key, until a reset. */
+    keyDamaged: false,
   }
 
   /** The mocked spare engine. */
@@ -717,6 +719,7 @@ export async function mockLocalApi(page: Page) {
     await projectServiceRoute('secrets/status', () => {
       const state =
         secrets.keychainUnavailable ? { state: 'unavailable' }
+        : secrets.keyDamaged ? { state: 'damaged' }
         : secrets.names.length === 0 ? { state: 'empty' }
         : secrets.keyMissing ? { state: 'missing' }
         : { state: 'ready', keyCreated: secrets.keyCreated }
@@ -726,7 +729,10 @@ export async function mockLocalApi(page: Page) {
       const action = request.url().split('/').at(-1)
       if (action === 'rotate') secrets.keyCreated = String(request.postData())
       if (action === 'retry') secrets.keychainUnavailable = false
-      if (action === 'reset') secrets.names = []
+      if (action === 'reset') {
+        secrets.names = []
+        secrets.keyDamaged = false
+      }
       return route.fulfill({ status: 200 })
     })
 

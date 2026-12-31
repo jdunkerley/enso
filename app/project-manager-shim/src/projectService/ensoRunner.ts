@@ -68,7 +68,8 @@ export interface StartupClock {
 }
 
 const REAL_STARTUP_CLOCK: StartupClock = {
-  now: () => Date.now(),
+  // Monotonic: only differences are read, and the wall clock can step back.
+  now: () => performance.now(),
   schedule: (_timer, callback, delayMs) => void setTimeout(callback, delayMs),
 }
 const WATCHDOG_HEALTHCHECK_INTERVAL = 3000
