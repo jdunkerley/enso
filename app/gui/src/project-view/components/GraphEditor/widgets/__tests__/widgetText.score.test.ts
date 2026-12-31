@@ -1,13 +1,13 @@
 /** @file Which inputs the text widget takes: the configuration or a literal, not the declared type. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as textWidget } from '@/components/GraphEditor/widgets/WidgetText.vue'
 import { Ast } from '@/util/ast'
 import { describe, expect, test } from 'vitest'
 import { typeDefaultConfig } from './typeDefaultFixture'
 
 function score(input: WidgetInput): Score {
-  return textWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return textWidget.score({ input } as Parameters<typeof textWidget.score>[0], {} as GraphDb)
 }
 const placeholder = (extra: Partial<WidgetInput> = {}): WidgetInput => ({
   portId: 'port' as WidgetInput['portId'],

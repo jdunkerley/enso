@@ -2,7 +2,8 @@
 import { useBackends } from '$/providers/backends'
 import { useText } from '$/providers/text'
 import { useQuery } from '@tanstack/vue-query'
-import { BackendType, Path, type Backend } from 'enso-common/src/services/Backend'
+import { BackendType, Path } from 'enso-common/src/services/Backend'
+import type { LocalBackend } from 'enso-common/src/services/LocalBackend'
 import { expect, test, vi } from 'vitest'
 import { defineComponent, h, inject } from 'vue'
 import { useRoute } from 'vue-router'
@@ -13,7 +14,7 @@ vi.mock('$/providers/backends', async () => {
   const { mockBackends } = await import('../mountWithProviders')
   return {
     useBackends: () =>
-      mockBackends({ localBackend: { listDirectory: vi.fn<Backend['listDirectory']>() } }),
+      mockBackends({ localBackend: { listDirectory: vi.fn<LocalBackend['listDirectory']>() } }),
   }
 })
 

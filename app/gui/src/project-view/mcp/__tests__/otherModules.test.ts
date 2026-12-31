@@ -11,7 +11,7 @@ const ENABLING = `main =\n    w = ${WRITE_PREFIX}"x".write "x.txt"\n    w\n`
 function fakeFiles(contents: Record<string, string>, failRead?: string) {
   const reads: string[] = []
   const files = {
-    projectRootId: Promise.resolve('root'),
+    projectRootId: Promise.resolve('00000000-0000-0000-0000-000000000000' as const),
     listDirectory: (path: Path): Promise<Result<FileSystemObject[]>> => {
       const prefix = path.segments.join('/') + '/'
       const entries = new Map<string, FileSystemObject>()

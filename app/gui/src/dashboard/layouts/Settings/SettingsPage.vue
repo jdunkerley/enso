@@ -2,7 +2,7 @@
 /**
  * @file The settings page: a sidebar of tabs (in a popover on narrow screens), a search field that
  * narrows the tabs, sections and entries to those matching it, and the current tab, kept in the
- * `SettingsTab` query parameter.
+ * `SettingsTab` query parameter. An explanation the search matched shows in place.
  *
  * Every tab is laid out by `SettingsTab.vue`. Further sections of a tab may be contributed
  * (`$/providers/settingsContributions`).
@@ -11,6 +11,7 @@ import { SEARCH_PARAMS_PREFIX } from '$/appUtils'
 import Button from '$/components/Button/Button.vue'
 import Popover from '$/components/Dialog/Popover.vue'
 import ErrorBoundary from '$/components/ErrorBoundary/ErrorBoundary.vue'
+import { provideHelpSearch } from '$/components/Form/helpSearch'
 import Text from '$/components/Text/Text.vue'
 import {
   doesSettingsTabMatch,
@@ -106,6 +107,10 @@ void loadSettingsContributions()
 const query = ref('')
 const isQueryBlank = computed(() => isSettingsQueryBlank(query.value))
 const isMatch = computed(() => settingsQueryMatcher(query.value))
+// Only where the name does not already say why the setting is listed.
+provideHelpSearch(
+  () => (help, subject) => !isQueryBlank.value && isMatch.value(help) && !isMatch.value(subject),
+)
 
 /** The tabs in their groups, with the sections contributed to them. */
 const tabSections = computed(() =>

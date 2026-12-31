@@ -2,6 +2,7 @@ import {
   mountWithProviders,
   usePrimitiveTestEnvironment,
 } from '$/components/__tests__/mountWithProviders'
+import '$/components/ErrorBoundary/ErrorDisplay.vue'
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { createModalsStore } from '$/providers/modals'
 import { describe, expect, test, vi } from 'vitest'
@@ -64,9 +65,11 @@ describe('modal stack', () => {
     store.open(Broken, {})
     await nextTick()
     expect(rendered()).toEqual(['fine'])
-    // The error display is loaded on first use.
+    // The error display is loaded on first use; the import of it above gets it transformed before
+    // the test's time runs. The limit is below the test's own, so that a failure says what was
+    // missing.
     await vi.waitFor(() => expect(document.body.textContent).toContain('Something went wrong'), {
-      timeout: 10_000,
+      timeout: 4_000,
     })
   })
 })

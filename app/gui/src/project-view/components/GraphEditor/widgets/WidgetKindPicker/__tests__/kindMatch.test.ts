@@ -1,15 +1,19 @@
 /* eslint-disable camelcase */
+import type {
+  UnionKind,
+  WidgetConfiguration,
+} from '$/providers/openedProjects/widgetRegistry/configuration'
 import { Ast } from '@/util/ast'
 import { expect, test } from 'vitest'
 import { kindDefaultCode, kindSwitchCode, matchKind } from '../kindMatch'
 
-const text = { label: 'Text', config: { kind: 'Text_Input' } } as const
-const integer = { label: 'Integer', config: { kind: 'Numeric_Input' } } as const
-const nothing = { label: 'Nothing', config: null } as const
-const date = { label: 'Date', config: { kind: 'Date_Input' } } as const
-const regex = { label: 'Regex', config: { kind: 'Regex_Input' } } as const
-const secret = { label: 'Enso_Secret', config: { kind: 'Secret_Browse' } } as const
-const file = { label: 'File', config: { kind: 'File_Browse', file_types: [] } } as const
+const text = { label: 'Text', config: { kind: 'Text_Input' } } satisfies UnionKind
+const integer = { label: 'Integer', config: { kind: 'Numeric_Input' } } satisfies UnionKind
+const nothing = { label: 'Nothing', config: null } satisfies UnionKind
+const date = { label: 'Date', config: { kind: 'Date_Input' } } satisfies UnionKind
+const regex = { label: 'Regex', config: { kind: 'Regex_Input' } } satisfies UnionKind
+const secret = { label: 'Enso_Secret', config: { kind: 'Secret_Browse' } } satisfies UnionKind
+const file = { label: 'File', config: { kind: 'File_Browse', file_types: [] } } satisfies UnionKind
 const kase = {
   label: 'Case',
   config: {
@@ -19,22 +23,22 @@ const kase = {
       { value: '..Lower', label: 'Lower', parameters: [] },
     ],
   },
-} as const
-const bool = { label: 'Boolean', config: { kind: 'Boolean_Input' } } as const
-const time = { label: 'Time', config: { kind: 'Time_Input' } } as const
-const dateTime = { label: 'Date_Time', config: { kind: 'Date_Time_Input' } } as const
+} satisfies UnionKind
+const bool = { label: 'Boolean', config: { kind: 'Boolean_Input' } } satisfies UnionKind
+const time = { label: 'Time', config: { kind: 'Time_Input' } } satisfies UnionKind
+const dateTime = { label: 'Date_Time', config: { kind: 'Date_Time_Input' } } satisfies UnionKind
 const vector = {
   label: 'Vector',
   config: { kind: 'Vector_Editor', item_editor: { kind: 'Text_Input' }, item_default: "''" },
-} as const
+} satisfies UnionKind
 const multi = {
   label: 'Multi',
   config: {
     kind: 'Multiple_Choice',
     values: [{ value: '..Upper', label: 'Upper', parameters: [] }],
   },
-} as const
-const folder = { label: 'Folder', config: { kind: 'Folder_Browse' } } as const
+} satisfies UnionKind
+const folder = { label: 'Folder', config: { kind: 'Folder_Browse' } } satisfies UnionKind
 const equals = {
   label: 'Filter',
   config: {
@@ -45,7 +49,7 @@ const equals = {
       { value: '..Foo', label: 'Foo', parameters: [] },
     ],
   },
-} as const
+} satisfies UnionKind
 const parse = (code: string) => Ast.parseExpression(code)!
 
 test.each([
@@ -83,11 +87,11 @@ test.each([
   expect(matchKind(kinds, parse(code))).toBe(expected)
 })
 
-const vectorOf = (label: string, item: object) =>
+const vectorOf = (label: string, item: WidgetConfiguration) =>
   ({
     label,
     config: { kind: 'Vector_Editor', item_editor: item, item_default: "''" },
-  }) as const
+  }) satisfies UnionKind
 const vectorText = vectorOf('Vector Text', { kind: 'Text_Input' })
 const vectorInteger = vectorOf('Vector Integer', { kind: 'Numeric_Input' })
 const vectorTextOrInteger = vectorOf('Vector (Text | Integer)', {
@@ -113,7 +117,7 @@ const option = (value: string) =>
   ({
     label: 'Choice',
     config: { kind: 'Single_Choice', values: [{ value, label: value, parameters: [] }] },
-  }) as const
+  }) satisfies UnionKind
 
 test.each([
   ['(a) + (b)', '(a) + (b)', 0], // not mangled into `a) + (b`

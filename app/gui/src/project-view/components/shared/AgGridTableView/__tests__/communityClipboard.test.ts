@@ -25,7 +25,7 @@ function makeDeps(overrides: Partial<ClipboardDeps> = {}): ClipboardDeps {
       getColumn: (colId: string) => ({
         getColDef: () => ({
           headerName: colId.toUpperCase(),
-          valueSetter: valueSetters[colId],
+          ...(valueSetters[colId] != null ? { valueSetter: valueSetters[colId] } : {}),
         }),
       }),
     },

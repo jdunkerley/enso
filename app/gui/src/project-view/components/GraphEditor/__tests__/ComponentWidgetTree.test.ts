@@ -58,6 +58,7 @@ function updateCallbackOf(nodeId: NodeId) {
       conditionalPorts: new Set<Ast.AstId>(),
       showDetails: false,
       expanded: true,
+      argumentRows: false,
     },
     global: {
       stubs: {

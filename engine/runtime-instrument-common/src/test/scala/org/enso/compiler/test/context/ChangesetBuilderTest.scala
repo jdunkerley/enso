@@ -2,8 +2,8 @@ package org.enso.compiler.test.context
 
 import org.enso.compiler.Passes
 import org.enso.compiler.context.{FreshNameSupply, InlineContext, ModuleContext}
-import org.enso.compiler.core.{ExternalID, IR, Identifier}
-import org.enso.compiler.core.ir.{CallArgument, Expression, Function}
+import org.enso.compiler.core.{EnsoParser, ExternalID, IR, Identifier}
+import org.enso.compiler.core.ir.{CallArgument, Expression, Function, Location}
 import org.enso.compiler.core.ir.expression.Application
 import org.enso.compiler.core.ir.expression.errors
 import org.enso.compiler.core.ir.module.scope.definition
@@ -11,6 +11,7 @@ import org.enso.compiler.pass.PassManager
 import org.enso.compiler.test.CompilerTestSetup
 import org.enso.compiler.context.LocalScope
 import org.enso.interpreter.instrument.ChangesetBuilder
+import org.enso.interpreter.instrument.execution.model.PendingEdit
 import org.enso.text.buffer.Rope
 import org.enso.text.editing.JavaEditorAdapter
 import org.enso.text.editing.model.{Position, Range, TextEdit}
@@ -18,6 +19,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
 
 import java.util.UUID
+import scala.jdk.CollectionConverters._
 
 class ChangesetBuilderTest
     extends AnyWordSpecLike
@@ -558,6 +560,22 @@ class ChangesetBuilderTest
       diff should contain theSameElementsAs Seq(vector4.function().getId)
     }
 
+    // #1133: the IR of a source that the compiler failed on
+    "all of a source whose dependencies are not known" in {
+      val code = "main =\n    x = 1\n    y = 2\n    y\n"
+      val ids =
+        Seq("1", "2").map(text => code.indexOf(text) -> UUID.randomUUID())
+      val ir = EnsoParser.compile(
+        code,
+        ids.map { case (at, id) => new Location(at, at + 1) -> id }.toMap.asJava
+      )
+      val edit = TextEdit(Range(Position(1, 8), Position(1, 9)), "3")
+
+      val changeset = new ChangesetBuilder(Rope(code), ir)
+        .build(Seq(PendingEdit.ApplyEdit(edit, execute = true)), None)
+      changeset.invalidated should contain allElementsOf ids.map(_._2)
+      changeset.simpleUpdate shouldBe empty
+    }
   }
 
   def findIR(ir: IR, uuid: String): IR = {
