@@ -309,6 +309,81 @@ test.describe('In rows', () => {
   })
 })
 
+test.describe('Room for a list', () => {
+  useMain(
+    `from Standard.Base import all
+
+main =
+    list = Data.read [${quoted(NAMES)}]
+    below = 5
+    aside = 6
+`,
+    // `aside` stands beside the list on one line, and under it only when that is wider.
+    { list: { x: -16, y: 0 }, below: { x: -16, y: 48 }, aside: { x: 700, y: 48 } },
+    [],
+  )
+
+  test('the nodes under it move for its rows, and back; the pop-up moves none', async ({
+    page,
+    editorPage,
+  }) => {
+    await editorPage
+    await mockMethodCallInfo(page, 'list', { methodPointer: READ, notAppliedArguments: [1, 2] })
+    const node = nodeAt(editorPage, 'list')
+    await expect(node.locator('.WidgetArgumentName').first()).toContainText('path')
+    const below = nodeAt(editorPage, 'below')
+    const aside = nodeAt(editorPage, 'aside')
+    /** How far the nodes are under the top of the list's node, once nothing moves any more. */
+    const places = async () => {
+      const read = async () => {
+        const [list, a, b] = await Promise.all([box(node), box(below), box(aside)])
+        return [a.y - list.y, b.y - list.y].map(Math.round)
+      }
+      let last = await read()
+      await expect
+        .poll(async () => {
+          const before = last
+          await page.waitForTimeout(300)
+          last = await read()
+          return last.join() === before.join()
+        })
+        .toBe(true)
+      return last
+    }
+    const start = await places()
+    expect(start).toEqual([48, 48])
+    await arrowOf(node).click()
+    await expect(popupOf(page)).toHaveCount(1)
+    expect(await places()).toEqual(start)
+    await page.keyboard.press('Escape')
+
+    await node.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(node).click()
+    await expect(rowsOf(node)).toHaveCount(5)
+    const open = await places()
+    expect(open[0]).toBeGreaterThan((await box(node)).height)
+    expect(open[1]).toBe(48)
+    // A line more, and a line less.
+    await node.getByTestId('add-list-item').click()
+    await expect(rowsOf(node)).toHaveCount(6)
+    await expect.poll(places).toEqual([open[0]! + 28, 48])
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(5)
+    await expect.poll(places).toEqual(open)
+    // The list on one line, with the arguments still in rows.
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(0)
+    await expect.poll(async () => (await places())[0]).toBeLessThan(open[0]! - 100)
+    await arrowOf(node).click()
+    await expect.poll(places).toEqual(open)
+    await locate.argumentRowsToggle(node).click()
+    await expect.poll(places).toEqual(start)
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(5)
+    await expect.poll(places).toEqual(open)
+  })
+})
+
 test.describe('The pop-up', () => {
   useMain(MAIN, PLACES, ['rows'])
 
