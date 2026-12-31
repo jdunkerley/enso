@@ -423,11 +423,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        * it is logged, and the tail call goes on to the caller's loop, which
        * makes the call again. An interrupted thread is interrupted again there
        * (Note [A Thread Interrupt Is Sticky] in ThreadManager).
-       *
-       * Limit: over the warnings limit, an id on a tail call can change which
-       * warnings survive. The value returned here has the warnings of this call
-       * already, and those of the calls before it are added after them, while
-       * the loop keeps those of the first calls.
        */
 
       /**

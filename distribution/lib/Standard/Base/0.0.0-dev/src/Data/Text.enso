@@ -134,7 +134,7 @@ type Text
              'aśb'.normalize == 'as\u0301b'
        ```
     normalize : Normalization -> Text
-    normalize self normalization=Normalization.NFD =
+    normalize self (normalization : Normalization = ..NFD) =
         mode = normalization.get_java_mode
         name = normalization.get_mode_name
         Text_Utils.normalizeWithMode self name mode

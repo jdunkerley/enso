@@ -69,11 +69,11 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
    * reads a field of the exception. Hash maps are merged only when a second
    * hop carries other warnings than those collected, in the slow path behind
    * a boundary. At most EnsoContext.getWarningsLimit warnings are collected,
-   * so a loop that adds a warning in each iteration stays bounded. Which ones
-   * survive the limit is not specified: a loop keeps those of the first hops,
-   * while a call that returns to its caller keeps the callee's first.
+   * so a loop that adds a warning in each iteration stays bounded; they are the
+   * same ones a call that returns to its caller keeps (Note [The Oldest
+   * Warnings Are Kept] in MergeWarningsNode).
    *
-   * The merge makes a new map (HashMapInsertAllNode). HashMapInsertNode would
+   * The merge makes a new map (MergeWarningsNode). HashMapInsertNode would
    * not do: the map collected first is the warned function's own, and an
    * insert into it writes to the builder behind it, which another thread that
    * calls the same function may be writing to as well.

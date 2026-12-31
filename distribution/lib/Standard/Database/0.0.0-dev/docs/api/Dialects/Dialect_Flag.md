@@ -34,6 +34,7 @@
     - Supports_Nested_With_Clause
     - Supports_Null_Typed_Columns
     - Supports_Proper_Casing
+    - Supports_Range_Full_Join
     - Supports_Regex_Match
     - Supports_Separate_NaN
     - Supports_Sort_Digits_As_Numbers

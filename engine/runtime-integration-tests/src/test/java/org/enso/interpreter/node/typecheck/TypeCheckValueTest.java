@@ -70,7 +70,7 @@ public class TypeCheckValueTest {
         EnsoMultiValue.NewNode.getUncached()
             .newValue(new Type[] {builtins.text(), builtins.number().getInteger()}, 2, 0, hi, 42);
     var warning = Warning.create(ctx, Text.create("Problem"), builtins.nothing());
-    var w1 = WithWarnings.create(m1, 100, false, warning);
+    var w1 = WithWarnings.create(ctx, m1, false, warning);
 
     assertEquals("'Hi'", w1.toDisplayString(true).toString());
 
