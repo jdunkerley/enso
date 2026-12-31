@@ -672,6 +672,17 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }
   }
 
+  /** Try once more to send the edits that could not be written. Returns whether they are sent. */
+  private retryUnsentEdits(): boolean {
+    if (!this.hasUnsentEdits || !this.inState(LsSyncState.Synchronized)) return false
+    try {
+      this.writeEdits(undefined)
+    } catch (error) {
+      console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
+    }
+    return !this.hasUnsentEdits
+  }
+
   /** Send what `moduleUpdate` changed, and any edits not sent before, to the Language Server. */
   private writeEdits(moduleUpdate: Ast.ModuleUpdate | undefined) {
     if (!this.syncedContent) return
@@ -1056,7 +1067,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       : null
     if (!(await this.waitForCover(wanted, deadline)))
       return Err(`The last edits to ${where} did not arrive.`)
-    const synced = await this.waitForSync(where, deadline)
+    let synced = await this.waitForSync(where, deadline)
+    if (this.retryUnsentEdits()) synced = await this.waitForSync(where, deadline)
     if (!synced.ok) return synced
     const droppedBefore = droppedAnEdit()
     if (droppedBefore) return droppedBefore

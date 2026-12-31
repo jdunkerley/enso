@@ -548,6 +548,38 @@ describe('Edits made at the same time', () => {
     expect(savedCode(ls)).toBe(method('x = 2'))
   })
 
+  test('an edit that could not be written is tried again, once, when a version is saved', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://write-again', ls)
+    session = gui.session
+    const write = vi.spyOn(
+      ModulePersistence.prototype as unknown as { sendLsUpdate: () => void },
+      'sendLsUpdate',
+    )
+    const fail = () => {
+      throw new Error('not written')
+    }
+    write.mockImplementationOnce(fail).mockImplementationOnce(fail)
+    new Ast.MutableModule(gui.guiDoc).syncToCode(method('x = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled())
+    expect(write).toHaveBeenCalledTimes(1)
+
+    // It fails once more: the version is refused.
+    gui.flush('refused')
+    await vi.waitFor(() => expect(gui.answers).toHaveLength(1))
+    expect(gui.answers[0]).toMatchObject({ id: 'refused', ok: false })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(ls.saves).toEqual([])
+
+    gui.flush('saved')
+    await vi.waitFor(() => expect(gui.answers).toHaveLength(2))
+    expect(gui.answers[1]).toEqual({ type: 'flushed', id: 'saved', ok: true })
+    expect(savedCode(ls)).toBe(method('x = 2'))
+    expect(ls.saves).toHaveLength(1)
+  })
+
   test('while an edit cannot be applied, saving a version waits without holding up the rest', async () => {
     const { ls, gui } = await withFailingUpdate('ws://never-applied')
     const tries = vi.spyOn(Ast.MutableModule.prototype, 'applyUpdate').mockImplementation(() => {
