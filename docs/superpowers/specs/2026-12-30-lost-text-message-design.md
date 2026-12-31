@@ -1,8 +1,8 @@
 # A merge that drops text says so
 
-Status: design for review (#1079), second version. Decided there: option A, tell
-the user when a merge drops text, and offer it back. Built after #1078 and
-#1097.
+Status: design (#1079), third version, after the council's second review.
+Decided there: option A, tell the user when a merge drops text, and offer it
+back. Built after #1078 and #1097.
 
 ## Why
 
@@ -10,10 +10,22 @@ When a file changes on disk while an edit in the IDE is on its way, the two are
 merged field by field. Where both changed one field, one side's text is not in
 the result, and nobody is told.
 
-**This is the only way to meet it today.** Every GUI has its own session on the
-ydoc server, and so its own Yjs document. A second window on the same project,
-an external editor and git all arrive as a change of the file. So there are
-always two sides: one GUI, and the server that brings in the file.
+**In the app this is the only way to meet it.** The app has one window and runs
+once. Every GUI has its own session on the ydoc server, and so its own Yjs
+document. An external editor, git and a GUI elsewhere all arrive as a change of
+the file. So there are always two sides: one GUI, and the server that brings in
+the file.
+
+**Two browser tabs on the development server are an exception, by mistake.**
+`y-websocket` passes every update to the other tabs of the same origin, under a
+key without the session (`attachProvider`,
+`app/gui/src/project-view/util/crdt.ts`). A project that is open in both has one
+address, so their documents become one. Tried with two providers: each tab then
+takes the other's session for a new one of its own and starts to rebuild its
+stores, both have the module document of one session, and what one tab types
+reaches the other without going to that tab's server. #1078 keeps such a tree
+sound, but does not see to it that such an edit is saved. The build switches
+this off (`disableBc: true`, with a test). It can also go in before, by itself.
 
 ## What the user sees
 
@@ -42,29 +54,59 @@ one for each project, and later losses are added to it.
 ## How a loss is noticed
 
 Only the ydoc server looks: it sees both sides. When the file changes, it keeps
-**a copy of the module's document from before that change**. An edit from the
-GUI that arrives then is applied to the copy as well. The copy shows what the
-GUI meant, also when the edit arrives late.
+**a copy of the module's document from before that change**. The GUI's edits are
+applied to the copy as well: those that were already waiting while the file was
+read, and those that arrive later. The copy shows what the GUI meant, also when
+the edit arrives late.
 
-For each such edit there are four texts: the copy before and after the edit, and
-the module before and after it. The first two are what the GUI did, the third is
-what the file has, the fourth is the result. **A line that should be in the
-result and is not was left out.** That is a line that either side added or
-changed, or that neither removed.
+It has to be given **the messages as they came in**, not the updates that the
+shared document reports. Yjs has thrown away the content of the losing side by
+then (tried: the copy ends up with no value at all).
+
+For each edit there are four texts: the copy before and after it, and the module
+before and after it. The first two are what the GUI did, the third is what the
+file has, the fourth is the result. **A line that should be in the result and is
+not was left out.** That is a line that either side added or changed, or that
+neither removed.
 
 - Lines are compared without spaces, so operators, brackets and the order of
   arguments count. If both changed one line and the result has both changes,
   nothing was left out.
 - A line that its author has changed or taken back since does not count. A line
   is always shown as its author wrote it.
-- **The GUI says when it has the file's change,** over `ydoc:control`, with the
-  state of its document (as `flush` does). What it did after that was done
-  knowing the change, and is never a loss. The copy is dropped then, or after 30
-  seconds without an answer.
-- **The message waits, the check does not.** Every edit is checked as it
-  arrives. The server sends what was left out once nothing has arrived for one
-  second, and after five seconds at the latest. Lines that are back by then are
-  not sent.
+
+**When the GUI has the file's change.** What it does after that is done knowing
+the change, and does not count as a loss. So it must be known which edits came
+before.
+
+- The server numbers the changes of a module's file and announces each over
+  `ydoc:control`, with the state that the module has after it. The GUI answers
+  with the number once it has that state, and with the state of its own document
+  then.
+- The answer can overtake edits, as the module has a socket of its own. The
+  server therefore waits until its document covers the state in the answer
+  (`moduleStateCovers`, as `flush` does). The edits up to there were made before
+  the answer. The copy is then given that change of the file too, and is dropped
+  when no change is left.
+- The answer names the module's document, whose id is new in every session. One
+  for another session, or for a number that is not open, is ignored.
+- Until the answer is there, a loss is **sure** only for the edits that were
+  already waiting when the file was read. If there is no answer after 30
+  seconds, the copy goes, and the other losses are written to the log and not
+  shown. A GUI that does not answer is frozen or not connected, and a false
+  message is worse than none.
+
+**The message waits, the edits do not.** The server sends what was left out and
+is sure once nothing has arrived for one second, and after five seconds at the
+latest. Lines that are back by then are not sent.
+
+**The check is no part of saving.** An edit is passed on and written as today;
+the server only keeps the message and the two texts. The check runs afterwards,
+in two pieces for each edit (apply and print the copy; compare), each a task of
+its own. None is started while a flush is under way. So a flush waits for one
+piece at most, which took up to 0.6 of its 4 seconds for a method of 1,500
+lines. Above 1,500 lines there is no copy: only the edits already waiting are
+checked, against the text of the shared document from before the change.
 
 Edits by MCP, in the graph and in the code editor, undo and redo all reach the
 server in the same way, and are treated alike. An agent is not told; the user
@@ -75,8 +117,7 @@ is.
 The first version of this design had every client look for its own losses, with
 a list of the lines that each one removed. That needs a second map in the
 document, rules for clearing it, and guesses where equal lines are concerned.
-The copy needs none of this. If two GUIs ever share a document, the server can
-keep a copy for each of them.
+The copy needs none of this.
 
 ## Measured
 
@@ -90,6 +131,8 @@ without the rule.
 | Words lost that a message names              | 694 of 956 (73%)           | 941 (98%)     |
 | Messages in the 751 rounds without collision | 0                          | 0             |
 
+- These are results of one prototype on made-up edits, not a promise: a message
+  without a collision may still happen.
 - **A GUI edit that arrives late** is the difference between the two columns:
   without the copy the server cannot see it.
 - **Without the GUI's answer** ("I have the file's change") the server has only
@@ -111,16 +154,19 @@ has it:
 | More work for an edit | 30 ms       | about 1 s    |
 | Size of the copy      | 0.5 MB      | 7 MB         |
 
-An edit with no recent change of the file costs nothing. For a very long method
-the check can come after the edit was passed on, so that saving does not wait
-for it.
+An edit with no recent change of the file costs nothing. The copy is made as the
+file is read again, which saving waits for anyway, and makes that longer. The
+prototype did not have the order of work described above, nor the numbered
+answers.
 
 ## Limits
 
 - Two edits of the GUI itself, one of which waited for something, are not
   checked.
-- If the project is closed within the second, there is no message; the server
-  logs what was left out.
+- If the project is closed before the message, there is none; the server logs
+  what was left out.
+- For a module of more than 1,500 lines, an edit that arrives late is not
+  checked.
 - Positions, colours and visualizations are not covered.
 - Lines that one side moves to another block while the other side changes that
   block can be lost with it (#1097). They are named, but can seldom be put back.
@@ -132,12 +178,16 @@ for it.
   the order of arguments, a line changed only in its indentation.
 - **The server,** with the stand-in for the Language Server: typing between two
   updates; steady updates (a message after five seconds); an edit that arrives
-  late; an answer that never comes; a second change of the file before the first
-  has arrived; undo and redo; an edit by MCP; a reformat and a pull of 300 lines
-  (one message).
+  late; an answer that overtakes an edit, that never comes, and that is of an
+  earlier session or number; an edit that was waiting while the file was read; a
+  second change of the file before the first has arrived; a flush during the
+  checks, with its time; a module above the limit; undo and redo; an edit by
+  MCP; a reformat and a pull of 300 lines (one message).
 - **Random rounds** as in the prototype, with fixed seeds: both the losses that
-  are missed and the messages without a loss are counted, and have a limit; no
-  message without a collision.
+  are missed and the messages without a loss are counted, and have a limit. For
+  messages without a collision it is what is measured with these seeds, which
+  should be none.
+- **Two providers of one address** do not share a document.
 - **Put it back:** each condition by itself, a change between the message and
   the click, one undo step.
 - **Playwright:** the toast with one line and with many, with and without Put it
@@ -145,5 +195,5 @@ for it.
 
 ## Size
 
-About 350 lines without the tests: the rule, the copy and the wait in
-`ydoc-server`, two messages on `ydoc:control`, and a toast. One PR.
+About 450 lines without the tests: the rule, the copy, the order of work and the
+wait in `ydoc-server`, three messages on `ydoc:control`, and a toast. One PR.
