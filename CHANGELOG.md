@@ -592,6 +592,9 @@
 
 #### Enso Standard Library
 
+- [A function written in place for `by` of `sort`, or for `Vector.build` or a
+  test group, gets parameters named for what they hold, such as `left` and
+  `right`.][981]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -698,6 +701,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[981]: https://github.com/jdunkerley/enso/pull/981
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
