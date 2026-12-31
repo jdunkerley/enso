@@ -23,14 +23,18 @@ The table visualisation (`../TableVisualization.vue`) and its helpers.
   For The Engine]). The first rows of a long list come with its view
   (`TableView.firstRows`), and `knownRows` answers from them, so that it opens
   without a request. Where the engine cannot be asked
-  (`config.canExecuteExpression` is false: a preview, a function frame's body)
-  such a list is an ordinary client-side one: the rows up to the row limit, and
-  no sorting while that leaves some out (`TableView.isTruncated`). A column
-  filter's list of distinct values (`getSetFilterValues`) waits the same way, so
-  a late answer still fills it (#781).
+  (`config.canExecuteExpression` is false: a preview, a function frame's body, a
+  node without a name) such a list is an ordinary client-side one: the rows up
+  to the row limit, and no sorting while that leaves some out
+  (`TableView.isTruncated`). A column filter's list of distinct values
+  (`getSetFilterValues`) waits the same way, so a late answer still fills it
+  (#781).
 - `rowPages.ts`: the datasource over those requests. A page that fails keeps the
   table's length; scrolling to it, or within it, asks again (AG Grid never
-  does), and the reason shows above the grid until all have come.
+  does), and the reason shows above the grid until all have come. The engine is
+  asked for one page (or list of filter values, `inTurn`) at a time, as it keeps
+  one request for each node. A page whose version is not the view's waits
+  `NEW_VIEW_MS` for the view of the new value, and is shown when none comes.
 - `tableVizFilterSetUpUtils.ts`, `tableVizFilterUtils.ts`,
   `CommunitySetFilter.ts`: the filters. A set filter's values are what the
   engine listed, so a Boolean column's are JSON Booleans, not text

@@ -197,6 +197,17 @@ test('no page of another value of the node is put among the rows', async ({ edit
   await expect(cell(page, 2550)).toHaveText(`${100_000 + value(2550)}`)
 })
 
+test('pages whose value never gets a view of its own are shown after a while', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  await openList(page)
+  answerVisualization(ROWS, (args) => rowsOf('second', args))
+  await scrollTo(page, 0.5)
+  await expect(cell(page, 2550)).toHaveText(`${100_000 + value(2550)}`)
+})
+
 test('a page asked for before the node ran again does not come after it', async ({
   editorPage,
   page,
@@ -250,6 +261,14 @@ async function expectLimitedList(page: Page) {
   await table.getByRole('columnheader', { name: 'Value' }).click()
   await scrollTo(page, 0)
   await expect(cell(page, 0)).toHaveText(`${largest}`)
+
+  // A lower limit: the rows are not sorted, as the label says.
+  await table.locator('select').selectOption('1000')
+  await expect(table).toContainText('of 5000 rows (Sorting/Filtering disabled).')
+  await expect(cell(page, 0)).toHaveText(`${value(0)}`)
+  await expect(
+    table.getByRole('columnheader', { name: 'Value' }).locator('.ag-sort-descending-icon'),
+  ).toBeHidden()
   expect(visualizationRequestsSince(mark, ROWS)).toEqual([])
 }
 const limitedView = (args: string[]) => view('first', Number(args.at(-1)))

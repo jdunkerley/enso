@@ -112,10 +112,23 @@ export function useVisualizationData({
     },
   )
 
+  /** What an expression on the node is evaluated with: the node's name, and where it is known. */
+  const executionTarget = computed(() => {
+    const source = toValue(dataSource)
+    if (source?.type !== 'node' || source.preview) return
+    const nodeId = source.nodeId as NodeId
+    const identifier = graph.db.getOutputPortIdentifier(graph.db.getNodeFirstOutputPort(nodeId))
+    const contextId = graph.db.nodeIdToNode.get(nodeId)?.outerAst.externalId
+    if (identifier === undefined || contextId === undefined) return
+    return { identifier, contextId }
+  })
+
   const canExecuteExpression = computed(() => {
     const source = toValue(dataSource)
     return (
-      source?.type === 'node' && !source.preview && !graph.isFrameBodyNode(source.nodeId as NodeId)
+      executionTarget.value !== undefined &&
+      source?.type === 'node' &&
+      !graph.isFrameBodyNode(source.nodeId as NodeId)
     )
   })
 
@@ -129,16 +142,8 @@ export function useVisualizationData({
     const refused = unavailableInFrame(graph.isFrameBodyNode(dataSourceValue.nodeId as NodeId))
     if (refused) return refused
 
-    const graphDb = graph.db
-    const nodeFirstOutputPort = graphDb.getNodeFirstOutputPort(dataSourceValue.nodeId as NodeId)
-    const identifier = graphDb.getOutputPortIdentifier(nodeFirstOutputPort)
-    if (identifier === undefined) return
-
-    const contextId =
-      dataSourceValue.nodeId &&
-      graphDb.nodeIdToNode.get(dataSourceValue.nodeId as NodeId)?.outerAst.externalId
-    if (contextId === undefined) return
-
+    if (!executionTarget.value) return
+    const { identifier, contextId } = executionTarget.value
     const expression = expressionFunction(identifier)
     if (timeoutMs === null)
       return await projectStore.executeExpression(contextId, expression.code())

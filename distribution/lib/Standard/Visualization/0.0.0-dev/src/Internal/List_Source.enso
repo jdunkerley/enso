@@ -15,7 +15,8 @@ polyglot java import org.enso.base.cache.RecentValues
    - `version`: its version (Note [A Long List Is Known By Its Version]), taken
      only of a long list.
 list_source (list : Vector) ~version -> View_Source =
-    items = Warning.clear list
+    # Clearing copies most lists, also one without a warning.
+    items = if Warning.get_all list . is_empty then list else Warning.clear list
     View_Source.Value (_list_view items version) (_list_page items version)
 
 ## The view of a list. One of up to a page is sent whole; a longer one sends
@@ -30,14 +31,15 @@ private _list_view (list : Vector) ~version (max_rows : Integer) -> Text = Warni
 
 ## The rows from `start` in the order of `columns`. The index is each item's
    place in the list, so that `at` finds it however the rows are sorted.
-private _list_page (list : Vector) version (start : Integer) columns directions -> Text = Warning.clear <|
+private _list_page (list : Vector) ~version (start : Integer) columns directions -> Text = Warning.clear <|
+    page_version = version
     length = list.length
-    layout = _known_layout list version
+    layout = _known_layout list page_version
     positions = start.up_to (length.min start+View_Json.server_page_rows)
     rows = if columns.is_nothing then positions else
-        order = _known_order list version layout columns directions
+        order = _known_order list page_version layout columns directions
         order.slice positions.start positions.end
-    View_Json.rows_page_json length rows.to_vector.to_json (layout.cells_json list rows) version
+    View_Json.rows_page_json length rows.to_vector.to_json (layout.cells_json list rows) page_version
 
 #  Note [A Long List Is Known By Its Version]
 #  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

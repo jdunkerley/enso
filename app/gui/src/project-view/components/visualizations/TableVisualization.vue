@@ -294,12 +294,9 @@ async function getFilterValues(params: SetFilterValuesFuncParams) {
   const index = columnHeaders.findIndex((h: string) => colName === h)
   const server = ssrmServer.value
   if (server) {
-    const response = await server.getSetFilterValues(
-      index,
-      filterColumnIndexList,
-      filterActions,
-      valueList,
-    )
+    const ask = () =>
+      server.getSetFilterValues(index, filterColumnIndexList, filterActions, valueList)
+    const response = await (datasource.value ? datasource.value.inTurn(ask) : ask())
     // `null` data: too many distinct values to list, so the set filter has none to offer.
     // The values go to AG Grid as the engine sent them (Booleans stay Booleans; #778).
     if (response.success && response.data != null) {
@@ -403,7 +400,7 @@ function createServer() {
         // No deadline (Note [Row Pages Wait For The Engine]), so the answer can belong to a table
         // that has since been replaced: its block is dead, and it must not set the row count. The
         // node may also have been computed again before the engine came to the request: the page is
-        // then of its new value, whose view is still to come, and says so by its version.
+        // then of its new value, whose view is still to come (see `NEW_VIEW_MS`).
         const version = tableVersionHash.value
         const response = await config.executeExpression(expressionFunction, null)
         if (version !== tableVersionHash.value) return { ok: false }
@@ -417,9 +414,13 @@ function createServer() {
           return { ok: false, reason: pageFailureMessage(response.error) }
         }
         const page = rowsFromPage(columnDefs.value, response.value)
-        if (page.versionHash != null && page.versionHash !== version) return { ok: false }
         filteredRowCount.value = page.rowCount
-        return { ok: true, rows: page.rows, rowCount: page.rowCount }
+        return {
+          ok: true,
+          rows: page.rows,
+          rowCount: page.rowCount,
+          isOfAnotherValue: page.versionHash != null && page.versionHash !== version,
+        }
       } catch (error) {
         console.warn('Error loading rows for table.', error)
         return { ok: false, reason: pageFailureMessage({ payload: error }) }
@@ -462,9 +463,11 @@ function knownRows({ startRow, endRow, sortModel, filterModel }: IGetRowsParams)
 
 function createDatasource() {
   const server = createServer()
+  const version = tableVersionHash.value
   return createRowPages({
     known: knownRows,
     load: server.getData,
+    isShown: () => version === tableVersionHash.value,
     failure: pageFailure,
     rowCount: () => rowCount.value,
   })
@@ -542,6 +545,16 @@ function refresh() {
   rowCount.value = view.rowCount
   showRowCount.value = view.showRowCount
 }
+
+// Sorted while the limit let all the rows through, the table would keep that order under the label
+// that says it is not sorted, with no way to undo it.
+watch(
+  isTruncated,
+  (truncated) => {
+    if (truncated) grid.value?.gridApi?.applyColumnState({ defaultState: { sort: null } })
+  },
+  { flush: 'post' },
+)
 
 const colTypeMap = computed(() => viewFlags.value.columnTypes)
 

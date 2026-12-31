@@ -1,0 +1,4 @@
+/mnt/c/Program Files (x86)/sbt/bin/sbt: line 551: java: command not found
+mkdir: cannot create directory ‘’: No such file or directory
+/mnt/c/Program Files (x86)/sbt/bin/sbt: line 557: java: command not found
+/mnt/c/Program Files (x86)/sbt/bin/sbt: line 271: exec: java: not found

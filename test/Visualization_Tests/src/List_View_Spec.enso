@@ -2,6 +2,8 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Ref.Ref
 
+import Standard.Table.Table.Table
+
 import Standard.Visualization.Table.Visualization
 
 from Standard.Test import all
@@ -288,10 +290,32 @@ add_specs suite_builder =
             warned x = Vector.new 1500 i-> if i == 3 then Warning.attach "w" x else [i, i.to_text]
             version (warned [1]) . should_not_equal (version (warned [2]))
 
-        group_builder.specify "its version is that of its pages" <|
-            list = Vector.new 1500 i-> -i
-            page list . get "version_hash" . should_equal (version list)
-            page list 1000 sort=[[0, ascending]] . get "version_hash" . should_equal (version list)
+        # The IDE drops the pages whose version is not the view's. It asks for a
+        # page by the module and the name.
+        ide_page list start sort =
+            columns = if sort.is_empty then Nothing else sort.map .first
+            directions = if sort.is_empty then Nothing else sort.map .second
+            Meta.call_module_method "Standard.Visualization.Table.Visualization" "get_rows_for_table" [start, columns, directions] list . parse_json
+        numbers = Vector.new 3000 i-> (i * 7919) % 3001
+        warn_at_3 i x = if i == 3 then Warning.attach "item" x else x
+        dates = Vector.new 3000 i-> Date.new 2020 . date_add i ..Day
+        kinds = Dictionary.from_vector <|
+            [["new", numbers], ["sorted", numbers.sort], ["sliced", numbers.slice 100 2500], ["taken", numbers.take 2000], ["dropped", numbers.drop 5], ["reversed", numbers.reverse], ["added", numbers + [1]], ["flattened", [numbers, numbers].flatten], ["mapped", numbers.map _.to_text]]
+                + [["dates", dates], ["sorted dates", dates.sort Sort_Direction.Descending], ["a column's", Table.new [["a", numbers]] . at "a" . to_vector], ["a date column's", Table.new [["a", dates]] . at "a" . to_vector], ["an array", numbers.sort.to_array]]
+                + [["warned", Warning.attach "list" numbers.sort], ["warned item", Vector.new 3000 i-> warn_at_3 i i], ["warned date", Vector.new 3000 i-> warn_at_3 i (Date.new 2020 . date_add i ..Day)], ["both", Warning.attach "list" (Vector.new 3000 i-> warn_at_3 i i.to_text)], ["warned in a row", Vector.new 3000 i-> [warn_at_3 i i, 1.5]]]
+        kinds.each_with_key name-> list->
+            group_builder.specify "its version is that of its pages: "+name <|
+                seen = version list
+                seen.is_nothing . should_be_false
+                version list . should_equal seen
+                ide_page list 1000 [] . get "version_hash" . should_equal seen
+                ide_page list 0 [[0, descending]] . get "version_hash" . should_equal seen
+                page list 0 [[0, ascending]] . get "version_hash" . should_equal seen
+
+        group_builder.specify "its version is another for other items, though one has a warning" <|
+            warned item = [Warning.attach "w" item] + (Vector.new 1500 i-> i)
+            versions = [5, -6, 5.5, -5.5, "Aa", "BB", "AaAa", "BBBB", Date.new 2020, Date.new 2021, Time_Of_Day.new 5, Time_Of_Day.new 6, Duration.new 1, Duration.new 2, True, False].map i-> version (warned i)
+            versions.distinct.length . should_equal versions.length
 
         group_builder.specify "nothing of a Java list that has grown since" <|
             list = ArrayList.new
