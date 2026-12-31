@@ -420,6 +420,28 @@ class CollaborativeBufferSpec
     }
   }
 
+  "A write that was given up" should {
+
+    "not bring its text back when it ends after a later one" in withFile { t =>
+      val other = t.newClient()
+      t.open(other)
+      t.edit(t.client, "one\n")
+      t.blockWrites = true
+      t.autoSave(t.client)
+      awaitAssert(t.blockedWrite should not be empty)
+      Thread.sleep(1200)
+      t.blockWrites = false
+      t.edit(t.client, "two\n")
+      t.close(t.client)
+      t.onDisk shouldEqual "two\none\noriginal"
+      // the first one was held up inside of the write
+      t.changeOutside("one\noriginal")
+      t.read() shouldEqual Some("two\none\noriginal")
+      t.runtimeEdits() shouldEqual Nil
+      awaitAssert(t.onDisk shouldEqual "two\none\noriginal")
+    }
+  }
+
   "A write whose answer comes too late" should {
 
     "not be taken for the next one, which waits for it" in withFile { t =>

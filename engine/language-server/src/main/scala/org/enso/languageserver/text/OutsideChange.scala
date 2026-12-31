@@ -61,7 +61,10 @@ object OutsideChange {
     val (bufferCode, bufferMetadata) = split(LineEnds.toUnix(buffer))
     val metadata =
       if (bufferMetadata == baseMetadata) diskMetadata else bufferMetadata
-    mergeLines(baseCode, diskCode, bufferCode, maxPairs) + metadata
+    val code = mergeLines(baseCode, diskCode, bufferCode, maxPairs)
+    // Without metadata, what follows a marker in the code would be taken for it.
+    if (metadata.isEmpty && code.contains(MetadataTag)) code + MetadataTag
+    else code + metadata
   }
 
   private def split(contents: String): (String, String) = {

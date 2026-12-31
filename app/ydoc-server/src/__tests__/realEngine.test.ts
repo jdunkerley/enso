@@ -468,7 +468,7 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
   test('emptied, and typed on', { timeout: 60_000 }, async () => {
     const { text, setText } = await open('a = 1', LAST)
     fs.writeFileSync(file('Main'), '')
-    await vi.waitFor(() => expect(text()).toBe(''), { timeout: 5_000 }).catch(() => {})
+    await vi.waitFor(() => expect(text()).toBe(''), { timeout: 5_000 })
     setText(program('typed1 = 1', LAST))
     await sleep(SAVED_MS)
     report('emptied', ['typed1'])

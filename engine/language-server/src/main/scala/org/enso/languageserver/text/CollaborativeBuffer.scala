@@ -278,7 +278,7 @@ class CollaborativeBuffer(
     case SaveFile(clientId, _, clientVersion) =>
       if (!lockHolder.exists(_.clientId == clientId)) {
         sender() ! SaveDenied
-      } else if (isWriting(buffer)) {
+      } else if (writeUnderWay(buffer).isDefined) {
         sender() ! SaveFailed(OperationTimeout)
       } else if (ContentVersion(clientVersion) != buffer.version) {
         sender() ! SaveFileInvalidVersion(
@@ -296,7 +296,7 @@ class CollaborativeBuffer(
       }
 
     case AutoSave(clientId) =>
-      if (isWriting(buffer)) {
+      if (writeUnderWay(buffer).isDefined) {
         context.become(
           collaborativeEditing(
             buffer,
@@ -316,10 +316,10 @@ class CollaborativeBuffer(
       }
 
     case FileManagerProtocol.WriteFileIfUnchangedResult(id, result)
-        if buffer.fileWithMetadata.openWrite.exists(_.id == id) =>
+        if buffer.fileWithMetadata.openWrites.exists(_.id == id) =>
       // The answer to a save that is not waited for any more. The file may have
       // been changed after that save, too.
-      val answered = buffer.withWriteAnswered(result)
+      val answered = buffer.withWriteAnswered(id, result)
       scheduleTakeIn()
       context.become(
         collaborativeEditing(
@@ -384,7 +384,7 @@ class CollaborativeBuffer(
         ) =>
       timeoutCancellable.cancel()
       saveFailed(
-        buffer.withWriteAnswered(result),
+        buffer.withWriteAnswered(id, result),
         clients,
         autoSave,
         lockHolder,
@@ -397,7 +397,7 @@ class CollaborativeBuffer(
           result @ Right(true)
         ) =>
       timeoutCancellable.cancel()
-      val savedBuffer = buffer.withWriteAnswered(result)
+      val savedBuffer = buffer.withWriteAnswered(id, result)
       reason match {
         case SaveReason.AutoSave(_, _) =>
           clients.values.foreach {
@@ -423,7 +423,7 @@ class CollaborativeBuffer(
           result @ Right(false)
         ) if reason.attemptsLeft == 0 =>
       timeoutCancellable.cancel()
-      val unwrittenBuffer = buffer.withWriteAnswered(result)
+      val unwrittenBuffer = buffer.withWriteAnswered(id, result)
       logger.warn("[{}] keeps being changed outside.", bufferPath)
       reason match {
         case SaveReason.Close(clientId, replyTo, _) =>
@@ -452,7 +452,7 @@ class CollaborativeBuffer(
         ) =>
       // Note [Taking In An Outside Change]
       timeoutCancellable.cancel()
-      val unwrittenBuffer = buffer.withWriteAnswered(result)
+      val unwrittenBuffer = buffer.withWriteAnswered(id, result)
       reason match {
         case SaveReason.Request(_, replyTo) =>
           replyTo ! SaveFailedFileModifiedOnDisk
@@ -466,22 +466,21 @@ class CollaborativeBuffer(
         reason.afterMerge
       )
 
-    case FileManagerProtocol.WriteFileIfUnchangedResult(_, _) | RequestTimeout(
-          _
-        ) =>
+    case RequestTimeout(_) =>
     // Of an earlier save: it says nothing about this one.
 
     case _ =>
       stash()
   }
 
-  /** Whether an earlier write is under way, so that another one must not start:
-    * the earlier one could be the last to write. One that takes too long is given
-    * up.
+  /** An earlier write that is under way, so that another one must not start: the
+    * earlier one could be the last to write. One that takes too long is given up.
+    * If it ends all the same, the file is found with its contents, and the buffer
+    * is saved again.
     */
-  private def isWriting(buffer: Buffer): Boolean =
-    buffer.fileWithMetadata.openWrite.exists(it =>
-      (it.startedAt + MaxWriteTime).hasTimeLeft()
+  private def writeUnderWay(buffer: Buffer): Option[OpenWrite] =
+    buffer.fileWithMetadata.openWrites.find(it =>
+      !it.isGivenUp && (it.startedAt + MaxWriteTime).hasTimeLeft()
     )
 
   /** Waits for an earlier write that is still under way, before a save that
@@ -497,7 +496,7 @@ class CollaborativeBuffer(
   ): Receive = {
     case FileManagerProtocol.WriteFileIfUnchangedResult(`id`, result) =>
       saveFile(
-        buffer.withWriteAnswered(result),
+        buffer.withWriteAnswered(id, result),
         clients,
         lockHolder,
         autoSave,
@@ -573,8 +572,8 @@ class CollaborativeBuffer(
   ): Unit =
     if (autoSave.contains(clientId)) {
       val reason = SaveReason.Close(clientId, replyTo)
-      buffer.fileWithMetadata.openWrite match {
-        case Some(write) if isWriting(buffer) =>
+      writeUnderWay(buffer) match {
+        case Some(write) =>
           context.system.scheduler.scheduleOnce(
             timingsConfig.requestTimeout,
             self,
@@ -590,7 +589,7 @@ class CollaborativeBuffer(
               reason
             )
           )
-        case _ => saveFile(buffer, clients, lockHolder, autoSave, reason)
+        case None => saveFile(buffer, clients, lockHolder, autoSave, reason)
       }
     } else {
       closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
@@ -752,11 +751,10 @@ class CollaborativeBuffer(
       timeoutCancellable.cancel()
       val onDisk = LineEnds.toUnix(content.content)
       if (buffer.fileWithMetadata.isKnown(Some(onDisk))) {
-        val isWritten =
-          buffer.fileWithMetadata.openWrite.exists(_.contents == onDisk) ||
-          buffer.fileWithMetadata.failedWrites.contains(onDisk)
+        // Also if it is a part of a write, or an old text that a given-up write
+        // put there: then the buffer is saved again.
         tookIn(
-          if (isWritten) buffer.withContentsOnDisk(onDisk) else buffer,
+          buffer.withContentsOnDisk(onDisk),
           clients,
           lockHolder,
           autoSave,

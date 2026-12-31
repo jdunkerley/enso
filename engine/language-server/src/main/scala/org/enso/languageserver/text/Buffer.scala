@@ -62,30 +62,38 @@ case class Buffer(
     )
 
   /** Create a buffer whose contents are being written to its file. */
-  def withWriteStarted(id: UUID): Buffer =
+  def withWriteStarted(id: UUID): Buffer = {
+    val write = OpenWrite(id, contents.toString, Deadline.now)
     copy(fileWithMetadata =
-      fileWithMetadata.copy(
-        openWrite = Some(OpenWrite(id, contents.toString, Deadline.now)),
-        // One that is still open is given up.
-        failedWrites = fileWithMetadata.failedWrites ++
-          fileWithMetadata.openWrite.map(_.contents)
+      fileWithMetadata.copy(openWrites =
+        fileWithMetadata.openWrites.map(_.copy(isGivenUp = true)) :+ write
       )
     )
+  }
 
-  /** Create a buffer whose open write was answered.
+  /** Create a buffer one of whose open writes was answered.
     *
+    * @param id the id of the write
     * @param result a failure, or whether the file was written
     */
-  def withWriteAnswered(result: Either[FileSystemFailure, Boolean]): Buffer = {
-    val written  = fileWithMetadata.openWrite.map(_.contents)
-    val answered = fileWithMetadata.copy(openWrite = None)
-    copy(fileWithMetadata = result match {
-      case Right(true) =>
-        answered.copy(contentsOnDisk = written, failedWrites = Set.empty)
-      case Right(false) => answered
-      // A part of it may have been written.
-      case Left(_) =>
-        answered.copy(failedWrites = answered.failedWrites ++ written)
+  def withWriteAnswered(
+    id: UUID,
+    result: Either[FileSystemFailure, Boolean]
+  ): Buffer = {
+    val (answered, open) = fileWithMetadata.openWrites.partition(_.id == id)
+    val file             = fileWithMetadata.copy(openWrites = open)
+    copy(fileWithMetadata = answered.headOption.fold(file) { write =>
+      result match {
+        case Right(false) => file
+        case Right(true) if !write.isGivenUp =>
+          file.copy(
+            contentsOnDisk = Some(write.contents),
+            failedWrites   = Set.empty
+          )
+        // A part of it may have been written, or all, before a later write or
+        // after it.
+        case _ => file.copy(failedWrites = file.failedWrites + write.contents)
+      }
     })
   }
 

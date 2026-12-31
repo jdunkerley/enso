@@ -244,17 +244,22 @@ describe('A file that another program changes while it is open', () => {
     // The GUI gets the server's updates at once.
     Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
     const toGui: Uint8Array[] = []
-    let isGuiSlow = false
+    let delay = 0
+    const deliverOne = () => {
+      const update = toGui.shift()
+      if (update) Y.applyUpdate(gui.guiDoc, update)
+    }
     const catchUp = () => {
-      isGuiSlow = false
-      for (const update of toGui.splice(0)) Y.applyUpdate(gui.guiDoc, update)
+      delay = 0
+      while (toGui.length > 0) deliverOne()
     }
     serverDoc.on('update', (update: Uint8Array) => {
       toGui.push(update)
-      if (!isGuiSlow) catchUp()
+      if (delay === 0) catchUp()
+      else if (delay < Infinity) setTimeout(deliverOne, delay)
     })
-    /** From now on the GUI gets no update of the server, until `catchUp`. */
-    const slowDown = () => (isGuiSlow = true)
+    /** From now on the GUI gets the server's updates so much later, or none, until `catchUp`. */
+    const slowDown = (ms = Infinity) => (delay = ms)
     const module = () => new Ast.MutableModule(gui.guiDoc)
     const shown = () => module().root()!.code()
     const type = (change: (code: string) => string) => {
@@ -332,10 +337,23 @@ describe('A file that another program changes while it is open', () => {
     slowDown()
     ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
     await sleep(60)
-    const typed = Array.from({ length: 30 }, (_, i) => `typed${i} = ${i}`)
+    const typed = Array.from({ length: 20 }, (_, i) => `typed${i} = ${i}`)
     for (const line of typed) {
       type(add(line))
-      await sleep(5)
+      await sleep(2)
+    }
+    catchUp()
+    await settled(program('a = 1', 'outside = 0', ...typed, 'end'))
+  })
+
+  test('and the GUI gets every change late, while lines are typed: all are kept', async () => {
+    const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    slowDown(25)
+    ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+    const typed = Array.from({ length: 20 }, (_, i) => `typed${i} = ${i}`)
+    for (const line of typed) {
+      type(add(line))
+      await sleep(8)
     }
     catchUp()
     await settled(program('a = 1', 'outside = 0', ...typed, 'end'))
@@ -490,8 +508,15 @@ describe('A file that another program changes while it is open', () => {
       ]),
     )
     expect(ls.rejected).toHaveLength(2 * MAX_REJECTIONS)
+    // Nor is it sent for ever when the file is only touched.
+    ls.touch()
+    await vi.waitFor(() => expect(ls.rejected).toHaveLength(3 * MAX_REJECTIONS))
+    await sleep(100)
+    expect(ls.rejected).toHaveLength(3 * MAX_REJECTIONS)
     ls.state.refuseEdits = false
-    ls.changeOutside(program('outside = 0', 'a = 1', 'end'))
+    ls.touch()
+    await settled(program('a = 1', 'typed = 1', 'end'))
+    ls.changeOutside(program('outside = 0', 'a = 1', 'typed = 1', 'end'))
     await settled(program('outside = 0', 'a = 1', 'typed = 1', 'end'))
     gui.flush('saved')
     await vi.waitFor(() =>

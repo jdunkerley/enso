@@ -1,5 +1,6 @@
 /** @file Merges a change of a file with edits that did not reach the Language Server. */
 import * as encoding from 'lib0/encoding'
+import * as Ast from 'ydoc-shared/ast'
 import * as Y from 'yjs'
 
 /** Up to so many pairs of lines are compared in full; see {@link matchLines}. */
@@ -230,6 +231,102 @@ function uniqueLines(lines: string[], start: number, end: number): Map<string, n
 }
 
 /**
+ * How long a change may take to get to the GUI, and an edit made meanwhile back; and how much longer
+ * for each line of the module, since both sides are slower with a long one. Not longer than that: an
+ * edit does not always tell that the GUI had the change, and one of a line that the change had
+ * edited would then give a second version of the line.
+ */
+const UNSEEN_MS = 5_000
+const UNSEEN_MS_PER_LINE = 5
+
+/**
+ * A module as the GUI has it while changes made here are on their way to it. Its edits are applied to
+ * it as they come, and each of the changes as soon as an edit builds on it: the GUI had it then.
+ */
+export class GuiState {
+  private readonly doc = new Y.Doc()
+  /** The changes that the GUI may not have yet, in their order. */
+  private readonly unseen: { readonly update: Uint8Array; readonly until: number }[] = []
+  /** The code of `doc`, if it is known. */
+  private code: string | undefined
+  private readonly unseenMs: number
+
+  /** The GUI has all that is in `doc` now. */
+  constructor(doc: Y.Doc) {
+    Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(doc))
+    this.code = this.print()
+    this.unseenMs = UNSEEN_MS + UNSEEN_MS_PER_LINE * (this.code?.split('\n').length ?? 0)
+  }
+
+  private print(): string | undefined {
+    return new Ast.MutableModule(this.doc).root()?.code()
+  }
+
+  /** A change was made here, and sent to the GUI. */
+  addChange(update: Uint8Array) {
+    this.unseen.push({ update, until: Date.now() + this.unseenMs })
+  }
+
+  /** Whether the GUI has every change. */
+  get isUpToDate() {
+    return this.unseen.length === 0
+  }
+
+  /**
+   * How many of `updates` the GUI made with the same changes missing: at least one. Those before it
+   * must have been given to {@link applyEdit}.
+   */
+  countMadeTogether(updates: readonly Uint8Array[]): number {
+    const now = Date.now()
+    while (this.unseen.length > 0) {
+      const { update, until } = this.unseen[0]!
+      if (until >= now && !buildsOnUnknown(updates[0]!, this.doc)) break
+      this.unseen.shift()
+      Y.applyUpdate(this.doc, update)
+      this.code = undefined
+    }
+    if (this.isUpToDate) return updates.length
+    const others = new Map<number, number>()
+    const isNext = (update: Uint8Array) => !buildsOnUnknown(update, this.doc, others)
+    let count = 0
+    while (count < updates.length && (isNext(updates[count]!) || count === 0)) count++
+    return count
+  }
+
+  /** The text that the GUI made `update` to, and what it made of it. */
+  applyEdit(update: Uint8Array): { readonly base: string; readonly edited: string } | undefined {
+    const base = this.code ?? this.print()
+    Y.applyUpdate(this.doc, updateForEarlierState(update, this.doc))
+    const edited = (this.code = this.print())
+    return base != null && edited != null && base !== edited ? { base, edited } : undefined
+  }
+}
+
+/**
+ * Whether `update` refers to items that `doc` does not have, so that whoever made it had seen more.
+ * `others` are the ends of the items, by their clients, of updates that come before it; those of
+ * `update` are added.
+ */
+function buildsOnUnknown(update: Uint8Array, doc: Y.Doc, others = new Map<number, number>()) {
+  const { structs } = Y.decodeUpdate(update)
+  const end = (client: number) => Math.max(Y.getState(doc.store, client), others.get(client) ?? 0)
+  const ends = new Map<number, number>()
+  let isUnknown = false
+  for (const { id, length } of structs) {
+    if (id.clock > (ends.get(id.client) ?? end(id.client))) isUnknown = true
+    ends.set(id.client, Math.max(ends.get(id.client) ?? 0, id.clock + length))
+  }
+  const isKnown = (id: unknown) =>
+    !(id instanceof Y.ID) || id.clock < Math.max(end(id.client), ends.get(id.client) ?? 0)
+  for (const struct of structs)
+    if (struct instanceof Y.Item)
+      isUnknown ||= ![struct.origin, struct.rightOrigin, struct.parent].every(isKnown)
+  if (!isUnknown)
+    for (const [client, clock] of ends) others.set(client, Math.max(end(client), clock))
+  return isUnknown
+}
+
+/**
  * `update`, as an `update` event of a doc gave it, made fit for `earlier`, an earlier state of that
  * doc: without the deletions of items that `earlier` does not have.
  *
@@ -238,19 +335,20 @@ function uniqueLines(lines: string[], start: number, end: number): Map<string, n
  * won, those of the other edit are. In the earlier state, where there was no such other edit, neither
  * is.
  */
-export function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
+function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
   const { ds } = Y.decodeUpdate(update)
-  const encode = (isKept: (client: number, clock: number) => boolean) => {
+  /** The delete set, with as much of each range as `lengthKept` says. */
+  const encode = (lengthKept: (client: number, clock: number, len: number) => number) => {
     const encoder = encoding.createEncoder()
-    const kept = Array.from(
-      ds.clients,
-      ([client, items]) => [client, items.filter((item) => isKept(client, item.clock))] as const,
-    ).filter(([, items]) => items.length > 0)
+    const kept = Array.from(ds.clients, ([client, items]) => {
+      const ranges = items.map(({ clock, len }) => [clock, lengthKept(client, clock, len)] as const)
+      return [client, ranges.filter(([, len]) => len > 0)] as const
+    }).filter(([, ranges]) => ranges.length > 0)
     encoding.writeVarUint(encoder, kept.length)
-    for (const [client, items] of kept) {
+    for (const [client, ranges] of kept) {
       encoding.writeVarUint(encoder, client)
-      encoding.writeVarUint(encoder, items.length)
-      for (const { clock, len } of items) {
+      encoding.writeVarUint(encoder, ranges.length)
+      for (const [clock, len] of ranges) {
         encoding.writeVarUint(encoder, clock)
         encoding.writeVarUint(encoder, len)
       }
@@ -258,8 +356,10 @@ export function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8
     return encoding.toUint8Array(encoder)
   }
   // An update is its items, and then its delete set.
-  const items = update.subarray(0, update.length - encode(() => true).length)
-  const deletes = encode((client, clock) => clock < Y.getState(earlier.store, client))
+  const items = update.subarray(0, update.length - encode((_client, _clock, len) => len).length)
+  const deletes = encode((client, clock, len) =>
+    Math.min(len, Y.getState(earlier.store, client) - clock),
+  )
   const result = new Uint8Array(items.length + deletes.length)
   result.set(items)
   result.set(deletes, items.length)

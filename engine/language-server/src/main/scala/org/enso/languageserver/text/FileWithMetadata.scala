@@ -10,15 +10,16 @@ import scala.concurrent.duration.Deadline
   * @param file the underlying file
   * @param contentsOnDisk the contents that the file had when the language server
   * last read or wrote it, `None` if it did not exist
-  * @param openWrite the write that is under way
-  * @param failedWrites the contents of the writes that failed, or were given up,
-  * since the file was last written or changed outside. The file may have a part
-  * of any of them
+  * @param openWrites the writes that were not answered yet. The file may get a
+  * part of any of them, or all, at any time
+  * @param failedWrites the contents of the writes that failed, or ended too late,
+  * since the file was last looked at or written. The file may have a part of any
+  * of them
   */
 case class FileWithMetadata(
   file: File,
   contentsOnDisk: Option[String] = None,
-  openWrite: Option[OpenWrite]   = None,
+  openWrites: Vector[OpenWrite]  = Vector.empty,
   failedWrites: Set[String]      = Set.empty
 ) {
 
@@ -32,7 +33,7 @@ case class FileWithMetadata(
   def isKnown(contents: Option[String]): Boolean =
     contents == contentsOnDisk ||
     contents.map(FileWithMetadata.withoutCut).exists { start =>
-      openWrite.exists(_.contents.startsWith(start)) ||
+      openWrites.exists(_.contents.startsWith(start)) ||
       failedWrites.exists(_.startsWith(start))
     }
 }
@@ -53,5 +54,12 @@ object FileWithMetadata {
   * @param id the id of the request
   * @param contents what is written
   * @param startedAt when it was asked for
+  * @param isGivenUp whether a later write was started. Should this one still end,
+  * it put old text into the file
   */
-case class OpenWrite(id: UUID, contents: String, startedAt: Deadline)
+case class OpenWrite(
+  id: UUID,
+  contents: String,
+  startedAt: Deadline,
+  isGivenUp: Boolean = false
+)

@@ -168,5 +168,20 @@
     "ours": "a\nb\nc\nd\ne\nf\nour\ng\nh",
     "merged": "x\nb\nc\ne\nf\nd\nour\ng\ny",
     "maxPairs": 4
+  },
+  {
+    "name": "the merged code has the metadata marker, and there is no metadata",
+    "base": "x",
+    "file": "x\n\n\n#### METADATA ####",
+    "ours": "x\nours",
+    "merged": "x\n\n\n#### METADATA ####\nours\n\n\n#### METADATA ####\n"
+  },
+  {
+    "name": "too many lines to compare, and none that is there once",
+    "base": "p\nq\nr\np\nq\nr\np\nq\nr\np\nq\nr\np\nq\nr",
+    "file": "file\np\nq\nr\np\nq\nr\np\nq\nr\np\nq\nr\np\nq\nend",
+    "ours": "p\nq\nr\np\nq\nr\np\nq\nr\np\nq\nr\nour\nq\nr",
+    "merged": "file\np\nq\nr\np\nq\nr\np\nq\nr\np\nq\nr\nour\nq\nend",
+    "maxPairs": 36
   }
 ]
