@@ -141,6 +141,8 @@ test('The plot is zoomed and moved without selection enabled', async ({
   await page.keyboard.up('Control')
   await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
 
+  // Sideways alone, once the gesture before it has ended (d3 joins wheel events for 150 ms).
+  await page.waitForTimeout(300)
   const zoomed = await firstTick(page)
   await page.mouse.wheel(300, 0)
   await expect.poll(() => firstTick(page)).toBeGreaterThan(zoomed)

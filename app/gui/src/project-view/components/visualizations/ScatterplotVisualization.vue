@@ -421,7 +421,8 @@ const zoom = computed(() =>
         event.deltaMode === 1 ? medDelta
         : event.deltaMode ? maxDelta
         : minDelta
-      return -event.deltaY * wheelSpeedMultiplier
+      // d3 drops an event without a delta, so one that only goes sideways needs one, too.
+      return -(event.deltaY || event.deltaX) * wheelSpeedMultiplier
     })
     .scaleExtent(ZOOM_EXTENT)
     .extent([
