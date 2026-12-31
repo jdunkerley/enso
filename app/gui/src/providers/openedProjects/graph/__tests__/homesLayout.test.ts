@@ -24,6 +24,7 @@ import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
+import { LOWEST_EDIT_CLIENT_ID } from 'ydoc-shared/clientIds'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
@@ -688,8 +689,9 @@ describe('two clients', () => {
     const two = setupHomes({}, { from: one.module.doc })
     onTestFinished(() => two.scope.stop())
     await two.settle()
-    one.module.doc.clientID = 1000
-    two.module.doc.clientID = 2000
+    // The second one wins what both write. Ids that edits keep (`clientIds.ts`).
+    one.module.doc.clientID = LOWEST_EDIT_CLIENT_ID + 1
+    two.module.doc.clientID = LOWEST_EDIT_CLIENT_ID + 2
     const sync = async () => {
       const [a, b] = [one.module.doc, two.module.doc]
       Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b)), 'remote')
