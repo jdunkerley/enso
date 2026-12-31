@@ -4,8 +4,14 @@
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Page } from 'integration-test/base'
 import type { MockLocalApi } from 'integration-test/mock/localApi'
+import {
+  visualizationRequestMark,
+  visualizationRequestsSince,
+} from 'integration-test/mock/lsHandler'
 import * as actions from './actions'
 import * as locate from './locate'
+
+const SCATTER_PLOT = 'Standard.Visualization.Scatter_Plot.process_to_json_text'
 
 /** The action of a point's row, as `Scatter_Plot.process_to_json_text` sends it for a table. */
 const TABLE_ROW_ACTION = {
@@ -64,30 +70,10 @@ async function showScatterplot(
   await editorPage.mockExpressionUpdate('aggregated', { type: ['Standard.Table.Table.Table'] })
   await actions.openVisualization(page, 'Scatter Plot')
   await expect(locate.scatterplotVisualization(page)).toExist()
-  await localApi.updateVisualization(
-    'Standard.Visualization.Scatter_Plot.process_to_json_text',
-    data,
-  )
+  await localApi.updateVisualization(SCATTER_PLOT, data)
   // Fullscreen gives the plot room: in the node it is too small for the toolbar to clear its resize handle.
   await actions.enterScatterplotFullscreen(page, locate.graphNodeByBinding(page, 'aggregated'))
 }
-
-/** Scenario: a brushed rectangle of the scatter plot becomes `filter` components on the axes. */
-test('A brushed selection makes a filter node', async ({ editorPage, page, localApi }) => {
-  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
-  await page.getByRole('button', { name: 'Enable Selection' }).click()
-  const box = (await locate.scatterplotVisualization(page).boundingBox())!
-  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2)
-  await page.mouse.down()
-  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.8, { steps: 5 })
-  await page.mouse.up()
-  const nodeCount = await locate.graphNode(page).count()
-  await page.getByRole('button', { name: 'Create component of selected points' }).click()
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
-  await expect(locate.graphNode(page).last()).toContainText(
-    /filter.*x.*Between.*filter.*y.*Between/,
-  )
-})
 
 /** Scenario: a double-clicked point becomes the component of its row. */
 test('A double-clicked point makes its row node', async ({ editorPage, page, localApi }) => {
@@ -153,4 +139,166 @@ test('The plot is zoomed and moved without selection enabled', async ({
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 })
   await page.mouse.up({ button: 'right' })
   await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
+})
+
+/** The ranges under the selection rectangle, as `[xMin, yMin, xMax, yMax]`, for `SCATTER_DATA`. */
+async function selectedRanges(page: Page) {
+  const area = locate.scatterplotArea(page)
+  const selection = locate.scatterplotSelection(page)
+  const width = Number(await area.getAttribute('width'))
+  const height = Number(await area.getAttribute('height'))
+  const left = Number(await selection.getAttribute('x'))
+  const top = Number(await selection.getAttribute('y'))
+  const right = left + Number(await selection.getAttribute('width'))
+  const bottom = top + Number(await selection.getAttribute('height'))
+  // The points span 0..2 across and 1..3 up, and the axes a tenth of that more at each end.
+  const x = (pixel: number) => -0.2 + 2.4 * (pixel / width)
+  const y = (pixel: number) => 3.2 - 2.4 * (pixel / height)
+  return [x(left), y(bottom), x(right), y(top)]
+}
+
+/** Scenario: a selection is of ranges of the data, and stays on them when the plot changes size. */
+for (const change of [
+  'the node plot going fullscreen',
+  'a smaller window',
+  'a smaller window, with selection switched off',
+] as const) {
+  test(`A selection keeps its ranges through ${change}`, async ({ editorPage, page, localApi }) => {
+    const fromNode = change === 'the node plot going fullscreen'
+    await editorPage.mockExpressionUpdate('aggregated', { type: ['Standard.Table.Table.Table'] })
+    await actions.openVisualization(page, 'Scatter Plot')
+    await localApi.updateVisualization(SCATTER_PLOT, SCATTER_DATA)
+    const node = locate.graphNodeByBinding(page, 'aggregated')
+    const plot = locate.scatterplotVisualization(page)
+    await expect(page.locator('.scatterPoint')).toHaveCount(SCATTER_DATA.data.length)
+    if (!fromNode) await actions.enterScatterplotFullscreen(page, node)
+
+    await page.getByRole('button', { name: 'Enable Selection' }).click()
+    const box = (await plot.boundingBox())!
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.3)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, { steps: 5 })
+    await page.mouse.up()
+    const selected = await selectedRanges(page)
+    // The rectangle stays, and no longer follows the pointer.
+    if (change === 'a smaller window, with selection switched off')
+      await page.getByRole('button', { name: 'Enable Selection' }).click()
+
+    if (fromNode) await actions.enterScatterplotFullscreen(page, node)
+    else {
+      await page.setViewportSize({ width: 1200, height: 900 })
+      await expect(plot.locator(':scope > svg')).toHaveAttribute('width', '1200')
+    }
+
+    const mark = visualizationRequestMark()
+    await page.getByRole('button', { name: 'Zoom to Selected' }).click()
+    await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT)).toHaveLength(1)
+    const bounds: number[] = JSON.parse(visualizationRequestsSince(mark, SCATTER_PLOT)[0]![0]!)
+    expect(bounds).toHaveLength(4)
+    for (const [i, bound] of bounds.entries()) expect(bound).toBeCloseTo(selected[i]!, 6)
+  })
+}
+
+/** Two series against one `x`, as `Scatter_Plot.process_to_json_text` sends them. */
+const SERIES_DATA = {
+  ...SCATTER_DATA,
+  data: [
+    { x: 0, y: 1, '(y_multi 0)': 10, row_number: 0 },
+    { x: 1, y: 2, '(y_multi 0)': 20, row_number: 1 },
+    { x: 2, y: 3, '(y_multi 0)': 30, row_number: 2 },
+  ],
+  axis: { x: { label: 'x' }, y: { label: 'a' }, '(y_multi 0)': { label: 'b' } },
+  is_multi_series: true,
+}
+
+/** Drag a selection over the ranges `[from, to]`, on a plot whose axes span `domain`. */
+async function selectRanges(
+  page: Page,
+  domain: { x: readonly [number, number]; y: readonly [number, number] },
+  x: [number, number],
+  y: [number, number],
+) {
+  await page.getByRole('button', { name: 'Enable Selection' }).click()
+  const area = (await locate.scatterplotArea(page).boundingBox())!
+  const [left, right] = domain.x
+  const [bottom, top] = domain.y
+  const at = (xValue: number, yValue: number) =>
+    [
+      area.x + (area.width * (xValue - left)) / (right - left),
+      area.y + (area.height * (top - yValue)) / (top - bottom),
+    ] as const
+  await page.mouse.move(...at(x[0], y[1]))
+  await page.mouse.down()
+  await page.mouse.move(...at(x[1], y[0]), { steps: 5 })
+  await page.mouse.up()
+}
+
+/** The axes of `SCATTER_DATA` and of `SERIES_DATA`: the points' span and a tenth at each end. */
+const SCATTER_DOMAIN = { x: [-0.2, 2.2], y: [0.8, 3.2] } as const
+const SERIES_DOMAIN = { x: [-0.2, 2.2], y: [-1.9, 32.9] } as const
+
+const createFromSelection = (page: Page) =>
+  page.getByRole('button', { name: 'Create component of selected points' })
+
+/** The line of the module's code that filters. */
+async function filterCode(page: Page) {
+  await locate.exitFullscreenButton(page).click()
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeVisible()
+  const read = () =>
+    page.evaluate<string>(() => (window as any).__codeEditorApi.textContent() as string)
+  await expect.poll(read).toContain('Between')
+  return (await read()).split('\n').find((line) => line.includes('Between'))!
+}
+
+/** Scenario: the component made of a selection filters to the points the rectangle holds. */
+test('The component of a selection is bounded by its points', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
+  // Around the points (1, 1) and (2, 2), and well clear of them.
+  await selectRanges(page, SCATTER_DOMAIN, [0.7, 2.15], [0.85, 2.6])
+  await createFromSelection(page).click()
+  expect(await filterCode(page)).toContain(
+    "filter 'x' (..Between 1 2) . filter 'y' (..Between 1 2)",
+  )
+})
+
+test('A row of a multi-series plot counts by the points the selection holds', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SERIES_DATA)
+  // Holds a=2 and b=20 at x=1, and a=3 at x=2, but not b=30.
+  await selectRanges(page, SERIES_DOMAIN, [0.7, 2.15], [1.5, 25])
+  await createFromSelection(page).click()
+  expect(await filterCode(page)).toContain(
+    "filter 'x' (..Between 1 2) . filter 'a' (..Between 2 20) . filter 'b' (..Between 2 20)",
+  )
+})
+
+test('A selection with no points makes no component', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
+  await selectRanges(page, SCATTER_DOMAIN, [0.3, 0.7], [1.5, 2.5])
+  await expect(page.getByRole('button', { name: 'Zoom to Selected' })).toBeEnabled()
+  await expect(createFromSelection(page)).toBeDisabled()
+})
+
+test('Without a selection the component is bounded by all the points', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
+  await selectRanges(page, SCATTER_DOMAIN, [0.7, 2.15], [0.85, 2.6])
+  // A click elsewhere drops the selection.
+  await page.getByTestId('visualisationNodeType').click()
+  await expect(page.getByRole('button', { name: 'Zoom to Selected' })).toBeDisabled()
+  await createFromSelection(page).click()
+  expect(await filterCode(page)).toContain(
+    "filter 'x' (..Between 0 2) . filter 'y' (..Between 1 3)",
+  )
 })
