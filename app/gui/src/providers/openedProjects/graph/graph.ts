@@ -48,7 +48,10 @@ import {
   type PlacesEdit,
   type PlacesNode,
 } from '$/providers/openedProjects/graph/nodePlaces'
-import { useRowsRelayout } from '$/providers/openedProjects/graph/rowsRelayout'
+import {
+  useRowsRelayout,
+  useSizesWithoutSelection,
+} from '$/providers/openedProjects/graph/rowsRelayout'
 import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
@@ -327,6 +330,7 @@ export function createGraphStore(
     (hostId) => frameBodyNotRun(hostId),
     (id) => draggedNodes.has(id),
     (id) => laneWidths.get(id) ?? 0,
+    (id) => unselectedSizeOf(id),
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -914,7 +918,12 @@ export function createGraphStore(
     isReady: Readonly<Ref<boolean>>
     /** The sizes to save of each node ({@link setNodeCachedAppearances}); `undefined`: none now. */
     sizesToCache: Readonly<Ref<ReadonlyMap<NodeId, CachedSizes> | undefined>>
-    /** Whether every node of the method has a size, a measured or a saved one. */
+    /**
+     * Whether these are to be saved: the method has run since it was opened, or the user has edited the
+     * layout. Until then nodes grow as the engine answers, and a project only opened must not change.
+     */
+    canSaveSizes: Readonly<Ref<boolean>>
+    /** Whether the sizes that the picture depends on are known, measured or saved. */
     areSizesKnown: Readonly<Ref<boolean>>
     frameRelayout: Pick<ReturnType<typeof useFrameRelayout>, 'expectLayout'>
     rowsRelayout: Pick<ReturnType<typeof useRowsRelayout>, 'begin' | 'record'>
@@ -1007,21 +1016,6 @@ export function createGraphStore(
         ),
     })
 
-    /** The nodes in rows whose line the update changes. */
-    function openNodesEditedBy({ nodesAdded, nodesUpdated }: Ast.ModuleUpdate): Set<NodeId> {
-      const lines = new Map(
-        Array.from(openNodes(), (id) => [db.nodeIdToNode.get(id)!.outerAst.id, id]),
-      )
-      const edited = new Set<NodeId>()
-      if (lines.size === 0) return edited
-      for (const changed of [...nodesAdded, ...nodesUpdated]) {
-        let ast = module.ast?.tryGet(changed)
-        while (ast && !lines.has(ast.id)) ast = ast.parent()
-        if (ast) edited.add(lines.get(ast.id)!)
-      }
-      return edited
-    }
-
     /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
     function* openNodes(): Generator<NodeId> {
       // Most nodes are closed: nothing else of them is read, so that a change of it says nothing here.
@@ -1087,21 +1081,72 @@ export function createGraphStore(
         // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
         if (update.origin == null) rowsRelayout.restored()
         else if (isLocalUserActionOrigin(update.origin))
-          rowsRelayout.edited(openNodesEditedBy(update))
+          rowsRelayout.edited(nodesEditedBy(update, openNodes()))
       },
       savedPlaceOf: (id) => db.placeOf(id),
       firstPositions: (places) => new Map(Array.from(places, ([id, place]) => [id, place.xy()])),
       isReady: ref(true),
       sizesToCache: shallowRef(),
+      canSaveSizes: ref(false),
       areSizesKnown: ref(true),
       frameRelayout,
       rowsRelayout,
     }
   }
 
+  /** A frame without what is not saved of it: see {@link FrameChange}. */
+  const SETTLED: FrameChange = { withoutDrafts: true, withoutSelection: true }
+
+  /** Those of the nodes `ids` whose line the update changes. */
+  function nodesEditedBy(
+    { nodesAdded, nodesUpdated }: Ast.ModuleUpdate,
+    ids: Iterable<NodeId>,
+  ): Set<NodeId> {
+    const lines = new Map(Array.from(ids, (id) => [db.nodeIdToNode.get(id)!.outerAst.id, id]))
+    const edited = new Set<NodeId>()
+    if (lines.size === 0) return edited
+    for (const changed of [...nodesAdded, ...nodesUpdated]) {
+      let ast = module.ast?.tryGet(changed)
+      while (ast && !lines.has(ast.id)) ast = ast.parent()
+      if (ast) edited.add(lines.get(ast.id)!)
+    }
+    return edited
+  }
+
+  /** Whether the engine has run the method since it was opened. May be set for another reason. */
+  function useHasRun(): Ref<boolean> {
+    const hasRun = ref(false)
+    const top = () => proj.executionContext.getStackTop()
+    watch(top, () => (hasRun.value = false))
+    const ended = () => void (hasRun.value = true)
+    const context = proj.executionContext
+    context.on('executionComplete', ended)
+    context.on('executionFailed', ended)
+    onScopeDispose(() => {
+      context.off('executionComplete', ended)
+      context.off('executionFailed', ended)
+    })
+    // It may have ended before this store was made.
+    const first = top()
+    proj.firstExecution.then(
+      () => top() === first && ended(),
+      () => {},
+    )
+    return hasRun
+  }
+
   /** The user's edits save homes; the pushes follow from them on each client (`nodePlaces.ts`). */
   function derivedPushes(): LayoutRules {
     db.savesHomes = true
+    // Before the first layout, which reads it.
+    const sizes = useSizesWithoutSelection({
+      isOpen: (id) => db.nodeIdToNode.has(id),
+      measuredSize: bareSizeOf,
+      isSoleSelected: (id) => nodeState.nodeDetailedView.get(id),
+      unselectedCounts: true,
+    })
+    unselectedSizeOf = sizes.get
+    const canSaveSizes = useHasRun()
     const places = useNodePlaces(nodesToDerive, (places) => db.setPlaces(places))
 
     function* nodesToDerive(): Generator<PlacesNode> {
@@ -1120,10 +1165,13 @@ export function createGraphStore(
           id,
           home,
           displaced: home && !home.home ? node.rootExpr.nodeMetadata.get('displaced') : undefined,
-          bare: bareSizeOf(id),
+          bare: unselectedSizeOf(id),
           vis,
-          frame: frame && frames.frameExtent(id, undefined, { withoutDrafts: true }),
-          draftFrame: frame && frames.hasDrafts(id, frame) ? frames.frameExtent(id) : undefined,
+          frame: frame && frames.frameExtent(id, undefined, SETTLED),
+          draftFrame:
+            frame && frames.hasDrafts(id, frame) ?
+              frames.frameExtent(id, undefined, { withoutSelection: true })
+            : undefined,
           isMeasured,
           // (Not read otherwise: what is written there lays nothing out again.)
           cached: isMeasured ? undefined : node.cachedAppearance,
@@ -1190,7 +1238,7 @@ export function createGraphStore(
       }
       return new Map(
         Array.from(hosts, (host) => {
-          const change: FrameChange = { places: places.get(host) ?? new Map(), withoutDrafts: true }
+          const change: FrameChange = { ...SETTLED, places: places.get(host) ?? new Map() }
           if (removed) change.removed = removed
           return [host, { frame: frames.frameExtent(host, undefined, change) }]
         }),
@@ -1201,6 +1249,7 @@ export function createGraphStore(
       editIn(change, resizedTo) {
         const { changed, moved, created, createdIn, createdElsewhere, removed, leaving, edit } =
           change
+        canSaveSizes.value = true
         saveLostPlaces(edit, removed)
         const isOutside = ([id]: readonly [NodeId, unknown]) => !isFrameBodyNode(id)
         const nodes = framesAfter(change)
@@ -1249,17 +1298,22 @@ export function createGraphStore(
         writeHomes(new Map(drawn), edit)
       },
       beforeFrameCreated(id, edit) {
+        canSaveSizes.value = true
         saveLostPlaces(edit)
         // Its size is not known before the function is in the graph: only that it is open.
         saveHomes({ changed: new Map([[id, { frame: Vec2.Zero }]]) }, edit)
       },
       beforeFrameResized(id, userSize) {
+        canSaveSizes.value = true
         saveLostPlaces()
-        const frame = frames.frameExtent(id, undefined, { userSize, withoutDrafts: true })
+        const frame = frames.frameExtent(id, undefined, { ...SETTLED, userSize })
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
       edited: () => places.derive(),
-      moduleUpdated() {},
+      moduleUpdated(update) {
+        if (update.origin != null && isLocalUserActionOrigin(update.origin))
+          for (const id of nodesEditedBy(update, db.nodeIdToNode.keys())) sizes.edited(id)
+      },
       savedPlaceOf(id) {
         const home = db.nodeIdToNode.get(id)?.home
         return home && Vec2.FromXY(home)
@@ -1277,6 +1331,7 @@ export function createGraphStore(
       },
       isReady: places.isReady,
       sizesToCache: places.sizes,
+      canSaveSizes,
       areSizesKnown: computed(() => {
         const method = methodAst.value
         return method.ok && nodesOfMethod.value === method.value.id && places.areSizesKnown.value
@@ -1288,6 +1343,8 @@ export function createGraphStore(
     }
   }
 
+  /** {@link bareSizeOf} without what only selecting the node adds, where that matters: `derivedPushes`. */
+  let unselectedSizeOf = bareSizeOf
   const layoutRules: LayoutRules = savesHomes ? derivedPushes() : savedPushes()
   const { frameRelayout, rowsRelayout } = layoutRules
 
@@ -2522,6 +2579,7 @@ export function createGraphStore(
     editLayout,
     isLayoutReady: layoutRules.isReady,
     sizesToCache: layoutRules.sizesToCache,
+    canSaveSizes: layoutRules.canSaveSizes,
     areSizesKnown: layoutRules.areSizesKnown,
     updateNodeRect,
     updateNodeOutputAnim,

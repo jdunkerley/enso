@@ -1,11 +1,16 @@
+import type { NodeId } from '$/providers/openedProjects/graph'
 import {
+  SIZES_SETTLE_MS,
   appearanceToCache,
   appearanceToWrite,
   sizesToWrite,
+  useNodeAppearanceCache,
   type AppearanceInput,
 } from '@/composables/nodeAppearanceCache'
 import { DEFAULT_ICON } from '@/util/getIconName'
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
+import { effectScope, shallowReactive } from 'vue'
+import type { CachedAppearance } from 'ydoc-shared/ast'
 
 const computedNode: AppearanceInput = {
   type: 'component',
@@ -180,4 +185,74 @@ test('a size is written when it is the first or a changed one, and removed only 
   expect(sizesToWrite({}, mine, mine)).toBe(true)
   // The project was opened with it: another client may have the node pushed.
   expect(sizesToWrite({}, undefined, mine)).toBe(false)
+  expect(sizesToWrite({}, undefined, mine, true)).toBe(true)
+})
+
+describe('when sizes are written', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const size = (width: number) => ({ bareSize: { width, height: 32 } })
+  const id = 'a' as NodeId
+
+  function setup(first?: number) {
+    const nodes = new Map([[id, { cachedAppearance: undefined as CachedAppearance | undefined }]])
+    const graph = shallowReactive({
+      db: { nodeIdToNode: nodes },
+      sizesToCache: first == null ? undefined : new Map([[id, size(first)]]),
+      canSaveSizes: true,
+      setNodeCachedAppearances: vi.fn((_, sizes: Map<NodeId, CachedAppearance>) => {
+        for (const [id, cachedAppearance] of sizes) nodes.set(id, { cachedAppearance })
+      }),
+    })
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    scope.run(() =>
+      useNodeAppearanceCache(
+        graph as never,
+        () => undefined,
+        () => false,
+      ),
+    )
+    const compute = async (width: number | undefined, ms: number) => {
+      graph.sizesToCache =
+        width == null ? undefined : new Map(nodes.has(id) ? [[id, size(width)]] : [])
+      await vi.advanceTimersByTimeAsync(ms)
+    }
+    const written = () =>
+      graph.setNodeCachedAppearances.mock.calls.map(([, sizes]) => sizes.get(id))
+    return { nodes, compute, written }
+  }
+
+  test('sizes that are there from the start', async () => {
+    const { written } = setup(100)
+    await vi.advanceTimersByTimeAsync(SIZES_SETTLE_MS)
+    expect(written()).toEqual([size(100)])
+  })
+
+  test('not when they are unknown again before the time is over', async () => {
+    const { compute, written } = setup(100)
+    await vi.advanceTimersByTimeAsync(SIZES_SETTLE_MS / 2)
+    await compute(undefined, 5 * SIZES_SETTLE_MS)
+    expect(written()).toEqual([])
+    await compute(100, SIZES_SETTLE_MS)
+    expect(written()).toEqual([size(100)])
+  })
+
+  test('the same sizes worked out again do not put it off', async () => {
+    const { compute, written } = setup(100)
+    for (let i = 0; i < 4; i++) await compute(100, SIZES_SETTLE_MS / 4)
+    expect(written()).toEqual([size(100)])
+  })
+
+  test('a node that was away counts as new', async () => {
+    const { nodes, compute, written } = setup(100)
+    await vi.advanceTimersByTimeAsync(SIZES_SETTLE_MS)
+    nodes.delete(id)
+    await compute(100, SIZES_SETTLE_MS)
+    // Back, with what another client saved of it.
+    nodes.set(id, { cachedAppearance: size(120) })
+    await compute(undefined, SIZES_SETTLE_MS)
+    await compute(100, SIZES_SETTLE_MS)
+    expect(written()).toEqual([size(100), size(100)])
+  })
 })

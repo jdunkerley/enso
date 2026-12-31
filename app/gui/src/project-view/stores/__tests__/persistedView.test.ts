@@ -1,7 +1,7 @@
 /* eslint-disable vue/one-component-per-file -- the provider, and what is under it */
 /** @file When the view of a graph is restored, or first fitted: once every node has a size. */
 import { provideVisibility } from '@/providers/visibility'
-import { providePersisted } from '@/stores/persisted'
+import { providePersisted, SIZES_TIMEOUT_MS } from '@/stores/persisted'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import type { MethodPointer } from '@/util/methodPointer'
@@ -88,15 +88,47 @@ test('a saved view waits for the sizes, and is not saved over meanwhile', async 
   expect(view()).toEqual({ pos: Vec2.Zero, scale: 1 })
 })
 
-test('a view that the user moved meanwhile stays', async () => {
+test.each<[string, Vec2, number]>([
+  ['moved', new Vec2(40, 0), 1],
+  ['zoomed', Vec2.Zero, 1.25],
+])('a view that the user %s meanwhile stays, and is saved', async (_, pos, scale) => {
   await saveView()
-  const { graph, navigator, view } = open(false)
+  const { graph, navigator, view, wrapper } = open(false)
+  await settle()
+  navigator.setPosAndScale(pos, scale)
+  await settle()
+  expect(graph.areSizesKnown).toBe(false)
+  graph.areSizesKnown = true
+  await settle()
+  expect(view()).toEqual({ pos, scale })
+  wrapper.unmount()
+  expect(open(true).view()).toEqual({ pos, scale })
+})
+
+test('moved while the sizes are not known, the view is saved at once', async () => {
+  await saveView()
+  const { navigator, wrapper } = open(false)
   await settle()
   navigator.targetLeftTop = new Vec2(40, 0)
   await settle()
-  graph.areSizesKnown = true
+  wrapper.unmount()
+  expect(open(true).view()).toEqual({ pos: new Vec2(40, 0), scale: 1 })
+})
+
+test('sizes that never come hold neither a saved view nor the first fit for long', async () => {
+  const { onRestore, wrapper } = open(false)
+  await vi.advanceTimersByTimeAsync(SIZES_TIMEOUT_MS - 1)
+  expect(onRestore).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
   await settle()
-  expect(view()).toEqual({ pos: new Vec2(40, 0), scale: 1 })
+  expect(onRestore).toHaveBeenCalledOnce()
+  wrapper.unmount()
+  await saveView()
+  const { view } = open(false)
+  await vi.advanceTimersByTimeAsync(SIZES_TIMEOUT_MS - 1)
+  expect(view()).toEqual({ pos: Vec2.Zero, scale: 1 })
+  await vi.advanceTimersByTimeAsync(1)
+  expect(view()).toEqual(SAVED)
 })
 
 test('a view that was waited for in another method is not shown in this one', async () => {

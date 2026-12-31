@@ -34,7 +34,7 @@ export interface PlacesNode {
   home: SavedPosition | undefined
   /** Where an old layout pushed it from. */
   displaced: DeepReadonly<NodeDisplacementMetadata> | undefined
-  /** Its measured size with nothing open on it. */
+  /** Its measured size with nothing open on it, without what only selecting it adds. */
   bare: Vec2 | undefined
   vis: Opt<VisualizationMetadata>
   /** The extent of its open function frame (`frames.frameExtent`), without the drafts of a drag. */
@@ -100,22 +100,22 @@ function sizeOf(
 }
 
 /** The size as it was saved, for a node that is not measured; `undefined` when it does not say. */
-function savedSizeOf({ bare, cached, vis, frame }: PlacesNode): Size | undefined {
-  const isOpen = vis?.visible === true || frame != null
-  const savedBare = cached?.bareSize && pointOfSize(cached.bareSize)
-  if (!savedBare || (isOpen && !cached.openSize)) return undefined
-  return {
-    bare: bare ?? savedBare,
-    size: isOpen ? pointOfSize(cached.openSize!) : (bare ?? savedBare),
-    open: isOpen,
-  }
+function savedSizeOf({ bare: measured, cached, vis, frame }: PlacesNode): Size | undefined {
+  if (!cached?.bareSize) return undefined
+  const bare = measured ?? pointOfSize(cached.bareSize)
+  // The size of a visualization is in its own metadata, which another client may have changed since.
+  if (!frame) return sizeOf(bare, vis, undefined)
+  return cached.openSize && { bare, size: pointOfSize(cached.openSize), open: true }
 }
 const pointOfSize = ({ width, height }: CachedSize): Point => ({ x: width, y: height })
 
-/** In whole pixels. A size that the file format does not accept is left out. */
-function sizesToSave({ bare, size, open }: Size): CachedSizes {
+/**
+ * In whole pixels. A size that the file format does not accept is left out. The open size is saved with
+ * a frame only: what follows from the bare size and the metadata is worked out ({@link savedSizeOf}).
+ */
+function sizesToSave({ bare, size }: Size, hasFrame: boolean): CachedSizes {
   const cachedSize = ({ x, y }: Point) => ({ width: Math.round(x), height: Math.round(y) })
-  const sizes = { bareSize: cachedSize(bare), ...(open ? { openSize: cachedSize(size) } : {}) }
+  const sizes = { bareSize: cachedSize(bare), ...(hasFrame ? { openSize: cachedSize(size) } : {}) }
   return sanitizeCachedAppearance(sizes) ?? {}
 }
 
@@ -293,21 +293,33 @@ export function useNodePlaces(
   const sizes = shallowRef<ReadonlyMap<NodeId, CachedSizes>>()
 
   function sizesOf(nodes: readonly PlacedNode[], places: ReadonlyMap<string, Point>) {
+    const withFrame = new Set(
+      input.value.filter(({ frame }) => frame).map(({ id }) => id as string),
+    )
     return new Map(
       nodes.map((node): [NodeId, CachedSizes] => {
         const isPushed = !isSamePlace(places.get(node.id), node.home)
         return [
           node.id as NodeId,
-          node.open || isPushed ? sizesToSave(used.get(node.id as NodeId)!) : {},
+          node.open || isPushed ?
+            sizesToSave(used.get(node.id as NodeId)!, withFrame.has(node.id))
+          : {},
         ]
       }),
     )
   }
 
-  /** Whether every node with a place has a size, a measured or a saved one. */
-  const areSizesKnown = computed(() =>
-    input.value.every((node) => !node.home || node.isMeasured || savedSizeOf(node) != null),
-  )
+  /**
+   * Whether the sizes that the picture depends on are known, measured or saved: none, when nothing is
+   * open, since then nothing is pushed.
+   */
+  const areSizesKnown = computed(() => {
+    const placed = input.value.filter(({ home }) => home)
+    return (
+      !placed.some(({ vis, frame }) => vis?.visible || frame) ||
+      placed.every((node) => node.isMeasured || savedSizeOf(node) != null)
+    )
+  })
 
   // === The picture ===
 

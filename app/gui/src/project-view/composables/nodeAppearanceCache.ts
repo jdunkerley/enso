@@ -92,15 +92,17 @@ function sameSizes(a: CachedSizes | undefined, b: CachedSizes | undefined) {
 /**
  * Whether to write `computed`, the sizes this client has just computed for a node (empty: it is neither
  * open nor pushed): as {@link appearanceToWrite}, but for one thing. A client's first computation removes
- * no size: that is for the client whose node stops being open or pushed.
+ * no size, unless the node `wasHeld` open or pushed here: that is for the client whose node stops being so.
  */
 export function sizesToWrite(
   computed: CachedSizes,
   lastComputed: CachedSizes | undefined,
   stored: CachedSizes | undefined,
+  wasHeld = false,
 ): boolean {
   if (sameSizes(computed, stored)) return false
-  return lastComputed == null ? computed.bareSize != null : !sameSizes(computed, lastComputed)
+  if (lastComputed == null) return computed.bareSize != null || wasHeld
+  return !sameSizes(computed, lastComputed)
 }
 
 interface ComputedAppearance {
@@ -113,7 +115,8 @@ interface ComputedAppearance {
  * Keep each node's `cachedAppearance` metadata in step with its computed colour and icon, so that
  * the next time the project is opened, nodes can be shown in their colours before they are
  * recomputed. The sizes of open and pushed nodes are saved with it (`GraphStore.sizesToCache`), also
- * while a node waits for its value, once they stay the same for {@link SIZES_SETTLE_MS}. Changes seen together are written in one batch, off the undo stack.
+ * while a node waits for its value, once `GraphStore.canSaveSizes` and they stay the same for
+ * {@link SIZES_SETTLE_MS}. Changes seen together are written in one batch, off the undo stack.
  *
  * `ready` must stay false until the suggestion database is loaded; otherwise a group-coloured node
  * would be cached with its type colour first and rewritten moments later. The sizes do not wait for it.
@@ -126,6 +129,8 @@ export function useNodeAppearanceCache(
   /** What this client last computed for each node; see {@link appearanceToWrite}. */
   const lastComputed = new Map<NodeId, CachedAppearance>()
   const lastSizes = new Map<NodeId, CachedSizes>()
+  /** The nodes that were open or pushed here, also before their sizes could be saved. */
+  const held = new Set<NodeId>()
   const appearances = computed(() => {
     const result: ComputedAppearance[] = []
     if (!ready()) return result
@@ -170,23 +175,39 @@ export function useNodeAppearanceCache(
   )
 
   function writeSizes(sizes: ReadonlyMap<NodeId, CachedSizes>) {
-    for (const id of lastSizes.keys()) if (!graph.db.nodeIdToNode.has(id)) lastSizes.delete(id)
+    for (const ids of [lastSizes, held])
+      for (const id of ids.keys()) if (!graph.db.nodeIdToNode.has(id)) ids.delete(id)
     const writes = new Map<NodeId, CachedSizes>()
     for (const [id, computed] of sizes) {
       const stored = graph.db.nodeIdToNode.get(id)?.cachedAppearance
-      if (sizesToWrite(computed, lastSizes.get(id), stored)) writes.set(id, computed)
+      if (sizesToWrite(computed, lastSizes.get(id), stored, held.has(id))) writes.set(id, computed)
       lastSizes.set(id, computed)
     }
     if (writes.size > 0) graph.setNodeCachedAppearances(new Map(), writes)
   }
+  /** What is written when the time is over, or was. */
+  let scheduled: ReadonlyMap<NodeId, CachedSizes> | undefined
   let settling: ReturnType<typeof setTimeout> | undefined
   onScopeDispose(() => clearTimeout(settling))
   watch(
-    () => graph.sizesToCache,
-    (sizes) => {
+    [() => graph.sizesToCache, () => graph.canSaveSizes] as const,
+    ([sizes, canSave]) => {
+      for (const [id, { bareSize }] of sizes ?? []) if (bareSize) held.add(id)
+      const next = canSave ? sizes : undefined
+      if (next && scheduled && sameSizesOfAll(next, scheduled)) return
       clearTimeout(settling)
-      if (sizes) settling = setTimeout(() => writeSizes(sizes), SIZES_SETTLE_MS)
+      scheduled = next
+      if (next) settling = setTimeout(() => writeSizes(next), SIZES_SETTLE_MS)
     },
     { immediate: true },
+  )
+}
+
+function sameSizesOfAll(
+  a: ReadonlyMap<NodeId, CachedSizes>,
+  b: ReadonlyMap<NodeId, CachedSizes>,
+): boolean {
+  return (
+    a.size === b.size && [...a].every(([id, sizes]) => b.has(id) && sameSizes(sizes, b.get(id)))
   )
 }

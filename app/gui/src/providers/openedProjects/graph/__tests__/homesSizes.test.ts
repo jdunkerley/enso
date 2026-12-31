@@ -194,6 +194,128 @@ describe('what is written', () => {
     }
   })
 
+  test('nothing of a project that is only opened, however late its nodes grow', async () => {
+    const before = await setup(COLUMN)
+    await before.toggle('a', true)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    await ctx.rest()
+    // Types arrive one after the other, and the last a while after the run.
+    for (const width of [200, 500]) {
+      ctx.bodySize.a = new Vec2(width, 32)
+      await ctx.rest()
+    }
+    ctx.bodySize.a = ROW
+    await ctx.rest()
+    expect(ctx.writes).toEqual([])
+    ctx.endRun()
+    await ctx.rest()
+    expect(ctx.writes).toEqual([])
+    ctx.bodySize.a = new Vec2(500, 32)
+    await ctx.rest()
+    expect(ctx.writes).toHaveLength(1)
+  })
+
+  test('closed before the run has ended, a node loses its saved size', async () => {
+    const before = await setup(COLUMN)
+    await before.toggle('a', true)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    await ctx.rest()
+    await ctx.toggle('a', false)
+    expect(ctx.cached()).toEqual({})
+  })
+
+  test('nothing in another method before its own run has ended', async () => {
+    const ctx = await setup({ ...COLUMN, b: { ...home(0, 100) } })
+    ctx.endRun()
+    await ctx.rest()
+    expect(ctx.store.canSaveSizes).toBe(true)
+    const top = ctx.executionContext.getStackTop()
+    ctx.executionContext.getStackTop = () => ({ ...top })
+    await ctx.rest()
+    expect(ctx.store.canSaveSizes).toBe(false)
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(true)
+  })
+
+  test.each(['b', 'a', 'aBody'] as const)(
+    'nothing when %s is selected and shows more; nothing moves either',
+    async (name) => {
+      const ctx = await setup({ ...COLUMN, c: home(ROW.x + 340, 0) })
+      await ctx.toggle('a', true)
+      const [writes, picture, id] = [ctx.writes.length, ctx.picture(), ctx.nodeId(name)]
+      const select = async (selected: boolean) => {
+        ctx.store.nodeDetailedView.set(id, selected)
+        await nextTick()
+        const size = selected ? ROW.add(new Vec2(400, 0)) : ROW
+        if (name === 'aBody') ctx.bodySize.a = size
+        ctx.store.nodeBareSizes.set(id, size)
+        await ctx.rest()
+      }
+      for (const selected of [true, false, true]) {
+        await select(selected)
+        expect(ctx.picture()).toEqual(picture)
+      }
+      expect(ctx.writes).toHaveLength(writes)
+      // Text that is typed into it counts, selected or not.
+      ctx.module.edit((edit) => {
+        const text = ctx.module.source.text
+        const [from, to] = name === 'b' ? ['take 5', 'take 555'] : ['item * 2', 'item * 222']
+        edit.syncToCode(text.replace(from, to))
+        return Ok()
+      })
+      const longer = ROW.add(new Vec2(840, 0))
+      if (name === 'aBody') ctx.bodySize.a = longer
+      if (name !== 'a') ctx.store.nodeBareSizes.set(id, longer)
+      await ctx.rest()
+      if (name !== 'a') expect(ctx.writes.length).toBeGreaterThan(writes)
+    },
+  )
+
+  test('selected and edited at once, a node counts as it is then', async () => {
+    const ctx = await setup(COLUMN)
+    await ctx.toggle('a', true)
+    const b = ctx.nodeId('b')
+    ctx.module.edit((edit) => {
+      edit.syncToCode(ctx.module.source.text.replace('take 5', 'take 555555'))
+      return Ok()
+    })
+    ctx.store.nodeDetailedView.set(b, true)
+    await nextTick()
+    ctx.store.nodeBareSizes.set(b, ROW.add(new Vec2(60, 0)))
+    await ctx.rest()
+    expect(ctx.cached().b?.bareSize?.width).toBe(ROW.x + 60)
+  })
+
+  test('a node measured while it is selected is saved as it is when it no longer is', async () => {
+    const ctx = await setup(COLUMN)
+    const b = ctx.nodeId('b')
+    ctx.store.nodeBareSizes.delete(b)
+    await nextTick()
+    ctx.store.nodeDetailedView.set(b, true)
+    ctx.store.nodeBareSizes.set(b, ROW.add(new Vec2(90, 0)))
+    await ctx.toggle('a', true)
+    ctx.store.nodeDetailedView.set(b, false)
+    await nextTick()
+    ctx.store.nodeBareSizes.set(b, ROW)
+    await ctx.rest()
+    await ctx.rest()
+    expect(ctx.cached().b).toEqual(BARE)
+  })
+
+  test('a visualization needs no size of its own', async () => {
+    const ctx = await setup(COLUMN)
+    await ctx.show('a', true)
+    expect(ctx.cached()).toEqual({ a: BARE, b: BARE, n: BARE })
+  })
+
+  test('a size that is written lays nothing out again', async () => {
+    const ctx = await setup(COLUMN)
+    await ctx.toggle('a', true)
+    const sizes = ctx.store.sizesToCache
+    await ctx.remotely('b', (metadata) => metadata.set('cachedAppearance', { color: '#4a7fb0' }))
+    expect(ctx.store.sizesToCache).toBe(sizes)
+  })
+
   test('nothing after the graph is closed', async () => {
     const ctx = setupHomes(COLUMN)
     const { writes } = withCache(ctx)
@@ -225,6 +347,7 @@ test('two clients whose sizes differ by 5 px do not write in turn', async () => 
     await one.rest()
     await two.rest()
   }
+  two.endRun()
   const own = () =>
     [one, two].map(({ writes }) => writes.filter((origin) => origin !== 'remote').length)
   await one.toggle('a', true)
@@ -287,6 +410,7 @@ describe('the first picture', () => {
   test('with a cache that is out of date, takes the measured size at once', async () => {
     const { ctx, before, measureAll } = await reopened()
     ctx.bodySize.a = ROW
+    ctx.endRun()
     await ctx.settle(false)
     expect(ctx.drawn('b')).toEqual(before.drawn('b'))
     await measureAll()
@@ -320,6 +444,23 @@ describe('the first picture', () => {
     expect(ctx.store.areSizesKnown).toBe(isFull)
     await measureAll()
     expect(ctx.store.areSizesKnown).toBe(true)
+  })
+
+  test('nothing open: known before anything is measured', async () => {
+    const before = await setup(COLUMN)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    for (const name of HOMES_NODES) ctx.store.nodeBareSizes.delete(ctx.nodeId(name))
+    await ctx.settle(false)
+    expect(ctx.store.areSizesKnown).toBe(true)
+    await ctx.remotely('b', (metadata) =>
+      metadata.set('visualization', {
+        identifier: null,
+        visible: true,
+        width: null,
+        height: 200,
+      } as never),
+    )
+    expect(ctx.store.areSizesKnown).toBe(false)
   })
 
   test('after a change of the method, not before its own nodes are there', async () => {

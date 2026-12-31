@@ -154,9 +154,13 @@ described above, `derivedPushes` the other. What differs between the two goes in
   measured, kept in memory, and written by the first edit of the layout.
 - The sizes of open and pushed nodes are saved in `cachedAppearance`
   (`useNodeAppearanceCache`, from `graph.sizesToCache`), off the undo stack,
-  once all is measured and the sizes have stayed the same for 1 s. The first
+  once all is measured, the method has run or the user has edited the layout
+  (`graph.canSaveSizes`), and the sizes have stayed the same for 1 s. The first
   picture uses them, node by node, until each is measured. The saved view and
-  the first fit wait for `graph.areSizesKnown` (`stores/persisted.ts`).
+  the first fit wait for `graph.areSizesKnown`, for 2.5 s at most
+  (`stores/persisted.ts`).
+- What only selecting a node adds to its width is not laid out
+  (`useSizesWithoutSelection`), nor saved.
 - Tests: `homes*.test.ts` on the store (`homesHarness.ts`),
   `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
   in `homesSequences.test.ts`; run it after a change of the store's side.
