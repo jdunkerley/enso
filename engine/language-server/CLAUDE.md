@@ -68,8 +68,10 @@ saved yet; the runtime gets the merged text and the clients
 `CollaborativeBuffer`, Note [Merging An Outside Change] in `OutsideChange`).
 Whether a file was changed is decided by its contents at that moment, never by a
 time or by the order of the watcher's events, and every write of a buffer goes
-through `WriteFileIfUnchanged`. The ydoc server has the same merge
-(`app/ydoc-server/src/outsideChange.ts`), tested with the same cases
+through `WriteFileIfUnchanged`, one at a time. A buffer always has `\n` line
+ends; the file keeps its own (`LineEnds`). When the watcher lost events, every
+open buffer looks at its file (`FilesMayHaveChanged`). The ydoc server has the
+same merge (`app/ydoc-server/src/outsideChange.ts`), tested with the same cases
 (`outside-change-cases.json`); its `realEngine.test.ts` tests the two together.
 
 ## Suggestions database snapshot

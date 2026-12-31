@@ -5,9 +5,9 @@ import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
 import { computeTextChecksum } from 'ydoc-shared/languageServer'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
-import type { LanguageServerSession } from '../languageServerSession'
-import { mergeOutsideChange } from '../outsideChange'
-import { applyTextEdit, openWithGui, PROJECT_ROOT, sleep } from './sessionTestKit'
+import { ModulePersistence, type LanguageServerSession } from '../languageServerSession'
+import { withUnixLineEnds } from '../outsideChange'
+import { applyTextEdit, mergeFiles, openWithGui, PROJECT_ROOT, sleep } from './sessionTestKit'
 
 const PATH = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] }
 
@@ -18,18 +18,22 @@ const PATH = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] }
  * was changed outside, and such a change is merged into the buffer a moment after it was made.
  */
 function textServer(content: string) {
-  const AUTO_SAVE_MS = 150
   const SETTLE_MS = 20
   const state = {
     disk: content,
+    autoSaveMs: 150,
     /** The file's time: every write moves it, and so does a touch. */
     time: 0,
     /** Answers to edits are held back while set. */
     holdEdits: false,
+    /** Answers to `file/read` are held back while set. They have the contents of when it was asked. */
+    holdReads: false,
+    /** Every edit is refused while set, not for its version. */
+    refuseEdits: false,
   }
   let buffer: string | undefined
   /** What the server last read or wrote. */
-  let known = content
+  let known = withUnixLineEnds(content)
   let autoSave: ReturnType<typeof setTimeout> | undefined
   let settling: ReturnType<typeof setTimeout> | undefined
   const held: (() => void)[] = []
@@ -39,28 +43,21 @@ function textServer(content: string) {
   const notify = (method: string, params: object) =>
     channel?.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
 
+  /** The file, as the server compares it and gives it to clients. */
+  const onDisk = () => withUnixLineEnds(state.disk)
+  /** Keeps the line ends that the file has. */
   const write = (text: string) => {
-    state.disk = known = text
+    const isWindows = /\r\n/.test(state.disk) && !/[^\r]\n/.test(state.disk)
+    known = text
+    state.disk = isWindows ? text.replaceAll('\n', '\r\n') : text
     state.time += 1
   }
   const takeIn = () => {
     clearTimeout(settling)
     settling = undefined
-    if (buffer != null && state.disk !== known) {
-      const disk = splitFileContents(state.disk)
-      const base = splitFileContents(known)
-      const ours = splitFileContents(buffer)
-      const metadataChanged =
-        ours.idMapJson !== base.idMapJson || ours.metadataJson !== base.metadataJson
-      const merged =
-        buffer === known ?
-          state.disk
-        : combineFileParts({
-            ...(metadataChanged ? ours : disk),
-            code: mergeOutsideChange(base.code, disk.code, ours.code),
-          })
-      known = state.disk
-      buffer = merged
+    if (buffer != null && onDisk() !== known) {
+      buffer = mergeFiles(known, state.disk, buffer)
+      known = onDisk()
       notify('text/fileModifiedOnDisk', { path: PATH })
       if (buffer !== known) scheduleAutoSave()
     }
@@ -69,18 +66,21 @@ function textServer(content: string) {
   const save = () => {
     autoSave = undefined
     if (buffer == null) return
-    if (state.disk !== known) return takeIn()
+    if (onDisk() !== known) return takeIn()
     write(buffer)
     notify('text/autoSave', { path: PATH })
   }
   const scheduleAutoSave = () => {
     clearTimeout(autoSave)
-    autoSave = setTimeout(save, AUTO_SAVE_MS)
+    autoSave = setTimeout(save, state.autoSaveMs)
+  }
+  const settle = () => {
+    clearTimeout(settling)
+    settling = setTimeout(takeIn, SETTLE_MS)
   }
   const watcherEvent = () => {
     notify('file/event', { path: PATH, kind: 'Modified' })
-    clearTimeout(settling)
-    settling = setTimeout(takeIn, SETTLE_MS)
+    settle()
   }
 
   const handle = (method: string, params: any): { result: unknown } | { error: object } => {
@@ -100,7 +100,7 @@ function textServer(content: string) {
           },
         }
       case 'text/openFile':
-        if (buffer == null) buffer = known = state.disk
+        if (buffer == null) buffer = known = onDisk()
         return {
           result: {
             writeCapability: { method: 'text/canEdit', registerOptions: { path: PATH } },
@@ -127,6 +127,10 @@ function textServer(content: string) {
       case 'text/applyEdit': {
         const { oldVersion, newVersion, edits } = params.edit
         if (buffer == null) return { error: { code: 3001, message: 'File not opened' } }
+        if (state.refuseEdits) {
+          rejected.push(newVersion)
+          return { error: { code: 3002, message: 'Refused' } }
+        }
         if (oldVersion !== computeTextChecksum(buffer)) {
           rejected.push(newVersion)
           return { error: { code: 3003, message: 'Invalid version' } }
@@ -142,8 +146,8 @@ function textServer(content: string) {
       case 'text/save':
         if (params.currentVersion !== computeTextChecksum(buffer!))
           return { error: { code: 3003, message: 'Invalid version' } }
-        if (state.disk !== known) {
-          takeIn()
+        if (onDisk() !== known) {
+          settle()
           return { error: { code: 3005, message: 'File modified on disk' } }
         }
         clearTimeout(autoSave)
@@ -151,7 +155,7 @@ function textServer(content: string) {
         return { result: null }
       case 'text/closeFile':
         if (autoSave != null) {
-          if (state.disk !== known) takeIn()
+          if (onDisk() !== known) takeIn()
           clearTimeout(autoSave)
           autoSave = undefined
           write(buffer!)
@@ -176,7 +180,10 @@ function textServer(content: string) {
           const body = handle(message.method, message.params)
           const reply = () =>
             connected.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...body }))
-          if (message.method === 'text/applyEdit' && state.holdEdits) held.push(reply)
+          const isHeld =
+            (message.method === 'text/applyEdit' && state.holdEdits) ||
+            (message.method === 'file/read' && state.holdReads)
+          if (isHeld) held.push(reply)
           else reply()
         }
         // A client is not given the old text while newer is about to be read.
@@ -206,8 +213,9 @@ function textServer(content: string) {
       watcherEvent()
     },
     takeInNow: takeIn,
+    held: () => held.length,
     release: () => {
-      state.holdEdits = false
+      state.holdEdits = state.holdReads = false
       for (const reply of held.splice(0)) reply()
     },
   }
@@ -378,6 +386,103 @@ describe('A file that another program changes while it is open', () => {
       expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
     )
     expect(ls.code()).toBe(program('outside = 0', 'a = 1', 'typed = 2', 'end'))
+  })
+
+  test('and the outside version has no metadata and no newline at its end', async () => {
+    const { ls, type, settled } = await open(program('a = 1', 'end'))
+    type(add('one = 1'))
+    await settled(program('a = 1', 'one = 1', 'end'))
+    expect(ls.state.disk).toContain('METADATA')
+    ls.changeOutside('main =\n    a = 1\n    outside = 0')
+    await sleep(60)
+    type((code) => code.replace('    outside', '    typed = 2\n    outside'))
+    await settled('main =\n    a = 1\n    typed = 2\n    outside = 0')
+    expect(ls.rejected).toEqual([])
+  })
+
+  test('to nothing, and typing goes on', async () => {
+    const { ls, shown, type, settled } = await open(program('a = 1', 'end'))
+    ls.changeOutside('')
+    await vi.waitFor(() => expect(shown()).toBe(''))
+    type(() => program('typed = 1'))
+    await settled(program('typed = 1'))
+    type(() => '')
+    await settled('')
+  })
+
+  test('to Windows line ends: lines and positions stay where they are, and so do the line ends', async () => {
+    const { ls, gui, module, type, shown } = await open(program('a = 11', 'b = 22', 'end'))
+    const move = (x: number) => {
+      const node = [...module().root()!.children()].find((child) => child instanceof Ast.Ast)!
+      module()
+        .getVersion(node as Ast.Ast)
+        .setNodeMetadata({ position: { x, y: 0 } })
+      gui.deliver()
+    }
+    move(70)
+    await vi.waitFor(() => expect(ls.state.disk).toContain('[70,'))
+    ls.changeOutside(ls.state.disk.replace('a = 11', 'a = 12').replaceAll('\n', '\r\n'))
+    type(add('typed = 2'))
+    const expected = program('a = 12', 'b = 22', 'typed = 2', 'end')
+    await vi.waitFor(() => {
+      expect(shown()).toBe(expected)
+      const saved = splitFileContents(withUnixLineEnds(ls.state.disk))
+      expect(saved.code).toBe(expected)
+      expect(saved.metadataJson).toContain('[70,')
+    })
+    expect(ls.state.disk).not.toMatch(/[^\r]\n/)
+  })
+
+  test('again, before the first change is read to the end: the second is shown, too', async () => {
+    const { ls, shown } = await open(program('a = 1', 'end'))
+    ls.state.holdReads = true
+    ls.changeOutside(program('a = 2', 'end'))
+    await vi.waitFor(() => expect(ls.held()).toBeGreaterThan(0))
+    await sleep(50)
+    ls.changeOutsideUnseen(program('a = 3', 'end'))
+    ls.takeInNow()
+    await sleep(20)
+    ls.release()
+    await vi.waitFor(() => expect(shown()).toBe(program('a = 3', 'end')))
+  })
+
+  test('unseen before a version is saved, with no other save near: the version has both', async () => {
+    const { ls, gui, type } = await open(program('a = 1', 'end'))
+    ls.state.autoSaveMs = 60_000
+    type(add('typed = 2'))
+    await sleep(10)
+    ls.changeOutsideUnseen(program('outside = 0', 'a = 1', 'end'))
+    gui.flush('saved')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
+    )
+    expect(ls.code()).toBe(program('outside = 0', 'a = 1', 'typed = 2', 'end'))
+  })
+
+  test('an edit that is refused again and again stays, and is sent when something changes', async () => {
+    const { ls, gui, shown, type, settled } = await open(program('a = 1', 'end'))
+    ls.state.refuseEdits = true
+    type(add('typed = 1'))
+    const { MAX_REJECTIONS } = ModulePersistence
+    await vi.waitFor(() => expect(ls.rejected).toHaveLength(MAX_REJECTIONS))
+    await sleep(100)
+    expect(ls.rejected).toHaveLength(MAX_REJECTIONS)
+    expect(shown()).toBe(program('a = 1', 'typed = 1', 'end'))
+    // No version is reported as saved without it.
+    gui.flush('refused')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([
+        { type: 'flushed', id: 'refused', ok: false, error: expect.stringContaining('written') },
+      ]),
+    )
+    expect(ls.rejected).toHaveLength(2 * MAX_REJECTIONS)
+    ls.state.refuseEdits = false
+    ls.changeOutside(program('outside = 0', 'a = 1', 'end'))
+    await settled(program('outside = 0', 'a = 1', 'typed = 1', 'end'))
+    gui.flush('saved')
+    await vi.waitFor(() =>
+      expect(gui.answers).toContainEqual({ type: 'flushed', id: 'saved', ok: true }),
+    )
   })
 
   test('keeps a node where it was moved, and takes the file’s positions of the others', async () => {

@@ -1,10 +1,14 @@
 package org.enso.languageserver.text
 
+import org.enso.languageserver.filemanager.FileSystemFailure
 import java.io.File
 import org.enso.text.{ContentBasedVersioning, ContentVersion}
 import org.enso.text.buffer.Rope
 import org.enso.text.editing.model.Position
 import org.enso.text.editing.model.Range
+
+import java.util.UUID
+import scala.concurrent.duration.Deadline
 
 /** A buffer state representation.
   *
@@ -52,16 +56,41 @@ case class Buffer(
   def withContentsOnDisk(contentsOnDisk: String): Buffer =
     copy(fileWithMetadata =
       fileWithMetadata.copy(
-        contentsOnDisk   = Some(contentsOnDisk),
-        unconfirmedWrite = None
+        contentsOnDisk = Some(contentsOnDisk),
+        // One that is under way may still change the file.
+        openWrite = fileWithMetadata.openWrite.filter(_.isUnderWay)
       )
     )
 
   /** Create a buffer whose contents are being written to its file. */
-  def withWriteStarted: Buffer =
+  def withWriteStarted(id: UUID): Buffer =
     copy(fileWithMetadata =
-      fileWithMetadata.copy(unconfirmedWrite = Some(contents.toString))
+      fileWithMetadata.copy(openWrite =
+        Some(OpenWrite(id, contents.toString, Deadline.now))
+      )
     )
+
+  /** Create a buffer whose open write was answered.
+    *
+    * @param result a failure, or whether the file was written
+    */
+  def withWriteAnswered(result: Either[FileSystemFailure, Boolean]): Buffer = {
+    val answered = fileWithMetadata.openWrite.map(_.copy(isUnderWay = false))
+    copy(fileWithMetadata = result match {
+      case Right(true) =>
+        fileWithMetadata.copy(
+          contentsOnDisk = answered.map(_.contents),
+          openWrite      = None
+        )
+      case Right(false) => fileWithMetadata.copy(openWrite = None)
+      // A part of it may have been written.
+      case Left(_) => fileWithMetadata.copy(openWrite = answered)
+    })
+  }
+
+  /** The write that has not been answered yet. */
+  def writeUnderWay: Option[OpenWrite] =
+    fileWithMetadata.openWrite.filter(_.isUnderWay)
 
   /** Whether the file does not have the contents of the buffer. */
   def hasUnsavedEdits: Boolean =

@@ -18,7 +18,8 @@ class OutsideChangeSpec extends AnyWordSpec with Matchers {
     base: String,
     file: String,
     ours: String,
-    merged: String
+    merged: String,
+    maxPairs: Option[Long]
   )
 
   private val cases: Vector[Case] = {
@@ -34,7 +35,12 @@ class OutsideChangeSpec extends AnyWordSpec with Matchers {
   "OutsideChange.merge" should {
     cases.foreach { it =>
       s"merge: ${it.name}" in {
-        OutsideChange.merge(it.base, it.file, it.ours) shouldEqual it.merged
+        val merged = it.maxPairs match {
+          case Some(maxPairs) =>
+            OutsideChange.merge(it.base, it.file, it.ours, maxPairs)
+          case None => OutsideChange.merge(it.base, it.file, it.ours)
+        }
+        merged shouldEqual it.merged
       }
     }
 
@@ -60,7 +66,25 @@ class OutsideChangeSpec extends AnyWordSpec with Matchers {
       ) shouldEqual "f = 1\ng = 2" + metadata("buffer")
     }
 
-    "merge long files" in {
+    "merge a long file that both sides changed far apart" in {
+      val base = (0 until 2105).toVector
+        .map(i => if (i % 5 == 0) "" else s"    line $i")
+      def change(changes: Map[Int, Vector[String]]) =
+        base.zipWithIndex
+          .flatMap { case (line, i) => changes.getOrElse(i, Vector(line)) }
+          .mkString("\n")
+      val disk =
+        Map(1 -> Vector("disk 1"), 1001 -> Vector(), 2103 -> Vector("disk 2"))
+      val buffer =
+        Map(2 -> Vector("our 1"), 503 -> Vector(), 2102 -> Vector("our 2"))
+      OutsideChange.merge(
+        base.mkString("\n"),
+        change(disk),
+        change(buffer)
+      ) shouldEqual change(disk ++ buffer)
+    }
+
+    "merge long files that have no line in common" in {
       val base   = (1 to 5000).map(i => s"line $i").toVector
       val disk   = base.map(line => s"$line changed")
       val buffer = base.updated(2500, "typed")

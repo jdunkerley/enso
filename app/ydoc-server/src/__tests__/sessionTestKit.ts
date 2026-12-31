@@ -2,6 +2,7 @@
 import { expect, vi } from 'vitest'
 import { YjsChannel as Channel, type YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
+import { combineFileParts, splitFileContents, type EnsoFileParts } from 'ydoc-shared/ensoFile'
 import {
   encodeControlMessage,
   moduleState,
@@ -11,6 +12,7 @@ import {
 } from 'ydoc-shared/ydocControl'
 import * as Y from 'yjs'
 import { LanguageServerSession } from '../languageServerSession'
+import { mergeOutsideChange, withUnixLineEnds } from '../outsideChange'
 import type { JavaByteBufferClass } from '../YjsBinaryChannel'
 
 // Polyfill DOM event types that are missing from some Node.js versions.
@@ -55,6 +57,19 @@ export function applyTextEdit(
 interface LsPosition {
   line: number
   character: number
+}
+
+/** The merge of whole files, as `OutsideChange.merge` in the Language Server does it. */
+export function mergeFiles(base: string, disk: string, buffer: string, maxPairs?: number): string {
+  const [baseParts, diskParts, ours] = [base, disk, buffer].map((text) =>
+    splitFileContents(withUnixLineEnds(text)),
+  ) as [EnsoFileParts, EnsoFileParts, EnsoFileParts]
+  const isMetadataOurs =
+    ours.idMapJson !== baseParts.idMapJson || ours.metadataJson !== baseParts.metadataJson
+  return combineFileParts({
+    ...(isMetadataOurs ? ours : diskParts),
+    code: mergeOutsideChange(baseParts.code, diskParts.code, ours.code, maxPairs),
+  })
 }
 
 /**

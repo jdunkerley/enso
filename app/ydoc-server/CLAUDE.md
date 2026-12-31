@@ -97,12 +97,14 @@ This server:
   `text/fileModifiedOnDisk`; `file/read` then gives the merged text, and an edit
   of the version before is refused. This server reads the file again, merges
   that with the edits the Language Server refused or never got, and sends them
-  once more (Note [A Rejected Edit Is Sent Again]). An edit that the GUI made
-  before the change reached it is concurrent with it, and Yjs keeps only one of
-  two concurrent edits of a block: such an edit is found and merged as text
-  (Note [Edits Made Before The GUI Got A Change]; #1079 is open for edits that
-  are concurrent for any other reason). The merge (`mergeOutsideChange`) is the
-  same as `OutsideChange.scala`'s, and both are tested with the cases in
+  once more (Note [A Rejected Edit Is Sent Again]). An edit that is refused
+  `MAX_REJECTIONS` times in a row stays here and in the GUI, and is sent again
+  when something changes. An edit that the GUI made before the change reached it
+  is concurrent with it, and Yjs keeps only one of two concurrent edits of a
+  block: such an edit is found and merged as text (Note [Edits Made Before The
+  GUI Got A Change]; #1079 is open for edits that are concurrent for any other
+  reason). The merge (`mergeOutsideChange`) is the same as
+  `OutsideChange.scala`'s, and both are tested with the cases in
   `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
   change them together.
 - **A stand-in for the Language Server must check versions and answer
@@ -281,21 +283,17 @@ each module, `ModulePersistence.flush`:
    proves the GUI's last edit arrived over the module's own socket;
 2. waits until those edits reached the Language Server (`updatesToApply` empty,
    state `Synchronized`);
-3. checks the disk time: the file's `lastModifiedTime` must equal the one the
-   session recorded after its last open, reload, `text/autoSave` or own save. A
-   mismatch is checked again after `DISK_RECHECK_MS` (500 ms, or less near the
-   deadline), so an auto-save already on its way is not an outside change. The
-   Language Server looks at the file as well, and refuses a `text/save` that
-   would go over an outside change (`FileModifiedOnDiskError`, 3005);
-4. waits for sync again (edits made during the check), reads `syncedVersion` and
-   sends `text/save` in the same tick. The session holds the write lock and no
-   edit of its own is then in flight, so the lock and version checks pass unless
-   the Language Server's buffer changed by some other route.
+3. sends once more what the Language Server has refused before, if anything, and
+   refuses if it is refused again: a version is never reported as saved without
+   an edit that the GUI shows;
+4. reads `syncedVersion` and sends `text/save` in the same tick. The Language
+   Server compares the file with what it last read or wrote, and writes nothing
+   over another program's change (`FileModifiedOnDiskError`, 3005). Then, and if
+   the version is not the buffer's any more, the flush reads the file again
+   (`file/read` waits until the change is merged) and tries once more, before
+   the same deadline.
 
-It refuses if one of the module's edits was given up while it waited
-(`droppedEdits`), after `MAX_REJECTIONS` rejections in a row: the module then
-takes over the file and ends up `Synchronized` again, with the edit gone. Any
-refusal writes nothing, so the Language Server's pending auto-save stays in
+A refusal writes nothing, so the Language Server's pending auto-save stays in
 place. A `text/save` that fails is reported and tried once more after
 `SAVE_RETRY_MS` (6 s, the engine's auto-save delay), unless the module has moved
 on; one that times out is not retried, since it may still be carried out.

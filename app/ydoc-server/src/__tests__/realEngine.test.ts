@@ -87,7 +87,9 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
   let rpc: WebSocket
 
   const file = (name: string) => path.join(src, `${name}.enso`)
-  const codeOnDisk = (name = 'Main') => splitFileContents(fs.readFileSync(file(name), 'utf8')).code
+  /** Without a difference between line ends. */
+  const codeOnDisk = (name = 'Main') =>
+    splitFileContents(fs.readFileSync(file(name), 'utf8').replaceAll('\r\n', '\n')).code
   const program = (...lines: string[]) =>
     `from Standard.Base import all\n\nmain =\n${lines.map((line) => `    ${line}\n`).join('')}`
 
@@ -259,23 +261,33 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
       },
       { timeout: 30_000 },
     )
+    const expression = (code: string) => {
+      let found: Ast.MutableAst | undefined
+      const module = new Ast.MutableModule(modules.get('Main')!)
+      Ast.visitRecursive(module.root()!, (ast) => {
+        if (ast.code() === code) found = module.getVersion(ast)
+      })
+      return found!
+    }
     const flusher = createModuleFlusher(index, () => modules.values())
     return {
       text,
+      setText: (code: string) => new Ast.MutableModule(modules.get('Main')!).syncToCode(code),
       /** Type `line` above the last line of the module. */
       type: (line: string, name = 'Main') => {
-        const lines = text(name)!.trimEnd().split('\n')
-        lines.splice(-1, 0, `    ${line}`)
-        new Ast.MutableModule(modules.get(name)!).syncToCode(`${lines.join('\n')}\n`)
+        const code = text(name)!
+        const lines = code.split('\n')
+        lines.splice(code.endsWith('\n') ? -2 : -1, 0, `    ${line}`)
+        new Ast.MutableModule(modules.get(name)!).syncToCode(lines.join('\n'))
       },
       /** The id that the engine knows the expression with this code by. */
-      expressionId: (code: string, name = 'Main') => {
-        let id: string | undefined
-        Ast.visitRecursive(new Ast.MutableModule(modules.get(name)!).root()!, (ast) => {
-          if (ast.code() === code) id = ast.externalId
-        })
-        return id!
+      expressionId: (code: string) => expression(code).externalId,
+      /** Move the node with this expression. */
+      move: (code: string, x: number) => {
+        const node = expression(code)
+        node.module.getVersion(node).setNodeMetadata({ position: { x, y: 0 } })
       },
+      positionOf: (code: string) => expression(code).nodeMetadata.get('position')?.x,
       saveVersion: () => flusher.flush(),
       close: async () => {
         flusher.close()
@@ -300,6 +312,24 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
     fs.writeFileSync(file(name), fs.readFileSync(file(name), 'utf8').replace(from, to))
 
   const LAST = 'IO.println "end"'
+
+  /** Runs git in the project, which is no repository before. */
+  const gitIn =
+    (autocrlf: string) =>
+    (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=test',
+          '-c',
+          'user.email=test@localhost',
+          '-c',
+          `core.autocrlf=${autocrlf}`,
+          ...args,
+        ],
+        { cwd: root, stdio: 'pipe' },
+      )
 
   /** What of `lines` is in the file, for the report. */
   const report = (what: string, lines: string[], code = codeOnDisk()) =>
@@ -421,22 +451,68 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
     expect(codeOnDisk()).toBe(program('a = 1', 'outside1 = 1', 'typed1 = 1', LAST))
   })
 
+  test('replaced by a file without metadata or a last newline', { timeout: 60_000 }, async () => {
+    const { type, text } = await open('a = 1', LAST)
+    type('typed1 = 1')
+    await sleep(SAVED_MS)
+    fs.writeFileSync(file('Main'), program('a = 1', 'outside1 = 1', LAST).trimEnd())
+    await sleep(1_500)
+    // `text` has no last newline then: it is typed inside of the last line but one.
+    type('typed2 = 2')
+    await sleep(SAVED_MS)
+    report('no metadata, no last newline', ['outside1', 'typed2'])
+    expect(codeOnDisk()).toBe(program('a = 1', 'outside1 = 1', 'typed2 = 2', LAST).trimEnd())
+    expect(text()).toBe(codeOnDisk())
+  })
+
+  test('emptied, and typed on', { timeout: 60_000 }, async () => {
+    const { text, setText } = await open('a = 1', LAST)
+    fs.writeFileSync(file('Main'), '')
+    await vi.waitFor(() => expect(text()).toBe(''), { timeout: 5_000 }).catch(() => {})
+    setText(program('typed1 = 1', LAST))
+    await sleep(SAVED_MS)
+    report('emptied', ['typed1'])
+    expect(codeOnDisk()).toBe(program('typed1 = 1', LAST))
+  })
+
+  test('a checkout with Windows line ends', { timeout: 90_000 }, async () => {
+    const { type, text, move, positionOf } = await open('a = 11', 'b = 22', LAST)
+    move('22', 700)
+    await sleep(SAVED_MS)
+    const git = gitIn('true')
+    git('init', '-q')
+    git('checkout', '-q', '-b', 'windows')
+    git('add', 'src/Main.enso')
+    git('commit', '-q', '-m', 'mine')
+    git('checkout', '-q', '-b', 'windows-other')
+    changeOutside('    a = 11\n', '    a = 11\n    branch = 7\n')
+    git('commit', '-q', '-a', '-m', 'other')
+    git('checkout', '-q', 'windows')
+    await sleep(1_500)
+    type('typed1 = 1')
+    await sleep(300)
+    git('checkout', '-q', 'windows-other')
+    await sleep(1_500)
+    type('typed2 = 2')
+    await sleep(SAVED_MS)
+    report('Windows line ends', ['typed1', 'branch = 7', 'typed2'])
+    const contents = fs.readFileSync(file('Main'), 'utf8')
+    console.info(
+      `RESULT Windows line ends: position ${positionOf('22') === 700 ? 'kept' : 'LOST'}, ` +
+        `line ends ${/[^\r]\n/.test(contents) ? 'CHANGED' : 'kept'}`,
+    )
+    fs.rmSync(path.join(root, '.git'), { recursive: true, force: true })
+    expect(codeOnDisk()).toBe(
+      program('a = 11', 'branch = 7', 'b = 22', 'typed1 = 1', 'typed2 = 2', LAST),
+    )
+    expect(text()).toBe(codeOnDisk())
+    expect(positionOf('22')).toBe(700)
+    expect(contents).toMatch(/\r\n/)
+    expect(contents).not.toMatch(/[^\r]\n/)
+  })
+
   test('a `git checkout` that changes several files', { timeout: 90_000 }, async () => {
     const names = ['Main', 'Lib', 'Other']
-    const git = (...args: string[]) =>
-      execFileSync(
-        'git',
-        [
-          '-c',
-          'user.name=test',
-          '-c',
-          'user.email=test@localhost',
-          '-c',
-          'core.autocrlf=false',
-          ...args,
-        ],
-        { cwd: root, stdio: 'pipe' },
-      )
     const library = (...lines: string[]) =>
       `from Standard.Base import all\n\nwork =\n${lines.map((line) => `    ${line}\n`).join('')}`
     const contents = (extra: string[]) => {
@@ -444,6 +520,7 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
       for (const name of names.slice(1))
         fs.writeFileSync(file(name), library('a = 1', ...extra, `"${name}"`))
     }
+    const git = gitIn('false')
     git('init', '-q')
     git('checkout', '-q', '-b', 'other')
     contents(['branch = 7'])

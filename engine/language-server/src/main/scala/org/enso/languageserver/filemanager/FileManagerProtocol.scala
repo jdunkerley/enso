@@ -1,6 +1,7 @@
 package org.enso.languageserver.filemanager
 
 import java.io.File
+import java.util.UUID
 
 object FileManagerProtocol {
 
@@ -49,23 +50,27 @@ object FileManagerProtocol {
     * not the modification times: a time can be too coarse, moved back, or changed
     * without a change of the file.
     *
+    * The answer comes when the write has ended, however long that takes.
+    *
+    * @param id tells the answer from those to other requests
     * @param path a path to a file
-    * @param isExpected whether the file may have these contents, `None` being a
-    * file that does not exist
-    * @param content a textual content
+    * @param replace what to write over these contents of the file (`None` being a
+    * file that does not exist), or `None` to leave the file alone
     */
   case class WriteFileIfUnchanged(
+    id: UUID,
     path: Path,
-    isExpected: Option[String] => Boolean,
-    content: String
+    replace: Option[String] => Option[String]
   )
 
   /** Signals the result of [[WriteFileIfUnchanged]].
     *
+    * @param id the id of the request
     * @param result either file system failure, or whether the file was written;
     * it was not if its contents are not the expected ones
     */
   case class WriteFileIfUnchangedResult(
+    id: UUID,
     result: Either[FileSystemFailure, Boolean]
   )
 

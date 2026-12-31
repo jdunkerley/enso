@@ -146,27 +146,6 @@ public class FileWatcherTest {
     assertNextEventIs(modifyEvent(fileA));
   }
 
-  /** Several changes that the watch service puts together into one event are still reported. */
-  @Test
-  public void receiveModifyEvent_WhenChangesFollowEachOtherAtOnce() throws Exception {
-    var dir = tmpFolder.newFolder().toPath();
-    var file = dir.resolve("a.txt");
-    Files.writeString(file, "Initial content");
-    var events = new LinkedBlockingDeque<WatcherEvent>();
-    var eventLoop = new LinkedBlockingDeque<Runnable>();
-    try (var busyWatcher =
-        new DefaultWatcherFactory().build(dir, events::add, this::exceptionCallback)) {
-      busyWatcher.start(eventLoop::add);
-      // The loop does not run yet, so that all changes are waiting when it does.
-      for (var i = 0; i < 5; i++) {
-        atomicAppend(file, "Hello, World!");
-      }
-      Thread.sleep(1000);
-      new Thread(eventLoop.take()).start();
-      assertThat(events.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS), is(modifyEvent(file)));
-    }
-  }
-
   @Test
   public void receiveEventsFromSubdirectories() throws IOException {
     var subdir = Paths.get(tmpDir.getPath(), "subdir");

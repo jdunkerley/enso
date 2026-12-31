@@ -1,6 +1,6 @@
 package org.enso.languageserver.text
 
-import akka.actor.{Actor, ActorRef, Props, Terminated}
+import akka.actor.{Actor, ActorRef, PoisonPill, Props, Terminated}
 import com.typesafe.scalalogging.LazyLogging
 import org.enso.languageserver.boot.TimingsConfig
 import org.enso.languageserver.capability.CapabilityProtocol.{
@@ -14,6 +14,7 @@ import org.enso.languageserver.filemanager.{
   ContentRootManager,
   FileEvent,
   FileEventKinds,
+  FilesMayHaveChanged,
   Path
 }
 import org.enso.languageserver.monitoring.MonitoringProtocol.{Ping, Pong}
@@ -88,6 +89,7 @@ class BufferRegistry(
     super.preStart()
 
     context.system.eventStream.subscribe(self, classOf[FileEvent])
+    context.system.eventStream.subscribe(self, FilesMayHaveChanged.getClass)
     context.system.eventStream.subscribe(self, classOf[Api.FileEdit])
   }
 
@@ -143,6 +145,8 @@ class BufferRegistry(
 
     case CollaborativeBuffer.BufferStopped =>
       context.become(running(registry.filter(_._2 != sender())))
+      // Now it gets nothing more from here, and it has sent back all that it got.
+      sender() ! PoisonPill
 
     case Terminated(bufferRef) =>
       context.become(running(registry.filter(_._2 != bufferRef)))
@@ -195,6 +199,9 @@ class BufferRegistry(
           buffer ! msg
         }
       }
+
+    case FilesMayHaveChanged =>
+      registry.values.foreach(_ ! FilesMayHaveChanged)
 
     case msg: Api.FileEdit =>
       contentRootManager

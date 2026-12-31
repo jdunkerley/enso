@@ -109,6 +109,64 @@
     "base": "main =\n    a = 1\n    b = 2",
     "file": "main =\r\n    a = 1\r\n    b = 2",
     "ours": "main =\n    a = 1\n    b = 3",
-    "merged": "main =\r\n    a = 1\r\n    b = 3"
+    "merged": "main =\n    a = 1\n    b = 3"
+  },
+  {
+    "name": "Windows line ends in the file, which has metadata",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "file": "main =\r\n    a = 10\r\n    b = 2\r\n    c = 3\r\n    c\r\n\r\n\r\n\r\n#### METADATA ####\r\n[]\r\n{\"ide\":{\"node\":{\"file\":1}}}",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"file\":1}}}"
+  },
+  {
+    "name": "Windows line ends in the base and in ours, which has other metadata",
+    "base": "main =\r\n    a = 1\r\n    b = 2\r\n    c = 3\r\n    c\r\n\r\n\r\n\r\n#### METADATA ####\r\n[]\r\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "ours": "main =\r\n    a = 1\r\n    b = 2\r\n    c = 30\r\n    c\r\n\r\n\r\n\r\n#### METADATA ####\r\n[]\r\n{\"ide\":{\"node\":{\"ours\":1}}}",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"ours\":1}}}"
+  },
+  {
+    "name": "only the line ends of the file changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "file": "main =\r\n    a = 1\r\n    b = 2\r\n    c = 3\r\n    c\r\n\r\n\r\n\r\n#### METADATA ####\r\n[]\r\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"ours\":1}}}",
+    "merged": "main =\n    a = 1\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"ours\":1}}}"
+  },
+  {
+    "name": "both kinds of line ends in the file",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "file": "main =\r\n    a = 10\n    b = 2\r\n    c = 3\n    c\r\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}"
+  },
+  {
+    "name": "a comment that starts like the metadata marker",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"file\":1}}}",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"x\":1}}}",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 30\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n\n\n\n#### METADATA ####\n[]\n{\"ide\":{\"node\":{\"file\":1}}}"
+  },
+  {
+    "name": "a comment that starts like the metadata marker, and no metadata",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = x\n",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = 2\n",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 3\n    c\n\n\n\n#### METADATA #### notes\nf x = 2\n"
+  },
+  {
+    "name": "too many lines to compare: the lines that are there once lead",
+    "base": "main =\n    a = 1\n    x\n    b = 2\n    x\n    c = 3\n    x\n    d = 4\n    x\n    e = 5",
+    "file": "main =\n    a = 10\n    x\n    b = 2\n    x\n    x\n    d = 4\n    x\n    e = 5",
+    "ours": "main =\n    a = 1\n    x\n    b = 20\n    x\n    c = 3\n    x\n    d = 4\n    x\n    e = 50",
+    "merged": "main =\n    a = 10\n    x\n    b = 20\n    x\n    x\n    d = 4\n    x\n    e = 50",
+    "maxPairs": 4
+  },
+  {
+    "name": "too many lines to compare, some of them in another order",
+    "base": "a\nb\nc\nd\ne\nf\ng\nh",
+    "file": "x\nb\nc\ne\nf\nd\ng\ny",
+    "ours": "a\nb\nc\nd\ne\nf\nour\ng\nh",
+    "merged": "x\nb\nc\ne\nf\nd\nour\ng\ny",
+    "maxPairs": 4
   }
 ]

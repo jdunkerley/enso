@@ -1,6 +1,14 @@
 package org.enso.languageserver.text
 
-import akka.actor.{Actor, ActorIdentity, ActorRef, ActorSystem, Identify, Props}
+import akka.actor.{
+  Actor,
+  ActorIdentity,
+  ActorRef,
+  ActorSystem,
+  Identify,
+  PoisonPill,
+  Props
+}
 import akka.testkit.{ImplicitSender, TestKit, TestProbe}
 import org.apache.commons.io.FileUtils
 import org.enso.languageserver.boot.{StartupConfig, TimingsConfig}
@@ -10,6 +18,7 @@ import org.enso.languageserver.effect.{ExecutionContextRuntime, ZioExec}
 import org.enso.languageserver.event.JsonSessionTerminated
 import org.enso.languageserver.filemanager.{FileEvent => DiskFileEvent, _}
 import org.enso.languageserver.session.JsonSession
+import org.enso.filewatcher.{Watcher, WatcherFactory}
 import org.enso.languageserver.text.TextProtocol._
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.runner.common.ProfilingConfig
@@ -24,7 +33,8 @@ import org.slf4j.LoggerFactory
 import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path => JPath}
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.{CompletableFuture, Executor, Executors, TimeUnit}
+import java.util.function.Consumer
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration._
 
@@ -61,11 +71,13 @@ class CollaborativeBufferSpec
 
     "be merged with edits that are not saved yet, and those are saved" in withFile {
       t =>
+        t.blockWrites = true
         t.edit(t.client, "typed\n")
         t.changeOutside("original\noutside")
         t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
-        t.read() shouldEqual Some("typed\noriginal\noutside")
         t.onDisk shouldEqual "original\noutside"
+        t.unblockWrites()
+        t.read() shouldEqual Some("typed\noriginal\noutside")
         t.controller(t.client).expectMsg(FileAutoSaved(t.path))
         t.onDisk shouldEqual "typed\noriginal\noutside"
     }
@@ -128,6 +140,32 @@ class CollaborativeBufferSpec
       t.edit(t.client, "typed\n")
       t.close(t.client)
       t.onDisk shouldEqual "typed\noriginal\noutside"
+    }
+
+    "be merged with Windows line ends, which it keeps" in withFile { t =>
+      t.edit(t.client, "typed\n")
+      t.changeOutside("original\r\noutside\r\n")
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.read() shouldEqual Some("typed\noriginal\noutside\n")
+      t.runtimeEdits() shouldEqual List("typed\noriginal\noutside\n")
+      t.controller(t.client).expectMsg(FileAutoSaved(t.path))
+      t.onDisk shouldEqual "typed\r\noriginal\r\noutside\r\n"
+    }
+
+    "be no change when only its line ends are others" in withFile { t =>
+      t.changeOutside("original\noutside")
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.changeOutside("original\r\noutside")
+      t.expectNoTakeIn()
+      t.read() shouldEqual Some("original\noutside")
+      t.onDisk shouldEqual "original\r\noutside"
+    }
+
+    "be found when the watcher lost its event" in withFile { t =>
+      t.writeOutside("outside")
+      t.loseWatcherEvents()
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.read() shouldEqual Some("outside")
     }
 
     "be read again when it is still being written" in withFile { t =>
@@ -276,6 +314,72 @@ class CollaborativeBufferSpec
     }
   }
 
+  "A file with Windows line ends" should {
+
+    "be open with others, and keep them" in withFile { t =>
+      t.close(t.client)
+      t.writeOutside("original\r\nsecond")
+      t.open(t.client) shouldEqual "original\nsecond"
+      t.text = "original\nsecond"
+      t.edit(t.client, "typed\n")
+      t.close(t.client)
+      t.onDisk shouldEqual "typed\r\noriginal\r\nsecond"
+    }
+  }
+
+  "A request that reaches a buffer after it stopped" should {
+
+    "go back to the registry" in withFile { t =>
+      val registry = TestProbe()
+      val buffer   = registry.childActorOf(t.bufferProps)
+      registry.send(buffer, OpenFile(t.client, t.path))
+      t.confirmOpening()
+      registry.expectMsgType[OpenFileResponse](5.seconds)
+      registry.send(buffer, CloseFile(t.client.clientId, t.path))
+      registry.expectMsg(CollaborativeBuffer.BufferStopped)
+      registry.expectMsg(FileClosed)
+      val request = OpenFile(t.newClient(), t.path)
+      val asker   = TestProbe()
+      buffer.tell(request, asker.ref)
+      registry.expectMsg(request)
+      registry.lastSender shouldEqual asker.ref
+      registry.watch(buffer)
+      registry.send(buffer, PoisonPill)
+      registry.expectTerminated(buffer)
+    }
+  }
+
+  "A write whose answer comes too late" should {
+
+    "not be taken for the next one, which waits for it" in withFile { t =>
+      t.edit(t.client, "one\n")
+      t.holdWrites = true
+      t.autoSave(t.client)
+      awaitAssert(t.onDisk shouldEqual "one\noriginal")
+      // the buffer gives up waiting
+      t.edit(t.client, "two\n")
+      t.requestSave(t.client) shouldEqual SaveFailed(OperationTimeout)
+      t.onDisk shouldEqual "one\noriginal"
+      t.releaseWrites()
+      t.controller(t.client).expectMsg(FileAutoSaved(t.path))
+      t.onDisk shouldEqual "two\none\noriginal"
+      t.runtimeEdits() shouldEqual Nil
+    }
+
+    "end the time in which a part of it counts as its own" in withFile { t =>
+      t.edit(t.client, "one\n")
+      t.holdWrites = true
+      t.autoSave(t.client)
+      awaitAssert(t.onDisk shouldEqual "one\noriginal")
+      Thread.sleep(1200)
+      t.releaseWrites()
+      t.read() shouldEqual Some("one\noriginal")
+      t.changeOutside("one")
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.read() shouldEqual Some("one")
+    }
+  }
+
   "A write whose answer does not come" should {
 
     "not be taken for an outside change" in withFile { t =>
@@ -307,6 +411,8 @@ class CollaborativeBufferSpec
     }
   }
 
+  private case object ReleaseWrites
+
   private class Fixture(root: JPath) {
     private val rootId = UUID.randomUUID()
     private val config = Config(
@@ -335,30 +441,64 @@ class CollaborativeBufferSpec
     /** The answers of writes are not passed on while set. */
     @volatile var holdWrites = false
 
+    /** Writes do not begin while set. */
+    @volatile var blockWrites = false
+
     /** Between the buffer and the file manager. */
     private val fileManager = system.actorOf(Props(new Actor {
-      private var asker: ActorRef = _
+      private var asker: ActorRef      = _
+      private var held: Vector[Any]    = Vector.empty
+      private var blocked: Vector[Any] = Vector.empty
       override def receive: Receive = {
-        case _: FileManagerProtocol.WriteFileIfUnchangedResult if holdWrites =>
-        case it if sender() == realFileManager                               => asker ! it
+        case ReleaseWrites =>
+          held.foreach(asker ! _)
+          held = Vector.empty
+          blocked.foreach(realFileManager ! _)
+          blocked = Vector.empty
+        case it: FileManagerProtocol.WriteFileIfUnchangedResult if holdWrites =>
+          held :+= it
+        case it: FileManagerProtocol.WriteFileIfUnchanged if blockWrites =>
+          asker = sender()
+          blocked :+= it
+        case it if sender() == realFileManager => asker ! it
         case it =>
           asker = sender()
           realFileManager ! it
       }
     }))
 
+    /** Passes the held answers on. */
+    def releaseWrites(): Unit = {
+      holdWrites = false
+      fileManager ! ReleaseWrites
+    }
+
+    def unblockWrites(): Unit = {
+      blockWrites = false
+      fileManager ! ReleaseWrites
+    }
+
     val path: Path  = Path(rootId, Vector("foo.txt"))
     val file: JPath = root.resolve("foo.txt")
     Files.writeString(file, "original")
+
+    private val timings =
+      new TimingsConfig(1.second).withAutoSave(700.millis)
 
     val registry: ActorRef = system.actorOf(
       BufferRegistry.props(
         fileManager,
         runtime.ref,
         roots,
-        new TimingsConfig(1.second).withAutoSave(700.millis)
+        timings
       )(Sha3_224VersionCalculator)
     )
+
+    /** A buffer without this registry. */
+    def bufferProps: Props =
+      CollaborativeBuffer.props(path, fileManager, runtime.ref, timings)(
+        Sha3_224VersionCalculator
+      )
 
     /** The text of the buffer, as the client knows it. */
     var text: String = "original"
@@ -480,6 +620,41 @@ class CollaborativeBufferSpec
       system.eventStream.publish(
         DiskFileEvent(path, FileEventKinds.Modified, Left(FileNotFound))
       )
+
+    /** The file watcher reports that it lost events. */
+    def loseWatcherEvents(): Unit = {
+      val report = new CompletableFuture[Consumer[Watcher.WatcherEvent]]
+      val factory = new WatcherFactory {
+        override def build(
+          root: JPath,
+          onEvent: Consumer[Watcher.WatcherEvent],
+          onError: Consumer[Watcher.WatcherError]
+        ): Watcher = new Watcher {
+          override def start(executor: Executor): Unit =
+            report.complete(onEvent): Unit
+          override def close(): Unit = ()
+        }
+      }
+      val watcher = system.actorOf(
+        PathWatcher.props(
+          PathWatcherConfig(),
+          roots,
+          factory,
+          fileSystem,
+          zioExec
+        )
+      )
+      watcher ! PathWatcherProtocol.WatchPath(
+        Path(rootId, Vector()),
+        Set.empty[ActorRef]
+      )
+      expectMsg(CapabilityAcquired)
+      // It takes events a moment after it answered.
+      Thread.sleep(300)
+      report
+        .get(5, TimeUnit.SECONDS)
+        .accept(new Watcher.WatcherEvent(root, Watcher.EventType.OVERFLOW))
+    }
 
     def changeOutside(text: String): Unit = {
       writeOutside(text)
