@@ -1023,7 +1023,7 @@ async function differingAt(
   staged: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   const newPlace = await repoRelative(repoRoot, movedTo)
-  const inside = newPlace !== '..' && !newPlace.startsWith('../') && !path.isAbsolute(newPlace)
+  const inside = isInRepository(newPlace)
   const there: { readonly file: string; readonly at: string }[] = []
   const changed: string[] = []
   for (const file of staged.keys()) {
@@ -1364,7 +1364,27 @@ async function exposedByRestoring(
       })
       return new Set(split(output))
     }
-    const stillIgnored = await ignoredBy(candidates, [])
+    // The user's own excludes file is read where it is now: a relative one git would look for in
+    // this folder. It answers only if the restore leaves it as it is. Inside the project that is an
+    // ignored file the version does not have: a tracked one, or one the save before the restore
+    // takes, is rewritten or removed. Unset, git exits 1.
+    const own = (await run(['config', '--path', 'core.excludesFile']).catch(() => '')).trim()
+    let ownRules: readonly string[] = []
+    if (own !== '') {
+      const at = path.resolve(repoRoot, own)
+      const kept = new Set(ignored.filter((file) => !inVersion.has(fold(file))).map(fold))
+      const changed = (file: string) =>
+        (relative === '.' ? isInRepository(file) : fold(file).startsWith(fold(prefix))) &&
+        !kept.has(fold(file))
+      // As named, and where links lead: the restore may rewrite either.
+      const places = [
+        path.relative(repoRoot, at).split(path.sep).join('/'),
+        await repoRelative(repoRoot, at),
+      ]
+      const read = places.some(changed) ? path.join(rules, 'none') : at
+      ownRules = ['-c', `core.excludesFile=${read}`]
+    }
+    const stillIgnored = await ignoredBy(candidates, ownRules)
     const files = candidates.filter((file) => !stillIgnored.has(file))
     if (files.length === 0) return { files, excludable: false }
     const extra = path.join(rules, 'exclude')
@@ -1383,6 +1403,11 @@ function exposedFilesMessage(files: readonly string[], excludeFile: string | nul
       `Move them out of the project, or list them in ${excludeFile} (a private ignore file that a restore does not change)`
     : 'Move them out of the project'
   return `This version cannot be restored: its ignore rules (.gitignore) are older, and these files, which git leaves alone now, would be saved from then on: ${namesOf(files)}. ${help}, then restore again.`
+}
+
+/** Whether a path relative to the repository is in it. On another drive of Windows it is absolute. */
+function isInRepository(relative: string): boolean {
+  return relative !== '..' && !relative.startsWith('../') && !path.isAbsolute(relative)
 }
 
 /** `p` relative to `repoRoot` (resolving links first), with `/` separators; `.` for the root. */

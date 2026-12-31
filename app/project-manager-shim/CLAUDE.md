@@ -1064,7 +1064,8 @@ A restore is also refused when it would bring back older ignore rules under
 which the next save would add a file that is ignored now (`exposedByRestoring`):
 git is asked with the rules as they will be, laid out in an empty folder. The
 message says to move the files, and, when it would work, to list them in the
-repository's `info/exclude`.
+repository's `info/exclude`. The user's `core.excludesFile` counts only if the
+restore leaves that file as it is.
 
 ### Renames by case only
 
@@ -1201,6 +1202,8 @@ at the first failure, not the ones after it.
   has the same window for the switch).
 - A staged submodule commit that differs from the checked-out one is not kept.
 - A crash in the instant `index.lock` is held leaves the lock, as git would.
+- On a move with staged copies to keep, what is staged while they are being
+  committed can be overwritten.
 
 ## Engine logs (`src/engineLogs/`)
 

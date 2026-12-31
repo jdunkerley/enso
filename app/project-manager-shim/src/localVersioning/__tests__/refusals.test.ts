@@ -5,13 +5,14 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
 import { findRepoRoot, runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -184,6 +185,62 @@ describe('a restore that would bring back older ignore rules', () => {
       await save(versioning, a)
       await versioning.restore(a, first)
       expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
+    })
+  })
+
+  test.each(['relative', 'absolute'])(
+    'is refused when it rewrites the excludes file that ignores the file (%s path)',
+    async (kind) => {
+      await withRepo(async (root, versioning, a) => {
+        const file = kind === 'relative' ? 'A/private-exclude' : path.join(a, 'private-exclude')
+        await git(root, 'config', 'core.excludesFile', file)
+        await writeFiles(a, { 'private-exclude': '*.log\n' })
+        const first = (await save(versioning, a))!
+        await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+        await save(versioning, a)
+        await expectExposed(root, versioning, a, first, 'secret.csv')
+      })
+    },
+  )
+
+  test('is refused when the excludes file would be saved first and then removed', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'A/private-exclude')
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      // Neither tracked nor ignored: the save before the restore takes it, the restore removes it.
+      await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+      await expectExposed(root, versioning, a, first, 'secret.csv')
+    })
+  })
+
+  test('goes ahead when an excludes file named relative to the repository ignores the file', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'private-exclude')
+      await writeFiles(root, { 'private-exclude': '*.csv\n' })
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      await writeFiles(a, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, a)
+      await versioning.restore(a, first)
+      expect(await read(path.join(a, 'x.txt'))).toBe('two\n')
+      expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
+    })
+  })
+
+  test("goes ahead when the user's own excludes file ignores the file, for a project at the root", async () => {
+    await withRepo(async (root, versioning) => {
+      // As `~/.gitignore` often is: absolute, and outside the repository.
+      const file = path.join(path.dirname(root), 'my-excludes')
+      await fs.writeFile(file, '*.csv\n')
+      await git(root, 'config', 'core.excludesFile', file)
+      await writeFiles(root, { 'package.yaml': 'name: Root\n', 'x.txt': 'two\n' })
+      const first = (await save(versioning, root))!
+      await writeFiles(root, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, root)
+      await versioning.restore(root, first)
+      expect(await read(path.join(root, 'x.txt'))).toBe('two\n')
+      expect(await read(path.join(root, 'secret.csv'))).toBe('secret')
     })
   })
 })
