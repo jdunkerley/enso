@@ -143,15 +143,14 @@ test('The plot is zoomed and moved without selection enabled', async ({
 
 /** The ranges under the selection rectangle, as `[xMin, yMin, xMax, yMax]`, for `SCATTER_DATA`. */
 async function selectedRanges(page: Page) {
-  const plot = locate.scatterplotVisualization(page)
-  const number = async (selector: string, attribute: string) =>
-    Number(await plot.locator(selector).getAttribute(attribute))
-  const width = await number('.background', 'width')
-  const height = await number('.background', 'height')
-  const left = await number('.selection', 'x')
-  const top = await number('.selection', 'y')
-  const right = left + (await number('.selection', 'width'))
-  const bottom = top + (await number('.selection', 'height'))
+  const area = locate.scatterplotArea(page)
+  const selection = locate.scatterplotSelection(page)
+  const width = Number(await area.getAttribute('width'))
+  const height = Number(await area.getAttribute('height'))
+  const left = Number(await selection.getAttribute('x'))
+  const top = Number(await selection.getAttribute('y'))
+  const right = left + Number(await selection.getAttribute('width'))
+  const bottom = top + Number(await selection.getAttribute('height'))
   // The points span 0..2 across and 1..3 up, and the axes a tenth of that more at each end.
   const x = (pixel: number) => -0.2 + 2.4 * (pixel / width)
   const y = (pixel: number) => 3.2 - 2.4 * (pixel / height)
@@ -159,7 +158,11 @@ async function selectedRanges(page: Page) {
 }
 
 /** Scenario: a selection is of ranges of the data, and stays on them when the plot changes size. */
-for (const change of ['the node plot going fullscreen', 'a smaller window'] as const) {
+for (const change of [
+  'the node plot going fullscreen',
+  'a smaller window',
+  'a smaller window, with selection switched off',
+] as const) {
   test(`A selection keeps its ranges through ${change}`, async ({ editorPage, page, localApi }) => {
     const fromNode = change === 'the node plot going fullscreen'
     await editorPage.mockExpressionUpdate('aggregated', { type: ['Standard.Table.Table.Table'] })
@@ -177,6 +180,9 @@ for (const change of ['the node plot going fullscreen', 'a smaller window'] as c
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, { steps: 5 })
     await page.mouse.up()
     const selected = await selectedRanges(page)
+    // The rectangle stays, and no longer follows the pointer.
+    if (change === 'a smaller window, with selection switched off')
+      await page.getByRole('button', { name: 'Enable Selection' }).click()
 
     if (fromNode) await actions.enterScatterplotFullscreen(page, node)
     else {
@@ -188,6 +194,7 @@ for (const change of ['the node plot going fullscreen', 'a smaller window'] as c
     await page.getByRole('button', { name: 'Zoom to Selected' }).click()
     await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT)).toHaveLength(1)
     const bounds: number[] = JSON.parse(visualizationRequestsSince(mark, SCATTER_PLOT)[0]![0]!)
+    expect(bounds).toHaveLength(4)
     for (const [i, bound] of bounds.entries()) expect(bound).toBeCloseTo(selected[i]!, 6)
   })
 }
@@ -212,7 +219,7 @@ async function selectRanges(
   y: [number, number],
 ) {
   await page.getByRole('button', { name: 'Enable Selection' }).click()
-  const area = (await locate.scatterplotVisualization(page).locator('.background').boundingBox())!
+  const area = (await locate.scatterplotArea(page).boundingBox())!
   const [left, right] = domain.x
   const [bottom, top] = domain.y
   const at = (xValue: number, yValue: number) =>

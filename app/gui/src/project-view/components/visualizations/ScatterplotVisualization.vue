@@ -546,12 +546,12 @@ watch(
   ([width, height], [oldWidth, oldHeight]) => {
     const selection = brushExtent.value as [[number, number], [number, number]] | undefined
     if (selection == null || !width || !height || !oldWidth || !oldHeight) return
-    d3Brush.value.call(
-      brush.value.move,
-      selection.map(
-        ([x, y]) => [(x * width) / oldWidth, (y * height) / oldHeight] as [number, number],
-      ) as [[number, number], [number, number]],
-    )
+    const stretched = selection.map(
+      ([x, y]) => [(x * width) / oldWidth, (y * height) / oldHeight] as [number, number],
+    ) as [[number, number], [number, number]]
+    // Set here: with selection switched off the brush reports no move of its rectangle.
+    brushExtent.value = stretched
+    d3Brush.value.call(brush.value.move, stretched)
   },
   // After the brush has its new extent.
   { flush: 'post' },
