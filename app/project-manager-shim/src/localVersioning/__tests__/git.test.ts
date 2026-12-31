@@ -128,7 +128,13 @@ describe('runGit', () => {
     await runGit('somewhere', ['status'], { env: { GIT_INDEX_FILE: 'idx' }, input: 'in' })
     const [command, args, options] = vi.mocked(runCommand).mock.calls[0]!
     expect(command).toEqual(expect.any(String))
-    expect(args).toEqual(['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false', 'status'])
+    const always = ['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false']
+    // Another index is written whole, so that no shared file of the repository's is deleted.
+    const whole = ['-c', 'core.splitIndex=false', '-c', 'splitIndex.sharedIndexExpire=never']
+    expect(args).toEqual([...always, ...whole, 'status'])
+    vi.mocked(runCommand).mockResolvedValueOnce({ stdout: '', stderr: '' })
+    await runGit('somewhere', ['status'])
+    expect(vi.mocked(runCommand).mock.calls[1]![1]).toEqual([...always, 'status'])
     expect(options?.cwd).toBe('somewhere')
     expect(options?.input).toBe('in')
     expect(options?.env?.GIT_TERMINAL_PROMPT).toBe('0')
