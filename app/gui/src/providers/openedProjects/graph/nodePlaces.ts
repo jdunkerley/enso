@@ -157,7 +157,8 @@ export function useNodePlaces(
     | {
         /** What was saved of each node. */
         saved: ReadonlyMap<string, string>
-        open: ReadonlySet<string>
+        /** Whether something was open on each node, whatever was saved of it. */
+        open: ReadonlyMap<string, boolean>
         sizes: string
         isComplete: boolean
         places: ReadonlyMap<string, NodePlace>
@@ -185,12 +186,15 @@ export function useNodePlaces(
       old != null &&
       (old.isComplete || !isComplete) &&
       unmarked.every((node) => old.saved.get(node.id) === savedOf(node)) &&
-      nodes.every(({ id, home }) => !home || used.get(id)!.open === old.open.has(id))
+      // (Nor does a node that is new.)
+      nodes.every(({ id }) => (old.open.get(id) ?? used.get(id)!.open) === used.get(id)!.open)
     if (isKept && (old.sizes === sizes || !looksAsSaved(nodes, old.places))) return old.places
     const places = solveSavedPicture(nodes.map(savedNode))
     solution = {
       saved: new Map(unmarked.map((node) => [node.id, savedOf(node)])),
-      open: new Set(nodes.filter(({ id }) => used.get(id)!.open).map(({ id }) => id)),
+      open: new Map(
+        nodes.filter(({ home }) => home).map(({ id }) => [id as string, used.get(id)!.open]),
+      ),
       sizes,
       isComplete,
       places,

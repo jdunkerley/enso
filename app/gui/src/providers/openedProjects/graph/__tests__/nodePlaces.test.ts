@@ -202,6 +202,19 @@ test('a line added, or an old node deleted, while something has grown: nothing j
   expect(homes.get(id('b'))).toMatchObject({ home: { x: 0, y: 70 } })
 })
 
+test('a node with something open that is added while something has grown: nothing jumps back', async () => {
+  const { nodes, update, y } = setup(...OLD)
+  await update('a', { bare: new Vec2(100, 64) })
+  expect(y('b')).toBe(220)
+  // Pasted, or from another client.
+  nodes.set(id('new'), { ...nodes.get(id('a'))!, id: id('new'), home: home(900, 0), vis: VIS })
+  await nextTick()
+  expect(y('b')).toBe(220)
+  // Nor when it is closed again.
+  await update('new', { vis: undefined, savedSize: 'closed' })
+  expect(y('b')).toBe(220)
+})
+
 test('two clients that measured in another order write homes that draw what each shows', async () => {
   const sizes = [new Vec2(200, 300), new Vec2(200, 120), new Vec2(200, 182), new Vec2(200, 240)]
   for (const order of [
