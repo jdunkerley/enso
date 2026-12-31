@@ -119,14 +119,15 @@ class EnsureCompiledJob(
       compile(module, changeset.idMap)
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
-          module.getSource()
+          val source = module.getSource()
           invalidateCaches(module, changeset)
           if (isRunComing) CallSamplesOfRun.dropOutdated()
-          val state =
-            ctx.state.suggestions.getOrCreateFresh(module, module.getIr)
-          ctx.jobProcessor.runBackground(
-            AnalyzeModuleJob(module, state, module.getIr(), changeset)
+          ctx.state.suggestions.moduleCompiled(
+            module,
+            module.getIr,
+            source.getCharacters
           )
+          ctx.jobProcessor.runBackground(AnalyzeModuleJob(module))
           runCompilationDiagnostics(module)
         }
         .fold(

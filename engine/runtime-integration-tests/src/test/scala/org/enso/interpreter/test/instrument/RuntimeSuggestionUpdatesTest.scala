@@ -80,7 +80,8 @@ class RuntimeSuggestionUpdatesTest extends AnyFlatSpec with Matchers {
   }
 
   def withContext(
-    enableGlobalSuggestions: Boolean = false
+    enableGlobalSuggestions: Boolean  = false,
+    startBackgroundProcessing: Boolean = true
   )(f: TestContext => Unit): Unit = {
     val context = new TestContext("Test", enableGlobalSuggestions)
     try {
@@ -88,12 +89,14 @@ class RuntimeSuggestionUpdatesTest extends AnyFlatSpec with Matchers {
       val Some(Api.Response(_, Api.InitializedNotification())) =
         context.receive
 
-      context.send(
-        Api.Request(UUID.randomUUID(), Api.StartBackgroundProcessing())
-      )
-      context.receive shouldEqual Some(
-        Api.Response(Api.BackgroundJobsStartedNotification())
-      )
+      if (startBackgroundProcessing) {
+        context.send(
+          Api.Request(UUID.randomUUID(), Api.StartBackgroundProcessing())
+        )
+        context.receive shouldEqual Some(
+          Api.Response(Api.BackgroundJobsStartedNotification())
+        )
+      }
       f(context)
     } finally {
       if (context != null) {
@@ -668,6 +671,90 @@ class RuntimeSuggestionUpdatesTest extends AnyFlatSpec with Matchers {
         context.executionComplete(contextId)
       )
       context.consumeOut shouldEqual List("51")
+  }
+
+  // the background jobs wait until they are started, so the analyses of all
+  // edits are in the queue before the first one begins
+  it should "send the last of several edits whose analyses wait together" in withContext(
+    startBackgroundProcessing = false
+  ) { context =>
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val code =
+      """## None.
+        |foo x = x
+        |
+        |main = foo 1
+        |""".stripMargin.linesIterator.mkString("\n")
+    val mainFile = context.writeMain(code)
+
+    def awaitResponse(expected: Api.Response): Unit = {
+      var response = context.receiveWithTimeout(60)
+      while (!response.contains(expected)) {
+        response should not be empty
+        response = context.receiveWithTimeout(60)
+      }
+    }
+    def setDocs(length: Int, docs: String): Unit = {
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            mainFile,
+            Seq(
+              TextEdit(
+                model.Range(model.Position(0, 3), model.Position(0, 3 + length)),
+                docs
+              )
+            ),
+            execute = true,
+            idMap   = None
+          )
+        )
+      )
+      // an edit that changes no code need not be executed
+      context.receiveWithTimeout(3)
+      ()
+    }
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    awaitResponse(Api.Response(requestId, Api.CreateContextResponse(contextId)))
+    context.send(Api.Request(requestId, Api.OpenFileRequest(mainFile, code)))
+    awaitResponse(Api.Response(Some(requestId), Api.OpenFileResponse))
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    awaitResponse(context.executionComplete(contextId))
+    setDocs("None.".length, "First.")
+    setDocs("First.".length, "Second.")
+
+    context.send(
+      Api.Request(UUID.randomUUID(), Api.StartBackgroundProcessing())
+    )
+    val updates = Iterator
+      .continually(context.receiveWithTimeout(5))
+      .takeWhile(_.isDefined)
+      .flatten
+      .collect {
+        case Api.Response(
+              _,
+              update: Api.SuggestionsDatabaseModuleUpdateNotification
+            ) if update.module == moduleName =>
+          update.updates.toString
+      }
+      .toVector
+    updates should not be empty
+    updates.last should include("Second.")
   }
 
   it should "send suggestion updates after renaming the project" in withContext() {
