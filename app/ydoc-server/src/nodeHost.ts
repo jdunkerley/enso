@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { docName } from './auth'
-import { unknownDocument } from './handshake'
+import { handshakeRefusal } from './handshake'
 import { nodeByteBufferClass } from './nodeByteBuffer'
 import { originAllowed } from './origin'
 import { remoteChannelServer, type LanguageServerChannelAddress } from './remoteChannelServer'
@@ -13,6 +13,8 @@ export interface YdocListenRequest {
   readonly host: string
   readonly port: number
   readonly languageServer: LanguageServerChannelAddress
+  /** What a socket must send as `token=` (Note [The ydoc Listener Wants A Token]). */
+  readonly token: string
   /**
    * The browser origins whose pages may connect: the app's own window (Note [The ydoc Listener
    * Checks Origin]). Absent or empty, every handshake that carries an `Origin` is refused.
@@ -60,8 +62,9 @@ export class NodeYdocHost {
           console.warn(`Refused a ydoc socket on port ${request.port} from origin ${origin}.`)
           return done(false, 403, 'Forbidden')
         }
-        // Note [An Unknown Document Is Refused Before The Upgrade].
-        const refusal = unknownDocument(req.url)
+        // Note [The ydoc Listener Wants A Token], Note [An Unknown Document Is Refused Before The
+        // Upgrade]. The log never repeats the target, which holds the token.
+        const refusal = handshakeRefusal(req.url, request.token)
         if (refusal) {
           console.warn(`Refused a ydoc socket on port ${request.port}: ${refusal.reason}.`)
           return done(false, refusal.status)

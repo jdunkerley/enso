@@ -10,6 +10,7 @@ import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { SecretId } from 'enso-common/src/services/Backend'
+import type { LocalSecretsStatus } from 'enso-common/src/services/ProjectManager/types'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import SecretsSettingsSection from '../SecretsSettingsSection.vue'
@@ -17,11 +18,12 @@ import { required } from './dom'
 
 const fake = vi.hoisted(() => ({
   names: [] as string[],
-  status: {
+  // Typed by a return type, so that a test may set any state, not only this one.
+  status: ((): LocalSecretsStatus => ({
     state: 'ready',
     keyCreated: '2026-10-18T14:02:11Z',
     keyFromEnvironment: false,
-  },
+  }))(),
   listSecrets: vi.fn(),
   createSecret: vi.fn(),
   updateSecret: vi.fn(),
@@ -423,15 +425,18 @@ describe('SecretsSettingsSection', () => {
     expect(fake.reset).toHaveBeenCalledOnce()
   })
 
-  test.each(['missing', 'wrong'])('a %s key does not speak of a damaged one', async (state) => {
-    fake.status = { state, keyFromEnvironment: false }
-    await mountSection()
-    await openReset()
-    expect(dialog().textContent).toContain(
-      getText('confirmPrompt', getText('secretsResetActionText')),
-    )
-    expect(dialog().textContent).not.toContain(getText('secretsResetDamagedWarning'))
-  })
+  test.each(['missing', 'wrong'] as const)(
+    'a %s key does not speak of a damaged one',
+    async (state) => {
+      fake.status = { state, keyFromEnvironment: false }
+      await mountSection()
+      await openReset()
+      expect(dialog().textContent).toContain(
+        getText('confirmPrompt', getText('secretsResetActionText')),
+      )
+      expect(dialog().textContent).not.toContain(getText('secretsResetDamagedWarning'))
+    },
+  )
 
   test('a reset refused because the key has changed says so and shows the new state', async () => {
     fake.status = { state: 'damaged', keyFromEnvironment: false }

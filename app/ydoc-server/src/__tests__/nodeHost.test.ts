@@ -5,6 +5,7 @@ import { LanguageServerSession } from '../languageServerSession'
 import { NodeYdocHost } from '../nodeHost'
 
 const PROJECT_ROOT = '00000000-0000-0000-0000-0000000000bb'
+const TOKEN = 'the-token-of-this-open'
 
 // The race tests below open and close sockets 50 times each.
 vi.setConfig({ testTimeout: 60_000 })
@@ -93,7 +94,7 @@ beforeEach(async () => {
   await ls.start()
   host = new NodeYdocHost()
   port = await freePort()
-  await host.listen({ host: '127.0.0.1', port, languageServer: ls.address() })
+  await host.listen({ host: '127.0.0.1', port, languageServer: ls.address(), token: TOKEN })
 })
 
 afterEach(async () => {
@@ -105,8 +106,8 @@ afterEach(async () => {
 
 /** Connect like the GUI: to a doc of the project, optionally with a data channel name. */
 function connectGui(doc: string, data?: string): WebSocket {
-  const query = `ls=ws://127.0.0.1:${ls.port}` + (data ? `&data=${data}` : '')
-  const gui = new WebSocket(`ws://127.0.0.1:${port}/project/${doc}?${query}`)
+  const query = `ls=ws://127.0.0.1:${ls.port}&token=${TOKEN}` + (data ? `&data=${data}` : '')
+  const gui = new WebSocket(`ws://127.0.0.1:${port}/project/${doc}?${query}&token=${TOKEN}`)
   guis.push(gui)
   return gui
 }
@@ -150,7 +151,7 @@ test('a server error after listening is logged, and the host stays up', async ()
 })
 
 test('a second listen on a port replaces the first listener', async () => {
-  await host.listen({ host: '127.0.0.1', port, languageServer: ls.address() })
+  await host.listen({ host: '127.0.0.1', port, languageServer: ls.address(), token: TOKEN })
   await expect(connectTcp(port)).resolves.toBeUndefined()
 })
 
@@ -166,7 +167,7 @@ test('a data parameter opens the binary channel', async () => {
 
 test('a socket without a document is refused', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const bad = new WebSocket(`ws://127.0.0.1:${port}/nowhere`)
+  const bad = new WebSocket(`ws://127.0.0.1:${port}/nowhere?token=${TOKEN}`)
   guis.push(bad)
   await expect(new Promise((_, reject) => bad.once('error', reject))).rejects.toThrow('400')
   warn.mockRestore()
@@ -184,9 +185,12 @@ test('the LS going away closes the GUI sockets', async () => {
 test('a bad frame closes that GUI socket only', async () => {
   const good = connectGui('index')
   await firstMessage(good)
-  const bad = new WebSocket(`ws://127.0.0.1:${port}/project/index?ls=ws://127.0.0.1:${ls.port}`, {
-    skipUTF8Validation: true,
-  })
+  const bad = new WebSocket(
+    `ws://127.0.0.1:${port}/project/index?ls=ws://127.0.0.1:${ls.port}&token=${TOKEN}`,
+    {
+      skipUTF8Validation: true,
+    },
+  )
   guis.push(bad)
   await new Promise((resolve) => bad.once('open', resolve))
   bad.send(Buffer.from([0xff, 0xfe, 0xfd]), { binary: false }) // text frame, invalid UTF-8
@@ -355,7 +359,7 @@ test('#494: terminating the listener locally does not hang and releases the sess
         true,
       ),
     )
-    await host.listen({ host: '127.0.0.1', port, languageServer: ls.address() })
+    await host.listen({ host: '127.0.0.1', port, languageServer: ls.address(), token: TOKEN })
   }
 })
 
@@ -365,7 +369,7 @@ describe('Origin of a GUI socket (#596)', () => {
   /** The status a handshake to the index doc is answered with: 101 when it is upgraded. */
   function handshakeStatus(origin: string | undefined): Promise<number> {
     const gui = new WebSocket(
-      `ws://127.0.0.1:${port}/project/index?ls=ws://127.0.0.1:${ls.port}`,
+      `ws://127.0.0.1:${port}/project/index?ls=ws://127.0.0.1:${ls.port}&token=${TOKEN}`,
       origin != null ? { origin } : {},
     )
     guis.push(gui)
@@ -381,6 +385,7 @@ describe('Origin of a GUI socket (#596)', () => {
       host: '127.0.0.1',
       port,
       languageServer: ls.address(),
+      token: TOKEN,
       allowedOrigins: [APP, 'https://127.0.0.1:8080'],
     })
   })
@@ -412,7 +417,7 @@ describe('Origin of a GUI socket (#596)', () => {
 
   test('a listener told no origins refuses every browser page', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await host.listen({ host: '127.0.0.1', port, languageServer: ls.address() })
+    await host.listen({ host: '127.0.0.1', port, languageServer: ls.address(), token: TOKEN })
     await expect(handshakeStatus(APP)).resolves.toBe(403)
     await expect(handshakeStatus(undefined)).resolves.toBe(101)
     warn.mockRestore()
@@ -422,7 +427,7 @@ describe('Origin of a GUI socket (#596)', () => {
 describe('a socket for a document the session does not hold (#601)', () => {
   /** The status a handshake to `doc` is answered with: 101 when it is upgraded. */
   function handshakeStatus(doc: string, query = `ls=ws://127.0.0.1:${ls.port}`): Promise<number> {
-    const gui = new WebSocket(`ws://127.0.0.1:${port}/project/${doc}?${query}`)
+    const gui = new WebSocket(`ws://127.0.0.1:${port}/project/${doc}?${query}&token=${TOKEN}`)
     guis.push(gui)
     return new Promise((resolve, reject) => {
       gui.once('upgrade', (response) => resolve(response.statusCode ?? 0))
@@ -490,4 +495,64 @@ test('a request target that is not a path is refused with 400, and the host stay
   }
   warn.mockRestore()
   await firstMessage(connectGui('index'))
+})
+
+describe('the token of a GUI socket (#615)', () => {
+  /** The status a handshake is answered with: 101 when it is upgraded. */
+  function handshakeStatus(
+    token: string,
+    { doc = 'index', origin, at = port }: { doc?: string; origin?: string; at?: number } = {},
+  ): Promise<number> {
+    const url = `ws://127.0.0.1:${at}/project/${doc}?ls=ws://127.0.0.1:${ls.port}${token}`
+    const gui = new WebSocket(url, origin != null ? { origin } : {})
+    guis.push(gui)
+    return new Promise((resolve, reject) => {
+      gui.once('upgrade', (response) => resolve(response.statusCode ?? 0))
+      gui.once('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0))
+      gui.once('error', reject)
+    })
+  }
+
+  let warn: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  test.each([
+    ['no', ''],
+    ['an empty', '&token='],
+    ['a shorter', `&token=${TOKEN.slice(1)}`],
+    ['a longer', `&token=${TOKEN}x`],
+    ['another of the same length', `&token=${'x'.repeat(TOKEN.length)}`],
+  ])('%s token is refused with 403 before the upgrade', async (_name, token) => {
+    await expect(handshakeStatus(token)).resolves.toBe(403)
+    // Nothing reached the Language Server, and the log does not repeat what was sent.
+    expect(ls.urls).toEqual([])
+    expect(warn).toHaveBeenCalledWith(expect.not.stringContaining(TOKEN.slice(1)))
+  })
+
+  test('is asked for before the document, which a stranger cannot probe', async () => {
+    const unknown = '00000000-0000-0000-0000-000000000001'
+    await expect(handshakeStatus('&token=x', { doc: unknown })).resolves.toBe(403)
+    await expect(handshakeStatus(`&token=${TOKEN}`, { doc: unknown })).resolves.toBe(404)
+  })
+
+  test('does not let in a page of another origin', async () => {
+    const origin = 'https://evil.example'
+    await expect(handshakeStatus(`&token=${TOKEN}`, { origin })).resolves.toBe(403)
+  })
+
+  test('of one project is refused by the listener of another', async () => {
+    const other = await freePort()
+    await host.listen({ host: '127.0.0.1', port: other, languageServer: ls.address(), token: 'b' })
+    await expect(handshakeStatus(`&token=${TOKEN}`, { at: other })).resolves.toBe(403)
+    await expect(handshakeStatus('&token=b', { at: other })).resolves.toBe(101)
+  })
+
+  test('a listener given none lets nobody in', async () => {
+    await host.listen({ host: '127.0.0.1', port, languageServer: ls.address(), token: '' })
+    await expect(handshakeStatus('&token=')).resolves.toBe(403)
+    await expect(handshakeStatus('')).resolves.toBe(403)
+  })
 })
