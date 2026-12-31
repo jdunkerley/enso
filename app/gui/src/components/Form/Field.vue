@@ -93,6 +93,7 @@ const fieldIds = computed<FieldIds>(
       errorId: `${ownId}-error`,
     },
 )
+const slots = useSlots()
 const describedBy = computed(
   () =>
     [
@@ -102,7 +103,6 @@ const describedBy = computed(
       .filter((id) => id != null)
       .join(' ') || undefined,
 )
-const slots = useSlots()
 
 const classes = computed(() => variants({ fullWidth, isInvalid: invalid.value, isHidden }))
 

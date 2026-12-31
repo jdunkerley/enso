@@ -8,8 +8,8 @@
  * and `type="date"` a `Date`, and the input is disabled while the form submits.
  *
  * The `<input>` carries the accessibility state: `aria-invalid`, `aria-describedby` (the
- * description, the help and the error) and `aria-errormessage`. Attributes go on it too; `testId` goes on
- * the field, and the input is `data-testid="input"`.
+ * description, the help and the error) and `aria-errormessage`. Attributes go on it too; `testId`
+ * goes on the field, and the input is `data-testid="input"`.
  */
 import Field from '$/components/Form/Field.vue'
 import type { AnyFormInstance } from '$/components/Form/types'
