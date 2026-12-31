@@ -270,6 +270,23 @@ test(
     u = »1,x« + »2,y«`),
 )
 
+test(
+  'Local variable shadowed by a backslash lambda argument',
+  runTestCase(`main =
+    «1,x» = 1
+    «2,y» = 2
+    z = \\«3,x» -> »3,x« + »2,y«
+    u = »1,x« + »2,y«`),
+)
+
+test(
+  'Arguments of a backslash lambda',
+  runTestCase(`main =
+    «1,y» = 2
+    z = \\«3,a» («4,b» = »1,y«) -> »3,a« + »4,b«
+    u = »5,a« + »6,b«`),
+)
+
 test('Plain symbol usage', runTestCase('»1,x«'))
 
 test(

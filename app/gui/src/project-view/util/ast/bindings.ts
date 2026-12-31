@@ -120,9 +120,9 @@ function rangeMappings(
 const LAMBDA_OPERATOR = '->'
 
 /**
- * Where a binding's name is visible: the whole of `ast`, or, for a binding in a `case` arm, only the
- * arm: `arm` holds the children of the `case` expression (`ast`) that make it up, its pattern and
- * its expression. The AST gives an arm no node of its own.
+ * Where a binding's name is visible: the whole of `ast`, or only the children of `ast` in `arm`: for
+ * a binding in a `case` arm, the arm's pattern and expression (the AST gives an arm no node of its
+ * own); for a function's argument, everything from it on.
  */
 export interface BindingScope {
   ast: Ast.Ast
@@ -131,8 +131,9 @@ export interface BindingScope {
 
 /**
  * Where a binding's name is visible (see {@link BindingScope}): the block of the assignment it is
- * (in) the pattern of, the lambda it is (in) the parameter of, the function it is an argument of,
- * the block a function it names is defined in, or the `case` arm whose pattern it is in. A binding
+ * (in) the pattern of, the lambda it is (in) the parameter of, the function it is an argument of
+ * (from that argument on: not in the defaults of the ones before it), the block a function it names
+ * is defined in, or the `case` arm whose pattern it is in. A binding
  * the pattern of a block's line is visible in the whole block, before its line too. Undefined for a
  * binding in none of these.
  */
@@ -150,11 +151,18 @@ export function bindingScope(binding: Ast.Ast): BindingScope | undefined {
     if (parent instanceof Ast.Generic) return { ast: parent, arm: caseArmOf(parent, child) }
     // A function's name is a binding of the block it is defined in; its arguments, of the function.
     if (parent instanceof Ast.FunctionDef) {
-      const scope = parent.name.id === child.id ? parent.parent() : parent
-      return scope && { ast: scope }
+      if (parent.name.id !== child.id) return { ast: parent, arm: childrenFrom(parent, child) }
+      const block = parent.parent()
+      return block && { ast: block }
     }
   }
   return undefined
+}
+
+/** The child nodes of `parent` from `child` on. */
+function childrenFrom(parent: Ast.Ast, child: Ast.Ast): Set<Ast.AstId> {
+  const nodes = [...parent.children()].flatMap((part) => (Ast.isToken(part) ? [] : [part.id]))
+  return new Set(nodes.slice(nodes.indexOf(child.id)))
 }
 
 /**
