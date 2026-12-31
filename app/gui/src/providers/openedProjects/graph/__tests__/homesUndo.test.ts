@@ -10,6 +10,7 @@ import {
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
 import { seededRandom } from '@/components/GraphEditor/__tests__/randomColumns'
 import { Vec2 } from '@/util/data/vec2'
+import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 beforeEach(() => void vi.useFakeTimers())
@@ -243,4 +244,82 @@ test(
     }
   },
   20_000 + 100 * RUNS,
+)
+
+test(
+  'random sessions in methods saved by an older version: they open as saved, and undo leads back there',
+  async () => {
+    let converted = 0
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const { random, int } = seededRandom(seed)
+      const pick = <T>(items: readonly T[]) => items[int(0, items.length)]!
+      const log: string[] = []
+      const at = () => `seed ${seed}: ${log.join(', ')}`
+      const place = () => ({ x: int(0, 4) * 120, y: int(0, 8) * 70 })
+      const today = setupHomes(
+        { a: place(), b: place(), n: place(), m: place(), c: { x: 3000, y: 0 } },
+        { savesHomes: false },
+      )
+      await today.settle()
+      for (let i = int(1, 4); i > 0; i--) {
+        if (random() < 0.4) await today.toggle('a', !today.isOpen('a'))
+        else if (random() < 0.5) await today.show('n', today.node('n')!.vis?.visible !== true)
+        else await today.rows(!today.store.isInRows(today.nodeId('b')))
+        await vi.advanceTimersByTimeAsync(700)
+      }
+      const ctx = setupHomes({}, { from: today.module.doc })
+      const { store, nodeId, undo, saved, picture, settle } = ctx
+      await settle()
+      ctx.endRun()
+      await vi.advanceTimersByTimeAsync(5001)
+      expect(picture(), at()).toEqual(today.picture())
+      const states = [saved()]
+      let isGrown = false
+      for (let i = 0; i < 5; i++) {
+        const action = pick(['move', 'toggle', 'show', 'rows', 'height', 'type', 'grow'])
+        log.push(action)
+        if (action === 'move') await ctx.move({ [pick(HOMES_NODES)]: Vec2.FromXY(place()) })
+        else if (action === 'toggle') await ctx.toggle('a', !ctx.isOpen('a'))
+        else if (action === 'show') await ctx.show('n', ctx.node('n')!.vis?.visible !== true)
+        else if (action === 'rows') await ctx.rows(!store.isInRows(nodeId('b')))
+        else if (action === 'height')
+          await ctx.step(() => store.setNodeHeight(nodeId(pick(HOMES_NODES)), int(40, 90)))
+        else if (action === 'type')
+          await ctx.step(() =>
+            ctx.module.edit((edit) => {
+              edit.syncToCode(ctx.module.source.text.replace(/take \d+/, `take ${int(10, 99)}`))
+              return Ok()
+            }),
+          )
+        else {
+          const before = picture()
+          ctx.rowsSize.b = new Vec2(200, ctx.rowsSize.b.y + 60)
+          await settle()
+          if (!store.isInRows(nodeId('b'))) expect(picture(), at()).toEqual(before)
+          isGrown = true
+        }
+        if (undo.undoStack.length === states.length) states.push(saved())
+        expect(undo.undoStack.length, at()).toBe(states.length - 1)
+      }
+      const last = picture()
+      if (ctx.metadata('n')!.get('position')!.home) converted++
+      for (const before of states.slice(0, -1).reverse()) {
+        await ctx.undoStep()
+        expect(saved(), at()).toEqual(before)
+      }
+      await vi.advanceTimersByTimeAsync(700)
+      if (!isGrown) expect(picture(), at()).toEqual(today.picture())
+      for (const after of states.slice(1)) {
+        await ctx.redoStep()
+        expect(saved(), at()).toEqual(after)
+      }
+      await vi.advanceTimersByTimeAsync(700)
+      expect(picture(), at()).toEqual(last)
+      expect(ctx.strayWrites, at()).toEqual([])
+      ctx.scope.stop()
+      today.scope.stop()
+    }
+    expect(converted).toBeGreaterThan(RUNS / 2)
+  },
+  20_000 + 200 * RUNS,
 )

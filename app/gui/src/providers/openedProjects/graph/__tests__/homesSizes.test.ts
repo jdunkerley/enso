@@ -8,6 +8,7 @@ import {
   setupHomes,
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
 import { SIZES_SETTLE_MS, useNodeAppearanceCache } from '@/composables/nodeAppearanceCache'
 import { Vec2 } from '@/util/data/vec2'
 import type { Identifier } from '@/util/qualifiedName'
@@ -239,19 +240,10 @@ describe('what is written', () => {
 
   test('nothing when only the run of the method that was left has ended', async () => {
     const ctx = await setup(COLUMN)
-    ctx.endRun(false)
+    ctx.executionContext.isStackSynced = () => false
+    ctx.endRun()
     expect(ctx.store.canSaveSizes).toBe(false)
-    // The engine works on it.
-    for (const { innerExpr } of ctx.store.db.nodeIdToNode.values())
-      ctx.registry.db.set(innerExpr.externalId, {
-        typeInfo: undefined,
-        methodCall: undefined,
-        payload: { type: 'Pending' },
-        profilingInfo: [],
-        evaluationId: 1,
-      })
-    ctx.endRun(false)
-    expect(ctx.store.canSaveSizes).toBe(false)
+    ctx.executionContext.isStackSynced = () => true
     ctx.endRun()
     expect(ctx.store.canSaveSizes).toBe(true)
   })
@@ -439,13 +431,16 @@ describe('the first picture', () => {
     expect(ctx.writes).toEqual([])
   })
 
-  test('with a cache that is out of date, takes the measured size at once', async () => {
+  test('with a cache that is out of date, takes the measured size once the nodes have arrived', async () => {
     const { ctx, before, measureAll } = await reopened()
     ctx.bodySize.a = ROW
     ctx.endRun()
     await ctx.settle(false)
     expect(ctx.drawn('b')).toEqual(before.drawn('b'))
+    // It may grow again as the engine answers. When that is over, its size counts.
     await measureAll()
+    await vi.advanceTimersByTimeAsync(ARRIVAL_MS)
+    await ctx.rest()
     expect(ctx.drawn('b').y).toBe(before.drawn('b').y - 168)
     expect(ctx.writes).toHaveLength(1)
   })

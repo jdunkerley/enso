@@ -108,8 +108,14 @@ design is
   (`useSizesWithoutSelection`).
 - **A method saved by an older version** has no marks, and places where nodes
   were drawn. Its homes are found once all is measured, again while its nodes
-  still grow as the engine answers, and kept in memory. The first edit of the
-  layout writes them all, in its own undo step.
+  still grow as the engine answers, and kept in memory for each method. The
+  first edit of the layout writes them all, in its own undo step. So does the
+  first edit of its code by the user while something is open (`convertWithCode`,
+  through `module.beforeEditApplied`), or the room that the edit makes would be
+  lost.
+- **Rows closed inside something that stays open** (a nested call, a line of a
+  frame): the new size is known when it is drawn. The undo step is held until
+  then (`settleWhenDrawn`), so that what comes back does not land on another.
 - **The first picture:** the sizes of open and pushed nodes are saved in
   `cachedAppearance` (`useNodeAppearanceCache`, from `graph.sizesToCache`), off
   the undo stack, once all is measured, the method has run or the user has

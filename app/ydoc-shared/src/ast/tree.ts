@@ -209,8 +209,8 @@ export interface CachedAppearance {
    */
   bareSize?: CachedSize
   /**
-   * The size of a node with its function frame open, or its arguments in rows, and its visualization, if
-   * that is open too.
+   * The size of a node with its function frame open, or its arguments in rows, without the visualization
+   * under that: this follows from its own metadata.
    */
   openSize?: CachedSize
 }

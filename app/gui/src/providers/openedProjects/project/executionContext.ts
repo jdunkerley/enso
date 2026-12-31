@@ -199,6 +199,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   readonly id: ContextId = crypto.randomUUID() as ContextId
   private queue: AsyncQueue<ExecutionContextState>
   private syncStatus = SyncStatus.NOT_SYNCED
+  /** See {@link isStackSynced}. */
+  private hasStack = false
   private clearScheduled = false
   private _desiredStack: StackItem[] = reactive([])
   private visualizationConfigs: Map<Uuid, NodeVisualizationConfiguration> = new Map()
@@ -328,6 +330,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
 
   private pushItem(item: StackItem) {
     this._desiredStack.push(item)
+    this.hasStack = false
     this.sync()
   }
 
@@ -346,7 +349,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   set desiredStack(stack: StackItem[]) {
     this._desiredStack.length = 0
     this._desiredStack.push(...stack)
+    this.hasStack = false
     this.sync()
+  }
+
+  /** Whether the engine has {@link desiredStack}, so that a run that ends now is of it. */
+  isStackSynced(): boolean {
+    return this.hasStack
   }
 
   /** TODO: Add docs */
@@ -361,6 +370,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       return
     }
     this._desiredStack.pop()
+    this.hasStack = false
     this.sync()
   }
 
@@ -900,6 +910,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         // If error tells us that the execution context is missing, we schedule
         // another sync to re-create it, and set proper state.
         if (isContextNotFound(error)) {
+          this.hasStack = false
           this.sync()
           return { status: 'not-created' }
         } else {
@@ -908,6 +919,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
 
       this.syncStatus = SyncStatus.CREATING
+      if (state.status !== 'created') this.hasStack = false
       try {
         if (this.abort.signal.aborted) return newState
         const createResult = await ensureCreated()
@@ -919,6 +931,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         const syncStackResult = await syncStack()
         if (!syncStackResult.ok) return handleError(syncStackResult.error)
         if (this.syncStatus !== SyncStatus.SYNCING || this.clearScheduled) return newState
+
+        this.hasStack = true
 
         const syncEnvResult = await syncEnvironment()
         if (!syncEnvResult.ok) return handleError(syncEnvResult.error)

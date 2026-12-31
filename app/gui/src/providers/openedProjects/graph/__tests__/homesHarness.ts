@@ -47,7 +47,11 @@ export type Positions = Partial<Record<HomesNode, NodePositionMetadata | null>>
 /** The nodes not in `positions` are far away. With `savesHomes` false, today's layout. */
 export function setupHomes(
   positions: Positions,
-  { savesHomes = true, from }: { savesHomes?: boolean; from?: Y.Doc } = {},
+  {
+    savesHomes = true,
+    from,
+    losesPositions,
+  }: { savesHomes?: boolean; from?: Y.Doc; losesPositions?: boolean } = {},
 ) {
   const placeOf = (name: HomesNode, index: number) =>
     name in positions ? positions[name] : { x: 5000 + 1000 * index, y: 0 }
@@ -66,6 +70,7 @@ export function setupHomes(
     true,
     { savesHomes },
     from,
+    losesPositions,
   )
   const { store, nodeId, module, mod } = ctx
   assert('doc' in module)

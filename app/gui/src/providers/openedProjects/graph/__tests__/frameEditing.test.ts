@@ -461,7 +461,8 @@ test('the first height saved in a frame saves the other lines’ places too, in 
   mod.unobserve(handle)
   expect(metadataOf('grossExpr').get('position')).toMatchObject(grossPlace.xy())
   expect(metadataOf('roundExpr').get('position')).toMatchObject({ h: 90 })
-  expect(updates).toEqual([2])
+  // The two lines, and their host: this is its first edit, which saves it as at home.
+  expect(updates).toEqual([3])
 })
 
 /**

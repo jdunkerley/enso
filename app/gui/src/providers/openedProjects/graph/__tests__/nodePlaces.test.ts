@@ -45,11 +45,9 @@ function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
   const scope = effectScope()
   onTestFinished(() => scope.stop())
   const layout = scope.run(() =>
-    useNodePlaces(
-      () => nodes.values(),
-      draw,
-      () => arriving,
-    ),
+    useNodePlaces(() => nodes.values(), draw, {
+      arrivalEnd: () => (arriving ? Infinity : -Infinity),
+    }),
   )!
   const update = async (name: string, change: Partial<PlacesNode>) => {
     nodes.set(id(name), { ...nodes.get(id(name))!, ...change })
