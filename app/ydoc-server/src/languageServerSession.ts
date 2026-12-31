@@ -7,6 +7,12 @@ import * as zlib from 'node:zlib'
 import { YjsChannel, type YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
 import { astCount } from 'ydoc-shared/ast'
+import {
+  applyNumberedChange,
+  guiUpdateReader,
+  isAnswered,
+  type GuiUpdate,
+} from 'ydoc-shared/changesSeen'
 import { combineFileParts, splitFileContents, type EnsoFileParts } from 'ydoc-shared/ensoFile'
 import {
   ErrorCode,
@@ -51,7 +57,7 @@ import {
   prettyPrintDiff,
 } from './edits'
 import * as fileFormat from './fileFormat'
-import { GuiState, mergeOutsideChange } from './outsideChange'
+import { GuiState, isOnlyAnswers, mergeOutsideChange } from './outsideChange'
 import { deserializeIdMap, idMapToArray, serializeIdMap } from './serialization'
 import { createVisualizationBridge, type VisualizationBridge } from './visualizationBridge'
 import { WSSharedDoc } from './ydoc'
@@ -480,7 +486,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   readonly state: LsSyncState = LsSyncState.Closed
   readonly lastAction: Promise<void> = Promise.resolve()
   /** The GUI's updates that this copy does not have yet, in their order. */
-  private updatesToApply: Uint8Array[] = []
+  private updatesToApply: GuiUpdate[] = []
+  private isApplyingUpdates = false
   syncedCode: string | null = null
   syncedIdMap: string | null = null
   syncedMetaJson: string | null = null
@@ -513,6 +520,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * Before The GUI Got A Change]).
    */
   private guiState: GuiState | undefined
+  /** The number of the last change that the GUI was sent. */
+  private lastChange = 0
   /** When the GUI's next edits may be merged, while it is behind, and the timer that does it. */
   private nextMergeTime = 0
   private mergeTimer: ReturnType<typeof setTimeout> | undefined
@@ -521,6 +530,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** Changes made here are not passed on to the GUIs any more. */
   private stopPassingOn = (): void => {}
   private readonly sharedDoc: Y.Doc
+  private readonly readGuiUpdate: (update: Uint8Array) => GuiUpdate
 
   /**
    * The whole time a flush may take, from the request: waiting for the GUI's edits to arrive and to
@@ -540,15 +550,17 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     this.ls = ls
     this.path = path
     this.sharedDoc = sharedDoc
+    this.readGuiUpdate = guiUpdateReader(sharedDoc)
 
     const onRemoteUpdate = this.queueRemoteUpdate.bind(this)
     const onLocalUpdate = (update: Uint8Array, origin: unknown) => {
       // The file's changes, and the repair of a tree they were merged into (Note [One Owner For
       // Each Node] in `ydoc-shared/ast/ownership.ts`).
       if (origin !== 'file' && origin !== 'treeRepair') return
-      this.askGuiState((guiState) => guiState.addChange(update))
+      const number = ++this.lastChange
+      this.askGuiState((guiState) => guiState.addChange(update, number))
       this.dropGuiStateInTime()
-      Y.applyUpdate(sharedDoc, update, this)
+      applyNumberedChange(sharedDoc, update, number, this)
     }
     const onFileModified = this.handleFileModified.bind(this)
     const onFileRemoved = this.handleFileRemoved.bind(this)
@@ -690,8 +702,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** Queue an update to the shared doc for the Language Server. */
   queueRemoteUpdate(update: Uint8Array, origin: unknown): void {
     if (origin === this) return
-    this.updatesToApply.push(update)
-    this.isSendingPaused = false
+    const guiUpdate = this.readGuiUpdate(update)
+    this.updatesToApply.push(guiUpdate)
+    if (!isOnlyAnswers(guiUpdate)) this.isSendingPaused = false
     this.trySyncRemoteUpdates()
   }
 
@@ -700,7 +713,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * some are left to be merged together, unless `isUrgent`.
    */
   trySyncRemoteUpdates(isUrgent = false): void {
-    if (this.updatesToApply.length === 0) return
+    // A GUI without a connection between can answer a change before the edit that led to it is done
+    // with: then `applyWaitingUpdates` comes to the answer by itself.
+    if (this.updatesToApply.length === 0 || this.isApplyingUpdates) return
     // apply updates to the ls-representation doc if we are already in sync with the LS.
     if (!this.inState(LsSyncState.Synchronized)) return
     const wait = this.nextMergeTime - Date.now()
@@ -713,7 +728,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }
     try {
       const moduleUpdate = this.applyWaitingUpdates()
-      if (moduleUpdate || this.hasUnsentEdits) void this.writeEdits(moduleUpdate)
+      if (moduleUpdate || (this.hasUnsentEdits && !this.isSendingPaused))
+        void this.writeEdits(moduleUpdate)
     } catch (error) {
       // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event of
       // a doc again after a listener threw, so no later edit would be saved or passed on.
@@ -722,17 +738,28 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }
   }
 
-  /** Apply the GUI's updates to this copy. Those that cannot be, and the ones after them, stay. */
+  /**
+   * Apply the GUI's updates to this copy. Those that cannot be, and the ones after them, stay.
+   * Returns nothing if there is nothing to send: the GUI only said which changes it has.
+   */
   private applyWaitingUpdates(): Ast.ModuleUpdate | undefined {
     let moduleUpdate: Ast.ModuleUpdate | undefined
-    for (let count = 0; this.updatesToApply.length > 0; count++) {
-      const waiting =
-        this.askGuiState((guiState) => guiState.countMadeTogether(this.updatesToApply)) ??
-        this.updatesToApply.length
-      moduleUpdate = this.applyRemoteUpdates(this.updatesToApply.slice(0, waiting))
-      this.updatesToApply.splice(0, waiting)
-      // `moduleUpdate` describes only the last.
-      if (count > 0) this.hasUnsentEdits = true
+    this.isApplyingUpdates = true
+    try {
+      while (this.updatesToApply.length > 0) {
+        const waiting =
+          this.askGuiState((guiState) => guiState.countMadeTogether(this.updatesToApply)) ??
+          this.updatesToApply.length
+        const updates = this.updatesToApply.slice(0, waiting)
+        const applied = this.applyRemoteUpdates(updates)
+        this.updatesToApply.splice(0, waiting)
+        if (updates.every(isOnlyAnswers)) continue
+        // `moduleUpdate` describes only the last.
+        if (moduleUpdate) this.hasUnsentEdits = true
+        moduleUpdate = applied
+      }
+    } finally {
+      this.isApplyingUpdates = false
     }
     return moduleUpdate
   }
@@ -901,11 +928,12 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * is concurrent with the change, and of two concurrent edits of one block Yjs keeps only one: the
    * line just typed was gone from the block, or the lines of the file were (#1079).
    *
-   * So `guiState` is the module as the GUI has it, from the change on. An edit tells which changes
-   * the GUI had: those that it builds on. If one was missing, what the edit did to the text of
-   * `guiState` is merged with the text here, as with every other outside change, and the tree is
-   * corrected if merging it with Yjs gave another text. A correction is a change that the GUI has to
-   * get, too, so a person who types on needs one after another.
+   * So `guiState` is the module as the GUI has it, from the change on. The GUI says which changes it
+   * has (Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`). If one was
+   * missing, what an edit did to the text of `guiState` is merged with the text here, as with every
+   * other outside change, and the tree is corrected if merging it with Yjs gave another text. A
+   * correction is a change that the GUI has to get, too, so a person who types on needs one after
+   * another.
    *
    * What the edit that lost had written is deleted in the shared doc, which would forget it before
    * it even reports the update. While there is a `guiState`, it keeps what is deleted (`gcFilter`).
@@ -916,23 +944,29 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * The GUI repairs a tree that a change broke, too, and sends the repair. Nobody typed that, and it
    * is told from an edit by its client id (`clientIds.ts`): it changes `guiState`, not the text here.
    *
-   * What this cannot do, as the GUI does not say which changes it has:
-   * - a line that is typed on just when a correction of it arrives can be garbled, or be there twice;
-   * - after the connection was lost at that moment, lines can be lost;
-   * - the edits of two GUIs are taken for those of one (#1079).
+   * What this cannot do:
+   * - the edits of two GUIs are taken for those of one;
+   * - an edit that the GUI began before it got a change, and applied after it (one that waited for
+   *   something), is taken for one made with the change;
+   * - for a client that does not say which changes it has, that is guessed from what its edits build
+   *   on. A line that is typed on just when a correction of it arrives can be garbled then.
    * `guiFuzz.test.ts` measures how often it goes wrong.
    */
-  private applyRemoteUpdates(updates: readonly Uint8Array[]): Ast.ModuleUpdate | undefined {
+  private applyRemoteUpdates(guiUpdates: readonly GuiUpdate[]): Ast.ModuleUpdate | undefined {
     const start = Date.now()
     const module = new Ast.MutableModule(this.doc.ydoc)
     if (this.guiState?.isUpToDate) this.dropGuiState()
-    const edit = this.askGuiState((guiState) => guiState.applyEdits(updates))
+    const edits = this.askGuiState((guiState) => guiState.applyEdits(guiUpdates))
     try {
-      const before = edit && module.root()?.code()
-      const moduleUpdate = module.applyUpdate(Y.mergeUpdates([...updates]), 'remote')
+      const before = edits?.length ? module.root()?.code() : undefined
+      const updates = guiUpdates.map(({ update }) => update)
+      const moduleUpdate = module.applyUpdate(Y.mergeUpdates(updates), 'remote')
       const root = module.root()
-      if (edit == null || before == null || root == null) return moduleUpdate
-      const merged = mergeOutsideChange(edit.base, before, edit.edited)
+      if (edits == null || before == null || root == null) return moduleUpdate
+      const merged = edits.reduce(
+        (text, { base, edited }) => mergeOutsideChange(base, text, edited),
+        before,
+      )
       if (root.code() === merged) return moduleUpdate
       this.doc.ydoc.transact(() => syncToMergedCode(module, merged), 'file')
       this.hasUnsentEdits = true
@@ -966,7 +1000,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** `guiState` is a copy of the module, which nobody needs once the GUI has every change. */
   private dropGuiStateInTime() {
     clearTimeout(this.guiStateTimer)
-    if (this.guiState == null) return
+    if (this.guiState == null || this.guiState.tells) return
     this.guiStateTimer = setTimeout(() => {
       // Edits that came in time are looked at first.
       if (this.updatesToApply.length === 0) this.askGuiState((guiState) => guiState.dropExpired())
@@ -1011,7 +1045,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.commonContent != null &&
       splitFileContents(this.commonContent).code !== contentsReceived.code
     )
-      this.guiState ??= new GuiState(this.doc.ydoc)
+      this.guiState ??= new GuiState(this.doc.ydoc, isAnswered(this.sharedDoc))
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived

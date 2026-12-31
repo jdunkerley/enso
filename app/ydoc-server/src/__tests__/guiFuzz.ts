@@ -5,6 +5,7 @@
  */
 import { vi } from 'vitest'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import { splitFileContents } from 'ydoc-shared/ensoFile'
 import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { moduleState } from 'ydoc-shared/ydocControl'
@@ -34,6 +35,8 @@ export interface FuzzOptions {
   cost?: number
   /** The session ends with the last edit, instead of after everything has settled. */
   endAtOnce?: boolean
+  /** The GUI does not say which changes it has. */
+  isSilent?: boolean
   /** Of a long module. */
   methods?: number
   linesInMethod?: number
@@ -67,7 +70,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       vi.setSystemTime(Date.now() + cost)
       return applyUpdate.call(this, update, origin)
     })
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 
   const problems: string[] = []
@@ -104,7 +107,8 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
   record('', code)
 
   const ls = textServer(code)
-  const opening = openWithGui(`ws://fuzz-${sessions++}`, ls)
+  const { isSilent = false } = options
+  const opening = openWithGui(`ws://fuzz-${sessions++}`, ls, undefined, { isSilent })
   let isOpen = false
   void opening.then(() => (isOpen = true))
   while (!isOpen) await pass(25)
@@ -164,6 +168,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
   doc.on('update', (update: Uint8Array, origin: unknown) => {
     if (origin !== 'server') toServer.send(update)
   })
+  if (!isSilent) answerChanges(doc)
   const disconnect = () => {
     isConnected = false
     connection += 1
@@ -355,6 +360,8 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       await pass(15_000)
       if (shown() !== ls.code()) problems.push('the GUI shows another text')
     }
+    for (const [warning, error] of warnings.mock.calls)
+      if (String(warning).startsWith('Cannot tell what the GUI has')) problems.push(`${error}`)
     let isReleased = false
     void session.release().then(() => (isReleased = true))
     await pass(5_000)

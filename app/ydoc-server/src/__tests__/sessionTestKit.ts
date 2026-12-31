@@ -2,6 +2,7 @@
 import { expect, vi } from 'vitest'
 import { YjsChannel as Channel, type YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges, CHANGES_SEEN_ORIGIN } from 'ydoc-shared/changesSeen'
 import { combineFileParts, splitFileContents, type EnsoFileParts } from 'ydoc-shared/ensoFile'
 import {
   encodeControlMessage,
@@ -74,12 +75,14 @@ export function mergeFiles(base: string, disk: string, buffer: string, maxPairs?
 
 /**
  * A GUI: a copy of each module doc (with the same guid, as a subdoc has), whose updates the test
- * delivers when it chooses. Like the real one, it repairs a tree that the server's changes broke.
+ * delivers when it chooses. Like the real one, it repairs a tree that the server's changes broke, and
+ * it says which of these changes it has unless it `isSilent`.
  */
 export async function openWithGui(
   url: string,
   ls: { readonly server: YjsChannelServer },
   names: readonly string[] = ['Main.enso'],
+  { isSilent = false }: { readonly isSilent?: boolean } = {},
 ) {
   const session = LanguageServerSession.get(
     url,
@@ -99,14 +102,18 @@ export async function openWithGui(
     Y.applyUpdate(guiDoc, Y.encodeStateAsUpdate(serverDoc))
     new Ast.MutableModule(guiDoc).observe(() => {})
     guiDoc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin === 'treeRepair') repairs.push([serverDoc, update])
+      if (origin === 'treeRepair' || origin === CHANGES_SEEN_ORIGIN)
+        repairs.push([serverDoc, update])
       else if (origin !== 'server') undelivered.push([serverDoc, update])
     })
+    if (!isSilent) answerChanges(guiDoc)
     guiDocs.set(name, guiDoc)
   }
+  /** What the GUI sends by itself when it got a change: also that it has it. */
   const deliverRepairs = () => {
     for (const [serverDoc, update] of repairs.splice(0)) Y.applyUpdate(serverDoc, update, 'gui')
   }
+  deliverRepairs()
   const deliver = () => {
     deliverRepairs()
     for (const [serverDoc, update] of undelivered.splice(0)) Y.applyUpdate(serverDoc, update, 'gui')
