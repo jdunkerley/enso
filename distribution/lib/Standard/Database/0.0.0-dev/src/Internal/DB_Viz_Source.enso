@@ -2,6 +2,7 @@ private
 
 from Standard.Base import all
 import Standard.Base.Errors.Common.Index_Out_Of_Bounds
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import Standard.Table.In_Memory_Column.In_Memory_Column
 import Standard.Table.In_Memory_Table.In_Memory_Table
@@ -23,10 +24,12 @@ type DB_Viz_Source
     column_kinds self -> Vector = Viz_Helpers.column_kinds self.table
     row_count self -> Integer = self.table.row_count
     select_columns self (names : Vector Text) -> Viz_Table = Viz_Table.from (self.table.select_columns names reorder=True error_on_missing_columns=False on_problems=..Ignore)
-    # `take` errors on a range that starts past the last row.
-    slice self (start : Integer) (count : Integer) -> Viz_Table =
+    # `take` errors on a range that starts past the last row. It needs an
+    # ordering too, and without one the slice is that error: `Viz_Table.from`
+    # would draw the error as a value with no columns.
+    slice self (start : Integer) (count : Integer) -> Viz_Table ! Illegal_Argument =
         rows = self.table.take (start.up_to start+count) . catch Index_Out_Of_Bounds _-> self.table.remove_all_rows
-        Viz_Table.from rows
+        rows.if_not_error (Viz_Table.from rows)
     sample self (count : Integer) _ -> Viz_Table = Viz_Table.from (self.table.read (..First count))
     supported_operations self -> Vector Text = if Nothing == self.spatial then [] else ["spatial"]
 

@@ -83,7 +83,7 @@ test('setNodePositions saves a body node’s place relative to its frame, and an
 test('a body node has no place to save while its frame cannot be laid out', () => {
   const ctx = setup()
   // The host is not placed yet: there is no frame for a place to be relative to.
-  ctx.store.setNodePosition(ctx.nodeId('grossExpr'), new Vec2(500, 600))
+  ctx.store.setNodePositions([[ctx.nodeId('grossExpr'), new Vec2(500, 600)]])
   expect(savedPosition(ctx, 'grossExpr')).toBeUndefined()
 })
 

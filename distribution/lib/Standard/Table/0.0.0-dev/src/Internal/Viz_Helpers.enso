@@ -46,7 +46,7 @@ column_cell column (level : Integer) -> Text =
    private: true
    ---
 row_cell row (level : Integer) -> Text =
-    if level != 0 then "Row{" + row.length + " columns}" else
+    if level != 0 then "Row{" + row.length.to_text + " columns}" else
         truncated = row.column_names.take 5 . map _.to_text
         prepared = if row.length > 5 then truncated + ["… " + (row.length - 5).to_text+ " more"] else truncated
         "Row{" + (prepared.join ", ") + "}"

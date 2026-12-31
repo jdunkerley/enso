@@ -204,6 +204,8 @@ export interface ProjectRaw extends CreatedProject {
 export interface Project extends CreatedProject {
   readonly jsonAddress: Address | null
   readonly ydocAddress: Address | null
+  /** What a client sends to the ydoc endpoint as `token=`, while the project is open. */
+  readonly ydocToken?: string | undefined
   readonly currentSessionId?: ProjectSessionId
   readonly openedBy?: EmailAddress
   /** On the Remote (Cloud) Backend, this is a S3 url that is valid for only 120 seconds. */

@@ -1,3 +1,4 @@
+import type { LayoutEdit } from '$/providers/openedProjects/graph/graph'
 import { GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { collapseNodes, type CollapseDeps } from '@/components/GraphEditor/collapseNodes'
 import { assert } from '@/util/assert'
@@ -36,14 +37,17 @@ function setup(code = CODE) {
       return result
     },
   }
-  const releasePushedBy = vi.fn()
+  const editLayout = vi.fn(({ created, createdElsewhere }: LayoutEdit) => {
+    for (const [ast, position] of [...(created ?? []), ...(createdElsewhere ?? [])])
+      ast.mutableNodeMetadata().set('position', position)
+  })
   const deps = {
     module,
     graphStore: {
       db,
       currentMethod: { ast: Ok(func), pointer: Ok(pointer) },
       visibleArea: () => undefined,
-      releasePushedBy,
+      editLayout,
     },
     placeCollapsedNode: vi.fn(() => new Vec2(10, 20)),
     placeOutputNode: vi.fn(() => new Vec2(30, 40)),
@@ -53,11 +57,11 @@ function setup(code = CODE) {
     assert(id != null)
     return id
   }
-  return { deps, nodeNamed, releasePushedBy, committed: () => committed }
+  return { deps, nodeNamed, editLayout, committed: () => committed }
 }
 
 test('Collapsing gives the function the name asked for and the id of the call node', () => {
-  const { deps, nodeNamed, releasePushedBy, committed } = setup()
+  const { deps, nodeNamed, editLayout, committed } = setup()
   const ids = [nodeNamed('b'), nodeNamed('c')]
   const result = collapseNodes(deps, ids, { name: 'add_two' as Identifier })
   assert(result.ok)
@@ -73,7 +77,11 @@ test('Collapsing gives the function the name asked for and the id of the call no
   assert(call instanceof Ast.Assignment)
   expect(result.value.callNode).toBe(call.expression.externalId)
   expect(call.expression.nodeMetadata.get('position')).toEqual({ x: 10, y: 20 })
-  expect(releasePushedBy).toHaveBeenCalledWith(new Set(ids), edit)
+  // One call for the removal and the new nodes: a second one would see the graph as it was.
+  expect(editLayout).toHaveBeenCalledOnce()
+  const [layout] = editLayout.mock.calls[0]!
+  expect(layout.removed).toEqual(new Set(ids))
+  expect(layout.edit).toBe(edit)
 })
 
 test('Collapsing without a name uses the default one', () => {

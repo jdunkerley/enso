@@ -30,6 +30,9 @@ export function visibleAreasAreReady(
   )
 }
 
+/** The longest that the view waits for the sizes of the nodes. */
+export const SIZES_TIMEOUT_MS = 2500
+
 export type PersistedStore = ReturnType<typeof usePersisted>
 
 export const [providePersisted, usePersisted] = createContextStore(
@@ -72,6 +75,22 @@ export const [providePersisted, usePersisted] = createContextStore(
       if (methodPointer.ok) encodeMethodPointer(enc, methodPointer.value)
     }
 
+    /**
+     * Wait for the sizes that the picture depends on, but not for long, and not once the user moves the
+     * view: nothing of it is saved before the view is restored. Returns whether they did.
+     */
+    async function waitForSizes(): Promise<boolean> {
+      const view = () => {
+        const { x, y } = graphNavigator.targetLeftTop
+        return `${x} ${y} ${graphNavigator.targetScale}`
+      }
+      const before = view()
+      await until(() => graphStore.areSizesKnown || view() !== before).toBe(true, {
+        timeout: SIZES_TIMEOUT_MS,
+      })
+      return view() !== before
+    }
+
     const storageOps = useSyncLocalStorage<GraphStoredState>({
       storageKey: 'enso-graph-state',
       mapKeyEncoder: (enc) => encodeKey(enc, graphStore.currentMethod.pointer),
@@ -84,6 +103,10 @@ export const [providePersisted, usePersisted] = createContextStore(
         } satisfies GraphStoredState
       },
       async restoreState(restored, abort) {
+        // Nodes may be drawn elsewhere until then.
+        const isMoved = graphStore.areSizesKnown ? false : await waitForSizes()
+        // Moved by the user meanwhile, the view stays, and is saved.
+        if (abort.aborted || isMoved) return
         if (restored) {
           const pos = new Vec2(restored.x ?? 0, restored.y ?? 0)
           const scale = restored.s ?? 1

@@ -286,12 +286,15 @@ function useArrival(deps: Pick<RowsRelayoutDeps, 'openNodes' | 'measuredSize' | 
  * button, a nested call's ＋), right after the selection changes. Their height never does. So sizes
  * measured in different selection states can be compared.
  */
-function useSizesWithoutSelection(
-  deps: Pick<RowsRelayoutDeps, 'isOpen' | 'measuredSize' | 'isSoleSelected'>,
+export function useSizesWithoutSelection(
+  deps: Pick<RowsRelayoutDeps, 'isOpen' | 'measuredSize' | 'isSoleSelected'> & {
+    /** A node that was selected when it was first measured takes its width once it no longer is. */
+    unselectedCounts?: boolean
+  },
 ) {
   const nodes = new Map<
     NodeId,
-    { selected: boolean; changedAt: number; extraWidth: number; size: Vec2 }
+    { selected: boolean; wasSelected: boolean; changedAt: number; extraWidth: number; size: Vec2 }
   >()
   const editedAt = new Map<NodeId, number>()
   return {
@@ -304,7 +307,10 @@ function useSizesWithoutSelection(
       const selected = deps.isSoleSelected(id)
       let node = nodes.get(id)
       if (node == null) {
-        node = { selected, changedAt: -Infinity, extraWidth: 0, size: measured }
+        node = {
+          ...{ selected, wasSelected: selected, changedAt: -Infinity },
+          ...{ extraWidth: 0, size: measured },
+        }
         nodes.set(id, node)
       }
       // Selected and edited at once, no telling which made the node wider: the edit, to be safe.
@@ -312,9 +318,15 @@ function useSizesWithoutSelection(
       if (node.selected !== selected) {
         node.selected = selected
         node.changedAt = Date.now()
+        if (selected) node.wasSelected = false
         if (isEdited) node.extraWidth = 0
       }
       const settling = Date.now() - node.changedAt <= SELECTION_SETTLE_MS && !isEdited
+      if (deps.unselectedCounts && node.wasSelected && !selected) {
+        node.size = measured
+        if (!settling) node.wasSelected = false
+        return measured
+      }
       if (settling && Math.abs(measured.y - node.size.y) <= EPS)
         node.extraWidth = measured.x - node.size.x
       node.size = new Vec2(measured.x - node.extraWidth, measured.y)
