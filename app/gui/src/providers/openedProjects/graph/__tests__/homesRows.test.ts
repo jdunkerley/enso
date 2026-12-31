@@ -10,6 +10,7 @@ import {
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
 import { Vec2 } from '@/util/data/vec2'
+import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -156,6 +157,47 @@ test('opening rows is the first edit of a method saved with places', async () =>
   expect(ctx.drawn('n').y).toBe(70)
   await ctx.undoStep()
   expect(ctx.picture()).toEqual(today.picture())
+})
+
+test('rows of an old method that fill in as the engine answers move nothing; later growth does', async () => {
+  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
+  await today.rows(true)
+  await vi.advanceTimersByTimeAsync(700)
+  const ctx = setupHomes({}, { from: today.module.doc })
+  onTestFinished(() => ctx.scope.stop())
+  const grow = async (height: number) => {
+    ctx.rowsSize.b = new Vec2(200, height)
+    await ctx.settle()
+    await vi.advanceTimersByTimeAsync(700)
+  }
+  // While the method has not run, however long that takes.
+  await grow(64)
+  await vi.advanceTimersByTimeAsync(60_000)
+  await grow(92)
+  expect(ctx.drawn('n').y).toBe(152)
+  ctx.endRun()
+  await grow(120)
+  expect(ctx.drawn('n').y).toBe(152)
+  await grow(148)
+  expect(ctx.drawn('n').y).toBe(180)
+  expect(ctx.saved()).toEqual(today.saved())
+})
+
+test('what the user writes into a node of an old method makes room at once', async () => {
+  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
+  await today.rows(true)
+  await vi.advanceTimersByTimeAsync(700)
+  const ctx = setupHomes({}, { from: today.module.doc })
+  onTestFinished(() => ctx.scope.stop())
+  await ctx.settle()
+  expect(ctx.drawn('n').y).toBe(152)
+  ctx.module.edit((edit) => {
+    edit.syncToCode(ctx.module.source.text.replace('take 5', 'take 55'))
+    return Ok()
+  })
+  ctx.rowsSize.b = new Vec2(200, 148)
+  await ctx.settle()
+  expect(ctx.drawn('n').y).toBe(180)
 })
 
 test('the rows are in the first picture, with the line as wide as it was', async () => {

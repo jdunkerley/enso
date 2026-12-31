@@ -134,8 +134,14 @@ test.each(Object.entries(CASES))('%s', async (_, { widths = [100, 200], homes, s
       const state = { saved: ctx.saved(), picture: ctx.picture() }
       if (ctx.undo.undoStack.length === states.length) states.push(state)
     }
-    for (const name of open) (await show(name, true), record())
-    for (const name of close) (await show(name, false), record())
+    for (const name of open) {
+      await show(name, true)
+      record()
+    }
+    for (const name of close) {
+      await show(name, false)
+      record()
+    }
     for (const [name, to] of Object.entries(height)) {
       await show(name as HomesNode, true, to)
       record()
