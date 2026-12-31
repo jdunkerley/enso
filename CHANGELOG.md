@@ -2,6 +2,13 @@
 
 #### Enso IDE
 
+- [A component that something open moves aside keeps the place you gave it, and
+  goes back there when that is closed, in whatever order things were opened,
+  moved and closed. Undo and redo around function frames, visualizations and
+  arguments in rows go exactly one step at a time. The first time you change the
+  layout of a function saved by an older version, the places of all its
+  components are saved in the new way, in one step: expect one larger change of
+  the project's file.][1147]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -708,6 +715,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997

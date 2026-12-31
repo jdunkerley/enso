@@ -42,18 +42,24 @@ const LINES = ['gross', 'net', 'round'] as const
 
 /** The graph with the frame open, every node placed and measured. */
 async function setup() {
-  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 }, undefined, true)
+  const place = { host: { x: 0, y: 100 }, after: { x: 0, y: 600 } }
+  const ctx = setupFrameStore(
+    CODE,
+    spans,
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      for (const name of ['host', 'after'] as const)
+        mod.get(id(name)).mutableNodeMetadata().set('position', place[name])
+    },
+    true,
+  )
   const { store, nodeId } = ctx
-  for (const [name, y] of [
-    ['host', 100],
-    ['after', 600],
-  ] as const) {
-    store.db.nodeIdToNode.get(nodeId(name))!.position = new Vec2(0, y)
-    store.nodeBareSizes.set(nodeId(name), NODE)
-  }
+  for (const name of ['host', 'after'] as const) store.nodeBareSizes.set(nodeId(name), NODE)
   for (const name of LINES) store.nodeBareSizes.set(nodeId(name), NODE)
   store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
   await nextTick()
+  const drawn = (name: keyof typeof spans) => store.db.nodeIdToNode.get(nodeId(name))!.position
   const metadata = (name: keyof typeof spans) => {
     const id = store.db.idFromExternal(nodeId(name))
     assert(id != null)
@@ -66,7 +72,7 @@ async function setup() {
       store.db.nodeIdToNode.get(nodeId(name))!.position,
       store.nodeBareSizes.get(nodeId(name))!,
     )
-  return { ...ctx, metadata, layout, box }
+  return { ...ctx, metadata, drawn, layout, box }
 }
 
 /** Two boxes overlap. */
@@ -137,10 +143,10 @@ test('a message under a line pushes the line below; gone, the line returns', asy
 })
 
 test('the frame grown by a push pushes the node below the frame, which returns after', async () => {
-  const { store, nodeId, metadata, layout } = await setup()
+  const { store, nodeId, drawn, layout } = await setup()
   store.setNodePositions([[nodeId('gross'), layout().contentOrigin.add(new Vec2(60, 80))]])
   await nextTick()
-  expect(metadata('after')?.y).toBeUndefined()
+  expect(drawn('after').y).toBe(600)
   store.setNodeVisualization(nodeId('gross'), { visible: true, height: 500 })
   await nextTick()
   // The lines below the visualization are drawn below it, and the node below the frame is clear
@@ -149,10 +155,10 @@ test('the frame grown by a push pushes the node below the frame, which returns a
   const gross = store.db.nodeIdToNode.get(nodeId('gross'))!.position
   expect(round.y).toBeGreaterThan(gross.y + 500)
   expect(layout().rect.bottom).toBeGreaterThan(round.y + NODE.y)
-  expect(metadata('after')!.y).toBeGreaterThanOrEqual(layout().bottom)
+  expect(drawn('after').y).toBeGreaterThanOrEqual(layout().bottom)
   store.setNodeVisualization(nodeId('gross'), { visible: false })
   await nextTick()
-  expect(metadata('after')!.y).toBe(600)
+  expect(drawn('after').y).toBe(600)
 })
 
 test('a dragged line pushes nothing and is not pushed until it is dropped', async () => {

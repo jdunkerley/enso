@@ -4,6 +4,9 @@ import { keepEditsAboveRepairs } from './clientIds'
 
 type Step = Y.UndoManager['undoStack'][number]
 
+/** The parts of a node's metadata that an undo does not take away for good. */
+const KEPT_METADATA: ReadonlySet<string> = new Set(['externalId', 'position', 'displaced'])
+
 /**
  * An undo manager for the nodes of a module, whose steps leave a tree that can be printed when other
  * clients edit the module too. It differs from `Y.UndoManager` in two things.
@@ -18,8 +21,10 @@ type Step = Y.UndoManager['undoStack'][number]
  * them. A block without its list of lines is a method without its code. Here the undo puts back the
  * value that its own edit replaced. That is done only for the value that the field has: one that
  * another client set later is not touched, as with `Y.UndoManager`, and unlike with its option
- * `ignoreRemoteMapChanges`. The state of a graph node (its position, say) can be absent, and is
- * undone as `Y.UndoManager` does it.
+ * `ignoreRemoteMapChanges`. Most of the state of a graph node can be absent, and is undone as
+ * `Y.UndoManager` does it. But not where the node is ({@link KEPT_METADATA}): the first edit of the
+ * layout of an old method writes that of every node, so two clients that edit it at the same moment set
+ * all of them at once, and one undo would leave the whole method without places.
  *
  * It relies on how Yjs works inside, and Yjs does not promise to keep that: run
  * `ast/__tests__/ownership.test.ts` and the GUI's undo tests at every update of Yjs (written for
@@ -91,8 +96,7 @@ export class NodesUndoManager extends Y.UndoManager {
     const { parent: fields, parentSub: field } = item
     if (!step || field == null || !(fields instanceof Y.Map)) return
     const isNode = fields._item?.parent === this.nodes
-    // Of a node's metadata, only its id is always there.
-    if (!isNode && field !== 'externalId') return
+    if (!isNode && !KEPT_METADATA.has(field)) return
     if (fields._map.get(field) !== item) return
     let earlier = item.left
     while (
