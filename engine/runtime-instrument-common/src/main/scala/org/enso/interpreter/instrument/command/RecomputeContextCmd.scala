@@ -58,13 +58,16 @@ class RecomputeContextCmd(
             reply(Api.EmptyStackError(request.contextId))
             false
           } else {
-            ctx.state.executionHooks.add(
-              InvalidateExpressions(
-                request.contextId,
-                request.expressions,
-                request.expressionConfigs
-              )
+            val invalidate = InvalidateExpressions(
+              request.contextId,
+              request.expressions,
+              request.expressionConfigs
             )
+            // Note [A Live Run Invalidates For Itself] in ExecuteJob
+            if (ExecuteJob.isLive(request.executionEnvironment)) {
+              ctx.state.executionHooks
+                .addForLiveRun(request.contextId, invalidate)
+            } else ctx.state.executionHooks.add(invalidate)
             reply(Api.RecomputeContextResponse(request.contextId))
             true
           }
