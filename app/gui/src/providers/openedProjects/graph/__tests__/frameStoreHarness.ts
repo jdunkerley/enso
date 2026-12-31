@@ -146,7 +146,7 @@ function staticModule(
       mod.tryGet(id)?.setWidgetMetadata(key, metadata),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
-    undoManager: { holdStep: () => () => {} },
+    undoManager: { isUndoingOrRedoing: false, holdStep: () => () => {} },
   }
 }
 
@@ -179,6 +179,10 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
       holdStep: () => holdUndoStep(manager),
       undo: () => void manager.undo(),
       redo: () => void manager.redo(),
+      /** A test with an undo manager of its own replaces this. */
+      get isUndoingOrRedoing() {
+        return manager.undoing || manager.redoing
+      },
     },
     get root() {
       return mod.root() as Ast.MutableBodyBlock
