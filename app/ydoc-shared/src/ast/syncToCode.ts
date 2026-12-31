@@ -419,10 +419,8 @@ function calculateCorrespondence(
   const lineKey = (oldBlock: AstId, line: Assignment) => `${oldBlock}:${line.pattern.code()}`
   const unmatchedOldLines = new Map<string, Assignment[]>()
   const oldBlocks: BodyBlock[] = []
-  const oldLineExpressions = new Set<AstId>()
   visitRecursive(ast, (oldAst) => {
     if (oldAst instanceof BodyBlock) oldBlocks.push(oldAst)
-    if (isLine(oldAst)) oldLineExpressions.add(oldAst.expression.id)
     if (!(oldAst instanceof Assignment) || toSync.has(oldAst.id) || oldAst.id === ast.id)
       return true
     const block = oldAst.parentId
@@ -630,23 +628,7 @@ function calculateCorrespondence(
     // equal lines a statement may be matched to one and its expression to another. The statement is
     // dropped then: loaded from a file, it has its expression's id, which goes with the expression.
     if (keepsIdentity(astBefore, astAfter)) keptLines.set(idBefore, astBefore)
-    else {
-      toSync.delete(idBefore)
-      newLines.push(astAfter)
-    }
-  }
-  // The expression of an old line may have been put into another line (`foo 1` into `bar (foo 1)`)
-  // by an earlier edit, and it still has the node state it had. Taken out again as a line that is
-  // none of the old ones, it is a new node, and so a new expression: with the old one, the node
-  // would start on the place of another. Nothing is taken from the old one, which is still the
-  // line's for a client that edits the state before.
-  const keptAfter = new Set([...keptLines.keys()].map((id) => toSync.get(id)?.id ?? id))
-  for (const { id, expression } of newLines) {
-    const before = newToOld.get(expression.id)
-    if (keptAfter.has(id) || before == null || toSync.get(before)?.id !== expression.id) continue
-    if (oldLineExpressions.has(before)) continue
-    if (Object.keys(nodeStateOf(ast.module.get(before).nodeMetadata)).length > 0)
-      toSync.delete(before)
+    else toSync.delete(idBefore)
   }
   return { toSync, keptLines }
 }

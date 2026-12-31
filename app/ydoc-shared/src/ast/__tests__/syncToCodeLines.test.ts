@@ -497,18 +497,6 @@ test('An expression that was a line does not bring its position to a new line', 
   expect(second!.expression.nodeMetadata.get('position')).toBeUndefined()
 })
 
-test('A line that was put into another one does not bring its position back as a new line', () => {
-  const edit = parseModule(method('foo 1\n    bar 2')).module.edit()
-  const [, foo] = nodeLines(edit.root())
-  edit.getVersion(foo!.expression).mutableNodeMetadata().set('position', { x: 5, y: 6 })
-  // It is an argument of a line that has a name: neither old line is this one.
-  edit.syncToCode(method('x = bar (foo 1)'))
-  edit.syncToCode(method('x = bar 3\n    foo 1'))
-  expect(nodeLines(edit.root()).map(label)).toContain('foo 1')
-  for (const line of nodeLines(edit.root()))
-    expect(line.expression.nodeMetadata.get('position')).toBeUndefined()
-})
-
 /** The code as loaded from a file: a line without a name has the id of its expression, as they share a range. */
 function loaded(code: string) {
   const edit = parseModule(code).module.edit()
