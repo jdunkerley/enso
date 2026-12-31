@@ -1,7 +1,8 @@
 /**
  * @file Every sequence of up to four things a user does around an open frame, in four layouts, on the
- * real store with the app's undo manager; then all of it undone, and redone. `EXHAUSTIVE=1` runs all
- * 11,424; otherwise those of up to two.
+ * real store with the app's undo manager; then all of it undone, and redone. The unit suite has those of
+ * up to two. `EXHAUSTIVE=1` runs all 11,424, two layouts a time (`-t "a column|two columns"`, then
+ * `-t "beside a node|two hosts"`): the test harness keeps 0.7 MB for each store, whatever the store.
  */
 import {
   HOMES_NODES,

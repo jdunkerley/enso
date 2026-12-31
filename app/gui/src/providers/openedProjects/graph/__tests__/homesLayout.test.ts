@@ -1,3 +1,4 @@
+/* eslint-disable camelcase -- tool argument names are snake_case on the wire */
 /**
  * @file The graph store with saved positions as homes (`savesHomes`): what is drawn, what is saved and
  * when, old methods, and two clients. The tests of today's layout that read a pushed place from the
