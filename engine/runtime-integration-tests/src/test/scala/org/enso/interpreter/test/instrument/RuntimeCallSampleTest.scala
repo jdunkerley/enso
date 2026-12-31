@@ -2653,16 +2653,20 @@ class RuntimeCallSampleTest
     }
 
     // Notes [One Run Of A Context At A Time] and [A Live Run Invalidates For
-    // Itself] in ExecuteJob: both runs are asked for at once when the first
-    // Live run lets go of the module
-    for (change <- Seq("a selection", "an edit")) {
-      it should s"make a Live run asked for during another one, when $change follows ($parallelism jobs at once)" in {
+    // Itself] in ExecuteJob: when the first Live run ends, both the second one
+    // and the run of the change can start
+    for (
+      change      <- Seq("a selection", "an edit");
+      isLiveFirst <- Seq(true, false)
+    ) {
+      val order = if (isLiveFirst) "before" else "after"
+      it should s"make a Live run asked for during another one, $order $change ($parallelism jobs at once)" in {
         context.close()
         startContext(sequential = false, parallelism = parallelism)
         val program   = pausableProgram
         val contextId = UUID.randomUUID()
         val lambdaId  = program.id("lambda")
-        val received = duringLiveRun(program, contextId) {
+        def askForLiveRun(): Unit = {
           context.send(
             Api.Request(
               UUID.randomUUID(),
@@ -2670,6 +2674,9 @@ class RuntimeCallSampleTest
             )
           )
           Thread.sleep(300)
+        }
+        val received = duringLiveRun(program, contextId) {
+          if (isLiveFirst) askForLiveRun()
           if (change == "a selection") sendCallSamples(contextId, lambdaId -> 3)
           else
             editFile(
@@ -2678,6 +2685,7 @@ class RuntimeCallSampleTest
               "3"
             )
           Thread.sleep(300)
+          if (!isLiveFirst) askForLiveRun()
         }(completions(contextId)(_) >= 3)
         outputCount("live") shouldEqual 1
         outputCount("design") shouldEqual 0
