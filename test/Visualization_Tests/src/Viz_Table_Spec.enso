@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.Column_Kind.Column_Kind
 
 from Standard.Table import Table
@@ -95,6 +96,12 @@ add_specs suite_builder =
             x_values (source.slice 0 2) . should_equal [1, 2]
             x_values (source.sample 2 42) . should_equal [1, 2]
             x_values (source.sample 10 42) . should_equal [1, 2, 3]
+
+        group_builder.specify "a database table with no ordering: the slice is an error" <|
+            unordered = t.select_into_database_table connection "unordered" primary_key=Nothing temporary=True
+            sliced = Viz_Table.from unordered . slice 1 10
+            sliced.should_fail_with Illegal_Argument
+            sliced.catch.message . should_contain "requires an ordering"
 
         group_builder.specify "an empty source" <|
             [t, dt].each source->
