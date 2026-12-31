@@ -17,7 +17,8 @@ type Bag
     to_vector self = [1, 2, 3]
 
 add_specs suite_builder =
-    expect_text text axis_expected_text data_expected_text is_multi =
+    ## A call short of an argument returns a function, and asserts nothing.
+    expect_text text axis_expected_text data_expected_text (is_multi='false') =
         json = without_actions (Json.parse text)
         json.field_names.should_equal ['data', 'axis', 'is_multi_series', 'x_value_type', 'error_message']
 
@@ -75,9 +76,10 @@ add_specs suite_builder =
             row_3 =  [21 , 20  , 'bb'  , 50    ]
             row_4 =  [31 , 30  , 'cc'  , 60    ]
             table = Table.from_rows header [row_1, row_2, row_3, row_4]
-            bounds = [0,5,25,25]
+            ## `[x_min, x_max, y_min, y_max]`.
+            bounds = [0,25,5,25]
             text = Scatter_Plot.process_to_json_text table bounds
-            expect_text text (labels 'x' 'y') '[{"size":40,"x":11,"y":10, "row_number": 0},{"size":50,"x":21,"y":20, "row_number": 1}]'
+            expect_text text (labels 'x' 'y') '[{"size":40,"x":11,"y":10, "row_number": 1},{"size":50,"x":21,"y":20, "row_number": 2}]'
 
         group_builder.specify "used default index for `x` if none set" <|
             header = [ 'y'  , 'bar' , 'size']
@@ -127,7 +129,21 @@ add_specs suite_builder =
             vector = [0,10,20,30]
             bounds = [0,5,10,25]
             text = Scatter_Plot.process_to_json_text vector bounds
-            expect_text text no_labels '[{"x":1,"y":10, "row_number": 0},{"x":2,"y":20, "row_number": 1}]'
+            expect_text text no_labels '[{"x":1,"y":10, "row_number": 1},{"x":2,"y":20, "row_number": 2}]'
+
+        group_builder.specify "takes bounds that reach past a vector's ends" <|
+            vector = [0,10,20,30]
+            text = Scatter_Plot.process_to_json_text vector [-1.5,4.3,0,30]
+            expect_text text no_labels '[{"x":0,"y":0, "row_number": 0},{"x":1,"y":10, "row_number": 1},{"x":2,"y":20, "row_number": 2},{"x":3,"y":30, "row_number": 3}]'
+
+        group_builder.specify "gives a sampled vector's points their items' places" <|
+            vector = 0.up_to 100 . map (_ * 10)
+            json = without_actions (Json.parse (Scatter_Plot.process_to_json_text vector limit=5))
+            points = json.get 'data'
+            points.length . should_equal 5
+            ## `at {{#index}}`, the point's action, reads the item by `row_number`.
+            points.map (p-> vector.at (p.get 'row_number')) . should_equal (points.map (p-> p.get 'y'))
+            points.map (p-> p.get 'x') . should_equal (points.map (p-> p.get 'row_number'))
 
         group_builder.specify "using indices for x if given a range" <|
             value = 2.up_to 5
