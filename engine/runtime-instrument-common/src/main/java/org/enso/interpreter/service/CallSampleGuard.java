@@ -19,7 +19,7 @@ public final class CallSampleGuard {
    * A run that counts a lambda again invalidates the lambda's hosts when it
    * starts (CallSamplesOfRun.prepare). A run of the same context that started
    * before it can still be going: one a selection change aborted, whose guest
-   * code goes on (until #980), or one that is not cancellable at all (a Live
+   * code goes on (#996), or one that is not cancellable at all (a Live
    * recompute). If that earlier run put a host back into the cache, the later
    * run would take it from there, never call the lambda, and answer without
    * having counted. So every run has a number, taken with its selections when
