@@ -4870,7 +4870,7 @@ class RuntimeCallSampleTest
     }
   }
 
-  private val schedulerLogger =
+  private val jobEngineLogger =
     "org.enso.interpreter.instrument.execution.JobExecutionEngine"
 
   /** The program's whole id map, not executed: what the IDE sends when it
@@ -5207,51 +5207,51 @@ class RuntimeCallSampleTest
       ("a host that succeeded", "0", 0)
     )
   )
-  it should s"run for a body visualization after another context changed the execution environment ($kind)" in {
-    val last   = s"if Output.is_enabled then item else $off"
-    val lambda = s"item->\n        gross = item.to_text\n        $last"
-    val program = new Program(
-      s"""    prices = [12.5, 8, 20]
-         |    result = prices.map $lambda
-         |    prices
-         |""".stripMargin,
+    it should s"run for a body visualization after another context changed the execution environment ($kind)" in {
+      val last   = s"if Output.is_enabled then item else $off"
+      val lambda = s"item->\n        gross = item.to_text\n        $last"
+      val program = new Program(
+        s"""    prices = [12.5, 8, 20]
+           |    result = prices.map $lambda
+           |    prices
+           |""".stripMargin,
+        Seq(
+          ("result", s"prices.map $lambda", s"prices.map $lambda"),
+          ("lambda", lambda, lambda),
+          ("last", last, last)
+        ),
+        header =
+          "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\n"
+      )
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      briefs(setCallSamples(contextId, program.id("lambda") -> 1)) shouldEqual
       Seq(
-        ("result", s"prices.map $lambda", s"prices.map $lambda"),
-        ("lambda", lambda, lambda),
-        ("last", last, last)
-      ),
-      header =
-        "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\n"
-    )
-    val contextId = UUID.randomUUID()
-    openAndPush(program, contextId)
-    briefs(setCallSamples(contextId, program.id("lambda") -> 1)) shouldEqual
-    Seq(
-      if (failed == 1) sampled(program.id("lambda"), 1, 1, 1, Some(1))
-      else sampled(program.id("lambda"), 1, 3)
-    )
-    furtherRuns(contextId)
+        if (failed == 1) sampled(program.id("lambda"), 1, 1, 1, Some(1))
+        else sampled(program.id("lambda"), 1, 3)
+      )
+      furtherRuns(contextId)
 
-    val other = UUID.randomUUID()
-    createAndPush(other)
-    context.send(
-      Api.Request(
-        UUID.randomUUID(),
-        Api.SetExecutionEnvironmentRequest(
-          other,
-          Api.ExecutionEnvironment.Live()
+      val other = UUID.randomUUID()
+      createAndPush(other)
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.SetExecutionEnvironmentRequest(
+            other,
+            Api.ExecutionEnvironment.Live()
+          )
         )
       )
-    )
-    receiveExecution(other)
-    furtherRuns(contextId) shouldEqual 0
+      receiveExecution(other)
+      furtherRuns(contextId) shouldEqual 0
 
-    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
-    val received = ListBuffer[Api.Response]()
-    drainWithOutcomes(contextId, received, vis)
-    visualizationTexts(received.toList, vis) shouldEqual Seq("12.5")
-    visualizationFailures(received.toList, vis) shouldBe empty
-  }
+      val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+      val received = ListBuffer[Api.Response]()
+      drainWithOutcomes(contextId, received, vis)
+      visualizationTexts(received.toList, vis) shouldEqual Seq("12.5")
+      visualizationFailures(received.toList, vis) shouldBe empty
+    }
 
   // === Every attach ends in an outcome or a run =============================
 
@@ -5285,7 +5285,7 @@ class RuntimeCallSampleTest
       awaitHeld()
       val gaveUp    = new java.util.concurrent.CountDownLatch(1)
       var vis: UUID = null
-      observing(schedulerLogger) { message =>
+      observing(jobEngineLogger) { message =>
         if (
           message.startsWith("Job UpsertVisualizationJob") &&
           message.contains("finished in")
@@ -5321,7 +5321,7 @@ class RuntimeCallSampleTest
     val isRunAsked = new java.util.concurrent.atomic.AtomicBoolean()
     withCompilationHeld() { (awaitHeld, release) =>
       val commandEnded = new java.util.concurrent.CountDownLatch(1)
-      observing(schedulerLogger) { message =>
+      observing(jobEngineLogger) { message =>
         if (message.startsWith("Submitting job: ExecuteJob")) {
           isRunAsked.set(true)
         }
