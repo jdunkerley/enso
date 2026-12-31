@@ -292,13 +292,17 @@ function indexLockedMessage(lock: string): string {
 
 /**
  * Copy the index file `from` to `to` with its time, by which git tells which entries it has to
- * look at again. A repository with no index yet has nothing to copy.
+ * look at again: a file written no earlier than the index is read. So the copy's time must never
+ * be later than the original's, or an edit is missed. `stat().mtime` is rounded to the nearest
+ * millisecond, which can be in the next second; the whole second the original was written in is
+ * used instead. A repository with no index yet has nothing to copy.
  */
 async function copyIndex(from: string, to: string): Promise<void> {
   try {
-    const { atime, mtime } = await fs.stat(from)
+    const { atimeNs, mtimeNs } = await fs.stat(from, { bigint: true })
     await fs.copyFile(from, to)
-    await fs.utimes(to, atime, mtime)
+    const second = (nanoseconds: bigint) => Number(nanoseconds / 1_000_000_000n)
+    await fs.utimes(to, second(atimeNs), second(mtimeNs))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
