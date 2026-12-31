@@ -93,20 +93,24 @@ json_from_viz_table vt bounds limit =
    ---
 json_from_vector : Vector Any -> Vector Integer | Nothing -> Integer | Nothing -> Text
 json_from_vector vec bounds limit =
-    ## Bound Data
-    bounded = if bounds.is_nothing then vec else
-        x_min = bounds.at 0 . ceil
-        x_max = bounds.at 1 . floor
+    ## Each point is an item's place: its x, and what `at` reads it by.
+    bounded = if bounds.is_nothing then 0.up_to vec.length else
+        x_min = bounds.at 0 . ceil . max 0
+        x_max = bounds.at 1 . floor . min vec.length-1
         y_min = bounds.at 2
         y_max = bounds.at 3
-        vec . take (x_min . up_to x_max True) . filter (y -> y>=y_min && y<=y_max)
+        x_min . up_to x_max include_end=True . filter i->
+            y = vec.at i
+            y>=y_min && y<=y_max
 
     ## Bound Data
+    ## The positions `take (..Sample …)` would pick, without copying a `Range` to a `Vector`.
     limited = if limit.is_nothing || bounded.length<=limit then bounded else
-        bounded.take (..Sample limit seed=15975382)
+        picked = Random.new_generator Chart_Limits.chart_sample_seed . indices bounded.length limit
+        picked.map j-> bounded.at j
 
     ## Create JSON
-    data_json = limited.map_with_index i-> elem-> '{"x":' + i.to_text + ',"y":' + elem.to_json + ',"row_number":' + i.to_text + '}'
+    data_json = limited.map i-> '{"x":' + i.to_text + ',"y":' + (vec.at i).to_json + ',"row_number":' + i.to_text + '}'
     '{"data": [' + (data_json.join ',') + '],"axis":null,"is_multi_series":false,"x_value_type":"Integer","error_message":null}'
 
 ## ---

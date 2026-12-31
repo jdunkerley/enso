@@ -61,7 +61,6 @@ const props = withDefaults(
     maxValue?: DateValue | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     isInvalid?: boolean | undefined
@@ -119,7 +118,6 @@ function segmentClass(part: SegmentPart, text: string) {
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isRequired="isRequired"
     :isInvalid="invalid"
     :fullWidth="true"

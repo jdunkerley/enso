@@ -5,6 +5,7 @@ from Standard.Test import all
 import project.Geo_Map_Spec
 import project.Helpers_Spec
 import project.Id_Spec
+import project.List_View_Spec
 import project.Pinned_Spec
 import project.Scatter_Plot_Spec
 import project.SQL_Spec
@@ -24,6 +25,7 @@ main filter=Nothing =
         Geo_Map_Spec.add_specs suite_builder
         Helpers_Spec.add_specs suite_builder
         Id_Spec.add_specs suite_builder
+        List_View_Spec.add_specs suite_builder
         Pinned_Spec.add_specs suite_builder
         Scatter_Plot_Spec.add_specs suite_builder
         SQL_Spec.add_specs suite_builder

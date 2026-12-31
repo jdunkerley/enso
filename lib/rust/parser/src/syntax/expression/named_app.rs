@@ -143,21 +143,23 @@ where
         + GroupHierarchyConsumer<'s>
         + SpacingLookaheadTokenConsumer<'s>,
 {
+    /// Whether the innermost named application has a value that ends at the next space.
+    fn is_in_unspaced_expression(&self) -> bool {
+        self.stack
+            .last()
+            .is_some_and(|last| !last.spaceproof && last.inner_parens == 0 && last.open.is_none())
+    }
+
     fn maybe_end_unspaced_expression(
         &mut self,
         following_spacing: Option<Spacing>,
         is_syntactic_binary_operator: bool,
     ) {
-        if let Some(last) = self.stack.last_mut()
-            && !last.spaceproof
-            && last.inner_parens == 0
-            && last.open.is_none()
-            && following_spacing != Some(Spacing::Unspaced)
-        {
-            if is_syntactic_binary_operator {
+        if self.is_in_unspaced_expression() && following_spacing != Some(Spacing::Unspaced) {
+            if is_syntactic_binary_operator && let Some(last) = self.stack.last_mut() {
                 last.spaceproof = true;
             } else {
-                self.flush_complete(None);
+                self.flush_complete(&mut None);
             }
         }
     }
@@ -191,12 +193,14 @@ where
         };
     }
 
-    fn flush_complete(&mut self, mut close: Option<token::CloseSymbol<'s>>) {
-        let operand = self.stack.pop().unwrap().finish(&mut self.inner, &mut close);
+    /// Finish the innermost named application. Returns whether it was in parentheses of its own,
+    /// which `close` ends.
+    fn flush_complete(&mut self, close: &mut Option<token::CloseSymbol<'s>>) -> bool {
+        let app = self.stack.pop().unwrap();
+        let in_parens = app.open.is_some();
+        let operand = app.finish(&mut self.inner, close);
         self.inner.push_maybe_named_operand(operand);
-        if close.is_some() {
-            self.inner.end_group(close);
-        }
+        in_parens
     }
 }
 
@@ -241,7 +245,12 @@ where
                 }
                 (_, (None, _)) => {
                     let is_syntactic_binary_operator = token.is_syntactic_binary_operator();
-                    self.inner.push_token(token, following_spacing);
+                    // What follows is no operand of an operator that ends an unspaced expression.
+                    let ends_expression = !is_syntactic_binary_operator
+                        && self.is_in_unspaced_expression()
+                        && following_spacing != Some(Spacing::Unspaced);
+                    let operand_spacing = following_spacing.filter(|_| !ends_expression);
+                    self.inner.push_token(token, operand_spacing);
                     self.maybe_end_unspaced_expression(
                         following_spacing,
                         is_syntactic_binary_operator,
@@ -294,18 +303,20 @@ where
         }
     }
 
-    fn end_group(&mut self, close: Option<token::CloseSymbol<'s>>) {
+    fn end_group(&mut self, mut close: Option<token::CloseSymbol<'s>>) {
         self.flush_partial(|| close.as_ref().map(Spacing::of_token));
-        if let Some(last) = self.stack.last_mut() {
+        // The named applications in the group end with it, up to the one that the group belongs to.
+        // Each closing delimiter that is missing ends a group as well.
+        while let Some(last) = self.stack.last_mut() {
             if last.inner_parens > 0 {
-                self.inner.end_group(close);
                 last.inner_parens -= 1;
-            } else {
-                self.flush_complete(close);
+                break;
             }
-        } else {
-            self.inner.end_group(close);
+            if self.flush_complete(&mut close) {
+                return;
+            }
         }
+        self.inner.end_group(close);
     }
 }
 
@@ -319,7 +330,7 @@ where
     fn flush(&mut self) {
         self.flush_partial(|| None);
         while !self.stack.is_empty() {
-            self.flush_complete(None);
+            self.flush_complete(&mut None);
         }
     }
 }
@@ -335,6 +346,13 @@ where
     fn push_operator(&mut self, operator: Operator<'s>) {
         self.flush_partial(|| None);
         self.maybe_end_unspaced_expression(Some(operator.spacing()), false);
+        // An operator that needs an operand after it (an annotation) goes on past the next space.
+        if operator.right_precedence.is_some()
+            && self.is_in_unspaced_expression()
+            && let Some(last) = self.stack.last_mut()
+        {
+            last.spaceproof = true;
+        }
         self.inner.push_operator(operator);
     }
 }

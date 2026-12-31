@@ -1729,6 +1729,37 @@ public class EnsoParserTest {
     assertThat(funcBinding.location().isDefined(), is(true));
   }
 
+  /** The parser used to end the whole process on these (#1131). */
+  @Test
+  public void textsThatEndedTheProcess() {
+    var texts =
+        List.of(
+            "main =\n    f x:\n        y\n",
+            "main = f @a|\n",
+            "main = @B.\n",
+            "main = '`)`\n",
+            "main = f x=+ ,\n",
+            "main = m x=r@i f\n");
+    for (var text : texts) {
+      expectAnErrorInIr(compile(text));
+      EnsoParser.compileBlock(text);
+      EnsoParser.compileInline(text);
+    }
+  }
+
+  @Test
+  public void spaceAfterATextWithASplice() {
+    // the rest of the file used to be dropped
+    var ir =
+        compile(
+            """
+            a = 'one `x` two' + 1
+            b = 2
+            """);
+    expectAnErrorInIr(ir);
+    assertEquals(2, ir.bindings().size());
+  }
+
   private static void parseTest(String code) {
     parseTest(code, true, true, true);
   }
@@ -1762,6 +1793,11 @@ public class EnsoParserTest {
               }
               return null;
             });
+  }
+
+  private static void expectAnErrorInIr(Module moduleIr) {
+    var errors = CollectionConverters.asJava(moduleIr.preorder()).stream();
+    assertTrue(moduleIr.showCode(), errors.anyMatch(ir -> ir instanceof Error));
   }
 
   private static void expectTypeContextError(Module moduleIr) {
