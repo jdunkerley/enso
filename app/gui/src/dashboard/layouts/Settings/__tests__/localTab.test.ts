@@ -414,6 +414,53 @@ describe('the Versions section', () => {
     expect(versioning.resetPrompts).toHaveBeenCalledOnce()
   })
 
+  /** What the page shows: its text without the help behind an (i). */
+  const onScreen = () => {
+    const page = required(document.querySelector('main')).cloneNode(true) as HTMLElement
+    for (const hidden of page.querySelectorAll('[hidden]')) hidden.remove()
+    return page.textContent
+  }
+
+  test('keeps warnings and state on the page, and the explanations behind an (i)', async () => {
+    vi.stubGlobal('api', { ...window.api, secrets: {}, updater: {} })
+    await openLocalTab()
+    await vi.waitFor(() => expect(onScreen()).toContain(getText('secretsNone')))
+    for (const stays of [
+      'preStartEngineSettingMemory',
+      'logSqlQueriesSettingWarning',
+      'engineLogsSettingsNextStart',
+      'includePrereleasesSettingWarning',
+    ] as const) {
+      expect(onScreen()).toContain(getText(stays))
+    }
+    for (const [hidden, subject] of [
+      ['preStartEngineSettingDescription', 'preStartEngineSetting'],
+      ['logSqlQueriesSettingDescription', 'logSqlQueriesSetting'],
+      ['logPerformanceTimingsSettingDescription', 'logPerformanceTimingsSetting'],
+      ['secretsSettingsSectionHelp', 'secretsSettingsSection'],
+      ['includePrereleasesSettingDescription', 'includePrereleasesSetting'],
+      ['mapboxTokenSettingsInputDescription', 'mapboxTokenSettingsInput'],
+    ] as const) {
+      expect(onScreen()).not.toContain(getText(hidden))
+      expect(document.body.textContent).toContain(getText(hidden))
+      const about = getText('aboutSetting', getText(subject))
+      expect(document.querySelector(`button[aria-label="${about}"]`), about).not.toBeNull()
+    }
+  })
+
+  test('the settings search finds a setting by the words of its explanation', () => {
+    const matches = (query: string, entry: Parameters<typeof doesSettingsEntryMatch>[0]) =>
+      doesSettingsEntryMatch(entry, settingsQueryMatcher(query), getText)
+    const mapbox = {
+      nameId: 'mapboxTokenSettingsInput',
+      descriptionId: 'mapboxTokenSettingsInputDescription',
+    } as const
+    expect(matches('nowhere else', { type: 'form', inputs: [mapbox] })).toBe(true)
+    const logs = { type: 'custom', descriptionIds: ['logSqlQueriesSettingDescription'] } as const
+    expect(matches('JDBC', logs)).toBe(true)
+    expect(matches('operators', logs)).toBe(false)
+  })
+
   test('the settings search finds the section by "git" and "repository"', () => {
     const entry = { type: 'custom', aliasesId: 'localVersionsSettingsCustomEntryAliases' } as const
     expect(doesSettingsEntryMatch(entry, settingsQueryMatcher('git'), getText)).toBe(true)
