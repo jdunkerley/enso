@@ -398,6 +398,7 @@ export function applyDiffAsTextEdits(
   lineOffset: number,
   oldString: string,
   newString: string,
+  columnOffset = 0,
 ): TextEdit[] {
   const changes =
     oldString.length + newString.length > MAX_SIZE_FOR_NORMAL_DIFF ?
@@ -405,7 +406,7 @@ export function applyDiffAsTextEdits(
     : diff(oldString, newString)
   let newIndex = 0
   let lineNum = lineOffset
-  let lineStartIdx = 0
+  let lineStartIdx = -columnOffset
   const edits = []
   for (const [op, text] of changes) {
     if (op === 1) {
