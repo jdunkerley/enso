@@ -1,4 +1,5 @@
 /** @file Two clients edit one module at once: every client gets the same tree, and it can be printed. */
+import * as random from 'lib0/random'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { NodesUndoManager } from '../../nodesUndoManager'
@@ -6,12 +7,13 @@ import { assert } from '../../util/assert'
 import { applyTextEdits } from '../../util/data/text'
 import type { Origin } from '../../yjsModel'
 import { spanMapToIdMap } from '../idMap'
-import { MutableModule } from '../mutableModule'
+import { LOWEST_EDIT_CLIENT_ID, MutableModule } from '../mutableModule'
 import { repairOwnership } from '../ownership'
-import { parseModule } from '../parse'
+import { parseExpression, parseModule } from '../parse'
 import { printWithSpans } from '../print'
 import { SourceDocument } from '../sourceDocument'
 import {
+  App,
   Assignment,
   BodyBlock,
   FunctionDef,
@@ -19,6 +21,11 @@ import {
   type Ast,
   type MutableAst,
 } from '../tree'
+
+vi.mock('lib0/random', async (importOriginal) => {
+  const original = await importOriginal<typeof random>()
+  return { ...original, uint32: vi.fn(original.uint32) }
+})
 
 beforeEach(() => {
   // Each repair is logged.
@@ -58,7 +65,7 @@ class Client {
     const doc = new Y.Doc()
     Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(this.doc))
     // Above the ids that repairs are made under, as nearly every random id is.
-    doc.clientID = clientId * 10_000_000
+    doc.clientID = LOWEST_EDIT_CLIENT_ID + clientId * 10_000_000
     return new Client(doc)
   }
 
@@ -111,13 +118,33 @@ function lineExpression(module: MutableModule, name: string) {
   throw new Error(`no line ${name}`)
 }
 
-/** Move the expression of the line `x` to the line `to`, leaving `_`. */
-function moveCall(client: Client, to: string) {
+/** Move the expression of the line `from` to the line `to`, leaving `_`. */
+function moveCall(client: Client, to: string, from = 'x') {
+  client.edit((edit) => moveExpression(edit, from, to))
+}
+
+function moveExpression(edit: MutableModule, from: string, to: string) {
+  const call = (lineExpression(edit, from) as unknown as MutableAst).take()
+  ;(lineExpression(edit, to) as unknown as MutableAst).replace(call)
+}
+
+/** Change the argument of the call in the line `name`; the call is the node it was. */
+function changeArgument(client: Client, name: string, code: string) {
   client.edit((edit) => {
-    const call = edit.getVersion(lineExpression(client.module, 'x') as unknown as MutableAst)
-    const target = lineExpression(client.module, to) as unknown as MutableAst
-    edit.getVersion(target).replace(call.take())
+    const call = lineExpression(edit, name)
+    assert(call instanceof App)
+    ;(call.argument as unknown as MutableAst).replace(parseExpression(code, edit)! as any)
   })
+}
+
+/** Two clients exchange what they have; `firstToGet` gets, and repairs, before the other does. */
+function exchange(a: Client, b: Client, firstToGet: 'a' | 'b' = 'a') {
+  const [first, second] = firstToGet === 'a' ? [a, b] : [b, a]
+  first.receive(second)
+  second.receive(first)
+  a.expectSound()
+  b.expectSound()
+  expect(a.text).toBe(b.text)
 }
 
 /** Make both edits of `before` at once, exchange them, and return what each client then has. */
@@ -178,6 +205,105 @@ describe('A tree that two edits left with a node named by one parent and held by
     }
     expect(a.savedIds()).toEqual(b.savedIds())
   })
+})
+
+describe('A copy that a repair made', () => {
+  /** Both clients move the call of `from`, `a` to `y` and `b` to `z`: `y` gets the copy. */
+  function moveAtOnce(a: Client, b: Client, from: 'x' | 'z') {
+    moveCall(a, 'y', from)
+    if (from === 'x') moveCall(b, 'z')
+    else
+      b.edit((edit) => {
+        moveExpression(edit, 'z', 'x')
+        moveExpression(edit, 'x', 'z')
+      })
+  }
+
+  test.each(['a', 'b'] as const)(
+    'is not written over when the same collision comes again, repaired by %s first',
+    (firstToGet) => {
+      const base = Client.withText(method('x = foo 1\n    y = bar\n    z = baz\n    w = zoo'))
+      const a = base.fork(10)
+      const b = base.fork(20)
+      moveAtOnce(a, b, 'x')
+      exchange(a, b, firstToGet)
+      expect(a.text).toBe(method('x = _\n    y = foo 1\n    z = foo 1\n    w = zoo'))
+      const copied = lineExpression(a.module, 'y').id
+      // The copy is moved, and changed there.
+      moveCall(b, 'w', 'y')
+      changeArgument(b, 'w', '9')
+      expect(lineExpression(b.module, 'w').id).toBe(copied)
+      exchange(a, b, firstToGet)
+      moveAtOnce(a, b, 'z')
+      exchange(a, b, firstToGet)
+      expect(a.text).toBe(method('x = _\n    y = foo 1\n    z = foo 1\n    w = foo 9'))
+      for (const client of [a, b]) {
+        const ids = client.savedIds()
+        expect(new Set(ids).size).toBe(ids.length)
+      }
+    },
+  )
+
+  test.each(['a', 'b'] as const)('can be edited, and %s hears of it first', (firstToGet) => {
+    const base = Client.withText(method('x = foo 1\n    y = bar\n    z = baz'))
+    const a = base.fork(10)
+    const b = base.fork(20)
+    moveAtOnce(a, b, 'x')
+    exchange(a, b, firstToGet)
+    changeArgument(a, 'y', '7')
+    changeArgument(b, 'z', '8')
+    exchange(a, b, firstToGet)
+    expect(a.text).toBe(method('x = _\n    y = foo 7\n    z = foo 8'))
+  })
+
+  test('two clients that made it at once have one, edited before they knew of each other or not', () => {
+    const base = Client.withText(method('x = foo 1\n    y = bar\n    z = baz'))
+    const a = base.fork(10)
+    const b = base.fork(20)
+    moveAtOnce(a, b, 'x')
+    const sentByA = a.fork(30)
+    a.receive(b)
+    b.receive(sentByA)
+    changeArgument(a, 'y', '7')
+    exchange(a, b)
+    // Of the two copies Yjs keeps one, and what was done in the other goes with it.
+    expect([
+      method('x = _\n    y = foo 7\n    z = foo 1'),
+      method('x = _\n    y = foo 1\n    z = foo 1'),
+    ]).toContain(a.text)
+    changeArgument(b, 'y', '8')
+    exchange(a, b)
+    expect(a.text).toBe(method('x = _\n    y = foo 8\n    z = foo 1'))
+  })
+})
+
+test('A repair is made under a client id that is new to the document, and below that of any edit', () => {
+  const { a, b } = editAtOnce('x = foo 1', 'x = foo 1 2', 'x = foo 3', 'first')
+  const low = (client: Client) =>
+    [...client.doc.store.clients.keys()].filter((id) => id < LOWEST_EDIT_CLIENT_ID)
+  // Each made the same repair under an id of its own.
+  expect([low(a).length, low(b).length]).toEqual([1, 1])
+  expect(low(a)).not.toEqual(low(b))
+
+  const doc = new Y.Doc()
+  const taken = LOWEST_EDIT_CLIENT_ID / 2
+  doc.clientID = taken
+  doc.getMap('other').set('a', 1)
+  const module = new MutableModule(doc)
+  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
+  // The generator gives the id that is taken, and then another.
+  vi.mocked(random.uint32).mockReturnValueOnce(taken).mockReturnValueOnce(7)
+  let used = 0
+  module.transactYielding(() => {
+    used = doc.clientID
+    doc.getMap('other').set('b', 1)
+  }, 'treeRepair')
+  expect(used).toBe(7)
+  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
+  // Yjs may give the document another id at any time: the next edit has a high one all the same.
+  doc.clientID = 5
+  module.syncToCode(method('x = 1'))
+  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
 })
 
 test('A repair is not a step of the undo stack, and undoing the edit leaves a sound tree', () => {
@@ -277,6 +403,37 @@ describe('Undo', () => {
     a.undoManager.redo()
     a.expectSound()
     expect(a.text).toBe(texts[0])
+  })
+
+  test('takes back one step, also where another client changed the same field at once', () => {
+    const a = Client.withText(method('x = 1')).fork(20)
+    a.edit((edit) => edit.syncToCode(method('x = 777')))
+    const b = a.fork(10)
+    a.edit((edit) => edit.syncToCode(method('x = 777\n    w = 4')))
+    b.edit((edit) => edit.syncToCode(method('x = 777\n    z = 3')))
+    a.receive(b)
+    expect(a.text).toBe(method('x = 777\n    w = 4'))
+    a.undoManager.undo()
+    a.expectSound()
+    expect(a.text).toBe(method('x = 777'))
+    expect(a.undoManager.undoStack).toHaveLength(1)
+    a.undoManager.redo()
+    expect(a.text).toBe(method('x = 777\n    w = 4'))
+    expect(a.undoManager.undoStack).toHaveLength(2)
+  })
+
+  test('of a deletion takes back one step, also where another client changed the lines at once', () => {
+    const a = Client.withText(method('x = 1\n    y = 2')).fork(20)
+    a.edit((edit) => edit.syncToCode(method('x = 777\n    y = 2')))
+    const b = a.fork(10)
+    a.edit((edit) => edit.syncToCode(method('x = 777')))
+    b.edit((edit) => edit.syncToCode(method('x = 777\n    y = 2\n    z = 3')))
+    a.receive(b)
+    expect(a.text).toBe(method('x = 777'))
+    a.undoManager.undo()
+    a.expectSound()
+    expect(a.text).toBe(method('x = 777\n    y = 2'))
+    expect(a.undoManager.undoStack).toHaveLength(1)
   })
 
   test('does not take away what another client changed later', () => {

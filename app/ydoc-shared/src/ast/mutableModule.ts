@@ -99,6 +99,7 @@ export class MutableModule implements Module {
 
   /** TODO: Add docs */
   transact<T>(f: () => T, origin: Origin = defaultLocalOrigin): T {
+    keepAboveRepairs(this.ydoc)
     return this.ydoc.transact(f, origin)
   }
 
@@ -399,6 +400,7 @@ export class MutableModule implements Module {
   /** TODO: Add docs */
   constructor(doc: Y.Doc) {
     this.nodes = doc.getMap<YNode>('nodes')
+    keepAboveRepairs(doc)
   }
 
   private rootPointer(): MutableRootPointer | undefined {
@@ -509,18 +511,22 @@ export class MutableModule implements Module {
 
   /**
    * Make changes that give way to any edit made at the same time: of two concurrent changes of one
-   * field, Yjs keeps that of the higher client id, and these are made under a low one (an edit's is
-   * a random 32-bit number). It is this document's own, as Yjs requires.
+   * field, Yjs keeps that of the higher client id, and these are made under one that is lower than
+   * any edit's ({@link LOWEST_EDIT_CLIENT_ID}). Each call draws another, which the document does not
+   * have: Yjs takes two changes for one if they have the same client id and number, and documents
+   * that got one each never agree again. What is left is that two clients draw the same id for
+   * repairs that neither has seen of the other: one in a billion, for each pair of such repairs.
    * @internal
    */
   transactYielding<T>(f: () => T, origin: Origin): T {
     const { ydoc } = this
     const { clientID } = ydoc
-    let yielding = yieldingClientIds.get(ydoc)
-    if (yielding == null) yieldingClientIds.set(ydoc, (yielding = 1 + (random.uint32() % 2 ** 20)))
+    let yielding
+    do yielding = random.uint32() % LOWEST_EDIT_CLIENT_ID
+    while (ydoc.store.clients.has(yielding))
     ydoc.clientID = yielding
     try {
-      return this.transact(f, origin)
+      return ydoc.transact(f, origin)
     } finally {
       ydoc.clientID = clientID
     }
@@ -543,7 +549,17 @@ function withTokenIds(value: unknown, tokenId: (id: TokenId) => TokenId): unknow
   )
 }
 
-const yieldingClientIds = new WeakMap<Y.Doc, number>()
+/**
+ * The client ids of edits are this or higher, those of repairs lower. Yjs draws a document's id from
+ * all 32-bit numbers, and may do so again, so a module looks at it when it is created (every fork
+ * that is edited is a new one) and before each of its transactions.
+ */
+export const LOWEST_EDIT_CLIENT_ID = 2 ** 30
+
+/** Give the document another client id if it has one that is kept for repairs. */
+function keepAboveRepairs(doc: Y.Doc) {
+  while (doc.clientID < LOWEST_EDIT_CLIENT_ID) doc.clientID = random.uint32()
+}
 
 type MutableRootPointer = MutableInvalid & { get expression(): MutableAst | undefined }
 

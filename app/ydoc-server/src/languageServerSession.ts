@@ -495,9 +495,6 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** After a failed save, when it is tried again (the engine's own auto-save delay). */
   static SAVE_RETRY_MS = 6_000
 
-  /** How long the end of a session waits for the last edits to reach the Language Server. */
-  static LAST_EDITS_DEADLINE_MS = 2_000
-
   /** Keep the module at `path` in sync between `sharedDoc` (the GUI's) and the Language Server. */
   constructor(ls: LanguageServer, path: Path, sharedDoc: Y.Doc) {
     super()
@@ -1121,7 +1118,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       const left = deadline - Date.now()
       if (left <= 0) return Err(`${where} did not reach the Language Server in time.`)
       this.trySyncRemoteUpdates()
-      await Promise.race([this.lastAction, sleep(Math.min(50, left))])
+      const pause = sleep(Math.min(50, left))
+      // An update that could not be applied waits for no action of the Language Server's: without
+      // the pause, trying again would leave nothing else a turn.
+      if (this.updateToApply != null && this.inState(LsSyncState.Synchronized)) await pause
+      else await Promise.race([this.lastAction, pause])
     }
     if (this.hasUnsentEdits) return Err(`The last edits to ${where} could not be written as text.`)
     return Ok()
@@ -1162,28 +1163,16 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }, ModulePersistence.SAVE_RETRY_MS)
   }
 
-  /** Send the edits that wait for an earlier write, or that could not be written before. */
-  private async sendLastEdits(): Promise<void> {
-    // A write that ends sends what waited for it.
-    while (this.inState(LsSyncState.WritingFile)) await this.lastAction
-    if (!this.hasUnsentEdits || !this.inState(LsSyncState.Synchronized)) return
-    try {
-      this.writeEdits(undefined)
-    } catch (error) {
-      console.error(`The last edits to ${this.path.segments.join('/')} are lost:`, error)
-    }
-    while (this.inState(LsSyncState.WritingFile)) await this.lastAction
-  }
-
-  /** Stop syncing, and close the file in the Language Server. */
+  /**
+   * Stop syncing, and close the file in the Language Server. Edits that are not sent by now are not
+   * sent: an edit makes the Language Server save its text as the file is closed, and after a change
+   * of the file on disk it writes over the newer file then. It takes the time of that change for that
+   * of its own last save (`FileEvent` in `CollaborativeBuffer.scala`), so the check before the save
+   * finds nothing changed.
+   */
   async dispose(): Promise<void> {
     try {
       this.cleanup()
-      if (this.updateToApply != null || this.hasUnsentEdits)
-        await beforeDeadline(
-          this.sendLastEdits(),
-          Date.now() + ModulePersistence.LAST_EDITS_DEADLINE_MS,
-        )
       const alreadyClosed = this.inState(LsSyncState.Closing, LsSyncState.Closed)
       this.setState(LsSyncState.Disposed)
       if (alreadyClosed) return Promise.resolve()

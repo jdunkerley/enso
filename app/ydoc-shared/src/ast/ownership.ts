@@ -27,9 +27,11 @@ import { MutableBodyBlock, rewriteRefs, Wildcard, type AstId } from './tree'
 //
 // The repair is a function of the document's state alone: fields are visited in the order of their
 // names (not in that of a `Y.Map`'s entries, which depends on the order updates arrived in), and the
-// ids of the copies are derived from the ids they are made from. So clients in the same state write
-// the same repair, a merge of their repairs changes nothing, and they do not answer each other. It
-// is written so that it gives way to an edit made at the same time (`transactYielding`).
+// ids of the copies are derived from the ids they are made from, and from which of those the module
+// has: a node that is there, a copy of the same collision before this one say, is never written
+// over. So clients in the same state write the same repair, a merge of their repairs changes
+// nothing, and they do not answer each other. It is written so that it gives way to an edit made at
+// the same time (`transactYielding`).
 //
 // Its limits:
 // - It mends the tree, not the merge: a change that lost to the other client's change of the same
@@ -39,6 +41,8 @@ import { MutableBodyBlock, rewriteRefs, Wildcard, type AstId } from './tree'
 //   stays. A repair that is only a view of the document would not have this, but everything that
 //   reads or writes a module (the GUI's reactive tree, the undo stack, the connection, the save)
 //   works on the shared document itself, so it would need a second document kept in step with it.
+// - Of two equal copies that two clients made at once, Yjs keeps one. An edit that one of them made
+//   in its copy before it had the other's repair is lost if that copy is.
 
 /** Whether every node of the tree is referred to once, by the node it names as its parent. */
 function hasOneOwnerEach(module: MutableModule): boolean {
@@ -136,9 +140,11 @@ function repairReferences(module: MutableModule, allReferences: Map<AstId, Refer
   return repaired
 }
 
-function derivedId(type: string, seed: string): AstId {
+/** An id for a new node, which no node of the module has. */
+function derivedId(module: MutableModule, type: string, seed: string): AstId {
   // 52 bits: a safe integer, as the random ids are.
-  return `ast:${type}#${parseInt(xxHash128(seed).slice(0, 13), 16)}` as AstId
+  const id = `ast:${type}#${parseInt(xxHash128(seed).slice(0, 13), 16)}` as AstId
+  return module.has(id) ? derivedId(module, type, `${seed}+`) : id
 }
 
 function derivedUuid(seed: string): ExternalId {
@@ -164,21 +170,22 @@ function copySubtree(
   copying: Set<AstId> = new Set(),
 ): AstId {
   const original = id != null && !copying.has(id) ? module.tryGet(id) : undefined
+  const newId = derivedId(module, original?.typeName ?? 'Wildcard', seed)
   const ids = {
-    id: derivedId(original?.typeName ?? 'Wildcard', seed),
-    externalId: derivedUuid(seed),
+    id: newId,
+    externalId: derivedUuid(newId),
     token: (tokenId: TokenId) =>
-      derivedUuid(`${seed}/${original ? tokenId : 'placeholder'}`) as string as TokenId,
+      derivedUuid(`${newId}/${original ? tokenId : 'placeholder'}`) as string as TokenId,
   }
   const copy = module.copyAs(original ?? Wildcard.new(), ids, parent)
-  if (!original) return ids.id
+  if (!original) return newId
   copying.add(original.id)
   const timesHeld = new Map<AstId, number>()
   rewriteRefs(copy, (child) => {
     const nth = timesHeld.get(child) ?? 0
     timesHeld.set(child, nth + 1)
-    return copySubtree(module, child, ids.id, `${seed}/${child}/${nth}`, copying)
+    return copySubtree(module, child, newId, `${newId}/${child}/${nth}`, copying)
   })
   copying.delete(original.id)
-  return ids.id
+  return newId
 }

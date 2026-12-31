@@ -78,8 +78,10 @@ This server:
   none for that doc again: no later edit is saved or passed on to another
   client, until the session ends. `trySyncRemoteUpdates` therefore catches
   whatever applying and writing an update throws. It keeps an update that was
-  not applied, and `hasUnsentEdits` for one that was not written: the next edit,
-  a flush and the end of the session try again, and a flush that cannot refuses.
+  not applied, and `hasUnsentEdits` for one that was not written: the next edit
+  and a flush try again, and a flush that cannot refuses. The end of a session
+  does not: an edit then makes the Language Server save as it closes the file,
+  and that save can go over a newer file (see `ModulePersistence.dispose`).
 - **Edits are concurrent with one person too.** `reload()` applies the changed
   file to the session's own copy of the module, which does not have the GUI's
   edits that arrive while the file is read. Merging two edits can leave the tree

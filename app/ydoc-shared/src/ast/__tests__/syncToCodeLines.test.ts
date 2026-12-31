@@ -4,7 +4,7 @@ import * as Y from 'yjs'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
 import { spanMapToIdMap } from '../idMap'
-import { MutableModule } from '../mutableModule'
+import { LOWEST_EDIT_CLIENT_ID, MutableModule } from '../mutableModule'
 import { parseModule, setExternalIds } from '../parse'
 import { printWithSpans } from '../print'
 import { type Ast, Assignment, ExpressionStatement, visitRecursive } from '../tree'
@@ -538,7 +538,7 @@ describe('Edits of one line by two clients at once', () => {
     const client = (code: string, clientID: number) => {
       const doc = new Y.Doc()
       Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
-      doc.clientID = clientID
+      doc.clientID = LOWEST_EDIT_CLIENT_ID + clientID
       new MutableModule(doc).syncToCode(method(code))
       return doc
     }

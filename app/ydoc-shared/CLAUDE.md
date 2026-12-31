@@ -60,7 +60,13 @@ Vitest only (`pnpm run test:unit`). Tests live in `src/__tests__/`.
   them is still lost.
 - **Undo a module's edits with `NodesUndoManager`**, not `Y.UndoManager`: with
   another client's edits merged in, the latter can delete nodes that are in use,
-  and leave a field with no value (a block without its lines).
+  and leave a field with no value (a block without its lines). It relies on how
+  Yjs works inside (listed at the class): run `ownership.test.ts` and the GUI's
+  undo tests at every update of Yjs.
+- **Yjs client ids below `LOWEST_EDIT_CLIENT_ID` are for repairs**, which so
+  give way to edits. A `MutableModule` gives its document another id if it has a
+  lower one, so a test that sets `clientID` to decide which edit wins starts
+  there.
 
 - `xxHash128` (`src/ast/ffi.ts`, `hash-wasm`) hashes are stored in the Yjs doc
   (a function's `docLineMarkdownHash`) and compared by the GUI and the Node ydoc

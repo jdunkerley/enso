@@ -19,6 +19,20 @@ type Step = Y.UndoManager['undoStack'][number]
  * another client set later is not touched, as with `Y.UndoManager`, and unlike with its option
  * `ignoreRemoteMapChanges`. The state of a graph node (its position, say) can be absent, and is
  * undone as `Y.UndoManager` does it.
+ *
+ * It relies on how Yjs works inside, and Yjs does not promise to keep that: run
+ * `ast/__tests__/ownership.test.ts` and the GUI's undo tests at every update of Yjs (written for
+ * 13.6.32, the version in the lockfile). It takes for granted that
+ * - `undo` and `redo` take a step off the array `undoStack` or `redoStack` before they do anything
+ *   with it, go on to the next if it changed nothing, and take for a change that `deleteFilter`
+ *   returned `true`;
+ * - within one transaction, they put back what they can of what the step deleted, and then call
+ *   `deleteFilter` for what it inserted, the last first;
+ * - deleting an item that is already deleted does nothing;
+ * - a step's `insertions` and `deletions` are sets for `isDeleted`;
+ * - the values that a key of a `Y.Map` had are the `left` neighbours of the `Item` in `_map`, and
+ *   those that a step deleted keep their `content` (`keepItem`);
+ * - `redone` leads from a deleted item to the one that took its place.
  */
 export class NodesUndoManager extends Y.UndoManager {
   /** The step that is being undone or redone. */
@@ -30,7 +44,10 @@ export class NodesUndoManager extends Y.UndoManager {
     options?: ConstructorParameters<typeof Y.UndoManager>[1],
   ) {
     super([nodes], options)
-    this.deleteFilter = (item) => !this.isOfNewNode(item) && !this.putBackEarlierValue(item)
+    // Where the earlier value is put back, `item` is deleted already, and deleting it does nothing.
+    // The answer is `true` all the same: Yjs takes a step that deletes nothing for one that changed
+    // nothing, and would undo the step below it too.
+    this.deleteFilter = (item) => !this.isOfNewNode(item) && (this.putBackEarlierValue(item), true)
   }
 
   /** Undo the last step. */
@@ -65,26 +82,25 @@ export class NodesUndoManager extends Y.UndoManager {
 
   /**
    * If `item` is the value of a node's field, set the field to the value that the undone step
-   * replaced, as a part of the undo. Returns whether it did: `item` is deleted then.
+   * replaced, as a part of the undo. That deletes `item`.
    */
-  private putBackEarlierValue(item: Y.Item): boolean {
+  private putBackEarlierValue(item: Y.Item): void {
     const step = this.poppedStep()
     const { parent: fields, parentSub: field } = item
-    if (!step || field == null || !(fields instanceof Y.Map)) return false
+    if (!step || field == null || !(fields instanceof Y.Map)) return
     const isNode = fields._item?.parent === this.nodes
     // Of a node's metadata, only its id is always there.
-    if (!isNode && field !== 'externalId') return false
-    if (fields._map.get(field) !== item) return false
+    if (!isNode && field !== 'externalId') return
+    if (fields._map.get(field) !== item) return
     let earlier = item.left
     while (
       earlier &&
       (!Y.isDeleted(step.deletions, earlier.id) || Y.isDeleted(step.insertions, earlier.id))
     )
       earlier = earlier.left
-    if (!(earlier?.content instanceof Y.ContentAny)) return false
+    if (!(earlier?.content instanceof Y.ContentAny)) return
     fields.set(field, earlier.content.arr[0])
     // As Yjs marks a value that it puts back itself, so that an undo of an earlier step finds it.
     earlier.redone = fields._map.get(field)!.id
-    return true
   }
 }

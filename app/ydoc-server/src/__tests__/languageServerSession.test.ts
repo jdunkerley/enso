@@ -523,47 +523,56 @@ describe('Edits made at the same time', () => {
     expect(savedCode(ls)).toBe(method('x = 2'))
   })
 
-  test('an edit that could not be applied is written when the session ends', async () => {
+  test('while an edit cannot be applied, saving a version waits without holding up the rest', async () => {
+    const { ls, gui } = await withFailingUpdate('ws://never-applied')
+    const tries = vi.spyOn(Ast.MutableModule.prototype, 'applyUpdate').mockImplementation(() => {
+      throw new Error('not applied')
+    })
+    tries.mockClear()
+    ModulePersistence.FLUSH_DEADLINE_MS = 300
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      gui.flush('refused')
+      await vi.waitFor(() =>
+        expect(gui.answers).toEqual([
+          {
+            type: 'flushed',
+            id: 'refused',
+            ok: false,
+            error: expect.stringContaining('did not reach the Language Server in time'),
+          },
+        ]),
+      )
+    } finally {
+      clearInterval(timer)
+      ModulePersistence.FLUSH_DEADLINE_MS = 4_000
+    }
+    expect(ticks).toBeGreaterThan(3)
+    expect(tries.mock.calls.length).toBeLessThan(20)
+    expect(ls.saves).toEqual([])
+  })
+
+  test('the end of a session writes nothing: the Language Server could put it over a newer file', async () => {
     const { ls } = await withFailingUpdate('ws://not-applied-end')
     await session!.release()
     session = undefined
-    expect(savedCode(ls)).toBe(method('x = 2'))
-  })
+    expect(ls.edits).toEqual([])
 
-  test('an edit that waits for an earlier write is written when the session ends', async () => {
-    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
-    const gui = await openWithGui('ws://waiting-end', ls)
-    session = gui.session
+    const waiting = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://waiting-end', waiting)
     const module = new Ast.MutableModule(gui.guiDoc)
-    ls.state.holdEdits = true
+    waiting.state.holdEdits = true
     module.syncToCode(method('x = 2'))
     gui.deliver()
-    await vi.waitFor(() => expect(ls.edits).toHaveLength(1))
+    await vi.waitFor(() => expect(waiting.edits).toHaveLength(1))
     module.syncToCode(method('x = 3'))
     gui.deliver()
-    const released = session.release()
-    session = undefined
-    ls.state.holdEdits = false
-    ls.release()
+    const released = gui.session.release()
+    waiting.state.holdEdits = false
+    waiting.release()
     await released
-    expect(savedCode(ls)).toBe(method('x = 3'))
-  })
-
-  test('a session ends though its last edits cannot be sent', async () => {
-    ModulePersistence.LAST_EDITS_DEADLINE_MS = 50
-    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
-    const gui = await openWithGui('ws://stuck-end', ls)
-    session = gui.session
-    const module = new Ast.MutableModule(gui.guiDoc)
-    ls.state.holdEdits = true
-    module.syncToCode(method('x = 2'))
-    gui.deliver()
-    await vi.waitFor(() => expect(ls.edits).toHaveLength(1))
-    module.syncToCode(method('x = 3'))
-    gui.deliver()
-    await session.release()
-    session = undefined
-    ModulePersistence.LAST_EDITS_DEADLINE_MS = 2_000
+    expect(waiting.edits).toHaveLength(1)
   })
 
   test('a reload that fails does not keep the later ones waiting', async () => {
