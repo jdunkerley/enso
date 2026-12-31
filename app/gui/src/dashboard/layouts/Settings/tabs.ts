@@ -98,6 +98,7 @@ const LOCAL_TAB: SettingsTabData = {
         {
           type: 'custom',
           aliasesId: 'engineSettingsCustomEntryAliases',
+          descriptionIds: ['preStartEngineSettingDescription', 'preStartEngineSettingMemory'],
           component: EngineSettingsSection,
         },
       ],
@@ -108,12 +109,19 @@ const LOCAL_TAB: SettingsTabData = {
         {
           type: 'custom',
           aliasesId: 'engineLogsSettingsCustomEntryAliases',
+          descriptionIds: [
+            'logSqlQueriesSettingDescription',
+            'logSqlQueriesSettingWarning',
+            'logPerformanceTimingsSettingDescription',
+            'engineLogsSettingsNextStart',
+          ],
           component: EngineLogsSettingsSection,
         },
       ],
     },
     {
       nameId: 'secretsSettingsSection',
+      helpId: 'secretsSettingsSectionHelp',
       // Only the desktop app has a secrets key to manage; a browser build has no `window.api`.
       visible: () => window.api?.secrets != null,
       entries: [
@@ -132,6 +140,10 @@ const LOCAL_TAB: SettingsTabData = {
         {
           type: 'custom',
           aliasesId: 'updatesSettingsCustomEntryAliases',
+          descriptionIds: [
+            'includePrereleasesSettingDescription',
+            'includePrereleasesSettingWarning',
+          ],
           component: UpdatesSettingsSection,
         },
       ],
@@ -176,6 +188,13 @@ const AI_TAB: SettingsTabData = {
         {
           type: 'custom',
           aliasesId: 'mcpSettingsCustomEntryAliases',
+          descriptionIds: [
+            'mcpWarning',
+            'mcpClaudeDesktopManualWarning',
+            'mcpClaudeDesktopManualSteps',
+            'mcpClaudeDesktopNeedsWarning',
+            'mcpClaudeDesktopNeeds',
+          ],
           component: McpSettingsSection,
         },
       ],
@@ -194,11 +213,13 @@ const APPEARANCE_TAB: SettingsTabData = {
         {
           type: 'custom',
           aliasesId: 'codeLigaturesSettingsCustomEntryAliases',
+          descriptionIds: ['codeLigaturesSettingDescription'],
           component: CodeLigaturesSettingsSection,
         },
         {
           type: 'custom',
           aliasesId: 'handwrittenCommentsSettingsCustomEntryAliases',
+          descriptionIds: ['handwrittenCommentsSettingDescription'],
           component: HandwrittenCommentsSettingsSection,
         },
       ],

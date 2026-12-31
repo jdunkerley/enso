@@ -6,7 +6,8 @@
  * client's setup text, and a button to replace the token. If the server could not start, the
  * reason shows under the switch. Under the copy buttons, a Claude Desktop block shows whether its
  * configuration file has the IDE's entry and offers to add or update it (Electron main edits the
- * file), and, for doing it by hand, a Copy JSON button with the file's path and what to do with it. While `ENSO_MCP_ENABLED` or `ENSO_MCP_PORT` fixes the setting
+ * file), and, for doing it by hand, a Copy JSON button with the file's path and what to do with it.
+ * The reasons behind those instructions are behind an (i). While `ENSO_MCP_ENABLED` or `ENSO_MCP_PORT` fixes the setting
  * (`lockedByEnvironment`), the switch and the port field are disabled, with a note saying why.
  *
  * The token never reaches this component: "Copy setup" goes through Electron main, which writes the
@@ -18,6 +19,8 @@ import Button from '$/components/Button/Button.vue'
 import ButtonGroup from '$/components/Button/ButtonGroup.vue'
 import Form from '$/components/Form/Form.vue'
 import FormError from '$/components/Form/FormError.vue'
+import HelpButton from '$/components/Form/HelpButton.vue'
+import HelpText from '$/components/Form/HelpText.vue'
 import Submit from '$/components/Form/Submit.vue'
 import Input from '$/components/Inputs/Input.vue'
 import Switch from '$/components/Switch/Switch.vue'
@@ -34,7 +37,7 @@ import {
   type McpStatus,
 } from 'enso-common/src/mcp'
 import { getMessageOrToString } from 'enso-common/src/utilities/errors'
-import { computed, onMounted, onScopeDispose, ref } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, useId } from 'vue'
 import McpClaudeDesktopConfirmModal from './McpClaudeDesktopConfirmModal.vue'
 
 const MIN_PORT = 1024
@@ -50,6 +53,12 @@ const CLIENT_LABEL_IDS = {
 } as const satisfies Record<McpClientKind, string>
 
 const { getText } = useText()
+const ids = useId()
+const claudeHeadingId = `${ids}-claude`
+const manualWarningId = `${ids}-manual`
+const manualHelpId = `${ids}-manual-help`
+const needsWarningId = `${ids}-needs`
+const needsHelpId = `${ids}-needs-help`
 const toasts = useToasts()
 const modals = useModals()
 
@@ -234,8 +243,11 @@ async function askReplaceToken() {
         v-if="claudeDesktop != null"
         class="flex flex-col gap-1"
         data-testid="mcp-claude-desktop"
+        role="group"
+        :aria-labelledby="claudeHeadingId"
+        :aria-describedby="`${needsWarningId} ${needsHelpId}`"
       >
-        <Text weight="bold">{{ getText('mcpClaudeDesktopHeading') }}</Text>
+        <Text :id="claudeHeadingId" weight="bold">{{ getText('mcpClaudeDesktopHeading') }}</Text>
         <Text v-if="claudeDesktop.state === 'notInstalled'">
           {{ getText('mcpClaudeDesktopNotInstalled') }}
         </Text>
@@ -268,14 +280,41 @@ async function askReplaceToken() {
           <Text textSelection="all" monospace testId="mcp-claude-desktop-config-file">
             {{ claudeDesktop.configFile }}
           </Text>
-          <Text>{{ getText('mcpClaudeDesktopManualSteps') }}</Text>
+          <div class="flex items-center gap-1.5">
+            <Text :id="manualWarningId">{{ getText('mcpClaudeDesktopManualWarning') }}</Text>
+            <HelpButton
+              :text="getText('mcpClaudeDesktopManualSteps')"
+              :subject="getText('mcpClaudeDesktopManualSubject')"
+            />
+          </div>
+          <HelpText
+            :id="manualHelpId"
+            :text="getText('mcpClaudeDesktopManualSteps')"
+            :subject="getText('mcpClaudeDesktopManualSubject')"
+          />
           <ButtonGroup class="grow-0">
-            <Button size="small" variant="outline" @press="copyConfig.mutate('claudeDesktop')">
+            <Button
+              size="small"
+              variant="outline"
+              :aria-describedby="`${manualWarningId} ${manualHelpId}`"
+              @press="copyConfig.mutate('claudeDesktop')"
+            >
               {{ getText('mcpClaudeDesktopCopyJson') }}
             </Button>
           </ButtonGroup>
         </template>
-        <Text>{{ getText('mcpClaudeDesktopNeeds') }}</Text>
+        <div class="flex items-center gap-1.5">
+          <Text :id="needsWarningId">{{ getText('mcpClaudeDesktopNeedsWarning') }}</Text>
+          <HelpButton
+            :text="getText('mcpClaudeDesktopNeeds')"
+            :subject="getText('mcpClaudeDesktopHeading')"
+          />
+        </div>
+        <HelpText
+          :id="needsHelpId"
+          :text="getText('mcpClaudeDesktopNeeds')"
+          :subject="getText('mcpClaudeDesktopHeading')"
+        />
       </div>
       <ButtonGroup class="grow-0">
         <Button size="small" variant="outline" @press="askReplaceToken">
