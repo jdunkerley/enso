@@ -2,6 +2,10 @@
 
 #### Enso IDE
 
+- [Open a node's arguments into rows: the arrow after a selected node's
+  arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
+  a line, and a call inside them can be opened the same way. Connections go in
+  from the left, each to its own row.][1064]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
@@ -681,6 +685,7 @@
   now has a real bar-chart icon rather than falling back to the logo too.
 
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997

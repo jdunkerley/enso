@@ -893,6 +893,7 @@ export class GraphDb {
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
+        argumentRows: nodeMeta.get('argumentRows') === true,
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
         ...(frameHost != null ? NO_FRAME_FIELDS : frameFieldsOfMetadata(nodeMeta)),
         framePosition: frameHost != null ? bodyPositionFromMetadata(pos) : undefined,
@@ -954,6 +955,12 @@ export class GraphDb {
       // root without a flag says nothing (a line retyped in the code editor may get a root with
       // none, and its frame stays): the flag is taken away only by a metadata update, as the undo
       // of `createNodeFrame` makes on the old root.
+      if (rootReplaced) {
+        // Read from the new root both ways: an undo may bring back a root that was never opened,
+        // and tells of no change to its metadata.
+        const argumentRows = rootExpr.nodeMetadata.get('argumentRows') === true
+        if (oldNode.argumentRows !== argumentRows) node.argumentRows = argumentRows
+      }
       if (rootReplaced && newFrameHost == null) {
         const fields = frameFieldsOfMetadata(rootExpr.nodeMetadata)
         if (fields.frame) {
@@ -1122,6 +1129,10 @@ export class GraphDb {
       const expanded = (changes.get('displayMode') ?? 'expanded') === 'expanded'
       if (node.isExpanded !== expanded) node.isExpanded = expanded
     }
+    if (changes.has('argumentRows')) {
+      const argumentRows = changes.get('argumentRows') === true
+      if (node.argumentRows !== argumentRows) node.argumentRows = argumentRows
+    }
   }
 
   /** TODO: Add docs */
@@ -1254,6 +1265,7 @@ export class GraphDb {
       zIndex: this.highestZIndex,
       argIndex: undefined,
       isExpanded: false,
+      argumentRows: false,
       frameHost: undefined,
       frame: undefined,
       frameCall: undefined,
@@ -1550,6 +1562,8 @@ export interface NodeDataFromMetadata {
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>
   isExpanded: boolean
+  /** The arguments of the node's call are drawn one per row (see `argumentRows.ts`). */
+  argumentRows: boolean
   cachedAppearance: ValidCachedAppearance | undefined
 }
 

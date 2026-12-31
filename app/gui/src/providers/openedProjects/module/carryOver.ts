@@ -1,4 +1,5 @@
 /** @file What a module carries over a replacement of its ydoc server session, and how it is put back. */
+import { ARGUMENT_ROWS_KEY } from '$/providers/openedProjects/graph/argumentRows'
 import { equalityDeep } from 'lib0/function'
 import { type Ast, type MutableAst, type NodeMetadataFields, printWithSpans } from 'ydoc-shared/ast'
 import { applyTextEdits, textChangeToEdits } from 'ydoc-shared/util/data/text'
@@ -20,7 +21,11 @@ export type CarriedNodeMetadata = Pick<
   | 'frame'
   | 'frameCall'
   | 'frameSize'
->
+  | 'argumentRows'
+> & {
+  /** Whether a nested call is in rows: the call's `ArgumentRows` widget metadata. */
+  callRows?: unknown
+}
 const CARRIED_METADATA_KEYS = [
   'position',
   'visualization',
@@ -30,7 +35,8 @@ const CARRIED_METADATA_KEYS = [
   'frame',
   'frameCall',
   'frameSize',
-] as const satisfies readonly (keyof CarriedNodeMetadata)[]
+  'argumentRows',
+] as const satisfies readonly (keyof NodeMetadataFields)[]
 
 /**
  * An AST that had node metadata when the snapshot was taken. It is found again by its external id,
@@ -181,6 +187,11 @@ function carriedMetadata(ast: Ast): CarriedNodeMetadata | undefined {
       any = true
     }
   }
+  const callRows = ast.widgetMetadata(ARGUMENT_ROWS_KEY)
+  if (callRows != null) {
+    metadata.callRows = callRows
+    any = true
+  }
   return any ? metadata : undefined
 }
 
@@ -239,7 +250,9 @@ export interface CarryOverChange<T> {
  * module's text is the snapshot's (`textMatches`), one not found by id is matched by its place in
  * the printed text, and gets its old external id back unless another AST of the module has it
  * (the graph's node ids, and so the selection, are external ids). A matched AST whose carried
- * metadata differs gets the saved metadata; a key the saved AST did not have is removed.
+ * metadata differs gets the saved metadata; a key the saved AST did not have is removed. With the
+ * same text, a call that is not among the saved ASTs had no `callRows` (undoing its first opening
+ * removes it): what the module still has is older, and is removed.
  */
 export function planCarryOver<T>(
   saved: readonly SavedAst[],
@@ -251,6 +264,7 @@ export function planCarryOver<T>(
     `${place.span}|${place.type}|${place.index}`
   const byPlace = new Map(targets.map((target) => [placeKey(target), target]))
   const changes: CarryOverChange<T>[] = []
+  const matched = new Set<CarryOverTarget<T>>()
   for (const entry of saved) {
     let target = byId.get(entry.externalId)
     let externalId: ExternalId | undefined
@@ -263,6 +277,7 @@ export function planCarryOver<T>(
       }
     }
     if (target == null) continue
+    matched.add(target)
     const metadataDiffers = !equalityDeep(normalized(target.metadata), normalized(entry.metadata))
     if (externalId == null && !metadataDiffers) continue
     changes.push({
@@ -271,6 +286,11 @@ export function planCarryOver<T>(
       ...(metadataDiffers ? { metadata: entry.metadata } : {}),
     })
   }
+  if (textMatches)
+    for (const { node, metadata } of targets.filter((target) => !matched.has(target))) {
+      const { callRows, ...others } = metadata
+      if (callRows != null) changes.push({ node, metadata: others })
+    }
   return changes
 }
 
@@ -280,6 +300,7 @@ function normalized(metadata: CarriedNodeMetadata): CarriedNodeMetadata {
   for (const key of CARRIED_METADATA_KEYS) {
     if (metadata[key] != null) Object.assign(result, { [key]: metadata[key] })
   }
+  if (metadata.callRows != null) result.callRows = metadata.callRows
   return result
 }
 
@@ -309,6 +330,9 @@ export function applySavedAsts(
       for (const key of CARRIED_METADATA_KEYS)
         Object.assign(metadata, { [key]: change.metadata[key] })
       change.node.setNodeMetadata(metadata)
+      const { callRows } = change.metadata
+      if (callRows != null) change.node.setWidgetMetadata(ARGUMENT_ROWS_KEY, callRows)
+      else change.node.mutableWidgetsMetadata().delete(ARGUMENT_ROWS_KEY)
     }
   }
   return changes.filter((change) => change.metadata != null).length

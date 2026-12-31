@@ -19,6 +19,7 @@ import {
 } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
 import { unrefElement } from '@/composables/events'
 import { provideSelectionArrow } from '@/providers/selectionArrow'
+import { useRowAnchor } from '@/providers/argumentRow'
 import { useTopLevelArgument } from '@/providers/topLevelArgument'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
@@ -39,7 +40,8 @@ const editedValue = ref<Ast.Owned<Ast.MutableExpression> | string | undefined>()
 const isHovered = ref(false)
 
 const topLevelArgument = useTopLevelArgument(true)
-const floatReference = computed(
+const floatReference = useRowAnchor(
+  widgetRoot,
   () =>
     topLevelArgument?.enclosingTopLevelArgument(widgetRoot.value, tree.rootElement) ??
     widgetRoot.value,

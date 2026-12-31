@@ -2,14 +2,22 @@
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { entryMethodPointer } from '$/providers/openedProjects/suggestionDatabase/entry'
 import { WidgetInput, defineWidget, widgetProps } from '$/providers/openedProjects/widgetRegistry'
+import ArgumentRowProvider from '@/components/GraphEditor/ArgumentRowProvider'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
+import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
 import SizeTransition from '@/components/SizeTransition.vue'
+import {
+  ARGUMENT_ROW_ATTRIBUTE,
+  injectArgumentRow,
+  injectCallRows,
+  type ArgumentRow,
+} from '@/providers/argumentRow'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, ArgumentApplicationKey } from '@/util/callTree'
 import { chainRole, type ChainRole } from '@/util/operatorChain'
 import { mapOrUndefined } from 'enso-common/src/utilities/data/opt'
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -76,9 +84,43 @@ const infixWidgetInput = computed(() =>
   mapOrUndefined(application.value.infixOperator, WidgetInput.FromAst),
 )
 const tree = injectWidgetTree(true)
+const call = injectCallRows(true)
+/** The call's arguments are in rows: this level only stands between them, and has no box. */
+const rows = computed(() => call?.rows.value ?? false)
 const showArgument = computed(
-  () => !application.value.argument.isHidden(tree?.showDetails ?? false),
+  // In rows, an argument that shows only on a selected node always has its row: selecting a node
+  // must not change its height.
+  () => !application.value.argument.isHidden(rows.value || (tree?.showDetails ?? false)),
 )
+
+const outerRow = injectArgumentRow(true)
+const rowId = computed(() =>
+  rows.value && showArgument.value ? application.value.argument.portId : undefined,
+)
+/** The row this argument is on: its own, or the one that holds the whole call. */
+const row = computed<ArgumentRow | undefined>(() =>
+  rowId.value != null ?
+    { id: rowId.value, entryY: call?.layout.entryY(rowId.value) }
+  : outerRow?.row.value,
+)
+/** The value's box, once a widget draws the argument's name: the row then has both columns. */
+const rowContext = { valueElement: shallowRef<HTMLElement>() }
+watch(rowId, () => call?.layout.requestMeasure(), { flush: 'post', immediate: true })
+const rowAttributes = computed(() =>
+  rowId.value != null ?
+    {
+      class: { argumentRow: true, named: rowContext.valueElement.value != null },
+      'data-testid': 'argument-row',
+      [ARGUMENT_ROW_ATTRIBUTE]: rowId.value,
+    }
+  : {},
+)
+/** The innermost level of a prefix call, which draws the call's name. */
+const isHead = computed(
+  () => application.value.isInnermost && application.value.infixOperator == null,
+)
+/** The call is an argument itself: its name is outlined, as the whole call is on one line. */
+const nestedHead = computed(() => call != null && !call.outermost.value)
 const argumentWidgetInput = computed(() => {
   return application.value.argument.toWidgetInput()
 })
@@ -93,13 +135,38 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div class="WidgetApplication widgetParent" :class="appClass" :data-chain-role="role">
-    <NodeWidget :input="targetMaybePort" :nest="application.isInnermost" />
+  <div
+    class="WidgetApplication widgetParent"
+    :class="[appClass, { inRows: rows }]"
+    :data-chain-role="role"
+  >
+    <div
+      v-if="isHead"
+      class="callHead"
+      :class="{ inRows: rows, nested: nestedHead, widgetRounded: rows && nestedHead }"
+    >
+      <NodeWidget :input="targetMaybePort" nest />
+      <ArgumentRowsToggle
+        v-if="call && rows"
+        open
+        :callName="call.name.value"
+        :atNodeEnd="!nestedHead"
+        @toggle="call.toggle()"
+      />
+    </div>
+    <NodeWidget v-else :input="targetMaybePort" :nest="application.isInnermost" />
     <div v-if="infixWidgetInput" class="infixOp widgetParent" :style="operatorStyle">
       <NodeWidget :input="infixWidgetInput" />
     </div>
-    <SizeTransition width leftGap>
-      <NodeWidget v-if="showArgument" :input="argumentWidgetInput" nest />
+    <SizeTransition width leftGap :disabled="rows">
+      <ArgumentRowProvider
+        v-if="showArgument"
+        :row="row"
+        :own="rowId != null"
+        :context="rowContext"
+      >
+        <NodeWidget :input="argumentWidgetInput" nest v-bind="rowAttributes" />
+      </ArgumentRowProvider>
     </SizeTransition>
   </div>
 </template>
@@ -108,6 +175,32 @@ export const widgetDefinition = defineWidget(
 .WidgetApplication {
   &.prefix {
     gap: var(--widget-token-pad-unit);
+  }
+}
+
+.WidgetApplication.inRows {
+  display: contents;
+}
+
+/* The call's name. On one line it stands where it would without this element. */
+.callHead {
+  display: contents;
+
+  &.inRows {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    grid-column: 1 / -1;
+    height: var(--node-port-height);
+    margin-left: calc(-1 * var(--rows-indent));
+    /* The room of the arrow at the node's right end. */
+    padding-right: calc(var(--node-port-height) + 4px);
+
+    &.nested {
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
+      border-radius: var(--node-port-border-radius);
+      padding-right: 0;
+    }
   }
 }
 

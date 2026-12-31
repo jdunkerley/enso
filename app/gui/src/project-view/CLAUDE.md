@@ -702,6 +702,68 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `setMockOpenFrames` opens frames at load (the mock reads no metadata from the
   file).
 
+## Arguments in rows
+
+A node, and any call written directly as an argument in it, can show its
+arguments one to a line ("Arguments in rows": the arrow after the call, the
+node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
+`docs/superpowers/specs/2026-12-30-argument-rows-and-list-editing-design.md`.
+
+- **State.** The node's `argumentRows` metadata, and the `ArgumentRows` widget
+  metadata on a nested call; both are saved in the file. `inRows`
+  (`$/providers/openedProjects/graph/argumentRows.ts`) is the one rule for what
+  is drawn in rows: only inside a call that is in rows itself, never while a
+  function frame hangs from the node (the saved state stays). Ask
+  `graph.isInRows(nodeId)`, not the metadata; for the size and the place of a
+  node ask `graph.drawsInRows(nodeId)`, since an open node keeps its state while
+  something that is no call is written in it. Change it with `setArgumentRows`,
+  `toggleArgumentRows` or `setCallRows`, which make room in the same undo step.
+  `displayMode` ("Expand Component") is something else.
+- **Rows.** `WidgetFunction` lays a call out as a grid; the call on one line and
+  in rows is the same elements (`display: contents` wrappers), so that toggling
+  keeps the widgets of the values and what is being typed in them. The arrow is
+  drawn anew, and an argument that shows only on a selected node comes with the
+  rows. The styles are in `base.css`, scoped to stop at the row's name.
+  `providers/argumentRow.ts` tells the widgets inside which row they are on, and
+  measures every row of a node with one observer (`useRowsLayout`): `entryY` is
+  the middle of the row's first line, in scene px from the node's top. A
+  drop-down opens under the row's value (`useRowAnchor`).
+- **Edges.** An edge into a row comes down beside the node and in from the left
+  (`GraphEdge/rowLayout.ts`), to the row and not to the port. `assignLanes`
+  gives the highest connected row the lane nearest the node, four at most; the
+  rows after that share the last. The inner arrows (`RowInputArrows.vue`) are
+  what a pointer finds there. An edge dragged onto a row previews in its lane,
+  but only connected rows make room for lanes: the drop target must not move. In
+  a frame the lanes widen the line's place (`frameLayout.ts`, `laneWidth`,
+  `makeRoomForLanes`): the lines beside it are drawn further right too, and the
+  saved places stay.
+- **Size.** An open node ignores its saved height. `graph.nodeBareSizes` has the
+  measured size and `graph.nodeMeasuredInRows` how the node was drawn then: a
+  size is only that of the rows once the two agree.
+- **Making room** (`$/providers/openedProjects/graph/rowsRelayout.ts`, meant to
+  be replaced when pushed places are computed rather than saved) is
+  `useFrameRelayout` with a first part of its own. What the user does holds the
+  undo step until the nodes are measured (`ACTION_TIMEOUT_MS`), and lays out
+  inside it, so undo and redo bring rows and positions back together. A later
+  change of size is laid out off the undo stack, as a frame's is. A node in a
+  frame lays its frame out instead.
+- **Sizes taken as laid out, moving nothing:** the size after an undo or redo
+  (`restored`), unless the node has made room off the undo stack, which these do
+  not bring back, or was edited since; the size of a node that left the graph
+  with the nodes around it and is back at it (the user entered a function); a
+  node that was not opened here (loaded, or opened by another client), also
+  while the rest of its rows arrive (`ARRIVAL_MS` after its first measurement;
+  an edit of its line ends that); and the width that only selecting a node adds
+  (`useSizesWithoutSelection`), so selecting never moves anything (a node edited
+  at the same moment counts as grown by the edit). A node closed by an undo lets
+  its neighbours go once it is measured on one line: it may be wider there than
+  in rows.
+- **Limit** (a frame's too): after such later growth, undo can skip a move of a
+  node it pushed.
+- **A closed nested call saves `{ open: false }`**, it does not remove the key:
+  `Y.UndoManager` may not bring a removed key back once another write to it was
+  undone and dropped.
+
 ## Visualizations
 
 Each visualization in `components/visualizations/` is compiled as a **custom

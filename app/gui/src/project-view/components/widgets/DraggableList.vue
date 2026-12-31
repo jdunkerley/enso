@@ -36,6 +36,11 @@ const props = defineProps<{
    */
   toDragPosition?: (p: Vec2) => Vec2
   showHandles: boolean
+  /**
+   * Keep the room of the handles, the remove buttons and the add button while they do not show: they
+   * then only fade in, and showing them changes the size of nothing.
+   */
+  keepHandlesRoom?: boolean
   axis: 'x' | 'y'
   horizontalScroll?: boolean
 }>()
@@ -391,6 +396,8 @@ function deleteItem(index: number) {
   emit('remove', index)
 }
 
+const handlesDrawn = computed(() => props.showHandles || (props.keepHandlesRoom ?? false))
+
 const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as const)
 </script>
 
@@ -403,6 +410,8 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
       animate: dropInfo != null || draggedIndex != null,
       [`axis-${axis}`]: true,
       horizontalScroll,
+      keepsHandlesRoom: props.keepHandlesRoom,
+      handlesHidden: props.keepHandlesRoom && !props.showHandles,
     }"
     :css="dropInfo != null || draggedIndex != null"
     @pointerdown="
@@ -416,8 +425,8 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
             <SizeTransition width>
               <!-- This wrapper is needed because an SVG element cannot directly be draggable. -->
               <div
-                v-if="props.showHandles"
-                class="deletable"
+                v-if="handlesDrawn"
+                class="deletable handleWrapper"
                 :class="{ hintDeletable: entry.hintDeletable.value }"
                 draggable="true"
                 @dragstart="onDragStart($event, entry.index)"
@@ -435,7 +444,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
             </div>
             <SizeTransition width>
               <!-- This wrapper is needed to animate an `SvgButton` because it ultimately contains a `TooltipTrigger`, which has a fragment root. -->
-              <div v-if="props.showHandles" class="iconWrapper">
+              <div v-if="handlesDrawn" class="iconWrapper">
                 <SvgButton
                   class="item-button"
                   name="close"
@@ -462,7 +471,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
     <SizeTransition key="add-icon" :width="axis === 'x'" :height="axis === 'y'">
       <!-- This wrapper is a workaround: If the `v-if` is applied to the `SvgIcon`, once the button is shown it will
              never go back to hidden. This might be a Vue bug? -->
-      <div v-if="props.showHandles" class="iconWrapper axisAligned">
+      <div v-if="handlesDrawn" class="iconWrapper axisAligned">
         <SvgButton
           class="item-button after-last-item"
           name="vector_add"
@@ -628,6 +637,16 @@ div {
   justify-content: flex-end;
   .axis-y &.axisAligned {
     flex-direction: column;
+  }
+}
+
+.keepsHandlesRoom .handleWrapper,
+.keepsHandlesRoom .iconWrapper {
+  transition: opacity 0.2s ease-in-out;
+  .handlesHidden & {
+    opacity: 0;
+    /* Out of reach too: not clicked, not focused, not read out. */
+    visibility: hidden;
   }
 }
 

@@ -235,6 +235,7 @@ export function nodeMetadataToFile(
     frame: copyFrame(metadata.get('frame')),
     frameCall: metadata.get('frameCall'),
     frameSize: copyFrameSize(metadata.get('frameSize')),
+    argumentRows: metadata.get('argumentRows'),
   }
 }
 
@@ -274,6 +275,8 @@ export function applyNodeMetadataFromFile(
   const newSize = copyFrameSize(meta.frameSize)
   if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
     metadata.set('frameSize', newSize)
+  if (metadata.get('argumentRows') !== meta.argumentRows)
+    metadata.set('argumentRows', meta.argumentRows)
 }
 
 function copyFrameSize(

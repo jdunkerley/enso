@@ -78,6 +78,7 @@ describe('the graph editor’s defaults', () => {
       'graph.navigateUp': ['Mod+Shift+E'],
       'components.pickColorMulti': ['Mod+Shift+C'],
       'components.tidyUp': ['Mod+Shift+L'],
+      'components.toggleArgumentRows': ['Mod+Alt+E'],
       'graph.openDocumentation': ['F1'],
       'graph.deleteSelectedEdge': ['Delete', 'Backspace'],
     })
@@ -104,6 +105,7 @@ describe('the graph editor’s defaults', () => {
       'graph.navigateUp',
       'components.pickColorMulti',
       'components.tidyUp',
+      'components.toggleArgumentRows',
       'graph.openDocumentation',
       'graph.deleteSelectedEdge',
     ])

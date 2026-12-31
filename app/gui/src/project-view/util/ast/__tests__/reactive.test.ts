@@ -4,6 +4,7 @@ import { reactiveModule } from '@/util/ast/reactive'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { expect, test, vi } from 'vitest'
 import { computed, effectScope, nextTick, watch, watchEffect } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { textChangeToEdits } from 'ydoc-shared/util/data/text'
 import * as Y from 'yjs'
 
@@ -167,6 +168,33 @@ test('Module reactivity: a reader that throws inside an update stops the update 
   healthy.applyEdit(edit)
   scope2.stop()
   expect(healthy.root()?.code()).toBe(after)
+})
+
+test('Module reactivity: widget metadata removed, also by an undo', async () => {
+  const doc = new Y.Doc()
+  const module = reactiveModule(doc, () => {})
+  module.applyEdit(Ast.parseModule('func arg1 arg2').module)
+  const app = getAppAtModuleRoot(module)
+  let seen: unknown
+  watchEffect(() => (seen = app.widgetMetadata('Widget')))
+  const undo = new NodesUndoManager(doc.getMap('nodes'))
+
+  app.setWidgetMetadata('Widget', { open: true })
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  undo.undo()
+  await nextTick()
+  expect(seen).toBeUndefined()
+  undo.redo()
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  app.mutableWidgetsMetadata().delete('Widget')
+  await nextTick()
+  expect(seen).toBeUndefined()
+  // Written again after it was removed.
+  app.setWidgetMetadata('Widget', { open: false })
+  await nextTick()
+  expect(seen).toEqual({ open: false })
 })
 
 const method = (lines: string) => `main =\n    ${lines}\n`

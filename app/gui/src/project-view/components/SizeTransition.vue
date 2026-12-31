@@ -28,6 +28,8 @@ const props = withDefaults(
     height?: boolean
     /** Compensate for parent grid or flexbox `gap` by animating `margin-left` from negative value. */
     leftGap?: boolean
+    /** Show and hide at once, without a transition. */
+    disabled?: boolean
     /** Total animation duration in milliseconds. */
     duration?: number
     /** Animation easing function. Can be any CSS easing function. */
@@ -45,7 +47,8 @@ const animationsMap = new WeakMap<HTMLElement, Animation>()
 let leavingElement: HTMLElement | undefined = undefined
 
 function onEnter(e: Element, done: Done) {
-  if (e instanceof HTMLElement) runAnimation(e, done, true)
+  if (props.disabled) done(false)
+  else if (e instanceof HTMLElement) runAnimation(e, done, true)
 }
 
 function onBeforeLeave(e: Element) {
@@ -56,6 +59,7 @@ function onBeforeLeave(e: Element) {
 }
 
 function onLeave(e: Element, done: Done) {
+  if (props.disabled) return done(false)
   if (e instanceof HTMLElement) {
     // In case the "leave" animation is interrupted by another "enter", we need to grab a
     // style shapshot from leaving element right before it is removed from DOM.

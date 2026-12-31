@@ -254,6 +254,8 @@ export interface NodeMetadataFields {
    * frame is the larger of this and the size that fits its content. Undoable, like the open flag.
    */
   frameSize?: { width: number; height: number } | undefined
+  /** The node's arguments are drawn one per row. Absent: on one line. Not `displayMode`. */
+  argumentRows?: true | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -266,6 +268,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   frame: null,
   frameCall: null,
   frameSize: null,
+  argumentRows: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

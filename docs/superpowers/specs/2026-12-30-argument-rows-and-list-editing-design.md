@@ -166,7 +166,9 @@ edit and one undo step. Duplicates are kept.
   there; those are connected by editing the code.
 - Dragging an edge onto a row, disconnecting by clicking near its end, and
   popping out an argument work as they do today. While an edge is dragged over a
-  row with no edge yet, it is drawn as it would be if dropped there.
+  row with no edge yet, it is drawn in the lane it gets if dropped there. The
+  node itself stays where it is until then: in a function frame it may move
+  right once the edge is dropped, to make room for that lane.
 - Every distinct edge end can be reached with the pointer while the node is
   selected and its menu shows. Where ends coincide, the edge drawn last has
   them, the arrow inside the node included. If the menu's buttons would cover
@@ -195,10 +197,10 @@ does not change, and it goes back when the lanes are gone.
   the existing `displayMode`: that one collapses text and table editors, and
   defaults to `expanded`. The two are independent.
 - **Nested call or list:** widget metadata on its own expression, under the key
-  `ArgumentRows`, as the table editor keeps its column widths. It is stored only
-  when it differs from the default (a list open, a call closed), and removed
-  when it is the default again; removing a key needs a small addition next to
-  `setWidgetMetadata`.
+  `ArgumentRows`, as the table editor keeps its column widths. It is stored once
+  the user has opened or closed it, and kept when it is the default again
+  (`{ open: false }` for a call): Yjs cannot always bring a removed key back, so
+  undo would lose a step.
 - Whether something is drawn in rows is computed from the saved choices and the
   table above; it is never saved itself.
 - The pop-up's state is local to the client and not saved.

@@ -67,11 +67,14 @@ test.describe('The ＋ of hidden parameters', () => {
     await expect(data).toBeSelected()
     await expect(actions.addArgumentButtons(data)).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'Add argument' })).toHaveCount(1)
-    // Inside the node, at its end.
+    // Inside the node, at its end: the ＋, then the arrow that puts the arguments in rows.
     const nodeBox = (await data.locator('.content').boundingBox())!
     const buttonBox = (await actions.addArgumentButtons(data).boundingBox())!
-    expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
-    expect(buttonBox.x + buttonBox.width).toBeGreaterThan(nodeBox.x + nodeBox.width - 20)
+    const arrowBox = (await locate.argumentRowsToggle(data).boundingBox())!
+    expect(arrowBox.x).toBeGreaterThanOrEqual(buttonBox.x + buttonBox.width)
+    expect(arrowBox.x - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(8)
+    expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(nodeBox.x + nodeBox.width)
+    expect(arrowBox.x + arrowBox.width).toBeGreaterThan(nodeBox.x + nodeBox.width - 20)
     await actions.clickAtBackground(page)
     await expect(page.getByRole('button', { name: 'Add argument' })).toHaveCount(0)
     // Two selected nodes: neither shows them.

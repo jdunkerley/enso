@@ -1,3 +1,9 @@
+import {
+  ARGUMENT_ROWS_KEY,
+  assignLanes,
+  lanesWidth,
+  savedCallOpen,
+} from '$/providers/openedProjects/graph/argumentRows'
 import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
@@ -5,7 +11,11 @@ import {
   namesWrittenIn,
   type SettledInsertion,
 } from '$/providers/openedProjects/graph/frameInsertion'
-import { BODY_LEFT, BODY_MIN_X } from '$/providers/openedProjects/graph/frameLayout'
+import {
+  BODY_LEFT,
+  BODY_MIN_X,
+  BODY_ROW_HEIGHT,
+} from '$/providers/openedProjects/graph/frameLayout'
 import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
@@ -26,6 +36,7 @@ import {
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { useRowsRelayout } from '$/providers/openedProjects/graph/rowsRelayout'
 import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
@@ -42,6 +53,7 @@ import { useCallbackRegistry } from '$/utils/data/callbacks'
 import { proxyRefs, useWatchContext } from '$/utils/reactivity'
 import { usePlacement } from '@/components/ComponentBrowser/placement'
 import { inferPrefixFromAst, typeToPrefix } from '@/composables/nodeCreation'
+import type { ArgumentRow } from '@/providers/argumentRow'
 import { portAstId, type PortId } from '@/providers/portInfo'
 import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -82,7 +94,7 @@ import { spanMapToSpanGetter } from 'ydoc-shared/ast/idMap'
 import type { ExpressionUpdate } from 'ydoc-shared/languageServerTypes'
 import { reachable } from 'ydoc-shared/util/data/graph'
 import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
-import { visMetadataEquals } from 'ydoc-shared/yjsModel'
+import { isLocalUserActionOrigin, visMetadataEquals } from 'ydoc-shared/yjsModel'
 import type { ModuleStore } from '../module'
 
 const FALLBACK_BINDING_PREFIX = 'node'
@@ -154,6 +166,8 @@ export class PortViewInstance {
     public expectedType: Ref<Typename | undefined>,
     public nodeId: NodeId,
     public onUpdate: UpdateHandler,
+    /** The line of its open node the port is on; `undefined` on the first line, or on one line. */
+    public row: Readonly<Ref<ArgumentRow | undefined>> = ref(undefined),
   ) {
     markRaw(this)
   }
@@ -220,8 +234,12 @@ export function createGraphStore(
     nodeMessageWidths: useAssociatedValue<NodeId, number>({ onCleanup }),
     nodeRects: useAssociatedValue<NodeId, Rect>({ onCleanup }),
     nodeOutputAnimations: useAssociatedValue<NodeId, number>({ onCleanup }),
+    /** Nodes whose outermost call shows an argument after its name, reported by `WidgetFunction`. */
+    nodeShowsArguments: useAssociatedFlag({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
     nodeBareSizes: useAssociatedValue<NodeId, Vec2>({ onCleanup }),
+    /** Whether the node's arguments were drawn in rows when that size was measured. */
+    nodeMeasuredInRows: useAssociatedFlag({ onCleanup }),
   } as const
   const { nodeRects, nodeOutputAnimations } = nodeState
   /**
@@ -279,13 +297,16 @@ export function createGraphStore(
   )
   /** The nodes the user is dragging: no layout moves them under the pointer. */
   const draggedNodes = shallowReactive(new Set<NodeId>())
+  /** The room the edges into each open node's rows need left of it: see {@link connectedRows}. */
+  const laneWidths = shallowReactive(new Map<NodeId, number>())
   const frames = useFrames(
     db,
-    (id) => nodeState.nodeBareSizes.get(id),
+    bareSizeOf,
     (id) => nodeState.nodeHasMessage.get(id),
     (id) => nodeState.nodeMessageWidths.get(id),
     (hostId) => frameBodyNotRun(hostId),
     (id) => draggedNodes.has(id),
+    (id) => laneWidths.get(id) ?? 0,
   )
   const portInstances = shallowReactive(new Map<PortId, Set<PortViewInstance>>())
   const editedNodeInfo = ref<NodeEditInfo>()
@@ -341,6 +362,9 @@ export function createGraphStore(
     }[]
     const byOwnUndo = module.undoManager.isUndoingOrRedoing
     for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes, byOwnUndo)
+    // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
+    if (update.origin == null) rowsRelayout.restored()
+    else if (isLocalUserActionOrigin(update.origin)) rowsRelayout.edited(openNodesEditedBy(update))
   })
   onScopeDispose(unobserveModule)
 
@@ -819,7 +843,9 @@ export function createGraphStore(
   }
 
   /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
-  let openingFrame = false
+  let openingFrame: NodeId | undefined
+  /** The nodes in rows (or just put on one line) that are being laid out for their size. */
+  let layingOutRows: ReadonlyMap<NodeId, unknown> | undefined
   function setNodesDragged(ids: Iterable<NodeId>) {
     draggedNodes.clear()
     for (const id of ids) draggedNodes.add(id)
@@ -836,15 +862,23 @@ export function createGraphStore(
           vis: node.vis,
           // The size the layout last gave the frame: its measured size may have changed since.
           frame: frameRelayout.laidOutSize(id),
-          // A node being dragged is kept off by a frame that grows; with no frame involved it is
-          // pushed as any node is.
+          // A node being dragged is kept off by a frame or by rows that grow; with none involved it
+          // is pushed as any node is.
           fixed:
             node.type === 'input' ||
-            (draggedNodes.has(id) && (frames.openFrames.value.size > 0 || openingFrame)),
+            (draggedNodes.has(id) &&
+              (frames.openFrames.value.size > 0 || openingFrame != null || layingOutRows != null)),
         }
       }
     },
-    bareSize: (id) => nodeState.nodeBareSizes.get(id),
+    bareSize: (id) => {
+      const laidOut = rowsRelayout.laidOutSize(id)
+      const size = laidOut ?? bareSizeOf(id)
+      // Laid out for its rows, but not yet for any size of them: it grows from one line.
+      return laidOut == null && size && drawsInRows(id) && layingOutRows?.has(id) ?
+          new Vec2(size.x, BODY_ROW_HEIGHT)
+        : size
+    },
     readDisplaced: (id, edit) =>
       module.mutableNodeMetadata(db.idFromExternal(id), edit)?.get('displaced'),
     write: (id, { position, displaced }, edit) => {
@@ -874,6 +908,87 @@ export function createGraphStore(
         () => layOut(new Map(Array.from(sizes, ([id, frame]) => [id, { frame }]))),
         'local:derivedMetadata',
       ),
+  })
+
+  /** The nodes in rows whose line the update changes. */
+  function openNodesEditedBy({ nodesAdded, nodesUpdated }: Ast.ModuleUpdate): Set<NodeId> {
+    const lines = new Map(
+      Array.from(openNodes(), (id) => [db.nodeIdToNode.get(id)!.outerAst.id, id]),
+    )
+    const edited = new Set<NodeId>()
+    if (lines.size === 0) return edited
+    for (const changed of [...nodesAdded, ...nodesUpdated]) {
+      let ast = module.ast?.tryGet(changed)
+      while (ast && !lines.has(ast.id)) ast = ast.parent()
+      if (ast) edited.add(lines.get(ast.id)!)
+    }
+    return edited
+  }
+
+  /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
+  function* openNodes(): Generator<NodeId> {
+    // Most nodes are closed: nothing else of them is read, so that a change of it says nothing here.
+    for (const [id, node] of db.nodeIdToNode.entries())
+      if (drawsInRows(id) && node.frameHost == null && node.position.isFinite()) yield id
+  }
+
+  /**
+   * A node's measured size without its visualization. While it is measured in rows only, though it is
+   * on one line by now, it is as high as a line (its width there is not known yet).
+   */
+  function bareSizeOf(id: NodeId): Vec2 | undefined {
+    const size = nodeState.nodeBareSizes.get(id)
+    if (!size || !nodeState.nodeMeasuredInRows.get(id)) return size
+    return drawsInRows(id) && openingFrame !== id ? size : new Vec2(size.x, BODY_ROW_HEIGHT)
+  }
+
+  /**
+   * Lay out around nodes for their size in rows, or on one line (`undefined`: by something that
+   * brought its own layout). Returns whether that moved anything.
+   */
+  function layOutRows(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): boolean {
+    layingOutRows = sizes
+    try {
+      const moved = displacement.afterChange(
+        new Map(
+          Array.from(sizes, ([id, size]) => {
+            const bare = size ?? bareSizeOf(id)
+            return [id, bare ? { bare } : {}]
+          }),
+        ),
+        // With a layout of its own already there, a node pushes nothing new.
+        [...sizes.values()].some((size) => size != null),
+      )
+      for (const [id, size] of sizes) rowsRelayout.record(id, drawsInRows(id) ? size : undefined)
+      return moved
+    } finally {
+      layingOutRows = undefined
+    }
+  }
+
+  // An open node makes room as an open frame does, for all of its own size: see `useRowsRelayout`.
+  const rowsRelayout = useRowsRelayout({
+    openNodes,
+    isOpen: (id) => (db.nodeIdToNode.has(id) ? drawsInRows(id) : undefined),
+    measuredSize: (id) =>
+      nodeState.nodeMeasuredInRows.get(id) === drawsInRows(id) ?
+        nodeState.nodeBareSizes.get(id)
+      : undefined,
+    isSettled: (id) => {
+      const expression = db.nodeIdToNode.get(id)?.innerExpr
+      const info = expression && db.getExpressionInfo(expression.externalId)
+      return info != null && (info.methodCall != null || info.payload.type !== 'Pending')
+    },
+    isSoleSelected: (id) => nodeState.nodeDetailedView.get(id),
+    layOut(sizes, how) {
+      let moved = false
+      module.batchEdits(
+        () => (moved = layOutRows(sizes)),
+        how === 'action' ? 'local:userAction' : 'local:derivedMetadata',
+      )
+      return moved
+    },
+    holdStep: () => module.undoManager.holdStep(),
   })
 
   /**
@@ -910,6 +1025,91 @@ export function createGraphStore(
       metadata.set('position', framePlace(clampBodyPlace(place), saved))
       write(metadata)
     })
+  }
+
+  /**
+   * Whether the node's arguments are drawn in rows: it is open, and no function frame hangs from it
+   * (a frame hangs from the node's single line).
+   */
+  function isInRows(nodeId: NodeId): boolean {
+    return db.nodeIdToNode.get(nodeId)?.argumentRows === true && db.getOpenNodeFrame(nodeId) == null
+  }
+
+  /**
+   * Whether the node has rows: it is open, and it is a call that shows an argument. An open node
+   * keeps its choice while something else is written in it, and is laid out as any other then.
+   */
+  function drawsInRows(nodeId: NodeId): boolean {
+    return isInRows(nodeId) && nodeState.nodeShowsArguments.get(nodeId)
+  }
+
+  /**
+   * Whether the node's rows can be opened or closed: its call shows an argument (an open node can
+   * always be closed), and no function frame hangs from it.
+   */
+  function canOpenRows(nodeId: NodeId): boolean {
+    const node = db.nodeIdToNode.get(nodeId)
+    if (!node || db.getOpenNodeFrame(nodeId) != null) return false
+    return node.argumentRows || nodeState.nodeShowsArguments.get(nodeId)
+  }
+
+  /** Put the arguments of the nodes that can be opened in rows, or on one line: one undo step. */
+  function setArgumentRows(nodeIds: Iterable<NodeId>, open: boolean) {
+    const changed = [...nodeIds].filter(
+      (id) => canOpenRows(id) && db.nodeIdToNode.get(id)?.argumentRows !== open,
+    )
+    if (changed.length === 0) return
+    changingRows(changed, open, () => {
+      for (const id of changed)
+        setNodeMetadata(
+          id,
+          (metadata) => (metadata.get('argumentRows') === true) !== open,
+          (metadata) => metadata.set('argumentRows', open ? true : undefined),
+        )
+    })
+  }
+
+  /** Open all the nodes that can be opened if any of them is closed, else close them. */
+  function toggleArgumentRows(nodeIds: Iterable<NodeId>) {
+    const ids = [...nodeIds].filter(canOpenRows)
+    setArgumentRows(
+      ids,
+      ids.some((id) => db.nodeIdToNode.get(id)?.argumentRows !== true),
+    )
+  }
+
+  /**
+   * Put the arguments of `call`, a call that is an argument in the node, in rows or on one line. The
+   * choice is saved on the call.
+   */
+  function setCallRows(nodeId: NodeId, call: AstId, open: boolean) {
+    const ast = module.ast?.tryGet(call)
+    if (ast == null || savedCallOpen(ast) === open) return
+    // Closed, it is written rather than removed: Yjs may not bring a removed key back on undo.
+    changingRows([nodeId], isInRows(nodeId), () =>
+      module.setWidgetMetadata(call, ARGUMENT_ROWS_KEY, { open }),
+    )
+  }
+
+  /**
+   * Do `write`, which changes the rows of these nodes, as one undo step that takes in the room they
+   * then make (see `useRowsRelayout`). `inRows` is whether they are in rows afterwards.
+   */
+  function changingRows(nodeIds: readonly NodeId[], inRows: boolean, write: () => void) {
+    const release = module.undoManager.holdStep()
+    try {
+      // A line of a frame changes the size of its frame, which makes the room.
+      rowsRelayout.begin(
+        nodeIds.filter((id) => !isFrameBodyNode(id)),
+        inRows,
+      )
+      module.batchEdits(() => {
+        saveLostPlaces()
+        write()
+      })
+    } finally {
+      release()
+    }
   }
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
@@ -1076,16 +1276,22 @@ export function createGraphStore(
     // Two keys: the open flag is a step of the undo stack, the call is not (a step through the calls
     // must not stand between the opening and its undo, nor conflict with another client's opening).
     if (openChanges || node.frame == null) {
+      // Closed, its rows are drawn again, and make room.
+      if (openChanges && !frame.open && node.argumentRows) rowsRelayout.begin([nodeId], true)
       module.batchEdits(() => {
         if (openChanges) {
           saveLostPlaces()
-          const size = frame.open ? frames.frameSize(nodeId) : undefined
-          openingFrame = true
+          let size: Vec2 | undefined
+          if (frame.open) openingFrame = nodeId
           try {
-            layOut(new Map([[nodeId, { frame: size }]]))
+            size = frame.open ? frames.frameSize(nodeId) : undefined
+            // The frame hangs from one line: a node in rows is put on it.
+            const bare = frame.open && node.argumentRows ? bareSizeOf(nodeId) : undefined
+            layOut(new Map([[nodeId, { frame: size, ...(bare ? { bare } : {}) }]]))
           } finally {
-            openingFrame = false
+            openingFrame = undefined
           }
+          if (frame.open) rowsRelayout.record(nodeId, undefined)
           // No size yet (the host is not placed): lay the frame out once it can be sized, rather
           // than take that first size for the layout of a project just loaded.
           if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
@@ -1379,6 +1585,63 @@ export function createGraphStore(
    */
   function getPortRelativeRect(id: PortId): Rect | undefined {
     return getPortPrimaryInstance(id)?.rect.value
+  }
+
+  /**
+   * The port an edge being dragged is over, when it takes that edge: what is drawn for it is what
+   * is drawn once it is dropped there.
+   */
+  const draggedOverPort = ref<PortId>()
+
+  /** Whether any node is open: else no edge goes into a row. */
+  const hasRows = computed(() => [...db.nodeIdToNode.values()].some((node) => node.argumentRows))
+  /** The rows of each open node that an edge goes into, or is being dragged over. */
+  const connectedRows = computed(() => {
+    const nodes = new Map<NodeId, { rows: Map<PortId, RowEnd>; lanes: Map<PortId, number> }>()
+    if (!hasRows.value) return nodes
+    const add = (port: PortId, edge: ConnectedEdge | undefined) => {
+      const row = getPortRow(port)
+      const nodeId = row && getPortNodeId(port)
+      if (row == null || nodeId == null) return
+      const { rows } = map.setIfUndefined(nodes, nodeId, () => ({
+        rows: new Map<PortId, RowEnd>(),
+        lanes: new Map<PortId, number>(),
+      }))
+      // Of the edges into one row the last is drawn over the others.
+      rows.set(row.id, { row, edge: edge ?? rows.get(row.id)?.edge })
+    }
+    for (const edge of connectedEdges.value) add(edge.target, edge)
+    if (draggedOverPort.value != null) add(draggedOverPort.value, undefined)
+    for (const node of nodes.values())
+      node.lanes = assignLanes([...node.rows.values()].map(({ row }) => row))
+    return nodes
+  })
+
+  watchEffect(() => {
+    for (const nodeId of [...laneWidths.keys()])
+      if (!connectedRows.value.has(nodeId)) laneWidths.delete(nodeId)
+    for (const [nodeId, { rows }] of connectedRows.value) {
+      // Not for an edge that is only dragged over a row: the node would move from under it.
+      const connected = [...rows.values()].flatMap(({ row, edge }) => (edge ? [row] : []))
+      const lanes = assignLanes(connected)
+      const width = lanesWidth(Math.max(0, ...[...lanes.values()].map((lane) => lane + 1)))
+      if (laneWidths.get(nodeId) !== width) laneWidths.set(nodeId, width)
+    }
+  })
+
+  /** The lane beside the node of the edges into one of its rows: 0 is nearest the node. */
+  function rowLane(nodeId: NodeId, row: PortId): number | undefined {
+    return connectedRows.value.get(nodeId)?.lanes.get(row)
+  }
+
+  /** The rows of the node that edges go into, with the edge drawn over the others at each. */
+  function rowEnds(nodeId: NodeId): RowEnd[] {
+    return [...(connectedRows.value.get(nodeId)?.rows.values() ?? [])]
+  }
+
+  /** The line a drawn port is on; `undefined` on the node's first line or a closed node. */
+  function getPortRow(id: PortId): ArgumentRow | undefined {
+    return getPortPrimaryInstance(id)?.row.value
   }
 
   function getPortExpectedType(id: PortId): Typename | undefined {
@@ -1950,6 +2213,16 @@ export function createGraphStore(
     addPortInstance,
     removePortInstance,
     getPortRelativeRect,
+    getPortRow,
+    draggedOverPort,
+    rowLane,
+    rowEnds,
+    isInRows,
+    drawsInRows,
+    canOpenRows,
+    setArgumentRows,
+    toggleArgumentRows,
+    setCallRows,
     getPortExpectedType,
     getPortNodeId,
     getOutputPortNodeId,
@@ -1989,6 +2262,13 @@ export type Edge = ConnectedEdge | UnconnectedEdge
 export interface ConnectedEdge {
   source: AstId
   target: PortId
+}
+
+/** Where edges go into a row of an open node. */
+export interface RowEnd {
+  row: ArgumentRow
+  /** The edge drawn over the others; `undefined` when one is only dragged over the row. */
+  edge: ConnectedEdge | undefined
 }
 
 /** Equality function for {@link ConnectedEdge}. */

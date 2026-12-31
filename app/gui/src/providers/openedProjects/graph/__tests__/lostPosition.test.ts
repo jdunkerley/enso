@@ -153,6 +153,13 @@ test.each<[string, (clients: Awaited<ReturnType<typeof losePosition>>) => unknow
   ],
   ['a removal', ({ deleteHere }) => deleteHere('b')],
   ['a height', ({ store, nodeId }) => store.setNodeHeight(nodeId('c'), 90)],
+  [
+    'arguments put in rows',
+    ({ store, nodeId }) => {
+      store.nodeShowsArguments.add(nodeId('c'))
+      store.setArgumentRows([nodeId('c')], true)
+    },
+  ],
   ['a frame opened', ({ store, host }) => store.setNodeFrame(host, { open: true, call: 1 })],
   [
     'the size of a frame',

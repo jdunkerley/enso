@@ -16,6 +16,7 @@ import { useText } from '$/providers/text'
 import { twMerge } from '$/utils/style/tailwindMerge'
 import {
   keybindKeyOverride,
+  keybindModifierFlags,
   modifierFlagsForEvent,
   modifiersForModifierFlags,
   normalizedKeyboardSegmentLookup,
@@ -33,7 +34,8 @@ const { description, conflictsWith, digitsByPosition, onSubmit } = defineProps<{
   conflictsWith: (shortcut: string) => true | readonly string[]
   /**
    * Whether a digit key is captured as its digit whatever the modifiers make of it (`Shift+2`, not
-   * `Shift+@`), as the graph editor's shortcuts match digits (`@/util/shortcuts`).
+   * `Shift+@`), and Ctrl+Alt with a letter as that where it types another character, as the graph
+   * editor's shortcuts match them (`@/util/shortcuts`).
    */
   digitsByPosition?: boolean
   onSubmit: (shortcut: string) => void
@@ -46,8 +48,9 @@ const DELETE_KEY = isOnMacOS() ? 'Backspace' : 'Delete'
 
 /** The key and modifiers of a keyboard event, as a shortcut's parts. */
 function eventToPartialShortcut(event: KeyboardEvent) {
-  const modifiers = modifiersForModifierFlags(modifierFlagsForEvent(event)).join('+')
-  const digit = digitsByPosition ? keybindKeyOverride(event) : undefined
+  const flags = digitsByPosition ? keybindModifierFlags(event) : modifierFlagsForEvent(event)
+  const modifiers = modifiersForModifierFlags(flags).join('+')
+  const override = digitsByPosition ? keybindKeyOverride(event) : undefined
   // `Tab` and `Shift+Tab` are reserved for keyboard navigation.
   const key =
     (
@@ -57,7 +60,7 @@ function eventToPartialShortcut(event: KeyboardEvent) {
       null
     : event.key === ' ' ? 'Space'
     : event.key === DELETE_KEY ? 'OsDelete'
-    : digit != null ? digit
+    : override != null ? override
     : (normalizedKeyboardSegmentLookup[event.key.toLowerCase()] ?? event.key)
   return { key, modifiers }
 }
