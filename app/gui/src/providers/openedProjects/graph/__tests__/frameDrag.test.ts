@@ -9,9 +9,9 @@ import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { nextTick, watchEffect } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
-import * as Y from 'yjs'
 
 const CODE = `main =
     prices = [12.5, 8, 20]
@@ -74,7 +74,7 @@ async function setup(edited: boolean) {
   await nextTick()
   const { module } = ctx
   assert('doc' in module)
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
     captureTimeout: 0,
     // As the app's (`module.ts`): a change with no origin is the user's too.
     trackedOrigins: new Set<unknown>([null, ...localUserActionOrigins]),

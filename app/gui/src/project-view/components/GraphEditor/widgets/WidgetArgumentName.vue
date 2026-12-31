@@ -18,12 +18,13 @@ import {
 } from '@/components/GraphEditor/widgets/WidgetKindPicker/kindChipKey'
 import WidgetMultiSelection from '@/components/GraphEditor/widgets/WidgetMultiSelection.vue'
 import WidgetSelection from '@/components/GraphEditor/widgets/WidgetSelection.vue'
+import { injectArgumentRow, provideArgumentRow } from '@/providers/argumentRow'
 import { injectPortInfo } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { injectWidgetUsageInfo, usageKeyForInput } from '@/providers/widgetUsageInfo'
 import { Ast } from '@/util/ast'
 import { ApplicationKind, ArgumentInfoKey } from '@/util/callTree'
-import { computed, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watchPostEffect } from 'vue'
 import type { SuggestionEntryArgument } from 'ydoc-shared/languageServerTypes/suggestions'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -44,6 +45,23 @@ const showArgumentValue = computed(() => {
     !portInfo.hasPersistedConnection ||
     (WidgetInput.isAst(props.input) && portInfo.portId !== props.input.value?.id)
   )
+})
+
+const outerRow = injectArgumentRow(true)
+/** This is the name of the row it is on (of the arguments in the row's value it is not). */
+const isRowName = computed(() => outerRow?.awaitsName.value ?? false)
+const valueBox = useTemplateRef<HTMLElement>('valueBox')
+watchPostEffect(() => {
+  if (outerRow && isRowName.value) outerRow.valueElement.value = valueBox.value ?? undefined
+})
+onBeforeUnmount(() => {
+  if (outerRow && outerRow.valueElement.value === valueBox.value)
+    outerRow.valueElement.value = undefined
+})
+provideArgumentRow({
+  row: outerRow?.row ?? ref(undefined),
+  valueElement: outerRow?.valueElement ?? shallowRef(),
+  awaitsName: ref(false),
 })
 
 const missing = computed(
@@ -121,20 +139,32 @@ export const ArgumentNameShownKey: unique symbol = Symbol.for('WidgetInput:Argum
 </script>
 
 <template>
-  <div class="WidgetArgumentName widgetParent widgetRounded" :class="{ primary, missing }">
+  <div
+    class="WidgetArgumentName widgetParent"
+    :class="{ primary, missing, rowName: isRowName, widgetRounded: !isRowName }"
+  >
     <RequiredArgumentArrow
       v-if="showArrow"
       :hide="visuallyHideArrow"
       @arrowClick="graph.createEdgeFromPort(props.input.portId, $event)"
     />
-    <span class="name widgetSingleLine">
+    <span class="name widgetSingleLine" :data-testid="isRowName ? 'argument-row-name' : undefined">
       <span class="widgetApplyPadding" :class="{ widgetRounded: missing }">{{
         props.input[ArgumentInfoKey].info.name
       }}</span>
     </span>
     <QueryNoteMarker v-if="queryNote" :note="queryNote" />
-    <KindChip v-if="kindChip" v-bind="kindChip" />
-    <NodeWidget v-if="showValue" ref="childWidgetRef" :input="innerInput" allowEmpty />
+    <!-- In a row, the box of the value; on one line it stands for its content. -->
+    <div
+      v-if="kindChip || showValue || isRowName"
+      ref="valueBox"
+      class="value"
+      :class="{ widgetRounded: isRowName }"
+      :data-testid="isRowName ? 'argument-row-value' : undefined"
+    >
+      <KindChip v-if="kindChip" v-bind="kindChip" />
+      <NodeWidget v-if="showValue" ref="childWidgetRef" :input="innerInput" allowEmpty />
+    </div>
   </div>
 </template>
 
@@ -165,10 +195,72 @@ export const ArgumentNameShownKey: unique symbol = Symbol.for('WidgetInput:Argum
   }
   /* An empty function argument is not flagged as missing: its `+` says what it takes
      (`WidgetFunctionCreate`), and the name stays quiet beside it. */
-  .missing:has(> .WidgetFunctionCreate) & {
+  .missing:has(> .value > .WidgetFunctionCreate) & {
     opacity: 0.6;
     background-color: transparent;
     color: inherit;
   }
+}
+
+.value {
+  display: contents;
+}
+
+/* In a row: the name stands on the node, in its column, and the value is the chip. */
+.WidgetArgumentName.rowName {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  gap: 0;
+  align-items: start;
+  border-radius: 0;
+  background: none;
+
+  > .name {
+    grid-column: 1;
+    align-self: start;
+    justify-self: start;
+    margin-right: 12px;
+    padding: 0;
+  }
+  &.missing > .name {
+    --widget-token-pad-left: var(--widget-token-pad-unit);
+    --widget-token-pad-right: var(--widget-token-pad-unit);
+  }
+  &:not(.missing) > .name {
+    --widget-token-pad-left: 0px;
+    --widget-token-pad-right: 0px;
+  }
+  > :deep(.QueryNoteMarker) {
+    grid-column: 2;
+    align-self: start;
+    margin-right: var(--widget-token-pad-unit);
+  }
+  > :deep(.WidgetPortArrow) {
+    top: 7px;
+    left: -10px;
+    transform: translateX(-50%) rotate(-90deg);
+  }
+  > .value {
+    grid-column: 3;
+    display: flex;
+    align-items: start;
+    gap: var(--widget-token-pad-unit);
+    justify-self: start;
+    border-radius: var(--node-port-border-radius);
+    background-color: color-mix(in srgb, currentColor 12%, transparent);
+    /* Nothing to show (a connected argument, a required one not set), or a call in rows itself. */
+    &:empty,
+    &:has(.argumentRows) {
+      background: none;
+    }
+  }
+}
+
+/* A connected argument: its name is marked, as the whole chip is on one line. */
+.WidgetPort.connected .WidgetArgumentName.rowName > .name {
+  --widget-token-pad-left: var(--widget-token-pad-unit);
+  --widget-token-pad-right: var(--widget-token-pad-unit);
+  background: var(--color-widget);
 }
 </style>

@@ -6,6 +6,8 @@ import type { Edge, NodeId } from '$/providers/openedProjects/graph'
 import { isConnected } from '$/providers/openedProjects/graph'
 import { frameOfReturnPort } from '$/providers/openedProjects/graph/frames'
 import { connectedEdgeEquals } from '$/providers/openedProjects/graph/graph'
+import { laneOffset } from '$/providers/openedProjects/graph/argumentRows'
+import { rowJunctionPoints } from '@/components/GraphEditor/GraphEdge/rowLayout'
 import {
   chipEdgePath,
   junctionPoints,
@@ -117,10 +119,17 @@ const targetNodeRect = computed(() => targetNode.value && graph.nodeRects.get(ta
  */
 const PATH_END_Y_OFFSET = -9
 
+/** The row of an open node the edge goes into: it then arrives from the left. */
+const targetRow = computed(() => targetExpr.value && graph.getPortRow(targetExpr.value))
+
 const targetPos = computed<Vec2 | undefined>(() => {
   const expr = targetExpr.value
   if (returnTargetPos.value != null) {
     return returnTargetPos.value
+  } else if (targetRow.value != null && targetNodeRect.value != null) {
+    const { entryY } = targetRow.value
+    // On the node's left border; not drawn until the row is measured.
+    return entryY != null ? targetNodeRect.value.pos.add(new Vec2(0, entryY)) : undefined
   } else if (expr != null && targetNode.value != null && targetNodeRect.value != null) {
     const targetRectRelative = graph.getPortRelativeRect(expr)
     if (targetRectRelative == null) return
@@ -215,6 +224,11 @@ const sourceOriginPoint = computed(() => {
   const source = sourceRect.value
   if (source == null) return null
   const target = targetPos.value
+  if (targetRow.value != null) {
+    // From behind the source, clear of its bottom corners.
+    const radius = Math.min((source.bottom - source.top) / 2, theme.node.corner_radius)
+    return new Vec2(source.center().x, source.bottom - radius)
+  }
   const targetAbove = target != null ? target.y < source.bottom : false
   const targetAside = target != null ? source.left > target.x || source.right < target.x : false
   const halfSourceHeight = (source.bottom - source.top) * 0.5
@@ -229,6 +243,15 @@ const currentJunctionPoints = computed(() => {
   const source = sourceRect.value
   const origin = sourceOriginPoint.value
   if (target == null || source == null || origin == null) return null
+
+  if (targetRow.value != null && targetNode.value != null) {
+    const lane = graph.rowLane(targetNode.value, targetRow.value.id) ?? 0
+    return rowJunctionPoints({
+      sourceSize: source.size,
+      targetOffset: target.sub(origin),
+      railX: target.x - laneOffset(lane) - origin.x,
+    })
+  }
 
   const junctions = junctionPoints({
     sourceSize: source.size,
@@ -251,6 +274,8 @@ const currentJunctionPoints = computed(() => {
  */
 const chipCurve = computed(() => {
   if (edge.source == null || !graph.frameInputHosts.has(edge.source)) return undefined
+  // Into a row it arrives from the left, as any edge.
+  if (targetRow.value != null) return undefined
   const start = sourceOriginPoint.value
   const target = targetPos.value
   if (start == null || target == null || !start.isFinite() || !target.isFinite()) return undefined
@@ -451,7 +476,8 @@ const groupAttrs = computed(() => {
 })
 
 const markerEnd = computed(() =>
-  !arrow ? ''
+  // Into a row, the arrow is inside the node, which draws it (`RowInputArrows.vue`).
+  !arrow || targetRow.value != null ? ''
   : chipStub.value ? `url(#${EDGE_ARROW_SMALL_MARKER_ID})`
   : `url(#${EDGE_ARROW_MARKER_ID})`,
 )

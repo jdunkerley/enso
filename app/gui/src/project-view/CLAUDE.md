@@ -89,7 +89,7 @@ Showing, hiding or resizing a node's visualization moves the nodes in its way
 and puts them back afterwards. The rule is the pure function
 `components/GraphEditor/nodeDisplacement.ts`; the graph store's side is
 `$/providers/openedProjects/graph/displacement.ts`. A pushed node's home is
-saved in its metadata (`displaced`). Four things to keep:
+saved in its metadata (`displaced`). Five things to keep:
 
 - **Change a node's visualization or position through the store's setters**
   (`setNodeVisualization`, `setNodesVisualization`, `setNodePositions` for a
@@ -102,6 +102,10 @@ saved in its metadata (`displaced`). Four things to keep:
   it is given forget its home, moved or not (Tidy up over the whole graph clears
   every home), so a finished drag passes only the nodes that actually moved: a
   click is not a move.
+- **A new layout setter calls `saveLostPlaces` first**, in its edit, once. When
+  two clients move a node at once and this one undoes, the node's position is
+  gone from the metadata; it stays where it was, and the user's next layout edit
+  saves the place (`$/providers/openedProjects/graph/lastPlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
@@ -512,9 +516,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   recreated): nothing is sent, the body shows whatever the engine reports, and
   the frame reads `calls not reported`. A failed request is logged once, the
   lambdas stay `pending`, and the whole set is sent again (500 ms, doubling up
-  to 30 s). Every visualization of a body expression (the node's, its
+  to 30 s; after 8 retries it is given up on until the set changes). A frame
+  that waits for a set the engine refused, or that was given up on, also reads
+  `calls not reported` (`executionContext.callsNotReported(lambda)`); the other
+  frames keep their pickers. The engine runs by itself when a selection is added
+  or changed; the client sends a `recompute` only for a selection that waits and
+  was made after the last set whose run is still going (`callSampleRanAt`).
+  Every visualization of a body expression (the node's, its
   default-visualization query, widget queries, the text of a dataflow error) is
-  keyed in one place, `useVisualizationData` in `project.ts`
+  keyed in one place, `useVisualizationId` in `project.ts`, which
+  `useVisualizationData` and `useLatestVisualizationData` both use
   (`keyedConfiguration`): it asks for data only once its frame is sampled, and
   its configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
   `lambda:selectedAt`, where `selectedAt` is the revision at which the frame's
@@ -528,7 +539,12 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   read directly only by `GraphDb` itself, by the project's own `dataflowErrors`
   (for the expressions it reports), by the one-shot query frame choice (body
   expressions are excluded: there is no frame to run in) and by
-  `stackItemToMethodName` (entered nodes are top-level).
+  `stackItemToMethodName` (entered nodes are top-level). **Showing or reading a
+  visualization's data:** `useLatestVisualizationData` keeps the data,
+  `pending`, while the same is asked with other arguments. It is for showing it
+  only (the visualization panel). Everything else asks `useVisualizationData`,
+  which has none until its own question is answered: a widget query must tell
+  its answer from the one before, also when the two are equal (#1099).
 - **Frame geometry** (`frameLayout.ts`, decided with the owner): the open node
   **spans the frame**. `GraphNode` gives the node the frame's width (its left,
   top and right edges are the frame's; the frame's top corners have the node's
@@ -606,15 +622,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   as before directly under the node. The frame layer is under the nodes, so the
   node covers the frame's border and tint where they meet.
 - **One box**: a host with an open frame is one object made of its node, its
-  frame, its visualization and its message. `frames.frameSize` is the extent of
-  the node, the frame and the message's room **without the visualization** (laid
-  out with none), and `displacement.nodeBox` adds the visualization's height and
-  takes the wider of the two, which is exactly the drawn box (the frame widens
-  to the visualization), so the displacement sees the visualization of a host
-  with an open frame appear, change or go like any other. `GraphNode` reports
-  the whole box as the node's rectangle (`graph.nodeRects`, so `visibleArea`):
-  selection, dragging, snapping, fit to view, placement, the MCP areas and tidy
-  up use it.
+  frame, its visualization and its message. `frames.frameExtent` is the extent
+  of the node, the frame and the message's room **without the visualization**
+  (laid out with none), wherever the host is (`frameSize` is the same, but
+  `undefined` for a host with no place yet), and `nodeBox` adds the
+  visualization's height and takes the wider of the two, which is exactly the
+  drawn box (the frame widens to the visualization), so the displacement sees
+  the visualization of a host with an open frame appear, change or go like any
+  other. `GraphNode` reports the whole box as the node's rectangle
+  (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
+  view, placement, the MCP areas and tidy up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`), the node's natural row
   (`nodeBareSizes` of the host, chips included) and the messages of the body
@@ -684,6 +701,68 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `setMockCallSamplesFeatureMissing` was set before the page loaded.
   `setMockOpenFrames` opens frames at load (the mock reads no metadata from the
   file).
+
+## Arguments in rows
+
+A node, and any call written directly as an argument in it, can show its
+arguments one to a line ("Arguments in rows": the arrow after the call, the
+node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
+`docs/superpowers/specs/2026-12-30-argument-rows-and-list-editing-design.md`.
+
+- **State.** The node's `argumentRows` metadata, and the `ArgumentRows` widget
+  metadata on a nested call; both are saved in the file. `inRows`
+  (`$/providers/openedProjects/graph/argumentRows.ts`) is the one rule for what
+  is drawn in rows: only inside a call that is in rows itself, never while a
+  function frame hangs from the node (the saved state stays). Ask
+  `graph.isInRows(nodeId)`, not the metadata; for the size and the place of a
+  node ask `graph.drawsInRows(nodeId)`, since an open node keeps its state while
+  something that is no call is written in it. Change it with `setArgumentRows`,
+  `toggleArgumentRows` or `setCallRows`, which make room in the same undo step.
+  `displayMode` ("Expand Component") is something else.
+- **Rows.** `WidgetFunction` lays a call out as a grid; the call on one line and
+  in rows is the same elements (`display: contents` wrappers), so that toggling
+  keeps the widgets of the values and what is being typed in them. The arrow is
+  drawn anew, and an argument that shows only on a selected node comes with the
+  rows. The styles are in `base.css`, scoped to stop at the row's name.
+  `providers/argumentRow.ts` tells the widgets inside which row they are on, and
+  measures every row of a node with one observer (`useRowsLayout`): `entryY` is
+  the middle of the row's first line, in scene px from the node's top. A
+  drop-down opens under the row's value (`useRowAnchor`).
+- **Edges.** An edge into a row comes down beside the node and in from the left
+  (`GraphEdge/rowLayout.ts`), to the row and not to the port. `assignLanes`
+  gives the highest connected row the lane nearest the node, four at most; the
+  rows after that share the last. The inner arrows (`RowInputArrows.vue`) are
+  what a pointer finds there. An edge dragged onto a row previews in its lane,
+  but only connected rows make room for lanes: the drop target must not move. In
+  a frame the lanes widen the line's place (`frameLayout.ts`, `laneWidth`,
+  `makeRoomForLanes`): the lines beside it are drawn further right too, and the
+  saved places stay.
+- **Size.** An open node ignores its saved height. `graph.nodeBareSizes` has the
+  measured size and `graph.nodeMeasuredInRows` how the node was drawn then: a
+  size is only that of the rows once the two agree.
+- **Making room** (`$/providers/openedProjects/graph/rowsRelayout.ts`, meant to
+  be replaced when pushed places are computed rather than saved) is
+  `useFrameRelayout` with a first part of its own. What the user does holds the
+  undo step until the nodes are measured (`ACTION_TIMEOUT_MS`), and lays out
+  inside it, so undo and redo bring rows and positions back together. A later
+  change of size is laid out off the undo stack, as a frame's is. A node in a
+  frame lays its frame out instead.
+- **Sizes taken as laid out, moving nothing:** the size after an undo or redo
+  (`restored`), unless the node has made room off the undo stack, which these do
+  not bring back, or was edited since; the size of a node that left the graph
+  with the nodes around it and is back at it (the user entered a function); a
+  node that was not opened here (loaded, or opened by another client), also
+  while the rest of its rows arrive (`ARRIVAL_MS` after its first measurement;
+  an edit of its line ends that); and the width that only selecting a node adds
+  (`useSizesWithoutSelection`), so selecting never moves anything (a node edited
+  at the same moment counts as grown by the edit). A node closed by an undo lets
+  its neighbours go once it is measured on one line: it may be wider there than
+  in rows.
+- **Limit** (a frame's too): after such later growth, undo can skip a move of a
+  node it pushed.
+- **A closed nested call saves `{ open: false }`**, it does not remove the key:
+  `Y.UndoManager` may not bring a removed key back once another write to it was
+  undone and dropped.
 
 ## Visualizations
 

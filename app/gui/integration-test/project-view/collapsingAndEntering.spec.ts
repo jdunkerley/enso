@@ -118,9 +118,9 @@ test.describe('Collapsing nodes with multiple inputs', () => {
         .expectNodeCount(initialNodesCount - 1)
         .mockUserDefinedFunctionInfo('prod', 'user_defined_component')
         .withNode('prod', async (node) => {
-          await expect(node.locator('.WidgetApplication.prefix > .WidgetPort')).toHaveText(
-            'user_defined_component',
-          )
+          await expect(
+            node.locator('.WidgetApplication.prefix > .callHead > .WidgetPort'),
+          ).toHaveText('user_defined_component')
         })
         .enterNode('prod')
         .expectNodeCount(6)
@@ -149,7 +149,7 @@ test('Collapsing nodes', async ({ editorPage }) => {
       annotations: [],
     })
     .withNode('prod', async (node) => {
-      const port = node.locator('.WidgetApplication.prefix > .WidgetPort')
+      const port = node.locator('.WidgetApplication.prefix > .callHead > .WidgetPort')
       await expect(port).toExist()
       await expect(port).toHaveText('user_defined_component')
       await expect(node.locator('.WidgetTopLevelArgument')).toHaveText('five')

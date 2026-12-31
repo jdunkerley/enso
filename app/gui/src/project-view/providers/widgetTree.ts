@@ -15,6 +15,7 @@ export const [provideWidgetTree, injectWidgetTree] = createContextStore(
     conditionalPorts: Ref<Set<Ast.AstId> | undefined>,
     showDetails: Ref<boolean>,
     expanded: Ref<boolean>,
+    argumentRows: Ref<boolean>,
     hasActiveAnimations: Ref<boolean>,
     primaryApplication: Ref<PrimaryApplication>,
   ) => {
@@ -26,6 +27,8 @@ export const [provideWidgetTree, injectWidgetTree] = createContextStore(
       conditionalPorts,
       showDetails,
       expanded,
+      /** The arguments of the node's outermost call are in rows (see `graph/argumentRows.ts`). */
+      argumentRows,
       hasActiveAnimations,
       primaryApplication,
       setCurrentEditRoot,

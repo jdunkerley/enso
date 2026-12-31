@@ -56,6 +56,11 @@ function entryKey(entry: Pick<AxeBaselineEntry, 'rule' | 'target'>) {
   return `${entry.rule} ${entry.target}`
 }
 
+/** A scan of the page with the rules checked here. */
+export function axeBuilder(page: Page): AxeBuilder {
+  return new AxeBuilder({ page }).withTags(AXE_TAGS)
+}
+
 /** Options for {@link expectNoNewAxeViolations}. */
 export interface AxeCheckOptions {
   /** Selectors to scan; the whole page when omitted. */
@@ -94,7 +99,7 @@ export async function expectNoNewAxeViolations(
   options: AxeCheckOptions = {},
 ) {
   await waitForAnimationsToSettle(page)
-  let builder = new AxeBuilder({ page }).withTags(AXE_TAGS)
+  let builder = axeBuilder(page)
   for (const selector of options.include ?? []) builder = builder.include(selector)
   const results = await builder.analyze()
 

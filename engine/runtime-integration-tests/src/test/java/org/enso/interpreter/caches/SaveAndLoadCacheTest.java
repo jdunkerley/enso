@@ -2,6 +2,7 @@ package org.enso.interpreter.caches;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.sameInstance;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -87,6 +88,38 @@ public class SaveAndLoadCacheTest {
       assertThat("execution is OK", res.asInt(), is(42));
       assertContainsLog(
           "load bindings cache", collectedLogs, log -> isLoadBindingsLog(log, libName));
+    }
+  }
+
+  /** Note [A Cached Module's Bindings Map Is Read Once] in {@code TruffleCompilerContext}. */
+  @Test
+  public void bindingsMapOfCachedModule_IsReadOnce() throws IOException {
+    var projDir = tmpFolder.newFolder("Proj").toPath();
+    ProjectUtils.createProject(
+        "Proj",
+        """
+        type T
+            A x
+
+        main =
+            42
+        """,
+        projDir);
+    var libName = LibraryName.apply("local", "Proj");
+    try (var ctx = projCtx(projDir)) {
+      compileAndAssertCreatedCaches(ctx, libName);
+    }
+
+    try (var ctx = projCtx(projDir)) {
+      assertThat("execution is OK", runMain(ctx, projDir).asInt(), is(42));
+      var module = ctx.ensoContext().findModule("local.Proj.Main").get();
+      assertThat("module comes from a cache", module.wasLoadedFromCache(), is(true));
+      var bindings = module.asCompilerModule().getBindingsMap();
+      assertThat("has the type T", bindings.definedEntities().exists(e -> e.name().equals("T")));
+      assertThat(
+          "the same map each time",
+          module.asCompilerModule().getBindingsMap(),
+          sameInstance(bindings));
     }
   }
 

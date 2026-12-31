@@ -36,9 +36,9 @@ import type { Identifier } from '@/util/qualifiedName'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
-import * as Y from 'yjs'
 
 /** The spans of `texts` in `code`. */
 function spansIn<T extends Record<string, string>>(code: string, texts: T) {
@@ -649,7 +649,7 @@ test('undoing a node made from the returned line takes the line’s name and the
   })
   assert('doc' in module)
   // The app's undo manager: the module's `nodes` map, the user's actions (`ModuleStore`).
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'))
   for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
   const returned = nodeId('round')
   const bodyIds = () => store.db.getOpenNodeFrame(hostId)!.body.map((line) => line.externalId)
@@ -697,7 +697,7 @@ test.each([
       body: 'item * 2',
     })
     assert('doc' in module)
-    const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+    const undo = new NodesUndoManager(module.doc.getMap('nodes'))
     for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
     const linesInDb = () =>
       [...store.db.nodeIdToNode.entries()]
@@ -730,7 +730,7 @@ test('a frame opened by the user stays open when the first line added to its one
   const host = 'prices.map (item-> item * 2) on_problems=..Ignore'
   const { creation, inFrame, at, code, store, module, hostId } = await frameOf(host)
   assert('doc' in module)
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'))
   for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
   // Closed and opened again, as the user opens it: the opening is a step of its own.
   store.setNodeFrame(hostId, { open: false, call: 1 })
@@ -944,7 +944,7 @@ test('`inSameEdit` is given a name for every new node, also for nodes made from 
 test('two creations in a row inside the undo manager’s capture window undo together, in a frame as in the method', async () => {
   const { creation, inFrame, at, code, module } = await frameOf(BLOCK)
   assert('doc' in module)
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')])
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'))
   for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
   const inMethod = (expression: string) =>
     creation.createNodes([

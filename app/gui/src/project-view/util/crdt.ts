@@ -95,7 +95,15 @@ export function attachProvider(
   function dispose() {
     // `destroy`, not `disconnect`: y-websocket's check and resync intervals, cleared only by
     // `destroy`, would keep the provider and its doc alive after the store is gone (#593).
-    provider.destroy()
+    // It takes the presence back under the document's client id. Where that is not the one it was
+    // announced under (Yjs may give a document another), it throws before it has closed anything.
+    const { clientID } = doc
+    doc.clientID = awareness.clientID
+    try {
+      provider.destroy()
+    } finally {
+      doc.clientID = clientID
+    }
     provider.off('sync', onSync)
     provider.off('connection-close', onDrop)
     provider.off('connection-error', onDrop)

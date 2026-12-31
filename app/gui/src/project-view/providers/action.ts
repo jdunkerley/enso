@@ -101,6 +101,11 @@ const displayableActions = {
     description: 'Tidy Up',
     shortcut: () => graphBindings.bindings['components.tidyUp'],
   },
+  'components.toggleArgumentRows': {
+    icon: 'list_bullet',
+    description: 'Arguments in rows',
+    shortcut: () => graphBindings.bindings['components.toggleArgumentRows'],
+  },
   'components.spaceVertical': {
     icon: 'space_default',
     description: 'Default Spacing',
@@ -154,6 +159,11 @@ const displayableActions = {
   'component.toggleExpanded': {
     icon: 'expanded_node',
     description: 'Expand/Collapse Component',
+  },
+  'component.toggleArgumentRows': {
+    icon: 'list_bullet',
+    description: 'Arguments in rows',
+    shortcut: () => graphBindings.bindings['components.toggleArgumentRows'],
   },
   'component.recompute': {
     icon: 'workflow_play',

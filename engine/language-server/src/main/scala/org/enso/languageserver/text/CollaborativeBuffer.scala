@@ -11,9 +11,11 @@ import org.enso.languageserver.event.{
   JsonSessionTerminated
 }
 import org.enso.languageserver.filemanager.{
-  FileAttributes,
   FileEvent,
   FileManagerProtocol,
+  FileNotFound,
+  FileSystemFailure,
+  FilesMayHaveChanged,
   GenericFileSystemFailure,
   OperationTimeout,
   Path
@@ -21,17 +23,28 @@ import org.enso.languageserver.filemanager.{
 import org.enso.languageserver.session.JsonSession
 import org.enso.languageserver.text.CollaborativeBuffer.{
   AutoSave,
+  BufferStopped,
   IOTimeout,
-  ServerConfirmationTimeout
+  MaxReadsOfEmptyFile,
+  MaxWriteTime,
+  RequestTimeout,
+  SaveReason,
+  ServerConfirmationTimeout,
+  SettleDelay,
+  TakeInFile
 }
 import org.enso.languageserver.text.TextProtocol._
 import org.enso.languageserver.util.UnhandledLogging
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.text.{ContentBasedVersioning, ContentVersion}
 import org.enso.text.editing._
+import org.enso.text.buffer.Rope
 import org.enso.text.editing.model.{IdMap, TextEdit}
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+
+import scala.concurrent.duration._
 
 /** An actor enabling multiple users edit collaboratively a file.
   *
@@ -54,6 +67,16 @@ class CollaborativeBuffer(
     with UnhandledLogging {
 
   import context.dispatcher
+
+  /** Set while the file is about to be looked at (Note [Taking In An Outside
+    * Change]).
+    */
+  private var takeInTimer: Option[Cancellable] = None
+
+  /** The id of the last write that was asked for. The file manager reads it: an
+    * earlier write that was held up must not begin any more.
+    */
+  private val lastWrite = new AtomicReference[UUID]
 
   override def preStart(): Unit = {
     context.system.eventStream
@@ -89,13 +112,13 @@ class CollaborativeBuffer(
     inMemoryBuffer: Boolean
   ): Receive = {
     case FileManagerProtocol.ReadFileWithAttributesResult(
-          Right((content, attrs))
+          Right((content, _))
         ) =>
       handleFileContent(
         rpcSession,
         replyTo,
         content,
-        Some(attrs),
+        existsOnDisk = true,
         inMemoryBuffer
       )
       unstashAll()
@@ -111,7 +134,7 @@ class CollaborativeBuffer(
         rpcSession,
         replyTo,
         content,
-        None,
+        existsOnDisk = false,
         inMemoryBuffer
       )
       unstashAll()
@@ -197,7 +220,7 @@ class CollaborativeBuffer(
     buffer: Buffer,
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Receive = {
     case OpenFile(client, _) =>
       openFile(buffer, clients, lockHolder, client, autoSave)
@@ -210,45 +233,12 @@ class CollaborativeBuffer(
 
     case JsonSessionTerminated(client) =>
       if (clients.contains(client.clientId)) {
-        autoSave.get(client.clientId) match {
-          case Some((contentVersion, cancellable)) =>
-            cancellable.cancel()
-            saveFile(
-              buffer,
-              clients,
-              lockHolder,
-              client.clientId,
-              contentVersion,
-              autoSave,
-              isAutoSave     = true,
-              onClose        = Some(client.clientId),
-              reportProgress = Some(sender())
-            )
-          case None =>
-            removeClient(buffer, clients, lockHolder, client.clientId, autoSave)
-        }
+        close(buffer, clients, lockHolder, client.clientId, None, autoSave)
       }
 
     case CloseFile(clientId, _) =>
       if (clients.contains(clientId)) {
-        autoSave.get(clientId) match {
-          case Some((contentVersion, cancellable)) =>
-            cancellable.cancel()
-            saveFile(
-              buffer,
-              clients,
-              lockHolder,
-              clientId,
-              contentVersion,
-              autoSave,
-              isAutoSave     = true,
-              onClose        = Some(clientId),
-              reportProgress = Some(sender())
-            )
-          case None =>
-            removeClient(buffer, clients, lockHolder, clientId, autoSave)
-            sender() ! FileClosed
-        }
+        close(buffer, clients, lockHolder, clientId, Some(sender()), autoSave)
       } else {
         sender() ! FileNotOpened
       }
@@ -286,275 +276,635 @@ class CollaborativeBuffer(
       )
 
     case SaveFile(clientId, _, clientVersion) =>
-      saveFile(
-        buffer,
-        clients,
-        lockHolder,
-        clientId,
-        ContentVersion(clientVersion),
-        autoSave,
-        isAutoSave = false,
-        onClose    = None
-      )
-
-    case AutoSave(clientId, clientVersion) =>
-      if (buffer.fileWithMetadata.isModifiedOnDisk) {
-        clients.foreach(_._2.rpcController ! FileModifiedOnDisk(bufferPath))
+      if (!lockHolder.exists(_.clientId == clientId)) {
+        sender() ! SaveDenied
+      } else if (writeUnderWay(buffer).isDefined) {
+        sender() ! SaveFailed(OperationTimeout)
+      } else if (ContentVersion(clientVersion) != buffer.version) {
+        sender() ! SaveFileInvalidVersion(
+          clientVersion,
+          buffer.version.toHexString
+        )
       } else {
         saveFile(
           buffer,
           clients,
           lockHolder,
-          clientId,
-          clientVersion,
-          autoSave.removed(clientId),
-          isAutoSave = true,
-          onClose    = None
+          autoSave,
+          SaveReason.Request(clientId, sender())
         )
       }
 
-    case FileEvent(path, _, attributes) =>
-      attributes match {
-        case Right(attrs) =>
-          val newBuffer = buffer.fileWithMetadata.lastModifiedTime.map {
-            bufferLastModifiedTime =>
-              if (attrs.lastModifiedTime.isAfter(bufferLastModifiedTime)) {
-                clients.values.foreach {
-                  _.rpcController ! FileModifiedOnDisk(path)
-                }
-                buffer
-                  .withLastModifiedTime(attrs.lastModifiedTime)
-                  .withModifiedOnDisk()
-              } else {
-                buffer
-              }
-          }
-          context.become(
-            collaborativeEditing(
-              newBuffer.getOrElse(buffer),
-              clients,
-              lockHolder,
-              autoSave
-            )
+    case AutoSave(clientId) =>
+      if (writeUnderWay(buffer).isDefined) {
+        context.become(
+          collaborativeEditing(
+            buffer,
+            clients,
+            lockHolder,
+            upsertAutoSaveTimer(autoSave, clientId)
           )
-        case Left(failure) =>
-          logger.error(
-            "Failed to read file attributes for [{}]. {}",
-            path,
-            failure
-          )
+        )
+      } else {
+        saveFile(
+          buffer,
+          clients,
+          lockHolder,
+          autoSave,
+          SaveReason.AutoSave(clientId)
+        )
       }
 
+    case FileManagerProtocol.WriteFileIfUnchangedResult(id, result)
+        if buffer.fileWithMetadata.openWrites.exists(_.id == id) =>
+      // The answer to a save that is not waited for any more. The file may have
+      // been changed after that save, too.
+      val answered = buffer.withWriteAnswered(id, result)
+      scheduleTakeIn()
+      context.become(
+        collaborativeEditing(
+          answered,
+          clients,
+          lockHolder,
+          withAutoSave(answered, clients, lockHolder, autoSave)
+        )
+      )
+
+    case FileManagerProtocol.WriteFileIfUnchangedResult(_, _) | RequestTimeout(
+          _
+        ) =>
+    // Of a save that is over.
+
+    case FileManagerProtocol.ReadFileWithAttributesResult(_) =>
+      // Another answer came instead of this one, which may be newer.
+      scheduleTakeIn()
+
+    case FileEvent(_, _, _) | FilesMayHaveChanged =>
+      scheduleTakeIn()
+
+    case TakeInFile =>
+      takeIn(buffer, clients, lockHolder, autoSave, resuming = None)
+
     case ReadCollaborativeBuffer(_) =>
-      sender() ! ReadCollaborativeBufferResult(Some(buffer))
+      // Not the old contents when newer ones are about to be read.
+      if (takeInTimer.isDefined) stash()
+      else sender() ! ReadCollaborativeBufferResult(Some(buffer))
   }
 
+  /** Waits for a write of the buffer.
+    *
+    * @param id the id of the write
+    * @param buffer the buffer that is written
+    */
   private def saving(
+    id: UUID,
     buffer: Buffer,
     clients: Map[ClientId, JsonSession],
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)],
+    autoSave: Map[ClientId, Cancellable],
     lockHolder: Option[JsonSession],
-    replyTo: Option[ActorRef],
-    onClose: Option[ClientId],
+    reason: SaveReason,
     timeoutCancellable: Cancellable
   ): Receive = {
-    case IOTimeout =>
+    case RequestTimeout(`id`) =>
       logger.warn(
         "Timeout reached when awaiting confirmation of buffer's saving"
       )
-      replyTo.foreach(_ ! SaveFailed(OperationTimeout))
-      unstashAll()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(buffer, clients, lockHolder, clientId, autoSave)
-        case None =>
-          context.become(
-            collaborativeEditing(buffer, clients, lockHolder, autoSave)
-          )
-      }
+      saveFailed(
+        buffer,
+        clients,
+        autoSave,
+        lockHolder,
+        reason,
+        OperationTimeout
+      )
 
-    case FileManagerProtocol.WriteFileResult(Left(failure)) =>
-      replyTo.foreach(_ ! SaveFailed(failure))
-      unstashAll()
+    case FileManagerProtocol.WriteFileIfUnchangedResult(
+          `id`,
+          result @ Left(failure)
+        ) =>
       timeoutCancellable.cancel()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(buffer, clients, lockHolder, clientId, autoSave)
-        case None =>
-          context.become(
-            collaborativeEditing(buffer, clients, lockHolder, autoSave)
-          )
-      }
-
-    case FileManagerProtocol.WriteFileIfNotModifiedResult(Left(failure)) =>
-      replyTo.foreach(_ ! SaveFailed(failure))
-      unstashAll()
-      timeoutCancellable.cancel()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(buffer, clients, lockHolder, clientId, autoSave)
-        case None =>
-          context.become(
-            collaborativeEditing(buffer, clients, lockHolder, autoSave)
-          )
-      }
-
-    case Status.Failure(failure) =>
-      logger.error(
-        s"Waiting on save operation to complete failed with: ${failure.getMessage}.",
+      saveFailed(
+        buffer.withWriteAnswered(id, result),
+        clients,
+        autoSave,
+        lockHolder,
+        reason,
         failure
       )
-      timeoutCancellable.cancel()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(buffer, clients, lockHolder, clientId, autoSave)
-        case None =>
-          context.become(
-            collaborativeEditing(buffer, clients, lockHolder, autoSave)
-          )
-      }
 
-    case FileManagerProtocol.WriteFileResult(Right(attrs)) =>
-      replyTo match {
-        case Some(replyTo) => replyTo ! FileSaved
-        case None =>
+    case FileManagerProtocol.WriteFileIfUnchangedResult(
+          `id`,
+          result @ Right(true)
+        ) =>
+      timeoutCancellable.cancel()
+      val savedBuffer = buffer.withWriteAnswered(id, result)
+      reason match {
+        case SaveReason.AutoSave(_, _) =>
           clients.values.foreach {
             _.rpcController ! FileAutoSaved(bufferPath)
           }
-      }
-      unstashAll()
-      timeoutCancellable.cancel()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(
-            buffer.withLastModifiedTime(attrs.lastModifiedTime),
+          edited(savedBuffer, clients, lockHolder, autoSave)
+        case SaveReason.Request(_, replyTo) =>
+          replyTo ! FileSaved
+          edited(savedBuffer, clients, lockHolder, autoSave)
+        case SaveReason.Close(clientId, replyTo, _) =>
+          closed(
+            savedBuffer,
             clients,
             lockHolder,
             clientId,
+            replyTo,
             autoSave
-          )
-        case None =>
-          context.become(
-            collaborativeEditing(
-              buffer.withLastModifiedTime(attrs.lastModifiedTime),
-              clients,
-              lockHolder,
-              autoSave
-            )
           )
       }
 
-    case FileManagerProtocol.WriteFileIfNotModifiedResult(Right(result)) =>
-      replyTo match {
-        case Some(replyTo) => replyTo ! FileSaved
-        case None =>
-          val message = result.fold[Any](FileModifiedOnDisk(bufferPath))(_ =>
-            FileAutoSaved(bufferPath)
-          )
-          clients.values.foreach {
-            _.rpcController ! message
-          }
-      }
-      unstashAll()
+    case FileManagerProtocol.WriteFileIfUnchangedResult(
+          `id`,
+          result @ Right(false)
+        ) if reason.attemptsLeft == 0 =>
       timeoutCancellable.cancel()
-      onClose match {
-        case Some(clientId) =>
-          replyTo.foreach(_ ! FileClosed)
-          removeClient(buffer, clients, lockHolder, clientId, autoSave)
-        case None =>
-          val newBuffer = result.fold(buffer)(attrs =>
-            buffer.withLastModifiedTime(attrs.lastModifiedTime)
+      val unwrittenBuffer = buffer.withWriteAnswered(id, result)
+      logger.warn("[{}] keeps being changed outside.", bufferPath)
+      reason match {
+        case SaveReason.Close(clientId, replyTo, _) =>
+          closed(
+            unwrittenBuffer,
+            clients,
+            lockHolder,
+            clientId,
+            replyTo,
+            autoSave
           )
-          context.become(
-            collaborativeEditing(newBuffer, clients, lockHolder, autoSave)
+        case _ =>
+          scheduleTakeIn()
+          edited(
+            unwrittenBuffer,
+            clients,
+            lockHolder,
+            upsertAutoSaveTimer(autoSave, reason.clientId)
           )
       }
+
+    case FileManagerProtocol.WriteFileIfUnchangedResult(
+          `id`,
+          result @ Right(false)
+        ) =>
+      // Note [Taking In An Outside Change]
+      timeoutCancellable.cancel()
+      val unwrittenBuffer = buffer.withWriteAnswered(id, result)
+      reason match {
+        case SaveReason.Request(_, replyTo) =>
+          replyTo ! SaveFailedFileModifiedOnDisk
+        case _ =>
+      }
+      settle(
+        unwrittenBuffer,
+        clients,
+        lockHolder,
+        autoSave,
+        reason.afterMerge
+      )
+
+    case RequestTimeout(_) =>
+    // Of an earlier save: it says nothing about this one.
 
     case _ =>
       stash()
   }
 
-  private def saveFile(
+  /** An earlier write that is under way, so that another one must not start: the
+    * earlier one could be the last to write. One that takes too long is given up.
+    * If it ends all the same, the file is found with its contents, and the buffer
+    * is saved again.
+    */
+  private def writeUnderWay(buffer: Buffer): Option[OpenWrite] =
+    buffer.fileWithMetadata.openWrites.find(it =>
+      !it.isGivenUp && (it.startedAt + MaxWriteTime).hasTimeLeft()
+    )
+
+  /** Waits for an earlier write that is still under way, before a save that
+    * cannot be put off.
+    */
+  private def awaitingWrite(
+    id: UUID,
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    reason: SaveReason
+  ): Receive = {
+    case FileManagerProtocol.WriteFileIfUnchangedResult(`id`, result) =>
+      saveFile(
+        buffer.withWriteAnswered(id, result),
+        clients,
+        lockHolder,
+        autoSave,
+        reason
+      )
+
+    case RequestTimeout(`id`) =>
+      logger.warn("An earlier save of [{}] does not end.", bufferPath)
+      saveFile(buffer, clients, lockHolder, autoSave, reason)
+
+    case _ => stash()
+  }
+
+  /** Goes on editing after a save or after the file was read. */
+  private def edited(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable]
+  ): Unit = {
+    unstashAll()
+    context.become(
+      collaborativeEditing(buffer, clients, lockHolder, autoSave)
+    )
+  }
+
+  /** The buffer could not be written. It is tried again after another auto-save
+    * delay, except on closing, and when the file was deleted: a deleted file is
+    * not made again.
+    */
+  private def saveFailed(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    lockHolder: Option[JsonSession],
+    reason: SaveReason,
+    failure: FileSystemFailure
+  ): Unit = {
+    logger.warn("Could not save [{}]: {}", bufferPath, failure)
+    reason match {
+      case SaveReason.AutoSave(clientId, _) =>
+        edited(
+          buffer,
+          clients,
+          lockHolder,
+          if (failure == FileNotFound) autoSave
+          else upsertAutoSaveTimer(autoSave, clientId)
+        )
+      case SaveReason.Request(clientId, replyTo) =>
+        replyTo ! SaveFailed(failure)
+        edited(
+          buffer,
+          clients,
+          lockHolder,
+          if (failure == FileNotFound) autoSave
+          else upsertAutoSaveTimer(autoSave, clientId)
+        )
+      case SaveReason.Close(clientId, replyTo, _) =>
+        closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+    }
+  }
+
+  /** Closes the file for a client, and saves the buffer first if an auto-save of
+    * the client is pending.
+    */
+  private def close(
     buffer: Buffer,
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     clientId: ClientId,
-    clientVersion: ContentVersion,
-    currentAutoSaves: Map[ClientId, (ContentVersion, Cancellable)],
-    isAutoSave: Boolean,
-    onClose: Option[ClientId],
-    reportProgress: Option[ActorRef] = None
-  ): Unit = {
-    val hasLock = lockHolder.exists(_.clientId == clientId)
-    if (hasLock) {
-      if (clientVersion == buffer.version) {
-        val saveMessage =
-          if (isAutoSave && buffer.fileWithMetadata.lastModifiedTime.nonEmpty) {
-            FileManagerProtocol.WriteFileIfNotModified(
-              bufferPath,
-              buffer.fileWithMetadata.lastModifiedTime.get,
-              buffer.contents.toString
-            )
-          } else {
-            FileManagerProtocol.WriteFile(bufferPath, buffer.contents.toString)
-          }
-        fileManager ! saveMessage
-        currentAutoSaves.get(clientId).foreach(_._2.cancel())
-
-        val timeoutCancellable = context.system.scheduler
-          .scheduleOnce(timingsConfig.requestTimeout, self, IOTimeout)
-        context.become(
-          saving(
-            buffer,
-            clients,
-            currentAutoSaves.removed(clientId),
-            lockHolder,
-            if (isAutoSave) reportProgress else Some(sender()),
-            onClose,
-            timeoutCancellable
+    replyTo: Option[ActorRef],
+    autoSave: Map[ClientId, Cancellable]
+  ): Unit =
+    if (autoSave.contains(clientId)) {
+      val reason = SaveReason.Close(clientId, replyTo)
+      writeUnderWay(buffer) match {
+        case Some(write) =>
+          context.system.scheduler.scheduleOnce(
+            timingsConfig.requestTimeout,
+            self,
+            RequestTimeout(write.id)
           )
-        )
-      } else if (!isAutoSave) {
-        sender() ! SaveFileInvalidVersion(
-          clientVersion.toHexString,
-          buffer.version.toHexString
-        )
-      } else {
-        reportProgress.foreach(_ ! SaveFailed)
+          context.become(
+            awaitingWrite(
+              write.id,
+              buffer,
+              clients,
+              lockHolder,
+              autoSave,
+              reason
+            )
+          )
+        case None => saveFile(buffer, clients, lockHolder, autoSave, reason)
       }
     } else {
-      if (!isAutoSave) {
-        sender() ! SaveDenied
+      closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+    }
+
+  private def closed(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    clientId: ClientId,
+    replyTo: Option[ActorRef],
+    autoSave: Map[ClientId, Cancellable]
+  ): Unit = {
+    unstashAll()
+    removeClient(buffer, clients, lockHolder, clientId, autoSave)
+    replyTo.foreach(_ ! FileClosed)
+  }
+
+  /** Writes the buffer, unless its file was changed outside. */
+  private def saveFile(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    currentAutoSaves: Map[ClientId, Cancellable],
+    reason: SaveReason
+  ): Unit = {
+    currentAutoSaves.get(reason.clientId).foreach(_.cancel())
+    val id       = UUID.randomUUID()
+    val contents = buffer.contents.toString
+    lastWrite.set(id)
+    fileManager ! FileManagerProtocol.WriteFileIfUnchanged(
+      id,
+      bufferPath,
+      present =>
+        Option.when(
+          lastWrite.get == id && buffer.fileWithMetadata.isKnown(
+            present.map(LineEnds.toUnix)
+          )
+        )(LineEnds.like(present, contents))
+    )
+    val timeoutCancellable = context.system.scheduler
+      .scheduleOnce(timingsConfig.requestTimeout, self, RequestTimeout(id))
+    context.become(
+      saving(
+        id,
+        buffer.withWriteStarted(id),
+        clients,
+        currentAutoSaves.removed(reason.clientId),
+        lockHolder,
+        reason,
+        timeoutCancellable
+      )
+    )
+  }
+
+  /* Note [Taking In An Outside Change]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Another program (git, an editor) can change a file while it is open here,
+   * and the buffer can hold edits that are not in the file yet. Then both are
+   * kept: the buffer gets the merge of the two (Note [Merging An Outside
+   * Change] in `OutsideChange`), the runtime and the clients get the new text,
+   * and what the file does not have yet is saved like any other edit (#1101).
+   *
+   * What counts is what is in the file at the time of a decision, never when an
+   * event arrived, nor the file's modification time:
+   *
+   * - The watcher's event only makes the buffer look at the file. If the file
+   *   has what the server last read or wrote (its own save, a program that only
+   *   touched it), nothing happens.
+   * - Every write (an auto-save, a save on request, the one of a close) goes
+   *   through `WriteFileIfUnchanged`, which looks at the file first. If it was
+   *   changed, a save on request fails, and the others go on after the merge.
+   *   The gap between looking and writing is as small as it can be without
+   *   replacing the file: what another program writes just then is lost.
+   * - There is one write at a time. If one takes longer than the buffer waits for
+   *   it, the next save is put off until it has ended.
+   *
+   * The buffer has other line ends than the file may have (see `LineEnds`): a
+   * change of these alone is no change.
+   *
+   * A program may write a file in several steps, so it is read `SettleDelay`
+   * after the change was noticed, and an empty file is read a few times. A
+   * client that asks for the contents meanwhile waits for them.
+   *
+   * If the file cannot be read, or is gone, the buffer stays as it was, and a
+   * warning says so.
+   */
+  private def scheduleTakeIn(): Unit = {
+    takeInTimer.foreach(_.cancel())
+    takeInTimer = Some(
+      context.system.scheduler.scheduleOnce(SettleDelay, self, TakeInFile)
+    )
+  }
+
+  /** Waits for the outside change to be complete, and takes it in. */
+  private def settle(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    resuming: Option[SaveReason],
+    readsOfEmptyFile: Int = 0
+  ): Unit = {
+    scheduleTakeIn()
+    context.become {
+      case TakeInFile =>
+        takeIn(
+          buffer,
+          clients,
+          lockHolder,
+          autoSave,
+          resuming,
+          readsOfEmptyFile
+        )
+      case _ => stash()
+    }
+  }
+
+  private def takeIn(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    resuming: Option[SaveReason],
+    readsOfEmptyFile: Int = 0
+  ): Unit = {
+    takeInTimer = None
+    val id = UUID.randomUUID()
+    fileManager ! FileManagerProtocol.ReadFileWithAttributes(bufferPath)
+    val timeoutCancellable = context.system.scheduler
+      .scheduleOnce(timingsConfig.requestTimeout, self, RequestTimeout(id))
+    context.become(
+      takingIn(
+        id,
+        buffer,
+        clients,
+        lockHolder,
+        autoSave,
+        resuming,
+        readsOfEmptyFile,
+        timeoutCancellable
+      )
+    )
+  }
+
+  private def takingIn(
+    id: UUID,
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    resuming: Option[SaveReason],
+    readsOfEmptyFile: Int,
+    timeoutCancellable: Cancellable
+  ): Receive = {
+    case FileManagerProtocol.ReadFileWithAttributesResult(
+          Right((content, _))
+        ) =>
+      timeoutCancellable.cancel()
+      val onDisk = LineEnds.toUnix(content.content)
+      if (buffer.fileWithMetadata.isKnown(Some(onDisk))) {
+        // Also if it is a part of a write, or an old text that a given-up write
+        // put there: then the buffer is saved again.
+        tookIn(
+          buffer.withContentsOnDisk(onDisk),
+          clients,
+          lockHolder,
+          autoSave,
+          resuming
+        )
+      } else if (onDisk.isEmpty && readsOfEmptyFile < MaxReadsOfEmptyFile) {
+        settle(
+          buffer,
+          clients,
+          lockHolder,
+          autoSave,
+          resuming,
+          readsOfEmptyFile + 1
+        )
+      } else {
+        val contents = buffer.contents.toString
+        val merged = OutsideChange.merge(
+          base   = buffer.fileWithMetadata.contentsOnDisk.getOrElse(""),
+          disk   = onDisk,
+          buffer = contents
+        )
+        val newBuffer =
+          (if (merged == contents) buffer
+           else buffer.withContents(Rope(merged)))
+            .withContentsOnDisk(onDisk)
+        logger.info(
+          "Took in a change of [{}] made outside, with unsaved edits: {}.",
+          bufferPath,
+          newBuffer.hasUnsavedEdits
+        )
+        if (merged != contents) {
+          runtimeConnector ! Api.Request(
+            Api.EditFileNotification(
+              buffer.fileWithMetadata.file,
+              List(TextEdit(buffer.fullRange, merged)),
+              execute = true,
+              idMap   = None
+            )
+          )
+        }
+        clients.values.foreach {
+          _.rpcController ! FileModifiedOnDisk(bufferPath)
+        }
+        tookIn(newBuffer, clients, lockHolder, autoSave, resuming)
       }
-      reportProgress.foreach(_ ! SaveFailed)
+
+    case FileManagerProtocol.ReadFileWithAttributesResult(Left(failure)) =>
+      timeoutCancellable.cancel()
+      takeInFailed(failure, buffer, clients, lockHolder, autoSave, resuming)
+
+    case RequestTimeout(`id`) =>
+      takeInFailed(
+        OperationTimeout,
+        buffer,
+        clients,
+        lockHolder,
+        autoSave,
+        resuming
+      )
+
+    case Status.Failure(failure) =>
+      timeoutCancellable.cancel()
+      takeInFailed(
+        GenericFileSystemFailure(failure.getMessage),
+        buffer,
+        clients,
+        lockHolder,
+        autoSave,
+        resuming
+      )
+
+    case _ => stash()
+  }
+
+  /** Goes on after the file was read: with the save that found the change, if
+    * the file does not have everything yet, or with editing.
+    */
+  private def tookIn(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    resuming: Option[SaveReason]
+  ): Unit =
+    resuming match {
+      case Some(reason) if buffer.hasUnsavedEdits =>
+        saveFile(buffer, clients, lockHolder, autoSave, reason)
+      case Some(SaveReason.Close(clientId, replyTo, _)) =>
+        closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+      case _ =>
+        edited(
+          buffer,
+          clients,
+          lockHolder,
+          withAutoSave(buffer, clients, lockHolder, autoSave)
+        )
+    }
+
+  /** The timers, with one more if the buffer has edits that none would save. */
+  private def withAutoSave(
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable]
+  ): Map[ClientId, Cancellable] =
+    if (buffer.hasUnsavedEdits && !buffer.inMemory && autoSave.isEmpty) {
+      lockHolder
+        .map(_.clientId)
+        .orElse(clients.keys.headOption)
+        .fold(autoSave)(upsertAutoSaveTimer(autoSave, _))
+    } else autoSave
+
+  private def takeInFailed(
+    failure: FileSystemFailure,
+    buffer: Buffer,
+    clients: Map[ClientId, JsonSession],
+    lockHolder: Option[JsonSession],
+    autoSave: Map[ClientId, Cancellable],
+    resuming: Option[SaveReason]
+  ): Unit = {
+    logger.warn(
+      "[{}] was changed outside and cannot be read, so its open contents stay as they are: {}",
+      bufferPath,
+      failure
+    )
+    resuming match {
+      case Some(SaveReason.Close(clientId, replyTo, _)) =>
+        closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
+      case _ =>
+        edited(
+          buffer,
+          clients,
+          lockHolder,
+          if (failure == FileNotFound) autoSave
+          else withAutoSave(buffer, clients, lockHolder, autoSave)
+        )
     }
   }
 
   private def upsertAutoSaveTimer(
-    currentAutoSave: Map[ClientId, (ContentVersion, Cancellable)],
-    clientId: ClientId,
-    clientVersion: ContentVersion
-  ): Map[ClientId, (ContentVersion, Cancellable)] = {
-    currentAutoSave.get(clientId).foreach(_._2.cancel())
+    currentAutoSave: Map[ClientId, Cancellable],
+    clientId: ClientId
+  ): Map[ClientId, Cancellable] = {
+    currentAutoSave.get(clientId).foreach(_.cancel())
     val updatedAutoSave = currentAutoSave.removed(clientId)
     timingsConfig.autoSaveDelay
       .map(delay =>
         updatedAutoSave.updated(
           clientId,
-          (
-            clientVersion,
-            context.system.scheduler
-              .scheduleOnce(
-                delay,
-                self,
-                AutoSave(clientId, clientVersion)
-              )
-          )
+          context.system.scheduler
+            .scheduleOnce(delay, self, AutoSave(clientId))
         )
       )
       .getOrElse(updatedAutoSave)
@@ -568,7 +918,7 @@ class CollaborativeBuffer(
     change: FileEdit,
     expressionId: Api.ExpressionId,
     expressionValue: String,
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     applyEdits(buffer, lockHolder, Some(clientId), change) match {
       case Left(failure) =>
@@ -586,9 +936,9 @@ class CollaborativeBuffer(
             expressionValue
           )
         )
-        val newAutoSave: Map[ClientId, (ContentVersion, Cancellable)] =
+        val newAutoSave: Map[ClientId, Cancellable] =
           if (buffer.inMemory) autoSave
-          else upsertAutoSaveTimer(autoSave, clientId, modifiedBuffer.version)
+          else upsertAutoSaveTimer(autoSave, clientId)
         context.become(
           collaborativeEditing(modifiedBuffer, clients, lockHolder, newAutoSave)
         )
@@ -603,7 +953,7 @@ class CollaborativeBuffer(
     change: FileEdit,
     execute: Boolean,
     idMap: Option[IdMap],
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     applyEdits(buffer, lockHolder, clientId, change) match {
       case Left(failure) =>
@@ -624,9 +974,9 @@ class CollaborativeBuffer(
             )
           )
         }
-        val newAutoSave: Map[ClientId, (ContentVersion, Cancellable)] =
+        val newAutoSave: Map[ClientId, Cancellable] =
           clientId.fold(autoSave)(
-            upsertAutoSaveTimer(autoSave, _, modifiedBuffer.version)
+            upsertAutoSaveTimer(autoSave, _)
           )
         context.become(
           collaborativeEditing(modifiedBuffer, clients, lockHolder, newAutoSave)
@@ -742,17 +1092,18 @@ class CollaborativeBuffer(
     rpcSession: JsonSession,
     replyTo: ActorRef,
     file: FileManagerProtocol.TextualFileContent,
-    attributes: Option[FileAttributes],
+    existsOnDisk: Boolean,
     inMemoryBuffer: Boolean
   ): Unit = {
-    val initialBuffer = Buffer(file.path, file.content, inMemoryBuffer)
-    val buffer = attributes.fold(initialBuffer)(attrs =>
-      initialBuffer.withLastModifiedTime(attrs.lastModifiedTime)
-    )
+    val contents      = LineEnds.toUnix(file.content)
+    val initialBuffer = Buffer(file.path, contents, inMemoryBuffer)
+    val buffer =
+      if (existsOnDisk) initialBuffer.withContentsOnDisk(contents)
+      else initialBuffer
     val requestId = UUID.randomUUID()
     runtimeConnector ! Api.Request(
       requestId,
-      Api.OpenFileRequest(file.path, file.content)
+      Api.OpenFileRequest(file.path, contents)
     )
     val timeoutCancellable = context.system.scheduler
       .scheduleOnce(
@@ -777,7 +1128,7 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     rpcSession: JsonSession,
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     val writeCapability =
       lockHolder match {
@@ -802,7 +1153,7 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     clientId: ClientId,
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     val newLock =
       lockHolder.flatMap {
@@ -812,6 +1163,9 @@ class CollaborativeBuffer(
 
     val newClientMap = clients - clientId
     if (newClientMap.isEmpty) {
+      if (buffer.hasUnsavedEdits && !buffer.inMemory) {
+        logger.warn("Closing [{}] without saving its last edits.", bufferPath)
+      }
       runtimeConnector ! Api.Request(
         Api.CloseFileNotification(buffer.fileWithMetadata.file)
       )
@@ -822,7 +1176,14 @@ class CollaborativeBuffer(
           buffer,
           newClientMap,
           newLock,
-          autoSave.removed(clientId)
+          // The edits of the client that left stay to be saved. (Not into a file
+          // that was deleted: a save finds that, and is not tried again.)
+          withAutoSave(
+            buffer,
+            newClientMap,
+            newLock,
+            autoSave.removed(clientId)
+          )
         )
       )
     }
@@ -833,7 +1194,7 @@ class CollaborativeBuffer(
     clients: Map[ClientId, JsonSession],
     lockHolder: Option[JsonSession],
     clientId: ClientId,
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     lockHolder match {
       case None =>
@@ -860,7 +1221,7 @@ class CollaborativeBuffer(
     lockHolder: Option[JsonSession],
     clientId: JsonSession,
     path: Path,
-    autoSave: Map[ClientId, (ContentVersion, Cancellable)]
+    autoSave: Map[ClientId, Cancellable]
   ): Unit = {
     lockHolder match {
       case None =>
@@ -886,24 +1247,105 @@ class CollaborativeBuffer(
     }
   }
 
-  def stop(autoSave: Map[ClientId, (ContentVersion, Cancellable)]): Unit = {
-    autoSave.foreach { case (_, (_, cancellable)) => cancellable.cancel() }
+  def stop(autoSave: Map[ClientId, Cancellable]): Unit = {
+    autoSave.values.foreach(_.cancel())
+    takeInTimer.foreach(_.cancel())
     context.system.eventStream.publish(BufferClosed(bufferPath))
-    context.stop(self)
+    // Before anyone hears that the file is closed: a client that opens it again
+    // at once must not be sent to this actor. The requests that come here before
+    // the registry knows go back to it, and it opens the file anew for them. It
+    // ends this actor, because only then no more of them are on their way.
+    context.parent ! BufferStopped
+    unstashAll()
+    context.become(stopped)
+  }
+
+  private def stopped: Receive = {
+    case request @ (_: OpenFile | _: OpenBuffer | _: CloseFile | _: ApplyEdit |
+        _: ApplyExpressionValue | _: SaveFile | _: ReadCollaborativeBuffer |
+        _: AcquireCapability | _: ReleaseCapability) =>
+      context.parent.forward(request)
+    case _ =>
   }
 
 }
 
 object CollaborativeBuffer {
 
+  /** A buffer tells the registry that it is done. It sends back every request
+    * that it still gets, until the registry stops it.
+    */
+  case object BufferStopped
+
   case object IOTimeout
+
+  /** Reading or writing the file took too long.
+    *
+    * @param id tells the request from others
+    */
+  private case class RequestTimeout(id: UUID)
 
   case object ServerConfirmationTimeout
 
-  private case class AutoSave(
-    clientId: ClientId,
-    clientVersion: ContentVersion
-  )
+  /** Asks the buffer to save an edit of the client, some time after it. */
+  private[text] case class AutoSave(clientId: ClientId)
+
+  /** Asks the buffer to look at its file, which may have changed. */
+  private case object TakeInFile
+
+  /** How long after a change was noticed the file is read. */
+  private val SettleDelay: FiniteDuration = 200.millis
+
+  /** After this time, a write that does not end is not waited for any more. */
+  private val MaxWriteTime: FiniteDuration = 1.minute
+
+  /** How many times an empty file is read again: most likely another program has
+    * only begun to write it.
+    */
+  private val MaxReadsOfEmptyFile = 5
+
+  /** Why the buffer is written.
+    *
+    * @see [[SaveReason.AutoSave]] some time after an edit of a client
+    * @see [[SaveReason.Request]] a client asked for it
+    * @see [[SaveReason.Close]] a client closed the file, or its session ended
+    */
+  sealed private trait SaveReason {
+    def clientId: ClientId
+
+    /** How many times the save may still find that the file was changed. */
+    def attemptsLeft: Int
+
+    /** The save to go on with after such a change was merged. */
+    def afterMerge: Option[SaveReason]
+  }
+
+  private object SaveReason {
+    private val Attempts = 4
+
+    case class AutoSave(clientId: ClientId, attemptsLeft: Int = Attempts)
+        extends SaveReason {
+      def afterMerge: Option[SaveReason] =
+        Some(copy(attemptsLeft = attemptsLeft - 1))
+    }
+
+    /** @param replyTo the client's request, which fails if the file was changed */
+    case class Request(clientId: ClientId, replyTo: ActorRef)
+        extends SaveReason {
+      def attemptsLeft: Int              = Attempts
+      def afterMerge: Option[SaveReason] = None
+    }
+
+    /** @param replyTo who waits for the close, if anyone */
+    case class Close(
+      clientId: ClientId,
+      replyTo: Option[ActorRef],
+      attemptsLeft: Int = Attempts
+    ) extends SaveReason {
+      def afterMerge: Option[SaveReason] =
+        Some(copy(attemptsLeft = attemptsLeft - 1))
+    }
+  }
 
   /** Creates a configuration object used to create a [[CollaborativeBuffer]]
     *

@@ -36,7 +36,7 @@ import type { ComponentInstance } from 'vue'
 import { computed, onMounted, onUnmounted, ref, toValue, watch, watchEffect } from 'vue'
 import type { SuggestionId } from 'ydoc-shared/languageServerTypes/suggestions'
 import { Range } from 'ydoc-shared/util/data/range'
-import type { VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+import type { ExternalId, VisualizationIdentifier } from 'ydoc-shared/yjsModel'
 import { NODE_CONTENT_PADDING } from './GraphEditor/GraphNode.vue'
 
 // Difference in position between the component browser and a node for the input of the component browser to
@@ -189,11 +189,13 @@ const input = useComponentBrowserInput()
 /**
  * The default widgets of the argument types of the entry shown (selected, or applied while its
  * arguments are typed) are asked at once, so that a node placed from it shows its arguments'
- * widgets as soon as the engine says what the node calls, not one more round trip later.
+ * widgets as soon as the engine says what the node calls, not one more round trip later. Not for
+ * the entry selected in the list when a node is edited: the list is not shown then, and each
+ * question makes the engine run.
  */
 watch(
   () => [
-    selectedSuggestion.value,
+    props.usage.type === 'editNode' ? null : selectedSuggestion.value,
     input.interpretation.mode === 'codeEditing' ? input.interpretation.appliedSuggestion : null,
   ],
   (entries) => {
@@ -289,29 +291,56 @@ const nodeColor = computed(() => {
 
 const previewedCode = debouncedGetter<string>(() => input.code, 200)
 
-const previewedSuggestionTypeInfo = computed(() => {
+// The data source, and the type that suggests its visualization, are made of values that compare
+// equal while they mean the same: anything new evaluates the code again, which makes the engine run,
+// and the interpretation is a new object for every key typed.
+
+const previewedReturnType = computed(() => {
   const appliedEntry =
     input.interpretation.mode === 'codeEditing' ? input.interpretation.appliedSuggestion : undefined
   const entry =
     appliedEntry ? appliedEntry
     : props.usage.type === 'editNode' ? graphStore.db.getNodeMainSuggestion(props.usage.node)
     : undefined
-  const returnType = entry?.returnType(projectNames)
-  if (returnType == null) return undefined
-  return returnTypeInfo(returnType)
+  return entry?.returnType(projectNames)
+})
+const previewedSuggestionTypeInfo = computed(() =>
+  previewedReturnType.value != null ? returnTypeInfo(previewedReturnType.value) : undefined,
+)
+
+const isEditingCode = computed(() => input.interpretation.mode === 'codeEditing')
+const methodBodyId = computed(() => {
+  const { ast } = graphStore.currentMethod
+  return ast.ok ? ast.value.body?.externalId : undefined
+})
+/** The code of the method, which the previewed code reads: a change of metadata leaves it equal. */
+const methodCode = computed(() => {
+  const { ast } = graphStore.currentMethod
+  return ast.ok ? ast.value.code() : undefined
+})
+/**
+ * The edited node, while the code is still the node's own and the engine has its value, or has had
+ * it since the preview shows it and is computing it again.
+ */
+const unchangedNodeId = computed<ExternalId | undefined>((shown) => {
+  if (props.usage.type !== 'editNode') return undefined
+  const node = graphStore.db.nodeIdToNode.get(props.usage.node)
+  if (node == null || node.innerExpr.code() !== previewedCode.value) return undefined
+  const id = node.rootExpr.externalId
+  const state = graphStore.db.getExpressionInfo(id)?.payload.type
+  return state === 'Value' || (state === 'Pending' && shown === id) ? id : undefined
 })
 
 const previewDataSource = computed<VisualizationDataSource | undefined>(() => {
-  if (input.interpretation.mode !== 'codeEditing') return
-  if (!previewedCode.value.trim()) return
-  if (!graphStore.currentMethod.ast.ok) return
-  const body = graphStore.currentMethod.ast.value.body
-  if (!body) return
-  return {
-    type: 'expression',
-    expression: previewedCode.value,
-    contextId: body.externalId,
-  }
+  if (!isEditingCode.value || !previewedCode.value.trim()) return
+  // Evaluating code makes the engine run the program; the value of a node it has, and sends again
+  // when it changes.
+  if (unchangedNodeId.value != null)
+    return { type: 'node', nodeId: unchangedNodeId.value, preview: true }
+  if (methodBodyId.value == null) return
+  // Evaluated again when the method changes: what the code reads may have another value.
+  void methodCode.value
+  return { type: 'expression', expression: previewedCode.value, contextId: methodBodyId.value }
 })
 
 const visualizationSelection = ref<Opt<VisualizationIdentifier>>(

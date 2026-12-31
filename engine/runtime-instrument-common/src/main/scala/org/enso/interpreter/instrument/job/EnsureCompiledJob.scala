@@ -114,12 +114,13 @@ class EnsureCompiledJob(
         )
       case _ =>
     }
-    applyEdits(new File(module.getPath)).map { changeset =>
+    applyEdits(new File(module.getPath)).map { case (changeset, isRunComing) =>
       compile(module, changeset.idMap)
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
           module.getSource()
           invalidateCaches(module, changeset)
+          if (isRunComing) CallSamplesOfRun.dropOutdated()
           val state =
             ctx.state.suggestions.getOrCreateFresh(module, module.getIr)
           ctx.jobProcessor.runBackground(
@@ -253,14 +254,15 @@ class EnsureCompiledJob(
     *
     * @param file the file to apply edits to
     * @param ctx the runtime context
-    * @return the [[Changeset]] after applying the edits to the source
+    * @return the [[Changeset]] after applying the edits to the source, and
+    *         whether one of the edits is executed: a run follows then
     */
   private def applyEdits(
     file: File
   )(implicit
     ctx: RuntimeContext,
     logger: Logger
-  ): Option[Changeset[Rope]] = {
+  ): Option[(Changeset[Rope], Boolean)] = {
     ctx.locking.withFileLock(
       file,
       this.getClass,
@@ -276,9 +278,9 @@ class EnsureCompiledJob(
               pendingEdits.length,
               idMap.map(_.values.length)
             )
-            val edits = pendingEdits.map(_.edit)
-            val shouldExecute =
-              pendingEdits.isEmpty || pendingEdits.exists(_.execute)
+            val edits         = pendingEdits.map(_.edit)
+            val isRunComing   = pendingEdits.exists(_.execute)
+            val shouldExecute = pendingEdits.isEmpty || isRunComing
             val module = ctx.executionService.getContext
               .getModuleForFile(file)
               .orElseThrow(() => new ModuleNotFoundForFileException(file))
@@ -293,7 +295,7 @@ class EnsureCompiledJob(
               changeset.simpleUpdate.orNull,
               logger
             )
-            Option.when(shouldExecute)(changeset)
+            Option.when(shouldExecute)((changeset, isRunComing))
           }
         )
     )

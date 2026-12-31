@@ -37,9 +37,23 @@ final class IrLazyMap<K, V> extends AbstractMap<K, V> {
     return entry == null ? null : entry.getValue();
   }
 
+  /**
+   * Keeps the value of {@code key}, if there is one, from its first read on. The other values are
+   * read again each time they are asked for. The value stays unread until it is asked for.
+   */
+  final void keepOnceRead(Object key) {
+    if (delegate.get(key) instanceof En<K, V> en) {
+      en.keep = true;
+    }
+  }
+
   private static final class En<K, V> implements Entry<K, V> {
     private final K key;
     private final Reference<V> ref;
+    private volatile boolean keep;
+
+    /** Guarded by {@code this}; {@code null} until read, and always when not {@link #keep}. */
+    private V kept;
 
     En(K key, Reference<V> ref) {
       this.key = key;
@@ -54,7 +68,15 @@ final class IrLazyMap<K, V> extends AbstractMap<K, V> {
     @Override
     @SuppressWarnings("unchecked")
     public V getValue() {
-      return (V) ref.get(Object.class);
+      if (!keep) {
+        return (V) ref.get(Object.class);
+      }
+      synchronized (this) {
+        if (kept == null) {
+          kept = (V) ref.get(Object.class);
+        }
+        return kept;
+      }
     }
 
     @Override

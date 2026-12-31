@@ -15,6 +15,7 @@ export interface VisualizationHostParams {
   data?: any
   size: Vec2
   nodeType?: ProjectPath | undefined
+  preprocessorArguments?: readonly string[]
   overflow?: boolean
   toolbarOverflow?: boolean
   executeExpression: (
@@ -51,6 +52,9 @@ provideVisualizationConfig({
   },
   get nodeType() {
     return props.params.nodeType
+  },
+  get preprocessorArguments() {
+    return props.params.preprocessorArguments ?? []
   },
   setPreprocessor: (
     visualizationModule: string,

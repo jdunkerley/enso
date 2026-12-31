@@ -112,6 +112,98 @@ test('file -> Yjs -> file round-trips the cache', () => {
   )
 })
 
+test('cached sizes survive a save and a load, in whole pixels, after the fields before them', () => {
+  const bareSize = { width: 160, height: 32 }
+  const openSize = { width: 300, height: 232 }
+  const saved = expression()
+  saved.setNodeMetadata({
+    position: { x: 10, y: -20 },
+    cachedAppearance: { openSize, bareSize: { width: 160.4, height: 31.6 }, icon: 'table' },
+  })
+  const file = nodeMetadataToFile(saved.nodeMetadata)
+  expect(JSON.stringify(file)).toBe(
+    '{"position":{"vector":[10,20]},"cachedAppearance":{"icon":"table",' +
+      '"bareSize":{"width":160,"height":32},"openSize":{"width":300,"height":232}}}',
+  )
+  const entry = parseIde({ node: { [NODE_A]: file } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  const stored = loaded.nodeMetadata.get('cachedAppearance')
+  expect(stored).toEqual({ icon: 'table', bareSize, openSize })
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  expect(loaded.nodeMetadata.get('cachedAppearance')).toBe(stored)
+  // Another size alone is a difference.
+  entry.cachedAppearance = { icon: 'table', bareSize, openSize: { width: 300, height: 233 } }
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), entry)
+  expect(loaded.nodeMetadata.get('cachedAppearance')?.openSize?.height).toBe(233)
+})
+
+test.each([
+  7,
+  { width: 160 },
+  { width: 0, height: 32 },
+  { width: 160.5, height: 32 },
+  { width: 160, height: 20001 },
+])('the malformed cached size %j drops only itself', (bareSize) => {
+  const openSize = { width: 300, height: 232 }
+  const ide = parseIde({
+    node: {
+      [NODE_A]: {
+        position: { vector: [10, 20] },
+        cachedAppearance: { icon: 'table', bareSize, openSize },
+      },
+    },
+  })
+  expect(ide.node[NODE_A]).toEqual({
+    position: { vector: [10, 20] },
+    cachedAppearance: { icon: 'table', openSize },
+  })
+})
+
+test.each([
+  [{ color: 42, icon: 'table' }, { icon: 'table' }],
+  [{ color: '#4a7fb0', icon: 'x'.repeat(65) }, { color: '#4a7fb0' }],
+  [{ color: 42 }, {}],
+])('of a cached appearance only the malformed parts are dropped: %j', (parts, kept) => {
+  const bareSize = { width: 160, height: 32 }
+  const ide = parseIde({
+    node: {
+      [NODE_A]: { position: { vector: [1, 2] }, cachedAppearance: { ...parts, bareSize } },
+    },
+  })
+  expect(ide.node[NODE_A]?.cachedAppearance).toEqual({ ...kept, bareSize })
+})
+
+test('a cached size in the document that is not in whole pixels is replaced by that of the file', () => {
+  const file = (width: number) =>
+    parseIde({
+      node: {
+        [NODE_A]: {
+          position: { vector: [1, 2] },
+          cachedAppearance: { bareSize: { width, height: 32 } },
+        },
+      },
+    }).node[NODE_A]!
+  const expr = expression()
+  expr.setNodeMetadata({ cachedAppearance: { bareSize: { width: 160.4, height: 32 } } })
+  applyNodeMetadataFromFile(expr.mutableNodeMetadata(), file(160))
+  expect(expr.nodeMetadata.get('cachedAppearance')).toEqual({
+    bareSize: { width: 160, height: 32 },
+  })
+})
+
+test.each([0.1, 20000.6, NaN, Infinity])(
+  'a cached size that the file could not hold is not written: %d',
+  (width) => {
+    const expr = expression()
+    expr.setNodeMetadata({
+      position: { x: 1, y: 2 },
+      cachedAppearance: { icon: 'table', bareSize: { width, height: 32 } },
+    })
+    expect(nodeMetadataToFile(expr.nodeMetadata)?.cachedAppearance).toEqual({ icon: 'table' })
+  },
+)
+
 test('loading an unchanged cache does not rewrite it', () => {
   const entry = parseIde({
     node: {
@@ -349,6 +441,40 @@ test('a malformed frame marker drops only the marker', () => {
   const ide = parseIde({ node: { [NODE_A]: { position: { vector: [1, 2], inFrame: 'yes' } } } })
   expect(ide.node[NODE_A]?.position.vector).toEqual([1, 2])
   expect(ide.node[NODE_A]?.position.inFrame).toBeUndefined()
+})
+
+test('argument rows survive a save and a load', () => {
+  const saved = expression()
+  saved.setNodeMetadata({ position: { x: 1, y: 2 }, displayMode: 'collapsed', argumentRows: true })
+  const file = JSON.stringify(nodeMetadataToFile(saved.nodeMetadata))
+  expect(file).toBe('{"position":{"vector":[1,-2]},"displayMode":"collapsed","argumentRows":true}')
+  const parsed = parseIde({ node: { [NODE_A]: JSON.parse(file) } }).node[NODE_A]!
+  const loaded = expression()
+  applyNodeMetadataFromFile(loaded.mutableNodeMetadata(), parsed)
+  expect(loaded.nodeMetadata.get('argumentRows')).toBe(true)
+  // Loading a file without it clears it.
+  applyNodeMetadataFromFile(
+    loaded.mutableNodeMetadata(),
+    parseIde({ node: { [NODE_A]: { position: { vector: [1, -2] } } } }).node[NODE_A]!,
+  )
+  expect(loaded.nodeMetadata.get('argumentRows')).toBeUndefined()
+})
+
+test('a node without argument rows saves no such key', () => {
+  const saved = expression()
+  saved.setNodeMetadata({ position: { x: 1, y: 2 } })
+  expect(JSON.stringify(nodeMetadataToFile(saved.nodeMetadata))).toBe(
+    '{"position":{"vector":[1,-2]}}',
+  )
+})
+
+test('malformed argument rows drop only that field', () => {
+  const ide = parseIde({
+    node: {
+      [NODE_A]: { position: { vector: [1, 2] }, colorOverride: '#ff0000', argumentRows: 'yes' },
+    },
+  })
+  expect(ide.node[NODE_A]).toEqual({ position: { vector: [1, 2] }, colorOverride: '#ff0000' })
 })
 
 describe('the parts of a home', () => {

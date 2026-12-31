@@ -228,18 +228,23 @@ export function useNodesDragging() {
     /** Finish dragging and set nodes' positions */
     finishDragging(): void {
       this.stopPositionUpdate()
+      let moved: (readonly [NodeId, Vec2])[] = []
       try {
         this.updateNodesPosition()
         // The drag is over: the nodes the dragged ones were pushing return, and a dragged node
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
         // nowhere) was not moved by hand, and keeps its home; a line of a frame keeps its place.
-        const moved = Array.from(this.draggedNodes)
+        moved = Array.from(this.draggedNodes)
           .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
           .map(([id, dragged]) => [id, dragged.currentPos] as const)
-        graph.value.endNodesDrag(moved)
       } finally {
-        this.releaseUndoStep()
+        // Whatever failed above, the nodes are no longer dragged.
+        try {
+          graph.value.endNodesDrag(moved)
+        } finally {
+          this.releaseUndoStep()
+        }
       }
     }
 
@@ -324,12 +329,14 @@ export function useNodesDragging() {
       currentDrag.updateOffset(offset)
     },
     finishDrag() {
-      currentDrag?.finishDragging()
+      const drag = currentDrag
       currentDrag = undefined
+      drag?.finishDragging()
     },
     cancelDrag() {
-      currentDrag?.cancelDragging()
+      const drag = currentDrag
       currentDrag = undefined
+      drag?.cancelDragging()
     },
   }
 }

@@ -2,8 +2,9 @@ import { assert, assertDefined } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { reactiveModule } from '@/util/ast/reactive'
 import * as iter from 'enso-common/src/utilities/data/iter'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { computed, effectScope, nextTick, watch, watchEffect } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { textChangeToEdits } from 'ydoc-shared/util/data/text'
 import * as Y from 'yjs'
 
@@ -167,4 +168,100 @@ test('Module reactivity: a reader that throws inside an update stops the update 
   healthy.applyEdit(edit)
   scope2.stop()
   expect(healthy.root()?.code()).toBe(after)
+})
+
+test('Module reactivity: widget metadata removed, also by an undo', async () => {
+  const doc = new Y.Doc()
+  const module = reactiveModule(doc, () => {})
+  module.applyEdit(Ast.parseModule('func arg1 arg2').module)
+  const app = getAppAtModuleRoot(module)
+  let seen: unknown
+  watchEffect(() => (seen = app.widgetMetadata('Widget')))
+  const undo = new NodesUndoManager(doc.getMap('nodes'))
+
+  app.setWidgetMetadata('Widget', { open: true })
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  undo.undo()
+  await nextTick()
+  expect(seen).toBeUndefined()
+  undo.redo()
+  await nextTick()
+  expect(seen).toEqual({ open: true })
+  app.mutableWidgetsMetadata().delete('Widget')
+  await nextTick()
+  expect(seen).toBeUndefined()
+  // Written again after it was removed.
+  app.setWidgetMetadata('Widget', { open: false })
+  await nextTick()
+  expect(seen).toEqual({ open: false })
+})
+
+const method = (lines: string) => `main =\n    ${lines}\n`
+
+function lineExpression(module: Ast.MutableModule, name: string): Ast.MutableExpression {
+  const root = module.root()
+  assert(root instanceof Ast.MutableBodyBlock)
+  const [main] = [...root.statements()]
+  assert(main instanceof Ast.MutableFunctionDef && main.body instanceof Ast.MutableBodyBlock)
+  for (const line of main.body.statements())
+    if (line instanceof Ast.MutableAssignment && line.pattern.code() === name)
+      return line.expression
+  throw new Error(`no line ${name}`)
+}
+
+/**
+ * Merge two edits that move one expression, each to another line, so that the tree needs a copy of
+ * it. The GUI and the server make the copy at once, under one id, and get each other's.
+ */
+function repairedByBoth() {
+  const base = new Y.Doc()
+  new Ast.MutableModule(base).syncToCode(method('x = foo 1\n    y = bar\n    z = baz'))
+  const fork = () => {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(base))
+    return doc
+  }
+  const moves = ['y', 'z'].map((to) => {
+    const doc = fork()
+    const other = new Ast.MutableModule(doc)
+    lineExpression(other, to).replace(lineExpression(other, 'x').take())
+    return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base))
+  })
+  const gui = fork()
+  const module = reactiveModule(gui, () => {})
+  Y.applyUpdate(gui, Y.mergeUpdates(moves))
+  const server = fork()
+  new Ast.MutableModule(server).applyUpdate(Y.mergeUpdates(moves), 'remote')
+
+  const ownCopies = ['y', 'z'].map((name) => lineExpression(module, name).fields)
+  Y.applyUpdate(gui, Y.encodeStateAsUpdate(server))
+  const isReplaced = ['y', 'z'].some(
+    (name, i) => lineExpression(module, name).fields !== ownCopies[i],
+  )
+  return { module, isReplaced }
+}
+
+test('A copy that the server put in place of the one the GUI made is reactive', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  // Yjs keeps the copy of the higher client id, and the ids are random.
+  let repaired = repairedByBoth()
+  for (let attempt = 0; attempt < 50 && !repaired.isReplaced; attempt++) repaired = repairedByBoth()
+  const { module, isReplaced } = repaired
+  expect(isReplaced).toBe(true)
+  expect(module.root()!.code()).toBe(method('x = _\n    y = foo 1\n    z = foo 1'))
+  for (const name of ['y', 'z']) {
+    const code = computed(() => lineExpression(module, name).code())
+    const color = computed(() => lineExpression(module, name).nodeMetadata.get('colorOverride'))
+    expect([code.value, color.value]).toEqual(['foo 1', undefined])
+    // Changes of the copy itself, not of the line that holds it.
+    const edit = module.edit()
+    const call = lineExpression(edit, name)
+    assert(call instanceof Ast.MutableApp)
+    call.argument.replace(Ast.parseExpression('2', edit)!)
+    call.setNodeMetadata({ colorOverride: 'red' })
+    module.applyEdit(edit)
+    expect([code.value, color.value]).toEqual(['foo 2', 'red'])
+  }
+  vi.restoreAllMocks()
 })

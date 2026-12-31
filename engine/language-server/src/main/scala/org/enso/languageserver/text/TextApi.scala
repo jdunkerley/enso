@@ -143,4 +143,7 @@ object TextApi extends TextProtocol.Codecs {
         s"Invalid version [client version: $clientVersion, server version: $serverVersion]"
       )
   case object WriteDeniedError extends Error(3004, "Write denied")
+
+  case object FileModifiedOnDiskError
+      extends Error(3005, "File modified on disk")
 }

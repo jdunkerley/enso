@@ -279,6 +279,43 @@
   }
 }
 
+/*
+ * Argument rows (`WidgetFunction.vue`'s grid). An argument may be drawn by any number of widgets
+ * around the one that draws its name (a drop-down, a kind picker, a query's error ...). In a row
+ * each of these boxes, and no box of the row's value, shares the grid's columns: hence a scope that
+ * ends at the element with the row's name (`WidgetArgumentName`'s `.rowName`), which shares them too.
+ */
+@scope (.argumentRow.named) to (.rowName) {
+  :scope,
+  :has(.rowName) {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    grid-auto-rows: minmax(var(--node-port-height), auto);
+    gap: 0;
+    justify-content: start;
+    align-items: start;
+  }
+  /* A row's own port spans its name and its value: the mark of a connection is on the name. */
+  .WidgetPort.WidgetPort.WidgetPort.connected:has(.rowName),
+  :scope.WidgetPort.WidgetPort.connected {
+    background: none;
+  }
+  /* The mark of a drop-down with no value to stand under (a connected argument) is under the name. */
+  svg.arrow.widgetOutOfLayout.widgetOutOfLayout {
+    left: 20px;
+  }
+}
+/* An argument with no known name: a value only. */
+.argumentRow:not(.named) {
+  grid-column: 3;
+  justify-self: start;
+}
+.argumentRow {
+  /* The rows are 4 px apart: a port's area for dropping an edge meets the next one's. */
+  --widget-port-drag-inset: -2px;
+}
+
 /** Class for widget's DOM containers aligning their contents to widget tree baseline. */
 .widgetSingleLine {
   display: flex;

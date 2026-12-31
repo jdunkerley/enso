@@ -22,7 +22,7 @@ import { Vec2 } from '@/util/data/vec2'
 import { ProjectPath } from '@/util/projectPath'
 import { useToast } from '@/util/toast'
 import { Err, Ok, unwrapOr, unwrapOrWithLog } from 'enso-common/src/utilities/data/result'
-import { computed } from 'vue'
+import { computed, onScopeDispose, watch } from 'vue'
 import ContextMenuTrigger from '../ContextMenuTrigger.vue'
 
 const { projectNames: projectNames, module, graph, suggestionDb } = useCurrentProject()
@@ -161,6 +161,16 @@ function edgeInteractionClick() {
 }
 
 interaction.setWhen(() => graph.value.mouseEditedEdge != null, editingEdge)
+
+// The row under a dragged edge counts as connected: its lane is there before the drop.
+watch(
+  () => {
+    const edge = graph.value.mouseEditedEdge
+    return edge?.source != null && edge.target == null ? selection?.hoveredPort : undefined
+  },
+  (port) => (graph.value.draggedOverPort = port),
+)
+onScopeDispose(() => (graph.value.draggedOverPort = undefined))
 
 async function disconnectEdge(target: PortId) {
   const result = await module.value.edit(async (edit) => {

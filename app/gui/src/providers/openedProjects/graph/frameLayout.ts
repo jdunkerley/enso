@@ -216,6 +216,11 @@ export interface FrameLayoutBodyNode {
    * no other line until it is dropped.
    */
   dragged?: boolean | undefined
+  /**
+   * The room the edges into the node's argument rows need left of it (`argumentRows.ts`): it is
+   * drawn no nearer the frame's left edge than this. Its place stays as it is.
+   */
+  laneWidth?: number | undefined
 }
 
 /** Where the parts of a frame are, in scene coordinates. */
@@ -308,7 +313,8 @@ export interface FrameLayout {
  * share some width, and `A`'s box as drawn (node, visualization and message) reaches `B` with the
  * gap `B` had below `A`'s row, up to {@link BODY_PUSH_GAP}; `B` is then drawn just that far below
  * `A`'s box. A line drawn lower pushes in turn. Nothing is saved: when `A` shrinks, `B` is drawn at
- * its place again. A dragged line neither pushes nor is pushed. The stacked lines are drawn by the
+ * its place again. A dragged line neither pushes nor is pushed. A line whose arguments are in rows
+ * is drawn right of its place when the lanes of the edges into its rows need the room. The stacked lines are drawn by the
  * same pass, from their places in the stack, so that a frame drawn from saved places equal to the
  * stack's is drawn exactly as the stack is. The `return` chip and the call picker are docked on
  * the frame's bottom edge, `return` at the right end. The frame is at least as wide as the node's
@@ -389,10 +395,13 @@ export function layoutFrame({
     return pos
   })
   const relative = pushGrown(
-    body.map((node, index) => ({
-      rect: new Rect(places[index]!, boxSize(node)),
-      dragged: node.dragged ?? false,
-    })),
+    makeRoomForLanes(
+      body.map((node, index) => ({
+        rect: new Rect(places[index]!, boxSize(node)),
+        dragged: node.dragged ?? false,
+        laneWidth: node.laneWidth ?? 0,
+      })),
+    ),
   ).map((rect) => {
     assert(rect != null)
     return { rect }
@@ -443,6 +452,34 @@ export function layoutFrame({
     hostMessageTop,
     bottom,
   }
+}
+
+/**
+ * The body nodes moved right by what their lanes lack of the frame's left edge, and those beside them
+ * by what that takes of the space between. A dragged line is under the pointer, wherever that is.
+ */
+function makeRoomForLanes<Line extends { rect: Rect; dragged: boolean; laneWidth: number }>(
+  lines: readonly Line[],
+): Line[] {
+  const now = lines.map(({ rect }) => rect)
+  const fromTheLeft = lines
+    .map((line, index) => ({ ...line, index }))
+    .filter(({ dragged }) => !dragged)
+    .sort((a, b) => a.rect.left - b.rect.left)
+  const moved: { home: Rect; now: Rect }[] = []
+  for (const { rect: home, laneWidth, index } of fromTheLeft) {
+    let left = Math.max(home.left, laneWidth)
+    for (const pusher of moved) {
+      const gap = home.left - pusher.home.right
+      const besideIt = home.top < pusher.home.bottom - EPS && pusher.home.top < home.bottom - EPS
+      if (gap >= -EPS && besideIt)
+        left = Math.max(left, pusher.now.right + Math.min(BODY_PUSH_GAP, Math.max(0, gap)))
+    }
+    if (left === home.left) continue
+    now[index] = new Rect(new Vec2(left, home.top), home.size)
+    moved.push({ home, now: now[index] })
+  }
+  return lines.map((line, index) => ({ ...line, rect: now[index]! }))
 }
 
 /**
