@@ -17,10 +17,11 @@ import {
 } from '@/components/GraphEditor/layoutEdit'
 import { derivePushes, type Point } from '@/components/GraphEditor/nodePushes'
 import { solveSavedPicture, type SavedNode } from '@/components/GraphEditor/savedPicture'
+import { sanitizeCachedAppearance } from '@/util/cachedAppearance'
 import type { Opt } from '@/util/data/opt'
 import { Vec2 } from '@/util/data/vec2'
-import { computed, onScopeDispose, watch } from 'vue'
-import type { DeepReadonly, NodeDisplacementMetadata } from 'ydoc-shared/ast'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
+import type { CachedSize, DeepReadonly, NodeDisplacementMetadata } from 'ydoc-shared/ast'
 import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
 
 /** How long a node must be measured smaller before those that it pushed come back. */
@@ -33,7 +34,7 @@ export interface PlacesNode {
   home: SavedPosition | undefined
   /** Where an old layout pushed it from. */
   displaced: DeepReadonly<NodeDisplacementMetadata> | undefined
-  /** Its measured size with nothing open on it. */
+  /** Its measured size with nothing open on it, without what only selecting it adds. */
   bare: Vec2 | undefined
   vis: Opt<VisualizationMetadata>
   /** The extent of its open function frame (`frames.frameExtent`), without the drafts of a drag. */
@@ -42,6 +43,8 @@ export interface PlacesNode {
   draftFrame?: Vec2 | undefined
   /** Whether all that its size depends on is measured. */
   isMeasured: boolean
+  /** The sizes saved when it was last measured. Read only while it is not. */
+  cached?: CachedSizes | undefined
   /** Never pushed: an input node. */
   fixed: boolean
   /**
@@ -68,6 +71,12 @@ export interface PlacesEdit {
   removed?: ReadonlySet<NodeId> | undefined
 }
 
+/** What is saved of a node's sizes (`cachedAppearance`); neither: nothing. */
+export interface CachedSizes {
+  bareSize?: CachedSize | undefined
+  openSize?: CachedSize | undefined
+}
+
 interface Size {
   bare: Point
   size: Point
@@ -88,6 +97,26 @@ function sizeOf(
     size: { x: box.right - box.left, y: box.bottom - box.top },
     open: vis?.visible === true || frame != null,
   }
+}
+
+/** The size as it was saved, for a node that is not measured; `undefined` when it does not say. */
+function savedSizeOf({ bare: measured, cached, vis, frame }: PlacesNode): Size | undefined {
+  if (!cached?.bareSize) return undefined
+  const bare = measured ?? pointOfSize(cached.bareSize)
+  // The size of a visualization is in its own metadata, which another client may have changed since.
+  if (!frame) return sizeOf(bare, vis, undefined)
+  return cached.openSize && { bare, size: pointOfSize(cached.openSize), open: true }
+}
+const pointOfSize = ({ width, height }: CachedSize): Point => ({ x: width, y: height })
+
+/**
+ * In whole pixels. A size that the file format does not accept is left out. The open size is saved with
+ * a frame only: what follows from the bare size and the metadata is worked out ({@link savedSizeOf}).
+ */
+function sizesToSave({ bare, size }: Size, hasFrame: boolean): CachedSizes {
+  const cachedSize = ({ x, y }: Point) => ({ width: Math.round(x), height: Math.round(y) })
+  const sizes = { bareSize: cachedSize(bare), ...(hasFrame ? { openSize: cachedSize(size) } : {}) }
+  return sanitizeCachedAppearance(sizes) ?? {}
 }
 
 /** Whether the change leaves the node's size as it is. */
@@ -118,9 +147,13 @@ export function useNodePlaces(
 
   /**
    * The sizes the graph is laid out for, also of nodes that are gone: they may come back. `shrinkAt` is
-   * when a smaller size counts that only a measurement brought about.
+   * when a smaller size counts that only a measurement brought about. `isCached`: it was saved, and
+   * the first measurement takes its place at once.
    */
-  const used = new Map<NodeId, Size & { savedSize: string; shrinkAt?: number | undefined }>()
+  const used = new Map<
+    NodeId,
+    Size & { savedSize: string; shrinkAt?: number | undefined; isCached?: boolean }
+  >()
   let shrinkTimer: ReturnType<typeof setTimeout> | undefined
   onScopeDispose(() => clearTimeout(shrinkTimer))
 
@@ -128,11 +161,18 @@ export function useNodePlaces(
   function takeSizes() {
     const now = Date.now()
     let next = Infinity
-    for (const { id, bare, vis, frame, isMeasured, savedSize } of input.value) {
-      const old = used.get(id)
-      const isSaved = old?.savedSize === savedSize
+    for (const node of input.value) {
+      const { id, bare, vis, frame, isMeasured, savedSize } = node
+      const last = used.get(id)
       // Not measured (any more, when it was away): as it was last.
-      if (!isMeasured && isSaved && isKnown(old)) continue
+      if (!isMeasured && last?.savedSize === savedSize && isKnown(last)) continue
+      const saved = isMeasured || (last && isKnown(last)) ? undefined : savedSizeOf(node)
+      if (saved) {
+        used.set(id, { ...saved, savedSize, isCached: true })
+        continue
+      }
+      const old = isMeasured && last?.isCached ? undefined : last
+      const isSaved = old?.savedSize === savedSize
       const size = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame)
       const largest = { bare: larger(size.bare, old?.bare), size: larger(size.size, old?.size) }
       const isSmaller = !isSame(largest.bare, size.bare) || !isSame(largest.size, size.size)
@@ -144,6 +184,7 @@ export function useNodePlaces(
         ...(waits ? largest : {}),
         savedSize,
         shrinkAt: waits ? shrinkAt : undefined,
+        isCached: !isMeasured && old?.isCached === true,
       })
     }
     clearTimeout(shrinkTimer)
@@ -246,6 +287,44 @@ export function useNodePlaces(
     })
   }
 
+  // === Saved sizes ===
+
+  /**
+   * The sizes to save of each node, for the next first picture: of what is open, and of what is
+   * pushed. `undefined` while they are not known: before all is measured, during a drag, and in a
+   * method that is saved with places, whose first picture is these.
+   */
+  const sizes = shallowRef<ReadonlyMap<NodeId, CachedSizes>>()
+
+  function sizesOf(nodes: readonly PlacedNode[], places: ReadonlyMap<string, Point>) {
+    const withFrame = new Set(
+      input.value.filter(({ frame }) => frame).map(({ id }) => id as string),
+    )
+    return new Map(
+      nodes.map((node): [NodeId, CachedSizes] => {
+        const isPushed = !isSamePlace(places.get(node.id), node.home)
+        return [
+          node.id as NodeId,
+          node.open || isPushed ?
+            sizesToSave(used.get(node.id as NodeId)!, withFrame.has(node.id))
+          : {},
+        ]
+      }),
+    )
+  }
+
+  /**
+   * Whether the sizes that the picture depends on are known, measured or saved: none, when nothing is
+   * open, since then nothing is pushed.
+   */
+  const areSizesKnown = computed(() => {
+    const placed = input.value.filter(({ home }) => home)
+    return (
+      !placed.some(({ vis, frame }) => vis?.visible || frame) ||
+      placed.every((node) => node.isMeasured || savedSizeOf(node) != null)
+    )
+  })
+
   // === The picture ===
 
   /** Work out where the nodes are drawn. To be called after an edit, before anything reads it. */
@@ -256,8 +335,14 @@ export function useNodePlaces(
     for (const { id, vis, draftFrame } of input.value)
       if (draftFrame) drafts.set(id, sizeOf(used.get(id)!.bare, vis, draftFrame))
     const nodes = placedNodes(false).map((node) => ({ ...node, ...drafts.get(node.id) }))
+    const derived = derivePushes(nodes).places
+    if (drafts.size === 0)
+      sizes.value =
+        isAllMeasured(input.value) && !input.value.some(isUnmarked) ?
+          sizesOf(nodes, derived)
+        : undefined
     const places = new Map<NodeId, Vec2>()
-    for (const [id, { x, y }] of derivePushes(nodes).places)
+    for (const [id, { x, y }] of derived)
       if (Number.isFinite(x) && Number.isFinite(y)) places.set(id as NodeId, new Vec2(x, y))
     draw(places)
   }
@@ -322,5 +407,5 @@ export function useNodePlaces(
    */
   const isReady = computed(() => !input.value.some(isUnmarked) || isAllMeasured(input.value))
 
-  return { derive, edit, isReady }
+  return { derive, edit, isReady, sizes, areSizesKnown }
 }

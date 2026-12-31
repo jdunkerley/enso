@@ -20,6 +20,9 @@ public final class LocalSecrets {
 
   static final String KEYCHAIN_ACCOUNT = "secrets-key";
 
+  /** The keychain item of a key rotation's new key, while the app has not finished it. */
+  static final String KEYCHAIN_PENDING_ACCOUNT = "secrets-key-next";
+
   /**
    * The environment variable that turns the keychain lookup off: {@code ENSO_SECRETS_KEYCHAIN=off}.
    * Tests set it so that they never reach the developer's real keychain; a server can set it so
@@ -33,6 +36,10 @@ public final class LocalSecrets {
   /** The key from the keychain, or {@code null} when there is none to use. */
   static volatile Supplier<byte[]> keychain =
       () -> keyFromKeychain(keychainReader, KEYCHAIN_ACCOUNT);
+
+  /** A rotation's new key, or {@code null} when there is none. */
+  static volatile Supplier<byte[]> pendingKeychain =
+      () -> keyFromKeychain(keychainReader, KEYCHAIN_PENDING_ACCOUNT);
 
   /** Test-only: when set, {@link #current()} uses it instead of the environment. */
   static volatile Supplier<LocalSecretStore> testOverride = null;
@@ -99,8 +106,28 @@ public final class LocalSecrets {
       String keychainSwitch,
       Path home,
       Supplier<byte[]> keychain) {
-    Supplier<byte[]> source = keychainDisabled(keychainSwitch) ? () -> null : keychain;
-    return open(fileOverride, keyOverride, home, source);
+    return open(fileOverride, keyOverride, keychainSwitch, home, keychain, () -> null);
+  }
+
+  /**
+   * As {@link #open(String, String, String, Path, Supplier)}, for a key that may be being rotated:
+   * with the keychain's key, {@code pendingKey} and then that key once more are looked at when it
+   * does not fit the file.
+   */
+  static LocalSecretStore open(
+      String fileOverride,
+      String keyOverride,
+      String keychainSwitch,
+      Path home,
+      Supplier<byte[]> keychain,
+      Supplier<byte[]> pendingKey) {
+    boolean off = keychainDisabled(keychainSwitch);
+    var store = open(fileOverride, keyOverride, home, off ? () -> null : keychain);
+    if (!off && (keyOverride == null || keyOverride.isEmpty())) {
+      // Note [A Key Read During A Rotation]
+      store.otherKeys = List.of(pendingKey, keychain);
+    }
+    return store;
   }
 
   /** Whether {@code ENSO_SECRETS_KEYCHAIN} turns the keychain off; only {@code off} does. */
@@ -141,7 +168,8 @@ public final class LocalSecrets {
         env("ENSO_SECRETS_KEY"),
         env(KEYCHAIN_SWITCH_VARIABLE),
         Path.of(System.getProperty("user.home")),
-        keychain);
+        keychain,
+        pendingKeychain);
   }
 
   private static String env(String name) {

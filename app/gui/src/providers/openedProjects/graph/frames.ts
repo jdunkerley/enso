@@ -35,6 +35,8 @@ export interface FrameChange {
   removed?: ReadonlySet<NodeId>
   /** Leave out what a drag of the user has not saved yet: the size of the frame, places of lines. */
   withoutDrafts?: boolean
+  /** Leave out the width that a node has only while it is the one selected. */
+  withoutSelection?: boolean
 }
 
 /** An open frame: its host, the frame and where its parts are drawn. */
@@ -99,6 +101,8 @@ export function useFrames(
   isDragged: (id: NodeId) => boolean = () => false,
   /** The room the edges into the node's argument rows need left of it. */
   laneWidth: (id: NodeId) => number = () => 0,
+  /** `bareSize` for {@link FrameChange.withoutSelection}. */
+  unselectedSize: (id: NodeId) => Vec2 | undefined = bareSize,
 ) {
   /**
    * The measured place of each frame's parameter chips in the host's row (left edge from the node's
@@ -170,9 +174,12 @@ export function useFrames(
     )
   }
 
-  function nodeSize(id: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+  function nodeSize(
+    id: NodeId,
+    overrides?: VisualizationOverrides,
+    bare = bareSize(id),
+  ): Vec2 | undefined {
     const node = db.nodeIdToNode.get(id)
-    const bare = bareSize(id)
     if (!node || !bare) return undefined
     const notRun = node.frameHost != null && bodyNotRun(node.frameHost)
     const vis = overrides?.has(id) ? overrides.get(id) : node.vis
@@ -194,7 +201,8 @@ export function useFrames(
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !at?.isFinite()) return undefined
-    const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
+    const sizeOf = change.withoutSelection ? unselectedSize : bareSize
+    const bare = sizeOf(hostId) ?? DEFAULT_BODY_NODE_SIZE
     const draftPlace = (id: NodeId) => (change.withoutDrafts ? undefined : draftPlaces.get(id))
     return layoutFrame({
       hostNode: new Rect(at, bare),
@@ -215,9 +223,9 @@ export function useFrames(
       ).map((line) => {
         const id = asNodeId(line.externalId)
         const node = db.nodeIdToNode.get(id)
-        const bare = bareSize(id)
+        const bare = sizeOf(id)
         return {
-          size: nodeSize(id, overrides),
+          size: nodeSize(id, overrides, bare),
           // Argument rows are growth, as a visualization is: the lines below return when they close.
           bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
           position: change.places?.get(id) ?? draftPlace(id) ?? node?.framePosition,
