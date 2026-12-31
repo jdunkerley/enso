@@ -32,8 +32,6 @@ This server:
 
 - `ydoc-shared/` — types and the AST module shared with clients.
 - `ydoc-channel/` — thin Yjs transport wrapper used by both sides.
-- `ydoc-inspect/` — dev proxy that dumps all traffic; use it when debugging sync
-  bugs.
 
 ## Source layout
 
@@ -52,8 +50,6 @@ This server:
   engine doesn't parse).
 - `src/nodeHost.ts`, `src/remoteChannelServer.ts`, `src/nodeByteBuffer.ts` — the
   Node host (see "Node host" below).
-- `src/inspect.ts` — developer instrumentation; gated by env vars and used by
-  `ydoc-inspect`.
 
 ## Running
 
@@ -68,7 +64,6 @@ This server:
   host is created once).
 - A hand-started `enso --server` serves no ydoc: start a `NodeYdocHost` beside
   it.
-- Standalone: `pnpm run dev:inspect` runs the server through `ydoc-inspect`.
 
 ## Gotchas
 
