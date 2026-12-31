@@ -4,6 +4,7 @@ import org.apache.commons.io.output.TeeOutputStream
 import org.enso.common.{LanguageInfo, RuntimeOptions}
 import org.enso.interpreter.runtime.`type`.ConstantsGen
 import org.enso.interpreter.test.Metadata
+import org.enso.logger.ObservedMessage
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.debugger.IdExecutionService
 import org.enso.polyglot.runtime.Runtime.Api
@@ -12,6 +13,7 @@ import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.slf4j.LoggerFactory
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -34,9 +36,14 @@ class RuntimeCallSampleTest
 
   /** @param sequential whether commands run one after another; a command can
     *                   interrupt a running execution only when they do not
+    * @param parallelism how many regular jobs run at once; the language
+    *                    server allows one per processor
     */
-  class TestContext(packageName: String, sequential: Boolean = true)
-      extends InstrumentTestContext(packageName) {
+  class TestContext(
+    packageName: String,
+    sequential: Boolean = true,
+    parallelism: Int    = 1
+  ) extends InstrumentTestContext(packageName) {
 
     val out: ByteArrayOutputStream    = new ByteArrayOutputStream()
     val logOut: ByteArrayOutputStream = new ByteArrayOutputStream()
@@ -55,6 +62,7 @@ class RuntimeCallSampleTest
           RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION,
           sequential.toString
         )
+        .option(RuntimeOptions.JOB_PARALLELISM, parallelism.toString)
         .option(RuntimeOptions.ENABLE_PROJECT_SUGGESTIONS, "false")
         .option(RuntimeOptions.ENABLE_PROGRESS_REPORT, "false")
         .option(RuntimeOptions.ENABLE_GLOBAL_SUGGESTIONS, "false")
@@ -74,8 +82,8 @@ class RuntimeCallSampleTest
 
   override protected def beforeEach(): Unit = startContext(sequential = true)
 
-  private def startContext(sequential: Boolean): Unit = {
-    context = new TestContext("Test", sequential)
+  private def startContext(sequential: Boolean, parallelism: Int = 1): Unit = {
+    context = new TestContext("Test", sequential, parallelism)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -114,7 +122,7 @@ class RuntimeCallSampleTest
   ) {
     val code: String     = lf(header + "\nmain =\n" + body + trailer)
     private val metadata = new Metadata
-    val id: Map[String, UUID] = {
+    private val placed: Seq[(String, model.Span, UUID)] = {
       var from = 0
       ids.map { case (name, anchorText, snippet) =>
         val anchor   = lf(anchorText)
@@ -129,14 +137,24 @@ class RuntimeCallSampleTest
           )
         }
         from = anchorAt
-        name -> metadata.addItem(start, text.length)
-      }.toMap
+        (
+          name,
+          model.Span(start, start + text.length),
+          metadata.addItem(start, text.length)
+        )
+      }
     }
+    val id: Map[String, UUID] =
+      placed.map { case (name, _, id) => name -> id }.toMap
+
+    /** Where each id's expression is in [[code]]: the program's id map. */
+    val spans: Seq[(model.Span, UUID)] =
+      placed.map { case (_, span, id) => span -> id }
     val contents: String = metadata.appendToCode(code)
 
     /** The 0-based line and column of the first occurrence of `text`. */
-    def position(text: String): model.Position = {
-      val at     = code.indexOf(lf(text))
+    def position(text: String, offset: Int = 0): model.Position = {
+      val at     = code.indexOf(lf(text)) + offset
       val before = code.substring(0, at)
       model.Position(
         before.count(_ == '\n'),
@@ -4049,9 +4067,9 @@ class RuntimeCallSampleTest
   }
 
   /** Runs a test with latches under the given names, always released. */
-  private def withLatches(names: String*)(
-    body: Map[String, java.util.concurrent.CountDownLatch] => Unit
-  ): Unit = {
+  private def withLatches[T](names: String*)(
+    body: Map[String, java.util.concurrent.CountDownLatch] => T
+  ): T = {
     val latches =
       names.map(n => n -> new java.util.concurrent.CountDownLatch(1)).toMap
     latches.foreach { case (n, l) => System.getProperties.put(n, l) }
@@ -4756,6 +4774,668 @@ class RuntimeCallSampleTest
     val (vis, attached) = attachServed(contextId, program.id("gross"))
     val (_, rest)       = drainFor(contextId)
     visualizationTexts(attached ++ rest, vis) shouldEqual Seq("17")
+  }
+
+  // === One run per change (#1014, #998, #1007) =============================
+
+  /** Holds the next compilation of the main module half way, while it holds
+    * the write compilation lock: the module already has its newly parsed IR,
+    * and no pass has run on it. The compiler's pass manager logs before each
+    * group of passes, on the compiling thread; the first such message of the
+    * module blocks until `body` releases it.
+    *
+    * @param at the compilation stage to hold it at, instead of the first
+    * @param body gets a function that waits until the compilation is held, and
+    *             one that lets it go on
+    */
+  private def withCompilationHeld(at: String = "")(
+    body: (() => Unit, () => Unit) => Unit
+  ): Unit = {
+    val held     = new java.util.concurrent.CountDownLatch(1)
+    val released = new java.util.concurrent.CountDownLatch(1)
+    observing("org.enso.compiler.pass.PassManager") { message =>
+      if (message.startsWith(s"runPassesOnModule[$moduleName@$at")) {
+        held.countDown()
+        released.await(60, java.util.concurrent.TimeUnit.SECONDS)
+        ()
+      }
+    } {
+      try body(
+        () =>
+          held.await(
+            60,
+            java.util.concurrent.TimeUnit.SECONDS
+          ) shouldBe true,
+        () => released.countDown()
+      )
+      finally released.countDown()
+    }
+  }
+
+  /** Runs `body` while `onMessage` gets every message a logger logs, on the
+    * thread that logs it.
+    */
+  private def observing(
+    name: String
+  )(onMessage: String => Unit)(body: => Unit): Unit = {
+    val logger = LoggerFactory.getLogger(name) match {
+      case logger: ch.qos.logback.classic.Logger => logger
+      case other =>
+        fail(s"Expected a logback logger, got ${other.getClass}")
+    }
+    val previousLevel = logger.getLevel
+    val handle = ObservedMessage.observe(
+      logger,
+      { message: ObservedMessage => onMessage(message.getFormattedMessage) }
+    )
+    logger.setLevel(ch.qos.logback.classic.Level.TRACE)
+    try body
+    finally {
+      logger.setLevel(previousLevel)
+      handle.close()
+    }
+  }
+
+  /** Runs `send` and waits until the attaches it sends have found the write
+    * compilation lock taken.
+    */
+  private def awaitAttachesFindCompilationLockTaken(
+    count: Int
+  )(send: => Unit): Unit = {
+    val found = new java.util.concurrent.CountDownLatch(count)
+    observing("org.enso.interpreter.instrument.job.UpsertVisualizationJob") {
+      message =>
+        if (message.startsWith("Could not acquire write compilation lock"))
+          found.countDown()
+    } {
+      send
+      found.await(30, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
+  /** Waits until an attach waits for a compilation to let go of the lock. */
+  private def awaitAttachWaitsForCompilation(): Unit = {
+    def isWaiting: Boolean =
+      Thread.getAllStackTraces.values.stream.anyMatch { stack =>
+        val frames = stack.map(e => s"${e.getClassName}.${e.getMethodName}")
+        frames.exists(_.endsWith("ReentrantReadWriteLock$ReadLock.tryLock")) &&
+        frames.exists(_.contains("UpsertVisualizationJob.runImpl"))
+      }
+    val deadline = System.nanoTime() + 30000000000L
+    while (!isWaiting) {
+      if (System.nanoTime() > deadline) fail("No attach waits for the lock")
+      Thread.sleep(5)
+    }
+  }
+
+  private val jobEngineLogger =
+    "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+
+  /** The program's whole id map, not executed: what the IDE sends when it
+    * writes the nodes' metadata.
+    */
+  private def sendMetadataEdit(
+    program: Program,
+    newIds: Map[UUID, UUID] = Map()
+  ): Unit =
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = false,
+          idMap = Some(
+            model.IdMap(program.spans.toVector.map { case (span, id) =>
+              span -> newIds.getOrElse(id, id)
+            })
+          )
+        )
+      )
+    )
+
+  /** A `fold` of a function of two parameters, written curried, with an id on
+    * the inner lambda too, as the IDE has one on every expression.
+    */
+  private def foldProgram: Program = {
+    val inner  = "item->\n        step = acc + item\n        step * 2"
+    val lambda = s"acc-> $inner"
+    new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    folded = prices.fold 0 $lambda
+         |    folded
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.fold 0 $lambda", s"prices.fold 0 $lambda"),
+        ("lambda", lambda, lambda),
+        ("inner", inner, inner),
+        ("gross", "acc + item", "acc + item"),
+        ("last", "step * 2", "step * 2")
+      )
+    )
+  }
+
+  /** Receives until each visualization has an outcome, then until nothing
+    * comes for two seconds. An outcome that never comes fails the test; one
+    * that takes long on a loaded machine does not.
+    */
+  private def drainWithOutcomes(
+    contextId: UUID,
+    received: ListBuffer[Api.Response],
+    visualizations: UUID*
+  ): Unit = {
+    receiveUntil(received) {
+      visualizations.forall { id =>
+        visualizationTexts(received.toList, id).nonEmpty ||
+        visualizationFailures(received.toList, id).nonEmpty
+      }
+    }
+    received ++= drainFor(contextId)._2
+  }
+
+  private def executionsIn(responses: Seq[Api.Response]): Int =
+    responses.count {
+      case Api.Response(_, Api.ExecutionComplete(_))  => true
+      case Api.Response(_, Api.ExecutionFailed(_, _)) => true
+      case _                                          => false
+    }
+
+  for (
+    (shape, theProgram, value) <- Seq(
+      ("map", () => mapProgram(), "16"),
+      ("fold", () => foldProgram, "33.0")
+    )
+  )
+    it should s"run nothing for body visualizations attached while the module is being compiled (`$shape`)" in {
+      context.close()
+      startContext(sequential = false)
+      val program   = theProgram()
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      sendCallSamples(contextId, program.id("lambda") -> 2)
+      receiveExecution(contextId)
+      furtherRuns(contextId)
+
+      withCompilationHeld() { (awaitHeld, release) =>
+        sendMetadataEdit(program)
+        awaitHeld()
+        var attached = Seq[UUID]()
+        awaitAttachesFindCompilationLockTaken(2) {
+          attached = Seq(
+            sendAttach(contextId, program.id("gross"), "x -> x.to_text"),
+            sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+          )
+        }
+        val inFrame = UUID.randomUUID()
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              inFrame,
+              program.id("gross"),
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame("1"),
+                moduleName
+              )
+            )
+          )
+        )
+        // the attaches look the expression up while the module is half compiled
+        awaitAttachWaitsForCompilation()
+        release()
+        val received = ListBuffer[Api.Response]()
+        drainWithOutcomes(contextId, received, attached :+ inFrame: _*)
+        val rest = received.toList
+        executionsIn(rest) shouldEqual 0
+        attached.foreach(visualizationTexts(rest, _) shouldEqual Seq(value))
+        // refused, as it is when nothing is being compiled
+        visualizationFailures(rest, inFrame) should have size 1
+      }
+    }
+
+  for (
+    (kind, fails, after) <- Seq(
+      ("a call panics", "rate * item", "    total = result.length\n"),
+      (
+        "a call returns a dataflow error",
+        "Panic.catch Any (rate * item) c-> Error.throw c.payload",
+        "    total = result.length\n"
+      ),
+      (
+        "`main` stops before a binding that uses the host",
+        "item",
+        "    Panic.throw \"stop\"\n    total = result.length\n"
+      )
+    )
+  )
+    it should s"run the program once per step when $kind" in {
+      context.close()
+      startContext(sequential = false)
+      val lambda = s"item->\n        gross = item.to_text\n        $fails"
+      val program = new Program(
+        s"""    prices = [12.5, 'n/a', 20]
+           |    rate = 2
+           |    result = prices.map $lambda
+           |$after    rate
+           |""".stripMargin,
+        Seq(
+          ("result", s"prices.map $lambda", s"prices.map $lambda"),
+          ("lambda", lambda, lambda),
+          ("gross", "item.to_text", "item.to_text"),
+          ("last", s"        $fails\n", fails),
+          ("total", "result.length", "result.length")
+        )
+      )
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      val lambdaId = program.id("lambda")
+      for ((call, text) <- Seq(1 -> "12.5", 2 -> "n/a", 1 -> "12.5")) {
+        sendCallSamples(contextId, lambdaId -> call)
+        val received = ListBuffer[Api.Response]()
+        receiveUntil(received)(sampleUpdates(received.toList).nonEmpty)
+        // the IDE replaces the body's slots when the answer arrives ...
+        val early = Seq("gross", "gross", "last", "last").map(name =>
+          sendAttach(contextId, program.id(name), "x -> x.to_text")
+        )
+        drainWithOutcomes(contextId, received, early: _*)
+        // ... and attaches more when it has their data
+        val late =
+          sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+        drainWithOutcomes(contextId, received, late)
+        val all = received.toList
+        withClue(s"call $call: ") {
+          executionsIn(all) shouldEqual 1
+          (early.take(2) :+ late).foreach(
+            visualizationTexts(all, _) shouldEqual Seq(text)
+          )
+          early.drop(2).foreach { id =>
+            (visualizationTexts(all, id) ++
+            visualizationFailures(all, id)) should have size 1
+          }
+        }
+      }
+    }
+
+  it should "run a body visualization again after an edit outside the lambda that ends a panic" in {
+    val lambda = "item->\n        gross = item.to_text\n        rate * item"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 'a'
+         |    result = prices.map $lambda
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("rate", "rate = 'a'", "'a'"),
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item.to_text", "item.to_text"),
+        ("last", "rate * item", "rate * item")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val first = setCallSamples(contextId, program.id("lambda") -> 1)
+    briefs(first).map(_.failedCalls) shouldEqual Seq(1)
+    val last           = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val (runs, before) = drainFor(contextId)
+    runs shouldEqual 0
+    (visualizationTexts(before, last) ++
+    visualizationFailures(before, last)) should have size 1
+
+    // as long as the old text, so that the ids stay in place
+    editFile(program.position("'a'"), program.position("'a'", 3), "2.0")
+    val edited    = receiveExecution(contextId)
+    val (_, rest) = drainFor(contextId)
+    visualizationTexts(edited ++ rest, last) shouldEqual Seq("25.0")
+    executionsIn(edited ++ rest) shouldEqual 1
+  }
+
+  // the language server lets as many jobs run at once as there are processors
+  for {
+    shape       <- Seq("map", "fold")
+    parallelism <- Seq(1, 8)
+  } {
+    it should s"run once for an edit that adds a body expression a visualization is attached to at once (`$shape`, $parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = if (shape == "map") mapProgram() else foldProgram
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      sendCallSamples(contextId, program.id("lambda") -> 2)
+      receiveExecution(contextId)
+      furtherRuns(contextId)
+
+      val before  = if (shape == "map") "gross + 1" else "step * 2"
+      val source  = if (shape == "map") "gross" else "step"
+      val line    = s"node1 = $source.to_text\n        "
+      val at      = program.code.indexOf(before)
+      val addedId = UUID.randomUUID()
+      // the id map after the edit: what holds the new line grows, what follows
+      // it moves
+      val spans = program.spans.map { case (span, id) =>
+        val start =
+          if (span.start >= at) span.start + line.length else span.start
+        val end = if (span.end > at) span.end + line.length else span.end
+        model.Span(start, end) -> id
+      } :+ {
+        val start = at + "node1 = ".length
+        model.Span(start, start + s"$source.to_text".length) -> addedId
+      }
+      withCompilationHeld() { (awaitHeld, release) =>
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              context.pkg.mainFile,
+              Seq(
+                model.TextEdit(
+                  model
+                    .Range(program.position(before), program.position(before)),
+                  line
+                )
+              ),
+              execute = true,
+              idMap   = Some(model.IdMap(spans.toVector))
+            )
+          )
+        )
+        awaitHeld()
+        var attached: UUID = null
+        awaitAttachesFindCompilationLockTaken(1) {
+          attached = sendAttach(contextId, addedId, "x -> x.to_text")
+        }
+        awaitAttachWaitsForCompilation()
+        // the nodes' metadata, as the IDE writes it after the edit
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              context.pkg.mainFile,
+              Seq(),
+              execute = false,
+              idMap   = Some(model.IdMap(spans.toVector))
+            )
+          )
+        )
+        release()
+        val received = ListBuffer[Api.Response]()
+        receiveUntil(received)(sampleUpdates(received.toList).nonEmpty)
+        // the IDE asks for the new node's data once the sample has its value
+        val later = sendAttach(contextId, addedId, "x -> x.to_text")
+        drainWithOutcomes(contextId, received, attached, later)
+        val all = received.toList
+        withClue(s"$shape: ") {
+          Seq(attached, later).foreach { id =>
+            visualizationTexts(all, id) shouldEqual Seq(
+              if (shape == "map") "16" else "33.0"
+            )
+          }
+          executionsIn(all) shouldEqual 1
+        }
+      }
+    }
+  }
+
+  // === When it is not certain that a sample is current (#1043 review) =======
+
+  // the host's new id was never invalidated, but nothing is known of it either
+  it should "run for a body visualization once the host has another id" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    sendMetadataEdit(program, Map(program.id("result") -> UUID.randomUUID()))
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("gross"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    executionsIn(received.toList) shouldEqual 1
+    visualizationTexts(received.toList, vis) shouldEqual Seq("16")
+  }
+
+  // the environment is of the whole runtime: whichever context changes it, a
+  // value computed in the old one is not shown as one of the new; a panic
+  // leaves no value to tell by
+  for (
+    (kind, off, failed) <- Seq(
+      ("a host that failed", "Panic.throw \"off\"", 1),
+      ("a host that succeeded", "0", 0)
+    )
+  )
+    it should s"run for a body visualization after another context changed the execution environment ($kind)" in {
+      val last   = s"if Output.is_enabled then item else $off"
+      val lambda = s"item->\n        gross = item.to_text\n        $last"
+      val program = new Program(
+        s"""    prices = [12.5, 8, 20]
+           |    result = prices.map $lambda
+           |    prices
+           |""".stripMargin,
+        Seq(
+          ("result", s"prices.map $lambda", s"prices.map $lambda"),
+          ("lambda", lambda, lambda),
+          ("last", last, last)
+        ),
+        header =
+          "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\n"
+      )
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      briefs(setCallSamples(contextId, program.id("lambda") -> 1)) shouldEqual
+      Seq(
+        if (failed == 1) sampled(program.id("lambda"), 1, 1, 1, Some(1))
+        else sampled(program.id("lambda"), 1, 3)
+      )
+      furtherRuns(contextId)
+
+      val other = UUID.randomUUID()
+      createAndPush(other)
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.SetExecutionEnvironmentRequest(
+            other,
+            Api.ExecutionEnvironment.Live()
+          )
+        )
+      )
+      receiveExecution(other)
+      furtherRuns(contextId) shouldEqual 0
+
+      val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+      val received = ListBuffer[Api.Response]()
+      drainWithOutcomes(contextId, received, vis)
+      visualizationTexts(received.toList, vis) shouldEqual Seq("12.5")
+      visualizationFailures(received.toList, vis) shouldBe empty
+    }
+
+  // === Every attach ends in an outcome or a run =============================
+
+  it should "answer a body visualization that waited in vain for a long compilation" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda =
+      "item->\n        gross = item * 2\n        Panic.throw \"stop\"\n        gross + 1"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    result = prices.map $lambda
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("gross", "item * 2", "item * 2"),
+        ("last", "gross + 1", "gross + 1")
+      )
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 1)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    // late in the compilation, the module's IR says all a look-up asks for
+    withCompilationHeld("AFTER_STATIC_PASSES") { (awaitHeld, release) =>
+      sendMetadataEdit(program)
+      awaitHeld()
+      val gaveUp    = new java.util.concurrent.CountDownLatch(1)
+      var vis: UUID = null
+      observing(jobEngineLogger) { message =>
+        if (
+          message.startsWith("Job UpsertVisualizationJob") &&
+          message.contains("finished in")
+        ) gaveUp.countDown()
+      } {
+        awaitAttachesFindCompilationLockTaken(1) {
+          vis = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+        }
+        awaitAttachWaitsForCompilation()
+        gaveUp.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+      }
+      release()
+      val received = ListBuffer[Api.Response]()
+      drainWithOutcomes(contextId, received, vis)
+      visualizationFailures(received.toList, vis) should have size 1
+    }
+  }
+
+  // a run asked for together with the compilation can overtake it when more
+  // than one job runs at once: it shows the old value, and the compilation then
+  // drops the sample, with no run to come
+  it should "ask for the run of a new value only when it is compiled" in {
+    context.close()
+    startContext(sequential = false, parallelism = 2)
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    val isRunAsked = new java.util.concurrent.atomic.AtomicBoolean()
+    withCompilationHeld() { (awaitHeld, release) =>
+      val commandEnded = new java.util.concurrent.CountDownLatch(1)
+      observing(jobEngineLogger) { message =>
+        if (message.startsWith("Submitting job: ExecuteJob")) {
+          isRunAsked.set(true)
+        }
+      } {
+        observing("org.enso.interpreter.instrument.command.Command") {
+          message =>
+            if (
+              message.contains("SetExpressionValueCmd") &&
+              message.endsWith("finished.")
+            ) commandEnded.countDown()
+        } {
+          context.send(
+            Api.Request(
+              Api.SetExpressionValueNotification(
+                context.pkg.mainFile,
+                Seq(
+                  model.TextEdit(
+                    model.Range(
+                      program.position("gross + 1", 8),
+                      program.position("gross + 1", 9)
+                    ),
+                    "5"
+                  )
+                ),
+                UUID.randomUUID(),
+                "5"
+              )
+            )
+          )
+          awaitHeld()
+          commandEnded.await(
+            60,
+            java.util.concurrent.TimeUnit.SECONDS
+          ) shouldBe true
+        }
+        isRunAsked.get shouldBe false
+      }
+      release()
+    }
+    receiveExecution(contextId)
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("21")
+    executionsIn(received.toList) shouldEqual 0
+  }
+
+  it should "answer a visualization of a body expression that only the metadata gave an id" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    val newId = UUID.randomUUID()
+    sendMetadataEdit(program, Map(program.id("last") -> newId))
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, newId, "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("17")
+    executionsIn(received.toList) shouldEqual 1
+  }
+
+  it should "ask for no run for an InFrame attach whose context goes while it waits" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    sendCallSamples(contextId, program.id("lambda") -> 2)
+    receiveExecution(contextId)
+    furtherRuns(contextId)
+
+    val failures = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+    observing("org.enso.interpreter.instrument.execution.JobExecutionEngine") {
+      message =>
+        if (message.startsWith("Error executing")) {
+          val _ = failures.add(message)
+        }
+    } {
+      withCompilationHeld() { (awaitHeld, release) =>
+        sendMetadataEdit(program)
+        awaitHeld()
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              UUID.randomUUID(),
+              program.id("result"),
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame("1"),
+                moduleName
+              )
+            )
+          )
+        )
+        awaitAttachWaitsForCompilation()
+        val requestId = UUID.randomUUID()
+        context.send(
+          Api.Request(requestId, Api.DestroyContextRequest(contextId))
+        )
+        val received = ListBuffer[Api.Response]()
+        receiveUntil(received)(
+          received.contains(
+            Api.Response(requestId, Api.DestroyContextResponse(contextId))
+          )
+        )
+        release()
+        executionsIn(drainFor(contextId)._2) shouldEqual 0
+      }
+    }
+    failures.toArray.toSeq shouldBe empty
   }
 
   // === Benchmark ===========================================================
