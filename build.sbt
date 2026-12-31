@@ -2905,9 +2905,16 @@ lazy val `runtime-integration-tests` =
       },
       Test / addOpens := {
         val compilerModName = (`runtime-compiler` / javaModuleName).value
-        // In the tests, we access a private field of org.enso.compiler.pass.PassManager via reflection.
+        // the name in its module-info.java: the project has no `javaModuleName`
+        val idExecutionModName = "org.enso.runtime.instrument.id.execution"
+        // In the tests, we access a private field of org.enso.compiler.pass.PassManager via reflection,
+        // and one of the event node factory of IdExecutionInstrument (IdExecutionTimeTest).
         Map(
           compilerModName + "/org.enso.compiler.pass" -> Seq(
+            (`runtime` / javaModuleName).value,
+            "ALL-UNNAMED"
+          ),
+          idExecutionModName + "/org.enso.interpreter.instrument.id.execution" -> Seq(
             (`runtime` / javaModuleName).value,
             "ALL-UNNAMED"
           )

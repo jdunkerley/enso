@@ -150,6 +150,7 @@ public class MethodProcessor
           "org.enso.interpreter.runtime.callable.function.FunctionSchema",
           "org.enso.interpreter.runtime.EnsoContext",
           "org.enso.interpreter.runtime.builtin.Builtins",
+          "org.enso.interpreter.runtime.control.TailCallException",
           "org.enso.interpreter.runtime.data.hash.EnsoHashMap",
           "org.enso.interpreter.runtime.data.hash.HashMapInsertNode",
           "org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode",
@@ -312,7 +313,7 @@ public class MethodProcessor
       out.println("    if (argCtx.getReturnValue() != null) return argCtx.getReturnValue();");
       out.println("    Object result;");
       var executeCall = "bodyNode.execute(" + String.join(", ", callArgNames) + ")";
-      out.println(wrapInTryCatch("result = " + executeCall + ";", 4));
+      out.println(wrapInTryCatch("result = " + executeCall + ";", 4, warningsPossible));
       if (warningsPossible) {
         out.println("    if (argCtx.hasWarnings()) {");
         out.println("      return argNodes[0].processWarnings(frame, result, argCtx);");
@@ -386,7 +387,7 @@ public class MethodProcessor
     }
   }
 
-  private String wrapInTryCatch(String statement, int indent) {
+  private String wrapInTryCatch(String statement, int indent, boolean warningsPossible) {
     var indentStr = " ".repeat(indent);
     var sb = new StringBuilder();
     sb.append(indentStr).append("try {").append("\n");
@@ -406,6 +407,10 @@ public class MethodProcessor
                 + " + unsupSpecEx.getMessage());")
         .append("\n");
     sb.append(indentStr).append("  throw new PanicException(unimplErr, bodyNode);").append("\n");
+    if (warningsPossible) {
+      sb.append(indentStr).append("} catch (TailCallException tailCall) {").append("\n");
+      sb.append(indentStr).append("  throw argCtx.addWarningsTo(tailCall);").append("\n");
+    }
     sb.append(indentStr).append("}").append("\n");
     return sb.toString();
   }

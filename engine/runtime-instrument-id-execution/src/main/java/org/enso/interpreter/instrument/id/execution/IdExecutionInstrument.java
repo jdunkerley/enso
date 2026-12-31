@@ -21,8 +21,10 @@ import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -84,6 +86,66 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     // run to the next; its nodes then observe only the thread of the run that uses it
     private final boolean kept;
     private volatile Thread owner;
+
+    /* Note [Where The Enter Times Are Kept]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The execution time of an expression is counted from when it was entered.
+     * That time cannot be a field of the event node:
+     *
+     * - In a recursion the expression is entered again before it returns.
+     * - Truffle makes new event nodes for an expression whose code changes, also
+     *   while it runs. The first call of a function with a warning does that
+     *   (InvokeCallableNode inserts the node that makes the call), and the new
+     *   event node, which reports the value, was never entered.
+     * - Several threads can be in one expression.
+     *
+     * So the binding keeps a stack of the entered expressions for each thread.
+     * An expression is taken off it however it is left: with a value, a panic, a
+     * tail call that goes on to the caller's loop, or an exception that is none of
+     * the guest's, such as a thread interrupt or a StackOverflowError. Truffle
+     * tells no event node of a ThreadDeath, which cancels a context; what it
+     * leaves on the stack goes when an outer expression returns, when the session
+     * stops (Note [A Sampling Session Keeps Both Bindings]), or with the binding.
+     *
+     * The stacks belong to the binding and are found by thread. In a ThreadLocal
+     * they would belong to the thread, a worker that outlives the run, and what
+     * a cancelled run left there would keep the whole run in memory: an entry
+     * leads to its node, and from there to the binding and its callbacks.
+     */
+    private record Entered(Node node, long time) {}
+
+    private final Map<Thread, ArrayDeque<Entered>> entered = new ConcurrentHashMap<>();
+
+    @CompilerDirectives.TruffleBoundary
+    private void enter(Node node) {
+      entered
+          .computeIfAbsent(Thread.currentThread(), t -> new ArrayDeque<>())
+          .push(new Entered(node, timer.getTime()));
+    }
+
+    /**
+     * Takes an expression, and what is left above it, off the stack of the entered ones.
+     *
+     * @param node the expression
+     * @return its entry, or {@code null} if it was not entered
+     */
+    @CompilerDirectives.TruffleBoundary
+    private Entered leave(Node node) {
+      var stack = entered.get(Thread.currentThread());
+      if (stack == null) {
+        return null;
+      }
+      for (var entry : stack) {
+        if (entry.node() == node) {
+          while (stack.pop() != entry) {}
+          if (stack.isEmpty()) {
+            entered.remove(Thread.currentThread());
+          }
+          return entry;
+        }
+      }
+      return null;
+    }
 
     /** A tail call that a node runs in place (Note [An Identified Tail Call Runs In Place]). */
     private record RunningTailCall(ExecutionEventNode node, Thread thread) {}
@@ -213,7 +275,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private class IdExecutionEventNode extends ExecutionEventNode {
 
       private final EventContext context;
-      private long nanoTimeElapsed = 0;
 
       /**
        * Creates a new event node for instrumentation.
@@ -242,7 +303,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           throw context.createUnwind(result);
         }
         setExecutionEnvironment(info);
-        nanoTimeElapsed = timer.getTime();
+        enter(context.getInstrumentedNode());
       }
 
       /**
@@ -257,11 +318,13 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isOtherRun()) {
           return;
         }
-        nanoTimeElapsed = timer.getTime() - nanoTimeElapsed;
+        var leaveTime = timer.getTime();
         if (!isTopFrame(entryCallTarget)) {
           return;
         }
         Node node = context.getInstrumentedNode();
+        var entry = leave(node);
+        var elapsedTime = entry == null ? -1 : leaveTime - entry.time();
 
         if (node instanceof FunctionCallInstrumentationNode functionCallInstrumentationNode
             && result instanceof FunctionCallInstrumentationNode.FunctionCall) {
@@ -269,7 +332,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
               new NodeInfo(
                   functionCallInstrumentationNode.getId(),
                   result,
-                  nanoTimeElapsed,
+                  elapsedTime,
                   frame == null ? null : frame.materialize(),
                   node);
           Object cachedResult = callbacks.onFunctionReturn(info);
@@ -282,7 +345,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
               new NodeInfo(
                   expressionNode.getId(),
                   result,
-                  nanoTimeElapsed,
+                  elapsedTime,
                   frame == null ? null : frame.materialize(),
                   node);
           callbacks.updateCachedResult(info);
@@ -316,6 +379,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           onReturnValue(frame, exception);
         } else if (exception instanceof AbstractTruffleException ex) {
           onReturnValue(frame, new PanicSentinel(ex, context.getInstrumentedNode()));
+        } else if (!(exception instanceof ThreadDeath) && isTopFrame(entryCallTarget)) {
+          // An exception that is none of the guest's, such as a thread interrupt. The ThreadDeath
+          // that comes here is Truffle's unwind of a value from the cache: `onEnter` threw it
+          // before the expression was entered.
+          leave(context.getInstrumentedNode());
         }
       }
 
@@ -371,11 +439,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       @CompilerDirectives.TruffleBoundary
       private void onTailCall(MaterializedFrame frame, TailCallException tailCall) {
         var running = new RunningTailCall(this, Thread.currentThread());
-        if (runningTailCalls.contains(running) || !isTopFrame(entryCallTarget)) {
+        if (!isTopFrame(entryCallTarget)) {
           return;
         }
-        // a recursive evaluation of the expression overwrites it
-        var enterTime = nanoTimeElapsed;
+        if (runningTailCalls.contains(running)) {
+          // the expression is left, with nothing to report
+          leave(context.getInstrumentedNode());
+          return;
+        }
         Object result;
         runningTailCalls.add(running);
         try {
@@ -384,9 +455,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           result = sentinel;
         } catch (AbstractTruffleException ex) {
           result = new PanicSentinel(ex, context.getInstrumentedNode());
+        } catch (Throwable ex) {
+          leave(context.getInstrumentedNode());
+          throw ex;
         } finally {
           runningTailCalls.remove(running);
-          nanoTimeElapsed = enterTime;
         }
         try {
           onReturnValue(frame, result);
@@ -625,6 +698,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         counters.owner = null;
         counters.listener = null;
         callbacks.current = NO_CALLBACKS;
+        // what a cancelled run left (Note [Where The Enter Times Are Kept])
+        factory.entered.clear();
         if (closed) {
           dispose();
         }
