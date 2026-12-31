@@ -204,8 +204,8 @@ export interface CachedAppearance {
   icon?: string
   /**
    * The size of the node with nothing open on it, in whole scene px, for the layout of the graph
-   * until the node is measured. Nothing writes this or `openSize` yet
-   * (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`).
+   * until the node is measured. Written of open and pushed nodes, with the graph store's option
+   * `savesHomes` only, which is off (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`).
    */
   bareSize?: CachedSize
   /** The size of the node with what is open on it: its visualization, its function frame. */

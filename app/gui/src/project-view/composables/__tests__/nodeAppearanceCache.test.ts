@@ -1,6 +1,7 @@
 import {
   appearanceToCache,
   appearanceToWrite,
+  sizesToWrite,
   type AppearanceInput,
 } from '@/composables/nodeAppearanceCache'
 import { DEFAULT_ICON } from '@/util/getIconName'
@@ -164,4 +165,19 @@ test('a changed local appearance that is already stored is not written again', (
 test('the computed appearance does not depend on what is stored, bar an overridden colour', () => {
   expect(appearanceToCache({ ...computedNode, stored: { ...mine } })).toEqual(mine)
   expect(appearanceToCache({ ...computedNode, stored: theirs })).toEqual(mine)
+})
+
+test('a size is written when it is the first or a changed one, and removed only when it was computed', () => {
+  const [mine, theirs] = [
+    { bareSize: { width: 100, height: 32 } },
+    { bareSize: { width: 105, height: 32 } },
+  ]
+  expect(sizesToWrite(mine, undefined, undefined)).toBe(true)
+  expect(sizesToWrite(mine, undefined, theirs)).toBe(true)
+  expect(sizesToWrite(mine, theirs, mine)).toBe(false)
+  expect(sizesToWrite(mine, mine, theirs)).toBe(false)
+  expect(sizesToWrite({ ...mine, openSize: { width: 200, height: 300 } }, mine, mine)).toBe(true)
+  expect(sizesToWrite({}, mine, mine)).toBe(true)
+  // The project was opened with it: another client may have the node pushed.
+  expect(sizesToWrite({}, undefined, mine)).toBe(false)
 })

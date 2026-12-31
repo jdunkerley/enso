@@ -56,12 +56,14 @@ export const [providePersisted, usePersisted] = createContextStore(
     }
 
     const visible = injectVisibility()
-    const visibleAreasReady = computed(() =>
-      visibleAreasAreReady(
-        graphStore.db.nodeIdToNode.size,
-        graphStore.openFrames.size,
-        graphStore.visibleNodeAreas,
-      ),
+    const visibleAreasReady = computed(
+      () =>
+        graphStore.areSizesKnown &&
+        visibleAreasAreReady(
+          graphStore.db.nodeIdToNode.size,
+          graphStore.openFrames.size,
+          graphStore.visibleNodeAreas,
+        ),
     )
 
     // Client graph state needs to be stored separately for:
@@ -85,6 +87,15 @@ export const [providePersisted, usePersisted] = createContextStore(
       },
       async restoreState(restored, abort) {
         if (restored) {
+          if (!graphStore.areSizesKnown) {
+            // Nodes may be drawn elsewhere until then. If the view is moved meanwhile, it stays.
+            const { x, y } = graphNavigator.targetLeftTop
+            const scale = graphNavigator.targetScale
+            await until(() => graphStore.areSizesKnown).toBe(true)
+            const now = graphNavigator.targetLeftTop
+            const isMoved = now.x !== x || now.y !== y || graphNavigator.targetScale !== scale
+            if (abort.aborted || isMoved) return
+          }
           const pos = new Vec2(restored.x ?? 0, restored.y ?? 0)
           const scale = restored.s ?? 1
           graphNavigator.setPosAndScale(pos, scale)

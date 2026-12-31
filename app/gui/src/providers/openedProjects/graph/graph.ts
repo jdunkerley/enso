@@ -43,6 +43,7 @@ import {
 } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   useNodePlaces,
+  type CachedSizes,
   type PlacesChange,
   type PlacesEdit,
   type PlacesNode,
@@ -88,6 +89,7 @@ import {
   reactive,
   ref,
   shallowReactive,
+  shallowRef,
   toRef,
   watch,
   watchEffect,
@@ -386,6 +388,8 @@ export function createGraphStore(
 
   const watchContext = useWatchContext()
 
+  /** The method whose nodes are in the graph database: after a change of the method, not yet its own. */
+  const nodesOfMethod = shallowRef<AstId>()
   const afterUpdate: (() => void)[] = []
 
   /** `func` callback will be executed once after next call to `updateNodes`. */
@@ -396,6 +400,7 @@ export function createGraphStore(
   watchEffect(() => {
     if (!methodAst.value.ok) return
     db.updateNodes(methodAst.value.value, watchContext)
+    nodesOfMethod.value = methodAst.value.value.id
     for (const cb of afterUpdate) {
       cb()
     }
@@ -907,6 +912,10 @@ export function createGraphStore(
     firstPositions(places: ReadonlyMap<NodeId, Vec2>): ReadonlyMap<NodeId, NodePositionMetadata>
     /** Whether the layout can be edited: see `useNodePlaces`' `isReady`. */
     isReady: Readonly<Ref<boolean>>
+    /** The sizes to save of each node ({@link setNodeCachedAppearances}); `undefined`: none now. */
+    sizesToCache: Readonly<Ref<ReadonlyMap<NodeId, CachedSizes> | undefined>>
+    /** Whether every node of the method has a size, a measured or a saved one. */
+    areSizesKnown: Readonly<Ref<boolean>>
     frameRelayout: Pick<ReturnType<typeof useFrameRelayout>, 'expectLayout'>
     rowsRelayout: Pick<ReturnType<typeof useRowsRelayout>, 'begin' | 'record'>
   }
@@ -1083,6 +1092,8 @@ export function createGraphStore(
       savedPlaceOf: (id) => db.placeOf(id),
       firstPositions: (places) => new Map(Array.from(places, ([id, place]) => [id, place.xy()])),
       isReady: ref(true),
+      sizesToCache: shallowRef(),
+      areSizesKnown: ref(true),
       frameRelayout,
       rowsRelayout,
     }
@@ -1104,6 +1115,7 @@ export function createGraphStore(
           const node = db.nodeIdToNode.get(lineId)
           return [lineId, node?.vis, node?.framePosition]
         })
+        const isMeasured = bareSizeOf(id) != null && (!frame || frames.isMeasured(id))
         yield {
           id,
           home,
@@ -1112,7 +1124,9 @@ export function createGraphStore(
           vis,
           frame: frame && frames.frameExtent(id, undefined, { withoutDrafts: true }),
           draftFrame: frame && frames.hasDrafts(id, frame) ? frames.frameExtent(id) : undefined,
-          isMeasured: bareSizeOf(id) != null && (!frame || frames.isMeasured(id)),
+          isMeasured,
+          // (Not read otherwise: what is written there lays nothing out again.)
+          cached: isMeasured ? undefined : node.cachedAppearance,
           fixed: node.type === 'input',
           savedSize: JSON.stringify([
             [vis?.visible, vis?.width, vis?.height, argumentRows],
@@ -1262,6 +1276,11 @@ export function createGraphStore(
         )
       },
       isReady: places.isReady,
+      sizesToCache: places.sizes,
+      areSizesKnown: computed(() => {
+        const method = methodAst.value
+        return method.ok && nodesOfMethod.value === method.value.id && places.areSizesKnown.value
+      }),
       // A frame that is measured, or grows, makes room by that: there is nothing to lay out.
       frameRelayout: { expectLayout() {} },
       // Likewise rows, whose size is not counted as open yet: step 9c.
@@ -1446,18 +1465,25 @@ export function createGraphStore(
 
   /**
    * Save nodes' computed appearance in their metadata. This is derived data, so it is written off
-   * the undo stack. A saved size that an appearance does not have stays.
+   * the undo stack. `sizes` are saved with it, and are apart from it: a node that is in only one of
+   * the two keeps what is saved of the other.
    */
-  function setNodeCachedAppearances(appearances: ReadonlyMap<NodeId, CachedAppearance>) {
+  function setNodeCachedAppearances(
+    appearances: ReadonlyMap<NodeId, CachedAppearance>,
+    sizes: ReadonlyMap<NodeId, CachedSizes> = new Map(),
+  ) {
     module.batchEdits(() => {
-      for (const [nodeId, appearance] of appearances) {
+      for (const nodeId of new Set([...appearances.keys(), ...sizes.keys()])) {
         const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-        const { bareSize, openSize } = metadata?.get('cachedAppearance') ?? {}
-        metadata?.set('cachedAppearance', {
-          ...(bareSize ? { bareSize } : {}),
-          ...(openSize ? { openSize } : {}),
-          ...appearance,
-        })
+        const { bareSize, openSize, ...look } = metadata?.get('cachedAppearance') ?? {}
+        const size = sizes.get(nodeId) ?? { bareSize, openSize }
+        const cached = {
+          ...(size.bareSize ? { bareSize: size.bareSize } : {}),
+          ...(size.openSize ? { openSize: size.openSize } : {}),
+          ...(appearances.get(nodeId) ?? look),
+        }
+        const isEmpty = !appearances.has(nodeId) && Object.keys(cached).length === 0
+        metadata?.set('cachedAppearance', isEmpty ? undefined : cached)
       }
     }, 'local:derivedMetadata')
   }
@@ -2495,6 +2521,8 @@ export function createGraphStore(
     frameOutputEdges: frames.outputEdges,
     editLayout,
     isLayoutReady: layoutRules.isReady,
+    sizesToCache: layoutRules.sizesToCache,
+    areSizesKnown: layoutRules.areSizesKnown,
     updateNodeRect,
     updateNodeOutputAnim,
     addPortInstance,

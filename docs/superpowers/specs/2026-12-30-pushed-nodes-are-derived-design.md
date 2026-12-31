@@ -300,9 +300,11 @@ is measured. The saved view and the first fit wait until every node has a size,
 measured or cached. With no cache, nodes can jump once when the sizes arrive. A
 client writes a size only when its **own** value has changed since it last
 computed it, as it does for the cached colour; so two clients that measure
-differently do not write in turn. A size goes when the node is neither open nor
-pushed. A frame's size is computed without its host's place (today `layoutOf`
-takes both).
+differently do not write in turn. Sizes are written once they have stayed the
+same for a second: nodes grow while their widgets fill in, and a project that is
+only opened must not change its file. None are written of a method that is still
+saved with places. A size goes when the node is neither open nor pushed. A
+frame's size is computed without its host's place (today `layoutOf` takes both).
 
 ## Files
 
