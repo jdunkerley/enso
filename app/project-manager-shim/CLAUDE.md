@@ -1122,13 +1122,15 @@ new one as an alias (`will not add file alias`). So (#641):
 - `commit` skips paths with nothing tracked (no `HEAD`, not staged) and no
   changes on disk.
 - **A save never stages in the user's index.** `commitIn` copies the index
-  (`copyIndex` keeps its time, so git does not reread every file), adds the
-  project's paths in the copy, resets every other path there to `HEAD`, and
-  commits the copy's tree. The copy starts as the index is, not as `HEAD`, so
-  that what only the index says (a file added despite an ignore rule, one taken
-  out of git, a staged mode) is saved as told. A save cut off or failing before
-  the commit leaves nothing staged. It is not committed while another git holds
-  the index (`assertIndexFree`).
+  (`copyIndex` gives the copy the second the index was written in, so git does
+  not reread every file; never a later time, such as the rounded `stat().mtime`,
+  or git takes an edit of that second for unchanged), adds the project's paths
+  in the copy, resets every other path there to `HEAD`, and commits the copy's
+  tree. The copy starts as the index is, not as `HEAD`, so that what only the
+  index says (a file added despite an ignore rule, one taken out of git, a
+  staged mode) is saved as told. A save cut off or failing before the commit
+  leaves nothing staged. It is not committed while another git holds the index
+  (`assertIndexFree`).
 - The check for what is staged and the version are made from one copy of the
   index, so what is staged after it was taken stays the user's. Every call on a
   temporary index writes it whole (`ON_ANOTHER_INDEX` in `git.ts`): with
