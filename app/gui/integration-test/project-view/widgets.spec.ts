@@ -2642,6 +2642,8 @@ test.describe('Kind picker', () => {
     const method = unionMethod('int_nothing', `${INTEGER} | ${NOTHING}`)
     const node = await kindNode(editorPage, page, 'intn', method)
     await select(page, node)
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
     await expectModClickEditsNode(page, changeKind(node, 'Integer'), 'Data.int_nothing')
   })
 
