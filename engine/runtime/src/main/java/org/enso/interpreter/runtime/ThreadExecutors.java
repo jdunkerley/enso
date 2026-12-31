@@ -6,6 +6,8 @@ import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.TruffleSafepoint;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.*;
@@ -15,6 +17,9 @@ import java.util.logging.Level;
 
 /** Internal holder of all threads associated with {@link EnsoContext}. */
 final class ThreadExecutors {
+  /** How long a closing thread waits between two safepoints. */
+  private static final Duration POLL_INTERVAL = Duration.ofMillis(50);
+
   private final TruffleLogger logger;
   private final Env env;
   private final Map<ExecutorService, String> pools =
@@ -47,21 +52,88 @@ final class ThreadExecutors {
     return s;
   }
 
+  /* Note [Closing Lets Safepoints Pass]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The thread that closes a context waits, in the context, for the guest
+   * threads to end. A guest thread can itself be waiting for every thread in the
+   * context to reach a safepoint: Truffle does that when a language is used for
+   * the first time in a context with more than one thread, as the first look-up
+   * of a Java class does. With a plain `join` or `awaitTermination` the two
+   * waited for each other for ever (#1096). So a closing thread waits for guest
+   * threads through `waitFor`, which polls a safepoint between short waits.
+   *
+   * What runs at such a safepoint, and the guest threads meanwhile, can register
+   * a pool or a thread. So no wait holds the lock of `pools` or `threads`: each
+   * goes over a snapshot.
+   */
+
   public void shutdown() {
-    synchronized (pools) {
-      shutdownPools();
-    }
+    shutdownPools();
+    List<Thread> toJoin;
     synchronized (threads) {
-      for (var t : threads.keySet()) {
-        try {
-          // wait for threads, but don't deadlock
-          if (waitFor(t::join, Duration.ofSeconds(10))) {
-            continue;
-          }
-        } catch (InterruptedException ex) {
-          logger.log(Level.FINEST, null, ex);
+      toJoin = List.copyOf(threads.keySet());
+    }
+    for (var t : toJoin) {
+      try {
+        // wait for threads, but don't deadlock
+        if (waitFor(t::join, Duration.ofSeconds(10))) {
+          continue;
         }
-        logger.log(Level.WARNING, "Cannot shutdown {0} thread", t.getName());
+      } catch (InterruptedException ex) {
+        logger.log(Level.FINEST, null, ex);
+      }
+      logger.log(Level.WARNING, "Cannot shutdown {0} thread", t.getName());
+    }
+  }
+
+  private void shutdownPools() {
+    Map<ExecutorService, String> toShutdown;
+    synchronized (pools) {
+      toShutdown = new HashMap<>(pools);
+    }
+    for (var next : toShutdown.entrySet()) {
+      var p = next.getKey();
+      p.shutdown();
+      boolean success;
+      try {
+        success =
+            waitFor(
+                step -> p.awaitTermination(step.toNanos(), TimeUnit.NANOSECONDS),
+                Duration.ofSeconds(10));
+      } catch (InterruptedException ex) {
+        success = false;
+      }
+      if (!success) {
+        logger.log(Level.WARNING, "Cannot shutdown {0} thread pool", next.getValue());
+      }
+    }
+  }
+
+  /** A wait that says whether what it waited for has come in the given time. */
+  interface TimedWait {
+    boolean waitFor(Duration time) throws InterruptedException;
+  }
+
+  /**
+   * Waits on a thread that closes the context, and lets safepoints pass meanwhile (Note [Closing
+   * Lets Safepoints Pass]). Every caller has entered the context; on a thread that has not, there
+   * is no safepoint to poll, and this only waits.
+   *
+   * @param wait waits for one short step
+   * @param limit how long to wait in all
+   * @return whether what it waited for has come
+   */
+  static boolean waitFor(TimedWait wait, Duration limit) throws InterruptedException {
+    var start = System.nanoTime();
+    while (true) {
+      TruffleSafepoint.poll(null);
+      var left = limit.minusNanos(System.nanoTime() - start);
+      var isLast = left.compareTo(POLL_INTERVAL) <= 0;
+      if (wait.waitFor(isLast ? left : POLL_INTERVAL)) {
+        return true;
+      }
+      if (isLast) {
+        return false;
       }
     }
   }
@@ -76,100 +148,6 @@ final class ThreadExecutors {
         Level.WARNING,
         "Closing the context still waits for thread {0}:{1}",
         new Object[] {thread.getName(), stack});
-  }
-
-  private void shutdownPools() {
-    assert Thread.holdsLock(pools);
-    var it = pools.entrySet().iterator();
-    while (it.hasNext()) {
-      var next = it.next();
-      var p = next.getKey();
-      p.shutdown();
-      boolean success;
-      try {
-        success =
-            waitFor(
-                limit -> p.awaitTermination(limit.toNanos(), TimeUnit.NANOSECONDS),
-                Duration.ofSeconds(10));
-      } catch (InterruptedException ex) {
-        success = false;
-      }
-      if (!success) {
-        logger.log(Level.WARNING, "Cannot shutdown {0} thread pool", next.getValue());
-      }
-    }
-  }
-
-  /* Note [Closing Lets Safepoints Pass]
-   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * The thread that closes a context waits, in the context, for the guest
-   * threads to end. A guest thread can itself be waiting for every thread in the
-   * context to reach a safepoint: Truffle does that when a language is used for
-   * the first time in a context with more than one thread, as the first look-up
-   * of a Java class does. With a plain `join` or `awaitTermination` the two
-   * waited for each other for ever (#1096). So a closing thread waits for guest
-   * threads through `waitFor`, which lets it run what others ask of it at a
-   * safepoint, and then waits on.
-   */
-
-  /** A wait that says whether what it waited for has come within the limit. */
-  interface TimedWait {
-    boolean waitFor(Duration limit) throws InterruptedException;
-  }
-
-  /**
-   * Waits on a thread that has entered the context, and lets safepoints pass meanwhile (Note
-   * [Closing Lets Safepoints Pass]).
-   *
-   * @param wait the wait, which is started again after a safepoint
-   * @param limit how long to wait in all
-   * @return whether what it waited for has come
-   * @throws InterruptedException if the thread is interrupted, but not for a safepoint
-   */
-  static boolean waitFor(TimedWait wait, Duration limit) throws InterruptedException {
-    var start = System.nanoTime();
-    var interrupter = new SafepointInterrupter();
-    Boolean hasCome =
-        TruffleSafepoint.getCurrent()
-            .setBlockedFunction(
-                null,
-                interrupter,
-                w -> {
-                  try {
-                    return w.waitFor(limit.minusNanos(System.nanoTime() - start));
-                  } catch (InterruptedException ex) {
-                    if (interrupter.isForSafepoint) {
-                      throw ex;
-                    }
-                    return null;
-                  }
-                },
-                wait,
-                null,
-                null);
-    if (hasCome == null) {
-      throw new InterruptedException();
-    }
-    return hasCome;
-  }
-
-  /** Interrupts a waiting thread for a safepoint, and remembers that it did. */
-  private static final class SafepointInterrupter implements TruffleSafepoint.Interrupter {
-    private volatile boolean isForSafepoint;
-
-    @Override
-    public void interrupt(Thread thread) {
-      isForSafepoint = true;
-      thread.interrupt();
-    }
-
-    @Override
-    public void resetInterrupted() {
-      if (isForSafepoint) {
-        isForSafepoint = false;
-        Thread.interrupted();
-      }
-    }
   }
 
   /**
