@@ -58,6 +58,8 @@ The IR itself lives in `engine/runtime-parser`.
   still builds, but `MethodTypeResolver.findConversion` looks sources up as atom
   types only, so a conversion from a type object is never found statically (no
   inference for `W.from X`, rather than a wrong one).
+- **A lint here warns in users' projects too.** When it is not sure, it stays
+  quiet.
 
 ## Tests
 
