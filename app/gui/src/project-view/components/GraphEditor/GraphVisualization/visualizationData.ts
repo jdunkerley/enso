@@ -24,6 +24,7 @@ import { toError } from '@/util/data/error'
 import { computedAsync } from '@vueuse/core'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import type { Result } from 'enso-common/src/utilities/data/result'
+import * as array from 'lib0/array'
 import {
   computed,
   onErrorCaptured,
@@ -249,6 +250,15 @@ export function useVisualizationData({
     expression: string,
     ...positionalArgumentsExpressions: string[]
   ) {
+    const current = visPreprocessor.value
+    // A visualization says what it needs as it mounts, which is mostly what its data was asked for
+    // with. The same again is not a change: it would evaluate a preview once more.
+    if (
+      current.visualizationModule === visualizationModule &&
+      current.expression === expression &&
+      array.equalFlat(current.positionalArgumentsExpressions, positionalArgumentsExpressions)
+    )
+      return
     visPreprocessor.value = { visualizationModule, expression, positionalArgumentsExpressions }
   }
 

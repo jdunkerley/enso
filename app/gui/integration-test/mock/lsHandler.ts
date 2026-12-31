@@ -1462,6 +1462,23 @@ function responseBytesFor(
  */
 const visSlotsMaps = new Set<YMap<YMap<unknown>>>()
 
+/** Every request for a visualization's data since the mock started, in order. */
+const visualizationRequests: VisRequestPreprocessor[] = []
+
+/** Test entry point: how many requests there have been, to count from (see below). */
+export const visualizationRequestMark = () => visualizationRequests.length
+
+/**
+ * Test entry point: the arguments of each request for `preprocessor` made since `mark`, in order.
+ * For a preview the first is the expression.
+ */
+export function visualizationRequestsSince(mark: number, preprocessor: string): string[][] {
+  return visualizationRequests
+    .slice(mark)
+    .filter((request) => slotPreprocessorKey(request) === preprocessor)
+    .map(slotPositionalArgs)
+}
+
 /** Test entry point: how many requests for `preprocessor` are waiting for an answer. */
 export function pendingVisualizationRequests(preprocessor: string): number {
   let pending = 0
@@ -1722,6 +1739,12 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
     // harmless - its slots resolve to `.doc === null` and the write is a
     // no-op.
     visSlotsMaps.add(vis.slots)
+    vis.slots.observe((event) => {
+      for (const [key, change] of event.changes.keys) {
+        const request = change.action === 'add' && vis.slots.get(key)?.get(VIS_SLOT_FIELDS.request)
+        if (request) visualizationRequests.push(request as VisRequestPreprocessor)
+      }
+    })
     vis.slots.observe((event) => {
       for (const [key, change] of event.changes.keys) {
         if (change.action === 'add') {
