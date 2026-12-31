@@ -12,8 +12,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as url from 'node:url'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { JVM_AOT_TRAINER_PORT } from '../../projectService/__tests__/testPorts.js'
 import { EngineTrainer } from '../trainer.js'
+
+allowForRealIo()
 
 const FAKE_LS = url.pathToFileURL(path.join(import.meta.dirname, 'fakeLanguageServer.ts')).href
 const TEMPLATE_MAIN = path.resolve(
