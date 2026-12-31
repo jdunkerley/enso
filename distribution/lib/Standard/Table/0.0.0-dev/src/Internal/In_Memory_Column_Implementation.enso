@@ -777,7 +777,7 @@ type In_Memory_Column_Implementation
         Table.from_rows names [values]
 
     running (this_column : Column & In_Memory_Column) statistic:Statistic (name : Text) =
-        data = Statistic.running this_column.to_vector statistic
+        data = Statistic.running this_column.to_vector statistic this_column.name
         In_Memory_Column.from_vector name data
 
     offset (this_column : Column & In_Memory_Column) n:Integer fill_with:Fill_With =

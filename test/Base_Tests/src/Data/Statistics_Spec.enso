@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Empty_Error.Empty_Error
+import Standard.Base.Errors.Common.Ignored_Nothing_Values
 import Standard.Base.Errors.Common.Incomparable_Values
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
@@ -180,6 +181,25 @@ add_specs suite_builder =
             missing_set.running Statistic.Product . should_equal [0, 1, 3, 3, 3, 6]
             missing_set.running Statistic.Mean . first . is_nan . should_be_true
             missing_set.running Statistic.Mean . drop 1 . should_equal [1, 2, 2, 2, 2]
+
+        group_builder.specify "should warn of the Nothing values that a running computation ignores" <|
+            r = [1, Nothing, 3, Nothing].running Statistic.Sum
+            r.should_equal [1, 1, 4, 4]
+            w = Problems.expect_only_warning Ignored_Nothing_Values r
+            w.column . should_equal Nothing
+            w.rows . should_equal [1, 3]
+            w.to_display_text . should_equal "The vector contained Nothing values at positions [1, 3] which were ignored."
+
+            bulk = [1, Nothing, 3].running_bulk [..Sum, ..Maximum]
+            bulk.should_equal [[1, 1], [1, 1], [4, 3]]
+            Problems.expect_only_warning Ignored_Nothing_Values bulk . rows . should_equal [1]
+
+        group_builder.specify "should not warn if a running computation ignores no Nothing value" <|
+            Problems.assume_no_problems <| [1, 2, 3].running Statistic.Sum
+            Problems.assume_no_problems <| [].running Statistic.Sum
+            # As in `Table.running`, a count does not warn.
+            Problems.assume_no_problems <| [1, Nothing, 3].running
+            Problems.assume_no_problems <| [1, Nothing, 3].running_bulk [..Count]
 
 
     suite_builder.group "Statistics - empty Vector " group_builder->
