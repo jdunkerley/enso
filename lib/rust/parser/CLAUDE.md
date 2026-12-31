@@ -39,6 +39,18 @@ Each has its own `CLAUDE.md`:
 bindings call it — WASM (`app/rust-ffi`) and JNI (`jni/`) — so keep the logic
 there rather than in either binding.
 
+## No text may make it panic
+
+A user who types passes through many texts that are no program. A panic (a
+`debug_assert!` too, in a dev build) must therefore not depend on the text, only
+on a bug here. The JNI binding turns a panic into a syntax error
+(`enso_parser::unparsed`; Note [A Panic Must Not Reach The JVM] in `jni/`), but
+the WASM one cannot: `wasm32-unknown-unknown` has `panic=abort`, so the GUI gets
+a JavaScript exception, and the shadow stack of the call is never given back
+(some hundred panics and every call fails). `debug/tests/random_edits.rs` looks
+for such texts; run it with more texts after a change to the lexer or to
+`src/syntax/expression`.
+
 ## Feature flags
 
 - `debug` — enables the visitor derive crate; required for `parser-debug` and
@@ -61,6 +73,8 @@ consumers.
 
 - Unit tests in `src/` via `#[cfg(test)] mod tests`.
 - Snapshot-style tests in `debug/` via `insta`.
+- Random edits of a program, the same in every run:
+  `debug/tests/random_edits.rs`.
 - Fuzzing in `debug/fuzz/`.
 
 ## Non-WASM vs WASM
