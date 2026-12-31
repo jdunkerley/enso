@@ -393,6 +393,24 @@ test.describe('The pop-up', () => {
     await expect(arrow).toBeFocused()
   })
 
+  test('closes with its arrow, and when the list is put in rows', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await expect(rowsOf(node)).toHaveCount(6)
+    await locate.argumentRowsToggle(node).click()
+    await expect(rowsOf(node)).toHaveCount(0)
+    const popup = popupOf(page)
+    await arrowOf(node).click()
+    await expect(popup).toHaveCount(1)
+    await arrowOf(node).click()
+    await expect(popup).toHaveCount(0)
+    await arrowOf(node).click()
+    await expect(popup).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(6)
+    await expect(popup).toHaveCount(0)
+  })
+
   test('a list in an operator chain has one, also in an open node', async ({
     page,
     editorPage,
@@ -450,7 +468,7 @@ main =
     )
   })
 
-  test('in rows too', async ({ page, editorPage }) => {
+  test('in rows too', async ({ editorPage }) => {
     const node = nodeAt(editorPage, 'selected')
     await node.click({ position: { x: 14, y: 14 } })
     await locate.argumentRowsToggle(node).click()

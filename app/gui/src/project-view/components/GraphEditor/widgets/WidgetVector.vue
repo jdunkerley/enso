@@ -50,6 +50,7 @@ import {
   toRef,
   toValue,
   useTemplateRef,
+  watch,
   watchEffect,
   type WatchSource,
 } from 'vue'
@@ -340,12 +341,15 @@ function pressArrow() {
       if (outermost.value) graph.value.setArgumentRows([id], open)
       else graph.value.setCallRows(id, listId, open)
     })
-  } else if (popup.value) popup.value = undefined
+  } else if (popup.value) popupComponent.value?.end()
   else openPopup(root.value)
 }
 
 /** The pop-up, while it is open: what it hangs from, and the item it opened at. */
 const popup = shallowRef<{ anchor: HTMLElement; startAt: number; byKeyboard: boolean }>()
+const popupComponent = useTemplateRef('popupComponent')
+// Its items are in rows now, or on one line (another client, or an undo, did it).
+watch(rows, () => popupComponent.value?.end())
 function openPopup(anchor: HTMLElement | null, startAt = 0) {
   if (!anchor) return
   const byKeyboard = anchor.contains(document.activeElement)
@@ -472,6 +476,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     </template>
     <ListPopup
       v-if="popup"
+      ref="popupComponent"
       :port="props.input.portId"
       :anchor="popup.anchor"
       :startAt="popup.startAt"

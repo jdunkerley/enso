@@ -69,6 +69,7 @@ const interaction = WidgetEditHandler.NewNested(
   },
 )
 
+defineExpose({ end: () => interaction.value.end() })
 provideListPopup({ interaction })
 // Menus opened in the pop-up are drawn inside it, so that a press on one is not outside.
 providePopoverRoot(root)
