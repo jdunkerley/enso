@@ -605,11 +605,11 @@ from `useCurrentProject()`):
   true also when it cannot be read; `refresh`'s `moduleRoot` is the same.
 - `saveVersion` → `localVersioning.saveIfEnabled(projectStore.assetId, …)`.
 - `layout` → `layoutReadiness(graph)` (`projectEvents.ts`), which reads
-  `graph.isLayoutReady`. It is always true today: with the graph store's option
-  `savesHomes`, a method saved by an older version must be measured before its
-  layout is edited. A tool that can change the layout passes `editsLayout: true`
-  to `run`, which then waits, before the version save and the hold (it ends a
-  step that is held already) and again after the save, for at most 10 s.
+  `graph.isLayoutReady`: a method saved by an older version must be measured
+  before its layout is edited. A tool that can change the layout passes
+  `editsLayout: true` to `run`, which then waits, before the version save and
+  the hold (it ends a step that is held already) and again after the save, for
+  at most 10 s.
 - `watchGraphUpdate` → `watchGraphUpdate(graph)` (`projectEvents.ts`): it queues
   a `graph.doAfterUpdate` callback when it is made, so an update that runs
   during the edit counts. **Why before the edit**: `graph.ts` runs the update

@@ -122,6 +122,6 @@ test.each([
   ['[extra, _]', undefined],
   ['[]', undefined],
 ])('a new item in %s: %s', (list, expected) => {
-  const items = [...(Ast.parseExpression(list) as Ast.MutableVector).values()]
-  expect(itemLikeOthers(items)).toBe(expected)
+  const ast = Ast.parseExpression(list)
+  expect(itemLikeOthers(ast instanceof Ast.Vector ? [...ast.values()] : [])).toBe(expected)
 })

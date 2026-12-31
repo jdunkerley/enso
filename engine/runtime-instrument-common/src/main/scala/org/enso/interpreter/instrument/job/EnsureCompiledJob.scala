@@ -41,6 +41,7 @@ import java.util
 import java.util.UUID
 import java.util.function.Consumer
 import scala.jdk.OptionConverters._
+import scala.util.control.NonFatal
 
 /** A job that ensures that specified files are compiled.
   *
@@ -270,6 +271,9 @@ class EnsureCompiledJob(
         ctx.locking.withPendingEditsLock(
           this.getClass,
           () => {
+            val module = ctx.executionService.getContext
+              .getModuleForFile(file)
+              .orElseThrow(() => new ModuleNotFoundForFileException(file))
             val pendingEdits = ctx.state.pendingEdits.dequeue(file)
             val idMap        = ctx.state.pendingEdits.removeIdMap(file)
             logger.trace(
@@ -281,14 +285,19 @@ class EnsureCompiledJob(
             val edits         = pendingEdits.map(_.edit)
             val isRunComing   = pendingEdits.exists(_.execute)
             val shouldExecute = pendingEdits.isEmpty || isRunComing
-            val module = ctx.executionService.getContext
-              .getModuleForFile(file)
-              .orElseThrow(() => new ModuleNotFoundForFileException(file))
             val changesetBuilder = new ChangesetBuilder(
               module.getLiteralSource,
               module.getIr
             )
-            val changeset = changesetBuilder.build(pendingEdits, idMap)
+            // the edits are no longer in the queue: if they do not get into the
+            // text now, it is never again the text of the client
+            val changeset =
+              try changesetBuilder.build(pendingEdits, idMap)
+              catch {
+                case e @ (NonFatal(_) | _: StackOverflowError) =>
+                  logger.error("Cannot tell what the edits invalidate.", e)
+                  changesetBuilder.invalidateAll(idMap)
+              }
             ctx.executionService.modifyModuleSources(
               module,
               edits,

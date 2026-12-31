@@ -770,7 +770,8 @@ test.describe('Shift+click on a widget toggles the node selection', () => {
   }
 
   test('on a dropdown', async ({ editorPage, page }) => {
-    const node = await dataReadNodeWithMethodCallInfo(editorPage)
+    await dataReadNodeWithMethodCallInfo(editorPage)
+    const node = locate.graphNodeByBinding(page, 'data')
     await expectShiftClickToggles(page, node, node.locator('.WidgetSelection').first())
   })
 

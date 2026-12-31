@@ -255,6 +255,11 @@ state to what is inside it.
 
 ### Making room
 
+> Replaced: since pushes are derived
+> (`2026-12-30-pushed-nodes-are-derived-design.md`), rows are an open size like
+> a visualization, and nothing is laid out by itself or held open. What follows
+> is how the first version did it.
+
 Displacement today reacts to a node's position, its visualization and its frame,
 not to its content growing, so it needs a new path. It follows
 `frameRelayout.ts`, which solves the same problem for frames:

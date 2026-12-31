@@ -16,6 +16,9 @@ const ROW = new Vec2(100, 32)
 const VIS = { identifier: null, visible: true, width: 200, height: 150 }
 const id = (name: string) => name as NodeId
 
+let arriving = false
+afterEach(() => void (arriving = false))
+
 function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
   const nodes = shallowReactive(
     new Map(
@@ -41,7 +44,11 @@ function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
   })
   const scope = effectScope()
   onTestFinished(() => scope.stop())
-  const layout = scope.run(() => useNodePlaces(() => nodes.values(), draw))!
+  const layout = scope.run(() =>
+    useNodePlaces(() => nodes.values(), draw, {
+      arrivalEnd: () => (arriving ? Infinity : -Infinity),
+    }),
+  )!
   const update = async (name: string, change: Partial<PlacesNode>) => {
     nodes.set(id(name), { ...nodes.get(id(name))!, ...change })
     await nextTick()
@@ -206,6 +213,19 @@ test('a line added, or an old node deleted, while something has grown: nothing j
   expect(homes.get(id('b'))).toMatchObject({ home: { x: 0, y: 70 } })
 })
 
+test('a graph that grows into the sizes it was saved with, as the engine answers, stays as it was', async () => {
+  arriving = true
+  const { update, y } = setup({ ...OLD[0]!, vis: undefined, frame: new Vec2(200, 60) }, OLD[1]!)
+  for (const height of [90, 120, 182, 200]) {
+    await update('a', { frame: new Vec2(200, height) })
+    expect(y('b')).toBe(214)
+  }
+  // What grows after that pushes, and keeps the gap that was saved.
+  arriving = false
+  await update('a', { frame: new Vec2(200, 300) })
+  expect(y('b')).toBe(314)
+})
+
 test('a node with something open that is added while something has grown: nothing jumps back', async () => {
   const { nodes, update, y } = setup(...OLD)
   await update('a', { bare: new Vec2(100, 64) })
@@ -325,6 +345,21 @@ describe('saved sizes', () => {
     const node = { ...COLUMN[0]!, ...UNMEASURED, cached: saved(182) }
     expect(setup({ ...node }, c).x('c')).toBe(230)
     expect(setup({ ...node, bare: new Vec2(140, 32) }, c).x('c')).toBe(130)
+  })
+
+  test('the same when its row is measured after the first picture, and the frame later', async () => {
+    const c = { id: id('c'), home: home(130, 0) }
+    const { update, x, y } = setup(
+      { ...COLUMN[0]!, ...UNMEASURED, cached: saved(182) },
+      COLUMN[1]!,
+      c,
+    )
+    expect(x('c')).toBe(230)
+    await update('a', { bare: new Vec2(140, 32) })
+    expect(x('c')).toBe(130)
+    expect(y('b')).toBe(214)
+    await update('a', { frame: new Vec2(200, 90), isMeasured: true })
+    expect(y('b')).toBe(122)
   })
 
   test('the metadata of a visualization counts, not a size saved with it', () => {
