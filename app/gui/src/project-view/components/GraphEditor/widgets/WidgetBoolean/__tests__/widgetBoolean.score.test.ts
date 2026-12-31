@@ -1,6 +1,6 @@
 /** @file Which inputs the Boolean widget takes, and where it ranks. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as argumentNameWidget } from '@/components/GraphEditor/widgets/WidgetArgumentName.vue'
 import { widgetDefinition as booleanWidget } from '@/components/GraphEditor/widgets/WidgetBoolean.vue'
 import { widgetDefinition as selectionWidget } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
@@ -10,7 +10,7 @@ import { describe, expect, test } from 'vitest'
 import { BOOLEAN_TYPE } from '../booleanValue'
 
 function score(input: WidgetInput): Score {
-  return booleanWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return booleanWidget.score({ input } as Parameters<typeof booleanWidget.score>[0], {} as GraphDb)
 }
 const placeholder = (extra: Partial<WidgetInput> = {}): WidgetInput => ({
   portId: 'port' as WidgetInput['portId'],

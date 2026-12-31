@@ -72,7 +72,7 @@ test('createNodes runs inSameEdit inside the same edit, with the new identifiers
     moduleStore as never,
     graphStore as unknown as GraphStore,
     {} as never,
-    undefined,
+    null,
     () => {},
   )
   const seen: Ast.Identifier[][] = []
@@ -118,7 +118,7 @@ test('createNodes: namePrefix names the node but is not a rename', () => {
     moduleStore as never,
     graphStore as unknown as GraphStore,
     {} as never,
-    undefined,
+    null,
     () => {},
   )
   createNodes([

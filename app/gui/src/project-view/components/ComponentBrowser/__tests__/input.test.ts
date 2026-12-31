@@ -11,7 +11,6 @@ import {
 } from '@/components/ComponentBrowser/input'
 import { Ast } from '@/util/ast'
 import { MutableModule } from '@/util/ast/abstract'
-import { Vec2 } from '@/util/data/vec2'
 import { stdPath } from '@/util/projectPath'
 import { tryIdentifier } from '@/util/qualifiedName'
 import { unwrap } from 'enso-common/src/utilities/data/result'
@@ -53,7 +52,7 @@ test.each`
   ${"'text"}     | ${"'text'"}
   ${"'''text"}   | ${"'''text"}
 `('Reading literal from $inputContent', ({ inputContent, expectedLiteral }) => {
-  const input = useComponentBrowserInput(() => false, mockGraphDb(), new SuggestionDb(), ref())
+  const input = useComponentBrowserInput(mockGraphDb(), new SuggestionDb(), ref())
   input.reset({ type: 'newNode' })
   input.content = { text: inputContent, selection: Range.empty }
   assert(input.interpretation.mode === 'componentBrowsing')
@@ -117,8 +116,8 @@ const codeNodeId = '8b2e7c45-7e90-4d2f-c1a4-2c5f3d8e9d72' as NodeId
 function mockGraphDbWithOldAiNode() {
   const computedValueRegistryMock = ComputedValueRegistry.Mock()
   const db = GraphDb.Mock(computedValueRegistryMock)
-  db.mockNode('operator1', operator1Id, 'Data.read')
-  // Built by hand (mockNode doesn't accept a documentation string).
+  const operator1 = db.mockNode('operator1', operator1Id, 'Data.read')
+  // Its expressions are built by hand (mockNode doesn't accept a documentation string).
   const edit = MutableModule.Transient()
   const aiBinding = unwrap(tryIdentifier('ai_node1'))
   const aiExpr = Ast.parseExpression('Main.ai_generated 0', edit)!
@@ -127,23 +126,13 @@ function mockGraphDbWithOldAiNode() {
     documentation: 'AI: count things',
   })
   db.nodeIdToNode.set(oldAiNodeId, {
+    ...operator1,
     type: 'component',
-    position: Vec2.Zero,
-    height: undefined,
-    vis: undefined,
-    prefixes: { enableRecording: undefined },
-    primaryApplication: { function: null, accessChain: null, selfArgument: null },
-    colorOverride: undefined,
-    cachedAppearance: undefined,
-    conditionalPorts: new Set(),
     outerAst: aiAssignment,
     pattern: aiAssignment.pattern,
     rootExpr: aiExpr,
     innerExpr: aiExpr,
     zIndex: 1,
-    argIndex: undefined,
-    isExpanded: false,
-    argumentRows: false,
   })
   // A vanilla code node, the same shape mockNode would produce.
   db.mockNode('code_node1', codeNodeId, 'operator1.add 1')
