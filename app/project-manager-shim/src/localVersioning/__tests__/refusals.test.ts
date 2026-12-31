@@ -5,13 +5,14 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
 import { findRepoRoot, runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -183,6 +184,20 @@ describe('a restore that would bring back older ignore rules', () => {
       await writeFiles(a, { '.gitignore': '*.tmp\n', 'secret.csv': 'secret' })
       await save(versioning, a)
       await versioning.restore(a, first)
+      expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
+    })
+  })
+
+  test('goes ahead when an excludes file named relative to the repository ignores the file', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'private-exclude')
+      await writeFiles(root, { 'private-exclude': '*.csv\n' })
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      await writeFiles(a, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, a)
+      await versioning.restore(a, first)
+      expect(await read(path.join(a, 'x.txt'))).toBe('two\n')
       expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
     })
   })

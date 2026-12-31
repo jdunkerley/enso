@@ -1201,6 +1201,8 @@ at the first failure, not the ones after it.
   has the same window for the switch).
 - A staged submodule commit that differs from the checked-out one is not kept.
 - A crash in the instant `index.lock` is held leaves the lock, as git would.
+- On a move with staged copies to keep, what is staged while they are being
+  committed can be overwritten.
 
 ## Engine logs (`src/engineLogs/`)
 

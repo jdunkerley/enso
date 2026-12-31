@@ -1364,7 +1364,14 @@ async function exposedByRestoring(
       })
       return new Set(split(output))
     }
-    const stillIgnored = await ignoredBy(candidates, [])
+    // Git takes a relative `core.excludesFile` from the top of the work tree, which for this check
+    // is the folder of rules, not the repository. Unset, it exits 1.
+    const own = (await run(['config', '--path', 'core.excludesFile']).catch(() => '')).trim()
+    const relativeFile = own !== '' && !path.isAbsolute(own)
+    const stillIgnored = await ignoredBy(
+      candidates,
+      relativeFile ? ['-c', `core.excludesFile=${path.resolve(repoRoot, own)}`] : [],
+    )
     const files = candidates.filter((file) => !stillIgnored.has(file))
     if (files.length === 0) return { files, excludable: false }
     const extra = path.join(rules, 'exclude')
