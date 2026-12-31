@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.TruffleLogger;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.frame.FrameInstanceVisitor;
@@ -16,8 +17,6 @@ import com.oracle.truffle.api.instrumentation.ExecutionEventNodeFactory;
 import com.oracle.truffle.api.instrumentation.SourceSectionFilter;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.instrumentation.TruffleInstrument;
-import com.oracle.truffle.api.interop.InteropException;
-import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
@@ -25,7 +24,10 @@ import com.oracle.truffle.api.source.SourceSection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
 import org.enso.interpreter.node.ClosureRootNode;
 import org.enso.interpreter.node.EnsoRootNode;
 import org.enso.interpreter.node.ExpressionNode;
@@ -55,6 +57,9 @@ import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
     services = IdExecutionService.class)
 public class IdExecutionInstrument extends TruffleInstrument implements IdExecutionService {
 
+  private static final TruffleLogger LOGGER =
+      TruffleLogger.getLogger(IdExecutionService.INSTRUMENT_ID, IdExecutionInstrument.class);
+
   private Env env;
 
   /**
@@ -79,6 +84,11 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     // run to the next; its nodes then observe only the thread of the run that uses it
     private final boolean kept;
     private volatile Thread owner;
+
+    /** A tail call that a node runs in place (Note [An Identified Tail Call Runs In Place]). */
+    private record RunningTailCall(ExecutionEventNode node, Thread thread) {}
+
+    private final Set<RunningTailCall> runningTailCalls = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates a new event node factory.
@@ -300,8 +310,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         if (isOtherRun()) {
           return;
         }
-        if (exception instanceof TailCallException) {
-          onTailCallReturn(exception);
+        if (exception instanceof TailCallException tailCall) {
+          onTailCall(frame.materialize(), tailCall);
         } else if (exception instanceof PanicSentinel) {
           onReturnValue(frame, exception);
         } else if (exception instanceof AbstractTruffleException ex) {
@@ -309,20 +319,83 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         }
       }
 
+      /* Note [An Identified Tail Call Runs In Place]
+       * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+       * An expression in tail position can leave by a TailCallException, which
+       * the caller's loop turns into the call. The expression then has no value
+       * the IDE could show. So its event node makes the call itself, reports the
+       * value, and unwinds with it: the expression returns the value like any
+       * other, and the exception ends here. Letting the exception go on as well
+       * would make the caller's loop run the call a second time, with its side
+       * effects (#986).
+       *
+       * The call has to be the one the loop would have made: with the caller's
+       * info and with the warnings of the called function. A panic of the call
+       * is caught here, reported, and unwound with as a PanicSentinel, like the
+       * panic of any other expression.
+       *
+       * Several bindings can see one event: the runs of two contexts that show
+       * the same function share its code, and a run's binding is not limited to
+       * the run's thread. Each reports the value, but only the first makes the
+       * call; the others get its outcome from the exception (callOnce).
+       *
+       * Running in place takes stack, so it must not happen in every iteration
+       * of a tail recursion. The exception goes on to the innermost loop, with
+       * nothing reported, in a recursive call of the entered function (as for
+       * every other event) and while this node already runs a call in place on
+       * the same thread. That call reports the final value of the recursion. So
+       * a thread has at most one call per node and binding on its stack, however
+       * deep the recursion.
+       *
+       * Limit: an instrument cannot throw into the program. Truffle logs every
+       * exception that leaves an event node, a guest exception too, and only
+       * lets an unwind and a ThreadDeath through. That is why a panic is unwound
+       * with as a value. An exception of the call that is not a guest exception,
+       * such as a StackOverflowError or a thread interrupt, has no such value:
+       * it is logged, and the tail call goes on to the caller's loop, which
+       * makes the call again. An interrupted thread is interrupted again there
+       * (Note [A Thread Interrupt Is Sticky] in ThreadManager).
+       *
+       * Limit: over the warnings limit, an id on a tail call can change which
+       * warnings survive. The value returned here has the warnings of this call
+       * already, and those of the calls before it are added after them, while
+       * the loop keeps those of the first calls.
+       */
+
+      /**
+       * Makes the tail call an expression left by, and returns its value from the expression.
+       *
+       * @param frame the current execution frame
+       * @param tailCall the call to make
+       */
       @CompilerDirectives.TruffleBoundary
-      private void onTailCallReturn(Throwable exception) {
-        try {
-          TailCallException tailCallException = (TailCallException) exception;
-          var state = EnsoContext.get(this).currentState();
-          FunctionCallInstrumentationNode.FunctionCall functionCall =
-              new FunctionCallInstrumentationNode.FunctionCall(
-                  tailCallException.getFunction(), state, tailCallException.getArguments());
-          Object result = InteropLibrary.getFactory().getUncached().execute(functionCall);
-          onReturnValue(null, result);
-        } catch (InteropException e) {
-          var ctx = EnsoContext.get(this);
-          throw ctx.raiseAssertionPanic(this, null, e);
+      private void onTailCall(MaterializedFrame frame, TailCallException tailCall) {
+        var running = new RunningTailCall(this, Thread.currentThread());
+        if (runningTailCalls.contains(running) || !isTopFrame(entryCallTarget)) {
+          return;
         }
+        // a recursive evaluation of the expression overwrites it
+        var enterTime = nanoTimeElapsed;
+        Object result;
+        runningTailCalls.add(running);
+        try {
+          result = tailCall.callOnce(frame, EnsoContext.get(this).currentState());
+        } catch (PanicSentinel sentinel) {
+          result = sentinel;
+        } catch (AbstractTruffleException ex) {
+          result = new PanicSentinel(ex, context.getInstrumentedNode());
+        } finally {
+          runningTailCalls.remove(running);
+          nanoTimeElapsed = enterTime;
+        }
+        try {
+          onReturnValue(frame, result);
+        } catch (RuntimeException ex) {
+          // The call has been made: whatever goes wrong in reporting it, the loop must not make it
+          // again. An unwind and a cancellation are no RuntimeExceptions and go on.
+          LOGGER.log(Level.SEVERE, "Failed to report the value of a tail call", ex);
+        }
+        throw context.createUnwind(result);
       }
 
       /**

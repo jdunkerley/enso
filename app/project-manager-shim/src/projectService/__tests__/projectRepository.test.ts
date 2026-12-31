@@ -3,10 +3,13 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { createProject, readProjectJson } from '../../localMetadata/__tests__/testUtils.js'
 import { updateJsonFile } from '../../localMetadata/jsonFile.js'
 import { ProjectFileRepository } from '../projectRepository.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 let root: string
 let repo: ProjectFileRepository

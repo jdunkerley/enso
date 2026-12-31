@@ -258,7 +258,7 @@ object Dependencies {
   )
 
   // === Helidon ================================================================
-  val helidonVersion = "4.2.2"
+  val helidonVersion = "4.5.8"
   val helidon = {
     val clientAndSharedDeps = Seq(
       "io.helidon"               % "helidon"                     % helidonVersion,
@@ -278,10 +278,12 @@ object Dependencies {
       "io.helidon.common"        % "helidon-common-types"        % helidonVersion,
       "io.helidon.common"        % "helidon-common-uri"          % helidonVersion,
       "io.helidon.http"          % "helidon-http"                % helidonVersion,
+      "io.helidon.http"          % "helidon-http-http1"          % helidonVersion,
       "io.helidon.http.encoding" % "helidon-http-encoding"       % helidonVersion,
       "io.helidon.http.media"    % "helidon-http-media"          % helidonVersion,
       "io.helidon.logging"       % "helidon-logging-common"      % helidonVersion,
       "io.helidon.logging"       % "helidon-logging-slf4j"       % helidonVersion,
+      "io.helidon.metadata"      % "helidon-metadata"            % helidonVersion,
       "io.helidon.metadata"      % "helidon-metadata-hson"       % helidonVersion,
       "io.helidon.service"       % "helidon-service-metadata"    % helidonVersion,
       "io.helidon.service"       % "helidon-service-registry"    % helidonVersion,
@@ -295,10 +297,12 @@ object Dependencies {
       "io.helidon.webserver"          % "helidon-webserver"                 % helidonVersion,
       "io.helidon.webserver"          % "helidon-webserver-websocket"       % helidonVersion,
       "io.helidon.config"             % "helidon-config"                    % helidonVersion,
+      "io.helidon.config.metadata"    % "helidon-config-metadata"           % helidonVersion,
       "io.helidon.common"             % "helidon-common-security"           % helidonVersion,
       "io.helidon.common.concurrency" % "helidon-common-concurrency-limits" % helidonVersion,
       "io.helidon.common.features"    % "helidon-common-features"           % helidonVersion,
       "io.helidon.common.features"    % "helidon-common-features-api"       % helidonVersion,
+      "io.helidon.common.features"    % "helidon-common-features-metadata"  % helidonVersion,
       "io.helidon.common"             % "helidon-common-task"               % helidonVersion,
       "io.helidon.logging"            % "helidon-logging-slf4j"             % helidonVersion,
       "io.helidon.metrics"            % "helidon-metrics-api"               % helidonVersion
@@ -344,6 +348,8 @@ object Dependencies {
   val scalaLibrary = Seq(
     "org.scala-lang" % "scala-library" % scalacVersion
   )
+  // Held: only Akka needs this, through `ssl-config-core` 0.4.3, which is built
+  // against 1.1.2, and Akka is frozen - see Note [Akka Is Frozen].
   val scalaParserCombinatorsVersion = "1.1.2"
   // Held: this is Akka's own dependency (1.0.0), and Akka is frozen - see
   // Note [Akka Is Frozen].
@@ -459,7 +465,7 @@ object Dependencies {
   )
 
   // === JLine ==================================================================
-  val jlineVersion = "3.26.3"
+  val jlineVersion = "4.7.1"
   val jlineNative = Seq(
     "org.jline" % "jline-native" % jlineVersion
   )
@@ -546,18 +552,17 @@ object Dependencies {
   val scalameterVersion       = "0.21"
   val scalatestVersion        = "3.2.20"
   val sqliteVersion           = "3.53.4.0"
-  val tikaVersion             = "2.4.1"
   val typesafeConfigVersion   = "1.4.9"
   val junitVersion            = "4.13.2"
   val junitIfVersion          = "0.13.3"
   val hamcrestVersion         = "1.3"
-  val netbeansApiVersion      = "RELEASE180"
+  val netbeansApiVersion      = "RELEASE320"
   val opencvVersion           = "4.9.0-0"
   val fansiVersion            = "0.5.1"
   // httpclient and httpcore are versioned separately upstream (4.5.x / 4.4.x).
   val httpClientVersion      = "4.5.14"
   val httpCoreVersion        = "4.4.16"
-  val apacheArrowVersion     = "14.0.1"
+  val apacheArrowVersion     = "20.0.0"
   val `snowflakeJDBCVersion` = "4.0.1"
   val mssqlserverJDBCVersion = "13.6.0.jre11"
   // The Azure SDK brings its own Netty classes; `std-microsoft` pairs them with

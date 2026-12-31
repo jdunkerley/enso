@@ -5,13 +5,14 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()

@@ -600,8 +600,12 @@ export function createGraphStore(
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
   }
 
-  /** A saved position in the scene, with the saved height of `saved`. */
+  /**
+   * A saved position in the scene, with the saved height of `saved`. A node that is put where it is
+   * (the one that the others are aligned with) keeps all of `saved`, its contacts too.
+   */
   function scenePosition(position: Vec2, saved: NodePositionMetadata | undefined) {
+    if (saved && !saved.inFrame && saved.x === position.x && saved.y === position.y) return saved
     return normalizePosition({ ...position.xy(), h: saved?.h })
   }
 

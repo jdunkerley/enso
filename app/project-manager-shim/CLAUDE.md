@@ -239,6 +239,19 @@ Historically some advanced features (multi-engine, upgrade) deferred to the old
 Scala PM. Those paths now need to live here or be served by the language server
 directly — don't add Scala-PM back-references when extending this package.
 
+## Test time budgets
+
+The package has no vitest config, so a test gets 5 s and a hook 10 s, which real
+file and process work passes on a loaded machine (#1036). A test file that
+writes real files or starts real processes calls `allowForRealIo()`
+(`src/__tests__/timeBudget.ts`, 30 s per test and hook) before its tests;
+`spareEngine.test.ts` sets 60 s. Files of pure logic keep the default; do not
+raise the package's limit instead.
+
+The clocks that measure elapsed time (`SpareEngine`'s, the runner's
+`StartupClock`) are monotonic (`performance.now()`): the wall clock can step
+back.
+
 ## Tests that start engines
 
 Test files that start (fake) engines pass `firstPort` from
@@ -696,6 +709,11 @@ Jackson). The format, crypto (AES-256-GCM, AAD = name), lock file
   again, with the file, in the queue: a rotation changes one and then the other.
 - The races are tested in `__tests__/interleavings.test.ts`, which holds a file
   system call to fix the order.
+- With no key, `status` says `damaged` rather than `locked` (and writes and
+  reads that need the key fail `DAMAGED_KEY`) when the host's `isKeyDamaged`
+  says the keychain item is not a key. `reset(check)` runs `check` under the
+  lock, before anything is deleted; Electron refuses there when the key is not
+  lost (any more).
 - `rotate(oldKey, newKey)` (Electron main only) decrypts everything before
   writing anything, under one hold of the lock; a wrong old key is `WRONG_KEY`
   with the file untouched.

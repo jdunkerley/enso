@@ -7,11 +7,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import { serialised } from '../../localMetadata/jsonFile.js'
 import { comparableProjectPath, EnsoRunner, type Runner } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 let root: string
 let projectPath: string

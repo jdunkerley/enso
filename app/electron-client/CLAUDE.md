@@ -159,12 +159,22 @@ desktop binary (AppImage/DMG/exe + installer).
   (`ProjectService.hasRunningProjects`), since each engine holds the key it was
   started with, and run one at a time. The spare engine (which they do not
   count) holds the old key too, so each refreshes it afterwards
-  (`afterKeyChange`, in a `finally`; not when refused). Status comes from the
-  shim's `secrets/status` route, not IPC. While the keychain could not be read
-  (`unavailable`), IPC `secrets.retry` (Settings' **Try again**) runs
-  `initialise()` again; it never deletes, and only logs a failure. Use
-  `new Entry('Enso', account, { linux: { store: 'secret-service' } })`, never
-  `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
+  (`afterKeyChange`, in a `finally`; also after a refusal under the lock, but
+  not after one made before it, for a running project or an unreadable
+  keychain). Status comes from the shim's `secrets/status` route, not IPC. A
+  keychain item that was read but is not a 32-byte key is **damaged**
+  (`keyDamaged`): nothing is written over it, and Settings offers Reset. A read
+  that throws is `unavailable`, never damaged (keyring-node answers `null` only
+  for no entry), drops any key read earlier, and never offers Reset: there the
+  secrets are fine. Reset looks again under the file's lock (`assertStillLost`)
+  and refuses when the keychain cannot be read or holds a key that opens the
+  file, or one has turned up that this run does not use. After such a refusal
+  `reread()` takes up what the keychain holds **without writing or deleting**;
+  `initialise()`, which settles a rotation, is not for there. While
+  `unavailable`, IPC `secrets.retry` (Settings' **Try again**) runs
+  `initialise()` again; it never deletes `secrets-key`, and only logs a failure.
+  Use `new Entry('Enso', account, { linux: { store: 'secret-service' } })`,
+  never `Entry.withTarget` (in 2.1.2 constructing one wipes an existing Windows
   credential), and without the pinned Linux store the default falls back to the
   kernel keyring, which the engine cannot read. The module is loaded lazily
   (`lazyKeyringEntries`, a dynamic `import()` that esbuild inlines), so a native

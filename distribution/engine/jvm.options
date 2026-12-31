@@ -12,11 +12,13 @@
 
 # JDK 25 warns about these modules' restricted method calls; a later JDK makes them errors.
 # org.enso.os.environment reads the wide command line on Windows (Note [Arguments Outside The
-# ANSI Code Page] in WindowsArguments).
---enable-native-access=ALL-UNNAMED,org.enso.language.server,org.enso.os.environment
+# ANSI Code Page] in WindowsArguments). org.jline.nativ is the REPL's terminal.
+--enable-native-access=ALL-UNNAMED,org.enso.language.server,org.enso.os.environment,org.jline.nativ
 
 # C2 compiles the engine's own Java, not Graal-as-JIT (JVMCI), which opens a project faster.
 # Truffle guest code still compiles through libgraal. See #518.
+# Correctness needs it too: Graal 25.5.5.0.3 miscompiles TreeToIr, and patterns lose their
+# fields (#860).
 -XX:-UseJVMCICompiler
 
 # Graal's pre-25.3 inliner: 25.3+ priority inlining doubled JIT CPU while a project

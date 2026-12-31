@@ -284,6 +284,8 @@ export type LocalSecretsStatus = (
   | { readonly state: 'missing' }
   /** The keychain could not be read: the key may exist, so the secrets must not be reset. */
   | { readonly state: 'unavailable' }
+  /** The keychain's item for the key is not a key: only a reset, or repairing it, helps. */
+  | { readonly state: 'damaged' }
   | { readonly state: 'wrong' }
 ) & { readonly keyFromEnvironment: boolean }
 

@@ -1,8 +1,11 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { readPackageJvmMode, readPackageLabels, writePackageLabels } from '../packageYaml.js'
 import { withTempDirectory } from './testUtils.js'
+
+allowForRealIo()
 
 const PACKAGE = '# A comment\nname: Example\nnamespace: local\nversion: 0.0.1\n'
 

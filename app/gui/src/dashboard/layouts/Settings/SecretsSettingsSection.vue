@@ -2,7 +2,8 @@
 /**
  * @file The Local tab's Secrets section: the names of the local secrets (never a value), with
  * buttons to create one, change a value or delete one; a button to copy the secrets key; and, when
- * the key is missing or does not fit the secrets file, a message with a reset; and, for a key made
+ * the key is missing, damaged or does not fit the secrets file, a message with a reset (the only
+ * states that offer one: a reset deletes every secret); and, for a key made
  * on this computer, a button to rotate it (with a note once it is over a year old). If the names or the
  * status cannot be read, it says so, rather than looking like there are no secrets. A keychain that
  * could not be read gets its own message, **Try again** and no reset: the key may be there all
@@ -17,7 +18,7 @@ import ButtonGroup from '$/components/Button/ButtonGroup.vue'
 import Text from '$/components/Text/Text.vue'
 import CopySecretsKeyModal from '$/dashboard/layouts/Settings/CopySecretsKeyModal.vue'
 import { isKeyDue } from '$/composables/secretsKeyReminder'
-import { isSecretsBlockedByProjects } from '$/electronApi'
+import { isSecretsBlockedByProjects, isSecretsKeyChanged } from '$/electronApi'
 import {
   LOCAL_SECRETS_KEY,
   useCreateLocalSecret,
@@ -54,9 +55,20 @@ const statusQuery = useQuery({
 })
 const secrets = computed(() => listQuery.data.value ?? [])
 const status = computed(() => statusQuery.data.value ?? null)
-const keyUnusable = computed(
-  () => status.value?.state === 'missing' || status.value?.state === 'wrong',
-)
+/** What to say when the key is lost, or `null` when it is not: the states Reset is for. */
+const lostKeyMessage = computed(() => {
+  switch (status.value?.state) {
+    case 'missing':
+      return 'secretsKeyMissing'
+    case 'wrong':
+      return 'secretsKeyWrong'
+    case 'damaged':
+      return 'secretsKeyDamaged'
+    default:
+      return null
+  }
+})
+const keyUnusable = computed(() => lostKeyMessage.value != null)
 /** The time, so that a key turning a year old shows while the page stays open. */
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 60_000) })
 /** Whether the key is a year old or more, whether or not a reminder was snoozed. */
@@ -130,6 +142,8 @@ const reset = useMutation({
   onError: (error) => {
     if (isSecretsBlockedByProjects(error, 'reset')) {
       toasts.show(getText('secretsResetCloseProjects'), { type: 'error' })
+    } else if (isSecretsKeyChanged(error)) {
+      toasts.show(getText('secretsResetKeyChanged'), { type: 'error' })
     } else {
       showError(error)
     }
@@ -169,6 +183,7 @@ function changeValue(name: string) {
 async function askDelete(name: string) {
   const answer = await modals.ask(ConfirmDeleteModal, {
     cannotUndo: true,
+    losesData: true,
     actionText: getText('secretsDeleteActionText', name),
     actionButtonLabel: getText('delete'),
   })
@@ -201,10 +216,13 @@ async function retryKeychain() {
 }
 
 async function askReset() {
+  const damaged = status.value?.state === 'damaged'
   const answer = await modals.ask(ConfirmDeleteModal, {
+    losesData: true,
     cannotUndo: true,
-    actionText: getText('secretsResetActionText'),
+    actionText: getText(damaged ? 'secretsResetDamagedActionText' : 'secretsResetActionText'),
     actionButtonLabel: getText('secretsReset'),
+    ...(damaged ? { alert: getText('secretsResetDamagedWarning') } : {}),
   })
   if (answer === 'confirm') reset.mutate()
 }
@@ -218,8 +236,8 @@ async function askReset() {
     <Text v-else-if="keychainUnavailable" testId="local-secrets-keychain-unavailable">
       {{ getText('secretsKeychainUnavailable') }}
     </Text>
-    <Text v-else-if="keyUnusable">
-      {{ getText(status?.state === 'missing' ? 'secretsKeyMissing' : 'secretsKeyWrong') }}
+    <Text v-else-if="lostKeyMessage != null" testId="local-secrets-key-lost">
+      {{ getText(lostKeyMessage) }}
     </Text>
     <Text v-else-if="secrets.length === 0 && listQuery.isSuccess.value">
       {{ getText('secretsNone') }}

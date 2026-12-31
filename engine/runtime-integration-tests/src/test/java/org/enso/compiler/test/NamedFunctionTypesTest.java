@@ -321,6 +321,44 @@ public class NamedFunctionTypesTest {
     assertTrue(res, res.contains(LOWER_CASE));
   }
 
+  /** A result spelled like a type is a labelled result like any other. */
+  @Test
+  public void anUpperCaseLabelledResultIsRejected() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : Integer -> (Foo : Integer)
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_upper_result");
+    assertTrue(res, res.contains(ONLY_PARAMETERS));
+  }
+
+  /**
+   * A label inside something else, here `~(x : Integer)`, is rejected as not being a name, rather
+   * than as starting with an upper-case letter.
+   */
+  @Test
+  public void aWrappedLabelIsNotReportedAsUpperCase() {
+    var res =
+        compilationFailure(
+            """
+            from Standard.Base import all
+
+            foo : ~(x : Integer) -> Integer
+            foo a = a
+
+            main = foo 1
+            """,
+            "named_wrapped");
+    assertTrue(res, res.contains(NOT_A_NAME));
+    assertTrue(res, !res.contains(LOWER_CASE));
+  }
+
   /**
    * A leading underscore is allowed: {@code _item} is a variable name elsewhere in Enso (a binding,
    * a constructor field), so it is a label here.
@@ -597,6 +635,8 @@ public class NamedFunctionTypesTest {
     assertEquals("5\n", ctx().getStdOut().replace("\r\n", "\n"));
   }
 
+  private static final String NOT_A_NAME =
+      "A labelled parameter of a function type is written `(name : Type)`, with nothing around it";
   private static final String ONLY_PARAMETERS =
       "Only the parameters of a function type can be labelled";
   private static final String LOWER_CASE =

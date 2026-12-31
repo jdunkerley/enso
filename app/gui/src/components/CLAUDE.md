@@ -84,12 +84,14 @@ Forms and inputs are #79's.
 **Toasts and programmatic modals are global stores**, not components you mount:
 call `useToast()` (`@/util/toast`) or `useToasts()`, and
 `useModals().open(C, props)`, or `useModals().ask(C, props)` for a confirmation
-(it resolves `'confirm'` or `'dismiss'`). A stack modal leaves when it emits
-`close`; a `Dialog`/`AlertDialog` emits `closed` after its exit animation, which
-is when to emit it. `ModalHost` is mounted in `AppContainer.vue` and on the
-pages outside it (the authentication pages, for example); never mount a second
-one on a page that has one. A dialog opened by its own trigger stays a local
-`<Dialog>`.
+(it resolves `'confirm'` or `'dismiss'`). An `AlertDialog` opens with the focus
+on its confirm button; **a confirmation that loses data for good sets
+`losesData`** (`ConfirmDeleteModal` passes it on), which opens it on Cancel. A
+stack modal leaves when it emits `close`; a `Dialog`/`AlertDialog` emits
+`closed` after its exit animation, which is when to emit it. `ModalHost` is
+mounted in `AppContainer.vue` and on the pages outside it (the authentication
+pages, for example); never mount a second one on a page that has one. A dialog
+opened by its own trigger stays a local `<Dialog>`.
 
 `ProjectReconnect/FileChangedToast.vue` is the content of the toast
 `reconnectProject` (`$/providers/openedProjects`) shows when a module's file
