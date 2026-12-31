@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 /**
  * @file The ＋ after a call's arguments, shown while the node is selected: a menu of the parameters
  * the call is not showing. Picking one asks for it to be inserted. The button keeps pointer presses to itself, so that pressing it neither
@@ -43,7 +44,14 @@ const interaction = WidgetEditHandler.NewNested(
   },
 )
 
-function toggle() {
+function onPointerDown(event: PointerEvent) {
+  if (isNodeClick(event)) event.preventDefault()
+  else event.stopPropagation()
+}
+
+function toggle(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
   if (open.value) interaction.value.cancel()
   else {
     interaction.value.start()
@@ -65,8 +73,8 @@ function pick(parameter: HiddenParameter) {
     type="button"
     aria-label="Add argument"
     :aria-expanded="open"
-    @pointerdown.stop
-    @click.stop="toggle"
+    @pointerdown="onPointerDown"
+    @click="toggle"
   >
     <!-- Drawn, not a "+" glyph: a glyph sits where its font's metrics put it, off-centre in some. -->
     <svg class="plus" viewBox="0 0 10 10" aria-hidden="true">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import {
   defineWidget,
   Score,
@@ -44,6 +45,12 @@ const extensions = [
 ]
 
 const cmWidget = useTemplateRef('cmWidget')
+
+function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  cmWidget.value?.focusAndSelect()
+}
 </script>
 
 <script lang="ts">
@@ -68,10 +75,7 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div
-    class="WidgetEnsoExpression widgetExpanded widgetRounded widgetPill"
-    @click.stop="cmWidget?.focusAndSelect()"
-  >
+  <div class="WidgetEnsoExpression widgetExpanded widgetRounded widgetPill" @click="onClick">
     <CodeMirrorWidgetBase
       ref="cmWidget"
       v-model="astCode"
