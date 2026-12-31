@@ -18,7 +18,7 @@ const codeLigatures = useCodeLigatures()
     <Switch
       name="codeLigatures"
       :label="getText('codeLigaturesSetting')"
-      :description="getText('codeLigaturesSettingDescription')"
+      :help="getText('codeLigaturesSettingDescription')"
     />
   </Form>
 </template>

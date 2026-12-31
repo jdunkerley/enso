@@ -100,7 +100,11 @@ impl<'s> FunctionBuilder<'s> {
 
         let mut acc = PrefixesAccumulator::default();
 
-        while let Some(prefix) = prefixes.last() {
+        // The prefixes come before any excess `private` keywords, so a function that is an operand of
+        // such a keyword cannot contain them.
+        while items.is_empty()
+            && let Some(prefix) = prefixes.last()
+        {
             match (&acc, &prefix) {
                 (
                     PrefixesAccumulator { docs: None, annotations: None, signature: None },
@@ -232,7 +236,10 @@ pub fn parse_constructor_definition<'s>(
     let mut first_newline = newline;
     let mut annotations_reversed = vec![];
     let mut doc_line = None;
-    while let Some(prefix) = prefixes.last() {
+    // See `FunctionBuilder::build`.
+    while items.is_empty()
+        && let Some(prefix) = prefixes.last()
+    {
         match &prefix {
             StatementPrefix::Annotation(_) => {
                 let StatementPrefixLine::Annotation(annotation_line) =

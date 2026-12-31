@@ -286,11 +286,11 @@ The `typecheck` script (what CI's `ci:typecheck` runs) checks
 never checked in CI and had quietly accumulated ~20 errors) and
 `tsconfig.app.tests.json` (the app with its unit tests).
 
-**Unit tests are type-checked only in some folders** (#1026):
-`tsconfig.app.tests.json` excludes the `__tests__` of the folders that still
-have errors. Remove an exclusion once its folder has none; never add one. A new
-folder is checked from the start. (`tsconfig.app.vitest.json` is the editor's
-view of all the tests; nothing runs it.)
+**Not all unit tests are type-checked yet** (#1026): `tsconfig.app.tests.json`
+excludes the tests that still have errors. Remove an exclusion once its tests
+have none; never add one. A new folder is checked from the start.
+(`tsconfig.app.vitest.json` is the editor's view of all the tests; nothing runs
+it.)
 
 `tsconfig.node.json` is a **composite** project (inherited from `tsconfig.json`
 via `extends`), so TypeScript requires every file the checker reaches —

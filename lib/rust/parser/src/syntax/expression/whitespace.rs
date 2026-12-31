@@ -188,9 +188,11 @@ where
         SpacingLookaheadTreeConsumer<'s> + SpacingLookaheadTokenConsumer<'s> + OperatorConsumer<'s>,
 {
     fn push_operator(&mut self, operator: Operator<'s>) {
-        let rhs = operator.spacing();
+        // An operator that needs an operand before it (a block applied to an expression) is no
+        // operand for the term before it.
+        let rhs = operator.left_precedence.is_none().then(|| operator.spacing());
         let next = self.current.replace(operator.into());
-        self.emit(next, Some(rhs))
+        self.emit(next, rhs)
     }
 }
 

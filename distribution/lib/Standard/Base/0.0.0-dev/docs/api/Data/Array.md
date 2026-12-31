@@ -41,7 +41,7 @@
     - second self -> Standard.Base.Any.Any
     - short_display_text self max_entries:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - slice self start:Standard.Base.Any.Any end:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - sort self order:Standard.Base.Any.Any= on:(((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= by:((Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering|Standard.Base.Nothing.Nothing))|Standard.Base.Nothing.Nothing)= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
+    - sort self order:Standard.Base.Data.Sort_Direction.Sort_Direction= on:(((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= by:((Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering|Standard.Base.Nothing.Nothing))|Standard.Base.Nothing.Nothing)= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
     - take self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> Standard.Base.Any.Any
     - to_array self -> Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any

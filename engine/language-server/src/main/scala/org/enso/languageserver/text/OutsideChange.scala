@@ -15,6 +15,9 @@ object OutsideChange {
    * - a line of that text stays unless one of the sides removed it;
    * - every line that a side added is in the result, in its place. Where both
    *   added lines, those of the file come first, and what they share comes once.
+   *   But lines that the buffer added above one that the file replaced stay above
+   *   it: there is no conflict, and a client that has not got the change has them
+   *   in that order.
    *
    * So nothing that either side typed is lost. Where both changed the same line,
    * both versions are there, one below the other. That may not compile, but it
@@ -86,7 +89,11 @@ object OutsideChange {
       val bufferDiff  = Diff.of(baseLines, lines(buffer), maxPairs)
       val mergedLines = Vector.newBuilder[String]
       for (i <- 0 to baseLines.length) {
-        mergedLines ++= union(diskDiff.added(i), bufferDiff.added(i))
+        val isBufferLineAbove = diskDiff.removed(i) && !bufferDiff.removed(i)
+        mergedLines ++= (
+          if (isBufferLineAbove) union(bufferDiff.added(i), diskDiff.added(i))
+          else union(diskDiff.added(i), bufferDiff.added(i))
+        )
         if (
           i < baseLines.length && !diskDiff.removed(i) && !bufferDiff.removed(i)
         ) {

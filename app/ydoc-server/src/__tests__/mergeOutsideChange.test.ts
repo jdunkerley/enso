@@ -48,6 +48,12 @@ describe('mergeOutsideChange', () => {
     )
   })
 
+  test('very many lines added at one place', () => {
+    const added = Array.from({ length: 200_000 }, (_, i) => `line ${i}`)
+    const theirs = ['a', ...added, 'b'].join('\n')
+    expect(mergeOutsideChange('a\nb', theirs, 'a\nb\nc')).toBe(`${theirs}\nc`)
+  })
+
   test('a long file of a few lines over and over', () => {
     const base = Array.from({ length: 5000 }, (_, i) => `    line ${i % 8}`)
     const change = (changes: Record<number, string[]>) =>

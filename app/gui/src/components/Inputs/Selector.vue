@@ -26,7 +26,6 @@ const props = withDefaults(
     columns?: number | undefined
     defaultValue?: T | undefined
     label?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     isInvalid?: boolean | undefined
@@ -76,7 +75,6 @@ function select(item: T) {
     :name="name"
     :form="field.form"
     :label="label"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :fullWidth="true"
     :variants="fieldVariants"

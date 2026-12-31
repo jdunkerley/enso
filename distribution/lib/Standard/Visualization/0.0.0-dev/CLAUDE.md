@@ -51,11 +51,19 @@ components and workflows should not.
   messages (the view, a server row page, a column's distinct values). Public:
   Table, Database and XML build their views with `grid_json`, `View_Column`,
   `View_Link`, `value_json`, `error_json`, `table_view`. It also holds the views
-  of the built-in values: `vector_view` (also arrays), `dictionary_view`,
-  `hashset_view`, `js_object_view` and `value_view` (any other value). Libraries
-  write their own with `Viz_Table.from_columns` or `from_view`. The GUI reads
-  the messages with the zod schema in
+  of the built-in values other than lists: `dictionary_view`, `hashset_view`,
+  `js_object_view` and `value_view` (any other value). Libraries write their own
+  with `Viz_Table.from_columns` or `from_view`. The GUI reads the messages with
+  the zod schema in
   `app/gui/src/project-view/components/visualizations/TableVisualization/tableView.ts`.
+- `src/Internal/List_Source.enso` — the view of a vector or array. Up to
+  `View_Json.server_page_rows` items are sent whole. A longer list sends its
+  first `max_rows` rows (a page at least) and is paged and sorted here
+  (`server_rows`); it has no filters, as its columns have no value type. The row
+  limit counts only where the GUI has no pages: a preview, a function frame.
+  Note [A Long List Is Known By Its Version] says how its order is kept from
+  page to page without keeping the list. A dictionary, hashset or `JS_Object`
+  still sends only `max_rows` entries.
 - `src/Geo_Map.enso`, `src/Scatter_Plot.enso` — per-visualization preprocessors.
 - `visualizations/Geo_Map.vue` — the Geo Map view, shipped by this library
   (`Id.Library "Standard.Visualization" "Geo Map"`; no longer in the GUI). Its
@@ -183,14 +191,18 @@ link column, optional `value_type` `{constructor, display_text}`, optional
 and `value` possibly `null`, `multi_filter`, `number_format`), column-major
 `data`, optional `row_count`, `index` (the row-number column's link),
 `version_hash`, `server` (`true` when the GUI pages rows from the engine; `data`
-is then `null` and rows come as row pages) and `options` (`status_bar`,
-`disable_sort_when_partial`). A link action is an explicit template:
-`{{#field}}` (a number when it is a decimal numeral), `{{@field}}` (as it is),
-`{{#index}}` (the row number). A cell is `null`, a boolean, a finite number,
-text, or an object starting with `_display_text_`; `{"_missing_":true}` is a
-cell its row lacks. A row page is `{"row_count","index","data"}`; distinct
-values `{"values"}`. Changing it means regenerating the goldens and keeping the
-GUI snapshot (`__tests__/tableViewSnapshot.test.ts`) unchanged.
+is then `null`, or holds the first rows, which the GUI does not ask for again
+until the user sorts) and `options` (`status_bar`). A link action is an explicit
+template: `{{#field}}` (a number when it is a decimal numeral), `{{@field}}` (as
+it is), `{{#index}}` (the row number). A cell is `null`, a boolean, a finite
+number, text, or an object starting with `_display_text_`; `{"_missing_":true}`
+is a cell its row lacks. A row page is
+`{"row_count","index","data","version_hash"}`, the version that of the value
+paged, the same as its view's: both must be made from the value itself, not from
+a copy without its warnings. The GUI holds back a page of another version (the
+node ran again meanwhile); distinct values `{"values"}`. Changing it means
+regenerating the goldens and keeping the GUI snapshot
+(`__tests__/tableViewSnapshot.test.ts`) unchanged.
 
 ## How the GUI reaches this library
 

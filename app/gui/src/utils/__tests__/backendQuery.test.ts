@@ -178,7 +178,7 @@ describe('backendMutationOptions', () => {
     }).queryKey
     expect(recentKey[3]).toMatchObject({ filterBy: FilterBy.recent, recentProjects: true })
     const meta = backendMutationOptions(local, 'openProject').meta
-    expect(meta?.invalidates.some((key) => partialMatchKey(recentKey, key))).toBe(true)
+    expect(meta?.invalidates?.some((key) => partialMatchKey(recentKey, key))).toBe(true)
     expect(meta?.refetchType).toBe('all')
   })
 

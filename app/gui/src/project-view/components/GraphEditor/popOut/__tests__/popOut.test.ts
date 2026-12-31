@@ -375,7 +375,10 @@ describe('usePopOut', () => {
 
   test.each([
     ['the main canvas', { kind: 'method' } as NodeBlock],
-    ['another frame', { kind: 'frame', host: '00000000-0000-0000-0000-000000000002' } as NodeBlock],
+    [
+      'another frame',
+      { kind: 'frame', host: '00000000-0000-0000-0000-000000000002' as NodeId } satisfies NodeBlock,
+    ],
   ])(
     'an argument of a frame line dropped on %s is not popped out: nothing changes',
     (_, droppedIn) => {
