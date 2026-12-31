@@ -107,8 +107,8 @@ final class ThreadExecutors {
    * context to reach a safepoint: Truffle does that when a language is used for
    * the first time in a context with more than one thread, as the first look-up
    * of a Java class does. With a plain `join` or `awaitTermination` the two
-   * waited for each other for ever (#1096). So every wait of a closing thread
-   * goes through `waitFor`, which lets the thread run what others ask of it at a
+   * waited for each other for ever (#1096). So a closing thread waits for guest
+   * threads through `waitFor`, which lets it run what others ask of it at a
    * safepoint, and then waits on.
    */
 

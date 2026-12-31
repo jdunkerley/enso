@@ -45,7 +45,9 @@ and links the required Graal/Truffle background reading.
 - **DSL `@Specialization`** — Read generated code before guessing. Subtle bugs
   hide in specialization-ordering and guard interactions.
 - **Safepoints.** Every iteration of a TCO loop and every non-inlined method
-  call should poll safepoints. See `runtime/ThreadManager.java`.
+  call should poll safepoints. See `runtime/ThreadManager.java`. A thread that
+  waits inside the context must let them pass, or it can hang the thread it
+  waits for (Note [Closing Lets Safepoints Pass] in `ThreadExecutors`).
 - **No `System.out.println`.** Use `TruffleLogger` in language code; the
   embedder configures sinks.
 - **Service lookup covers installed libraries, not only loaded ones.**
