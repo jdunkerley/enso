@@ -243,7 +243,8 @@ class RuntimeTextEditsTest
     context.consumeOut shouldEqual List("Welcome!")
   }
 
-  // the second edit is made to the text that the first one has left
+  // the second edit is made to the text that the first one has left; in the text
+  // before, its line is another one, which is shorter
   it should "apply an edit that waits with one that adds a line above it" in {
     val contextId  = UUID.randomUUID()
     val requestId  = UUID.randomUUID()
@@ -251,7 +252,9 @@ class RuntimeTextEditsTest
     val code =
       """from Standard.Base import all
         |
-        |main = IO.println "Hello World!"
+        |main =
+        |    IO.println "Hello World!"
+        |    1
         |""".stripMargin.linesIterator.mkString("\n")
     val mainFile = context.writeMain(code)
 
@@ -302,13 +305,14 @@ class RuntimeTextEditsTest
     awaitCompletion()
     context.consumeOut shouldEqual List("Hello World!")
 
-    edit(model.Position(1, 0), model.Position(1, 0), "\n", execute    = false)
-    edit(model.Position(3, 19), model.Position(3, 31), "Meh", execute = true)
+    val line = "    # why\n"
+    edit(model.Position(3, 0), model.Position(3, 0), line, execute    = false)
+    edit(model.Position(4, 16), model.Position(4, 28), "Meh", execute = true)
     awaitCompletion()
     context.consumeOut shouldEqual List("Meh")
 
     // the text of the engine is still that of the client
-    edit(model.Position(3, 19), model.Position(3, 22), "Bye", execute = true)
+    edit(model.Position(4, 16), model.Position(4, 19), "Bye", execute = true)
     awaitCompletion()
     context.consumeOut shouldEqual List("Bye")
   }
