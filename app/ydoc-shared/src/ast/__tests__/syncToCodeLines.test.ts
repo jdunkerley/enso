@@ -1,10 +1,11 @@
 /** @file Which node each line is after a text edit: identities and node state across `syncToCode`. */
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { LOWEST_EDIT_CLIENT_ID } from '../../clientIds'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
 import { spanMapToIdMap } from '../idMap'
-import { LOWEST_EDIT_CLIENT_ID, MutableModule } from '../mutableModule'
+import { MutableModule } from '../mutableModule'
 import { parseModule, setExternalIds } from '../parse'
 import { printWithSpans } from '../print'
 import { type Ast, Assignment, ExpressionStatement, visitRecursive } from '../tree'

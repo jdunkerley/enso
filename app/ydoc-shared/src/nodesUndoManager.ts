@@ -1,5 +1,6 @@
 /** @file The undo manager of a module's syntax tree. */
 import * as Y from 'yjs'
+import { keepEditsAboveRepairs } from './clientIds'
 
 type Step = Y.UndoManager['undoStack'][number]
 
@@ -44,6 +45,7 @@ export class NodesUndoManager extends Y.UndoManager {
     options?: ConstructorParameters<typeof Y.UndoManager>[1],
   ) {
     super([nodes], options)
+    keepEditsAboveRepairs(this.doc)
     // Where the earlier value is put back, `item` is deleted already, and deleting it does nothing.
     // The answer is `true` all the same: Yjs takes a step that deletes nothing for one that changed
     // nothing, and would undo the step below it too.

@@ -1118,11 +1118,10 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       const left = deadline - Date.now()
       if (left <= 0) return Err(`${where} did not reach the Language Server in time.`)
       this.trySyncRemoteUpdates()
-      const pause = sleep(Math.min(50, left))
-      // An update that could not be applied waits for no action of the Language Server's: without
-      // the pause, trying again would leave nothing else a turn.
-      if (this.updateToApply != null && this.inState(LsSyncState.Synchronized)) await pause
-      else await Promise.race([this.lastAction, pause])
+      // Always a timer: the last action may be done while what was started after it is not, and an
+      // update that could not be applied waits for no action. Without a pause, trying again would
+      // leave nothing else a turn.
+      await sleep(Math.min(25, left))
     }
     if (this.hasUnsentEdits) return Err(`The last edits to ${where} could not be written as text.`)
     return Ok()

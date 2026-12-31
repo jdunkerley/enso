@@ -553,6 +553,31 @@ describe('Edits made at the same time', () => {
     expect(ls.saves).toEqual([])
   })
 
+  test('while the file is read again, saving a version waits without holding up the rest', async () => {
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://flush-in-reload', ls)
+    session = gui.session
+    const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
+    const module = session.tryGetExistingModuleModel(path)!
+    await vi.waitFor(async () => expect((await module.reload()).ok).toBe(true))
+    // The file has been read; its modification time is never answered.
+    const infos = ls.fileInfos.length
+    ls.state.holdFileInfo = true
+    void module.reload()
+    await vi.waitFor(() => expect(ls.fileInfos.length).toBeGreaterThan(infos))
+    ModulePersistence.FLUSH_DEADLINE_MS = 300
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      gui.flush('refused')
+      await vi.waitFor(() => expect(gui.answers).toHaveLength(1))
+    } finally {
+      clearInterval(timer)
+      ModulePersistence.FLUSH_DEADLINE_MS = 4_000
+    }
+    expect(ticks).toBeGreaterThan(3)
+  })
+
   test('the end of a session writes nothing: the Language Server could put it over a newer file', async () => {
     const { ls } = await withFailingUpdate('ws://not-applied-end')
     await session!.release()

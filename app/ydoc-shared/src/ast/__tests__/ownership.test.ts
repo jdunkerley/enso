@@ -2,12 +2,13 @@
 import * as random from 'lib0/random'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
+import { LOWEST_EDIT_CLIENT_ID } from '../../clientIds'
 import { NodesUndoManager } from '../../nodesUndoManager'
 import { assert } from '../../util/assert'
 import { applyTextEdits } from '../../util/data/text'
 import type { Origin } from '../../yjsModel'
 import { spanMapToIdMap } from '../idMap'
-import { LOWEST_EDIT_CLIENT_ID, MutableModule } from '../mutableModule'
+import { MutableModule } from '../mutableModule'
 import { repairOwnership } from '../ownership'
 import { parseExpression, parseModule } from '../parse'
 import { printWithSpans } from '../print'
@@ -290,7 +291,6 @@ test('A repair is made under a client id that is new to the document, and below 
   doc.clientID = taken
   doc.getMap('other').set('a', 1)
   const module = new MutableModule(doc)
-  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
   // The generator gives the id that is taken, and then another.
   vi.mocked(random.uint32).mockReturnValueOnce(taken).mockReturnValueOnce(7)
   let used = 0
@@ -299,11 +299,36 @@ test('A repair is made under a client id that is new to the document, and below 
     doc.getMap('other').set('b', 1)
   }, 'treeRepair')
   expect(used).toBe(7)
-  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
-  // Yjs may give the document another id at any time: the next edit has a high one all the same.
-  doc.clientID = 5
-  module.syncToCode(method('x = 1'))
-  expect(doc.clientID).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
+})
+
+test('Whatever an edit is made by, its client id is above those of repairs', () => {
+  const client = Client.withText(method('x = 1'))
+  const { doc, module, undoManager } = client
+  const line = lineExpression(module, 'x') as unknown as MutableAst
+  const edits: [string, () => void][] = [
+    ['an edit of the text', () => module.syncToCode(method('x = 2'))],
+    ['a transaction', () => module.transact(() => line.setWidgetMetadata('a', 1))],
+    ['the state of a widget', () => line.setWidgetMetadata('b', 1)],
+    ['the state of a node', () => line.mutableNodeMetadata().set('position', { x: 1, y: 2 })],
+    ['undo', () => undoManager.undo()],
+    ['redo', () => undoManager.redo()],
+  ]
+  for (const [what, edit] of edits) {
+    undoManager.stopCapturing()
+    // Yjs may give the document any id at any time, here twice one that is too low.
+    vi.mocked(random.uint32).mockReturnValueOnce(6)
+    doc.clientID = 5
+    const before = Y.encodeStateVector(doc)
+    if (what === 'undo') doc.transact(() => line.setWidgetMetadata('c', 1), 'local:userAction')
+    if (what === 'undo') doc.clientID = 5
+    edit()
+    expect(Y.encodeStateVector(doc), what).not.toEqual(before)
+    expect(doc.clientID, what).toBeGreaterThanOrEqual(LOWEST_EDIT_CLIENT_ID)
+    expect(
+      [...doc.store.clients.keys()].filter((id) => id < LOWEST_EDIT_CLIENT_ID),
+      what,
+    ).toEqual([])
+  }
 })
 
 test('A repair is not a step of the undo stack, and undoing the edit leaves a sound tree', () => {
