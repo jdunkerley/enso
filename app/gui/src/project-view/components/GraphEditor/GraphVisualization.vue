@@ -13,6 +13,7 @@ import VisualizationToolbar from '@/components/GraphEditor/GraphVisualization/Vi
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
+import LoadingSpinner from '@/components/shared/LoadingSpinner.vue'
 import WithFullscreenMode from '@/components/WithFullscreenMode.vue'
 import { focusIsIn, useEvent, useResizeObserver } from '@/composables/events'
 import { registerVisualization } from '@/mcp/visualizationRegistry'
@@ -85,6 +86,7 @@ const {
   effectiveVisualization,
   effectiveVisualizationData,
   status,
+  refreshing,
   updatePreprocessor,
   allVisualizations,
   currentVisualization,
@@ -345,7 +347,11 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
           :class="{ overlay: toolbarOverlay }"
           @update:currentVis="emit('update:id', $event)"
         />
-        <div ref="contentElement" class="VisualizationHostContainer content scrollable">
+        <div
+          ref="contentElement"
+          class="VisualizationHostContainer content scrollable"
+          :aria-busy="refreshing || undefined"
+        >
           <component
             :is="ensoVisualizationHost"
             :key="hostKey"
@@ -357,6 +363,10 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
             @updateToolbarOverlay="toolbarOverlay = $event.detail[0]"
             @createNodes="emit('createNodes', $event.detail[0])"
           />
+          <!-- Over the data shown until the data asked for comes. -->
+          <div v-if="refreshing" class="refreshing" data-testid="visualization-refreshing">
+            <LoadingSpinner phase="loading-medium" />
+          </div>
         </div>
       </div>
     </WithFullscreenMode>
@@ -418,6 +428,23 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
 
 .nonInteractive {
   pointer-events: none;
+}
+
+/* Where the loading view has its spinner. Late, so that a quick answer does not make it flash. */
+.refreshing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  place-content: center;
+  place-items: center;
+  pointer-events: none;
+  animation: refreshing-appears 0.2s 0.3s both;
+}
+
+@keyframes refreshing-appears {
+  from {
+    opacity: 0;
+  }
 }
 
 .overlay {

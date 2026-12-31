@@ -162,7 +162,8 @@ export function useVisualizationData({
     }),
     true,
   )
-  const nodeVisualizationData = projectStore.useVisualizationData(nodeVisualizationConfig, true)
+  const { data: nodeVisualizationData, pending: refreshing } =
+    projectStore.useLatestVisualizationData(nodeVisualizationConfig, true)
 
   // When a node visualization switches preprocessors, the old payload can remain visible until the
   // new attachment starts producing updates. Keep the visualization in loading state during that gap.
@@ -320,10 +321,10 @@ export function useVisualizationData({
 
   const effectiveVisualization = computed(() => {
     if (unobservedReason.value != null) return NotObservedVisualization
-    const visualizationIsReady = toValue(dataSource)?.type !== 'node' || !preprocessorLoading.value
+    // Whatever the visualization is, it cannot read a failure: it would show as no data at all.
     if (
       vueError.value ||
-      (!visualizationIsReady && nodeVisualizationData.value && !nodeVisualizationData.value.ok) ||
+      (nodeVisualizationData.value && !nodeVisualizationData.value.ok) ||
       (expressionVisualizationData.value && !expressionVisualizationData.value.ok)
     ) {
       return LoadingErrorVisualization
@@ -334,9 +335,13 @@ export function useVisualizationData({
     return visualization.value
   })
 
-  /** Whether the view on screen is the real one, the loading one or the error one. */
+  /**
+   * Whether the view on screen is the real one, the loading one or the error one. One that asked for
+   * other data (another row limit, say) is loading too, while it shows the data it had.
+   */
   const status = computed<VisualizationStatus>(() =>
-    effectiveVisualization.value === LoadingErrorVisualization ? 'error'
+    refreshing.value ? 'loading'
+    : effectiveVisualization.value === LoadingErrorVisualization ? 'error'
     : effectiveVisualization.value === LoadingVisualization ? 'loading'
     : 'ready',
   )
@@ -353,6 +358,7 @@ export function useVisualizationData({
     effectiveVisualization,
     effectiveVisualizationData,
     status,
+    refreshing,
     updatePreprocessor,
     allVisualizations,
     currentVisualization,

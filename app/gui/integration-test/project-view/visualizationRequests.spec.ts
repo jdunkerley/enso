@@ -7,6 +7,7 @@
  */
 import { expect, test, type Page } from 'integration-test/base'
 import {
+  answerVisualization,
   visualizationRequestMark,
   visualizationRequestsSince,
 } from 'integration-test/mock/lsHandler'
@@ -73,4 +74,158 @@ test('the preview of a scatter plot asks for its data once', async ({ editorPage
   await expect(locate.scatterplotVisualization(page)).toExist()
   await settle(page)
   expect(visualizationRequestsSince(mark, SCATTER_PLOT)).toHaveLength(1)
+})
+
+// === Asking for other data keeps what is shown (#1099) ===
+
+const TOTAL_ROWS = 5000
+/** The first rows of a table of `TOTAL_ROWS`, as asked; each says for which limit. */
+const rowsFor = (limit: number) => ({
+  ...matrixView(Array.from({ length: limit }, (_, i) => [`row ${i} of ${limit}`, `b${i}`])),
+  row_count: TOTAL_ROWS,
+})
+const refreshing = (page: Page) => page.getByTestId('visualization-refreshing')
+
+/** Open a table that answers at once; `mark` it, to know it again. */
+async function openTable(page: Page) {
+  answerVisualization(TABLE, ([limit]) => rowsFor(Number(limit)))
+  await actions.openVisualization(page, 'Table')
+  const table = locate.tableVisualization(page)
+  await expect(table).toContainText('row 0 of 1000')
+  await table.evaluate((element) => element.setAttribute('data-same', ''))
+  return { table, limit: table.locator('select') }
+}
+
+test('another row limit keeps the table, its state and its rows until the new ones come', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  await expect(refreshing(page)).toBeHidden()
+
+  const column = table.getByRole('columnheader').nth(1)
+  const handle = column.locator('[data-ref="eResize"]')
+  await handle.dragTo(handle, {
+    sourcePosition: { x: 0, y: 0 },
+    targetPosition: { x: 60, y: 0 },
+    force: true,
+  })
+  const width = (await column.boundingBox())!.width
+  const viewport = table.locator('.ag-grid-viewport')
+  await viewport.evaluate((element) => (element.scrollTop = 4000))
+  await expect(table).not.toContainText('row 0 of 1000')
+  const scrolled = await viewport.evaluate((element) => element.scrollTop)
+
+  // The engine takes its time.
+  answerVisualization(TABLE, () => undefined)
+  const mark = visualizationRequestMark()
+  await limit.selectOption('2500')
+  await expect(refreshing(page)).toBeVisible()
+  await expect(table).toHaveAttribute('data-same')
+  await expect(limit).toHaveValue('2500')
+  await expect(table).toContainText('of 1000')
+
+  answerVisualization(TABLE, ([limit]) => rowsFor(Number(limit)))
+  await expect(table).toContainText('of 2500')
+  await expect(refreshing(page)).toBeHidden()
+  await settle(page)
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([['2500']])
+  await expect(table).toHaveAttribute('data-same')
+  await expect(limit).toHaveValue('2500')
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(scrolled)
+  expect((await column.boundingBox())!.width).toBe(width)
+  // All of them are there.
+  await viewport.evaluate((element) => (element.scrollTop = element.scrollHeight))
+  await expect(table).toContainText('row 2499 of 2500')
+})
+
+test('of two row limits chosen in a row, the last one is shown, whenever the answers come', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  answerVisualization(TABLE, () => undefined)
+  const mark = visualizationRequestMark()
+  await limit.selectOption('2500')
+  await expect.poll(() => visualizationRequestsSince(mark, TABLE)).toEqual([['2500']])
+  await limit.selectOption('5000')
+  await expect.poll(() => visualizationRequestsSince(mark, TABLE)).toEqual([['2500'], ['5000']])
+  // The first request is answered, late; the second is still computed.
+  answerVisualization(TABLE, ([limit]) => (limit === '2500' ? rowsFor(2500) : undefined))
+  await settle(page)
+  await expect(table).toContainText('row 0 of 1000')
+  await expect(refreshing(page)).toBeVisible()
+  answerVisualization(TABLE, ([limit]) => rowsFor(Number(limit)))
+  await expect(table).toContainText('row 0 of 5000')
+  await expect(limit).toHaveValue('5000')
+  await settle(page)
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([['2500'], ['5000']])
+})
+
+test('an error with the new row limit is shown', async ({ editorPage, page }) => {
+  await editorPage
+  const { limit } = await openTable(page)
+  answerVisualization(TABLE, () => {
+    throw new Error('Too many rows.')
+  })
+  await limit.selectOption('2500')
+  await expect(locate.anyVisualization(page)).toContainText('Too many rows.')
+  await expect(refreshing(page)).toBeHidden()
+})
+
+test('a new value of the node replaces the rows, with the limit chosen', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  await limit.selectOption('2500')
+  await expect(table).toContainText('row 0 of 2500')
+  const mark = visualizationRequestMark()
+  // The engine sends it by itself.
+  await localApi.updateVisualization(TABLE, {
+    ...matrixView([['another value', '1']]),
+    row_count: 4000,
+  })
+  await expect(table).toContainText('another value')
+  await expect(table).not.toContainText('of 2500')
+  await expect(limit).toHaveValue('2500')
+  await settle(page)
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([])
+})
+
+test('zooming a scatter plot to a selection asks once, and stays zoomed', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  await actions.openVisualization(page, 'Scatter Plot')
+  const plot = locate.scatterplotVisualization(page)
+  await expect(plot).toExist()
+  await locate.enterFullscreenButton(locate.graphNodeByBinding(page, 'aggregated')).click()
+  await expect(locate.exitFullscreenButton(page)).toExist()
+  await plot.evaluate((element) => element.setAttribute('data-same', ''))
+
+  await page.getByRole('button', { name: 'Enable Selection' }).click()
+  const box = (await plot.boundingBox())!
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, { steps: 5 })
+  await page.mouse.up()
+  const zoomed = visualizationRequestMark()
+  await page.getByRole('button', { name: 'Zoom to Selected' }).click()
+  await settle(page)
+  expect(visualizationRequestsSince(zoomed, SCATTER_PLOT)).toEqual([
+    [expect.stringMatching(/^\[.*,.*,.*,.*\]$/), '15000'],
+  ])
+  await expect(plot).toHaveAttribute('data-same')
+
+  const reset = visualizationRequestMark()
+  await page.getByRole('button', { name: 'Reset scatterplot view' }).click()
+  await settle(page)
+  expect(visualizationRequestsSince(reset, SCATTER_PLOT)).toEqual([['Nothing', '15000']])
+  await expect(plot).toHaveAttribute('data-same')
 })
