@@ -34,8 +34,6 @@ Electron shell — plus a few grammars and shims.
   (`gui/integration-test/mock/localApi.ts`) use its pieces directly.
 - `ydoc-channel/` — Small Yjs-based bidirectional message channel library, used
   by both client and server.
-- `ydoc-inspect/` — Dev-only proxy that logs Ydoc/LS traffic for debugging
-  (`pnpm run dev:inspect`).
 
 ### Grammars (CodeMirror/Lezer)
 
