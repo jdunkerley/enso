@@ -198,10 +198,11 @@ it is), `{{#index}}` (the row number). A cell is `null`, a boolean, a finite
 number, text, or an object starting with `_display_text_`; `{"_missing_":true}`
 is a cell its row lacks. A row page is
 `{"row_count","index","data","version_hash"}`, the version that of the value
-paged: the GUI leaves out a page whose version is not its view's (the node ran
-again meanwhile); distinct values `{"values"}`. Changing it means regenerating
-the goldens and keeping the GUI snapshot (`__tests__/tableViewSnapshot.test.ts`)
-unchanged.
+paged, the same as its view's: both must be made from the value itself, not from
+a copy without its warnings. The GUI holds back a page of another version (the
+node ran again meanwhile); distinct values `{"values"}`. Changing it means
+regenerating the goldens and keeping the GUI snapshot
+(`__tests__/tableViewSnapshot.test.ts`) unchanged.
 
 ## How the GUI reaches this library
 
