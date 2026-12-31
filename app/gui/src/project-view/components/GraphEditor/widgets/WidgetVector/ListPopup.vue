@@ -194,6 +194,8 @@ function onKeydown(event: KeyboardEvent) {
 
 /* Eight rows, and a glimpse of the ninth. "Add item" stays in sight below them. */
 .body :deep(.DraggableList) {
+  /* The room of a drop-down's arrow, which hangs out under the last item. */
+  padding-bottom: 8px;
   max-height: calc(8 * (var(--node-port-height) + 4px) + 4px);
   overflow: hidden auto;
   align-self: stretch;
@@ -201,7 +203,6 @@ function onKeydown(event: KeyboardEvent) {
 
 .body :deep(.footer) {
   align-self: stretch;
-  margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid rgb(0 0 0 / 0.12);
 }
