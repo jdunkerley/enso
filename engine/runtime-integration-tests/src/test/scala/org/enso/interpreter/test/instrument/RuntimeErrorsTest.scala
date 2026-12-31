@@ -2941,6 +2941,68 @@ class RuntimeErrorsTest
     """g x = if x == 1 then Panic.throw "boom" else 0
       |f = Warning.attach "w" g""".stripMargin.replace("\r\n", "\n")
 
+  // the compiler failed on such a body, and no edit after it was ever run
+  it should "run a program with a function that is only documented, and the edits after it (#1133)" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val code =
+      """from Standard.Base import all
+        |
+        |foo =
+        |    ## d
+        |
+        |main =
+        |    IO.println foo
+        |""".stripMargin.linesIterator.mkString("\n")
+    val mainFile = context.writeMain(code)
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(Api.Request(requestId, Api.OpenFileRequest(mainFile, code)))
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    context.receiveNIgnoreExpressionUpdates(2) should contain(
+      context.executionComplete(contextId)
+    )
+    context.consumeOut shouldEqual Seq("Nothing")
+
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          mainFile,
+          Seq(
+            TextEdit(
+              model.Range(model.Position(4, 0), model.Position(4, 0)),
+              "    42\n"
+            )
+          ),
+          execute = true,
+          idMap   = None
+        )
+      )
+    )
+    context.receiveNIgnoreExpressionUpdates(1) should contain(
+      context.executionComplete(contextId)
+    )
+    context.consumeOut shouldEqual Seq("42")
+  }
+
   it should "catch a panic of a function without a warning" in {
     caughtPanicOf(panickingFunction, "g 1") shouldEqual List("caught")
   }
