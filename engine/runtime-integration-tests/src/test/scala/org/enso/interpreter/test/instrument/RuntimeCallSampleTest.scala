@@ -1158,7 +1158,7 @@ class RuntimeCallSampleTest
     ) shouldEqual Some(Api.UnavailableReason.TailCall())
   }
 
-  it should "drop a tail call's warnings in a caller's loop as without a selection" in {
+  it should "keep a tail call's warnings in a caller's loop as without a selection" in {
     val inner = "item-> @Tail_Call f item"
     val program = new Program(
       s"""    f = Warning.attach "warn" (x-> x * 2)

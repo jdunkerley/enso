@@ -3,9 +3,12 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { encodeSessionId } from '../../handler/filesystem.js'
 import type { EngineLogChannel, EngineLogSubscriber, SequencedEngineLogEvent } from '../channel.js'
 import { EngineLogHub } from '../hub.js'
+
+allowForRealIo()
 
 const KEY = 'project-key'
 const FIRST = 'enso-language-server-2026-10-20-10-00-00'

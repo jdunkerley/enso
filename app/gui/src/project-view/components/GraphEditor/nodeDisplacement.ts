@@ -1,15 +1,13 @@
 /** @file The layout rule for nodes making room: which nodes move, and where, when a node changes size. */
 
+import type { Point } from '@/components/GraphEditor/nodePushes'
+
 /** The largest gap kept between a pusher and the node it pushes. */
 export const MAX_GAP = 32
 /** Positions closer than this are the same position: the project file rounds them. */
 export const POSITION_TOLERANCE = 1
 const EPS = 1e-6
 
-export interface Point {
-  x: number
-  y: number
-}
 export interface Box {
   left: number
   top: number

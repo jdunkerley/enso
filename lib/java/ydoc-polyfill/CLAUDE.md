@@ -29,6 +29,19 @@ functions) have no production caller left beyond EPB.
   Listener Refuses Before The Upgrade], #614, written for the engine-hosted ydoc
   server).
 
+## Where Helidon's defaults are not `ws`'s
+
+- **Any `Origin` is upgraded.** Helidon's own upgrader answers `403` unless the
+  `Origin` matches the `Host` (since 4.3), and its allow-list has no wildcard,
+  so `WebSocketServer` puts its own `AnyOriginUpgrader` in front; refusing is
+  `verifyClient`'s job.
+  `WebSocketServerTest.verifyClientRefusesBeforeTheUpgrade` covers it.
+- **The client takes frames up to 100 MiB**, `ws`'s `maxPayload`; Helidon's
+  default is 1 MiB (`WebSocketTest.receivesLargeMessage`). The server side keeps
+  Helidon's 1 MiB per frame.
+- `HttpRouting` goes to `routing(...)`: `addRouting(...)` beside the WebSocket
+  routing throws when the server is built.
+
 ## Parser functions
 
 `ParserPolyfill` + `parser.js` define on `globalThis` the parser functions the
@@ -62,3 +75,7 @@ event was lost when the peer's close raced it (#494). The WebSocket tests take
 their locks from `TimedLock` (10 s, then fail) and their ports from
 `TimedLock.freePort()`, so a missed handler fails a test instead of hanging the
 job.
+
+A message reaches JS whole, text or binary, however many frames it came in.
+Helidon decodes each text frame on its own, though, so a character split between
+two frames arrives broken.

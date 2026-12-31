@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import * as Ast from 'ydoc-shared/ast'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -349,4 +349,116 @@ test('a malformed frame marker drops only the marker', () => {
   const ide = parseIde({ node: { [NODE_A]: { position: { vector: [1, 2], inFrame: 'yes' } } } })
   expect(ide.node[NODE_A]?.position.vector).toEqual([1, 2])
   expect(ide.node[NODE_A]?.position.inFrame).toBeUndefined()
+})
+
+describe('the parts of a home', () => {
+  const HOME: Ast.NodePositionMetadata = {
+    x: 1,
+    y: 2,
+    home: true,
+    contacts: [
+      { id: NODE_A as ExternalId, gap: 10 },
+      { id: NODE_B as ExternalId, gap: null },
+    ],
+    earlier: { x: 3, y: 70 },
+  }
+  /** What a node with this position has after a save and a load. */
+  function reload(position: Ast.NodePositionMetadata) {
+    const saved = expression()
+    saved.mutableNodeMetadata().set('position', position)
+    const file = JSON.parse(JSON.stringify(nodeMetadataToFile(saved.nodeMetadata)))
+    const loaded = expression()
+    applyNodeMetadataFromFile(
+      loaded.mutableNodeMetadata(),
+      parseIde({ node: { [NODE_A]: file } }).node[NODE_A]!,
+    )
+    return { file, position: loaded.nodeMetadata.get('position') }
+  }
+  const { x, y } = HOME
+
+  test.each([
+    ['all together', HOME],
+    ['the mark', { x, y, home: true }],
+    ['contacts', { x, y, contacts: HOME.contacts! }],
+    ['the earlier home', { x, y, earlier: HOME.earlier! }],
+  ] satisfies [string, Ast.NodePositionMetadata][])('survive a save and a load: %s', (_, home) => {
+    expect(reload(home).position).toEqual(home)
+  })
+
+  test('are written beside the vector, its way up, in whole pixels', () => {
+    const { file } = reload({ ...HOME, earlier: { x: 3.4, y: 69.6 } })
+    expect(file.position).toEqual({
+      vector: [1, -2],
+      home: true,
+      contacts: [
+        { id: NODE_A, gap: 10 },
+        { id: NODE_B, gap: null },
+      ],
+      earlier: [3, -70],
+    })
+    expect(Object.keys(file.position)[0]).toBe('vector')
+  })
+
+  test('a position without them keeps its bytes', () => {
+    expect(JSON.stringify(reload({ x, y }).file.position)).toBe('{"vector":[1,-2]}')
+    expect(JSON.stringify(reload({ x, y, contacts: [] }).file.position)).toBe('{"vector":[1,-2]}')
+  })
+
+  test('a malformed part drops only itself, and a malformed contact only that contact', () => {
+    const good = { id: NODE_B, gap: 32 }
+    const position = {
+      vector: [1, -2],
+      home: 'yes',
+      contacts: [
+        { id: 'x', gap: 1 },
+        { id: NODE_A, gap: 33 },
+        { id: NODE_A, gap: -1 },
+        { id: NODE_A, gap: 1.5 },
+        5,
+        good,
+      ],
+      earlier: [1],
+    }
+    const node = expression()
+    const load = (position: unknown) =>
+      applyNodeMetadataFromFile(
+        node.mutableNodeMetadata(),
+        parseIde({ node: { [NODE_A]: { position } } }).node[NODE_A]!,
+      )
+    load(position)
+    expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2, contacts: [good] })
+    // `1e309` is read as infinite.
+    for (const earlier of [JSON.parse('[1e309, 2]'), [1.5, 2]]) {
+      load({ ...position, earlier })
+      expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2, contacts: [good] })
+    }
+    load({ ...position, contacts: 'x' })
+    expect(node.nodeMetadata.get('position')).toEqual({ x: 1, y: 2 })
+  })
+
+  test('a file that differs in one part only is applied; one that does not, writes nothing', () => {
+    const node = expression()
+    // The document has a height, which the file does not hold.
+    const inDocument = { ...HOME, h: 80 }
+    node.mutableNodeMetadata().set('position', inDocument)
+    const file = nodeMetadataToFile(node.nodeMetadata)!
+    applyNodeMetadataFromFile(node.mutableNodeMetadata(), file)
+    expect(node.nodeMetadata.get('position')).toBe(inDocument)
+    applyNodeMetadataFromFile(node.mutableNodeMetadata(), {
+      ...file,
+      position: { ...file.position, contacts: [] },
+    })
+    // The node is where it was: it keeps its height.
+    const { earlier } = HOME
+    expect(node.nodeMetadata.get('position')).toEqual({ x, y, h: 80, home: true, earlier })
+    // One that is moved in the file, or into a frame, does not.
+    for (const position of [{ vector: [5, -2] }, { vector: [5, -2], inFrame: true }]) {
+      node.mutableNodeMetadata().set('position', { x, y, h: 80 })
+      applyNodeMetadataFromFile(
+        node.mutableNodeMetadata(),
+        parseIde({ node: { [NODE_A]: { position } } }).node[NODE_A]!,
+      )
+      expect(node.nodeMetadata.get('position')?.h).toBeUndefined()
+    }
+  })
 })

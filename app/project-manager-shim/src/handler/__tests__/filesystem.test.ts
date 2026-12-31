@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import {
   downloadProjectSessionLogs,
   encodeSessionId,
@@ -13,6 +14,8 @@ import {
   listProjectSessionPages,
   listProjectSessions,
 } from '../filesystem'
+
+allowForRealIo()
 
 async function createProject(directory: string, id: string, name = path.basename(directory)) {
   await fsPromises.mkdir(path.join(directory, '.enso'), { recursive: true })

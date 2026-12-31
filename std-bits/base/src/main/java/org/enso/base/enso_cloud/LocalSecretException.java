@@ -7,6 +7,7 @@ public final class LocalSecretException extends RuntimeException {
   public enum Kind {
     NOT_FOUND,
     LOCKED,
+    DAMAGED_KEY,
     WRONG_KEY,
     ALREADY_EXISTS,
     NEWER_VERSION
@@ -39,6 +40,15 @@ public final class LocalSecretException extends RuntimeException {
         Kind.LOCKED,
         "Local secrets are locked: set ENSO_SECRETS_KEY or use Enso on the desktop where they were"
             + " created.");
+  }
+
+  /** The keychain has an item for the key, and it is not a key. Says nothing of the item. */
+  static LocalSecretException damagedKey() {
+    return new LocalSecretException(
+        Kind.DAMAGED_KEY,
+        "The secrets key in your keychain is damaged. Your saved secrets cannot be read without it."
+            + " Repair or restore the key, then restart Enso, or reset your secrets in Enso's"
+            + " Settings.");
   }
 
   static LocalSecretException wrongKey() {
