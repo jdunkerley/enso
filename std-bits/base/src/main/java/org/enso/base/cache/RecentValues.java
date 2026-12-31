@@ -1,7 +1,8 @@
 package org.enso.base.cache;
 
 import java.lang.ref.SoftReference;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.function.Predicate;
 import org.graalvm.polyglot.Value;
@@ -22,7 +23,7 @@ public final class RecentValues {
   public static final RecentValues LISTS = new RecentValues();
 
   /** The latest one used first. */
-  private final List<SoftReference<Value>> values = new ArrayList<>();
+  private final Deque<SoftReference<Value>> values = new ArrayDeque<>();
 
   private RecentValues() {}
 
