@@ -9,6 +9,8 @@ export interface YdocListenRequest {
   readonly host: string
   readonly port: number
   readonly languageServer: { readonly host: string; readonly port: number; readonly token: string }
+  /** What the GUI's sockets must send (`ydoc-server`, Note [The ydoc Listener Wants A Token]). */
+  readonly token: string
   /**
    * The browser origins whose pages may connect (`ydoc-server`, Note [The ydoc Listener Checks
    * Origin]): absent or empty, any socket from a browser page is refused. The shim leaves it out;
@@ -37,8 +39,8 @@ export interface YdocHost {
 }
 
 /**
- * A new token for an engine's Language Server channel sockets (`LANGUAGE_SERVER_CHANNEL_TOKEN`):
- * 32 random bytes as hex.
+ * A new secret, 32 random bytes as hex: the token of an engine's Language Server channel sockets
+ * (`LANGUAGE_SERVER_CHANNEL_TOKEN`), and, another one, of its ydoc listener.
  */
 export function newChannelToken(): string {
   return crypto.randomBytes(32).toString('hex')
