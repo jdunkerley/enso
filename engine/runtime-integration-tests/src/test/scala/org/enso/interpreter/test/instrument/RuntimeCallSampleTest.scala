@@ -2855,23 +2855,26 @@ class RuntimeCallSampleTest
     completions(contextId)(received) shouldEqual 3
   }
 
-  // an explicit push on a stack that is not empty is refused, but aborts all
-  // the same, and nothing is asked for in place of what it aborts
-  it should "answer an attach that waits for a job the late cancellation ends" in
-  withLateCancellationAfter(6000) {
+  // an explicit push on a stack that is not empty is refused: nothing is asked
+  // for in place of what it would abort
+  it should "keep the queued run, and answer an attach that waits for it, when a push is refused" in {
+    context.close()
+    startContext(sequential = false)
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
     val turns     = new java.util.concurrent.Semaphore(1)
     val vis       = UUID.randomUUID()
-    val ended     = new java.util.concurrent.CountDownLatch(1)
+    val aborted   = new java.util.concurrent.ConcurrentLinkedQueue[String]()
     try {
-      onMessageOf(cancellationsLogger) { message =>
-        if (message.startsWith("Timeout is reached while")) ended.countDown()
-      } {
-        val received = duringLiveRun(program, contextId) {
-          System.getProperties.put("cs-turns", turns)
-          queueRun(contextId)
-          val requestId = UUID.randomUUID()
+      val received = duringLiveRun(program, contextId) {
+        System.getProperties.put("cs-turns", turns)
+        queueRun(contextId)
+        val requestId = UUID.randomUUID()
+        onMessageOf(schedulerLogger) { message =>
+          if (message.startsWith("Aborting job")) {
+            val _ = aborted.add(message)
+          }
+        } {
           context.send(
             Api.Request(
               requestId,
@@ -2891,33 +2894,30 @@ class RuntimeCallSampleTest
               Api.Response(requestId, Api.InvalidStackItemError(contextId))
             )
           )
-        } { _ =>
-          // the Live run takes the one turn; the run that was aborted waits
-          // for another, and the attach waits for that run
-          awaitOutput("turn", 2)
-          awaitRunRequested(
-            Api.AttachVisualization(
-              vis,
-              program.id("rate"),
-              Api.VisualizationConfiguration(
-                contextId,
-                Api.VisualizationExpression.InFrame("(1 + 41).to_text"),
-                moduleName
-              )
+        }
+      } { _ =>
+        // the Live run takes the one turn; the queued run waits for another,
+        // and the attach waits for that run
+        awaitOutput("turn", 2)
+        awaitRunRequested(
+          Api.AttachVisualization(
+            vis,
+            program.id("rate"),
+            Api.VisualizationConfiguration(
+              contextId,
+              Api.VisualizationExpression.InFrame("(1 + 41).to_text"),
+              moduleName
             )
           )
-          ended.await(
-            30,
-            java.util.concurrent.TimeUnit.SECONDS
-          ) shouldBe true
-          turns.release(100)
-          true
-        }
-        val answer =
-          if (visualizationTexts(received, vis).nonEmpty) received
-          else received ++ receiveUntilVisualized(vis)
-        visualizationTexts(answer, vis) shouldEqual Seq("42")
+        )
+        turns.release(100)
+        true
       }
+      aborted.toArray shouldBe empty
+      val answer =
+        if (visualizationTexts(received, vis).nonEmpty) received
+        else received ++ receiveUntilVisualized(vis)
+      visualizationTexts(answer, vis) shouldEqual Seq("42")
     } finally {
       turns.release(100)
       System.getProperties.remove("cs-turns")

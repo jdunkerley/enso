@@ -40,16 +40,12 @@ import org.enso.interpreter.runtime.warning.{
   WithWarnings
 }
 import org.enso.polyglot.debugger.ExecutedVisualization
-import org.enso.interpreter.service.CallSampleRun
+import org.enso.interpreter.service.{CallSampleRun, GuestTask}
 import org.enso.polyglot.runtime.Runtime.Api
 
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.{
-  CompletionException,
-  CompletionStage,
-  ExecutionException
-}
+import java.util.concurrent.{CompletionException, ExecutionException}
 import java.util.function.{Consumer, Supplier}
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
@@ -186,8 +182,7 @@ object ProgramExecutionSupport {
               null;
             }
           )
-          .toCompletableFuture
-          .get()
+          .await()
       }
 
     val pendingResult = executionFrame match {
@@ -253,7 +248,8 @@ object ProgramExecutionSupport {
 
     // ensure it is finished
     try {
-      pendingResult.toCompletableFuture.get()
+      // Note [An Aborted Job Compiles Nothing] in ExecutionService
+      pendingResult.await()
     } catch {
       case error: Throwable
           if callSampleRun != null && !isInterruption(error) =>
@@ -511,29 +507,22 @@ object ProgramExecutionSupport {
   private def getExecutionOutcome(
     t: Throwable
   )(implicit ctx: RuntimeContext): Option[Api.ExecutionResult] = {
-    val pendingDiagnostic =
-      ctx.executionService.getDiagnosticOutcome(t)
-    pendingDiagnostic
-      .thenApply(
-        _.map(d => Option(d.asInstanceOf[Api.ExecutionResult]))
-          .orElse(getFailureOutcomeFromException(t))
-      )
-      .toCompletableFuture
-      .get()
+    ctx.executionService
+      .getDiagnosticOutcome(t)
+      .await()
+      .toScala
+      .map(_.asInstanceOf[Api.ExecutionResult])
+      .orElse(getFailureOutcomeFromException(t))
   }
 
   def getDiagnosticOutcome(
     t: Throwable
   )(implicit ctx: RuntimeContext): Option[Api.ExecutionResult.Diagnostic] = {
-    val pendingDiagnostic = ctx.executionService.getDiagnosticOutcome(t)
-    pendingDiagnostic
-      .thenApply(diagnostic => {
-        // Can't use `orElse` since type inferencer gets confused
-        if (diagnostic.isEmpty) None
-        else Some(diagnostic.get().asInstanceOf[Api.ExecutionResult.Diagnostic])
-      })
-      .toCompletableFuture
-      .get()
+    ctx.executionService
+      .getDiagnosticOutcome(t)
+      .await()
+      .toScala
+      .map(_.asInstanceOf[Api.ExecutionResult.Diagnostic])
   }
 
   private def getFailureOutcomeFromException(throwable: Throwable)(implicit
@@ -679,8 +668,7 @@ object ProgramExecutionSupport {
         val exceptionMsg =
           ctx.executionService
             .getExceptionMessage(sentinel.getPanic)
-            .toCompletableFuture
-            .get()
+            .await()
         Some(
           Api.ExpressionUpdate.Payload
             .Panic(
@@ -741,10 +729,7 @@ object ProgramExecutionSupport {
             val warning =
               if (warningsCount > 0) {
                 previewOrNone(
-                  WarningPreview
-                    .execute(warnings(0).getValue)
-                    .toCompletableFuture
-                    .get(),
+                  WarningPreview.execute(warnings(0).getValue),
                   expressionId
                 )
               } else {
@@ -1054,6 +1039,9 @@ object ProgramExecutionSupport {
           )
       }
     } catch {
+      case e: InterruptedException =>
+        // Note [An Interrupted Visualization Is Not A Failure]
+        throw e
       case e: Exception if isTaskInterrupted || interruptOf(e).isDefined =>
         // Note [An Interrupted Visualization Is Not A Failure]
         rethrowIfInterrupted(Some(e))
@@ -1097,6 +1085,10 @@ object ProgramExecutionSupport {
    * execution ends as interrupted. On a job thread, which runs no guest task, an
    * interrupt in the chain is dropped without a report, as a bare
    * `ThreadInterruptedException` already was.
+   *
+   * An `InterruptedException` is something else: the job itself was aborted
+   * while it waited for the guest thread. It is always thrown on, so that the
+   * job ends and lets go of its locks.
    */
 
   /** Whether the current thread runs a guest task that has been interrupted. */
@@ -1149,8 +1141,8 @@ object ProgramExecutionSupport {
       )
       val holder = ctx.contextManager.getVisualizationHolder(contextId)
 
-      val makeCall = new Supplier[CompletionStage[AnyRef]] {
-        override def get(): CompletionStage[AnyRef] = {
+      val makeCall = new Supplier[GuestTask[AnyRef]] {
+        override def get(): GuestTask[AnyRef] = {
           ctx.executionService.callFunctionWithInstrument(
             holder,
             visualization.cache,
@@ -1178,7 +1170,7 @@ object ProgramExecutionSupport {
       } else {
         makeCall.get()
       }
-      val visualizationResult = pending.toCompletableFuture.get()
+      val visualizationResult = pending.await()
       logger.trace(
         "Visualization {} on expression {} resulted in {}",
         visualization.id,
@@ -1259,8 +1251,7 @@ object ProgramExecutionSupport {
           val typeOfNode =
             ctx.executionService
               .typeOfValue(expressionValue)
-              .toCompletableFuture
-              .get()
+              .await()
 
           logger.warn(
             "Execution of visualization [{}] on value [{} of type {}] failed. {} | {} | {}",
