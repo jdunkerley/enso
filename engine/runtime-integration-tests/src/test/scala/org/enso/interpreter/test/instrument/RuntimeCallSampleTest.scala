@@ -2407,7 +2407,7 @@ class RuntimeCallSampleTest
   }
 
   // N5: a step that comes while the run of the step before it is going.
-  // That run is not stopped (#980); only the latest selection is answered
+  // That run is not stopped (#996); only the latest selection is answered
   it should "answer only the latest selection when the selection changes during a run" in {
     context.close()
     startContext(sequential = false)
@@ -2498,12 +2498,17 @@ class RuntimeCallSampleTest
   /** Opens the program with call 2 selected, holds a Live run of it in
     * `pause`, runs `during` and lets the run go on.
     *
+    * @param evaluated the bindings the Live run evaluates
     * @param answered whether what was received has what the test waits for; it
     *                 fails if that never comes
     * @return what was received from `during` on, until `answered` and then
     *         until nothing came for two seconds
     */
-  private def duringLiveRun(program: Program, contextId: UUID)(
+  private def duringLiveRun(
+    program: Program,
+    contextId: UUID,
+    evaluated: Seq[String] = Seq("pause")
+  )(
     during: => Unit
   )(answered: List[Api.Response] => Boolean): List[Api.Response] = {
     openAndPush(program, contextId)
@@ -2520,7 +2525,7 @@ class RuntimeCallSampleTest
             contextId,
             Some(
               Api.InvalidatedExpressions.Expressions(
-                Vector(program.id("pause")),
+                evaluated.map(program.id).toVector,
                 "test"
               )
             ),
@@ -2536,6 +2541,49 @@ class RuntimeCallSampleTest
       receiveUntil(received)(answered(received.toList))
       received.toList ++ drainFor(contextId)._2
     }
+  }
+
+  // Note [A Superseded Run Writes No Cache] in CallSampleGuard: the run of the
+  // new selection keeps the Live one from writing the host only
+  it should "keep what a Live run evaluates after the selection changed" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        item * rate"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_latch prices
+         |    written = write rate
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("pause", "pause = await_latch prices", "await_latch prices"),
+        ("written", "written = write rate", "write rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nwrite x =\n    IO.println \"written\"\n    x\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+    )
+    val contextId = UUID.randomUUID()
+    val lambdaId  = program.id("lambda")
+    var selected  = 0L
+    val received = duringLiveRun(
+      program,
+      contextId,
+      evaluated = Seq("pause", "written")
+    ) {
+      selected = sendCallSamples(contextId, lambdaId -> 3)._2
+      Thread.sleep(500)
+      outputCount("written") shouldEqual 0
+    }(sampleUpdates(_).exists(_.revision == selected))
+    sampleUpdates(received).last.samples.map(brief) shouldEqual
+    Seq(sampled(lambdaId, 3, 3))
+    // by the Live run; the one that answers the selection takes its value
+    outputCount("written") shouldEqual 1
   }
 
   // the language server lets as many jobs run at once as there are processors

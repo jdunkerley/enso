@@ -8,7 +8,7 @@ describe('localVersioningStatusQueryOptions', () => {
   test('reads the status of the path, keyed by it', async () => {
     const status = { git: true } as VersioningStatus
     const versioningStatus = vi.fn<LocalBackend['versioningStatus']>(async () => status)
-    const backend = { versioningStatus } satisfies Partial<LocalBackend> as LocalBackend
+    const backend = { versioningStatus }
     const options = localVersioningStatusQueryOptions(backend, Path('/root/P'))
     expect(options.queryKey).toEqual([BackendType.local, 'versioningStatus', '/root/P'])
     expect(options.enabled).toBe(true)
@@ -19,7 +19,7 @@ describe('localVersioningStatusQueryOptions', () => {
 
   test('without a path or a backend it is disabled, and reads nothing', async () => {
     const versioningStatus = vi.fn<LocalBackend['versioningStatus']>()
-    const backend = { versioningStatus } satisfies Partial<LocalBackend> as LocalBackend
+    const backend = { versioningStatus }
     expect(localVersioningStatusQueryOptions(backend, null).enabled).toBe(false)
     expect(localVersioningStatusQueryOptions(null, Path('/root/P')).enabled).toBe(false)
     expect(await localVersioningStatusQueryOptions(backend, null).queryFn()).toBeNull()

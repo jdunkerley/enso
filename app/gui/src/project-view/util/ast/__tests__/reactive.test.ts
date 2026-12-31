@@ -9,7 +9,9 @@ import { textChangeToEdits } from 'ydoc-shared/util/data/text'
 import * as Y from 'yjs'
 
 function getAppAtModuleRoot(module: Ast.MutableModule) {
-  const expressionStatement = iter.first(module.root()!.statements())
+  const root = module.root()
+  assert(root instanceof Ast.MutableBodyBlock)
+  const expressionStatement = iter.first(root.statements())
   assert(expressionStatement instanceof Ast.MutableExpressionStatement)
   const app2 = expressionStatement.expression
   assert(app2 instanceof Ast.MutableApp)
@@ -72,7 +74,7 @@ test('Module reactivity: Tracking access to ancestors', async () => {
   expect(module.root()!.code()).toBe(beforeEdit.code())
 
   const block = module.root()
-  assertDefined(block)
+  assert(block instanceof Ast.MutableBodyBlock)
 
   const [func, otherFunc] = block.statements()
   assert(func instanceof Ast.MutableFunctionDef)

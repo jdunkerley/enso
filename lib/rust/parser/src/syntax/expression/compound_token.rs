@@ -254,7 +254,12 @@ impl<'s> CompoundTokenBuilder<'s> for TextLiteralBuilder<'s> {
                 let close = token.with_variant(variant);
                 Step::Complete(self.finish(close))
             }
-            _ => unreachable!(),
+            // What is spliced into the text has more than one expression, or unmatched delimiters.
+            // The literal ends here, without its closing quote.
+            _ => {
+                let Self { open, newline, elements, has_preceding_item: _ } = self;
+                Step::Reject(Tree::text_literal(Some(open), newline, elements, None), token)
+            }
         }
     }
 

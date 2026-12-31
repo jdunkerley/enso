@@ -617,10 +617,10 @@ fn parse_type_annotation_statement<'s>(
 /// them specifically (such as in a function definition).
 fn apply_private_keywords<'s, U: From<Tree<'s>> + Into<Tree<'s>>>(
     mut statement: Option<U>,
-    keywords: impl Iterator<Item = Item<'s>>,
+    keywords: impl DoubleEndedIterator<Item = Item<'s>>,
     visibility_context: VisibilityContext,
 ) -> Option<U> {
-    for item in keywords {
+    for item in keywords.rev() {
         let private = Tree::private(item.try_into_token().unwrap().try_into().unwrap());
         statement = Some(
             match statement.take() {
@@ -652,10 +652,10 @@ fn apply_private_keywords<'s, U: From<Tree<'s>> + Into<Tree<'s>>>(
 
 fn apply_excess_private_keywords<'s>(
     mut statement: Option<Tree<'s>>,
-    keywords: impl Iterator<Item = Item<'s>>,
+    keywords: impl DoubleEndedIterator<Item = Item<'s>>,
     error: SyntaxError,
 ) -> Option<Tree<'s>> {
-    for item in keywords {
+    for item in keywords.rev() {
         let private = Tree::private(item.try_into_token().unwrap().try_into().unwrap())
             .with_error(error.clone());
         statement = match statement.take() {
@@ -824,7 +824,10 @@ impl<'s> AssignmentBuilder<'s> {
     ) -> Line<'s, Tree<'s>> {
         let Self { newline, pattern, operator, expression, excess_items } = self;
         let mut first_newline = newline;
-        let doc_line = take_doc_line(prefixes, &mut first_newline);
+        // The prefixes come before any `private` keywords, so a statement that is an operand of such
+        // a keyword cannot contain them.
+        let doc_line =
+            excess_items.is_empty().then(|| take_doc_line(prefixes, &mut first_newline)).flatten();
         Line {
             newline: first_newline,
             content: apply_private_keywords(

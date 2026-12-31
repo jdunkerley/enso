@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { WebSocket } from 'ws'
 import { readSyncMessage, writeSyncStep1, writeUpdate } from 'y-protocols/sync'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import { splitFileContents } from 'ydoc-shared/ensoFile'
 import { createModuleFlusher } from 'ydoc-shared/moduleFlusher'
 import { DistributedProject } from 'ydoc-shared/yjsModel'
@@ -259,6 +260,7 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
       doc.load()
       // As the GUI's module store does, which so repairs a tree that a merge broke.
       new Ast.MutableModule(doc).observe(() => {})
+      answerChanges(doc)
       clients.push(new DocClient(url(doc.guid), doc))
       modules.set(name.replace('.enso', ''), doc)
     }

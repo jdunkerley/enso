@@ -99,6 +99,52 @@ describe('The table view message', () => {
     expect(created[0]).toMatch(/\.get_row 0$/)
   })
 
+  test('a server view gives the rows sent with it apart from the grid’s own', () => {
+    const message = {
+      kind: 'grid',
+      row_count: 5000,
+      columns: [{ name: 'Value', number_format: false }],
+      index: { action: 'at {{#index}}' },
+      data: [[7, 5]],
+      version_hash: 'v',
+      server: true,
+    }
+    const view = buildTableView(message, { ...context(), isSSRM: true })
+    expect(view.rowData).toBeUndefined()
+    expect(view.firstRows).toEqual([
+      { '#': 0, Value: 7 },
+      { '#': 1, Value: 5 },
+    ])
+    expect(view.rowCount).toBe(5000)
+    expect(buildTableView({ ...message, data: null }, context()).firstRows).toBeUndefined()
+    const whole = buildTableView({ ...message, server: undefined, row_count: 2 }, context())
+    expect(whole.isTruncated).toBe(false)
+    expect(whole.firstRows).toBeUndefined()
+    expect(whole.rowData).toHaveLength(2)
+  })
+
+  test('where the server cannot be asked, the rows sent are shown, and cannot be sorted', () => {
+    const message = {
+      kind: 'grid',
+      row_count: 3,
+      columns: [{ name: 'Value', number_format: false }],
+      index: { action: 'at {{#index}}' },
+      data: [[7, 5]],
+      version_hash: 'v',
+      server: true,
+    }
+    expect(tableViewFlags(message)).toMatchObject({ isSSRM: true, hasRows: true })
+    const view = buildTableView(message, context())
+    expect(view.rowData).toHaveLength(2)
+    expect(view.firstRows).toBeUndefined()
+    expect(view.isTruncated).toBe(true)
+    expect(view.columnDefs.map((column) => column.sortable)).toEqual([false, false])
+    // A limit that covers the list.
+    const whole = buildTableView({ ...message, data: [[7, 5, 6]] }, context())
+    expect(whole.isTruncated).toBe(false)
+    expect(whole.columnDefs[1]?.sortable).not.toBe(false)
+  })
+
   test('a server page numbers its rows from its index', () => {
     const view = buildTableView(
       {
@@ -149,6 +195,7 @@ describe('The table view message', () => {
       allRowCount: 3,
       versionHash: 'v',
       isSSRM: false,
+      hasRows: true,
       bottomStatusBarRequested: true,
       columnNames: ['x'],
       columnTypes: new Map([['x', 'Integer']]),

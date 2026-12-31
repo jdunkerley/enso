@@ -873,6 +873,7 @@ where
                 let token =
                     self.make_token(close_quote_start, close_quote_end, token::Variant::text_end());
                 self.inner.push_token(token);
+                self.spaces_after_lexeme();
             }
         } else {
             // One quote followed by non-quote character: Inline quote.
@@ -882,7 +883,6 @@ where
             self.inner.push_token(token);
             self.inline_quote(quote_char, text_type);
         }
-        self.spaces_after_lexeme();
     }
 
     fn multiline_text(
@@ -915,13 +915,18 @@ where
         self.text_content(quote_char.into(), is_interpolated, State::InlineText);
     }
 
+    /// Read the closing quote of a splice, and what follows of the text.
     fn end_splice(&mut self, state: State) {
-        let splice_quote_start = self.mark_without_whitespace();
+        let splice_quote_start = self.mark();
         self.take_next();
         let splice_quote_end = self.mark_without_whitespace();
         let token =
             self.make_token(splice_quote_start, splice_quote_end, token::Variant::close_symbol());
         self.inner.push_token(token);
+        self.text_after_splice(state);
+    }
+
+    fn text_after_splice(&mut self, state: State) {
         match state {
             State::InlineText => self.inline_quote('\'', TextType::Interpolated),
             State::MultilineText { .. } => {
@@ -1061,7 +1066,7 @@ where
                 );
                 self.inner.push_token(token);
                 self.stack.push(state);
-                self.last_spaces_offset = self.current_offset;
+                self.spaces_after_lexeme();
                 return TextEndedAt::Splice;
             }
             self.take_next();
@@ -1082,6 +1087,9 @@ where
             ))
         };
         self.inner.push_token(end_token);
+        if !is_multiline {
+            self.spaces_after_lexeme();
+        }
         TextEndedAt::End
     }
 
@@ -1136,7 +1144,11 @@ where
                 '`' => Some('`'),
                 _ => None,
             };
-            self.take_next();
+            // A line break is never part of an escape: the lexer has to see it to end the text, or to
+            // advance its line.
+            if !is_newline_char(char) {
+                self.take_next();
+            }
             let escape_end = self.mark_without_whitespace();
             let token = self.make_token(
                 backslash_start,
@@ -1230,6 +1242,12 @@ where
 
     fn comment(&mut self) {
         if let Some('#') = self.current_char {
+            if !self.stack.is_empty() {
+                // A comment would contain the end of the splice and of the text.
+                let token = self.token(|this| this.take_next()).unwrap();
+                self.inner.push_token(token.with_variant(token::Variant::invalid()));
+                return;
+            }
             let indent = self.current_block_indent;
             let start = self.mark();
             self.take_next();
@@ -1255,8 +1273,14 @@ where
     Inner: TokenConsumer<'s> + BlockHierarchyConsumer + NewlineConsumer<'s>,
 {
     fn line_break(&mut self) -> Option<Token<'s, ()>> {
-        if let Some(state) = self.stack.pop() {
-            self.end_splice(state);
+        // A splice ends with its line at the latest, and so do those it is nested in. An inline text
+        // ends there too.
+        while self.current_char.is_none_or(is_newline_char)
+            && let Some(state) = self.stack.pop()
+        {
+            if self.current_char.is_some() && matches!(state, State::MultilineText { .. }) {
+                self.text_after_splice(state);
+            }
         }
         let token = self.token(|this| {
             let matched = if this.take_1('\n') {

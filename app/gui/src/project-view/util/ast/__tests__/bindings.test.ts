@@ -18,7 +18,7 @@ test('Bad foreign function', () => {
   syncModule.applyEdit(edit1)
   assert(sourceDoc.text === code)
   const syncModuleRoot = syncModule.root()
-  assertDefined(syncModuleRoot)
+  assert(syncModuleRoot instanceof Ast.BodyBlock)
   const mainMethod = findModuleMethod(syncModuleRoot, 'main')
   assertDefined(mainMethod)
   // In #12497, an assertion fails here.
@@ -33,7 +33,9 @@ function mainOf(code: string) {
   const edit = syncModule.edit()
   edit.setRoot(Ast.parseBlock(code, edit))
   syncModule.applyEdit(edit)
-  const mainMethod = findModuleMethod(syncModule.root()!, 'main')
+  const root = syncModule.root()
+  assert(root instanceof Ast.BodyBlock)
+  const mainMethod = findModuleMethod(root, 'main')
   assertDefined(mainMethod)
   const bindings = analyzeBindings(mainMethod.statement, sourceDoc)
   /** The `index`th AST (in source order) that is the identifier `name`. */
