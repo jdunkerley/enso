@@ -189,6 +189,12 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
         return manager != null && (manager.undoing || manager.redoing)
       },
       holdStep: () => (manager ? holdUndoStep(manager) : () => {}),
+      undo() {
+        this.manager.undo()
+      },
+      redo() {
+        this.manager.redo()
+      },
     },
     get root() {
       return mod.root() as Ast.MutableBodyBlock

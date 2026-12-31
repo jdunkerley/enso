@@ -16,6 +16,7 @@ const graph = {
   db: { nodeIdToNode: new Map([[NODE, { position: Vec2.Zero, frameHost: undefined }]]) },
   nodeRects: new Map(),
   nodePositionFloor: () => undefined,
+  savedPlaceOf: () => Vec2.Zero,
   startNodesDrag: vi.fn(),
   endNodesDrag: vi.fn(),
   dragNodePositions: vi.fn(),

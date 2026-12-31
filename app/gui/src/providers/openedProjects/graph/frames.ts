@@ -128,6 +128,10 @@ export function useFrames(
     draftPlaces.clear()
     for (const [id, place] of places) draftPlaces.set(id, place)
   }
+  /** The line has left the drag: it is at its saved place again. */
+  function dropDraftPlace(id: NodeId) {
+    draftPlaces.delete(id)
+  }
   /** Change the drafts of some lines (see {@link setDraftPlaces}). */
   function moveDraftPlaces(places: ReadonlyMap<NodeId, Vec2>) {
     for (const [id, place] of places)
@@ -396,6 +400,7 @@ export function useFrames(
     setInputPlace,
     setDraftSize,
     setDraftPlaces,
+    dropDraftPlace,
     moveDraftPlaces,
   }
 }

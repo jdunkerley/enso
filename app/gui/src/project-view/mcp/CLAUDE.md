@@ -580,7 +580,7 @@ from `useCurrentProject()`):
   - **Ends the step**: every transaction the undo manager records. That is the
     `local:userAction*` origins (typing in a node or widget, the Component
     Browser, deleting, pasting, connecting, the code, documentation and comment
-    editors, a node drag (its first frame; later frames find no step), a
+    editors, a node drag (its drop: nothing is written before it), a
     visualization toggle or resize, Tidy up, Align), origin `null`, and undo and
     redo (origin the `Y.UndoManager`).
   - **Does not**: updates from the ydoc server (origin its provider: another
