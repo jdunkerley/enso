@@ -73,9 +73,10 @@ class DocClient {
 }
 
 describe.runIf(ENGINE)('with a real engine, a file that another program changes', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'enso-outside-change-'))
-  const root = path.join(directory, 'Outside')
-  const src = path.join(root, 'src')
+  // Made in `beforeAll`: this body runs even when the suite is skipped.
+  let directory: string
+  let root: string
+  let src: string
   const token = crypto.randomBytes(16).toString('hex')
   const host = new NodeYdocHost()
   let engine: ChildProcess
@@ -95,6 +96,9 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
 
   beforeAll(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'enso-outside-change-'))
+    root = path.join(directory, 'Outside')
+    src = path.join(root, 'src')
     fs.mkdirSync(src, { recursive: true })
     fs.writeFileSync(
       path.join(root, 'package.yaml'),
