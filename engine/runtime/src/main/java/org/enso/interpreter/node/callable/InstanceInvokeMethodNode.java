@@ -43,8 +43,6 @@ import org.enso.interpreter.runtime.data.EnsoTimeOfDay;
 import org.enso.interpreter.runtime.data.EnsoTimeZone;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.data.text.Text;
 import org.enso.interpreter.runtime.error.DataflowError;
 import org.enso.interpreter.runtime.error.PanicException;
@@ -52,6 +50,7 @@ import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.library.dispatch.TypesLibrary;
 import org.enso.interpreter.runtime.state.State;
 import org.enso.interpreter.runtime.warning.AppendWarningNode;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
 
 /**
@@ -421,8 +420,7 @@ abstract class InstanceInvokeMethodNode extends InvokeMethodNode {
       @Cached BranchProfile anyWarningsProfile,
       @Cached HostMethodCallNode hostMethodCallNode,
       @Shared @Cached AppendWarningNode appendWarningNode,
-      @Cached HashMapSizeNode mapSizeNode,
-      @Cached HashMapInsertAllNode mapInsertAllNode) {
+      @Cached MergeWarningsNode mergeNode) {
     var args = new Object[argExecutors.length];
     boolean anyWarnings = false;
     var accumulatedWarnings = EnsoHashMap.empty();
@@ -436,11 +434,8 @@ abstract class InstanceInvokeMethodNode extends InvokeMethodNode {
         anyWarnings = true;
         try {
           EnsoHashMap rWarnsMap = warnings.getWarnings(r, false);
-          var maxWarningsToAdd =
-              EnsoContext.get(this).getWarningsLimit() - mapSizeNode.execute(accumulatedWarnings);
-          accumulatedWarnings =
-              mapInsertAllNode.executeInsertAll(
-                  frame, accumulatedWarnings, rWarnsMap, maxWarningsToAdd);
+          var limit = EnsoContext.get(this).getWarningsLimit();
+          accumulatedWarnings = mergeNode.execute(frame, accumulatedWarnings, rWarnsMap, limit);
           args[i] = warnings.removeWarnings(r);
         } catch (UnsupportedMessageException e) {
           var ctx = EnsoContext.get(this);

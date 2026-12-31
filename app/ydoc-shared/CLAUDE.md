@@ -23,6 +23,9 @@ inspect). **Also owns the in-browser Enso AST module.**
   the state-vector and delete-set helpers; `src/moduleFlusher.ts` — the client's
   end of `flush` (the GUI re-exports it). See `app/ydoc-server/CLAUDE.md`
   ("Control channel").
+- `src/changesSeen.ts` — how the GUI tells the ydoc server which of its changes
+  of a module it has, in the module's document (Note [The GUI Says Which Changes
+  It Has]).
 - `src/uuid.ts`, `src/util/` — small helpers.
 - `parser-codegen/` — scripts/inputs that derive some of the AST TS types from
   the Rust parser's metamodel. Re-run when the parser output format changes.

@@ -59,6 +59,10 @@ add_specs suite_builder =
             fitted.b . should_equal 0.09358242 epsilon=double_error
             fitted.r_squared . should_equal 0.9506293649 epsilon=double_error
 
+        group_builder.specify "accept an autoscoped model" <|
+            fitted = Regression.fit_least_squares [1, 2, 3] [2, 4, 8] ..Exponential
+            fitted.a . should_equal 1 epsilon=double_error
+
         group_builder.specify "predict values on a exponential trend line" <|
             known_xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
             known_ys = [0.28652, 0.31735, 0.31963, 0.38482, 0.40056, 0.39013, 0.4976, 0.5665, 0.55457, 0.69135]

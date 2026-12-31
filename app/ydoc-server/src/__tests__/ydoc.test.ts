@@ -124,6 +124,20 @@ async function binaryRequest(dataUrl: string): Promise<number[]> {
 /** Let the asynchronous `close` handlers of `setupGatewayClient` (session release) run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
+test('a GUI that connects again is the same client, another one is not', async () => {
+  const binary: YjsChannelServer<JavaByteBuffer> = { onConnect: () => {} }
+  const first = connect(binary, 'gui-data-clients-1')
+  const wsDoc = Array.from(LanguageServerSession.sessions.values()).at(-1)!.indexDoc
+  const again = connect(binary, 'gui-data-clients-1')
+  const origins = Array.from(wsDoc.conns.keys())
+  expect(wsDoc.clients.size).toBe(1)
+  expect(new Set(origins.map((origin) => wsDoc.clientOf(origin))).size).toBe(1)
+  const others = [connect(binary, 'gui-data-clients-2'), connect(binary, null)]
+  expect(wsDoc.clients.size).toBe(3)
+  for (const socket of [first, again, ...others]) socket.close()
+  await settle()
+})
+
 describe('setupGatewayClient binary channel (#396)', () => {
   const open: MockSocket[] = []
   // A data URL of its own per test, so that no test can see a channel another one left behind.

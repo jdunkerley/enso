@@ -147,6 +147,7 @@ add_specs suite_builder =
             s.normalize Normalization.NFD . codepoints . should_equal [978, 769]
             s.normalize Normalization.NFKC . codepoints . should_equal [910]
             s.normalize Normalization.NFKD . codepoints . should_equal [933, 769]
+            s.normalize ..NFC . codepoints . should_equal [979]
             s.normalize Normalization.NFKCCasefold . codepoints . should_equal [973]
 
         group_builder.specify "should correctly handle case-insensitive equality" <|
@@ -1142,6 +1143,7 @@ add_specs suite_builder =
                 "Hello World!".locate "J" . should_equal Nothing
                 "Hello World!".locate "o" . should_equal (Span.Value (4.up_to 5) "Hello World!")
                 "Hello World!".locate "o" mode=Matching_Mode.Last . should_equal (Span.Value (7.up_to 8) "Hello World!")
+                "Hello World!".locate "o" ..Last . should_equal (Span.Value (7.up_to 8) "Hello World!")
 
             example_2 =
                 term = "straße"
