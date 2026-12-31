@@ -34,7 +34,6 @@ const props = withDefaults(
     defaultValue?: boolean | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isIndeterminate?: boolean | undefined
     isReadOnly?: boolean | undefined
@@ -120,7 +119,6 @@ function onBlur() {
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isInvalid="invalidState"
     :isRequired="requiredState"
     :variants="fieldVariants"

@@ -27,7 +27,6 @@ const props = withDefaults(
     defaultValue?: Time | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     isInvalid?: boolean | undefined
@@ -71,7 +70,6 @@ const styles = computed(() => TIME_FIELD_STYLES({ size: props.size }))
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isRequired="isRequired"
     :isInvalid="invalid"
     :fullWidth="true"

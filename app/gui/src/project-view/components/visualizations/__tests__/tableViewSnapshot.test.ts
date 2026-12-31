@@ -99,9 +99,10 @@ function viewSnapshot(name: string) {
   const view = buildTableView(data, makeContext(data, created))
   const flags = tableViewFlags(data)
   return {
-    columns: describeColumns(view.columnDefs, view.rowData, created),
+    columns: describeColumns(view.columnDefs, view.rowData ?? view.firstRows, created),
     rowData: view.rowData === undefined ? 'unchanged (server-side rows)' : plain(view.rowData),
-    isTruncated: view.isTruncated ?? false,
+    firstRows: plain(view.firstRows),
+    isTruncated: view.isTruncated,
     rowCount: view.rowCount,
     showRowCount: view.showRowCount,
     numberGrouping: Object.fromEntries(

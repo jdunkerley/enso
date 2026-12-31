@@ -11,7 +11,8 @@
 
 use enso_prelude::*;
 
-use enso_parser::macros::resolver::RootContext;
+use enso_parser::Parser;
+use enso_parser::syntax::Tree;
 use jni::JNIEnv;
 use jni::objects::JByteBuffer;
 use jni::objects::JClass;
@@ -19,6 +20,7 @@ use jni::sys::jboolean;
 use jni::sys::jint;
 use jni::sys::jobject;
 use jni::sys::jstring;
+use std::panic;
 
 // ======================
 // === Java Interface ===
@@ -43,7 +45,7 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_parseModule(
     state: u64,
     input: JByteBuffer,
 ) -> jobject {
-    parse(env, class, state, input, RootContext::Module)
+    parse(env, class, state, input, Parser::parse_module)
 }
 
 /// Parse the input as a block. Returns a serialized representation of the parse tree.
@@ -62,7 +64,7 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_parseBlock(
     state: u64,
     input: JByteBuffer,
 ) -> jobject {
-    parse(env, class, state, input, RootContext::Block)
+    parse(env, class, state, input, Parser::parse_block)
 }
 
 #[allow(unsafe_code)]
@@ -71,13 +73,13 @@ fn parse(
     _class: JClass,
     state: u64,
     input: JByteBuffer,
-    root_context: RootContext,
+    parse: for<'s> fn(&Parser, &'s str) -> Tree<'s>,
 ) -> jobject {
     let state = unsafe { &mut *(state as usize as *mut State) };
     let input = unsafe { decode_utf8_buffer(&env, &input) };
     let mut code = input;
     let mut meta = None;
-    if let Some((meta_, code_)) = enso_parser::metadata::parse(input) {
+    if let Some((meta_, code_)) = catch(|| enso_parser::metadata::parse(input)).flatten() {
         match meta_ {
             Ok(meta_) => meta = Some(meta_),
             Err(e) => eprintln!("Ignoring invalid metadata: {e}."),
@@ -85,21 +87,36 @@ fn parse(
         code = code_;
     }
     state.base = str::as_ptr(code) as usize as u64;
-    let parser = enso_parser::Parser::new();
-    let tree = match root_context {
-        RootContext::Module => parser.parse_module(code),
-        RootContext::Block => parser.parse_block(code),
-    };
-    state.output = enso_parser::serialization::serialize_tree(&tree).unwrap_or_else(|_| {
-        // `Tree` does not contain any types with fallible `serialize` implementations, so this
-        // cannot fail.
-        debug_assert!(false);
-        default()
+    state.output = parse_and_serialize(code, parse, |tree| {
+        enso_parser::serialization::serialize_tree(tree).expect(FAILED_SERIALIZE_AST)
     });
     state.metadata = meta;
     let result =
         unsafe { env.new_direct_byte_buffer(state.output.as_mut_ptr(), state.output.len()) };
     result.unwrap().into_raw()
+}
+
+/// Run the parser and serialize its tree.
+///
+/// Note [A Panic Must Not Reach The JVM]
+/// =====================================
+/// A panic that reaches the border of an `extern "system"` function aborts the process, and so ends
+/// the whole engine for a bug in the parser, on a text that the user may only be halfway through
+/// typing (#1131). So the text becomes a syntax error instead. The message of the panic is still on
+/// the standard error output. Each call has its own [`Parser`], so nothing is left in a state that
+/// the next one could see.
+fn parse_and_serialize<'s>(
+    code: &'s str,
+    parse: impl FnOnce(&Parser, &'s str) -> Tree<'s>,
+    serialize: impl Fn(&Tree<'s>) -> Vec<u8>,
+) -> Vec<u8> {
+    catch(|| serialize(&parse(&Parser::new(), code)))
+        .unwrap_or_else(|| serialize(&enso_parser::unparsed(code)))
+}
+
+/// The result of the function, unless it panics. See Note [A Panic Must Not Reach The JVM].
+fn catch<T>(f: impl FnOnce() -> T) -> Option<T> {
+    panic::catch_unwind(panic::AssertUnwindSafe(f)).ok()
 }
 
 /// Parse a module. Returns a serialize format compatible with a lazy deserialization strategy.
@@ -121,8 +138,9 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_parseModuleLazy(
     let state = unsafe { &mut *(state as usize as *mut State) };
     let input = unsafe { decode_utf8_buffer(&env, &input) };
 
-    let tree = enso_parser::Parser::new().parse_module(input);
-    state.output = enso_parser::format::serialize(&tree).expect(FAILED_SERIALIZE_AST);
+    state.output = parse_and_serialize(input, Parser::parse_module, |tree| {
+        enso_parser::format::serialize(tree).expect(FAILED_SERIALIZE_AST)
+    });
 
     let result =
         unsafe { env.new_direct_byte_buffer(state.output.as_mut_ptr(), state.output.len()) };
@@ -148,8 +166,9 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_parseBlockLazy(
     let state = unsafe { &mut *(state as usize as *mut State) };
     let input = unsafe { decode_utf8_buffer(&env, &input) };
 
-    let tree = enso_parser::Parser::new().parse_block(input);
-    state.output = enso_parser::format::serialize(&tree).expect(FAILED_SERIALIZE_AST);
+    state.output = parse_and_serialize(input, Parser::parse_block, |tree| {
+        enso_parser::format::serialize(tree).expect(FAILED_SERIALIZE_AST)
+    });
 
     let result =
         unsafe { env.new_direct_byte_buffer(state.output.as_mut_ptr(), state.output.len()) };
@@ -165,7 +184,7 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_isIdentOrOperator(
     input: JByteBuffer,
 ) -> u64 {
     let input = unsafe { decode_utf8_buffer(&env, &input) };
-    enso_parser::queries::is_ident_or_operator(input).into()
+    catch(|| enso_parser::queries::is_ident_or_operator(input)).unwrap_or_default().into()
 }
 
 /// What should separate this expression from self argument applied to it: -1 to join with a dot,
@@ -182,7 +201,7 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_selfArgSeparator(
     input: JByteBuffer,
 ) -> jint {
     let input = unsafe { decode_utf8_buffer(&env, &input) };
-    enso_parser::queries::self_arg_separator(input)
+    catch(|| enso_parser::queries::self_arg_separator(input)).unwrap_or_default()
 }
 
 /// Whether the input is a single numeric literal, optionally negated. See
@@ -199,8 +218,9 @@ pub extern "system" fn Java_org_enso_syntax2_Parser_isNumericLiteral(
     input: JByteBuffer,
 ) -> jboolean {
     let input = unsafe { decode_utf8_buffer(&env, &input) };
-    let parser = enso_parser::Parser::new();
-    enso_parser::queries::is_numeric_literal(&parser, input).into()
+    catch(|| enso_parser::queries::is_numeric_literal(&Parser::new(), input))
+        .unwrap_or_default()
+        .into()
 }
 
 /// The XXH3-128 digest of the input bytes, in the format of `hash-wasm`'s `xxhash128`. See
@@ -424,6 +444,18 @@ mod static_trait_check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_becomes_a_syntax_error() {
+        let code = "main =\n    f x:\n        y\n";
+        let serialize =
+            |tree: &Tree| enso_parser::serialization::serialize_tree(tree).expect("Serialization");
+        let output = parse_and_serialize(code, |_, _| panic!("A fault of the test"), serialize);
+        assert_eq!(output, serialize(&enso_parser::unparsed(code)));
+        let parsed = parse_and_serialize(code, Parser::parse_module, serialize);
+        assert_eq!(parsed, serialize(&Parser::new().parse_module(code)));
+        assert_ne!(parsed, output);
+    }
 
     /// Digests produced by `hash-wasm` 4.12.0 (`createXXHash128`), the GUI's implementation. The
     /// polyfill asserts the same vectors through the JVM in `ParserPolyfillTest`.

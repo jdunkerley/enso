@@ -15,7 +15,6 @@ const { getText } = useText()
 
 <template>
   <ContextualHelp
-    variant="info"
     placement="bottom-start"
     :label="getText('aboutSetting', subject)"
     class="shrink-0 opacity-60 focus-within:opacity-100 hover:opacity-100"
