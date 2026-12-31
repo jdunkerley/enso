@@ -3,7 +3,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { findEnsoExecutable } from '../ensoRunner.js'
+
+allowForRealIo()
 
 let base: string
 

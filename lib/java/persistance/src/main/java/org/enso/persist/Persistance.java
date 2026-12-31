@@ -56,7 +56,7 @@ public abstract class Persistance<T> {
    * <ul>
    *   <li>when you change something really core in the Persitance itself - change the header
    *   <li>when you add or remove a Persistance implementation the version changes (computed from
-   *       all the IDs)
+   *       all the IDs, whatever the order of their registration)
    *   <li>when you change format of some Persitance.writeObject method - change its ID
    * </ul>
    *

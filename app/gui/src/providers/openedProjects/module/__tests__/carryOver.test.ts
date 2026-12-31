@@ -68,6 +68,17 @@ describe('planning the metadata merge', () => {
     ).toEqual([{ node: 'node-a', metadata: position(5) }])
   })
 
+  test('contacts and an earlier home are carried over, also when nothing else differs', () => {
+    const contacts = [{ id: id('p'), gap: null }]
+    const home = {
+      position: { x: 5, y: 0, home: true as const, contacts, earlier: { x: 5, y: 9 } },
+    }
+    expect(
+      planCarryOver([saved('a', '0:1', home)], [target('a', '0:1', position(5))], false),
+    ).toEqual([{ node: 'node-a', metadata: home }])
+    expect(planCarryOver([saved('a', '0:1', home)], [target('a', '0:1', home)], false)).toEqual([])
+  })
+
   test('a node whose metadata is the saved one is left alone', () => {
     expect(
       planCarryOver([saved('a', '0:1', position(5))], [target('a', '0:1', position(5))], true),

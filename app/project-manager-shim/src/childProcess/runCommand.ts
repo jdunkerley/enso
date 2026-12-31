@@ -40,7 +40,10 @@ export function runCommand(
     readonly cwd?: string
     readonly env?: NodeJS.ProcessEnv
     readonly input?: string
-    /** How standard output is decoded (UTF-8 by default); `latin1` keeps every byte. */
+    /**
+     * How `input` is encoded and standard output decoded (UTF-8 by default); `latin1` keeps every
+     * byte, so names read from one command reach the next as they are.
+     */
     readonly encoding?: 'latin1'
   },
 ): Promise<CommandResult> {
@@ -64,7 +67,7 @@ export function runCommand(
     })
 
     if (options?.input) {
-      child.stdin.write(options.input)
+      child.stdin.write(options.input, options.encoding ?? 'utf8')
     }
 
     // Always close stdin (even with no input, so children reading to EOF don't hang)

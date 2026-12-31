@@ -8,11 +8,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner, type EngineLaunch } from '../ensoRunner.js'
 import { ENGINE_TIMEOUTS, type EngineTimeouts } from '../timeouts.js'
 import { Path } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { ENGINE_MODE_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 const FAKE_ENSO = `
 import * as fs from 'node:fs'

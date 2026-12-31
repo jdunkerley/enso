@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { killTree } from '../../childProcess/killTree.js'
 import {
   SPARE_KILLED_EXIT_LIMIT_MS,
@@ -128,6 +128,24 @@ test('a spare starts in the temporary directory, warms up, and is taken by its k
   if (result.kind === 'taken') {
     expect(result.spare.readyAfterMs).toBeGreaterThanOrEqual(0)
     expect(spareNotice(result, result.spare.startedAt + 3000)).toMatch(/pre-started spare used/)
+    result.spare.child.stdin?.end()
+  }
+})
+
+test('a wall clock that steps back does not make the warm-up time negative', async () => {
+  const wallClock = Date.now.bind(Date)
+  let step = 0
+  // Before the spare is made, which takes hold of the clock.
+  const stepped = vi.spyOn(Date, 'now').mockImplementation(() => wallClock() + step)
+  onTestFinished(() => stepped.mockRestore())
+  const engine = spare()
+  engine.start(spawnOf('k1'))
+  step = -3_600_000
+  await vi.waitFor(() => expect(engine.state).toBe('ready'), { timeout: WAIT_MS })
+  const result = engine.take('k1')
+  expect(result.kind).toBe('taken')
+  if (result.kind === 'taken') {
+    expect(result.spare.readyAfterMs).toBeGreaterThanOrEqual(0)
     result.spare.child.stdin?.end()
   }
 })

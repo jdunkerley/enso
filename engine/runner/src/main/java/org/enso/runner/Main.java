@@ -1516,6 +1516,28 @@ public class Main {
     }
   }
 
+  /**
+   * The system properties and JVM options of the JVM that {@code launchJvm} starts. Of two settings
+   * of one property the later wins.
+   */
+  static List<String> relaunchOptions(
+      Map<String, String> props, File component, String environmentOptions) {
+    var options = new ArrayList<String>();
+    // JLine's native library is in component/, not in its jar. As in bin/enso, this is a default:
+    // whatever follows may replace it.
+    options.add("-Dlibrary.jline.path=" + component.getPath());
+    if (props != null) {
+      for (var e : props.entrySet()) {
+        options.add("-D" + e.getKey() + "=" + e.getValue());
+      }
+    }
+    // The fixed options (--sun-misc-unsafe-memory-access, --enable-native-access, --add-opens) are
+    // the first lines of the engine's jvm.options: the IDE's shim, bin/enso and this method read
+    // the one list (Note [JVM Options Of The Engine]).
+    options.addAll(JvmOptions.all(component, environmentOptions));
+    return options;
+  }
+
   private void launchJvm(
       String originalCwdOrNull,
       CommandLine line,
@@ -1537,16 +1559,8 @@ public class Main {
       commandAndArgs.add("-da:com.oracle.truffle.host.HostExecuteNode");
       commandAndArgs.add("-da:com.oracle.graal.python.runtime.ExecutionContext");
     }
-    if (props != null) {
-      for (var e : props.entrySet()) {
-        commandAndArgs.add("-D" + e.getKey() + "=" + e.getValue());
-      }
-    }
-    // The fixed options (--sun-misc-unsafe-memory-access, --enable-native-access, --add-opens) are
-    // the first lines of the engine's jvm.options: the IDE's shim, bin/enso and this method read
-    // the one list (Note [JVM Options Of The Engine]).
     commandAndArgs.addAll(
-        JvmOptions.all(component, System.getenv(JvmOptions.ENVIRONMENT_VARIABLE)));
+        relaunchOptions(props, component, System.getenv(JvmOptions.ENVIRONMENT_VARIABLE)));
     if (!component.isDirectory()) {
       throw new IOException("Cannot find " + component + " directory");
     }

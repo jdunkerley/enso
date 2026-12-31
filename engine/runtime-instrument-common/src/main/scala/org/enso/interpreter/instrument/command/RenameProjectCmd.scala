@@ -1,5 +1,7 @@
 package org.enso.interpreter.instrument.command
 
+import org.enso.common.CompilationStage
+import org.enso.compiler.context.CompilerContext
 import org.enso.interpreter.runtime.Module
 import org.enso.interpreter.instrument.{CacheInvalidation, InstrumentFrame}
 import org.enso.interpreter.instrument.execution.RuntimeContext
@@ -78,6 +80,7 @@ class RenameProjectCmd(
             oldConfig.moduleName,
             newConfig.moduleName
           )
+          reloadCachedModules(projectModules)
 
           ctx.contextManager.getAllContexts.values.foreach { stack =>
             updateMethodPointers(newConfig.moduleName, stack)
@@ -109,6 +112,38 @@ class RenameProjectCmd(
             reply(Api.ProjectRenameFailed(request.oldName, request.newName))
         }
     )
+  }
+
+  /* Note [A Rename Reloads The Project's Cached Modules]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Most metadata of IR loaded from a cache is read only when it is needed, for
+   * a function's body when the function first runs, and it names modules by
+   * their full names. After a rename those names are gone, so a function that
+   * had not run yet failed with "Cannot convert Resolution(...)". A module
+   * compiled from source refers to the modules themselves and is not affected.
+   *
+   * So the project's modules that came from a cache are compiled again. Their
+   * caches are looked up under the new name, so this normally starts from the
+   * source.
+   */
+  /** Makes the project's modules that were loaded from a cache compile again.
+    * See Note [A Rename Reloads The Project's Cached Modules].
+    */
+  private def reloadCachedModules(
+    projectModules: List[CompilerContext.Module]
+  )(implicit ctx: RuntimeContext): Unit = {
+    val compilerContext = ctx.executionService.getContext.getCompiler.context
+    projectModules
+      .filter(compilerContext.wasLoadedFromCache)
+      .foreach { module =>
+        compilerContext.updateModule(
+          module,
+          { u =>
+            u.compilationStage(CompilationStage.INITIAL)
+            u.loadedFromCache(false)
+          }
+        )
+      }
   }
 
   private def reExecute(implicit

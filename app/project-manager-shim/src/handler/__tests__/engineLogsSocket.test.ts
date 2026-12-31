@@ -4,9 +4,12 @@ import type { AddressInfo } from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import type { EngineLogChannel, EngineLogSubscription } from '../../engineLogs/channel.js'
 import { EngineLogHub } from '../../engineLogs/hub.js'
 import { handleEngineLogStream, isEngineLogStreamRequest } from '../engineLogs.js'
+
+allowForRealIo()
 
 let root: string
 let projectPath: string

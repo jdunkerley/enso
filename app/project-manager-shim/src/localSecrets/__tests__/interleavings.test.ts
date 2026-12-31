@@ -7,8 +7,11 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { readValueForTests } from '../crypto.js'
 import { decodeKey, LocalSecrets } from '../index.js'
+
+allowForRealIo()
 
 /** A call to hold: the first one `matches` picks reports `reached` and waits for `open`. */
 interface Gate {
@@ -191,14 +194,19 @@ describe('a lock that could not be removed', () => {
     expect(await fs.readdir(root)).toEqual(['secrets.json'])
   })
 
-  test('a lock that stays unremovable fails the next write with that reason', async () => {
-    const lock = `${file}.lock`
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    fake.cannotRemove = (f) => f === lock
-    await storeFor(KEY).create('a', 'value-a')
-    await expect(storeFor(KEY).create('b', 'value-b')).rejects.toThrow('EPERM')
-    expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['a'])
-  })
+  // The store's own retries take over 4 s of real time, close to the default limit.
+  test(
+    'a lock that stays unremovable fails the next write with that reason',
+    { timeout: 30_000 },
+    async () => {
+      const lock = `${file}.lock`
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fake.cannotRemove = (f) => f === lock
+      await storeFor(KEY).create('a', 'value-a')
+      await expect(storeFor(KEY).create('b', 'value-b')).rejects.toThrow('EPERM')
+      expect((await storeFor(KEY).list()).map((s) => s.name)).toEqual(['a'])
+    },
+  )
 })
 
 describe('a status read while the key is rotated', () => {
