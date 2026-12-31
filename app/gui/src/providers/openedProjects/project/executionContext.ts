@@ -199,8 +199,9 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   readonly id: ContextId = crypto.randomUUID() as ContextId
   private queue: AsyncQueue<ExecutionContextState>
   private syncStatus = SyncStatus.NOT_SYNCED
-  /** See {@link isStackSynced}. */
+  /** See {@link isStackSynced}, and {@link hasRunStack}. */
   private hasStack = false
+  private hasRun = false
   private clearScheduled = false
   private _desiredStack: StackItem[] = reactive([])
   private visualizationConfigs: Map<Uuid, NodeVisualizationConfiguration> = new Map()
@@ -289,11 +290,13 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionFailed', (event) => {
       if (event.contextId != this.id) return
       this.callSampleRunEnded()
+      if (this.hasStack) this.hasRun = true
       this.emit('executionFailed', [event.message])
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionComplete', (event) => {
       if (event.contextId != this.id) return
       this.callSampleRunEnded()
+      if (this.hasStack) this.hasRun = true
       this.emit('executionComplete', [])
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStatus', (event) => {
@@ -330,7 +333,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
 
   private pushItem(item: StackItem) {
     this._desiredStack.push(item)
-    this.hasStack = false
+    this.forgetStack()
     this.sync()
   }
 
@@ -349,13 +352,23 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
   set desiredStack(stack: StackItem[]) {
     this._desiredStack.length = 0
     this._desiredStack.push(...stack)
-    this.hasStack = false
+    this.forgetStack()
     this.sync()
   }
 
   /** Whether the engine has {@link desiredStack}, so that a run that ends now is of it. */
   isStackSynced(): boolean {
     return this.hasStack
+  }
+
+  /** Whether a run of {@link desiredStack} has ended. */
+  hasRunStack(): boolean {
+    return this.hasRun
+  }
+
+  private forgetStack() {
+    this.hasStack = false
+    this.hasRun = false
   }
 
   /** TODO: Add docs */
@@ -370,7 +383,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       return
     }
     this._desiredStack.pop()
-    this.hasStack = false
+    this.forgetStack()
     this.sync()
   }
 
@@ -910,7 +923,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
         // If error tells us that the execution context is missing, we schedule
         // another sync to re-create it, and set proper state.
         if (isContextNotFound(error)) {
-          this.hasStack = false
+          this.forgetStack()
           this.sync()
           return { status: 'not-created' }
         } else {
@@ -919,7 +932,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       }
 
       this.syncStatus = SyncStatus.CREATING
-      if (state.status !== 'created') this.hasStack = false
+      if (state.status !== 'created') this.forgetStack()
       try {
         if (this.abort.signal.aborted) return newState
         const createResult = await ensureCreated()

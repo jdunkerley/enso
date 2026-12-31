@@ -51,7 +51,8 @@ export function setupHomes(
     savesHomes = true,
     from,
     losesPositions,
-  }: { savesHomes?: boolean; from?: Y.Doc; losesPositions?: boolean } = {},
+    hasRun,
+  }: { savesHomes?: boolean; from?: Y.Doc; losesPositions?: boolean; hasRun?: boolean } = {},
 ) {
   const placeOf = (name: HomesNode, index: number) =>
     name in positions ? positions[name] : { x: 5000 + 1000 * index, y: 0 }
@@ -71,6 +72,7 @@ export function setupHomes(
     { savesHomes },
     from,
     losesPositions,
+    hasRun,
   )
   const { store, nodeId, module, mod } = ctx
   assert('doc' in module)

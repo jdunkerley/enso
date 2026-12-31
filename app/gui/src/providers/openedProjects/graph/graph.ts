@@ -1150,13 +1150,7 @@ export function createGraphStore(
       context.off('executionFailed', ended)
     })
     // It may have ended before this store was made.
-    const first = top()
-    proj.firstExecution.then(
-      () => {
-        if (top() === first) ranAt.value ??= Date.now()
-      },
-      () => {},
-    )
+    if (context.hasRunStack()) ended()
     return { ranAt, hasEdited }
   }
 
@@ -1316,54 +1310,24 @@ export function createGraphStore(
      */
     function convertWithCode(edit: MutableModule, origin: Origin = defaultLocalOrigin) {
       const [was, now] = [methodAst.value, getExecutedMethodAst(edit)]
-      if (!isLocalUserActionOrigin(origin) || !places.isOpenAndOld() || !places.isReady.value)
-        return
+      if (!isLocalUserActionOrigin(origin) || !places.isOpenAndOld()) return
       if (!was.ok || !now.ok || was.value.code() === now.value.code()) return
-      // The edit may have replaced the root of a node.
-      const lines = new Map<NodeId, AstId | undefined>()
+      // The nodes that it leaves in the method. It may have replaced the root of one.
+      const roots = new Map<NodeId, AstId | undefined>()
+      for (const { pattern } of now.value.argumentDefinitions)
+        roots.set(asNodeId(pattern.node.externalId), pattern.node.id)
       for (const line of now.value.bodyExpressions()) {
         const id = nodeIdFromOuterAst(line)
-        if (id != null) lines.set(id, nodeRootExpr(line).root?.id)
+        if (id != null) roots.set(id, nodeRootExpr(line).root?.id)
       }
       for (const [id, place] of places.edit({ converts: true })) {
-        const ast = lines.get(id) ?? db.idFromExternal(id)
-        const metadata = module.mutableNodeMetadata(ast, edit)
+        const metadata = module.mutableNodeMetadata(roots.get(id), edit)
         const saved = metadata?.get('position')
         // (Not one that the edit itself has put somewhere.)
         if (!metadata || !saved || saved.home || saved.inFrame) continue
         metadata.set('position', homePosition(place, saved.h))
         if (metadata.get('displaced')) metadata.set('displaced', undefined)
       }
-    }
-
-    /** What still waits for nodes to be drawn with other rows, in the step of the edit that did it. */
-    const waits = new Set<() => void>()
-    onScopeDispose(endWaits)
-    function endWaits() {
-      for (const end of waits) end()
-    }
-
-    /**
-     * Rows inside the node (or its frame) are being closed: how large it will be is known when it is
-     * drawn. What comes back then, and would land on another node, is settled in the same undo step.
-     */
-    function settleWhenDrawn(id: NodeId) {
-      const release = module.undoManager.holdStep()
-      const end = () => {
-        if (!waits.delete(end)) return
-        clearTimeout(timer)
-        forget()
-        release()
-      }
-      const timer = setTimeout(end, ROWS_DRAWN_MS)
-      const forget = places.onNextSize(id, (from) => {
-        try {
-          if (from) module.batchEdits(() => saveHomes({ resizedFrom: new Map([[id, from]]) }))
-        } finally {
-          end()
-        }
-      })
-      waits.add(end)
     }
 
     /** The sizes that hosts have after an edit of the lines in their frames. */
@@ -1471,23 +1435,19 @@ export function createGraphStore(
       beforeRowsChanged(ids, inRows) {
         hasEdited.value = true
         saveLostPlaces()
-        // How large they will be is not known before they are drawn; on one line, it is.
+        // How large they will be is not known before they are drawn; on one line, it is. (So a node that
+        // comes back when rows inside this one are closed may lie on one that was dropped in its way.)
         const changed = new Map<NodeId, PlacesChange>()
         for (const id of ids) {
           const host = db.nodeIdToNode.get(id)?.frameHost
-          const now = sizes.get(id).rows
-          const rows = inRows ? (now ?? sizes.get(id).bare) : undefined
+          const rows = inRows ? (sizes.get(id).rows ?? sizes.get(id).bare) : undefined
           changed.set(host ?? id, host != null ? { resizes: true } : { rows, resizes: true })
-          // Its own rows, closed, leave one line, which is known.
-          if (host != null || (inRows && now)) settleWhenDrawn(host ?? id)
         }
         saveHomes({ changed })
       },
       edited: () => places.derive(),
       moduleUpdated(update) {
         const { origin, metadataUpdated, widgetMetadataUpdated } = update
-        // What an undo takes back is as it was: nothing of it is settled.
-        if (module.undoManager.isUndoingOrRedoing) endWaits()
         if (origin != null && isLocalUserActionOrigin(origin)) {
           const edited = nodesEditedBy(update.nodesAdded, update.nodesUpdated)
           if (edited.size > 0) hasEdited.value = true

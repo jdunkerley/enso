@@ -158,6 +158,35 @@ describe('an old method in which something has grown', () => {
     expect(isConverted(ctx)).toBe(true)
   })
 
+  test('typing while a node is not measured: the others get their homes, that one keeps its place', async () => {
+    const ctx = await opened(await oldMethod())
+    ctx.store.nodeBareSizes.delete(ctx.nodeId('m'))
+    await ctx.settle()
+    await ctx.step(() => write(ctx, 'take 5', 'take 55'))
+    expect(isConverted(ctx)).toBe(true)
+    expect(position(ctx, 'n')).toMatchObject({ x: 0, y: 70 })
+    await grow(ctx)
+  })
+
+  test('typing before anything open is measured saves no places', async () => {
+    const from = await oldMethod()
+    const ctx = setupHomes({}, { from: from.module.doc })
+    onTestFinished(() => ctx.scope.stop())
+    for (const name of HOMES_NODES) ctx.store.nodeBareSizes.delete(ctx.nodeId(name))
+    await ctx.settle(false)
+    await ctx.step(() => write(ctx, 'take 5', 'take 55'), false)
+    expect(isConverted(ctx)).toBe(false)
+  })
+
+  test('a line that the edit deletes gets nothing written', async () => {
+    const ctx = await opened(await oldMethod())
+    const { id } = ctx.node('m')!.rootExpr
+    await ctx.step(() => write(ctx, '    m = prices.take 7\n    m\n', '    n\n'))
+    expect(ctx.node('m')).toBeUndefined()
+    expect(position(ctx, 'n')).toMatchObject({ home: true })
+    expect(ctx.mod.tryGet(id)?.nodeMetadata.get('position')?.home).toBeUndefined()
+  })
+
   test('typing where nothing is open, or an edit that changes no code, saves no places', async () => {
     const ctx = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } })
     await ctx.step(() => write(ctx, 'take 5', 'take 55'))
@@ -243,8 +272,24 @@ describe('two clients whose first edits meet', () => {
   })
 })
 
-describe('rows inside something that stays open', () => {
-  test('a nested call put on one line: what would come back onto another stays, in the same step', async () => {
+test.each<[string, (ctx: HomesCtx) => unknown]>([
+  [
+    'rows of a nested call are closed',
+    (ctx) => {
+      let nested: Ast.AstId | undefined
+      Ast.visitRecursive(ctx.node('b')!.innerExpr, (ast) => {
+        if (ast.code() === 'prices.at 5') nested ??= ast.id
+        return true
+      })
+      assert(nested != null)
+      ctx.store.setCallRows(ctx.nodeId('b'), nested, false)
+    },
+  ],
+  ['the user types', (ctx) => write(ctx, 'prices.at 5', 'prices.at 1')],
+])(
+  // A known limit, named in the design: the new size comes with a measurement, which writes nothing.
+  'a node may come back onto one dropped in its way when %s; nothing is saved of that',
+  async (how, edit) => {
     const ctx = await setup({ b: home(0, 0), n: home(0, 70) })
     await ctx.step(() => write(ctx, 'take 5', 'take (prices.at 5)'))
     await ctx.rows(true)
@@ -253,70 +298,25 @@ describe('rows inside something that stays open', () => {
       if (ast.code() === 'prices.at 5') nested ??= ast.id
       return true
     })
-    assert(nested != null)
-    const set = async (open: boolean, height: number) => {
-      ctx.store.setCallRows(ctx.nodeId('b'), nested!, open)
-      ctx.rowsSize.b = new Vec2(200, height)
-      await ctx.settle()
-      await wait()
-    }
-    ctx.undo.stopCapturing()
-    await set(true, 176)
+    ctx.rowsSize.b = new Vec2(200, 176)
+    await ctx.step(() => ctx.store.setCallRows(ctx.nodeId('b'), nested!, true))
     expect(y(ctx, 'n')).toBe(208)
     await ctx.move({ m: new Vec2(30, 160) })
-    const before = ctx.saved()
-    const steps = ctx.undo.undoStack.length
-    await set(false, 120)
-    expect(y(ctx, 'm')).toBe(160)
-    expect(Math.abs(y(ctx, 'n') - 160)).toBeGreaterThanOrEqual(32)
-    expect(position(ctx, 'n')!.earlier).toEqual({ x: 0, y: 70 })
-    expect(ctx.undo.undoStack).toHaveLength(steps + 1)
-    expect(ctx.strayWrites).toEqual([])
-    ctx.rowsSize.b = new Vec2(200, 176)
-    await ctx.undoStep()
-    expect(ctx.saved()).toEqual(before)
-    expect(y(ctx, 'n')).toBe(208)
-  })
-
-  test('the rows of a line in a frame, closed', async () => {
-    const ctx = await setup({ a: home(0, 0), n: home(0, 100) })
-    const line = ctx.nodeId('aBody')
-    ctx.store.nodeShowsArguments.add(line)
-    await ctx.toggle('a', true)
-    const low = y(ctx, 'n')
-    const set = async (open: boolean, height: number) => {
-      await ctx.step(() => {
-        ctx.store.setArgumentRows([line], open)
-        ctx.bodySize.a = new Vec2(160, height)
-        ctx.store.nodeMeasuredInRows.set(line, open)
-      })
-      await wait()
-    }
-    await set(true, 232)
-    expect(y(ctx, 'n')).toBe(low + 200)
-    await ctx.move({ m: new Vec2(30, low + 8) })
-    await set(false, 32)
-    expect(Math.abs(y(ctx, 'n') - y(ctx, 'm'))).toBeGreaterThanOrEqual(32)
-    expect(y(ctx, 'm')).toBe(low + 8)
-  })
-
-  test('an undo right after it, before anything is measured, is of that step only', async () => {
-    const ctx = await setup({ b: home(0, 0), n: home(0, 70) })
-    await ctx.rows(true)
-    // Where `n` comes back to when the rows are smaller, for another reason than the user's.
-    await ctx.move({ m: new Vec2(30, 118) })
-    const before = ctx.saved()
-    const { id } = ctx.node('b')!.innerExpr
-    ctx.undo.stopCapturing()
-    ctx.store.setCallRows(ctx.nodeId('b'), id, true)
-    ctx.undo.undo()
-    ctx.rowsSize.b = new Vec2(200, 88)
+    const [saved, steps] = [ctx.saved(), ctx.undo.undoStack.length]
+    await ctx.step(() => edit(ctx))
+    ctx.rowsSize.b = new Vec2(200, 120)
     await ctx.settle()
     await wait()
-    expect(ctx.saved()).toEqual(before)
-    expect(ctx.undo.undoStack).toHaveLength(2)
-  })
-})
+    expect(y(ctx, 'n')).toBe(152)
+    expect(ctx.saved()).toEqual(saved)
+    expect(ctx.strayWrites).toEqual([])
+    expect(ctx.undo.undoStack, how).toHaveLength(steps + 1)
+    // Until one of them is moved.
+    await ctx.move({ m: new Vec2(900, 160) })
+    expect(ctx.drawn('n')).toEqual(new Vec2(0, 152))
+    expect(position(ctx, 'n')).toEqual(home(0, 70))
+  },
+)
 
 test('rows that fill in again when the project is opened do not make its picture smaller', async () => {
   const before = await setup({ b: home(0, 0), n: home(0, 70) })
@@ -330,8 +330,12 @@ test('rows that fill in again when the project is opened do not make its picture
     await wait(30_000)
     expect(y(ctx, 'n')).toBe(152)
   }
-  // Smaller than it was for good: once it has run, and had its time.
+  // Also when they were as large as before in between.
   ctx.rowsSize.b = new Vec2(200, 88)
+  await ctx.settle()
+  await wait()
+  expect(y(ctx, 'n')).toBe(152)
+  // Smaller than it was for good: once it has run, and had its time.
   const again = setupHomes({}, { from: before.module.doc })
   onTestFinished(() => again.scope.stop())
   again.rowsSize.b = new Vec2(200, 88)
@@ -381,6 +385,13 @@ describe('the time in which nodes arrive', () => {
     const ctx = await setup({ b: home(0, 0) })
     expect(ctx.store.canSaveSizes).toBe(false)
     ctx.endRun(false, 'executionFailed')
+    expect(ctx.store.canSaveSizes).toBe(true)
+  })
+
+  test('at once, if the method had run before the graph was there', async () => {
+    const from = await setup({ b: home(0, 0) })
+    const ctx = setupHomes({}, { from: from.module.doc, hasRun: true })
+    onTestFinished(() => ctx.scope.stop())
     expect(ctx.store.canSaveSizes).toBe(true)
   })
 

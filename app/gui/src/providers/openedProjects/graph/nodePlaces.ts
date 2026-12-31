@@ -82,8 +82,6 @@ export interface PlacesEdit {
   /** New nodes, with their places. Their size is an estimate. */
   created?: ReadonlyMap<NodeId, { place: Vec2; size: Vec2; vis: Opt<VisualizationMetadata> }>
   removed?: ReadonlySet<NodeId> | undefined
-  /** Nodes that have become smaller by what the user did, with the size they had. */
-  resizedFrom?: ReadonlyMap<NodeId, Size> | undefined
   /** Give the nodes of a method saved with places their homes, though the layout is as it was. */
   converts?: boolean
 }
@@ -94,7 +92,7 @@ export interface CachedSizes {
   openSize?: CachedSize | undefined
 }
 
-export interface Size {
+interface Size {
   bare: Point
   size: Point
   open: boolean
@@ -188,15 +186,17 @@ export function useNodePlaces(
   /**
    * The sizes the graph is laid out for, also of nodes that are gone: they may come back. `shrinkAt` is
    * when a smaller size counts that only a measurement brought about. `isCached`: it was saved, and
-   * the first measurement takes its place at once; but a frame or rows that are smaller only once the
-   * nodes have arrived.
+   * the first measurement takes its place at once.
    */
   interface UsedSize extends Size {
     savedSize: string
     shrinkAt?: number | undefined
     isCached?: boolean
-    /** When a node with a cached size was measured first. */
-    measuredAt?: number
+    /**
+     * The size its frame or rows were saved with: they are not laid out for a smaller one before the
+     * nodes have arrived. `measuredAt` is when the node was measured first.
+     */
+    floor?: { extent: Point; measuredAt?: number } | undefined
   }
   const used = new Map<NodeId, UsedSize>()
   let shrinkTimer: ReturnType<typeof setTimeout> | undefined
@@ -217,24 +217,29 @@ export function useNodePlaces(
       }
       const saved = isMeasured || (last && isKnown(last)) ? undefined : savedSizeOf(node)
       if (saved) {
-        used.set(id, { ...saved, savedSize, isCached: true })
+        const floor = saved.extent && { extent: saved.extent }
+        used.set(id, { ...saved, savedSize, isCached: true, floor })
         continue
       }
-      if (isMeasured && last?.isCached && last.extent && last.savedSize === savedSize) {
-        const measured = sizeOf(bare, vis, frame, rows)
-        const extent = Vec2.FromXY(larger(last.extent, measured.extent))
-        const measuredAt = last.measuredAt ?? now
-        const end = arrivalEnd(measuredAt)
-        if (now < end && measured.extent && !isSame(extent, measured.extent)) {
-          const size = frame ? sizeOf(bare, vis, extent) : sizeOf(bare, vis, undefined, extent)
-          used.set(id, { ...size, savedSize, isCached: true, measuredAt })
+      let size = sizeOf(
+        bare ?? (last && isKnown(last) ? last.bare : undefined),
+        ...([vis, frame, rows] as const),
+      )
+      const lastFloor = isMeasured && last?.savedSize === savedSize ? last.floor : undefined
+      const measuredAt = lastFloor?.measuredAt ?? now
+      const end = arrivalEnd(measuredAt)
+      const floor = lastFloor && now < end ? { ...lastFloor, measuredAt } : undefined
+      if (floor && size.extent) {
+        const extent = Vec2.FromXY(larger(floor.extent, size.extent))
+        if (!isSame(extent, size.extent)) {
+          size = frame ? sizeOf(bare, vis, extent) : sizeOf(bare, vis, undefined, extent)
           next = Math.min(next, end)
-          continue
         }
       }
-      const old = isMeasured && last?.isCached ? undefined : last
+      // What was saved gives way at once.
+      const isFirst = isMeasured && (last?.isCached || (lastFloor && !floor))
+      const old = isFirst ? undefined : last
       const isSaved = old?.savedSize === savedSize
-      const size = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame, rows)
       const largest = {
         bare: larger(size.bare, old?.bare),
         size: larger(size.size, old?.size),
@@ -251,6 +256,7 @@ export function useNodePlaces(
         savedSize,
         shrinkAt: waits ? shrinkAt : undefined,
         isCached: !isMeasured && old?.isCached === true,
+        floor,
       })
     }
     clearTimeout(shrinkTimer)
@@ -271,8 +277,9 @@ export function useNodePlaces(
     hasArrived: boolean
     places: ReadonlyMap<string, NodePlace>
   }
-  /** Of each method that was shown: the user may come back to it. */
+  /** Of the last methods that were shown: the user may come back to them, or undo what converted one. */
   const solutions = new Map<string | undefined, Solution>()
+  const MAX_SOLUTIONS = 20
 
   const isUnmarked = ({ home }: PlacesNode) => home != null && !home.home
   /** (Not the height a node was given: that says nothing of its place.) */
@@ -308,7 +315,9 @@ export function useNodePlaces(
     }
     const places = solveSavedPicture(nodes.map(savedNode))
     const saved = new Map(nodes.filter(isUnmarked).map((node) => [node.id, savedOf(node)]))
+    solutions.delete(method())
     solutions.set(method(), { saved, sizes, isComplete, measuredAt, hasArrived, places })
+    if (solutions.size > MAX_SOLUTIONS) solutions.delete([...solutions.keys()][0])
     return places
   }
 
@@ -399,13 +408,9 @@ export function useNodePlaces(
 
   // === The picture ===
 
-  /** Who waits for the next size of a node, and the size it had. */
-  const awaited = new Map<NodeId, { from: Size; tell: (from: Size | undefined) => void }>()
-
   /** Work out where the nodes are drawn. To be called after an edit, before anything reads it. */
   function derive() {
     takeSizes()
-    tellOfNewSizes()
     // What the user drags is drawn at its draft size, which nothing else takes for its size.
     const drafts = new Map<string, Size>()
     for (const { id, vis, draftFrame } of input.value)
@@ -429,27 +434,6 @@ export function useNodePlaces(
     () => derive(),
   )
 
-  /**
-   * Call `tell` once, when the node is laid out for another size: with the size it had if it is smaller
-   * now. That is before it is drawn. Returns what ends the wait.
-   */
-  function onNextSize(id: NodeId, tell: (from: Size | undefined) => void): () => void {
-    takeSizes()
-    const from = used.get(id)
-    if (from) awaited.set(id, { from, tell })
-    return () => void awaited.delete(id)
-  }
-
-  function tellOfNewSizes() {
-    for (const [id, { from, tell }] of awaited) {
-      const now = used.get(id)
-      if (now && isSame(now.size, from.size)) continue
-      awaited.delete(id)
-      const isSmaller = now && !isSame(larger(now.size, from.size), now.size)
-      tell(isSmaller ? from : undefined)
-    }
-  }
-
   // === Edits ===
 
   /**
@@ -457,14 +441,13 @@ export function useNodePlaces(
    * with places is in the result of the first edit, with its home.
    */
   function edit(edit: PlacesEdit): Map<NodeId, NodePlace> {
-    const { changed, moved, created, removed, resizedFrom, converts } = edit
+    const { changed, moved, created, removed, converts } = edit
     const result = new Map<NodeId, NodePlace>()
     takeSizes()
-    const now = placedNodes(true)
-    const before = now.map((node) => ({ ...node, ...resizedFrom?.get(node.id as NodeId) }))
+    const before = placedNodes(true)
     const { places: drawn } = derivePushes(before)
     const nodes = new Map(input.value.map((node) => [node.id as string, node]))
-    const after = now.flatMap((node): PlacedNode[] => {
+    const after = before.flatMap((node): PlacedNode[] => {
       const id = node.id as NodeId
       if (removed?.has(id)) return []
       const change = changed?.get(id)
@@ -517,5 +500,5 @@ export function useNodePlaces(
   const isOpenAndOld = () =>
     input.value.some(isUnmarked) && input.value.some(({ id }) => used.get(id)?.open === true)
 
-  return { derive, edit, isReady, isOpenAndOld, onNextSize, sizes, areSizesKnown }
+  return { derive, edit, isReady, isOpenAndOld, sizes, areSizesKnown }
 }

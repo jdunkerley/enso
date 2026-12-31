@@ -1374,10 +1374,11 @@ test('a carried draft whose source no longer has the name the draft reads it by 
 test('a refused creation is an edit logged as a warning: the user is told by the toast', async () => {
   const host = 'prices.combine (item-> item * 2) 5'
   const { creation, inFrame, at, refused, module } = await frameOf(host)
+  const edit = vi.spyOn(module, 'edit')
   creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
   expect(refused).toHaveLength(1)
   // `ModuleStore.edit` logs a failed edit at the level it is given (an error by default).
-  expect(module.edit).toHaveBeenLastCalledWith(
+  expect(edit).toHaveBeenLastCalledWith(
     expect.any(Function),
     expect.objectContaining({ logLevel: 'warn' }),
   )

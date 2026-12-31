@@ -72,6 +72,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   from?: Y.Doc,
   /** With `live`: undo as an older version does, which loses a position that two clients wrote. */
   losesPositions = false,
+  /** The engine has run the method before the store is made. */
+  hasRun = false,
 ) {
   const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = parsedAst.module.get(id(hostSpan))
@@ -96,6 +98,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     off: runEvents.off.bind(runEvents),
     /** Whether the engine has the method that is shown. */
     isStackSynced: () => true,
+    /** Whether it has run that already. */
+    hasRunStack: () => hasRun,
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
     frameSamples: shallowReactive(new Map<ExternalId, FrameSample>()),
@@ -116,7 +120,6 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const proj = {
     moduleProjectPath: Ok(pointer.module),
     executionContext,
-    firstExecution: new Promise<void>(() => {}),
     computedValueRegistry: registry,
     dataflowErrors: { lookup: lookupIn(ordinaryErrors) },
     bodyDataflowErrors: { db: bodyErrorDb, lookup: lookupIn(bodyErrors) },
@@ -205,7 +208,10 @@ function staticModule(
   }
 }
 
-/** The module store of {@link setupFrameStore} with `live`: see there. */
+/**
+ * The module store of {@link setupFrameStore} with `live`: see there. Its functions are no mocks: vitest
+ * keeps every mock, and so every store that one closes over, which long random runs have no room for.
+ */
 function liveModule(
   parsed: Ast.MutableModule,
   scope: EffectScope,
@@ -270,7 +276,7 @@ function liveModule(
      * As `ModuleStore.edit`: on a fork, applied in one update when `f` succeeds (once its promise
      * resolves, for an async `f`).
      */
-    edit: vi.fn((f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
+    edit: (f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
       const edit = mod.edit()
       const apply = (result: unknown) => {
         const failed =
@@ -283,15 +289,14 @@ function liveModule(
       }
       const result = edit.transact(() => f(edit))
       return result instanceof Promise ? result.then(apply) : apply(result)
-    }),
+    },
     beforeEditApplied: (f: (edit: Ast.MutableModule, origin?: Origin) => void) => {
       beforeEdits.add(f)
       return () => beforeEdits.delete(f)
     },
-    batchEdits: vi.fn((f: () => void, origin?: Origin) => mod.transact(f, origin)),
-    mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
+    batchEdits: (f: () => void, origin?: Origin) => mod.transact(f, origin),
+    mutableNodeMetadata: (node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
-    ),
     /** The method of that name, else the first (a test may change the method to none). */
     getMethodAst: (method: MethodPointer | undefined, edit?: Ast.MutableModule) => {
       const root = (edit ?? mod).root()

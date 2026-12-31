@@ -24,7 +24,7 @@ import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Err } from 'enso-common/src/utilities/data/result'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { nextTick, ref, shallowRef } from 'vue'
 import {
   applyNodeMetadataFromFile,
@@ -410,7 +410,7 @@ test('a body node is never placed left of the frame or into the row', async () =
 
 test('a frame that is opened and closed without an edit writes nothing but its open flag', async () => {
   const { store, nodeId, metadataOf, module } = await liveFrame()
-  const before = module.batchEdits.mock.calls.length
+  const batches = vi.spyOn(module, 'batchEdits')
   store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
   await nextTick()
   store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
@@ -422,7 +422,7 @@ test('a frame that is opened and closed without an edit writes nothing but its o
     expect(metadata.get('displaced')).toBeUndefined()
   }
   // Two edits: the closing and the opening.
-  expect(module.batchEdits.mock.calls.length - before).toBeLessThanOrEqual(2)
+  expect(batches.mock.calls.length).toBeLessThanOrEqual(2)
 })
 
 test('the height of a body node with no place is saved with the place it is laid out at', async () => {
