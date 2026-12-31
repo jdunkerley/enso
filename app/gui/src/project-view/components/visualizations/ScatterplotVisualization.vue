@@ -10,8 +10,10 @@ import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
 import { brushFilterPattern, rowPattern } from './ScatterplotVisualization/scatterNodes'
 import { seriesColors, seriesEntries } from './ScatterplotVisualization/scatterSeries'
 import {
+  inOneZone,
   temporalBounds,
   temporalDate,
+  temporalRange,
   type TemporalValue,
 } from './ScatterplotVisualization/scatterTemporal'
 import type { ToolbarItem } from './toolbar'
@@ -236,7 +238,8 @@ const d3Zoom = computed(() => d3.select(zoomNode.value))
 const d3Brush = computed(() => d3.select(brushNode.value))
 const d3Legend = computed(() => d3.select(legendNode.value))
 
-const bounds = ref<[number, number, number, number]>()
+/** `[xMin, xMax, yMin, yMax]`, as Enso takes them; dates and times are Enso code. */
+const bounds = ref<[number | string, number | string, number, number]>()
 const brushExtent = ref<d3.BrushSelection>()
 const limit = ref(DEFAULT_LIMIT)
 const focus = ref<Focus>()
@@ -337,7 +340,13 @@ const isUsingIndexForX = computed(() => data.value.axis.x.label === 'index')
 
 watchEffect(() => {
   const boundsExpression =
-    bounds.value != null ? Ast.Vector.tryBuild(bounds.value, tryNumberToEnso) : undefined
+    bounds.value != null ?
+      Ast.Vector.tryBuild(bounds.value, (bound, module) =>
+        typeof bound === 'number' ?
+          tryNumberToEnso(bound, module)
+        : Ast.parseExpression(bound, module),
+      )
+    : undefined
   config.setPreprocessor(
     'Standard.Visualization.Scatter_Plot',
     'process_to_json_text',
@@ -810,15 +819,22 @@ useEvent(document, 'contextmenu', endBrushing)
 useEvent(document, 'scroll', endBrushing)
 
 /**
+ * A rectangle's edges are wall clocks, which for date-times of more than one zone are not in their
+ * order in time: there is no zoom then.
+ */
+const canZoom = computed(() => inOneZone(data.value.data.flatMap((point) => point.temporal ?? [])))
+
+/**
  * Zoom into the selected area of the plot.
  *
  * Based on https://www.d3-graph-gallery.com/graph/interactivity_brush.html
  * Section "Brushing for zooming".
  */
 function zoomToSelected(override?: boolean) {
+  const shouldZoomToSelected = override ?? isBrushing.value
+  if (shouldZoomToSelected && !canZoom.value) return
   shouldAnimate.value = true
   focus.value = undefined
-  const shouldZoomToSelected = override ?? isBrushing.value
   if (!shouldZoomToSelected) {
     shouldAnimate.value = true
     focus.value = undefined
@@ -846,7 +862,10 @@ function zoomToSelected(override?: boolean) {
     const xMax = xScale_.invert(xMaxRaw)
     const yMin = yScale_.invert(yMinRaw)
     const yMax = yScale_.invert(yMaxRaw)
-    bounds.value = [xMin, yMin, xMax, yMax]
+    const temporal = data.value.data[0]?.temporal
+    const [from, to] =
+      temporal ? temporalRange(Number(xMin), Number(xMax), temporal) : [Number(xMin), Number(xMax)]
+    bounds.value = [from, to, yMin, yMax]
     xDomain.value = [xMin, xMax]
     yDomain.value = [yMin, yMax]
   }
@@ -897,7 +916,7 @@ function useScatterplotVizToolbar() {
     {
       icon: 'zoom',
       title: 'Zoom to Selected',
-      disabled: () => brushExtent.value == null,
+      disabled: () => brushExtent.value == null || !canZoom.value,
       onClick: zoomToSelected,
     },
     {

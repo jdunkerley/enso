@@ -55,7 +55,7 @@ function code(value: TemporalValue): string {
  */
 export function temporalBounds(values: readonly TemporalValue[]): [string, string] | undefined {
   const [head, ...rest] = values
-  if (head == null || rest.some((value) => value.zone?.id !== head.zone?.id)) return undefined
+  if (head == null || !inOneZone(values)) return undefined
   let first = head
   let last = head
   for (const value of rest) {
@@ -63,4 +63,52 @@ export function temporalBounds(values: readonly TemporalValue[]): [string, strin
     if (compare(value, last) > 0) last = value
   }
   return [code(first), code(last)]
+}
+
+/** Whether all of `values` are of one zone, or of none. */
+export function inOneZone(values: readonly TemporalValue[]): boolean {
+  return values.every((value) => value.zone?.id === values[0]?.zone?.id)
+}
+
+/** The value of the type and zone of `like` that the plot draws at `instant`. */
+function valueAt(instant: number, like: TemporalValue): TemporalValue {
+  const date = new Date(instant)
+  return {
+    type: like.type,
+    ...(like.zone ? { zone: like.zone } : {}),
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes(),
+    second: date.getSeconds(),
+    nanosecond: date.getMilliseconds() * 1e6,
+  }
+}
+
+/**
+ * The code of the bounds of the values drawn from `from` to `to` on an axis of values like `like`:
+ * the edges of a rectangle, not the values in it.
+ */
+export function temporalRange(from: number, to: number, like: TemporalValue): [string, string] {
+  if (like.type === 'Date') {
+    // A date is drawn at its midnight: the first inside is the next, unless `from` is one.
+    const first = new Date(from)
+    if (first.getTime() > new Date(first).setHours(0, 0, 0, 0)) first.setDate(first.getDate() + 1)
+    return [code(valueAt(first.getTime(), like)), code(valueAt(to, like))]
+  }
+  let low = Math.ceil(from)
+  let high = Math.floor(to)
+  if (like.type === 'Time_Of_Day') {
+    // The axis reaches past the day the times are drawn on; its ends are the day's.
+    low = Math.max(low, temporalDate({ type: like.type }).getTime())
+    high = Math.min(
+      high,
+      temporalDate({ type: like.type, hour: 23, minute: 59, second: 59 }).getTime() + 999,
+    )
+  }
+  const end = valueAt(high, like)
+  // Points are drawn to the millisecond: take in all that is drawn at the last one.
+  end.nanosecond! += 999_999
+  return [code(valueAt(low, like)), code(end)]
 }

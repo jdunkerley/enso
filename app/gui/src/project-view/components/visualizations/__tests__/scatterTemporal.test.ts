@@ -1,6 +1,8 @@
 import {
+  inOneZone,
   temporalBounds,
   temporalDate,
+  temporalRange,
   type TemporalValue,
 } from '@/components/visualizations/ScatterplotVisualization/scatterTemporal'
 import { expect, test } from 'vitest'
@@ -81,4 +83,51 @@ test('there are no bounds of nothing, nor of date-times in different zones', () 
       dateTime([2026, 12, 31, 0, 0, 0], 0, 'America/New_York'),
     ]),
   ).toBeUndefined()
+})
+
+/** The instant the plot draws `value` at. */
+const at = (value: TemporalValue) => temporalDate(value).getTime()
+
+test('a rectangle over dates is from the first day inside it to the last', () => {
+  // From noon on 31 January to noon on 28 February: 31 January is drawn left of it.
+  const from = at(date(2026, 1, 31)) + 12 * 3600_000
+  const to = at(date(2026, 2, 28)) + 12 * 3600_000
+  expect(temporalRange(from, to, date(2026, 1, 1))).toEqual([
+    '(Date.new 2026 2 1)',
+    '(Date.new 2026 2 28)',
+  ])
+  // An edge exactly on a day keeps it.
+  expect(temporalRange(at(date(2026, 1, 31)), at(date(2026, 2, 1)), date(2026, 1, 1))).toEqual([
+    '(Date.new 2026 1 31)',
+    '(Date.new 2026 2 1)',
+  ])
+})
+
+test('a rectangle over times takes in every time drawn inside it, and stays within the day', () => {
+  const noon = at(time(12, 0, 0))
+  // Points are drawn to the millisecond: one with more is drawn at the right edge, and is inside.
+  expect(temporalRange(at(time(9, 30, 0)) + 0.5, noon, time(0, 0, 0))).toEqual([
+    '(Time_Of_Day.new 9 30 0 nanosecond=1000000)',
+    '(Time_Of_Day.new 12 0 0 nanosecond=999999)',
+  ])
+  // The axis reaches past midnight on both sides.
+  expect(temporalRange(at(time(0, 0, 0)) - 5000, noon + 24 * 3600_000, time(0, 0, 0))).toEqual([
+    '(Time_Of_Day.new 0 0 0)',
+    '(Time_Of_Day.new 23 59 59 nanosecond=999999999)',
+  ])
+})
+
+test('a rectangle over date-times is written in the zone of the points', () => {
+  const start = dateTime([2026, 1, 31, 10, 30, 0])
+  expect(temporalRange(at(start), at(start) + 1000, start)).toEqual([
+    "(Date_Time.new 2026 1 31 10 30 0 zone=(Time_Zone.parse 'Europe/London'))",
+    "(Date_Time.new 2026 1 31 10 30 1 nanosecond=999999 zone=(Time_Zone.parse 'Europe/London'))",
+  ])
+})
+
+test('one zone is a set of values of one zone', () => {
+  const london = dateTime([2026, 1, 31, 10, 30, 0])
+  expect(inOneZone([london, london])).toBe(true)
+  expect(inOneZone([date(2026, 1, 1), date(2026, 2, 1)])).toBe(true)
+  expect(inOneZone([london, dateTime([2026, 1, 31, 10, 30, 0], 0, 'UTC')])).toBe(false)
 })

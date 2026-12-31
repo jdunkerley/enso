@@ -141,7 +141,7 @@ test('The plot is zoomed and moved without selection enabled', async ({
   await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
 })
 
-/** The ranges under the selection rectangle, as `[xMin, yMin, xMax, yMax]`, for `SCATTER_DATA`. */
+/** The ranges under the selection rectangle, as `[xMin, xMax, yMin, yMax]`, for `SCATTER_DATA`. */
 async function selectedRanges(page: Page) {
   const area = locate.scatterplotArea(page)
   const selection = locate.scatterplotSelection(page)
@@ -154,7 +154,7 @@ async function selectedRanges(page: Page) {
   // The points span 0..2 across and 1..3 up, and the axes a tenth of that more at each end.
   const x = (pixel: number) => -0.2 + 2.4 * (pixel / width)
   const y = (pixel: number) => 3.2 - 2.4 * (pixel / height)
-  return [x(left), y(bottom), x(right), y(top)]
+  return [x(left), x(right), y(bottom), y(top)]
 }
 
 /** Scenario: a selection is of ranges of the data, and stays on them when the plot changes size. */
@@ -244,7 +244,7 @@ const createFromSelection = (page: Page) =>
 async function filterCode(page: Page) {
   await locate.exitFullscreenButton(page).click()
   await page.keyboard.press('ControlOrMeta+`')
-  await expect(page.locator('.CodeEditor')).toBeVisible()
+  await expect(locate.codeEditor(page)).toBeVisible()
   const read = () =>
     page.evaluate<string>(() => (window as any).__codeEditorApi.textContent() as string)
   await expect.poll(read).toContain('Between')
@@ -387,3 +387,84 @@ for (const { type, values, bounds } of TEMPORAL) {
     )
   })
 }
+
+/** The bounds asked of Enso by "Zoom to Selected". */
+async function zoomBounds(page: Page) {
+  const mark = visualizationRequestMark()
+  await page.getByRole('button', { name: 'Zoom to Selected' }).click()
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT)).toHaveLength(1)
+  return visualizationRequestsSince(mark, SCATTER_PLOT)[0]![0]!
+}
+
+/** Scenario: a zoom asks for the rows in the rectangle, `x` bounds first, as Enso takes them. */
+test('A zoom asks for the x range, then the y range', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
+  await selectRanges(page, SCATTER_DOMAIN, [0.5, 1.5], [2.5, 3])
+  const [xMin, xMax, yMin, yMax] = JSON.parse(await zoomBounds(page)) as number[]
+  expect([xMin, xMax, yMin, yMax].map((bound) => Math.round(bound! * 10) / 10)).toEqual([
+    0.5, 1.5, 2.5, 3,
+  ])
+})
+
+/** Show the points of one `TEMPORAL` entry, and drag a rectangle around the first two. */
+async function selectTemporal(
+  page: Page,
+  editorPage: EditorPageActions,
+  localApi: MockLocalApi,
+  type: string,
+  values: object[],
+) {
+  await showScatterplot(page, editorPage, localApi, {
+    ...SCATTER_DATA,
+    data: values.map((x, i) => ({
+      x: { type, constructor: 'new', ...x },
+      y: i + 1,
+      row_number: i,
+    })),
+    x_value_type: type === 'Time_Of_Day' ? 'Time' : type,
+  })
+  await page.getByRole('button', { name: 'Enable Selection' }).click()
+  const first = (await page.locator('.scatterPoint').nth(0).boundingBox())!
+  const second = (await page.locator('.scatterPoint').nth(1).boundingBox())!
+  await page.mouse.move(first.x - 8, first.y + first.height + 8)
+  await page.mouse.down()
+  await page.mouse.move(second.x + second.width + 8, second.y - 8, { steps: 5 })
+  await page.mouse.up()
+}
+
+for (const { type, values } of TEMPORAL) {
+  test(`A zoom on ${type} values asks in Enso values, and can be reset`, async ({
+    editorPage,
+    page,
+    localApi,
+  }) => {
+    await selectTemporal(page, editorPage, localApi, type, values)
+    const value = String.raw`\(${type}\.new [^()]*(\(Time_Zone\.parse 'Europe/London'\))?\)`
+    const number = String.raw`-?[.0-9]+`
+    expect(await zoomBounds(page)).toMatch(
+      new RegExp(String.raw`^\[${value}, ${value}, ${number}, ${number}\]$`),
+    )
+    const mark = visualizationRequestMark()
+    await page.getByRole('button', { name: 'Reset scatterplot view' }).click()
+    await expect
+      .poll(() => visualizationRequestsSince(mark, SCATTER_PLOT))
+      .toEqual([['Nothing', '15000']])
+  })
+}
+
+test('There is no zoom on date-times of more than one zone', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  const { type, values } = TEMPORAL[1]!
+  const elsewhere = { type: 'Time_Zone', constructor: 'parse', id: 'America/New_York' }
+  await selectTemporal(page, editorPage, localApi, type, [
+    values[0]!,
+    values[1]!,
+    { ...values[2]!, zone: elsewhere },
+  ])
+  // The selected points are of one zone: their component can be made.
+  await expect(createFromSelection(page)).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Zoom to Selected' })).toBeDisabled()
+})
