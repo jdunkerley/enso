@@ -115,3 +115,41 @@ test('A vector offers its item but not the brush', async ({ editorPage, page, lo
   await expect(node).toContainText(/node1\s*at/)
   await expect(node.getByRole('textbox')).toHaveValue('1')
 })
+
+/** The first number of the x axis. */
+async function firstTick(page: Page) {
+  const text = await page.locator('.axis-x .tick text').first().textContent()
+  return Number(text!.replace('−', '-'))
+}
+
+/** Scenario: the wheel and the right button work on the plot without enabling selection first. */
+test('The plot is zoomed and moved without selection enabled', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SCATTER_DATA)
+  const box = (await locate.scatterplotVisualization(page).boundingBox())!
+  await expect(page.locator('.scatterPoint')).toHaveCount(SCATTER_DATA.data.length)
+  const start = -0.2
+  await expect.poll(() => firstTick(page)).toBe(start)
+  // Between the points.
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.6)
+
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -100)
+  await page.keyboard.up('Control')
+  await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
+
+  const zoomed = await firstTick(page)
+  await page.mouse.wheel(300, 0)
+  await expect.poll(() => firstTick(page)).toBeGreaterThan(zoomed)
+
+  await page.getByRole('button', { name: 'Reset scatterplot view' }).click()
+  await expect.poll(() => firstTick(page)).toBe(start)
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.6)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
+})

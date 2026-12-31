@@ -33,12 +33,12 @@ const bindings = defineKeybinds('scatterplot-visualization', {
 /**
  * A d3.js Scatterplot visualization.
  *
- * To zoom use scroll wheel.
- * To select click and swipe with LMB.
- * To deselect click outside of selection with LMB.
- * To pan click and swipe with RMB.
- * To zoom out click "Fit all" or use key combination "ctrl/cmd+a".
- * To zoom into selection click appropriate button or use key combination "ctrl/cmd+z".
+ * To pan use the scroll wheel, or drag with the middle button.
+ * To zoom use the scroll wheel with ctrl (or pinch), or drag with the right button.
+ * To select, enable selection in the toolbar and drag with the left button.
+ * To deselect click outside of selection.
+ * To zoom into selection click "Zoom to Selected" or press ctrl/cmd+a.
+ * To zoom out click "Reset scatterplot view", or press ctrl/cmd+a without a selection.
  *
  * Data format (JSON):
  * {
@@ -920,9 +920,12 @@ config.setToolbar(useScatterplotVizToolbar())
           :y="yLabelTop"
           v-text="yLabelText"
         ></text>
-        <g ref="pointsNode" clip-path="url(#clip)"></g>
-        <g ref="zoomNode" class="zoom" :width="boxWidth" :height="boxHeight" fill="none">
-          <g ref="brushNode" class="brush"></g>
+        <g ref="zoomNode" class="zoom">
+          <!-- Takes the wheel and the mouse between the points. Behind them, or they could not be
+               clicked. The brush covers all only while selection is enabled. -->
+          <rect class="background" :width="boxWidth" :height="boxHeight"></rect>
+          <g ref="pointsNode" clip-path="url(#clip)"></g>
+          <g ref="brushNode" class="brush" fill="none"></g>
         </g>
       </g>
     </svg>
@@ -948,6 +951,11 @@ config.setToolbar(useScatterplotVizToolbar())
 
 .WarningsScatterplotVisualization {
   padding: 18px;
+}
+
+.ScatterplotVisualization .background {
+  fill: none;
+  pointer-events: all;
 }
 
 .ScatterplotVisualization .selection {
