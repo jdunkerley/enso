@@ -920,10 +920,13 @@ class RuntimeCommentEditTest
 
   /* Edits of all kinds in a random order. Whatever was left without an
    * execution, the comment at the end asks for it, so each node has to show the
-   * value of the program as it is then. The steps that run the program wait for
-   * it: an aborted run can still write its values (#996).
+   * value of the program as it is then. A step that asks for an execution itself
+   * waits for it; all others follow each other at once, so that they meet
+   * compilations, executions and background jobs at work.
    *
-   * COMMENT_EDIT_SEQUENCES and SEED make it look further.
+   * COMMENT_EDIT_SEQUENCES and SEED make it look further. A fault can need a few
+   * hundred sequences to show: the race of #1218 (a text put back over the one
+   * just opened) came once in about 100.
    */
   it should "show the values of the program after edits in a random order" in {
     def fromEnv(name: String, otherwise: Int): Int =
@@ -942,8 +945,6 @@ class RuntimeCommentEditTest
     ) {
       val random = new scala.util.Random(seed)
       val steps  = ListBuffer[String]()
-      // whether the code was changed since the last execution
-      var owesRun = false
 
       def word(): String =
         random.alphanumeric
@@ -1049,14 +1050,6 @@ class RuntimeCommentEditTest
         }
         steps += name
         step()
-        // a comment after code that nobody has run is an execution, too
-        if (name.contains("comment") && owesRun) {
-          drain(1)
-          owesRun = false
-        }
-        if (name.contains("not executed") || name.contains("open")) {
-          owesRun = true
-        }
       }
       typeComment()
       drain()
