@@ -15,6 +15,7 @@ import com.oracle.truffle.api.profiles.ConditionProfile;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
 import org.enso.interpreter.runtime.data.hash.HashMapInsertNode;
+import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeAtNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNode;
 import org.enso.interpreter.runtime.error.DataflowError;
@@ -49,10 +50,11 @@ public abstract class AppendWarningNode extends Node {
       Warning warning,
       @Cached HashMapInsertNode mapInsertNode,
       @Shared @Cached MergeWarningsNode mergeNode,
+      @Shared @Cached HashMapSizeNode sizeNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
     var warnings =
         mapInsertNode.execute(frame, EnsoHashMap.empty(), warning.getSequenceId(), warning);
-    return append(frame, object, warnings, mergeNode, isWithWarnsProfile);
+    return append(frame, object, warnings, mergeNode, sizeNode, isWithWarnsProfile);
   }
 
   @Specialization(guards = "!isError(object)")
@@ -61,12 +63,13 @@ public abstract class AppendWarningNode extends Node {
       Object object,
       Warning[] warnings,
       @Shared @Cached MergeWarningsNode mergeNode,
+      @Shared @Cached HashMapSizeNode sizeNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
     var oldest = OldestWarnings.create(EnsoContext.get(this).getWarningsLimit());
     for (var warning : warnings) {
       oldest.add(warning);
     }
-    return append(frame, object, oldest.toMap(), mergeNode, isWithWarnsProfile);
+    return append(frame, object, oldest.toMap(), mergeNode, sizeNode, isWithWarnsProfile);
   }
 
   /** This specialization should be the most frequent. */
@@ -76,8 +79,9 @@ public abstract class AppendWarningNode extends Node {
       Object object,
       EnsoHashMap warnings,
       @Shared @Cached MergeWarningsNode mergeNode,
+      @Shared @Cached HashMapSizeNode sizeNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
-    return append(frame, object, warnings, mergeNode, isWithWarnsProfile);
+    return append(frame, object, warnings, mergeNode, sizeNode, isWithWarnsProfile);
   }
 
   @Specialization(
@@ -90,6 +94,7 @@ public abstract class AppendWarningNode extends Node {
       @Cached ArrayLikeAtNode atNode,
       @Cached ArrayLikeLengthNode lengthNode,
       @Shared @Cached MergeWarningsNode mergeNode,
+      @Shared @Cached HashMapSizeNode sizeNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
     assert !(warnings instanceof Warning[]);
     var oldest = OldestWarnings.create(EnsoContext.get(this).getWarningsLimit());
@@ -102,7 +107,7 @@ public abstract class AppendWarningNode extends Node {
         throw EnsoContext.get(this).raiseAssertionPanic(this, "Expected warning object", e);
       }
     }
-    return append(frame, object, oldest.toMap(), mergeNode, isWithWarnsProfile);
+    return append(frame, object, oldest.toMap(), mergeNode, sizeNode, isWithWarnsProfile);
   }
 
   /** Note [The Oldest Warnings Are Kept] in {@link MergeWarningsNode}. */
@@ -111,15 +116,19 @@ public abstract class AppendWarningNode extends Node {
       Object object,
       EnsoHashMap added,
       MergeWarningsNode mergeNode,
+      HashMapSizeNode sizeNode,
       ConditionProfile isWithWarnsProfile) {
+    var limit = EnsoContext.get(this).getWarningsLimit();
     if (isWithWarnsProfile.profile(object instanceof WithWarnings)) {
       var withWarnings = (WithWarnings) object;
-      var limit = withWarnings.maxWarnings;
       var warnings = mergeNode.execute(frame, withWarnings.warnings, added, limit);
-      return new WithWarnings(withWarnings.value, limit, false, warnings);
+      return new WithWarnings(withWarnings.value, limit, withWarnings.limitReached, warnings);
     } else {
-      var limit = EnsoContext.get(this).getWarningsLimit();
-      var warnings = mergeNode.execute(frame, EnsoHashMap.empty(), added, limit);
+      // the usual case: no map is made
+      var warnings =
+          sizeNode.execute(added) <= limit
+              ? added
+              : mergeNode.execute(frame, EnsoHashMap.empty(), added, limit);
       return new WithWarnings(object, limit, false, warnings);
     }
   }

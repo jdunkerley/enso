@@ -35,6 +35,7 @@ public class WarningsLimitTest {
             "enso",
             """
             from Standard.Base import all
+            from Standard.Base.Data.Vector import Map_Error
 
             type Pair_Of
                 Value a b
@@ -44,8 +45,12 @@ public class WarningsLimitTest {
 
             texts value = Warning.get_all value . map (w-> w.value.to_text)
 
+            innermost error = case error of
+                Map_Error.Error _ inner -> innermost inner
+                _ -> error
+
             wrapped_texts value =
-                Warning.get_all value wrap_errors=True . map (w-> w.value.inner_error.to_text)
+                Warning.get_all value wrap_errors=True . map (w-> innermost w.value . to_text)
 
             two_numbers combine =
                 old = many "old" 1 8
@@ -55,6 +60,10 @@ public class WarningsLimitTest {
             add_warnings_of source value =
                 f = Warning.set (x-> x) (Warning.get_all source)
                 f value
+
+            kind_of value = case value of
+                _ : Vector -> 1
+                _ -> 2
 
             tail_first old new =
                 f = Warning.set (x-> x) (Warning.get_all old)
@@ -139,6 +148,56 @@ public class WarningsLimitTest {
   public void theOldestAreKeptWhenWrapped() {
     assertEquals(OLDEST, warningsOf("wrapped_texts", "two_numbers (old-> new-> [new, old])"));
     assertEquals(OLDEST, warningsOf("wrapped_texts", "two_numbers (old-> new-> [old, new])"));
+  }
+
+  private static void assertKeepsTheOldestWrapped(String combine) {
+    assertEquals(combine, OLDEST, warningsOf("wrapped_texts", "two_numbers (" + combine + ")"));
+  }
+
+  // a wrapped warning is made later than the one it wraps
+  @Test
+  public void theOldestAreKeptWhenWrappedTwice() {
+    assertKeepsTheOldestWrapped("old-> new-> [[old], new]");
+    assertKeepsTheOldestWrapped("old-> new-> [[new], old]");
+    assertKeepsTheOldestWrapped("old-> new-> [new, [old]]");
+    assertKeepsTheOldestWrapped("old-> new-> [old, [[new]]]");
+  }
+
+  @Test
+  public void theOldestAreKeptWhenWrappedInAVectorWithWarnings() {
+    assertKeepsTheOldestWrapped("old-> new-> add_warnings_of old [new]");
+    assertKeepsTheOldestWrapped("old-> new-> add_warnings_of new [old]");
+    assertKeepsTheOldestWrapped("old-> new-> [add_warnings_of old [new]]");
+    assertKeepsTheOldestWrapped("old-> new-> [add_warnings_of new [old]]");
+  }
+
+  // asking for them wrapped first must not change what is kept
+  @Test
+  public void theOldestAreKeptWhenWrappedBefore() {
+    assertKeepsTheOldestWrapped(
+        "old-> new-> (x-> (Warning.get_all x wrap_errors=True).length.if_not_error (add_warnings_of"
+            + " new x)) [old]");
+  }
+
+  // a warning of an item that the vector has itself is there once, wrapped
+  @Test
+  public void aWarningIsNotThereWrappedAndPlain() {
+    var same = "(x-> add_warnings_of x [x]) (many 'a' 1 8)";
+    assertEquals(8, eval("(Warning.get_all (" + same + ") wrap_errors=True).length").asInt());
+  }
+
+  // the warnings of a vector and those of its items leave it together
+  @Test
+  public void theOldestAreKeptByWhatAVectorWithWarningsIsUsedIn() {
+    for (var vector : new String[] {"add_warnings_of old [new]", "add_warnings_of new [old]"}) {
+      for (var use :
+          new String[] {
+            "kind_of v", "[v]", "v.length", "v.at 0", "v == [1]", "Pair_Of.Value 1 v"
+          }) {
+        assertKeepsTheOldest("old-> new-> (v-> " + use + ") (" + vector + ")");
+        assertLimited("two_numbers (old-> new-> (v-> " + use + ") (" + vector + "))");
+      }
+    }
   }
 
   // more than the limit at once

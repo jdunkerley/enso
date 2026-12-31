@@ -26,10 +26,21 @@ public final class Warning extends BuiltinObject {
   private final Object origin;
   private final long sequenceId;
 
-  private Warning(Object value, Object origin, long sequenceId) {
+  /**
+   * The sequence id of the warning that this one was made from, or its own. It says which of two
+   * warnings is older (Note [The Oldest Warnings Are Kept] in {@link MergeWarningsNode}).
+   */
+  private final long age;
+
+  private Warning(Object value, Object origin, long sequenceId, long age) {
     this.value = value;
     this.origin = origin;
     this.sequenceId = sequenceId;
+    this.age = age;
+  }
+
+  private Warning(Object value, Object origin, long sequenceId) {
+    this(value, origin, sequenceId, sequenceId);
   }
 
   @Override
@@ -141,10 +152,15 @@ public final class Warning extends BuiltinObject {
     return sequenceId;
   }
 
+  /** The smaller, the older. Warnings that are the same one, wrapped, have the same age. */
+  public long getAge() {
+    return age;
+  }
+
   public static Warning wrapMapError(WarningsLibrary warningsLib, Warning warning, long index) {
     var ctx = EnsoContext.get(warningsLib);
     var error = warning.getValue();
     var wrappedError = ctx.getBuiltins().error().makeMapError(index, error);
-    return Warning.create(ctx, wrappedError, warning.getOrigin());
+    return new Warning(wrappedError, warning.getOrigin(), ctx.nextSequenceId(), warning.age);
   }
 }

@@ -14,6 +14,8 @@ import com.oracle.truffle.api.profiles.BranchProfile;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.TreeSet;
 import org.enso.interpreter.dsl.Builtin;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.builtin.BuiltinObject;
@@ -238,20 +240,29 @@ final class Array extends BuiltinObject {
   private EnsoHashMap collectWrappedWarnings(WarningsLibrary warningsLib, int limit)
       throws UnsupportedMessageException {
     CompilerDirectives.transferToInterpreter();
-    var byAge = Comparator.comparing((ItemWarning found) -> found.warning().getSequenceId());
-    var all = new ArrayList<ItemWarning>();
+    // items made from one value with warnings share its map
+    var byAge = new IdentityHashMap<EnsoHashMap, Warning[]>();
+    var oldest =
+        new TreeSet<>(
+            Comparator.comparingLong((ItemWarning found) -> found.warning().getAge())
+                .thenComparingInt(ItemWarning::item)
+                .thenComparingLong(found -> found.warning().getSequenceId()));
     for (var i = 0; i < items.length; i++) {
       if (warningsLib.hasWarnings(items[i])) {
-        for (var warning : Warning.fromMapToArray(warningsLib.getWarnings(items[i], true))) {
-          all.add(new ItemWarning(warning, i));
+        var ofItem =
+            byAge.computeIfAbsent(warningsLib.getWarnings(items[i], true), OldestWarnings::byAge);
+        for (var warning : ofItem) {
+          if (!OldestWarnings.addBounded(oldest, new ItemWarning(warning, i), limit)) {
+            // nor are the younger ones among the oldest
+            break;
+          }
         }
       }
     }
-    all.sort(byAge);
-    var kept = new ArrayList<>(all.subList(0, Math.min(all.size(), limit)));
     // A wrapped warning is a new one. They are made item by item, those of an item from the oldest
     // on, so that their sequence ids tell that order.
-    kept.sort(Comparator.comparing(ItemWarning::item).thenComparing(byAge));
+    var kept = new ArrayList<>(oldest);
+    kept.sort(Comparator.comparingInt(ItemWarning::item));
     var wrapped = new Warning[kept.size()];
     for (var i = 0; i < wrapped.length; i++) {
       wrapped[i] = Warning.wrapMapError(warningsLib, kept.get(i).warning(), kept.get(i).item());
