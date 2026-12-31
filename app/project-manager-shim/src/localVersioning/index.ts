@@ -292,13 +292,17 @@ function indexLockedMessage(lock: string): string {
 
 /**
  * Copy the index file `from` to `to` with its time, by which git tells which entries it has to
- * look at again. A repository with no index yet has nothing to copy.
+ * look at again: a file written no earlier than the index is read. So the copy's time must never
+ * be later than the original's, or an edit is missed. `stat().mtime` is rounded to the nearest
+ * millisecond, which can be in the next second; the whole second the original was written in is
+ * used instead. A repository with no index yet has nothing to copy.
  */
 async function copyIndex(from: string, to: string): Promise<void> {
   try {
-    const { atime, mtime } = await fs.stat(from)
+    const { atimeNs, mtimeNs } = await fs.stat(from, { bigint: true })
     await fs.copyFile(from, to)
-    await fs.utimes(to, atime, mtime)
+    const second = (nanoseconds: bigint) => Number(nanoseconds / 1_000_000_000n)
+    await fs.utimes(to, second(atimeNs), second(mtimeNs))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
@@ -1023,7 +1027,7 @@ async function differingAt(
   staged: ReadonlyMap<string, string>,
 ): Promise<string[]> {
   const newPlace = await repoRelative(repoRoot, movedTo)
-  const inside = newPlace !== '..' && !newPlace.startsWith('../') && !path.isAbsolute(newPlace)
+  const inside = isInRepository(newPlace)
   const there: { readonly file: string; readonly at: string }[] = []
   const changed: string[] = []
   for (const file of staged.keys()) {
@@ -1364,7 +1368,27 @@ async function exposedByRestoring(
       })
       return new Set(split(output))
     }
-    const stillIgnored = await ignoredBy(candidates, [])
+    // The user's own excludes file is read where it is now: a relative one git would look for in
+    // this folder. It answers only if the restore leaves it as it is. Inside the project that is an
+    // ignored file the version does not have: a tracked one, or one the save before the restore
+    // takes, is rewritten or removed. Unset, git exits 1.
+    const own = (await run(['config', '--path', 'core.excludesFile']).catch(() => '')).trim()
+    let ownRules: readonly string[] = []
+    if (own !== '') {
+      const at = path.resolve(repoRoot, own)
+      const kept = new Set(ignored.filter((file) => !inVersion.has(fold(file))).map(fold))
+      const changed = (file: string) =>
+        (relative === '.' ? isInRepository(file) : fold(file).startsWith(fold(prefix))) &&
+        !kept.has(fold(file))
+      // As named, and where links lead: the restore may rewrite either.
+      const places = [
+        path.relative(repoRoot, at).split(path.sep).join('/'),
+        await repoRelative(repoRoot, at),
+      ]
+      const read = places.some(changed) ? path.join(rules, 'none') : at
+      ownRules = ['-c', `core.excludesFile=${read}`]
+    }
+    const stillIgnored = await ignoredBy(candidates, ownRules)
     const files = candidates.filter((file) => !stillIgnored.has(file))
     if (files.length === 0) return { files, excludable: false }
     const extra = path.join(rules, 'exclude')
@@ -1383,6 +1407,11 @@ function exposedFilesMessage(files: readonly string[], excludeFile: string | nul
       `Move them out of the project, or list them in ${excludeFile} (a private ignore file that a restore does not change)`
     : 'Move them out of the project'
   return `This version cannot be restored: its ignore rules (.gitignore) are older, and these files, which git leaves alone now, would be saved from then on: ${namesOf(files)}. ${help}, then restore again.`
+}
+
+/** Whether a path relative to the repository is in it. On another drive of Windows it is absolute. */
+function isInRepository(relative: string): boolean {
+  return relative !== '..' && !relative.startsWith('../') && !path.isAbsolute(relative)
 }
 
 /** `p` relative to `repoRoot` (resolving links first), with `/` separators; `.` for the root. */

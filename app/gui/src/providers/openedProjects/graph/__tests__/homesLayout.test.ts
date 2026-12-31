@@ -539,6 +539,17 @@ describe('a method saved with the places where nodes were drawn', () => {
     return ctx
   }
 
+  test('a copy of a node has the place where it is drawn', async () => {
+    const ctx = openedFrom(await savedByToday())
+    await ctx.settle()
+    ctx.bodySize.a = TALL.add(new Vec2(0, 100))
+    await ctx.settle()
+    const drawn = y(ctx, 'b')
+    expect(drawn).toBeGreaterThan(position(ctx, 'b')!.y)
+    const data = Object.values(nodesToClipboardData([ctx.node('b')!])).join()
+    expect(data).toContain(`"position":{"x":0,"y":${drawn}}`)
+  })
+
   test('looks as it was saved, and nothing is written before an edit', async () => {
     const today = await savedByToday()
     const ctx = openedFrom(today)
