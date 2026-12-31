@@ -358,7 +358,11 @@ export class SecretsKeySource {
    *
    * At every point some keychain item opens the file. A crash before 3 leaves the file under the
    * old key, and start-up deletes `-next`. A crash after 3 leaves the file under `-next`'s key, and
-   * start-up promotes it (`#recoverRotation`, which compares the file's `keyId`). */
+   * start-up promotes it (`#recoverRotation`, which compares the file's `keyId`).
+   *
+   * The engine relies on this order too, when a run from a terminal meets a rotation: `-next` is
+   * saved before the file is rewritten, and `secrets-key` before `-next` is deleted (Note [A Key
+   * Read During A Rotation] in `std-bits`' `LocalSecretStore.java`). */
 
   /**
    * Before a reset deletes the secrets: read the keychain again, writing nothing, and throw if it
