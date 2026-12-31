@@ -313,12 +313,15 @@ ydoc server (`ENSO_YDOC_HOST=engine`, `LANGUAGE_SERVER_YDOC_PORT`,
 `LANGUAGE_SERVER_YDOC_ALLOWED_ORIGINS`) is gone, and with it the wait for the
 engine's ydoc port.
 
-Every engine start gets `LANGUAGE_SERVER_CHANNEL_TOKEN` (`newChannelToken`, 32
-random bytes as hex, fresh per open; a respawn keeps its open's token). The
-Language Server refuses channel sockets without it, from a non-loopback peer, or
-with an `Origin` header. Sessions in one host are keyed by the GUI's `ls=` name,
-which is `gui-rpc-<random uuid>` per opened project in the GUI, so two listeners
-in one process never share one (`app/ydoc-server/CLAUDE.md`, "Sessions are
+The listener has a token of its own, made per engine start of an open and passed
+in the listen request; `project/open` answers it as `languageServerYdocToken`,
+for the GUI's sockets (`ydoc-server/CLAUDE.md`). Every engine start gets
+`LANGUAGE_SERVER_CHANNEL_TOKEN` (`newChannelToken`, 32 random bytes as hex,
+fresh per open; a respawn keeps its open's token). The Language Server refuses
+channel sockets without it, from a non-loopback peer, or with an `Origin`
+header. Sessions in one host are keyed by the GUI's `ls=` name, which is
+`gui-rpc-<random uuid>` per opened project in the GUI, so two listeners in one
+process never share one (`app/ydoc-server/CLAUDE.md`, "Sessions are
 process-global"). Tests: `__tests__/ydocHost.test.ts`.
 
 ## Starting an engine (`projectService/javaLaunch.ts`)
