@@ -162,7 +162,8 @@ export const convertFilterModel = (
   const valueMap = gridFilterModelList.map((filter) => {
     return {
       singleBoolean: isSingleBoolean(filter),
-      valType: colTypeMap.get(filter.columnName),
+      // A column without a type that has a filter is one of links, shown as text.
+      valType: colTypeMap.get(filter.columnName) ?? 'Char',
       action: actionMap[filter.filterAction as FilterAction],
       value: getFilterValue(filter),
     }
