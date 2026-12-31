@@ -11,16 +11,20 @@ import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
 import com.oracle.truffle.api.profiles.BranchProfile;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.TreeSet;
 import org.enso.interpreter.dsl.Builtin;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.builtin.BuiltinObject;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
 import org.enso.interpreter.runtime.data.hash.HashMapInsertNode;
 import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.warning.AppendWarningNode;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
+import org.enso.interpreter.runtime.warning.OldestWarnings;
 import org.enso.interpreter.runtime.warning.Warning;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
 
@@ -101,11 +105,10 @@ final class Array extends BuiltinObject {
       @CachedLibrary(limit = "3") WarningsLibrary warnings,
       @Cached BranchProfile errProfile,
       @Cached BranchProfile hasWarningsProfile,
-      @Cached HashMapInsertNode mapInsertNode,
       @Cached AppendWarningNode appendWarningNode,
       @Cached BranchProfile shouldWrapProfile,
       @Cached HashMapSizeNode mapSizeNode,
-      @Cached HashMapInsertAllNode mapInsertAllNode)
+      @Cached MergeWarningsNode mergeNode)
       throws InvalidArrayIndexException, UnsupportedMessageException {
     if (index >= items.length || index < 0) {
       errProfile.enter();
@@ -116,8 +119,7 @@ final class Array extends BuiltinObject {
     if (this.hasWarnings(warnings)) {
       hasWarningsProfile.enter();
       var extractedWarnsMap =
-          this.getWarnings(
-              false, warnings, mapInsertNode, shouldWrapProfile, mapSizeNode, mapInsertAllNode);
+          this.getWarnings(false, warnings, shouldWrapProfile, mapSizeNode, mergeNode);
       if (warnings.hasWarnings(v)) {
         v = warnings.removeWarnings(v);
       }
@@ -186,28 +188,19 @@ final class Array extends BuiltinObject {
   EnsoHashMap getWarnings(
       boolean shouldWrap,
       @Shared("warnsLib") @CachedLibrary(limit = "3") WarningsLibrary warnings,
-      @Shared("mapInsertNode") @Cached HashMapInsertNode mapInsertNode,
       @Shared @Cached BranchProfile shouldWrapProfile,
       @Shared @Cached HashMapSizeNode mapSizeNode,
-      @Shared @Cached HashMapInsertAllNode mapInsertAllNode)
+      @Shared @Cached MergeWarningsNode mergeNode)
       throws UnsupportedMessageException {
     var cache = shouldWrap ? cachedWarningsWrapped : cachedWarningsUnwrapped;
     if (cache == null) {
       var warnLimit = EnsoContext.get(warnings).getWarningsLimit();
-      var allWarnsMap =
-          collectAllWarnings(
-              warnings,
-              mapInsertNode,
-              shouldWrap,
-              mapInsertAllNode,
-              warnLimit,
-              shouldWrapProfile,
-              mapSizeNode);
       if (shouldWrap) {
-        cachedWarningsWrapped = allWarnsMap;
+        shouldWrapProfile.enter();
+        cachedWarningsWrapped = collectWrappedWarnings(warnings, warnLimit);
         cache = cachedWarningsWrapped;
       } else {
-        cachedWarningsUnwrapped = allWarnsMap;
+        cachedWarningsUnwrapped = collectWarnings(warnings, mergeNode, warnLimit, mapSizeNode);
         cache = cachedWarningsUnwrapped;
       }
     }
@@ -215,49 +208,66 @@ final class Array extends BuiltinObject {
     return cache;
   }
 
-  private EnsoHashMap collectAllWarnings(
+  private EnsoHashMap collectWarnings(
       WarningsLibrary warningsLib,
-      HashMapInsertNode mapInsertNode,
-      boolean shouldWrap,
-      HashMapInsertAllNode mapInsertAllNode,
-      int warnLimit,
-      BranchProfile shouldWrapProfile,
+      MergeWarningsNode mergeNode,
+      int limit,
       HashMapSizeNode mapSizeNode)
       throws UnsupportedMessageException {
-    var warnsSet = EnsoHashMap.empty();
-    for (int itemIdx = 0; itemIdx < this.items.length; itemIdx++) {
-      Object item = this.items[itemIdx];
-      var warnsCnt = (int) mapSizeNode.execute(warnsSet);
-      if (warnsCnt == warnLimit) {
-        break;
-      }
+    var collected = EnsoHashMap.empty();
+    // for all items from the one that passes the limit on: any of them can have older warnings
+    // (Note [The Oldest Warnings Are Kept] in MergeWarningsNode)
+    OldestWarnings oldest = null;
+    for (var item : items) {
       if (warningsLib.hasWarnings(item)) {
-        var itemWarnsMap = warningsLib.getWarnings(item, shouldWrap);
-        assert mapSizeNode.execute(itemWarnsMap) <= warnLimit;
+        var added = warningsLib.getWarnings(item, false);
+        if (oldest == null) {
+          if (mapSizeNode.execute(collected) + mapSizeNode.execute(added) <= limit) {
+            collected = mergeNode.execute(null, collected, added, limit);
+            continue;
+          }
+          oldest = OldestWarnings.create(limit);
+          oldest.addAll(collected);
+        }
+        oldest.addAll(added);
+      }
+    }
+    return oldest == null ? collected : oldest.toMap();
+  }
 
-        if (!shouldWrap) {
-          warnsSet =
-              mapInsertAllNode.executeInsertAll(null, warnsSet, itemWarnsMap, warnLimit - warnsCnt);
-        } else {
-          shouldWrapProfile.enter();
-          CompilerDirectives.transferToInterpreter();
-          // warnings need to be sorted such that at the first index, there is the oldest warning.
-          // This is because we are creating new warnings by wrapping the previous one, and we need
-          // to
-          // do that in the same creation order.
-          var warnings = Warning.fromMapToArray(itemWarnsMap);
-          Arrays.sort(warnings, Comparator.comparing(Warning::getSequenceId));
-          for (int i = 0; i < Math.min(warnings.length, warnLimit - warnsCnt); i++) {
-            var warn = warnings[i];
-            var wrappedWarn = Warning.wrapMapError(warningsLib, warn, itemIdx);
-            warnsSet =
-                mapInsertNode.execute(null, warnsSet, wrappedWarn.getSequenceId(), wrappedWarn);
+  private record ItemWarning(Warning warning, int item) {}
+
+  private EnsoHashMap collectWrappedWarnings(WarningsLibrary warningsLib, int limit)
+      throws UnsupportedMessageException {
+    CompilerDirectives.transferToInterpreter();
+    // items made from one value with warnings share its map
+    var byAge = new IdentityHashMap<EnsoHashMap, Warning[]>();
+    var oldest =
+        new TreeSet<>(
+            Comparator.comparingLong((ItemWarning found) -> found.warning().getAge())
+                .thenComparingInt(ItemWarning::item)
+                .thenComparingLong(found -> found.warning().getSequenceId()));
+    for (var i = 0; i < items.length; i++) {
+      if (warningsLib.hasWarnings(items[i])) {
+        var ofItem =
+            byAge.computeIfAbsent(warningsLib.getWarnings(items[i], true), OldestWarnings::byAge);
+        for (var warning : ofItem) {
+          if (!OldestWarnings.addBounded(oldest, new ItemWarning(warning, i), limit)) {
+            // nor are the younger ones among the oldest
+            break;
           }
         }
       }
     }
-    assert mapSizeNode.execute(warnsSet) <= warnLimit;
-    return warnsSet;
+    // A wrapped warning is a new one. They are made item by item, those of an item from the oldest
+    // on, so that their sequence ids tell that order.
+    var kept = new ArrayList<>(oldest);
+    kept.sort(Comparator.comparingInt(ItemWarning::item));
+    var wrapped = new Warning[kept.size()];
+    for (var i = 0; i < wrapped.length; i++) {
+      wrapped[i] = Warning.wrapMapError(warningsLib, kept.get(i).warning(), kept.get(i).item());
+    }
+    return Warning.fromArrayToMap(wrapped, HashMapInsertNode.getUncached());
   }
 
   @ExportMessage
@@ -277,15 +287,12 @@ final class Array extends BuiltinObject {
   @ExportMessage
   boolean isLimitReached(
       @Shared("warnsLib") @CachedLibrary(limit = "3") WarningsLibrary warnsLib,
-      @Shared("mapInsertNode") @Cached HashMapInsertNode mapInsertNode,
-      @Shared @Cached HashMapInsertAllNode mapInsertAllNode,
+      @Shared @Cached MergeWarningsNode mergeNode,
       @Shared @Cached HashMapSizeNode mapSizeNode,
       @Shared @Cached BranchProfile shouldWrapProfile) {
     try {
       int limit = EnsoContext.get(warnsLib).getWarningsLimit();
-      var ourWarnings =
-          getWarnings(
-              false, warnsLib, mapInsertNode, shouldWrapProfile, mapSizeNode, mapInsertAllNode);
+      var ourWarnings = getWarnings(false, warnsLib, shouldWrapProfile, mapSizeNode, mergeNode);
       return (int) mapSizeNode.execute(ourWarnings) >= limit;
     } catch (UnsupportedMessageException e) {
       return false;

@@ -307,6 +307,8 @@ export function linkPattern(row: Record<string, unknown>, template: string) {
   return actionPattern({ kind: 'chain', template }, values)
 }
 
+const TEXT: ValueType = { constructor: 'Char', display_text: 'Char' }
+
 interface LinkFieldOptions {
   tooltipValue?: string | undefined
   headerName?: string | undefined
@@ -332,7 +334,14 @@ function toLinkField(fieldName: string, options: LinkFieldOptions, ctx: TableVie
       : null,
     cellStyle: { 'padding-left': '13px', 'border-right': '1px solid #C0C0C0' },
     headerClass: 'indexColumnHeader',
-    filter: fieldName != INDEX_FIELD_NAME,
+    // The cells are shown as text: a server filters them as such (`convertFilterModel`).
+    ...(fieldName === INDEX_FIELD_NAME ? { filter: false }
+    : ctx.isSSRM ?
+      {
+        filter: getFilterType('Char', false),
+        filterParams: getFilterParams(true, TEXT, ctx.getFilterValues),
+      }
+    : { filter: true }),
   }
 }
 

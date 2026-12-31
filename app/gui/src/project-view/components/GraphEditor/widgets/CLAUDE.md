@@ -48,6 +48,10 @@ render only its own slot content. The icon is already on the row, drawn by
 
 ## File layout
 
+- **A widget that takes clicks lets Ctrl/Cmd clicks through** (#1185): they open
+  the node's code. No `@click.stop` or `@pointerdown.stop`; ask `isNodeClick`
+  (`@/bindings`) first, and `preventDefault` a `pointerdown` that would take the
+  focus.
 - `Widget*.vue` — leaf widgets registered with `defineWidget`.
 - `Widget*/` — folder beside a widget for its helper modules (no enforced
   pattern beyond colocation).

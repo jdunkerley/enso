@@ -16,6 +16,7 @@ import { useText } from '$/providers/text'
 import { CalendarDate, CalendarDateTime, Time } from '@internationalized/date'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
+import { ConfigProvider } from 'reka-ui'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { h, nextTick, ref, type VNodeChild } from 'vue'
 import { z } from 'zod'
@@ -415,6 +416,24 @@ describe('DatePicker', () => {
     const cell = (day: string) => role('dialog')!.querySelector(`[data-value="${day}"]`)!
     expect(cell('2026-09-09').hasAttribute('data-disabled')).toBe(true)
     expect(cell('2026-09-10').hasAttribute('data-disabled')).toBe(false)
+  })
+
+  test('its weeks start on Sunday, in a locale whose weeks start on Monday too', async () => {
+    mountInForm(z.object({ date: z.any() }), { date: new CalendarDate(2026, 9, 15) }, () =>
+      h(
+        ConfigProvider,
+        { locale: 'en-GB' },
+        { default: () => h(DatePicker, { name: 'date', label: 'Date', testId: 'date' }) },
+      ),
+    )
+    await userEvent
+      .setup()
+      .click(byTestId('date')!.querySelector<HTMLElement>('button[aria-haspopup="dialog"]')!)
+    await flushPromises()
+    const firstDays = [...role('dialog')!.querySelectorAll('tbody tr')].map((week) =>
+      week.querySelector('[data-value]')?.getAttribute('data-value'),
+    )
+    expect(firstDays.slice(0, 2)).toEqual(['2026-08-30', '2026-09-06'])
   })
 
   test('typing digits fills the segments and sets the value; arrow keys step a segment', async () => {

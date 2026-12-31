@@ -41,8 +41,8 @@
     - order self -> Standard.Base.Any.Any
     - pearson_correlation data:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - rank_data input:Standard.Base.Any.Any method:Standard.Base.Any.Any= -> Standard.Base.Any.Any
-    - running data:Standard.Base.Any.Any statistic:Standard.Base.Data.Statistics.Statistic= -> Standard.Base.Any.Any
-    - running_bulk data:Standard.Base.Any.Any statistics:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - running data:Standard.Base.Any.Any statistic:Standard.Base.Data.Statistics.Statistic= column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any
+    - running_bulk data:Standard.Base.Any.Any statistics:Standard.Base.Any.Any= column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any
     - spearman_correlation data:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - to_java self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
@@ -54,4 +54,5 @@
 - compute_fold current:Standard.Base.Any.Any value:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - empty_value statistic:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - is_valid v:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- with_ignored_nothing_warning data:Standard.Base.Any.Any statistics:Standard.Base.Any.Any column:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - wrap_java_call ~function:Standard.Base.Any.Any -> Standard.Base.Any.Any

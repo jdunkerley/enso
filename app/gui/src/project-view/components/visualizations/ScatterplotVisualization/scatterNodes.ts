@@ -4,26 +4,27 @@
  * `../__tests__/vizNodeTextSnapshot.test.ts`.
  */
 import type { Pattern } from '@/util/ast/match'
-import { actionPattern, chainPattern, type VizAction } from '../vizActions'
+import { actionPattern, chainPattern, type ActionScalar, type VizAction } from '../vizActions'
+
+/** A series' column, with the least and the greatest of its values to keep. */
+export type SeriesRange = readonly [column: string, min: number, max: number]
 
 /**
- * The node filtering the x column to `minX..maxX` and each series to `minY..maxY`: the `brush_filter`
- * action once per column, chained in one node. `undefined` when a bound cannot be written.
+ * The node filtering the x column to `minX..maxX` and each series to its own range: the
+ * `brush_filter` action once per column, chained in one node. `undefined` when a bound cannot be
+ * written.
  */
 export function brushFilterPattern(
   action: VizAction,
-  series: string[],
   xColName: string,
-  minX: number,
-  maxX: number,
-  minY: number,
-  maxY: number,
+  [minX, maxX]: readonly [ActionScalar, ActionScalar],
+  series: readonly SeriesRange[],
 ): Pattern | undefined {
   return chainPattern([
     { template: action.template, values: { column: xColName, min: minX, max: maxX } },
-    ...series.map((column) => ({
+    ...series.map(([column, min, max]) => ({
       template: action.template,
-      values: { column, min: minY, max: maxY },
+      values: { column, min, max },
     })),
   ])
 }

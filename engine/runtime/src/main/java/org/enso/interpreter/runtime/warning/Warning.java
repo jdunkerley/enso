@@ -10,6 +10,8 @@ import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import java.util.Arrays;
+import java.util.Comparator;
 import org.enso.interpreter.dsl.AcceptsWarning;
 import org.enso.interpreter.dsl.Builtin;
 import org.enso.interpreter.runtime.EnsoContext;
@@ -24,10 +26,21 @@ public final class Warning extends BuiltinObject {
   private final Object origin;
   private final long sequenceId;
 
-  private Warning(Object value, Object origin, long sequenceId) {
+  /**
+   * The sequence id of the warning that this one was made from, or its own. It says which of two
+   * warnings is older (Note [The Oldest Warnings Are Kept] in {@link MergeWarningsNode}).
+   */
+  private final long age;
+
+  private Warning(Object value, Object origin, long sequenceId, long age) {
     this.value = value;
     this.origin = origin;
     this.sequenceId = sequenceId;
+    this.age = age;
+  }
+
+  private Warning(Object value, Object origin, long sequenceId) {
+    this(value, origin, sequenceId, sequenceId);
   }
 
   @Override
@@ -72,10 +85,17 @@ public final class Warning extends BuiltinObject {
     return appendWarningNode.executeAppend(frame, value, warn);
   }
 
-  /** Slow version of {@link #fromMapToArray(EnsoHashMap, InteropLibrary)}. */
+  /**
+   * Slow version of {@link #fromMapToArray(EnsoHashMap, InteropLibrary)}, for showing the warnings.
+   *
+   * @return the warnings, the oldest first
+   */
   @TruffleBoundary
   public static Warning[] fromMapToArray(EnsoHashMap map) {
-    return fromMapToArray(map, InteropLibrary.getUncached());
+    var values = map.getValues();
+    var warnings = Arrays.copyOf(values, values.length, Warning[].class);
+    Arrays.sort(warnings, Comparator.comparing(Warning::getSequenceId));
+    return warnings;
   }
 
   public static Warning[] fromMapToArray(EnsoHashMap map, InteropLibrary interop) {
@@ -132,10 +152,15 @@ public final class Warning extends BuiltinObject {
     return sequenceId;
   }
 
+  /** The smaller, the older. Warnings that are the same one, wrapped, have the same age. */
+  public long getAge() {
+    return age;
+  }
+
   public static Warning wrapMapError(WarningsLibrary warningsLib, Warning warning, long index) {
     var ctx = EnsoContext.get(warningsLib);
     var error = warning.getValue();
     var wrappedError = ctx.getBuiltins().error().makeMapError(index, error);
-    return Warning.create(ctx, wrappedError, warning.getOrigin());
+    return new Warning(wrappedError, warning.getOrigin(), ctx.nextSequenceId(), warning.age);
   }
 }

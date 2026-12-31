@@ -145,7 +145,6 @@ defineExpose({
     :style="{ ...inputStyle, '--slider-width': sliderWidth }"
     :placeholder="placeholder ?? DEFAULT_PLACEHOLDER"
     v-on="dragPointer.events"
-    @click.stop
     @blur="blurred"
     @focus="focused"
     @input="emit('input', editedValue)"

@@ -103,7 +103,6 @@ export const widgetDefinition = defineWidget(
     :placeholder="placeholder"
     :modelValue="value"
     @update:modelValue="setValue"
-    @click.stop
     @focus="editHandler.start()"
     @keydown.enter.stop="editHandler.end()"
     @keydown.tab.stop="editHandler.end()"

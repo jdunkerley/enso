@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 /**
  * @file A Boolean value: a checkbox that flips it, and its code (or, unset, its default greyed).
  * The ▾ under it is `WidgetSelection`'s, which lists `True` and `False` for a Boolean argument;
@@ -106,7 +107,7 @@ export const widgetDefinition = defineWidget(
       v-model="checked"
       class="widgetRounded"
       contenteditable="false"
-      @pointerdown.stop
+      @pointerdown="isNodeClick($event) || $event.stopPropagation()"
     />
     <span
       v-if="isUnset"

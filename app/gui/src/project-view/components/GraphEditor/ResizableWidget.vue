@@ -3,11 +3,12 @@ import { type UpdateHandler, WidgetInput } from '$/providers/openedProjects/widg
 import ResizeHandles from '@/components/ResizeHandles.vue'
 import { useResizeHandles } from '@/components/resizeHandles'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
+import type { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
 import { computed, ref, toRef, watch } from 'vue'
 
 const props = defineProps<{
-  input: WidgetInput
+  input: WidgetInput & { value: Ast.Expression }
   metadataKey: string
   config: { size: { x: number; y: number } }
   updateCallback: UpdateHandler
@@ -36,7 +37,9 @@ resizeHandles.onResize((value) => {
   if (value.equalsApproximately(size.value, 0.01)) return
   props.updateCallback({
     portUpdate: {
-      origin: props.input.portId,
+      // Not the port: that of a call with no arguments, as a new `Table.input` is, holds no
+      // metadata. The size is read from the expression.
+      origin: props.input.value.id,
       metadataKey: 'WidgetTableEditor',
       metadata: {
         ...props.config,
