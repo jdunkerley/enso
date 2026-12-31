@@ -16,7 +16,12 @@ import { editHandlers } from './editHandlers'
 import { EditSession } from './editSession'
 import { historyHandlers } from './historyHandlers'
 import { layoutHandlers } from './layoutHandlers'
-import { onUserModuleTransaction, watchExecution, watchGraphUpdate } from './projectEvents'
+import {
+  layoutReadiness,
+  onUserModuleTransaction,
+  watchExecution,
+  watchGraphUpdate,
+} from './projectEvents'
 import { isLive, type McpEditorDeps, type ProjectToolContext } from './projectToolContext'
 import { readHandlers } from './readHandlers'
 import { markingRefusals } from './refusals'
@@ -98,6 +103,7 @@ export function useProjectMcpTools(
       localVersioning.saveIfEnabled(currentProject.store.value.assetId, comment),
     watchGraphUpdate: () => watchGraphUpdate(currentProject.graph.value),
     watchExecution: () => watchExecution(currentProject.store.value.executionContext),
+    layout: layoutReadiness(() => currentProject.graph.value),
     now: () => Date.now(),
     setTimeout: (f, ms) => setTimeout(f, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

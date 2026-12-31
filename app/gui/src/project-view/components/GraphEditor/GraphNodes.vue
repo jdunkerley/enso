@@ -34,14 +34,14 @@ const selection = useGraphSelection()
 const dragging = useNodesDragging()
 const navigator = injectGraphNavigator()
 
-function resizeVisualization(id: NodeId, { width, height, position }: VisualizationResize) {
+function resizeVisualization(id: NodeId, { width, height, left }: VisualizationResize) {
   graph.value.setNodeVisualization(
     id,
     {
       ...(width != null ? { width } : {}),
       ...(height != null ? { height } : {}),
     },
-    position,
+    left,
   )
 }
 
@@ -51,13 +51,7 @@ function nodeIsDragged(movedId: NodeId, offset: Vec2) {
 }
 
 const displacingWithArrows = useArrows(
-  (pos, type) => {
-    const oneOfMoved = set.first(selection.selected)
-    if (!oneOfMoved) return false
-    dragging.startOrUpdate(oneOfMoved, pos.relative)
-    if (type === 'stop') dragging.finishDrag()
-    else if (type === 'cancel') dragging.cancelDrag()
-  },
+  (pos, type) => dragging.moveByArrows(set.first(selection.selected), pos.relative, type),
   { predicate: (_) => selection.selected.size > 0 },
 )
 

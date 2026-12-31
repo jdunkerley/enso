@@ -174,6 +174,7 @@ final class WebSocket implements ProxyExecutable {
                           log.error("Connection error", e);
                           throw new RuntimeException(e);
                         }
+                        dropPendingInterrupt();
                         return connection;
                       }
                     });
@@ -286,6 +287,16 @@ final class WebSocket implements ProxyExecutable {
 
       default -> throw new IllegalStateException(command);
     };
+  }
+
+  /*
+   * Called on a Helidon socket thread once a wait for the JS executor has its answer. `Future.get`
+   * notices an interrupt only if it has to wait, and one still pending would lose the connection:
+   * Helidon's socket is an interruptible channel, closed by the next read or write of an interrupted
+   * thread.
+   */
+  private static void dropPendingInterrupt() {
+    Thread.interrupted();
   }
 
   /**
@@ -497,6 +508,7 @@ final class WebSocket implements ProxyExecutable {
                       };
                     })
                 .get();
+        dropPendingInterrupt();
         if (refusal == null) {
           return;
         }

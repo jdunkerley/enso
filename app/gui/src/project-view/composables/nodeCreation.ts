@@ -33,6 +33,7 @@ import { qnLastSegment, tryQualifiedName } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { nextTick, toValue } from 'vue'
+import type { NodePositionMetadata } from 'ydoc-shared/ast'
 import { assert, assertNever } from 'ydoc-shared/util/assert'
 import { mustExtend } from 'ydoc-shared/util/types'
 
@@ -337,7 +338,6 @@ export function useNodeCreation(
         // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
         // returned line is not named, for lines that are not written).
         if (parsed.length === 0) return Err(NOTHING_PARSED)
-        graph.saveLostPlaces(edit)
         // The function as the module has it now, and where its new lines go in it: the graph
         // database's frame may be a tick behind (two creations in one handler), and the target was
         // decided when the gesture started.
@@ -397,7 +397,6 @@ export function useNodeCreation(
             graph.newBodyNodePlaces(
               host,
               parsed.map(({ options }) => Vec2.FromXY(options.metadata!.position!)),
-              edit,
             )
           : undefined
         if (host != null && places == null) return Err('The function frame is not open.')
@@ -414,6 +413,7 @@ export function useNodeCreation(
         })
         // For the same reason the lines are written so that each stands below those it reads.
         const order = inDependencyOrder(copiedNodesRead(parsed))
+        const createdAt: [Ast.MutableExpression, NodePositionMetadata][] = []
         const lines = parsed.map(({ options: placed, rhs }, index) => {
           const place = places?.[index]
           const options =
@@ -421,7 +421,9 @@ export function useNodeCreation(
           assert(placed.metadata?.position != null, 'Node should already be placed')
           const id = asNodeId(rhs.externalId)
           const ident = names[index]!
-          rhs.setNodeMetadata(options.metadata ?? {})
+          const { position, ...metadata } = options.metadata!
+          rhs.setNodeMetadata(metadata)
+          createdAt.push([rhs, position!])
           const { documentation } = options
           const statement = Ast.Assignment.new(ident, rhs, { edit, documentation })
           afterCreation(edit, statement, options, identifiersRenameMap)
@@ -429,6 +431,7 @@ export function useNodeCreation(
           graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
           return statement
         })
+        graph.editLayout({ created: createdAt, createdIn: host, edit })
         for (const index of order) statements.push(lines[index]!)
         // What must bind the name the new lines read their source by, once they are written.
         let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined

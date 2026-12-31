@@ -211,12 +211,16 @@ function nodeStructuredData(node: Node): CopiedNode | undefined {
 /**
  * The metadata of a line of a function frame, with the position it is drawn at: its saved place is
  * relative to its frame (or it has none, being stacked), while a copy is placed by where the copied
- * nodes are drawn, as any node's is. Any other node's metadata is returned as it is.
+ * nodes are drawn, as any node's is. So it is for a node of the method: its saved position may be its
+ * home, or that of an older version, which something open pushes it from (`nodePlaces.ts`). A node with
+ * no saved position has none in the copy.
  */
-function withDrawnPosition<
-  T extends { position?: { x: number; y: number; h?: number | undefined } | undefined },
->(node: Pick<Node, 'frameHost' | 'position'>, metadata: T): T {
-  if (node.frameHost == null || !node.position.isFinite()) return metadata
+function withDrawnPosition<T extends { position?: NodePositionMetadata | undefined }>(
+  node: Pick<Node, 'frameHost' | 'position'>,
+  metadata: T,
+): T {
+  if (node.frameHost == null && !metadata.position) return metadata
+  if (!node.position.isFinite()) return metadata
   // A scene position: not marked as a place in a frame.
   const position = normalizePosition({ ...node.position.xy(), h: metadata.position?.h })
   return { ...metadata, position }

@@ -5,13 +5,14 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
 import { findRepoRoot, runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -184,6 +185,62 @@ describe('a restore that would bring back older ignore rules', () => {
       await save(versioning, a)
       await versioning.restore(a, first)
       expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
+    })
+  })
+
+  test.each(['relative', 'absolute'])(
+    'is refused when it rewrites the excludes file that ignores the file (%s path)',
+    async (kind) => {
+      await withRepo(async (root, versioning, a) => {
+        const file = kind === 'relative' ? 'A/private-exclude' : path.join(a, 'private-exclude')
+        await git(root, 'config', 'core.excludesFile', file)
+        await writeFiles(a, { 'private-exclude': '*.log\n' })
+        const first = (await save(versioning, a))!
+        await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+        await save(versioning, a)
+        await expectExposed(root, versioning, a, first, 'secret.csv')
+      })
+    },
+  )
+
+  test('is refused when the excludes file would be saved first and then removed', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'A/private-exclude')
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      // Neither tracked nor ignored: the save before the restore takes it, the restore removes it.
+      await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+      await expectExposed(root, versioning, a, first, 'secret.csv')
+    })
+  })
+
+  test('goes ahead when an excludes file named relative to the repository ignores the file', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'private-exclude')
+      await writeFiles(root, { 'private-exclude': '*.csv\n' })
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      await writeFiles(a, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, a)
+      await versioning.restore(a, first)
+      expect(await read(path.join(a, 'x.txt'))).toBe('two\n')
+      expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
+    })
+  })
+
+  test("goes ahead when the user's own excludes file ignores the file, for a project at the root", async () => {
+    await withRepo(async (root, versioning) => {
+      // As `~/.gitignore` often is: absolute, and outside the repository.
+      const file = path.join(path.dirname(root), 'my-excludes')
+      await fs.writeFile(file, '*.csv\n')
+      await git(root, 'config', 'core.excludesFile', file)
+      await writeFiles(root, { 'package.yaml': 'name: Root\n', 'x.txt': 'two\n' })
+      const first = (await save(versioning, root))!
+      await writeFiles(root, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, root)
+      await versioning.restore(root, first)
+      expect(await read(path.join(root, 'x.txt'))).toBe('two\n')
+      expect(await read(path.join(root, 'secret.csv'))).toBe('secret')
     })
   })
 })
@@ -670,6 +727,30 @@ describe('what the user does with git while a version is saved', () => {
   })
 })
 
+describe('an edit made in the same instant as the index was written', () => {
+  // By what git compares, such an edit leaves the file as it was: the same size and time, written
+  // in place. That the index is no later than the file is all that makes git read it again.
+  test.each([0.25, 0.1236, 0.9996])('is saved (at %s of a second)', async (fraction) => {
+    await withRepo(async (root, versioning, a) => {
+      // The one thing a test cannot set.
+      await git(root, 'config', 'core.trustctime', 'false')
+      const file = path.join(a, 'x.txt')
+      const instant = Math.floor(Date.now() / 1000) - 10 + fraction
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      await fs.utimes(file, instant, instant)
+      await git(root, 'commit', '-q', '-m', 'two', '--', 'A/x.txt')
+      await fs.utimes(path.join(root, '.git', 'index'), instant, instant)
+      await writeFiles(a, { 'x.txt': 'six\n' })
+      await fs.utimes(file, instant, instant)
+      // Git itself sees it (without writing the index, which would settle the matter).
+      const status = ['--no-optional-locks', 'status', '--porcelain', '--', 'A/x.txt']
+      expect(await git(root, ...status)).toBe('M A/x.txt')
+      await save(versioning, a)
+      expect(await git(root, 'show', 'HEAD:A/x.txt')).toBe('six')
+    })
+  })
+})
+
 describe('a repository set up in less usual ways', () => {
   test('keeps its split index whole through a save and a move out', async () => {
     await withRepo(async (root, versioning, a) => {
@@ -781,8 +862,9 @@ async function endedAtEveryStep(
   await withRepo(async (root, versioning, a) => {
     const operation = await prepare(root, versioning, a)
     const copies: string[] = []
+    const calls: Promise<unknown>[] = []
     let seen = ''
-    vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+    const copyIfChanged = async () => {
       const now = await fingerprint(root)
       if (now !== seen) {
         seen = now
@@ -790,13 +872,20 @@ async function endedAtEveryStep(
         copies.push(copy)
         await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
       }
-      return real(cwd, args, options)
+    }
+    vi.mocked(runGit).mockImplementation((cwd, args, options) => {
+      const call = copyIfChanged().then(() => real(cwd, args, options))
+      calls.push(call)
+      return call
     })
     try {
       await operation()
     } finally {
       vi.mocked(runGit).mockImplementation(real)
     }
+    // The maintenance after a save makes calls when the save has answered. A copy still being
+    // made then would write over the files of the check below.
+    await Promise.allSettled(calls)
     // As it was, staged, and committed: fewer would mean the states went unseen.
     expect(copies.length).toBeGreaterThan(1)
     for (const copy of copies) {

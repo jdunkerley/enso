@@ -59,7 +59,16 @@ export function attachProvider(
   doc: Y.Doc,
   awareness: Awareness,
 ) {
-  const provider = new WebsocketProvider(url, room, doc, { awareness, params })
+  const provider = new WebsocketProvider(url, room, doc, {
+    awareness,
+    params,
+    // By default the provider passes every update to the other tabs with the same `url` and `room`.
+    // Another tab with this project has a session of its own on the ydoc server (`params.ls`), with
+    // its own documents: made one, each tab would take the other's session for a new one of its own
+    // and make its stores again (Note [A New Server Session] in `ydoc-shared`'s `yjsModel.ts`), and
+    // what the other typed would be in its module without going to its server.
+    disableBc: true,
+  })
   const onSync = () => doc.emit('sync', [true, doc])
   const onDrop = () => doc.emit('sync', [false, doc])
 
@@ -86,7 +95,15 @@ export function attachProvider(
   function dispose() {
     // `destroy`, not `disconnect`: y-websocket's check and resync intervals, cleared only by
     // `destroy`, would keep the provider and its doc alive after the store is gone (#593).
-    provider.destroy()
+    // It takes the presence back under the document's client id. Where that is not the one it was
+    // announced under (Yjs may give a document another), it throws before it has closed anything.
+    const { clientID } = doc
+    doc.clientID = awareness.clientID
+    try {
+      provider.destroy()
+    } finally {
+      doc.clientID = clientID
+    }
     provider.off('sync', onSync)
     provider.off('connection-close', onDrop)
     provider.off('connection-error', onDrop)

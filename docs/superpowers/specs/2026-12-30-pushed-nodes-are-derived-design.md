@@ -119,9 +119,9 @@ where nothing moved writes nothing. Otherwise, in one edit:
    right of what is in the way if that pushed it right before, else 32 px below
    it. Its contacts go, its old home is kept as `earlier` (unless it has one),
    and it now counts as placed. Back to 2, until none is left. (A long column
-   would take a round for each node. So a round goes on while each next node
-   down has to settle as well, and ends at the first that has not; that gave the
-   same results.)
+   would take a round for each node. So a round goes on down the graph: each
+   next node is first put where the nodes settled before it leave it, and the
+   round ends at the first that is in place there.)
 
 4. **Go back.** Each node that had an `earlier` home before this edit, the one
    whose earlier home is highest first: if, with that home and no contacts, it
@@ -146,7 +146,8 @@ only for nodes that were there before: a node pasted with something open does
 make room.
 
 **Closing or removing a pusher** runs 3 and 4 in the same edit. That replaces
-today's "home taken".
+today's "home taken". A pusher that stays open but gets smaller counts as
+closing.
 
 **A return can come much later, and because of another node.** C settled because
 of B, and later X was put on C's earlier home. When X is dragged away, C goes
@@ -293,15 +294,32 @@ took 200 ms in this one.
 ## The first picture
 
 The function needs sizes, and they are known only after drawing. So the last
-bare size and open size of each open or pushed node are saved with
-`cachedAppearance`: derived data, off the undo stack, read only until the node
-is measured. The saved view and the first fit wait until every node has a size,
-measured or cached. With no cache, nodes can jump once when the sizes arrive. A
-client writes a size only when its **own** value has changed since it last
+bare size of each open or pushed node is saved with `cachedAppearance`, and the
+open size of a node with a function frame: derived data, off the undo stack,
+read only until the node is measured. The size of a visualization follows from
+the bare size and its own metadata.
+
+The saved view and the first fit wait until every node has a size, measured or
+cached. They do not wait when nothing is open, since then nothing is pushed, nor
+longer than 2.5 seconds, nor once the user moves the view: that one stays. With
+no cache, nodes can jump once when the sizes arrive.
+
+A client writes a size only when its **own** value has changed since it last
 computed it, as it does for the cached colour; so two clients that measure
-differently do not write in turn. A size goes when the node is neither open nor
-pushed. A frame's size is computed without its host's place (today `layoutOf`
-takes both).
+differently do not write in turn. A project that is only opened must not change
+its file, and its nodes grow while their widgets fill in and the engine answers.
+So sizes are written once the method has run, or the user has edited the layout,
+and once they have stayed the same for a second. The width that a node has only
+while it is selected does not count, for the layout either. None are written of
+a method that is still saved with places.
+
+A size goes when the node is neither open nor pushed. When the project is closed
+within that second, the last sizes are not written. A size can then stay on a
+closed node until it is open or pushed again. It does no harm: it is only read
+before the node is measured, and is its size on one line.
+
+A frame's size is computed without its host's place (today `layoutOf` takes
+both).
 
 ## Files
 
@@ -334,9 +352,18 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   the layout before that, it solves with the nodes that are measured; the others
   keep their saved places as homes. Nodes that are already marked keep their
   homes; only the others are solved.
-- Before the result is written it is checked against the present input: the same
-  saved values, the same sizes, the same things open. If something differs, it
-  is solved again.
+- The result is kept while the unmarked nodes have the same saved values and the
+  same things are open. If one of these differs, it is solved again. An unmarked
+  node that is deleted changes nothing for the others, and neither does a marked
+  node that comes, goes or moves.
+- When only sizes change, it is solved again if the graph, with the new sizes,
+  still draws the saved picture with the kept result. Otherwise the kept result
+  stays. So a frame that is first measured too tall and then smaller ends with
+  homes for its real size, while a frame that has grown since keeps what it
+  pushed: solving again would take the saved places for the grown size, and the
+  nodes would jump back under it.
+- So two clients that measured in another order can hold different homes. Each
+  writes homes that draw what it shows, and the first to write decides.
 - The first layout edit writes the solved values of all unmarked nodes, marked,
   and then does its own work. Undoing it brings the old values back, and the
   method is old again.

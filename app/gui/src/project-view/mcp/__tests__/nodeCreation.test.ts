@@ -39,6 +39,10 @@ function makeDeps(overrides: Partial<McpNodeCreationDeps> = {}) {
         if (!taken.has(name) && name !== 'a' && name !== 'b') return name
       }
     }),
+    editLayout: ({ created }) => {
+      for (const [ast, position] of created ?? [])
+        ast.mutableNodeMetadata().set('position', position)
+    },
     nodeAreas: [],
     anchorArea: undefined,
     viewport: new Rect(Vec2.Zero, new Vec2(1000, 800)),

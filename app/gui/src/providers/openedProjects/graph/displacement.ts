@@ -59,105 +59,82 @@ export interface DisplacementDeps {
 
 const NO_BOX: Box = { left: 0, top: 0, right: 0, bottom: 0 }
 
+/** What one edit does to the nodes of the graph. */
+export interface GraphChange {
+  /** Nodes that are opened, closed or resized. */
+  changed?: ReadonlyMap<NodeId, NodeChange> | undefined
+  /** Nodes that the user moved by hand, with their new places. */
+  moved?: ReadonlyMap<NodeId, Vec2> | undefined
+  removed?: ReadonlySet<NodeId> | undefined
+  /** Whether `changed` nodes push what they now reach; otherwise they only let go. `true` if absent. */
+  pushes?: boolean
+}
+
 /** The layout of the graph around nodes that change. */
 export function createDisplacement(deps: DisplacementDeps) {
-  function layoutNodes(
-    updates: ReadonlyMap<NodeId, NodeChange>,
-    without: ReadonlySet<NodeId>,
+  /**
+   * Lay out around the nodes that an edit changes, all of them in one call before anything of the
+   * change is written: the nodes are read as they are before the edit.
+   *
+   * A node moved by hand, or removed, lets go of what it pushed and pushes nothing new. Every moved
+   * node forgets its home, moved in fact or not: it is where the user put it. A changed node that is
+   * gone already (removed by undo or another client while its frame was open) is a removal. Returns
+   * whether other nodes were moved.
+   */
+  function layOut(
+    { changed = new Map(), moved = new Map(), removed = new Set(), pushes = true }: GraphChange,
     edit?: MutableModule,
-  ): { nodes: LayoutNode[]; oldBoxes: Map<NodeId, Box>; present: Set<NodeId> } {
+  ): boolean {
+    const updates = new Map<NodeId, NodeChange>(changed)
+    for (const [id, position] of moved) updates.set(id, { ...updates.get(id), position })
     const nodes: LayoutNode[] = []
-    const oldBoxes = new Map<NodeId, Box>()
-    const present = new Set<NodeId>()
+    const changes: Change[] = []
+    const gone = new Set([...updates.keys(), ...removed])
     for (const node of deps.nodes()) {
-      present.add(node.id)
+      gone.delete(node.id)
+      const update = updates.get(node.id)
       const bare = deps.bareSize(node.id)
       const measured = bare != null && bare.x > 0 && bare.y > 0
-      if (measured) oldBoxes.set(node.id, nodeBox(node.position, bare, node.vis, node.frame))
-      if (without.has(node.id)) continue
-      const update = updates.get(node.id)
+      const old = measured ? nodeBox(node.position, bare, node.vis, node.frame) : undefined
+      if (removed.has(node.id)) {
+        changes.push({ id: node.id, old: old ?? NO_BOX, adds: false })
+        continue
+      }
+      if (update && old) changes.push({ id: node.id, old, adds: pushes && !moved.has(node.id) })
       const position = update?.position ?? node.position
       const vis = update && 'vis' in update ? update.vis : node.vis
       const frame = update && 'frame' in update ? update.frame : node.frame
       const box = measured ? nodeBox(position, update?.bare ?? bare, vis, frame) : undefined
+      const displaced = deps.readDisplaced(node.id, edit) as Displaced | undefined
       nodes.push({
         id: node.id,
         pos: { x: position.x, y: position.y },
         size: box ? { x: box.right - box.left, y: box.bottom - box.top } : { x: 0, y: 0 },
-        // `relayout` copies what it changes and never mutates the field it is given.
-        displaced: deps.readDisplaced(node.id, edit) as Displaced | undefined,
+        // `relayout` copies what it changes and never mutates the field it is given. A moved node is
+        // where the user put it: worked out again from its home, it could push others on its way
+        // (#742).
+        ...(moved.has(node.id) ? { forgotten: displaced } : { displaced }),
         fixed: node.fixed,
       })
     }
-    return { nodes, oldBoxes, present }
-  }
-
-  /** Returns whether anything was written. */
-  function apply(nodes: LayoutNode[], changes: Change[], edit?: MutableModule): boolean {
+    for (const id of gone) changes.push({ id, old: NO_BOX, adds: false })
+    // Top to bottom, so the result does not depend on the order of a selection.
+    changes.sort((a, b) => a.old.top - b.old.top)
     const placements = relayout(nodes, changes)
-    for (const [id, placement] of placements) {
+    for (const [id, { pos, displaced }] of placements)
       deps.write(
         id as NodeId,
         {
-          position: new Vec2(placement.pos.x, placement.pos.y),
-          displaced: placement.displaced as NodeDisplacementMetadata | undefined,
+          position: new Vec2(pos.x, pos.y),
+          displaced: displaced as NodeDisplacementMetadata | undefined,
         },
         edit,
       )
-    }
+    for (const [id, position] of moved)
+      if (deps.readDisplaced(id, edit) != null)
+        deps.write(id, { position, displaced: undefined }, edit)
     return placements.size > 0
   }
 
-  /**
-   * Lay out around nodes that are about to change. Call this before writing the change. With
-   * `adds` false the nodes were moved by hand: what they pushed is released and nothing new is
-   * pushed. A node already gone from the graph (removed by undo or another client while its frame
-   * was open) is a removal: what it pushed is released. Returns whether that wrote anything.
-   */
-  function afterChange(
-    updates: ReadonlyMap<NodeId, NodeChange>,
-    adds: boolean,
-    edit?: MutableModule,
-  ): boolean {
-    const { nodes, oldBoxes, present } = layoutNodes(updates, new Set(), edit)
-    const changes = [...updates.keys()]
-      .flatMap((id): Change[] => {
-        if (!present.has(id)) return [{ id, old: NO_BOX, adds: false }]
-        const old = oldBoxes.get(id)
-        return old ? [{ id, old, adds }] : []
-      })
-      // Top to bottom, so the result does not depend on the order of a selection.
-      .sort((a, b) => a.old.top - b.old.top)
-    return apply(nodes, changes, edit)
-  }
-
-  return {
-    afterChange,
-    /**
-     * Lay out around nodes the user moved by hand to `positions` (a finished drag, Align, Spacing,
-     * Tidy up). Call this before writing the positions. What they pushed is released, nothing new
-     * is pushed, and every node given forgets its home, moved or not: it is where the user put it.
-     */
-    afterMove(positions: ReadonlyMap<NodeId, Vec2>, edit?: MutableModule) {
-      afterChange(
-        new Map(Array.from(positions, ([id, position]) => [id, { position }])),
-        false,
-        edit,
-      )
-      for (const [id, position] of positions)
-        if (deps.readDisplaced(id, edit) != null)
-          deps.write(id, { position, displaced: undefined }, edit)
-    },
-    /** Lay out after the user removed nodes: what they pushed returns. */
-    afterRemoval(ids: Iterable<NodeId>, edit?: MutableModule) {
-      const without = new Set(ids)
-      const { nodes, oldBoxes } = layoutNodes(new Map(), without, edit)
-      const changes = [...without].map((id): Change => ({
-        id,
-        old: oldBoxes.get(id) ?? NO_BOX,
-        adds: false,
-      }))
-      apply(nodes, changes, edit)
-    },
-  }
+  return { layOut }
 }

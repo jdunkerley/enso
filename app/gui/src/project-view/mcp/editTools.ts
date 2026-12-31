@@ -253,7 +253,7 @@ export async function addNodes(
       return deps.createNodes(nodes, after, imports)
     },
     // The engine reports a value for each new node.
-    { affected: (ids) => ({ added: ids }), deadline: deps.deadline },
+    { affected: (ids) => ({ added: ids }), deadline: deps.deadline, editsLayout: true },
   )
   if (!outcome.ok) return errorResult(outcome)
   const summaries: NodeSummary[] = []
@@ -366,7 +366,7 @@ export async function removeNodes(
       users = dependentsOf(deps, ids)
       return deps.deleteNodes(ids)
     },
-    { affected: () => ({ changed: users }), deadline: deps.deadline },
+    { affected: () => ({ changed: users }), deadline: deps.deadline, editsLayout: true },
   )
   if (!outcome.ok) return errorResult(outcome)
   return settledResult({ removed: ids }, outcome.value)
@@ -444,7 +444,7 @@ export async function setVisualization(
       if (!unchanged.ok) return unchanged
       return deps.setVisualization(found.value.id, update)
     },
-    { deadline: deps.deadline },
+    { deadline: deps.deadline, editsLayout: true },
   )
   if (!outcome.ok) return errorResult(outcome)
   return settledResult(

@@ -12,6 +12,14 @@ const guarded = new WeakSet<Y.Doc>()
 const repairing = new WeakSet<Y.Doc>()
 
 /**
+ * Give the document an id for edits, if it has one for repairs. Presence (`Awareness`) is announced
+ * under the id that the document has as it is made, so this comes first there.
+ */
+export function takeEditClientId(doc: Y.Doc) {
+  while (doc.clientID < LOWEST_EDIT_CLIENT_ID) doc.clientID = random.uint32()
+}
+
+/**
  * See to it that every edit made in the document from now on is made under an id for edits. Yjs
  * draws a document's id from all 32-bit numbers, and may do so again at any time. So it is looked at
  * as each local transaction begins: that of an undo, or of a single write to a field, too.
@@ -20,8 +28,7 @@ export function keepEditsAboveRepairs(doc: Y.Doc) {
   if (guarded.has(doc)) return
   guarded.add(doc)
   doc.on('beforeTransaction', ({ local }: Y.Transaction) => {
-    if (!local || repairing.has(doc)) return
-    while (doc.clientID < LOWEST_EDIT_CLIENT_ID) doc.clientID = random.uint32()
+    if (local && !repairing.has(doc)) takeEditClientId(doc)
   })
 }
 

@@ -8,7 +8,7 @@ import type { MethodPointer } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
 import type { McpToolResult } from 'enso-common/src/mcp'
-import { Ok, type Result } from 'enso-common/src/utilities/data/result'
+import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { expect, test, vi } from 'vitest'
 import { watchEffect } from 'vue'
 import { EditSession, LIVE_EDIT_ERROR, type EditOutcome, type EditRunOptions } from '../editSession'
@@ -505,4 +505,15 @@ test('arrange_nodes refuses, at its turn, a changed method or a removed node', a
   expect(errorOf(removed)).toContain(`No node with id ${b}`)
   expect(tidy).not.toHaveBeenCalled()
   expect(alignment.alignLeftNodes).not.toHaveBeenCalled()
+})
+
+test('move_nodes and arrange_nodes wait for the graph to be measured', async () => {
+  const run = vi.fn(async () => Err('not run'))
+  const { deps, db } = makeDeps({ session: { run } as unknown as ArrangeToolDeps['session'] })
+  const [a, b] = [nodeNamed(db, 'a'), nodeNamed(db, 'b')]
+  await moveNodes(deps, { moves: [{ node_id: a, x: 1, y: 2 }] })
+  await arrangeNodes(deps, { action: 'align_left', node_ids: [a, b] })
+  expect(run).toHaveBeenCalledTimes(2)
+  for (const call of run.mock.calls as unknown[][])
+    expect(call[2]).toMatchObject({ editsLayout: true })
 })

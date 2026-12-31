@@ -91,21 +91,28 @@ and puts them back afterwards. The rule is the pure function
 `$/providers/openedProjects/graph/displacement.ts`. A pushed node's home is
 saved in its metadata (`displaced`). Five things to keep:
 
-- **Change a node's visualization or position through the store's setters**
-  (`setNodeVisualization`, `setNodesVisualization`, `setNodePositions` for a
-  move by hand, `releasePushedBy` for a removal inside an edit). They lay out
-  before they write, in one edit, so the pushes share the action's undo step. A
-  drag goes through `startNodesDrag`, `dragNodePositions` (on every step of the
-  drag; a node of the method is written as it goes, a frame's lines are drafts
-  until the drop) and `endNodesDrag` (the moved nodes, by hand; a line of a
-  frame that did not move writes nothing). `setNodePositions` makes every node
-  it is given forget its home, moved or not (Tidy up over the whole graph clears
-  every home), so a finished drag passes only the nodes that actually moved: a
-  click is not a move.
-- **A new layout setter calls `saveLostPlaces` first**, in its edit, once. When
-  two clients move a node at once and this one undoes, the node's position is
-  gone from the metadata; it stays where it was, and the user's next layout edit
-  saves the place (`$/providers/openedProjects/graph/lastPlaces.ts`).
+- **One layout edit is one call of `graph.editLayout`**: the nodes that are
+  opened, closed or resized, moved by hand, created and removed, and the
+  caller's edit, if any. It lays out before anything is written, in one edit, so
+  the pushes share the action's undo step. `setNodeVisualization`,
+  `setNodesVisualization`, `setNodePositions` and `setNodeFrame` go through it.
+  Nothing else writes a `position` (`positionWrites.test.ts` searches the
+  sources), a new node's included. A drag goes through `startNodesDrag`,
+  `dragNodePositions` (on every step of the drag, with every node still dragged)
+  and `endNodesDrag` (the moved nodes, by hand; one that did not move writes
+  nothing). **Nothing is written before the drop:** the nodes are drawn at
+  drafts, which `position` in the node database shows (`GraphDb.setDrafts`, the
+  only place that sets it to one), so edges, frames and snap lines follow the
+  pointer. What lays the graph out reads `GraphDb.placeOf`, the place under the
+  draft; a drag that finds that place changed (`graph.savedPlaceOf`) lets go of
+  the node. `setNodePositions` makes every node it is given forget its home,
+  moved or not (Tidy up over the whole graph clears every home), so a finished
+  drag passes only the nodes that actually moved: a click is not a move.
+- **`editLayout` calls `saveLostPlaces` first**, and so must any other edit of
+  the user that changes the layout (a height, a frame's size). When two clients
+  move a node at once and this one undoes, the node's position is gone from the
+  metadata; it stays where it was, and the user's next layout edit saves the
+  place (`$/providers/openedProjects/graph/lastPlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
@@ -119,14 +126,44 @@ saved in its metadata (`displaced`). Five things to keep:
   the node's edges and output port stay on the bare node. Only a pinned
   visualization reroutes edges.
 - **A drag holds one undo step** (`module.undoManager.holdStep`): a
-  visualization handle drag, and a node drag by pointer or arrow keys
-  (`nodesDragging.ts`, so a pause before the release does not split it). It must
-  release the step on every way a drag can end: finish, cancel, the handles or
-  the dragged node unmounting, the editor going. Overlapping holds make one step
-  that ends with the last release; `stopCapturing()` from anything else (the
-  deselect-all boundary) still ends it.
+  visualization handle drag writes as it goes, so a pause before the release
+  must not split it. It must release the step on every way a drag can end:
+  finish, cancel, the handles unmounting, the editor going. A node drag holds
+  one only around the drop, its one edit, to keep it apart from the edits before
+  and after. Overlapping holds make one step that ends with the last release;
+  `stopCapturing()` from anything else (the deselect-all boundary) still ends
+  it.
 
 The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
+
+**The other way, off in the app.** `createGraphStore`'s option `savesHomes`
+keeps the nodes clear without saving a push
+(`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`): a
+saved `position` is the node's home (`home: true`, `Node.home`), and
+`$/providers/openedProjects/graph/nodePlaces.ts` works out `Node.position` from
+the homes and the present sizes, on each client. The option is read once, in
+`graph.ts`, where `layoutRules` is chosen: `savedPushes` is all that is
+described above, `derivedPushes` the other. What differs between the two goes in
+`LayoutRules`, not in a test of the option elsewhere. With it on:
+
+- Only an edit of the user writes a position, and the first automatic placing of
+  a new node. A measurement writes nothing.
+- A smaller size waits 500 ms when only a measurement made it so; whatever is
+  saved of the size (`PlacesNode.savedSize`) is used at once.
+- A method saved with drawn places has no marks. Its homes are found once all is
+  measured, kept in memory, and written by the first edit of the layout.
+- The sizes of open and pushed nodes are saved in `cachedAppearance`
+  (`useNodeAppearanceCache`, from `graph.sizesToCache`), off the undo stack,
+  once all is measured, the method has run or the user has edited the layout
+  (`graph.canSaveSizes`), and the sizes have stayed the same for 1 s. The first
+  picture uses them, node by node, until each is measured. The saved view and
+  the first fit wait for `graph.areSizesKnown`, for 2.5 s at most
+  (`stores/persisted.ts`).
+- What only selecting a node adds to its width is not laid out
+  (`useSizesWithoutSelection`), nor saved.
+- Tests: `homes*.test.ts` on the store (`homesHarness.ts`),
+  `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
+  in `homesSequences.test.ts`; run it after a change of the store's side.
 
 ## Function frames
 
@@ -164,7 +201,7 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `scenePositionFromMetadata`), so write a body place only through `framePlace`
   and a scene position only through `scenePosition` in `graph.ts`; `position` in
   memory is absolute (`frames.ts` lays it out from `Node.framePosition`, and
-  `setNodePosition` converts back and puts the node there at once).
+  `setBodyNodePlaces` converts back and puts the node there at once).
   `layoutFrame` takes the places as input and stacks the lines without one below
   them; the first place saved in a frame saves its other lines' places too, so
   nothing jumps. The file keeps a node's metadata only with its position
@@ -646,8 +683,8 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   lay out in their own edit (`layOut`, which records the size). Any other change
   of the measured size (the first measurement after opening, a widget growing, a
   line added or removed, a close by undo or another client, the host removed
-  with its frame open, which `displacement.afterChange` treats as a removal and
-  so releases what the frame pushed) is laid out by `frameRelayout.ts`: at once
+  with its frame open, which `displacement.layOut` treats as a removal and so
+  releases what the frame pushed) is laid out by `frameRelayout.ts`: at once
   when the frame grows, after `FRAME_SHRINK_SETTLE_MS` when it shrinks (a widget
   settling, say), only once every part is measured, and in a
   `local:derivedMetadata` batch (view state, not an undo step). A size equal to
