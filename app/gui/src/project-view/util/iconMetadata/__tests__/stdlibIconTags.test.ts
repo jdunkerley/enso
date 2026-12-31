@@ -25,7 +25,10 @@ function collectEnsoFiles(dir: string): string[] {
     .map((entry) => path.join(dir, entry))
 }
 
-describe('stdlib icon names', () => {
+// Reading the whole library takes under a second alone, and many times that in a full run.
+const READ_LIBRARY_TIMEOUT_MS = 30_000
+
+describe('stdlib icon names', { timeout: READ_LIBRARY_TIMEOUT_MS }, () => {
   const hasStandardLib = fs.existsSync(standardLibDir)
 
   test.runIf(hasStandardLib)('every icon: tag and icon="..." names an icon in icons.svg', () => {

@@ -58,8 +58,8 @@ test("'autoSizeAll' calls api.autoSizeAllColumns", () => {
 test("'export' maps to CSV export only (Excel export is out of scope)", () => {
   const ctx = makeContext()
   const [item] = resolveGridMenuItems(['export'], ctx)
-  expect(item?.name).toBe('Export to CSV')
   if (item?.type !== 'item') throw new Error('expected an item')
+  expect(item.name).toBe('Export to CSV')
   item.action()
   expect(ctx.api.exportDataAsCsv).toHaveBeenCalled()
 })

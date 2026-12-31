@@ -4,6 +4,7 @@ import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import { isActionButton, type ToolbarItem } from '@/components/visualizations/toolbar'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { toValue } from 'vue'
+import type { ComponentProps } from 'vue-component-type-helpers'
 import WarningsVisualization from '../WarningsVisualization.vue'
 
 const toolbar = vi.hoisted(() => ({ current: undefined as ToValue<ToolbarItem[]> | undefined }))
@@ -24,7 +25,7 @@ const REMOVE_WARNINGS = {
   template: 'remove_warnings',
 }
 
-async function removeWarningsButton(data: unknown) {
+async function removeWarningsButton(data: ComponentProps<typeof WarningsVisualization>['data']) {
   await mountWithProviders(WarningsVisualization, { props: { data } })
   const [button] = toValue(toolbar.current) ?? []
   return button != null && isActionButton(button) ? button : undefined

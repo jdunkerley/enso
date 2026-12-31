@@ -9,8 +9,11 @@
     "types": ["node", "vitest/importMeta", "@testing-library/jest-dom"]
   },
   "exclude": [
-    "./src/project-view/components/**/__tests__",
     "./src/providers/**/__tests__",
+    // Changed by open pull requests (#1145, #1147); take these out once they are merged.
+    "./src/project-view/components/GraphEditor/__tests__/dragDraft.test.ts",
+    "./src/project-view/components/GraphEditor/__tests__/layoutEdits.test.ts",
+    "./src/project-view/components/GraphEditor/widgets/WidgetFunction/__tests__/hiddenParameters.test.ts",
     // These import the standard library's visualizations, whose `.vue` files have errors.
     "./src/project-view/stores/visualization/__tests__/availability.test.ts",
     "./src/project-view/stores/visualization/__tests__/shipped*.test.ts"

@@ -1,5 +1,5 @@
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
 import {
   useBrowserTypeInfo,
@@ -403,7 +403,7 @@ describe('Set path', () => {
 
 describe('withBrowserItems', () => {
   const selectionScore = (input: WidgetInput) =>
-    selectionWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+    selectionWidget.score({ input } as Parameters<typeof selectionWidget.score>[0], {} as GraphDb)
 
   test('with no items, leaves the input unwrapped, so it gets no dropdown arrow', () => {
     // An argument that takes only a secret, with no local secret items: nothing to choose.

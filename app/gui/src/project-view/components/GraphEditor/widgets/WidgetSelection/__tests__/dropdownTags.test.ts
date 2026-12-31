@@ -24,7 +24,6 @@ const SQLITE_FORMAT_QN = 'Standard.SQLite.SQLite_Format.SQLite_Format'
 function formatTags(db: SuggestionDb) {
   const config: SingleChoice = {
     kind: 'Single_Choice',
-    label: null,
     values: [
       {
         label: 'SQLite',
@@ -67,7 +66,6 @@ test('an option whose type is unknown keeps detecting imports from its code', ()
 test("a choice's detail reaches its entry, and is kept when a group is flattened", () => {
   const config: SingleChoice = {
     kind: 'Single_Choice',
-    label: null,
     values: [
       { label: 'Price', value: "'Price'", parameters: [], detail: 'Decimal (38, 10)' },
       { label: 'Name', value: "'Name'", parameters: [] },
