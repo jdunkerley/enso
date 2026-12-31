@@ -9,7 +9,7 @@
   three items and how many more there are, and its arrow opens all of them below
   it, one to a line, to drag, change, remove and add. In a node whose arguments
   are in rows, a list opens the same way inside the node, and each item takes a
-  connection of its own.][NNNN]
+  connection of its own.][1171]
 - [Settings are shorter to read: each setting's explanation is now behind an (i)
   beside its name, which opens on hover, keyboard focus or click. Warnings and
   costs stay in view, searching Settings also finds the words of an explanation
@@ -699,6 +699,7 @@
 
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1171]: https://github.com/jdunkerley/enso/pull/1171
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
