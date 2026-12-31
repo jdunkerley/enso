@@ -592,7 +592,7 @@
 
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
   values have no common type, such as numbers and text, to text and warn, as
-  `union` does, instead of making a `Mixed` column.][1175]
+  `union` does, instead of making a `Mixed` column.][1212]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [Selecting a node shows the arguments you most often change: `format` on
@@ -695,7 +695,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[1175]: https://github.com/jdunkerley/enso/pull/1175
+[1212]: https://github.com/jdunkerley/enso/pull/1212
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
