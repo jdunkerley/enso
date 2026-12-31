@@ -113,9 +113,11 @@ design is
   first edit of its code by the user while something is open (`convertWithCode`,
   through `module.beforeEditApplied`), or the room that the edit makes would be
   lost.
-- **Rows closed inside something that stays open** (a nested call, a line of a
-  frame): the new size is known when it is drawn. The undo step is held until
-  then (`settleWhenDrawn`), so that what comes back does not land on another.
+- **Only a layout edit settles** what would come back onto another node, with
+  the sizes known at that moment: a visualization, a frame or the node's rows
+  closed. Something that gets smaller by a measurement (after a new height,
+  typing, rows closed inside it) settles nothing, since that would be a write
+  that no undo step holds.
 - **The first picture:** the sizes of open and pushed nodes are saved in
   `cachedAppearance` (`useNodeAppearanceCache`, from `graph.sizesToCache`), off
   the undo stack, once all is measured, the method has run or the user has

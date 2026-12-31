@@ -167,6 +167,11 @@ from the **latest committed graph**, without the drafts. A dragged node that was
 deleted meanwhile, or whose saved position was changed by someone else, is left
 out of the move.
 
+**A known limit.** When something open gets smaller by a new height, by typing
+or by closing rows inside it, a pushed node can come back onto one that was
+dropped in its way, until one of them is moved; nothing is saved wrongly. The
+new size is known only when it is measured, and a measurement writes nothing.
+
 ## Measured
 
 A scratch prototype next to today's `relayout`, on random columns (nodes about
@@ -318,8 +323,8 @@ and once they have stayed the same for a second. The width that a node has only
 while it is selected does not count, for the layout either. None are written of
 a method that is still saved with places.
 
-While nodes arrive, a frame or rows that are measured smaller than they were
-saved keep the saved size: they fill in as the engine answers.
+Until nodes have arrived, a frame or rows are laid out for the saved size at
+least, whatever is measured: they fill in as the engine answers.
 
 A size goes when the node is neither open nor pushed. When the project is closed
 within that second, the last sizes are not written. A size can then stay on a

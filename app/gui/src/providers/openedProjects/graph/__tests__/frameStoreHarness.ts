@@ -135,6 +135,18 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
       options,
     ),
   )!
+  // Vitest keeps every mock, with what it was called with, and that leads to the store. Long random runs
+  // have no room for all of theirs.
+  scope.run(() =>
+    onScopeDispose(() => {
+      const mocks = [
+        setFrameSampleKey,
+        ...Object.values(executionContext),
+        ...Object.values(module),
+      ]
+      for (const mock of mocks) if (vi.isMockFunction(mock)) mock.mockClear()
+    }),
+  )
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
   const trackedBodyErrors = () => bodyErrorDb.keys()
@@ -209,8 +221,7 @@ function staticModule(
 }
 
 /**
- * The module store of {@link setupFrameStore} with `live`: see there. Its functions are no mocks: vitest
- * keeps every mock, and so every store that one closes over, which long random runs have no room for.
+ * The module store of {@link setupFrameStore} with `live`: see there.
  */
 function liveModule(
   parsed: Ast.MutableModule,
