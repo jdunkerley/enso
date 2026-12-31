@@ -4,7 +4,7 @@
 
 - [A component with more than one warning now shows how many beside its warning
   icon, up to `100+`. Click the number to see them all in the Warnings
-  visualization; one undo gives back the visualization you had.][NNNN]
+  visualization; one undo gives back the visualization you had.][1217]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -701,7 +701,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1217]: https://github.com/jdunkerley/enso/pull/1217
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
