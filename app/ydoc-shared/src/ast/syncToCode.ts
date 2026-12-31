@@ -23,6 +23,7 @@ import { parseInSameContext } from './parse'
 import { printWithSpans } from './print'
 import { isTokenId } from './token'
 import {
+  App,
   Assignment,
   Ast,
   BodyBlock,
@@ -103,11 +104,10 @@ interface Correspondence {
 }
 
 /** The range without the line breaks, and the spaces between them, that the text in it ends in. */
-function withoutEndingBreaks({ from, to }: SourceRange, text: string): SourceRange {
-  let end = to
-  for (let at = to; at > from && (text[at - 1] === '\n' || text[at - 1] === ' '); at--)
-    if (text[at - 1] === '\n') end = at - 1
-  return SourceRange.unsafeFromBounds(from, end)
+function withoutEndingBreaks(range: SourceRange, text: string): SourceRange {
+  const { from, to } = range
+  const trailing = /(\r?\n *)+$/.exec(text.slice(from, to))
+  return trailing ? SourceRange.unsafeFromBounds(from, from + trailing.index) : range
 }
 
 /** The source range of each tree. */
@@ -143,6 +143,28 @@ function ownCode(
     )
   }
   return ranges
+}
+
+/** What a call calls, by the name its code starts with: `foo` of `foo 1 2`, and of `foo 1` in it. */
+function calleeOf(call: App): Ast {
+  const callee = call.function
+  return callee instanceof App ? calleeOf(callee) : callee
+}
+
+/** The blocks in a tree that are in no other block of it. */
+function blocksIn(tree: Ast): BodyBlock[] {
+  const blocks: BodyBlock[] = []
+  for (const child of tree.children())
+    if (child instanceof BodyBlock) blocks.push(child)
+    else if (child instanceof Ast) blocks.push(...blocksIn(child))
+  return blocks
+}
+
+/** The statement of a block that a tree is in, or is. */
+function statementOf(tree: Ast | undefined): Ast | undefined {
+  let at = tree
+  while (at != null && !(at.parent() instanceof BodyBlock)) at = at.parent()
+  return at
 }
 
 function isLine(tree: Ast): tree is Line {
@@ -209,17 +231,20 @@ function calculateCorrespondence(
       return [before, trimEnd(kept, codeAfter)] satisfies [any, any]
     },
   )
-  const partAfterToAstBefore = new Map<SourceRangeKey, Ast>()
+  /** The old trees by what the edit kept of them, the outermost first; a line is before its value. */
+  const partAfterToAstsBefore = new Map<SourceRangeKey, Ast[]>()
   const unnamedLineSpans = new Map<Ast, SourceRange>()
   for (const [spanBefore, partAfter] of spansBeforeAndAfter) {
     const astBefore = astSpans.get(sourceRangeKey(spanBefore) as NodeKey)![0]!
-    partAfterToAstBefore.set(sourceRangeKey(partAfter), astBefore)
+    map
+      .setIfUndefined(partAfterToAstsBefore, sourceRangeKey(partAfter), (): Ast[] => [])
+      .unshift(astBefore)
     if (astBefore instanceof ExpressionStatement) unnamedLineSpans.set(astBefore, spanBefore)
   }
   const matchingPartsAfter = spansBeforeAndAfter.map(([_before, after]) => after)
   const parsedSpanTree = new AstWithSpans(parsedRoot, (id) => newSpans.get(id)!)
   const astsMatchingPartsAfter = enclosingSpans(parsedSpanTree, matchingPartsAfter)
-  // A line without a name shares its span with its expression, and `partAfterToAstBefore` holds the
+  // A line without a name shares its span with its expression, and `partAfterToAstsBefore` holds the
   // line, while the smallest new node with that span is the expression: the types never match.
   // Where the edit left the line as it was, both are matched here. It must be before movement
   // matching, which can only guess between equal lines, and would take one that was edited for one
@@ -227,7 +252,7 @@ function calculateCorrespondence(
   for (const [astAfter, partsAfter] of astsMatchingPartsAfter) {
     const span = newSpans.get(astAfter.id)!
     if (!partsAfter.some((part) => part.rangeEquals(span))) continue
-    const lineBefore = partAfterToAstBefore.get(sourceRangeKey(span))
+    const lineBefore = partAfterToAstsBefore.get(sourceRangeKey(span))?.[0]
     if (!(lineBefore instanceof ExpressionStatement)) continue
     const { from, to } = unnamedLineSpans.get(lineBefore)!
     if (codeBefore.slice(from, to) !== codeAfter.slice(span.from, span.to)) continue
@@ -238,19 +263,83 @@ function calculateCorrespondence(
     toSync.set(lineBefore.expression.id, astAfter)
     if (lineAfter instanceof ExpressionStatement) toSync.set(lineBefore.id, lineAfter)
   }
+  let oldSpansById: Map<AstId, SourceRange> | undefined
+  const oldSpans = () => (oldSpansById ??= spansById(astSpans))
+  /**
+   * The part of `code`, ranges of the old code, that is at places `isThere` in the new code. Less
+   * than half is none: a diff keeps any characters that two texts have in common.
+   */
+  const partKept = (code: SourceRange[], isThere: (position: number) => boolean) => {
+    let size = 0
+    for (const { from, to } of code)
+      for (let at = from; at < to; at++) if (codeBefore[at]!.trim()) size++
+    const kept = keptCharacters(codeBefore, textEdits, code).filter(isThere).length
+    return kept * 2 >= size && size > 0 ? kept / size : 0
+  }
+  const isIn = ({ from, to }: SourceRange, position: number) => from <= position && position < to
+  /** Whether a line of the old block is a line of the new one, by its own code (see `ownCode`). */
+  const keepsLine = (before: BodyBlock, after: BodyBlock) => {
+    const span = newSpans.get(after.id)!
+    const inner = blocksIn(after).map(({ id }) => newSpans.get(id)!)
+    const isThere = (position: number) =>
+      isIn(span, position) && !inner.some((block) => isIn(block, position))
+    return iter.some(before.statements(), (statement) => {
+      const blocks = blocksIn(statement).map(({ id }) => oldSpans().get(id)!)
+      return partKept(ownCode(statement, oldSpans(), blocks), isThere) > 0
+    })
+  }
+  /** Whether the line that the new block is in is the one that the old block was in, by its own code. */
+  const keepsHeader = (before: BodyBlock, after: BodyBlock) => {
+    const [headerBefore, headerAfter] = [statementOf(before.parent()), statementOf(after.parent())]
+    if (headerBefore == null || headerAfter == null) return headerBefore === headerAfter
+    const codeOf = (header: Ast, spans: Map<AstId, SourceRange>) =>
+      ownCode(
+        header,
+        spans,
+        blocksIn(header).map(({ id }) => spans.get(id)!),
+      )
+    const code = codeOf(headerAfter, newSpans)
+    return (
+      partKept(codeOf(headerBefore, oldSpans()), (at) => code.some((range) => isIn(range, at))) > 0
+    )
+  }
+  /** How much of what makes the old tree itself, and not a tree in it, is in the new one. */
+  const survival = (before: Ast, after: Ast): number => {
+    if (before instanceof App && after instanceof App) {
+      const callee = newSpans.get(calleeOf(after).id)!
+      return partKept([oldSpans().get(calleeOf(before).id)!], (at) => isIn(callee, at))
+    }
+    if (before instanceof BodyBlock && after instanceof BodyBlock)
+      return keepsLine(before, after) ? 1 : 0
+    return 0
+  }
   for (const [astAfter, partsAfter] of astsMatchingPartsAfter) {
-    // Of several old trees of its type, one in another (a method's block, and that of a function in
-    // it, of which the edit moved a line out), the new tree is the outer one, which has more code.
-    let kept: { ast: Ast; length: number } | undefined
-    for (const part of partsAfter) {
-      const ast = partAfterToAstBefore.get(sourceRangeKey(part))!
-      if (ast.typeName === astAfter.typeName && part.length > (kept?.length ?? -1))
-        kept = { ast, length: part.length }
+    // Of several old trees of its type, one in another, the new tree is the one that is still there:
+    // the call whose callee it calls (`wrap (foo a)` changed to `foo a` is the call of `foo`), the
+    // block that has a line in it. Of a method's block and that of a function in it, of which the
+    // edit moved a line out, both have: then it is the outer one, which has more code.
+    const found: { ast: Ast; length: number }[] = []
+    const hidden: typeof found = []
+    for (const part of new Set(partsAfter.map(sourceRangeKey))) {
+      const { length } = sourceRangeFromKey(part)
+      const [first, ...others] = partAfterToAstsBefore.get(part)!
+      if (first!.typeName === astAfter.typeName) found.push({ ast: first!, length })
+      for (const ast of others) if (ast.typeName === astAfter.typeName) hidden.push({ ast, length })
     }
-    if (kept) {
-      const isAll = newSpans.get(astAfter.id)!.length === kept.length
-      ;(isAll ? toSync : candidates).set(kept.ast.id, astAfter)
+    let kept = found[0]
+    if (kept == null) continue
+    if (found.length + hidden.length > 1) {
+      let keptSurvival = survival(kept.ast, astAfter)
+      for (const other of [...found.slice(1), ...hidden]) {
+        const otherSurvival = survival(other.ast, astAfter)
+        if (otherSurvival < keptSurvival) continue
+        if (otherSurvival === keptSurvival && other.length <= kept.length) continue
+        kept = other
+        keptSurvival = otherSurvival
+      }
     }
+    const isAll = newSpans.get(astAfter.id)!.length === kept.length
+    ;(isAll ? toSync : candidates).set(kept.ast.id, astAfter)
   }
 
   // Index the matched nodes.
@@ -280,17 +369,22 @@ function calculateCorrespondence(
   const newToOld = new Map<AstId, AstId>()
   for (const [oldId, newAst] of toSync) newToOld.set(newAst.id, oldId)
   /**
-   * Whether more of a block's lines come from other blocks than from the one given: a function put
-   * around lines, the first of which ends in a function, holds all the kept code of that function's
-   * block, and is not that block.
+   * Whether a block is not the given one, whose kept code it holds, as more of its lines come from
+   * other blocks: a function put around lines, the first of which ends in a function, holds all that
+   * is kept of that function's block. A block that others' lines were moved into is the old one,
+   * however many they are: it has a line it had, and is in the line it was in.
    */
-  const isMostlyOfOthers = (block: BodyBlock, blockBefore: AstId) => {
-    let balance = 0
+  const isOfOthers = (block: BodyBlock, before: Ast) => {
+    let own = 0
+    let others = 0
     for (const { id } of block.statements()) {
       const line = newToOld.get(id)
-      if (line != null) balance += ast.module.get(line).parentId === blockBefore ? -1 : 1
+      if (line == null) continue
+      if (ast.module.get(line).parentId === before.id) own += 1
+      else others += 1
     }
-    return balance > 0
+    if (others <= own || !(before instanceof BodyBlock)) return false
+    return !((own > 0 || keepsLine(before, block)) && keepsHeader(before, block))
   }
 
   // Apply any non-optimal span matches from `candidates`, if the nodes involved were not matched during
@@ -300,8 +394,9 @@ function calculateCorrespondence(
     // The kept code of a line without a name may be its documentation alone, or be merged with
     // another line's: such lines are left to line matching.
     if (after instanceof ExpressionStatement) continue
-    if (after instanceof BodyBlock && isMostlyOfOthers(after, beforeId)) continue
-    if (after.typeName === ast.module.get(beforeId).typeName) {
+    const before = ast.module.get(beforeId)
+    if (after instanceof BodyBlock && isOfOthers(after, before)) continue
+    if (after.typeName === before.typeName) {
       toSync.set(beforeId, after)
       newToOld.set(after.id, beforeId)
     }
@@ -402,12 +497,6 @@ function calculateCorrespondence(
   // Whatever is in doubt is a new line: a node that loses its place is better than one that takes
   // the place of another.
   const keptLines = new Map<AstId, Line>()
-  /** The statement of a block that a tree is in, or is. */
-  const statementOf = (tree: Ast) => {
-    let at: Ast | undefined = tree
-    while (at != null && !(at.parent() instanceof BodyBlock)) at = at.parent()
-    return at
-  }
   /**
    * Whether the new line may take the identity of the old one. It may not where the old line's
    * expression went to another line, or the new line's expression came from one: the identity goes
@@ -434,11 +523,10 @@ function calculateCorrespondence(
   const sourceOf = new Map<number, OldStatement>()
   const newBlockSpans = newBlocks.map(({ id }) => newSpans.get(id)!)
   if (newLines.some((line) => line instanceof ExpressionStatement)) {
-    const oldSpans = spansById(astSpans)
-    const oldBlockSpans = oldBlocks.map(({ id }) => oldSpans.get(id)!)
+    const oldBlockSpans = oldBlocks.map(({ id }) => oldSpans().get(id)!)
     for (const block of oldBlocks)
       for (const statement of block.statements()) {
-        const code = ownCode(statement, oldSpans, oldBlockSpans)
+        const code = ownCode(statement, oldSpans(), oldBlockSpans)
         const old = { statement, code, kept: keptCharacters(codeBefore, textEdits, code) }
         oldStatements.push(old)
         for (const position of old.kept) sourceOf.set(position, old)
