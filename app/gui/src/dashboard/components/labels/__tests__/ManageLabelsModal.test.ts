@@ -27,7 +27,7 @@ import ManageLabelsModal from '../ManageLabelsModal.vue'
 
 const { getText } = useText()
 
-function label(name: string, color = COLORS[0]): Label {
+function label(name: string, color: Label['color'] = COLORS[0]): Label {
   return { id: TagId(`tag-${name}`), value: LabelName(name), color }
 }
 
