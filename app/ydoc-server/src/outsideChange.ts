@@ -269,10 +269,11 @@ export class GuiState {
 
   /**
    * The GUI has all that is in `doc` now. As long as it does not tell (`isTelling`) which changes it
-   * has, that is guessed.
+   * has, that is guessed. `server` is the document that it sends its edits to, with all of them.
    */
   constructor(
     doc: Y.Doc,
+    private readonly server: Y.Doc,
     private readonly isTelling: () => boolean,
   ) {
     Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(doc))
@@ -381,7 +382,8 @@ export class GuiState {
     const isEdited = contents.has('edit')
     const base = isEdited ? (this.code ?? this.print()) : undefined
     // One by one: what one of them deletes may be what another one wrote.
-    for (const { update } of updates) this.apply(updateForEarlierState(update, this.doc))
+    for (const { update } of updates)
+      this.apply(updateForEarlierState(update, this.doc, this.server))
     this.code = isEdited ? this.print() : undefined
     if (base != null && this.code != null) return [{ base, edited: this.code }]
     // Nobody typed a repair: the text here is to stay as it is.
@@ -472,6 +474,16 @@ function buildsOnUnknown(update: Uint8Array, doc: Y.Doc, others = new Map<number
 }
 
 /**
+ * Whether a field that is deleted in `doc` was removed by itself. If not, another value took its place,
+ * which is to its right, or what it was set in is gone.
+ */
+function isRemoved(doc: Y.Doc, id: Y.ID): boolean {
+  const item = Y.getItem(doc.store, id)
+  if (!(item instanceof Y.Item) || item.right != null) return false
+  return !(item.parent as Y.AbstractType<unknown>)._item?.deleted
+}
+
+/**
  * `update`, as an `update` event of a doc gave it, made fit for `earlier`, an earlier state of that
  * doc: without the deletions of items that `earlier` does not have.
  *
@@ -480,11 +492,11 @@ function buildsOnUnknown(update: Uint8Array, doc: Y.Doc, others = new Map<number
  * won, those of the other edit are. In the earlier state, where there was no such other edit, neither
  * is.
  *
- * `earlier` can have a part of the update already (`itemsUntil`). Of the fields that were set in it, a
- * later one deletes the one before by itself; so if the update says that one is deleted, that is
- * because it lost, too.
+ * `earlier` can have a part of the update already (`itemsUntil`). A field that was set in that part can
+ * be in the update as deleted because it lost, too, or because the client removed it: `server`, the
+ * doc with the event, tells which (`isRemoved`).
  */
-function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
+function updateForEarlierState(update: Uint8Array, earlier: Y.Doc, server: Y.Doc): Uint8Array {
   const { structs, ds } = Y.decodeUpdate(update)
   type Range = readonly [clock: number, length: number]
   /** The delete set, with what `keep` leaves of each range. */
@@ -523,7 +535,8 @@ function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
         if (id.clock >= end) break
         const from = Math.max(start, id.clock)
         const isField = known[i] instanceof Y.Item && (known[i] as Y.Item).parentSub != null
-        if (!isField) kept.push([from, Math.min(end, id.clock + length) - from])
+        if (!isField || isRemoved(server, Y.createID(client, from)))
+          kept.push([from, Math.min(end, id.clock + length) - from])
       }
     }
     return kept

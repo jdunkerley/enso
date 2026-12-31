@@ -1063,7 +1063,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.commonContent != null &&
       splitFileContents(this.commonContent).code !== contentsReceived.code
     )
-      this.guiState ??= new GuiState(this.doc.ydoc, () => this.isTold())
+      this.guiState ??= new GuiState(this.doc.ydoc, this.sharedDoc, () => this.isTold())
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived
