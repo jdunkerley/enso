@@ -289,7 +289,7 @@ class CollaborativeBuffer(
         buffer,
         clients,
         lockHolder,
-        autoSave.removed(clientId),
+        autoSave,
         SaveReason.AutoSave(clientId)
       )
 
@@ -1119,7 +1119,8 @@ object CollaborativeBuffer {
 
   case object ServerConfirmationTimeout
 
-  private case class AutoSave(clientId: ClientId)
+  /** Asks the buffer to save an edit of the client, some time after it. */
+  private[text] case class AutoSave(clientId: ClientId)
 
   /** Asks the buffer to look at its file, which may have changed. */
   private case object TakeInFile

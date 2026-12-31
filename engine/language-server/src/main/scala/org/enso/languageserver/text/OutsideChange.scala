@@ -20,9 +20,10 @@ object OutsideChange {
    *
    * The metadata at the end of the file (the ids and positions of the nodes) is
    * two lines of JSON, which cannot be merged like this. It is taken from the
-   * side that changed it, and from the buffer if both did. The metadata may then
-   * belong to other code than the file's, which the clients know how to handle:
-   * it holds a snapshot of its code (`ide.snapshot`).
+   * side that changed it, and from the buffer if both did: then the positions
+   * that nodes got outside are lost, but no code is. The metadata may belong to
+   * other code than the file's, which the clients know how to handle: it holds a
+   * snapshot of its code (`ide.snapshot`).
    *
    * `mergeOutsideChange` in `app/ydoc-server/src/outsideChange.ts` is the same
    * merge, for edits which have not reached the language server. Keep the two

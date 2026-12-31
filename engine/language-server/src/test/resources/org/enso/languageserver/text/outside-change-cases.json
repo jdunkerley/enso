@@ -1,0 +1,114 @@
+[
+  {
+    "name": "nothing changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 2\n    c = 3\n    c"
+  },
+  {
+    "name": "only the file changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 3\n    c"
+  },
+  {
+    "name": "only our side changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c",
+    "merged": "main =\n    a = 1\n    b = 2\n    c = 30\n    c"
+  },
+  {
+    "name": "different lines",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 30\n    c",
+    "merged": "main =\n    a = 10\n    b = 2\n    c = 30\n    c"
+  },
+  {
+    "name": "neighbouring lines",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 10\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "merged": "main =\n    a = 10\n    b = 20\n    c = 3\n    c"
+  },
+  {
+    "name": "both add a line at the same place",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    x = 7\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    y = 8\n    b = 2\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    x = 7\n    y = 8\n    b = 2\n    c = 3\n    c"
+  },
+  {
+    "name": "both add lines at the end",
+    "base": "main = 1",
+    "file": "main = 1\n\nf = 2",
+    "ours": "main = 1\n\ng = 3",
+    "merged": "main = 1\n\nf = 2\ng = 3"
+  },
+  {
+    "name": "both make the same change",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 5\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 5\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 5\n    c = 3\n    c"
+  },
+  {
+    "name": "the file has a part of what our side added",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n    d = 4",
+    "ours": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n    d = 4\n    e = 5",
+    "merged": "main =\n    a = 1\n    b = 2\n    c = 3\n    c\n    d = 4\n    e = 5"
+  },
+  {
+    "name": "both change the same line: both stay",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 200\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 20\n    b = 200\n    c = 3\n    c"
+  },
+  {
+    "name": "the file removes a line that our side changes",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 200\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 200\n    c = 3\n    c"
+  },
+  {
+    "name": "our side removes a line that the file changes",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 20\n    c = 3\n    c"
+  },
+  {
+    "name": "a line added in a part that the file replaced",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    z = 0\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    y = 8\n    c = 3\n    c",
+    "merged": "main =\n    z = 0\n    y = 8\n    c"
+  },
+  {
+    "name": "the file was emptied",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "",
+    "ours": "main =\n    a = 1\n    b = 200\n    c = 3\n    c",
+    "merged": "\n    b = 200"
+  },
+  {
+    "name": "there was no file",
+    "base": "",
+    "file": "f = 1",
+    "ours": "g = 2",
+    "merged": "f = 1\ng = 2"
+  },
+  {
+    "name": "Windows line ends in the file only",
+    "base": "main =\n    a = 1\n    b = 2",
+    "file": "main =\r\n    a = 1\r\n    b = 2",
+    "ours": "main =\n    a = 1\n    b = 3",
+    "merged": "main =\r\n    a = 1\r\n    b = 3"
+  }
+]
