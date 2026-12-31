@@ -11,8 +11,6 @@ import com.oracle.truffle.api.instrumentation.EventBinding;
 import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
-import com.oracle.truffle.api.library.ExportLibrary;
-import com.oracle.truffle.api.library.ExportMessage;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.enso.common.MethodNames;
 import org.enso.interpreter.runtime.control.ThreadInterruptedException;
 import org.enso.interpreter.runtime.instrument.Timer;
@@ -173,7 +172,7 @@ public class IdExecutionTimeTest {
     for (var i = 0; i < 3; i++) {
       var callbacks = new TimeCallbacks(program.id);
       var binding = program.bind(callbacks, new Clock());
-      var run = threads.submit(() -> execute(function, 1L));
+      var run = threads.submit((Supplier<Object>) () -> execute(function, 1L));
       assertTrue("The run is going on", callbacks.entered.await(60, TimeUnit.SECONDS));
       threads.interruptThreads();
       var failure = assertThrows(ExecutionException.class, () -> run.get(60, TimeUnit.SECONDS));
@@ -185,7 +184,7 @@ public class IdExecutionTimeTest {
     // the next run, on the same worker
     var callbacks = new TimeCallbacks(program.id);
     var binding = program.bind(callbacks, new Clock());
-    threads.submit(() -> execute(function, 0L)).get(60, TimeUnit.SECONDS);
+    threads.submit((Supplier<Object>) () -> execute(function, 0L)).get(60, TimeUnit.SECONDS);
     binding.dispose();
     assertEquals(List.of(0L), callbacks.times);
     for (var ref : left) {
@@ -199,15 +198,18 @@ public class IdExecutionTimeTest {
 
   // Truffle tells no event node of a ThreadDeath, which cancels a context
   @Test
+  @SuppressWarnings("removal")
   public void aStoppedSessionKeepsNothingOfACancelledRun() throws Exception {
     var program =
         new Program(
             """
+            wait tick n = tick n
+
             run tick n =
-                result = tick n
+                result = wait tick n
                 result
             """,
-            "tick n");
+            "wait tick n");
     var counters = new IdExecutionService.Counters(new int[0], new int[0], null);
     var clock = new Clock();
     var session =
@@ -215,10 +217,16 @@ public class IdExecutionTimeTest {
             program.module, program.function.getCallTarget(), clock, List.of(), counters);
     var factory = fieldOf(session, "factory");
     try {
-      var cancelled = new TimeCallbacks(program.id);
+      var cancelled =
+          new TimeCallbacks(program.id) {
+            // called while the expression is evaluated, before the call it makes
+            @Override
+            public Object onFunctionReturn(IdExecutionService.Info info) {
+              throw new ThreadDeath();
+            }
+          };
       assertTrue(session.start(cancelled));
-      var cancel = new CancellingFunction();
-      assertThrows(ThreadDeath.class, () -> program.function(cancel, 1L));
+      assertThrows(ThreadDeath.class, () -> execute(program.function, 1L, 1L));
       assertEquals(1, enteredExpressions(factory));
       session.stop();
       assertEquals(0, enteredExpressions(factory));
@@ -302,31 +310,11 @@ public class IdExecutionTimeTest {
       var value = ctxRule.eval(Source.newBuilder("enso", code, "IdExecutionTime.enso").build());
       module = (TruffleObject) ctxRule.unwrapValue(value);
       run = value.invokeMember(MethodNames.Module.EVAL_EXPRESSION, "run");
-      function =
-          (org.enso.interpreter.runtime.callable.function.Function) ctxRule.unwrapValue(run);
+      function = (org.enso.interpreter.runtime.callable.function.Function) ctxRule.unwrapValue(run);
     }
 
     EventBinding<?> bind(TimeCallbacks callbacks, Clock clock) {
       return service.bind(module, function.getCallTarget(), callbacks, clock);
-    }
-
-    Object function(Object... arguments) {
-      return execute(function, arguments);
-    }
-  }
-
-  /** What a cancelled context throws into its code. */
-  @ExportLibrary(InteropLibrary.class)
-  @SuppressWarnings({"static-method", "removal"})
-  static final class CancellingFunction implements TruffleObject {
-    @ExportMessage
-    boolean isExecutable() {
-      return true;
-    }
-
-    @ExportMessage
-    Object execute(Object[] arguments) {
-      throw new ThreadDeath();
     }
   }
 
@@ -348,7 +336,7 @@ public class IdExecutionTimeTest {
     }
   }
 
-  private static final class TimeCallbacks implements IdExecutionService.Callbacks {
+  private static class TimeCallbacks implements IdExecutionService.Callbacks {
     final List<Long> times = new ArrayList<>();
     final CountDownLatch entered = new CountDownLatch(1);
     private final UUID id;
