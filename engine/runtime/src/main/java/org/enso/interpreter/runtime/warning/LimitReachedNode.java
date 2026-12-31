@@ -1,6 +1,5 @@
 package org.enso.interpreter.runtime.warning;
 
-import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.nodes.Node;
@@ -20,12 +19,7 @@ public abstract class LimitReachedNode extends Node {
   public abstract boolean execute(@AcceptsWarning Object value);
 
   @Specialization
-  boolean doWithWarns(WithWarnings withWarns) {
-    return withWarns.isLimitReached();
-  }
-
-  @Fallback
-  boolean doGeneric(Object value, @CachedLibrary(limit = "3") WarningsLibrary warnsLib) {
+  boolean doIt(Object value, @CachedLibrary(limit = "3") WarningsLibrary warnsLib) {
     return warnsLib.hasWarnings(value) && warnsLib.isLimitReached(value);
   }
 }

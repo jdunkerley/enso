@@ -22,7 +22,6 @@ import org.enso.interpreter.runtime.callable.UnresolvedSymbol;
 import org.enso.interpreter.runtime.data.EnsoObject;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
 import org.enso.interpreter.runtime.data.hash.HashMapInsertNodeGen;
 import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.data.text.Text;
@@ -151,28 +150,27 @@ public final class WithWarnings extends EnsoObject {
   }
 
   /**
-   * Slow version of {@link #getWarningsArray(boolean, WarningsLibrary, HashMapInsertAllNode,
+   * Slow version of {@link #getWarningsArray(boolean, WarningsLibrary, MergeWarningsNode,
    * InteropLibrary)} that uses uncached version of nodes and libraries parameters.
    */
   public Warning[] getWarningsArray(boolean shouldWrap) {
     return getWarningsArray(
         shouldWrap,
         WarningsLibrary.getUncached(),
-        HashMapInsertAllNode.getUncached(),
+        MergeWarningsNode.getUncached(),
         InteropLibrary.getUncached());
   }
 
   public Warning[] getWarningsArray(
       boolean shouldWrap,
       WarningsLibrary warningsLibrary,
-      HashMapInsertAllNode mapInsertAllNode,
+      MergeWarningsNode mergeNode,
       InteropLibrary interop) {
     Warning[] allWarnsArray;
     if (warningsLibrary != null && warningsLibrary.hasWarnings(value)) {
       try {
         var valueWarnings = warningsLibrary.getWarnings(value, shouldWrap);
-        var room = maxWarnings - interop.getHashSize(warnings);
-        var allWarns = mapInsertAllNode.executeInsertAll(null, warnings, valueWarnings, room);
+        var allWarns = mergeNode.execute(null, warnings, valueWarnings, maxWarnings);
         allWarnsArray = Warning.fromMapToArray(allWarns, interop);
       } catch (UnsupportedMessageException e) {
         throw EnsoContext.get(warningsLibrary).raiseAssertionPanic(warningsLibrary, null, e);
@@ -257,9 +255,35 @@ public final class WithWarnings extends EnsoObject {
     }
   }
 
+  /**
+   * Whether the limit is reached, by the warnings of the value itself, such as those of the items
+   * of a vector, or together with them. A vector keeps the warnings of its items once collected,
+   * and they are put together only if there are enough of them.
+   */
   @ExportMessage
-  public boolean isLimitReached() {
-    return limitReached;
+  boolean isLimitReached(
+      @Shared("warnsLib") @CachedLibrary(limit = "3") WarningsLibrary warningsLibrary,
+      @Cached MergeWarningsNode mergeNode,
+      @Cached HashMapSizeNode sizeNode) {
+    if (limitReached) {
+      return true;
+    }
+    if (!warningsLibrary.hasWarnings(value)) {
+      return false;
+    }
+    if (warningsLibrary.isLimitReached(value)) {
+      return true;
+    }
+    try {
+      var valueWarnings = warningsLibrary.getWarnings(value, false);
+      if (sizeNode.execute(warnings) + sizeNode.execute(valueWarnings) < maxWarnings) {
+        return false;
+      }
+      var all = mergeNode.execute(null, warnings, valueWarnings, maxWarnings);
+      return sizeNode.execute(all) >= maxWarnings;
+    } catch (UnsupportedMessageException e) {
+      throw EnsoContext.get(warningsLibrary).raiseAssertionPanic(warningsLibrary, null, e);
+    }
   }
 
   @ExportMessage
