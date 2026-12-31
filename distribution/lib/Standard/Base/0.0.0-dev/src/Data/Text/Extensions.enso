@@ -1617,7 +1617,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
    of some grapheme cluster is extended and treated as if it matched the whole
    grapheme cluster.
 Text.locate : Text -> Matching_Mode -> Case_Sensitivity -> Span | Nothing
-Text.locate self term:Text="" mode=Matching_Mode.First case_sensitivity:Case_Sensitivity=..Sensitive = case case_sensitivity of
+Text.locate self term:Text="" mode:Matching_Mode=..First case_sensitivity:Case_Sensitivity=..Sensitive = case case_sensitivity of
     Case_Sensitivity.Default -> self.locate term mode Case_Sensitivity.Sensitive
     Case_Sensitivity.Sensitive ->
         codepoint_span = case mode of
