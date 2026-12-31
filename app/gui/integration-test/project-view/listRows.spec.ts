@@ -411,6 +411,27 @@ test.describe('The pop-up', () => {
     await expect(popup).toHaveCount(0)
   })
 
+  test('does not scroll for the arrow of a drop-down under its last item', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'calls')
+    await node.click({ position: { x: 14, y: 14 } })
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await expect(rowsOf(popup)).toHaveCount(2)
+    // An arrow as the widgets draw it: under the item, outside its row.
+    const overflow = await popup.locator('.DraggableList').evaluate((list) => {
+      const row = [...list.querySelectorAll<HTMLElement>('[data-testid="list-row"]')].at(-1)!
+      const arrow = row.appendChild(document.createElement('div'))
+      arrow.style.cssText = 'position: absolute; bottom: -8px; height: 16px; width: 16px'
+      row.style.position = 'relative'
+      return list.scrollHeight - list.clientHeight
+    })
+    expect(overflow).toBe(0)
+  })
+
   test('a list in an operator chain has one, also in an open node', async ({
     page,
     editorPage,
