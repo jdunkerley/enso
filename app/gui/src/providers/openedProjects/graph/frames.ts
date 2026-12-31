@@ -1,5 +1,4 @@
 /** @file The graph store's side of function frames: their layout and where their edges start. */
-import { nodeBox } from '$/providers/openedProjects/graph/displacement'
 import {
   DEFAULT_BODY_NODE_SIZE,
   layoutFrame,
@@ -9,6 +8,7 @@ import {
 } from '$/providers/openedProjects/graph/frameLayout'
 import type { FunctionFrame } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, type GraphDb, type NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { nodeBox } from '$/providers/openedProjects/graph/nodeBox'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
@@ -157,19 +157,20 @@ export function useFrames(
 
   /**
    * Lay out the frame of `hostId`, whether or not it is open. With `withVisualization` false the
-   * host's visualization is left out (see {@link frameSize}).
+   * host's visualization is left out (see {@link frameExtent}). `at` is where the host is.
    */
   function layoutOf(
     hostId: NodeId,
     frame: FunctionFrame,
     overrides?: VisualizationOverrides,
     withVisualization = true,
+    at = db.nodeIdToNode.get(hostId)?.position,
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
-    if (!host || !host.position.isFinite()) return undefined
+    if (!host || !at?.isFinite()) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
     return layoutFrame({
-      hostNode: new Rect(host.position, bare),
+      hostNode: new Rect(at, bare),
       hostMessage: hasMessage(hostId),
       hostVisualization:
         withVisualization && host.vis?.visible ?
@@ -318,16 +319,25 @@ export function useFrames(
    * host's visualization. `nodeBox` adds that: attached under the frame, at least as wide, so the
    * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
    * visualization appear, change or go as any node's. It is measured from the body nodes, with
-   * their visualizations; `overrides` say which of these are about to change.
+   * their visualizations; `overrides` say which of these are about to change. It does not depend on
+   * where the host is, or whether it has a place yet.
    */
-  function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+  function frameExtent(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
-    const host = db.nodeIdToNode.get(hostId)
-    const layout = frame && layoutOf(hostId, frame, overrides, false)
-    if (!layout || !host) return undefined
+    const layout = frame && layoutOf(hostId, frame, overrides, false, Vec2.Zero)
+    if (!layout) return undefined
     // The host's message hangs below the box and may be wider than it: it is part of the extent.
     const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0
-    return new Vec2(Math.max(layout.rect.width, message), layout.bottom - host.position.y)
+    return new Vec2(Math.max(layout.rect.width, message), layout.bottom)
+  }
+
+  /**
+   * {@link frameExtent} of a host that has a place. `undefined` for one that has none yet, so that
+   * its frame is laid out once it has.
+   */
+  function frameSize(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+    if (!db.nodeIdToNode.get(hostId)?.position.isFinite()) return undefined
+    return frameExtent(hostId, overrides)
   }
 
   /**
@@ -373,6 +383,7 @@ export function useFrames(
     inputHosts,
     outputEdges,
     returnTargets,
+    frameExtent,
     frameSize,
     isMeasured,
     setInputPlace,

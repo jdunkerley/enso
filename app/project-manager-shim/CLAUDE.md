@@ -964,10 +964,11 @@ was never committed, say), so that the user's next commit cannot hold them.
 Nothing is committed where the project went (its next save does that), when
 something is still at the old path, or when the old path is a submodule.
 
-The new index is prepared while the move out holds git's own `index.lock`, and
-is renamed into place after `HEAD` has moved (`replaceIndex`): if the index is
-locked, nothing is recorded, and only that last rename can fail after the commit
-(the warning then says that the move was recorded).
+The commit comes first (`commitStaged`, which takes no lock), then the files
+leave the real index. The app never makes `index.lock` itself: one left by a
+crash would stop every save. A lock found just before `HEAD` moves refuses the
+whole move; only a git that starts between then and the index step leaves the
+move recorded with its files still in the index, and the warning says so.
 
 `log` and `status`'s `lastVersion` skip such a commit (`isMoveOut`): one with
 that trailer in which the project is not. A later save squashed into it

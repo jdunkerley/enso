@@ -29,6 +29,17 @@ test.each([
   ],
   [{ color: longColor(65), icon: 'table' }, { icon: 'table' }],
   [{ color: '#4a7fb0', icon: 'x'.repeat(65) }, { color: '#4a7fb0' }],
+  [
+    { bareSize: { width: 160, height: 32 }, openSize: { width: 300, height: 20000 } },
+    { bareSize: { width: 160, height: 32 }, openSize: { width: 300, height: 20000 } },
+  ],
+  // A malformed size drops only itself.
+  ...[null, 7, {}, { width: 160 }, { width: 0, height: 32 }, { width: 160.5, height: 32 }]
+    .concat([{ width: 160, height: 20001 }, { width: '160', height: 32 } as object])
+    .map((bareSize): [object, object] => [
+      { icon: 'table', bareSize, openSize: { width: 300, height: 200 } },
+      { icon: 'table', openSize: { width: 300, height: 200 } },
+    ]),
 ])('sanitizeCachedAppearance(%o) = %o', (raw, expected) => {
   expect(sanitizeCachedAppearance(raw)).toEqual(expected)
 })

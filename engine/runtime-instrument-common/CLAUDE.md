@@ -14,7 +14,11 @@ caches and visualizations.
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).
-  A visualization deferred after an execution's last pass relies on this.
+  A visualization deferred after an execution's last pass relies on this. An
+  aborted job that has not started stays in the queue, and is spared its late
+  cancellation once it has covered a newer request (Note [An Aborted Job Can Be
+  Needed Again], #987). Two `ExecuteJob`s are equal only if they show the same
+  frames, not just the same stack items.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just
@@ -49,9 +53,17 @@ writing them back), observes the run through a `service/CallSampleRun`, sends
 one `CallSamplesUpdate` before its `ExecutionComplete`/`ExecutionFailed`, and
 stores and publishes only what the context still selects. Body visualizations
 are served from the stored sample (`UpsertVisualizationJob`,
-`CallSamplesOfRun.sampledBody`). With no selection none of this runs, except
-that every run's cache writes go through the guard (one uncontended lock per
-write) so that an earlier run cannot write back a protected host. The Notes in
-`CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the id-execution
-instrument say why each rule exists; the tests are `RuntimeCallSampleTest`,
-`ExecutionContextManagerTest`, `CallSampleRunTest` and `CallSampleGuardTest`.
+`CallSamplesOfRun.sampledBody`). Read that look-up only under the read
+compilation lock (Note [A Body Expression Is Not Looked Up In A Half-Compiled
+Module]): a wrong answer schedules an extra run (#1014, #1007). A stored sample
+may be served while everything it rests on is as it was (`SampleBasis`), also
+when a host has no cached value because it panicked (Note [A Stored Sample
+Outlives A Host's Value], #998); only a replay needs the values. If that is not
+certain, a run answers again. An attach must end in an outcome or a run (Note
+[Every Attach Ends In An Outcome Or A Run]). With no selection none of this
+runs, except that every run's cache writes go through the guard (one uncontended
+lock per write) so that an earlier run cannot write back a protected host. The
+Notes in `CallSamplesOfRun`, `CallSampleGuard`, `CallSampleRun` and the
+id-execution instrument say why each rule exists; the tests are
+`RuntimeCallSampleTest`, `ExecutionContextManagerTest`, `CallSampleRunTest` and
+`CallSampleGuardTest`.

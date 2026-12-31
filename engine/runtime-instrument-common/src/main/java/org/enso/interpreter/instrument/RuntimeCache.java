@@ -70,6 +70,25 @@ public abstract class RuntimeCache {
     public abstract Object get(UUID key);
 
     /**
+     * How many invalidations the cache has had. Compare a later state with it by {@link
+     * #isInvalidatedSince}.
+     *
+     * @return the number of invalidations so far
+     */
+    public abstract long invalidations();
+
+    /**
+     * Says whether an expression was invalidated after the cache had the given number of {@link
+     * #invalidations}. An expression without a cached value need not be invalidated: a panic is
+     * never cached.
+     *
+     * @param key the UUID of the key
+     * @param invalidations the number of invalidations to compare with
+     * @return {@code true} if the expression was invalidated since
+     */
+    public abstract boolean isInvalidatedSince(UUID key, long invalidations);
+
+    /**
      * Reads a value that was notified to the cache (which may or may not be subject to caching). A
      * non-cached values include values of expression which are only available while the computation
      * is running.

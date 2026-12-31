@@ -41,8 +41,12 @@ class SetExpressionValueCmd(request: Api.SetExpressionValueNotification)
             ctx.jobControlPlane.abortAllJobs(
               "set expression value for expression " + request.expressionId
             )
-            ctx.jobProcessor.run(new EnsureCompiledJob(Seq(request.path)))
-            executeJobs.foreach(ctx.jobProcessor.run)
+            // the run must not overtake the compilation: it would show the old
+            // value (Note [Every Attach Ends In An Outcome Or A Run] in
+            // CallSamplesOfRun)
+            ctx.jobProcessor
+              .run(new EnsureCompiledJob(Seq(request.path)))
+              .foreach(_ => executeJobs.foreach(ctx.jobProcessor.run))
             Future.successful(())
           }
         )
