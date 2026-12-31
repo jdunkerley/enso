@@ -455,4 +455,27 @@ public class ExecutionContextManagerTest {
     assertFalse(manager.keepCallSampleSession(contextId, snapshot, Option.apply(session)));
     assertEquals(0, session.closed);
   }
+
+  // Note [A Run Of A Function That Was Left] in ExecuteJob
+  @Test
+  public void aRunOfFramesThatAreNotShownAnswersNoSelection() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    var lambda = UUID.randomUUID();
+    manager.create(contextId);
+    manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
+    set(manager, contextId, params(1, lambda, 2));
+    var main = manager.getStack(contextId).toList();
+    manager.push(contextId, new Runtime$Api$StackItem$LocalCall(UUID.randomUUID()));
+    var entered = manager.getStack(contextId).toList();
+    set(manager, contextId, params(2, lambda, 2));
+
+    assertTrue(manager.isShown(contextId, entered));
+    assertFalse(manager.isShown(contextId, main));
+    assertFalse(manager.snapshotCallSamples(contextId, entered).params().selections().isEmpty());
+    assertTrue(manager.snapshotCallSamples(contextId, main).params().selections().isEmpty());
+
+    manager.destroy(contextId);
+    assertFalse(manager.isShown(contextId, entered));
+  }
 }

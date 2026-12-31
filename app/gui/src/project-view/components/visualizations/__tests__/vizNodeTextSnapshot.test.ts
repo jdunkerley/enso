@@ -302,12 +302,9 @@ function brushNode(
   return text(
     brushFilterPattern(
       action(SCATTER_TABLE_ACTIONS, 'brush_filter'),
-      series,
       x,
-      minX,
-      maxX,
-      minY,
-      maxY,
+      [minX, maxX],
+      series.map((column) => [column, minY, maxY] as const),
     ),
   )
 }

@@ -5,6 +5,13 @@
 - [Choosing another option in a dropdown keeps the arguments the new option also
   has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
   value, or the connection, you gave it.][1222]
+- [A component that something open moves aside keeps the place you gave it, and
+  goes back there when that is closed, in whatever order things were opened,
+  moved and closed. Undo and redo around function frames, visualizations and
+  arguments in rows go exactly one step at a time. The first time you change the
+  layout of a function saved by an older version, the places of all its
+  components are saved in the new way, in one step: expect one larger change of
+  the project's file.][1147]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -19,6 +26,10 @@
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
   from the left, each to its own row.][1064]
+- [An argument that takes a function and is not shown until it is set, such as
+  `on` and `by` of `Vector.sort`, can have its function created too: a
+  component's `+` menu of further arguments has "Create function for on", which
+  writes the function and opens it as a frame.][1145]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
@@ -601,6 +612,9 @@
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
+- [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
+  values have no common type, such as numbers and text, to text and warn, as
+  `union` does, instead of making a `Mixed` column.][1212]
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -703,11 +717,14 @@
 
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1222]: https://github.com/jdunkerley/enso/pull/1222
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997

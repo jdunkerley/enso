@@ -2,7 +2,10 @@
  * @file A drag of nodes of the method on the real graph store: they are drawn at drafts, and only the
  * drop writes, as one edit and one undo step.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  setupFrameStore,
+  withoutMark,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { useNodesDragging } from '@/components/GraphEditor/nodesDragging'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -99,7 +102,7 @@ async function setup() {
       await nextTick()
     },
     drawn: (name: Name) => store.db.nodeIdToNode.get(nodeId(name))!.position,
-    saved: (name: Name) => metadata(name).get('position'),
+    saved: (name: Name) => withoutMark(metadata(name).get('position')),
     /** All that is saved of the layout, and all that is drawn. */
     picture: () =>
       (['host', 'below', 'beside'] as const).map((name) => ({
@@ -222,21 +225,23 @@ test.each([
   ['grows', { visible: true, height: 500 }],
   ['shrinks', { visible: false }],
 ])('a pushed node is dragged while the frame above it %s, and cancelled', async (_, change) => {
-  const { store, nodeId, drag, dragging, picture, saved, metadata } = await setup()
+  const { store, nodeId, drag, dragging, picture, saved, drawn } = await setup()
   store.setNodeVisualization(nodeId('gross'), { visible: true, height: 400 })
   await nextTick()
-  expect(saved('below')!.y).toBeGreaterThan(500)
-  expect(metadata('below').get('displaced')?.home).toEqual({ x: 0, y: 500 })
+  expect(drawn('below').y).toBeGreaterThan(500)
+  expect(saved('below')).toEqual({ x: 0, y: 500 })
   const before = picture()
   await drag('below', 700, 40)
   store.setNodeVisualization(nodeId('gross'), change)
   await nextTick()
   await drag('below', 700, 80)
+  expect(drawn('below').x).toBe(700)
   dragging.cancelDrag()
   await nextTick()
-  // The frame leaves a dragged node alone: it has its place, its home and its picture as before.
-  expect(picture()).toEqual(before)
-  // Not dragged any more, it makes room, or goes home, with the next change.
+  // It is where the frame, as it is now, lets it be.
+  expect(saved('below')).toEqual({ x: 0, y: 500 })
+  const { bottom } = store.openFrames.get(nodeId('host'))!.layout
+  expect(drawn('below')).toEqual(new Vec2(0, Math.max(500, bottom + 32)))
   store.setNodeVisualization(nodeId('gross'), { visible: false })
   await nextTick()
   store.setNodeVisualization(nodeId('gross'), { visible: true, height: 400 })
@@ -245,8 +250,7 @@ test.each([
 })
 
 test('something opened over the draft of a node does not push it, nor save the draft', async () => {
-  const { store, nodeId, drag, dragging, picture, saved } = await setup()
-  const before = picture()
+  const { store, nodeId, drag, dragging, drawn, saved } = await setup()
   // `below` is held where the visualization of `beside` is going to be.
   await drag('below', 900, -300)
   store.setNodeVisualization(nodeId('beside'), { visible: true, height: 300 })
@@ -254,18 +258,22 @@ test('something opened over the draft of a node does not push it, nor save the d
   expect(saved('below')).toEqual({ x: 0, y: 500 })
   dragging.cancelDrag()
   await nextTick()
-  expect(picture()[1]).toEqual(before[1])
+  expect(saved('below')).toEqual({ x: 0, y: 500 })
+  expect(drawn('below')).toEqual(new Vec2(0, 500))
 })
 
 test('dropped, a pushed node forgets its home, and what it pushed goes back', async () => {
-  const { store, nodeId, drag, dragging, metadata, saved } = await setup()
+  const { store, nodeId, drag, dragging, drawn, saved } = await setup()
   store.setNodeVisualization(nodeId('gross'), { visible: true, height: 400 })
   await nextTick()
-  expect(metadata('below').get('displaced')).toBeDefined()
+  const pushed = drawn('below')
+  expect(pushed.y).toBeGreaterThan(500)
   await drag('below', 700, 0)
   dragging.finishDrag()
-  expect(metadata('below').get('displaced')).toBeUndefined()
-  expect(saved('below')!.x).toBe(700)
+  expect(saved('below')).toMatchObject({ x: 700, y: pushed.y })
+  store.setNodeVisualization(nodeId('gross'), { visible: false })
+  await nextTick()
+  expect(drawn('below')).toEqual(new Vec2(700, pushed.y))
 })
 
 test('the dragged nodes snap to the others, not to one another', async () => {
@@ -343,7 +351,7 @@ test.each([
     ],
   ],
 ] as const)('a pushed node that is only %s keeps its home', async (_, offsets) => {
-  const { store, nodeId, drag, dragging, picture, metadata, writes } = await setup()
+  const { store, nodeId, drag, dragging, picture, saved, writes } = await setup()
   store.setNodeVisualization(nodeId('gross'), { visible: true, height: 400 })
   await nextTick()
   const [before, written] = [picture(), writes()]
@@ -351,7 +359,7 @@ test.each([
   for (const [x, y] of offsets) await drag('below', x, y)
   dragging.finishDrag()
   await nextTick()
-  expect(metadata('below').get('displaced')?.home).toEqual({ x: 0, y: 500 })
+  expect(saved('below')).toEqual({ x: 0, y: 500 })
   expect(picture()).toEqual(before)
   expect(writes()).toBe(written)
 })
