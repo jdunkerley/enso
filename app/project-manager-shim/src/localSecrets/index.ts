@@ -1,15 +1,18 @@
 /**
  * The local secrets file: an encrypted `secrets.json` shared with the engine's Java store
- * (`LocalSecretStore`), which this mirrors byte for byte.
+ * (`LocalSecretStore`). Each reads what the other writes, and both lay it out the same way, though
+ * not byte for byte: an empty `secrets` is `{}` from here and `{ }` from Java.
  *
  * Format: `{"version": 1, "keyId", "keyCreated", "secrets": {name: {"nonce", "value", "created",
  * "updated"}}}`. Values are AES-256-GCM encrypted with the secret name as the AAD. This class never
  * returns a decrypted value: the app only lists, creates, updates and deletes.
  */
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { errorCode, isRecord, renameWithRetry, serialised } from '../localMetadata/jsonFile.js'
 import { decodeKey, decrypt, encodeKey, encrypt, keyId, registerTestReader } from './crypto.js'
+import { removeQuietly, withLockFile } from './lockFile.js'
 
 export { decodeKey, encodeKey, keyId }
 
@@ -17,13 +20,14 @@ export { decodeKey, encodeKey, keyId }
 export const SECRET_PATH_PREFIX = 'secret://'
 
 const VERSION = 1
-const STALE_LOCK_MILLIS = 30_000
-const LOCK_RETRY_MILLIS = 50
-const LOCK_TIMEOUT_MILLIS = 10_000
+/** What follows the secrets file's name in a temporary file of either store. */
+const TEMPORARY_SUFFIX = /^\.(?:[0-9a-f-]{36}\.)?tmp$/
+/** How old a temporary file is before it is taken for a killed writer's. */
+const TEMPORARY_MAX_AGE_MILLIS = 30_000
 const MAX_NAME_LENGTH = 200
 
 export type SecretsErrorKind =
-  'NOT_FOUND' | 'LOCKED' | 'WRONG_KEY' | 'ALREADY_EXISTS' | 'NEWER_VERSION'
+  'NOT_FOUND' | 'LOCKED' | 'DAMAGED_KEY' | 'WRONG_KEY' | 'ALREADY_EXISTS' | 'NEWER_VERSION'
 
 /** A failure with a kind shared with the Java store. */
 export class LocalSecretsError extends Error {
@@ -45,6 +49,25 @@ const locked = () =>
     'LOCKED',
     'Local secrets are locked: set ENSO_SECRETS_KEY or use Enso on the desktop where they were created.',
   )
+/** The error for a store whose key is there but is not a key; the engine's says the same. */
+const damagedKey = () =>
+  new LocalSecretsError(
+    'DAMAGED_KEY',
+    'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
+      'Repair or restore the key, then restart Enso, or reset your secrets in Settings.',
+  )
+/** What to say of a key that is no use while `ENSO_SECRETS_KEY` is set. */
+const VARIABLE_IS_NOT_A_KEY =
+  'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, which is not a key. ' +
+  'Correct or remove the variable and restart Enso.'
+const VARIABLE_DOES_NOT_FIT =
+  'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, and it does not fit ' +
+  'your saved secrets. Correct or remove the variable and restart Enso.'
+/** The key is the keychain's then, so the words are its own. */
+const VARIABLE_IS_EMPTY =
+  'ENSO_SECRETS_KEY is set but empty, so Enso uses the key in your keychain, and that key is ' +
+  'missing, damaged or does not fit your saved secrets. To be able to reset your secrets, ' +
+  'remove the empty variable and restart Enso.'
 /** The error for a file or value made with another key. */
 const wrongKey = () =>
   new LocalSecretsError('WRONG_KEY', 'The local secrets file was created with a different key.')
@@ -69,14 +92,31 @@ export type LocalSecretsStatus =
    * same as `missing`: the key may well be there, so nothing may be reset.
    */
   | { readonly state: 'unavailable' }
+  /** The keychain was read, and what it holds for the key is not a key. */
+  | { readonly state: 'damaged' }
   /** Secrets under another key. */
   | { readonly state: 'wrong' }
+  /**
+   * As `missing`, `damaged` or `wrong`, or a value that is not a key, while `ENSO_SECRETS_KEY` is
+   * set. It may only be mistyped, so nothing may be reset: the variable is to be put right.
+   */
+  | { readonly state: 'invalidVariable' }
+  | { readonly state: 'wrongVariable' }
+  /** `ENSO_SECRETS_KEY` is set but empty, and the keychain's key, used then, is lost. */
+  | { readonly state: 'emptyVariable' }
+
+/** What `ENSO_SECRETS_KEY` holds, when it is set: a key, text that is not one, or nothing. */
+export type KeyVariable = 'key' | 'invalid' | 'empty'
 
 export interface LocalSecretsOptions {
   readonly filePath: string
   readonly getKey: () => Buffer | null
   /** Whether the key's source (the keychain) could not be read; `status()` then says so. */
   readonly isKeyUnavailable?: () => boolean
+  /** Whether the key's source holds something that is not a key. */
+  readonly isKeyDamaged?: () => boolean
+  /** What `ENSO_SECRETS_KEY` holds, or `undefined` when it is not set. */
+  readonly keyVariable?: () => KeyVariable | undefined
   readonly now?: () => Date
 }
 
@@ -150,25 +190,13 @@ function withKey(root: Json, id: unknown, created: string): Json {
   return result
 }
 
-/**
- * Remove a lock or temporary file, logging rather than throwing on failure. By then the write has
- * either happened or already thrown, and a cleanup error (EPERM or EBUSY from an indexer or
- * antivirus on Windows) must not turn a completed write into a reported failure: a caller would
- * then roll back state that matches the new file. A lock left behind goes stale after 30 s.
- */
-async function removeQuietly(filePath: string): Promise<void> {
-  try {
-    await fs.rm(filePath, { force: true })
-  } catch (error) {
-    console.warn(`Could not remove ${filePath}:`, error)
-  }
-}
-
 /** The encrypted local secrets file. */
 export class LocalSecrets {
   readonly #filePath: string
   readonly #getKey: () => Buffer | null
   readonly #isKeyUnavailable: () => boolean
+  readonly #isKeyDamaged: () => boolean
+  readonly #keyVariable: () => KeyVariable | undefined
   readonly #now: () => Date
 
   /**
@@ -178,6 +206,8 @@ export class LocalSecrets {
     this.#filePath = options.filePath
     this.#getKey = options.getKey
     this.#isKeyUnavailable = options.isKeyUnavailable ?? (() => false)
+    this.#isKeyDamaged = options.isKeyDamaged ?? (() => false)
+    this.#keyVariable = options.keyVariable ?? (() => undefined)
     this.#now = options.now ?? (() => new Date())
     registerTestReader(this, (name) => this.#readValue(name))
   }
@@ -244,21 +274,32 @@ export class LocalSecrets {
    */
   async status(): Promise<LocalSecretsStatus> {
     if (this.#getKey() == null && this.#isKeyUnavailable()) return { state: 'unavailable' }
-    const root = await this.#readRoot()
+    // Before the file is read, so that an unreadable one does not hide it.
+    if (this.#keyVariable() === 'invalid') return { state: 'invalidVariable' }
+    const { root, key } = await this.#readWithKey()
+    // Before `empty`: with no secrets either, nothing can be saved until the key is put right.
+    if (key == null && this.#isKeyDamaged()) return this.#lost('damaged')
     if (root == null || Object.keys(secretsOf(root)).length === 0) return { state: 'empty' }
-    const key = this.#getKey()
-    if (key == null) return { state: 'missing' }
-    if (keyId(key) !== root.keyId) return { state: 'wrong' }
+    if (key == null) return this.#lost('missing')
+    if (keyId(key) !== root.keyId) return this.#lost('wrong')
     if (typeof root.keyCreated === 'string') return { state: 'ready', keyCreated: root.keyCreated }
-    const keyCreated = await this.#withLock(async () => {
+    const keyCreated = await this.#withLock(async (assertHeld) => {
       const current = await this.#readRoot()
       if (current == null) return null
       if (typeof current.keyCreated === 'string') return current.keyCreated
       const created = timestamp(this.#now())
-      await this.#writeRoot(withKey(current, current.keyId, created))
+      await this.#writeRoot(withKey(current, current.keyId, created), assertHeld)
       return created
     })
     return keyCreated == null ? { state: 'empty' } : { state: 'ready', keyCreated }
+  }
+
+  /** The status for a key that is lost: none that offers a reset while the variable is set. */
+  #lost(state: 'damaged' | 'missing' | 'wrong'): LocalSecretsStatus {
+    const variable = this.#keyVariable()
+    if (variable == null) return { state }
+    if (variable === 'empty') return { state: 'emptyVariable' }
+    return { state: variable === 'key' ? 'wrongVariable' : 'invalidVariable' }
   }
 
   /**
@@ -272,7 +313,7 @@ export class LocalSecrets {
    * caller's `getKey` returns `newKey` before any write queued behind the rotation runs.
    */
   async rotate(oldKey: Buffer, newKey: Buffer, onReplaced?: () => void): Promise<void> {
-    await this.#withLock(async () => {
+    await this.#withLock(async (assertHeld) => {
       const now = timestamp(this.#now())
       const root = (await this.#readRoot()) ?? {
         version: VERSION,
@@ -297,14 +338,22 @@ export class LocalSecrets {
         setOwn(rotated, name, { ...entry, ...encrypt(newKey, name, value) })
       }
       setOwn(root, 'secrets', rotated)
-      await this.#writeRoot(withKey(root, keyId(newKey), now))
+      await this.#writeRoot(withKey(root, keyId(newKey), now), assertHeld)
       onReplaced?.()
     })
   }
 
-  /** Delete the file. Only Electron main calls this (never over HTTP). */
-  async reset(): Promise<void> {
-    await this.#withLock(() => fs.rm(this.#filePath, { force: true }))
+  /**
+   * Delete the file, and any temporary files. Only Electron main calls this (never over HTTP).
+   * @param check - Run holding the lock, before anything is deleted; what it throws stops it.
+   */
+  async reset(check?: () => Promise<void>): Promise<void> {
+    await this.#withLock(async (assertHeld) => {
+      await check?.()
+      await assertHeld()
+      await fs.rm(this.#filePath, { force: true })
+      await this.#removeTemporaryFiles(0)
+    })
   }
 
   /** The `keyId` the file was written with, or `null` when there is no file. */
@@ -321,18 +370,53 @@ export class LocalSecrets {
     if ((await this.#readRoot()) == null) throw notFound(name)
   }
 
-  async #readValue(name: string): Promise<string> {
-    const key = this.#getKey()
-    if (key == null) throw locked()
+  /**
+   * The file and the key, as they stand together. A rotation replaces one and then the other, so a
+   * read outside its turn can pair the new file with the old key, or the old file with the new one.
+   * A mismatch is therefore read again in the queue the rotation holds, after it has finished.
+   */
+  async #readWithKey(): Promise<{ root: Json | null; key: Buffer | null }> {
     const root = await this.#readRoot()
+    const key = this.#getKey()
+    if (root == null || key == null || keyId(key) === root.keyId) return { root, key }
+    return await serialised(this.#filePath, async () => ({
+      root: await this.#readRoot(),
+      key: this.#getKey(),
+    }))
+  }
+
+  async #readValue(name: string): Promise<string> {
+    const { root, key } = await this.#readWithKey()
+    if (key == null) throw this.#noKey()
     const entry = root == null ? undefined : getOwn(secretsOf(root), name)
     if (root == null || !isRecord(entry)) throw notFound(name)
-    if (keyId(key) !== root.keyId) throw wrongKey()
+    if (keyId(key) !== root.keyId) throw this.#otherKey()
     try {
       return decrypt(key, name, { nonce: String(entry.nonce), value: String(entry.value) })
     } catch {
       throw wrongKey()
     }
+  }
+
+  /** The error for a write or read with no key. */
+  #noKey() {
+    const fault = this.#variableFault()
+    if (fault != null) return new LocalSecretsError('LOCKED', fault)
+    return this.#isKeyDamaged() ? damagedKey() : locked()
+  }
+
+  /** The error for a key the file was not written with. */
+  #otherKey() {
+    const fault = this.#variableFault()
+    return fault == null ? wrongKey() : new LocalSecretsError('WRONG_KEY', fault)
+  }
+
+  /** What is wrong with `ENSO_SECRETS_KEY`, for a key that is no use, or `undefined` when unset. */
+  #variableFault(): string | undefined {
+    const variable = this.#keyVariable()
+    if (variable == null) return undefined
+    if (variable === 'empty') return VARIABLE_IS_EMPTY
+    return variable === 'key' ? VARIABLE_DOES_NOT_FIT : VARIABLE_IS_NOT_A_KEY
   }
 
   /** Read the file as parsed, or `null` when it does not exist. Refuses a newer version. */
@@ -344,34 +428,43 @@ export class LocalSecrets {
       if (errorCode(error) === 'ENOENT') return null
       throw error
     }
-    const root: unknown = JSON.parse(text)
-    if (!isRecord(root)) throw new Error('The local secrets file is not a JSON object.')
+    let root: unknown
+    try {
+      root = JSON.parse(text)
+    } catch {
+      // Not the parser's message, and no cause: it quotes the file, which may hold anything (a
+      // wrong `ENSO_SECRETS_FILE`), and this reaches the log and the GUI.
+      throw new Error(`The secrets file is not valid JSON: ${this.#filePath}`)
+    }
+    if (!isRecord(root)) {
+      throw new Error(`The local secrets file is not a JSON object: ${this.#filePath}`)
+    }
     if (typeof root.version === 'number' && root.version > VERSION) {
       throw new LocalSecretsError(
         'NEWER_VERSION',
-        'The local secrets file was written by a newer version of Enso.',
+        `The local secrets file was written by a newer version of Enso: ${this.#filePath}`,
       )
     }
     return root
   }
 
   async #write(mutate: (key: Buffer, root: Json, now: string) => void): Promise<void> {
-    await this.#withLock(async () => {
+    await this.#withLock(async (assertHeld) => {
       // Read the key under the lock: a rotation ahead of this write may have replaced it.
       const key = this.#getKey()
-      if (key == null) throw locked()
+      if (key == null) throw this.#noKey()
       const now = timestamp(this.#now())
       let root = await this.#readRoot()
       if (root == null) {
         root = { version: VERSION, keyId: keyId(key), keyCreated: now, secrets: {} }
       } else if (keyId(key) !== root.keyId) {
         // Note [An Empty File Adopts The Current Key]
-        if (Object.keys(secretsOf(root)).length !== 0) throw wrongKey()
+        if (Object.keys(secretsOf(root)).length !== 0) throw this.#otherKey()
         root.keyId = keyId(key)
         root.keyCreated = now
       }
       mutate(key, root, now)
-      await this.#writeRoot(root)
+      await this.#writeRoot(root, assertHeld)
     })
   }
 
@@ -383,48 +476,45 @@ export class LocalSecrets {
    * every save with `WRONG_KEY`. With one secret or more, a mismatch stays `WRONG_KEY`. The Java
    * `LocalSecretStore` does the same. */
 
-  async #writeRoot(root: Json): Promise<void> {
-    const temporaryPath = `${this.#filePath}.tmp`
+  /** Replace the file, if `assertHeld` still passes just before each attempt to. */
+  async #writeRoot(root: Json, assertHeld: () => Promise<void>): Promise<void> {
+    // A name of its own: a writer that was taken over must not write into its successor's.
+    const temporaryPath = `${this.#filePath}.${crypto.randomUUID()}.tmp`
     try {
       await fs.writeFile(temporaryPath, JSON.stringify(root, null, 2) + '\n')
-      await renameWithRetry(temporaryPath, this.#filePath)
+      await renameWithRetry(temporaryPath, this.#filePath, assertHeld)
     } finally {
       await removeQuietly(temporaryPath)
     }
   }
 
+  /**
+   * Remove the temporary files at least `age` milliseconds old, which a killed writer left. Call it
+   * holding the lock. A failure is only logged: it is no reason to fail a write.
+   */
+  async #removeTemporaryFiles(age: number): Promise<void> {
+    const directory = path.dirname(this.#filePath)
+    const base = path.basename(this.#filePath)
+    try {
+      for (const name of await fs.readdir(directory)) {
+        if (!name.startsWith(base) || !TEMPORARY_SUFFIX.test(name.slice(base.length))) continue
+        const temporary = path.join(directory, name)
+        if (age > 0 && Date.now() - (await fs.stat(temporary)).mtimeMs < age) continue
+        await removeQuietly(temporary)
+      }
+    } catch (error) {
+      console.warn(`Could not look for temporary files beside ${this.#filePath}:`, error)
+    }
+  }
+
   /** Run `action` holding both the in-process queue and the cross-process lock file. */
-  #withLock<T>(action: () => Promise<T>): Promise<T> {
-    const lockPath = `${this.#filePath}.lock`
+  #withLock<T>(action: (assertHeld: () => Promise<void>) => Promise<T>): Promise<T> {
     return serialised(this.#filePath, async () => {
       await fs.mkdir(path.dirname(path.resolve(this.#filePath)), { recursive: true })
-      const deadline = Date.now() + LOCK_TIMEOUT_MILLIS
-      for (;;) {
-        try {
-          await (await fs.open(lockPath, 'wx')).close()
-          break
-        } catch (error) {
-          if (errorCode(error) !== 'EEXIST') throw error
-          try {
-            const age = Date.now() - (await fs.stat(lockPath)).mtimeMs
-            if (age > STALE_LOCK_MILLIS) {
-              await fs.rm(lockPath, { force: true })
-              continue
-            }
-          } catch (gone) {
-            if (errorCode(gone) === 'ENOENT') continue
-            throw gone
-          }
-          if (Date.now() > deadline)
-            throw new Error(`Timed out waiting for ${lockPath}`, { cause: error })
-          await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MILLIS))
-        }
-      }
-      try {
-        return await action()
-      } finally {
-        await removeQuietly(lockPath)
-      }
+      return await withLockFile(`${this.#filePath}.lock`, async (assertHeld) => {
+        await this.#removeTemporaryFiles(TEMPORARY_MAX_AGE_MILLIS)
+        return await action(assertHeld)
+      })
     })
   }
 }

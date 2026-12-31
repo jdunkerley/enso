@@ -112,6 +112,8 @@ export function getLocalSecrets(): LocalSecrets {
     filePath: defaultSecretsFilePath(process.env, os.homedir()),
     getKey: () => getSecretsKeySource().current(),
     isKeyUnavailable: () => getSecretsKeySource().keychainUnavailable,
+    isKeyDamaged: () => getSecretsKeySource().keyDamaged,
+    keyVariable: () => getSecretsKeySource().variable,
   })
   return localSecrets
 }
@@ -122,6 +124,11 @@ export function getLocalSecrets(): LocalSecrets {
  */
 export const keyringEntries = lazyKeyringEntries(async () => {
   const { Entry } = await import('@napi-rs/keyring')
+  // The bundle keeps a CommonJS module that threw while loading, and hands a second import its
+  // empty exports: only a restart loads it again.
+  if (typeof Entry !== 'function') {
+    throw new Error('The keychain module failed to load earlier. Restart Enso.')
+  }
   return (account) => new Entry('Enso', account, { linux: { store: 'secret-service' } })
 })
 

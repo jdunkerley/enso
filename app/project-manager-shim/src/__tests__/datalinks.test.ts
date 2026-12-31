@@ -9,6 +9,9 @@ import {
   readDatalink,
   updateDatalink,
 } from '../datalinks.js'
+import { allowForRealIo } from './timeBudget.js'
+
+allowForRealIo()
 
 const S3 = { type: 'S3', libraryName: 'Standard.AWS', uri: 's3://bucket/key' }
 let root: string

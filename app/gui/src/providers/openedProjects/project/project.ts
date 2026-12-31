@@ -183,6 +183,11 @@ export function createProjectStore(
   const libraryLoadFailures = trackLibraryLoadFailures(lsRpcConnection)
   const visualizationDataRegistry = new VisualizationDataRegistry(projectModel)
   abort.handleDispose(visualizationDataRegistry)
+  // Reactive, so that a preview evaluated before the document has arrived is evaluated once it has.
+  const visualizationsDoc = shallowRef<Y.Doc | null>(null)
+  onScopeDispose(
+    projectModel.observeVisualizationsDoc((visDoc) => (visualizationsDoc.value = visDoc)),
+  )
   const computedValueRegistry = ComputedValueRegistry.WithExecutionContext(
     executionContext,
     projectNames,
@@ -381,10 +386,10 @@ export function createProjectStore(
     timeoutMs: number | null,
     onTimeout?: () => void,
   ): Promise<Result<string> | null> {
-    const visDoc = projectModel.visualizationsDoc
+    const visDoc = visualizationsDoc.value
     if (!visDoc) {
-      // Subdoc not yet synced. Callers today retry by waiting for UI
-      // interactions, so a single-shot `null` return is sufficient.
+      // Subdoc not yet synced. A caller that evaluates in a computed is run again when it is; the
+      // others retry by waiting for UI interactions.
       console.warn('[executeExpression] vis subdoc not ready; returning null')
       return Promise.resolve(null)
     }

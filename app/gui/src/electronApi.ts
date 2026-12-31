@@ -95,6 +95,11 @@ export interface SecretsApi {
    * `ENSO_SECRETS_KEY`.
    */
   readonly rotate: () => Promise<void>
+  /**
+   * Read the keychain again after it could not be read. Resolves whether or not it could be read
+   * this time; the shim's status says which. Deletes nothing.
+   */
+  readonly retry: () => Promise<void>
 }
 
 /** The JDK AOT cache's training at this launch; see `app/electron-client/src/jvmAotIpc.ts`. */
@@ -115,6 +120,17 @@ const SECRETS_BLOCKED_BY_PROJECTS = {
   rotate: 'Close open projects to rotate the key.',
   reset: 'Close open projects to reset your secrets.',
 } as const
+
+/**
+ * Whether `error` is main refusing `secrets.reset` because the keychain holds another key now; it
+ * mirrors `RESET_BLOCKED_BY_CHANGED_KEY` in `app/electron-client/src/secretsKey.ts`.
+ */
+export function isSecretsKeyChanged(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.endsWith('The key in your keychain has changed, so nothing was reset.')
+  )
+}
 
 /** Whether `error` is main refusing `secrets[action]` because a project is running. */
 export function isSecretsBlockedByProjects(

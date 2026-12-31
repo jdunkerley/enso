@@ -3,13 +3,15 @@ package org.enso.base.enso_cloud;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
 import com.fasterxml.jackson.core.util.Separators;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -26,10 +28,14 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The local secrets file: an encrypted {@code secrets.json} shared with the app's Node store.
@@ -42,14 +48,17 @@ import javax.crypto.spec.SecretKeySpec;
 final class LocalSecretStore {
   static final int VERSION = 1;
 
-  private static final long STALE_LOCK_MILLIS = 30_000;
-  private static final long LOCK_RETRY_MILLIS = 50;
-  private static final long LOCK_TIMEOUT_MILLIS = 10_000;
   private static final int KEY_BYTES = 32;
   private static final int NONCE_BYTES = 12;
   private static final int TAG_BITS = 128;
 
-  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final Logger LOGGER = LoggerFactory.getLogger(LocalSecretStore.class);
+  // Trailing content is refused, or a save would drop it.
+  private static final ObjectMapper MAPPER =
+      new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+  // What follows the secrets file's name in a temporary file of either store.
+  private static final Pattern TEMPORARY_SUFFIX = Pattern.compile("\\.(?:[0-9a-f-]{36}\\.)?tmp");
+  private static final Duration TEMPORARY_MAX_AGE = Duration.ofSeconds(30);
   // Two-space indent, LF line endings and `"key": value`, as Node and prettier write JSON.
   private static final DefaultPrettyPrinter PRINTER =
       new DefaultPrettyPrinter()
@@ -59,10 +68,13 @@ final class LocalSecretStore {
           .withObjectIndenter(new DefaultIndenter("  ", "\n"))
           .withArrayIndenter(new DefaultIndenter("  ", "\n"));
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final Pattern KEY_TEXT = Pattern.compile("([A-Za-z0-9_-]*)={0,2}");
 
   private final Path file;
   private final Supplier<byte[]> keySource;
   private final Clock clock;
+  // Replaced by tests, to have the lock's file operations refused.
+  SecretsLockFile.FileCalls lockFiles = SecretsLockFile.FILES;
   private boolean keyResolved = false;
   private byte[] resolvedKey;
 
@@ -137,6 +149,7 @@ final class LocalSecretStore {
   }
 
   void update(String name, String value) throws IOException {
+    requireFile(name);
     write(
         (root, now) -> {
           var secrets = secretsOf(root);
@@ -151,6 +164,7 @@ final class LocalSecretStore {
   }
 
   void delete(String name) throws IOException {
+    requireFile(name);
     write(
         (root, now) -> {
           if (secretsOf(root).remove(name) == null) {
@@ -159,10 +173,31 @@ final class LocalSecretStore {
         });
   }
 
-  static byte[] decodeKey(String base64url) {
+  /* Note [What Counts As A Key]
+   * ===========================
+   * The app and the engine read the same keychain item and ENSO_SECRETS_KEY, and each decides
+   * whether the text is a key: one rule for both, or one calls damaged what the other uses. Around
+   * the key there may be whitespace (as JavaScript knows it, a byte order mark and a non-breaking
+   * space included) and control characters up to U+0020. The key is base64url with up to two `=`,
+   * and 32 bytes. The app's `decodeKey` follows the same rule, and
+   * test/fixtures/local-secrets/key-texts.json holds both to it. */
+  static byte[] decodeKey(String text) {
+    int start = 0;
+    int end = text.length();
+    while (start < end && isAroundKey(text.charAt(start))) {
+      start++;
+    }
+    while (end > start && isAroundKey(text.charAt(end - 1))) {
+      end--;
+    }
+    var matcher = KEY_TEXT.matcher(text.substring(start, end));
+    if (!matcher.matches()) {
+      throw new IllegalArgumentException("The secrets key is not valid base64url.");
+    }
     byte[] bytes;
     try {
-      bytes = Base64.getUrlDecoder().decode(base64url.trim());
+      // Without the padding: the decoder takes only the exact number of `=`.
+      bytes = Base64.getUrlDecoder().decode(matcher.group(1));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException("The secrets key is not valid base64url.");
     }
@@ -170,6 +205,20 @@ final class LocalSecretStore {
       throw new IllegalArgumentException("The secrets key must be 32 bytes.");
     }
     return bytes;
+  }
+
+  private static boolean isAroundKey(char c) {
+    // Control characters and the space, then the other characters of JavaScript's `\s`.
+    return c <= ' '
+        || c == 0x00a0
+        || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202f
+        || c == 0x205f
+        || c == 0x3000
+        || c == 0xfeff;
   }
 
   static String encodeKey(byte[] key) {
@@ -182,6 +231,38 @@ final class LocalSecretStore {
       return HexFormat.of().formatHex(digest, 0, 8);
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Fails with NOT_FOUND when there is no file at all, before taking the key or the lock: taking
+   * the lock would create the file's directory just to say that nothing is there.
+   */
+  private void requireFile(String name) throws IOException {
+    if (readRoot() == null) {
+      throw notFound(name);
+    }
+  }
+
+  /**
+   * Removes the temporary files a killed writer left. Called holding the lock; a failure is only
+   * logged, being no reason to fail a write.
+   */
+  private void removeOldTemporaryFiles() {
+    var name = file.getFileName().toString();
+    // The wall clock, as the files' times are: the injected one only dates the secrets.
+    var oldest = Instant.now().minus(TEMPORARY_MAX_AGE);
+    try (var beside = Files.newDirectoryStream(file.toAbsolutePath().getParent())) {
+      for (var other : beside) {
+        var otherName = other.getFileName().toString();
+        if (otherName.startsWith(name)
+            && TEMPORARY_SUFFIX.matcher(otherName.substring(name.length())).matches()
+            && Files.getLastModifiedTime(other).toInstant().isBefore(oldest)) {
+          Files.deleteIfExists(other);
+        }
+      }
+    } catch (IOException | DirectoryIteratorException e) {
+      LOGGER.warn("Could not remove temporary files beside {}: {}", file, e.toString());
     }
   }
 
@@ -198,8 +279,11 @@ final class LocalSecretStore {
     if (parent != null) {
       Files.createDirectories(parent);
     }
-    withLock(
-        () -> {
+    SecretsLockFile.run(
+        file.resolveSibling(file.getFileName() + ".lock"),
+        lockFiles,
+        hold -> {
+          removeOldTemporaryFiles();
           var now =
               DateTimeFormatter.ISO_INSTANT.format(clock.instant().truncatedTo(ChronoUnit.SECONDS));
           var root = readRoot();
@@ -220,61 +304,31 @@ final class LocalSecretStore {
             root.put("keyCreated", now);
           }
           mutation.apply(root, now);
-          var tmp = file.resolveSibling(file.getFileName() + ".tmp");
+          // A name of its own: a writer that was taken over must not write into its successor's.
+          var tmp = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
           try {
             Files.write(
                 tmp,
                 (MAPPER.writer(PRINTER).writeValueAsString(root) + "\n")
                     .getBytes(StandardCharsets.UTF_8));
+            hold.check();
             try {
               Files.move(
                   tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
+              hold.check();
               Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-          } finally {
-            Files.deleteIfExists(tmp);
+          } catch (IOException | RuntimeException e) {
+            // Kept beside the failure, rather than in its place.
+            try {
+              Files.deleteIfExists(tmp);
+            } catch (IOException cleanUp) {
+              e.addSuppressed(cleanUp);
+            }
+            throw e;
           }
         });
-  }
-
-  private interface IoAction {
-    void run() throws IOException;
-  }
-
-  private void withLock(IoAction action) throws IOException {
-    var lock = file.resolveSibling(file.getFileName() + ".lock");
-    var deadline = System.nanoTime() + Duration.ofMillis(LOCK_TIMEOUT_MILLIS).toNanos();
-    while (true) {
-      try {
-        Files.createFile(lock);
-        break;
-      } catch (FileAlreadyExistsException e) {
-        try {
-          var age = Instant.now().toEpochMilli() - Files.getLastModifiedTime(lock).toMillis();
-          if (age > STALE_LOCK_MILLIS) {
-            Files.deleteIfExists(lock);
-            continue;
-          }
-        } catch (NoSuchFileException gone) {
-          continue;
-        }
-        if (System.nanoTime() > deadline) {
-          throw new IOException("Timed out waiting for " + lock);
-        }
-        try {
-          Thread.sleep(LOCK_RETRY_MILLIS);
-        } catch (InterruptedException ie) {
-          Thread.currentThread().interrupt();
-          throw new IOException("Interrupted waiting for " + lock, ie);
-        }
-      }
-    }
-    try {
-      action.run();
-    } finally {
-      Files.deleteIfExists(lock);
-    }
   }
 
   /** Reads the file, or returns null when it does not exist. Refuses a newer version. */
@@ -285,13 +339,21 @@ final class LocalSecretStore {
     } catch (NoSuchFileException e) {
       return null;
     }
-    if (!(MAPPER.readTree(bytes) instanceof ObjectNode root)) {
-      throw new IOException("The local secrets file is not a JSON object.");
+    JsonNode parsed;
+    try {
+      parsed = MAPPER.readTree(bytes);
+    } catch (IOException e) {
+      // Not the parser's message, and no cause: it quotes the file, which may hold anything (a
+      // wrong ENSO_SECRETS_FILE).
+      throw new IOException("The secrets file is not valid JSON: " + file);
+    }
+    if (!(parsed instanceof ObjectNode root)) {
+      throw new IOException("The local secrets file is not a JSON object: " + file);
     }
     if (root.path("version").asInt(VERSION) > VERSION) {
       throw new LocalSecretException(
           LocalSecretException.Kind.NEWER_VERSION,
-          "The local secrets file was written by a newer version of Enso.");
+          "The local secrets file was written by a newer version of Enso: " + file);
     }
     return root;
   }

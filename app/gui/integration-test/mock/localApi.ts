@@ -171,6 +171,28 @@ export async function mockLocalApi(page: Page) {
     events: [] as { seq: number; event: string; data: Record<string, unknown> }[],
   }
 
+  /**
+   * The local secrets, as the shim serves them: names and times, never a value. The key's IPC
+   * calls (`window.api.secrets`, which a spec opts into with `secretsApi`) reach this through
+   * `/api/mock-secrets/`.
+   */
+  const secrets = {
+    names: [] as string[],
+    /** There is no key for the secrets listed above. */
+    keyMissing: false,
+    /**
+     * When the key was made; set it back a year for the old-key reminder. The page's clock is
+     * fixed in 2045 (`mockDate`), so this is a new key to it.
+     */
+    keyCreated: '2045-01-01T00:00:00Z',
+    /** The keychain cannot be read, until **Try again**. */
+    keychainUnavailable: false,
+    /** The keychain's item for the key is not a key, until a reset. */
+    keyDamaged: false,
+    /** The state for a key that is no use while `ENSO_SECRETS_KEY` is set. */
+    variableState: undefined as 'invalidVariable' | 'wrongVariable' | undefined,
+  }
+
   /** The mocked spare engine. */
   const spareEngine = {
     /** Each `engine/setSpare` the GUI sent, oldest first. */
@@ -676,6 +698,47 @@ export async function mockLocalApi(page: Page) {
       }
       return toJSONRPCResult(null)
     })
+    await projectServiceRoute('secrets/list', () =>
+      toJSONRPCResult(
+        [...secrets.names]
+          .sort()
+          .map((name) => ({ name, created: secrets.keyCreated, updated: secrets.keyCreated })),
+      ),
+    )
+    await projectServiceRoute('secrets/create', (params) => {
+      const name = String(params.name)
+      if (secrets.names.includes(name)) {
+        return toJSONRPCError(`A secret with the name "${name}" already exists.`)
+      }
+      secrets.names.push(name)
+      return toJSONRPCResult(null)
+    })
+    await projectServiceRoute('secrets/update', () => toJSONRPCResult(null))
+    await projectServiceRoute('secrets/delete', (params) => {
+      secrets.names = secrets.names.filter((name) => name !== params.name)
+      return toJSONRPCResult(null)
+    })
+    await projectServiceRoute('secrets/status', () => {
+      const state =
+        secrets.keychainUnavailable ? { state: 'unavailable' }
+        : secrets.keyDamaged ? { state: 'damaged' }
+        : secrets.variableState != null ? { state: secrets.variableState }
+        : secrets.names.length === 0 ? { state: 'empty' }
+        : secrets.keyMissing ? { state: 'missing' }
+        : { state: 'ready', keyCreated: secrets.keyCreated }
+      return toJSONRPCResult({ ...state, keyFromEnvironment: secrets.variableState != null })
+    })
+    await page.route('/api/mock-secrets/*', async (route, request) => {
+      const action = request.url().split('/').at(-1)
+      if (action === 'rotate') secrets.keyCreated = String(request.postData())
+      if (action === 'retry') secrets.keychainUnavailable = false
+      if (action === 'reset') {
+        secrets.names = []
+        secrets.keyDamaged = false
+      }
+      return route.fulfill({ status: 200 })
+    })
+
     await projectServiceRoute('labels/list', () => toJSONRPCResult(labels))
     await projectServiceRoute('labels/create', (params) => {
       const value = String(params.value)
@@ -1281,6 +1344,8 @@ data: ${JSON.stringify(data)}
     /** The mocked bundled samples: change them in `setupApi.local`, before the page loads. */
     samples,
     spareEngine,
+    /** The mocked local secrets: change them in `setupApi.local`, before the page loads. */
+    secrets,
     /** The paths in the Recent list, newest first, whether or not a project is still there. */
     recentProjectPaths: () => recentProjects.map((entry) => entry.path),
   } as const

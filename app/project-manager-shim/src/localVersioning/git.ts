@@ -49,8 +49,9 @@ export function resetGitCache(): void {
 
 /**
  * Inherited variables that would point git at another repository, index or object store (set, for
- * example, when the IDE is started from a git hook or an editor's terminal). They are never passed
- * on; a caller that needs one (`exportAt`'s `GIT_INDEX_FILE`) passes it in `options.env`.
+ * example, when the IDE is started from a git hook or an editor's terminal), or change what our
+ * pathspecs match. They are never passed on; a caller that needs one (`exportAt`'s
+ * `GIT_INDEX_FILE`) passes it in `options.env`.
  */
 const REPOSITORY_VARIABLES: readonly string[] = [
   'GIT_DIR',
@@ -61,6 +62,11 @@ const REPOSITORY_VARIABLES: readonly string[] = [
   'GIT_COMMON_DIR',
   'GIT_NAMESPACE',
   'GIT_PREFIX',
+  // `icase` would make a project's path match a sibling's; the others break `:(exclude,literal)`.
+  'GIT_LITERAL_PATHSPECS',
+  'GIT_GLOB_PATHSPECS',
+  'GIT_NOGLOB_PATHSPECS',
+  'GIT_ICASE_PATHSPECS',
 ]
 
 /** `process.env` without {@link REPOSITORY_VARIABLES}. */
@@ -70,6 +76,17 @@ function inheritedEnvironment(): NodeJS.ProcessEnv {
   return env
 }
 
+/**
+ * Configuration every call gets, over the user's: paths as they are, and nothing done inside a
+ * submodule (`submodule.recurse` makes `restore` overwrite uncommitted files in one).
+ */
+const ALWAYS_CONFIGURED: readonly string[] = [
+  '-c',
+  'core.quotepath=false',
+  '-c',
+  'submodule.recurse=false',
+]
+
 /** The tail of the work queued for each queue key; entries are removed once the queue drains. */
 const queues = new Map<string, Promise<unknown>>()
 
@@ -78,7 +95,7 @@ const queues = new Map<string, Promise<unknown>>()
  * has finished. The queue orders single calls only; `LocalVersioning` holds its own lock
  * around each operation's sequence of calls.
  *
- * Adds `-c core.quotepath=false`, `GIT_TERMINAL_PROMPT=0` (never prompt for credentials) and
+ * Adds {@link ALWAYS_CONFIGURED}, `GIT_TERMINAL_PROMPT=0` (never prompt for credentials) and
  * `GIT_OPTIONAL_LOCKS=0`, so read-only commands such as `status` never take the index lock just to
  * refresh it, racing the user's own git (commands that change the index take it regardless).
  * Inherited {@link REPOSITORY_VARIABLES} are dropped. The queue key defaults to `cwd`. Git runs
@@ -93,13 +110,15 @@ export async function runGit(
     readonly input?: string
     /** Extra environment variables, e.g. `GIT_INDEX_FILE`. */
     readonly env?: Readonly<Record<string, string>>
+    /** For file content, and names passed back to git: `latin1` keeps every byte. */
+    readonly encoding?: 'latin1'
   },
 ): Promise<string> {
   const git = await findGit()
   if (git == null) throw new GitUnavailableError()
   const key = options?.queueKey ?? cwd
   const execute = async () => {
-    const { stdout } = await runCommand(git, ['-c', 'core.quotepath=false', ...args], {
+    const { stdout } = await runCommand(git, [...ALWAYS_CONFIGURED, ...args], {
       cwd,
       env: {
         ...inheritedEnvironment(),
@@ -108,6 +127,7 @@ export async function runGit(
         ...options?.env,
       },
       ...(options?.input != null ? { input: options.input } : {}),
+      ...(options?.encoding != null ? { encoding: options.encoding } : {}),
     })
     return stdout
   }

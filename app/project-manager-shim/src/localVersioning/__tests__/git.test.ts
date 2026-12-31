@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import {
   findGit,
@@ -11,6 +12,8 @@ import {
   runGit,
 } from '../git.js'
 import { withTempRepo, writeFiles } from './testRepo.js'
+
+allowForRealIo()
 
 vi.mock('../../childProcess/runCommand.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../childProcess/runCommand.js')>()
@@ -125,7 +128,7 @@ describe('runGit', () => {
     await runGit('somewhere', ['status'], { env: { GIT_INDEX_FILE: 'idx' }, input: 'in' })
     const [command, args, options] = vi.mocked(runCommand).mock.calls[0]!
     expect(command).toEqual(expect.any(String))
-    expect(args).toEqual(['-c', 'core.quotepath=false', 'status'])
+    expect(args).toEqual(['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false', 'status'])
     expect(options?.cwd).toBe('somewhere')
     expect(options?.input).toBe('in')
     expect(options?.env?.GIT_TERMINAL_PROMPT).toBe('0')
@@ -143,6 +146,10 @@ describe('runGit', () => {
       'GIT_COMMON_DIR',
       'GIT_NAMESPACE',
       'GIT_PREFIX',
+      'GIT_LITERAL_PATHSPECS',
+      'GIT_GLOB_PATHSPECS',
+      'GIT_NOGLOB_PATHSPECS',
+      'GIT_ICASE_PATHSPECS',
     ]
     const saved = names.map((name) => [name, process.env[name]] as const)
     await findGit()

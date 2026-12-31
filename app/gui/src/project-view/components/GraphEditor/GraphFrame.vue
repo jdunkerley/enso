@@ -55,12 +55,6 @@ const project = useProjectStore()
 const { module } = useCurrentProject()
 const selection = useGraphSelection(true)
 const navigator = injectGraphNavigator(true)
-// Testing hook: an integration test makes the next frame fail to render once, to check that the
-// error boundary's "Try again" brings the graph back.
-if ((window as any)._mockFrameRenderError === true) {
-  ;(window as any)._mockFrameRenderError = false
-  throw new Error('A function frame failed to render (test).')
-}
 
 const layout = computed(() => props.openFrame.layout)
 const origin = computed(() => layout.value.rect.pos)
@@ -86,8 +80,10 @@ const notFound = computed(() => sample.value?.state === 'notFound')
 const failedCalls = computed(() => counts.value?.failedCalls ?? 0)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
-// An engine that refused the selections, or kept failing to take them, does not report them either.
-const notReportedReason = computed(() => project.executionContext.callSamplesNotReported)
+// An engine that refused this frame's selection, or kept failing to take it, does not report it.
+const notReportedReason = computed(() =>
+  project.executionContext.callsNotReported(props.openFrame.frame.lambdaId),
+)
 const totalCalls = computed(() => {
   const total = counts.value?.totalCalls
   return total != null && total > 0 ? total : undefined
@@ -164,7 +160,6 @@ const inputs = computed(() =>
       button,
       // The stem starts on the row's bottom edge, where the chip's edges start, above the button.
       stemTop: new Vec2(button.x, start.y),
-      band: layout.value.inputBands[index]!,
       // Where the pointer shows the button, as a component's port hover area and the approach zone
       // down to its button do: the chip's column in the row, its port band, the stem and the
       // button. Each is under its own chip only, so two chips' zones never overlap.
@@ -173,8 +168,8 @@ const inputs = computed(() =>
   }),
 )
 /**
- * The pointer in the scene, for the parameters' buttons and stubs: none while an edge is dragged or
- * the component browser is open, when a component shows neither.
+ * The pointer in the scene, for the parameters' buttons: none while an edge is dragged or the
+ * component browser is open, when a component shows none.
  */
 const pointer = computed(() =>
   graph.mouseEditedEdge != null || componentBrowserOpened.value ?
@@ -192,16 +187,6 @@ const activeInput = computed(() => {
       overButton.value
     : undefined
 })
-/**
- * The parameter whose port band the pointer is on: a stub of its edge is drawn under the pointer
- * (the suggested edge of a node's output port, `graph.suggestEdgeFromOutput`). A press there is a
- * press on the chip (the band is part of it, `FrameInputChip`): a drag draws the edge.
- */
-const bandSource = computed(() => {
-  const at = pointer.value
-  return at && inputs.value.find(({ band }) => band.contains(at))?.source
-})
-graph.suggestEdgeFromOutput(bandSource)
 function createFromParameter(source: AstId, index: number) {
   const button = layout.value.inputButtons[index]
   overButton.value = undefined

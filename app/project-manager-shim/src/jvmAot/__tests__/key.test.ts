@@ -3,7 +3,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { aotKey, enginePaths, isAppImageMount, isTranslocated, readJvmOptionsText } from '../key.js'
+
+allowForRealIo()
 
 const base = {
   appVersion: '2026.2.0',

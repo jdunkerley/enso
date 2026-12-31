@@ -1,10 +1,25 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { CommandError, runCommand } from '../runCommand.js'
+
+allowForRealIo()
 
 describe('runCommand', () => {
   test('collects stdout', async () => {
     const { stdout } = await runCommand(process.execPath, ['-e', 'process.stdout.write("hi")'])
     expect(stdout).toBe('hi')
+  })
+
+  test('output that is too long for a string is a rejection, not an uncaught exception', async () => {
+    const tooLong = new Error('Cannot create a string longer than 0x1fffffe8 characters')
+    const concat = vi.spyOn(Buffer, 'concat').mockImplementationOnce(() => {
+      throw tooLong
+    })
+    try {
+      await expect(runCommand(process.execPath, ['-e', ''])).rejects.toBe(tooLong)
+    } finally {
+      concat.mockRestore()
+    }
   })
 
   test('a non-zero exit throws a CommandError with the output', async () => {

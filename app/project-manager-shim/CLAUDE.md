@@ -239,6 +239,19 @@ Historically some advanced features (multi-engine, upgrade) deferred to the old
 Scala PM. Those paths now need to live here or be served by the language server
 directly — don't add Scala-PM back-references when extending this package.
 
+## Test time budgets
+
+The package has no vitest config, so a test gets 5 s and a hook 10 s, which real
+file and process work passes on a loaded machine (#1036). A test file that
+writes real files or starts real processes calls `allowForRealIo()`
+(`src/__tests__/timeBudget.ts`, 30 s per test and hook) before its tests;
+`spareEngine.test.ts` sets 60 s. Files of pure logic keep the default; do not
+raise the package's limit instead.
+
+The clocks that measure elapsed time (`SpareEngine`'s, the runner's
+`StartupClock`) are monotonic (`performance.now()`): the wall clock can step
+back.
+
 ## Tests that start engines
 
 Test files that start (fake) engines pass `firstPort` from
@@ -676,16 +689,35 @@ before `spawn`, at the child's `spawn` event) and `OpenedProject.close` around
 ## Local secrets (`src/localSecrets/`)
 
 `LocalSecrets` is the Node side of `~/.enso/secrets.json` (`ENSO_SECRETS_FILE`
-overrides), byte-for-byte compatible with the engine's Java `LocalSecretStore`.
-The format, crypto (AES-256-GCM, AAD = name), lock file (`<file>.lock`) and
-error kinds are specified in
+overrides), sharing the file with the engine's Java `LocalSecretStore` (the same
+layout, but not byte for byte: an empty `secrets` is `{}` here and `{ }` from
+Jackson). The format, crypto (AES-256-GCM, AAD = name), lock file
+(`<file>.lock`, `lockFile.ts`, Note [The Secrets Lock], which the Java
+`SecretsLockFile` mirrors) and error kinds are specified in
 `docs/superpowers/specs/2026-10-18-local-secrets-design.md`; the fixtures in
 `test/fixtures/local-secrets/` pin the compatibility in both directions.
 
 - It never returns a decrypted value. `readValueForTests` (in `crypto.ts`, not
   re-exported) is for tests only.
 - Writes take the in-process `serialised` queue and the cross-process lock file,
-  re-read inside the lock, and write `<file>.tmp` then rename.
+  re-read inside the lock, write a temporary file of their own
+  (`<file>.<uuid>.tmp`), check the lock is still theirs and rename it over the
+  file. Each write also removes temporary files a killed writer left (over 30 s
+  old; Reset removes all). Never quote the file's contents in an error: it
+  reaches the log and the GUI (`ENSO_SECRETS_FILE` may point at anything).
+- Reads take neither, except that a key that does not fit the file is read
+  again, with the file, in the queue: a rotation changes one and then the other.
+- The races are tested in `__tests__/interleavings.test.ts`, which holds a file
+  system call to fix the order.
+- With no key, `status` says `damaged` rather than `locked` (and writes and
+  reads that need the key fail `DAMAGED_KEY`) when the host's `isKeyDamaged`
+  says the keychain item is not a key. `reset(check)` runs `check` under the
+  lock, before anything is deleted; Electron refuses there when the key is not
+  lost (any more).
+- While `ENSO_SECRETS_KEY` is set (the host's `keyVariable`), a key that does
+  not work is `invalidVariable`, `wrongVariable` or, for an empty variable (the
+  key is the keychain's then), `emptyVariable`, never a state that offers a
+  reset, and the errors name the variable.
 - `rotate(oldKey, newKey)` (Electron main only) decrypts everything before
   writing anything, under one hold of the lock; a wrong old key is `WRONG_KEY`
   with the file untouched.
@@ -834,14 +866,15 @@ commit), never retried silently.
 
 ### How git is run
 
-`runGit` adds `-c core.quotepath=false`, `GIT_TERMINAL_PROMPT=0` and
-`GIT_OPTIONAL_LOCKS=0` (read-only commands such as `status` must not take the
-index lock just to refresh it; commands that change the index take it anyway),
-and drops inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
-`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
-`GIT_NAMESPACE` and `GIT_PREFIX` (a caller's own `env`, such as `exportAt`'s
-`GIT_INDEX_FILE`, still applies). `findGit` caches only a git it found, so
-installing git while the IDE runs needs no restart.
+`runGit` adds `-c core.quotepath=false`, `-c submodule.recurse=false`,
+`GIT_TERMINAL_PROMPT=0` and `GIT_OPTIONAL_LOCKS=0` (read-only commands such as
+`status` must not take the index lock just to refresh it; commands that change
+the index take it anyway), and drops inherited `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+`GIT_COMMON_DIR`, `GIT_NAMESPACE`, `GIT_PREFIX` and the `GIT_*_PATHSPECS`
+switches (which would change what a pathspec matches) (a caller's own `env`,
+such as `exportAt`'s `GIT_INDEX_FILE`, still applies). `findGit` caches only a
+git it found, so installing git while the IDE runs needs no restart.
 
 **Every path from data reaches git as a literal pathspec**: `literal(p)` gives
 `:(literal)<p>`, `excludeEnso(p)` gives `:(exclude,literal)<p>/.enso`, and
@@ -919,13 +952,83 @@ _How git is run_. A project at the repository root never follows trailers; as
 `git log -- .` lists every commit, its history starts at the commit that last
 added the root `package.yaml`.
 
+A move **out of** a repository (to another one, or to none) commits only the
+removal at the old path, in the old repository, if that is enabled:
+`Moved <name> out of the repository`, with an `Enso-Moved-Out: <old path>`
+trailer. The removal is made in a temporary index (`commitStaged`), not by
+`add`, so it is recorded when it was staged already and for files marked
+`assume-unchanged` or `skip-worktree`; a tracked `.enso` leaves with the
+project, and in a sparse checkout so do files that were never on disk. The files
+leave the real index whether or not there was anything to commit (a project that
+was never committed, say), so that the user's next commit cannot hold them.
+Nothing is committed where the project went (its next save does that), when
+something is still at the old path, or when the old path is a submodule.
+
+The new index is prepared while the move out holds git's own `index.lock`, and
+is renamed into place after `HEAD` has moved (`replaceIndex`): if the index is
+locked, nothing is recorded, and only that last rename can fail after the commit
+(the warning then says that the move was recorded).
+
+`log` and `status`'s `lastVersion` skip such a commit (`isMoveOut`): one with
+that trailer in which the project is not. A later save squashed into it
+therefore stays a version. A project at the repository root is never absent, so
+there the commit must only remove what is in a folder a trailer names.
+
 `fileAt`, `exportAt` and `restore` use the path the project had at the version,
 and resolve `<id>:<path>` (`cat-file -e`) before using it, so a missing path
 fails as such. A restore across a move replaces the current path's files with
 the old path's tree (`rm --cached`, `read-tree --prefix`, `restore --worktree`,
-`clean`). Every precondition is checked before the work tree or index changes;
-if a step still fails, the index is reset to `HEAD` for the project (no deletion
-stays staged).
+then `clean` of only the files the index had before). Every precondition is
+checked before the work tree or index changes; if a step still fails, the index
+is reset to `HEAD` for the project (no deletion stays staged).
+
+A restore that fails after `Saved before restore` is **not rolled back**: git
+writes what it can, so some files may be the chosen version's and others not.
+The index is reset to `HEAD`, when the last commit fails too. The error says
+that (or, when only the new version could not be saved, that the files are in
+place), and where the old state is: the version `Saved before restore`, or the
+latest version when there was nothing new to save.
+
+### A restore never loses a file
+
+When a restore cannot be sure that a file is saved in a version, it refuses,
+naming the file, before anything is committed or changed (`checkRestore`).
+
+- `Saved before restore` is not sure to keep a file git ignores, one in a
+  repository inside the project (submodules included), one marked
+  `assume-unchanged` or `skip-worktree`, or one whose name is not UTF-8 (git's
+  answer comes back as text, and the restore commit would rename it). Writing
+  over or removing such a file refuses the restore.
+- The one exception: a regular file that already holds what the version has for
+  it, so nothing is lost. Its raw bytes are the version's
+  (`hash-object --no-filters`, one process for all of them), or, where they
+  differ, what git would check out (`cat-file --filters`, as with a CRLF
+  checkout; one process each, so above `MAX_FILTERED_COMPARISONS` they all
+  refuse, as does a file above `MAX_COMPARED_BYTES`).
+- Nothing is created, changed or removed through a junction, which lies outside
+  the project (a junction is a folder to Git for Windows and a symbolic link is
+  a file, so the check asks git). The message names the link and says to take it
+  out of the project. Where the files behind one are already as the version has
+  them, the junction is left out of the work tree step (`keptLinks`), so git
+  writes nothing through it, and `matchIndexSpelling` renames nothing behind it.
+
+`add` can leave a change out without saying so (a file outside a sparse
+checkout), so after `Saved before restore` a `status` must find nothing left in
+the project (submodule contents aside), or the restore stops there.
+
+Two things keep the restore itself to what was checked:
+
+- Neither route cleans the whole project (`removeLeftOvers`): the restored
+  `.gitignore` may no longer ignore a file that no version holds. `clean` is
+  never given a gitlink, which would empty the folder, and the emptied-folder
+  sweep stops at a link (`rmdir` removes a junction whatever its target holds).
+- `Restored version from …` is committed from the index alone (`commitStaged`),
+  which holds the version's tree: `add -A` would take files that the restored
+  `.gitignore` no longer ignores. Such a file stays untracked, and the next save
+  adds it.
+
+`runGit` sets `submodule.recurse=false` over the user's configuration: with it,
+`restore --worktree` writes inside submodules.
 
 ### Renames by case only
 
@@ -941,10 +1044,10 @@ new one as an alias (`will not add file alias`). So (#641):
   so `add -A` adds them under the disk's spelling, then `add -f`s those
   spellings (they were tracked, so one an ignore rule matches stays tracked);
   and when the index then stages a file of `HEAD` under another case (two staged
-  names that differ only in case, `hasCaseAliases`), it commits through a
-  temporary index (`HEAD` plus the index's entries for the paths,
-  `commitStaged`) instead of `git commit -- <paths>`. A change the user staged
-  elsewhere is still left out.
+  names that differ only in case, `hasCaseAliases`), it commits with
+  `commitStaged` instead of `git commit -- <paths>`. A folder of another case
+  where a file was is not a rename: `add -f` would take all that is in it. A
+  change the user staged elsewhere is still left out.
 - `restore` (and `replaceAsVersion`'s put-back) restores the index, then the
   work tree (`restoreInPlace`), never `--staged --worktree` in one step: that
   wrote the renamed file under its old name and then deleted it as the new name,
@@ -957,11 +1060,10 @@ new one as an alias (`will not add file alias`). So (#641):
   the index is reset to `HEAD` for the project, so no half-restore stays staged.
   `clean`'s paths go in batches of at most 24,000 characters (it has no
   `--pathspec-from-file`).
-- Names are compared by one folding (`foldCase`, lower case): narrower than
-  NTFS's or APFS's, so a name it misses is at worst not matched, never matched
-  to another file; where several entries fold alike, the one the path opens
-  (same `dev`/`ino`) is taken. No Unicode normalisation (macOS NFD names are not
-  matched, which is safe).
+- Names are compared by one folding (`foldCase`, lower case), which is no file
+  system's own rule (see its comment); where several entries fold alike, the one
+  the path opens (same `dev`/`ino`) is taken. No Unicode normalisation (macOS
+  NFD names are not matched, which is safe).
 - The samples' update (`changedBundleFiles`) names a bundle file by the spelling
   it has on disk, so the check for changed files outside the saved version
   matches it to the file git tracks, and `replaceInPlace` renames a folder kept
@@ -976,15 +1078,26 @@ new one as an alias (`will not add file alias`). So (#641):
   repository's lock until it ends, so later operations on that repository wait
   for it. That is the accepted cost.
 - IDE commits and notes are automatic snapshots, so the user's configuration for
-  hand-written commits never applies: `--no-verify` (skips `pre-commit` and
-  `commit-msg`), `-c core.hooksPath=<null device>` (no hook at all runs,
-  `post-commit` and auto-push hooks included) and `-c commit.gpgsign=false` (no
-  signing prompt).
+  hand-written commits never applies: `-c commit.cleanup=whitespace` (a line
+  starting with `#` stays), `--no-verify` (skips `pre-commit` and `commit-msg`),
+  `-c core.hooksPath=<null device>` (no hook at all runs, `post-commit` and
+  auto-push hooks included) and `-c commit.gpgsign=false` (no signing prompt).
 - A merge, rebase, cherry-pick, revert or bisect in progress blocks versioning
   (`blocked` in `status`; `commit` rejects). One `git rev-parse --git-path …`
   call finds every state's file.
 - `commit` skips paths with nothing tracked (no `HEAD`, not staged) and no
   changes on disk.
+- `commitStaged` commits from the index through a temporary one, without
+  `git commit`. It takes renames by case, a deleted file whose name is now a
+  folder's (which `git commit -- <paths>` rejects), moves out and restored
+  versions. It reads `HEAD` once, builds the commit with `commit-tree` on it and
+  moves `HEAD` with `update-ref` only if it is still there, so a commit the user
+  makes meanwhile is never undone; no gc starts (on the temporary index it could
+  prune what only the real one holds). The message is cleaned by `stripspace`
+  and the reflog reads `commit: <subject>`, as after `git commit`. Index entries
+  go from one git call to the next as bytes (`indexRunner`), so a name that is
+  not UTF-8 stays as it is.
+- The git options used need git 2.26 or newer (`--pathspec-from-file`).
 - `exportAt` creates the target's parent if needed and claims the target with a
   non-recursive `mkdir` (an existing directory is rejected, never used or
   removed).
@@ -1007,8 +1120,6 @@ at the first failure, not the ones after it.
 
 ### Known limitations
 
-- Moving a project out of its repository (or to another repository) leaves the
-  old path's removal uncommitted.
 - Deleting a project, or moving a folder that contains projects, leaves the
   removal uncommitted too; it shows in the user's `git status`.
 - A restore across a move is refused when the repository tracks the project's
@@ -1020,18 +1131,15 @@ at the first failure, not the ones after it.
 - A project at the repository root can only be restored to a version recorded at
   `.` (which, as it never follows moves, is every version it lists); a version
   from another path is refused, never restored over the whole repository.
-- `restore --worktree` can overwrite a file that is now ignored but was tracked
-  in the old version; "Saved before restore" does not capture it, as it commits
-  only tracked and unignored files.
 - The root-project history cut (`--diff-filter=A` on `package.yaml`) misses a
   `package.yaml` added by a merge commit; the whole history is then listed.
 - At a move boundary `log` follows first parents only (`<move commit>^`): a move
   recorded in a merge commit follows its first parent.
-- If a cross-move restore fails after its `restore --worktree` step, the index
-  is reset but the work tree may hold part of the old version; `HEAD` (the
-  `Saved before restore` commit) still has everything. Any restore that fails
-  after that commit says so:
-  `Restoring failed; your work was saved as the version 'Saved before restore' and can be restored from the list. (<git's message>)`.
+- Not handled (#1039, awaiting a decision): a restore can bring back an older
+  `.gitignore`, and the next save then commits a file it no longer ignores;
+  contents staged and then edited again are not in any version; conflict markers
+  left by `git stash apply` are saved, and the conflict marked resolved; an edit
+  made while a restore runs can be overwritten.
 
 ## Engine logs (`src/engineLogs/`)
 

@@ -93,6 +93,10 @@ clean_line() {
   esac
 }
 
+# JLine's native library is in component/, not in its jar. Without it the REPL
+# gets no real terminal. The options below may override this.
+set -- "$@" "-Dlibrary.jline.path=$COMP_PATH"
+
 # The package's jvm.options (engine/runner JvmOptions.java): one JVM option per
 # line, blank lines and # comments skipped. It starts with the fixed options.
 if [ -f "$ENGINE_ROOT/jvm.options" ]; then

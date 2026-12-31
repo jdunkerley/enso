@@ -4,9 +4,9 @@
  * initializes a Language Server session and creates an execution context (#593).
  */
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { effectScope, type EffectScope } from 'vue'
+import { effectScope, watchEffect, type EffectScope } from 'vue'
 import { YjsChannel } from 'ydoc-channel'
-import { DistributedProject } from 'ydoc-shared/yjsModel'
+import { DistributedProject, type ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
 /** A ydoc server session: its index doc, marked with its id, and the requests it was sent. */
@@ -83,7 +83,7 @@ vi.mock('$/providers/openedProjects', () => ({
 vi.mock('$/providers/text', () => ({ useText: () => ({ getText: (key: string) => key }) }))
 
 import { createProjectNameStore } from '../../projectNames'
-import { createProjectStore } from '../project'
+import { createProjectStore, type ProjectStore } from '../project'
 
 const scopes: EffectScope[] = []
 afterEach(() => {
@@ -91,11 +91,12 @@ afterEach(() => {
   mocks.reconnectProject.mockReset()
 })
 
-function openStore() {
+/** Make a project store in a scope of its own; `use` runs there too. */
+function openStore(use: (store: ProjectStore) => void = () => {}) {
   const scope = effectScope()
   scopes.push(scope)
-  scope.run(() =>
-    createProjectStore(
+  scope.run(() => {
+    const store = createProjectStore(
       {
         projectId: 'project' as never,
         projectAssetId: 'project-asset' as never,
@@ -106,8 +107,9 @@ function openStore() {
         projectDisplayedName: () => 'Project',
         projectInitialName: 'Project',
       }),
-    ),
-  )
+    )
+    use(store)
+  })
   return scope
 }
 
@@ -177,4 +179,26 @@ describe('a project store whose ydoc server session is replaced', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(mocks.reconnectProject).not.toHaveBeenCalled()
   })
+})
+
+test('an expression evaluated in an effect before the visualization document has arrived is evaluated when it has', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const session = fakeSession('first')
+  mocks.current = session
+  const evaluations: unknown[] = []
+  openStore((store) =>
+    watchEffect(
+      () =>
+        void store
+          .executeExpression('00000000-0000-0000-0000-0000000000bb' as ExternalId, '1 + 1')
+          .then((result) => evaluations.push(result)),
+    ),
+  )
+  await vi.waitFor(() => expect(evaluations).toEqual([null]))
+
+  new DistributedProject(session.doc).adoptVisualizationsDoc(new Y.Doc())
+  const slots = () =>
+    new DistributedProject(mocks.docs.at(-1)!).visualizationsDoc?.getMap('slots').size
+  await vi.waitFor(() => expect(slots()).toBe(1))
+  warn.mockRestore()
 })

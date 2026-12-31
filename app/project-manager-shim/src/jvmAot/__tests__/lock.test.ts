@@ -3,7 +3,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { acquireTrainingLock, STALE_LOCK_MS, STALE_TAKEOVER_MS } from '../lock.js'
+
+allowForRealIo()
 
 test('one holder at a time; a dead holder is taken over', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aot-lock-'))

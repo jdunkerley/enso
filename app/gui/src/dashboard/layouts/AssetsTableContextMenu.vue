@@ -76,6 +76,8 @@ function doDeleteAll() {
     firstKey != null ? (assetItems.getAsset(firstKey)?.title ?? '(unknown)') : '(unknown)'
   modals.closeAll()
   modals.open(ConfirmDeleteModal, {
+    // The local drive deletes the files; there is no trash.
+    losesData: true,
     actionText:
       selectedIds.length === 1 ?
         getText('deleteSelectedAssetActionText', soleAssetName)

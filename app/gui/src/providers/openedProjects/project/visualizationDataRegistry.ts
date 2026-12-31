@@ -1,5 +1,5 @@
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
-import { reactive } from 'vue'
+import { reactive, toRaw } from 'vue'
 import type {
   ExpressionUpdatePayload,
   MethodCall,
@@ -77,6 +77,10 @@ export class VisualizationDataRegistry {
    * Skips `inFrame` slots: those are one-shot `executeExpression` requests
    * whose response the caller awaits directly via the slot, with no need to
    * cache by `visualizationId`.
+   *
+   * It runs whenever a slot is written, so also inside whatever effect or computed writes one (the
+   * component browser's preview): it reads the values untracked, or the answer to any slot would
+   * run that effect again.
    */
   private recompute() {
     const vis = this.vis
@@ -101,13 +105,13 @@ export class VisualizationDataRegistry {
     }
 
     // Drop entries for vis ids no longer present in any slot.
-    for (const key of Array.from(this.visualizationValues.keys())) {
+    for (const key of Array.from(toRaw(this.visualizationValues).keys())) {
       if (!latest.has(key)) this.visualizationValues.delete(key)
     }
   }
 
   private commit(visId: Uuid, view: VisualizationSlotView) {
-    const current = this.visualizationValues.get(visId)
+    const current = toRaw(this.visualizationValues).get(visId)
     if (view.status === 'ready') {
       const bytes = view.response
       if (bytes == null) return

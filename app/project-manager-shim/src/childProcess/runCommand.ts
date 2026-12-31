@@ -30,12 +30,22 @@ export class CommandError extends Error {
 
 /**
  * Run `command` with `args` (no shell) and collect its output.
- * @throws {CommandError} when it exits non-zero; an `Error` when it cannot be spawned.
+ * @throws {CommandError} when it exits non-zero; an `Error` when it cannot be spawned, or its output
+ *   is too long for a string.
  */
 export function runCommand(
   command: string,
   args: readonly string[],
-  options?: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv; readonly input?: string },
+  options?: {
+    readonly cwd?: string
+    readonly env?: NodeJS.ProcessEnv
+    readonly input?: string
+    /**
+     * How `input` is encoded and standard output decoded (UTF-8 by default); `latin1` keeps every
+     * byte, so names read from one command reach the next as they are.
+     */
+    readonly encoding?: 'latin1'
+  },
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = childProcess.spawn(command, args as string[], {
@@ -57,7 +67,7 @@ export function runCommand(
     })
 
     if (options?.input) {
-      child.stdin.write(options.input)
+      child.stdin.write(options.input, options.encoding ?? 'utf8')
     }
 
     // Always close stdin (even with no input, so children reading to EOF don't hang)
@@ -73,8 +83,16 @@ export function runCommand(
     })
 
     child.on('close', (code) => {
-      const stdout = Buffer.concat(stdoutChunks).toString('utf8')
-      const stderr = Buffer.concat(stderrChunks).toString('utf8')
+      let stdout: string
+      let stderr: string
+      try {
+        stdout = Buffer.concat(stdoutChunks).toString(options?.encoding ?? 'utf8')
+        stderr = Buffer.concat(stderrChunks).toString('utf8')
+      } catch (error) {
+        // Output too long for a string (512 MiB): thrown here, it would be an uncaught exception.
+        reject(error as Error)
+        return
+      }
 
       if (code === 0) {
         resolve({ stdout, stderr })

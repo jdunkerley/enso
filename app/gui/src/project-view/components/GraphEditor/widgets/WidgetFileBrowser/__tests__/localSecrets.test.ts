@@ -11,6 +11,7 @@ import { useText } from '$/providers/text'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import {
   useBrowserTypeInfo,
+  useCurrentPath,
   useSetPath,
   withBrowserItems,
   type BrowserItem,
@@ -18,10 +19,13 @@ import {
 import { widgetDefinition as selectionWidget } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
 import type { CustomDropdownItem } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
 import { Ast } from '@/util/ast'
+import type { MethodPointer } from '@/util/methodPointer'
+import { ProjectPath } from '@/util/projectPath'
+import type { Identifier, QualifiedName } from '@/util/qualifiedName'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { computed, defineComponent, h, type ComputedRef } from 'vue'
+import { computed, defineComponent, h, ref, type ComputedRef } from 'vue'
 import { useLocalSecretItems } from '../localSecrets'
 
 const fake = vi.hoisted(() => ({
@@ -29,7 +33,10 @@ const fake = vi.hoisted(() => ({
   names: [] as string[],
   listSecrets: vi.fn(),
   createSecret: vi.fn(),
+  show: vi.fn(),
 }))
+
+vi.mock('$/providers/toasts', () => ({ useToasts: () => ({ show: fake.show }) }))
 
 vi.mock('$/providers/backends', async () => {
   const { mockBackends } = await import('$/utils/testing/mountWithProviders')
@@ -51,6 +58,7 @@ beforeEach(() => {
   fake.names = ['db', 'warehouse']
   fake.listSecrets.mockReset()
   fake.createSecret.mockReset()
+  fake.show.mockReset()
   fake.listSecrets.mockImplementation(() =>
     Promise.resolve(
       fake.names.map((name) => ({ name, id: `local:${name}`, path: `secret://${name}` })),
@@ -92,7 +100,8 @@ async function mountItems(kind: 'Secret_Browse' | 'File_Browse') {
     codes.push((update.portUpdate as { value: Ast.Expression }).value.code())
   }
   let items!: ComputedRef<CustomDropdownItem[]>
-  const Host = defineComponent({
+  const shown = ref(true)
+  const Items = defineComponent({
     setup() {
       const typeInfo = useBrowserTypeInfo({
         reprType: undefined,
@@ -102,12 +111,33 @@ async function mountItems(kind: 'Secret_Browse' | 'File_Browse') {
         typeInfo.value.types.secret ? 'secret' : 'file',
       )
       items = useLocalSecretItems({ dialogKind, setPath })
-      return () => h(ModalHost)
+      return () => null
     },
   })
-  await mountWithProviders(Host)
+  // The dialog is the app's, so it outlives the widget that opened it.
+  await mountWithProviders(() => h('div', [shown.value ? h(Items) : null, h(ModalHost)]))
   await flushPromises()
-  return { items, codes }
+  const unmountItems = async () => {
+    shown.value = false
+    await flushPromises()
+  }
+  return { items, codes, unmountItems }
+}
+
+/** Fill in the New secret dialog and press Create. */
+async function createInDialog(name: string) {
+  const user = userEvent.setup()
+  const dialogInput = (text: string) =>
+    document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
+  await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
+  await user.type(dialogInput(getText('secretNamePlaceholder'))!, name)
+  await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
+  await user.click(
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
+      (b) => b.textContent.trim() === getText('create'),
+    )!,
+  )
+  await flushPromises()
 }
 
 const labels = (items: readonly CustomDropdownItem[]) => items.map((item) => item.label)
@@ -117,12 +147,23 @@ const click = (items: readonly CustomDropdownItem[], label: string) =>
 describe('useLocalSecretItems', () => {
   test("a Secret_Browse argument's dropdown lists the local secrets and New secret…", async () => {
     const { items } = await mountItems('Secret_Browse')
-    expect(labels(items.value)).toEqual(['db', 'warehouse', getText('datalinkNewSecret')])
+    expect(labels(items.value)).toEqual(['db', 'warehouse', getText('newSecretItem')])
     expect(items.value.at(-1)!.icon).toBe('key_add')
     // The items give the argument a dropdown, which a secret-only argument had none of before.
     const input = withBrowserItems(WidgetInput.FromAst(Ast.parseExpression('x')!), items.value)
     expect(selectionWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)).toBe(
       Score.Perfect,
+    )
+  })
+
+  test('a list that cannot be read says why, beside New secret…, and can be tried again', async () => {
+    fake.listSecrets.mockRejectedValueOnce(new Error('unreadable file'))
+    const { items } = await mountItems('Secret_Browse')
+    const failure = getText('secretsLoadFailed', 'unreadable file')
+    await vi.waitFor(() => expect(labels(items.value)).toEqual([failure, getText('newSecretItem')]))
+    click(items.value, failure)
+    await vi.waitFor(() =>
+      expect(labels(items.value)).toEqual(['db', 'warehouse', getText('newSecretItem')]),
     )
   })
 
@@ -134,19 +175,8 @@ describe('useLocalSecretItems', () => {
 
   test('New secret… creates through the backend, then sets its path', async () => {
     const { items, codes } = await mountItems('Secret_Browse')
-    click(items.value, getText('datalinkNewSecret'))
-    const user = userEvent.setup()
-    const dialogInput = (text: string) =>
-      document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
-    await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
-    await user.type(dialogInput(getText('secretNamePlaceholder'))!, 'fresh')
-    await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
-    await user.click(
-      [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
-        (b) => b.textContent.trim() === getText('create'),
-      )!,
-    )
-    await flushPromises()
+    click(items.value, getText('newSecretItem'))
+    await createInDialog('fresh')
     expect(fake.createSecret).toHaveBeenCalledExactlyOnceWith({
       name: 'fresh',
       value: 'v',
@@ -154,6 +184,55 @@ describe('useLocalSecretItems', () => {
     })
     await vi.waitFor(() => expect(codes).toEqual(["(Enso_Secret.get 'secret://fresh')"]))
     await vi.waitFor(() => expect(labels(items.value)).toContain('fresh'))
+  })
+
+  test('a failed create is reported even if the widget has gone meanwhile', async () => {
+    let fail!: (error: Error) => void
+    fake.createSecret.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    const { items, codes, unmountItems } = await mountItems('Secret_Browse')
+    click(items.value, getText('newSecretItem'))
+    await createInDialog('fresh')
+    await unmountItems()
+    fail(new Error('A secret with the name "fresh" already exists.'))
+    await vi.waitFor(() =>
+      expect(fake.show).toHaveBeenCalledExactlyOnceWith(
+        'A secret with the name "fresh" already exists.',
+        { type: 'error' },
+      ),
+    )
+    expect(codes).toEqual([])
+  })
+
+  test('choosing another secret replaces only the path of the one that is set', () => {
+    const base = 'Standard.Base' as QualifiedName
+    const secretGet: MethodPointer = {
+      module: ProjectPath.create(base, 'Enso_Cloud.Enso_Secret' as QualifiedName),
+      definedOnType: ProjectPath.create(
+        base,
+        'Enso_Cloud.Enso_Secret.Enso_Secret' as QualifiedName,
+      ),
+      name: 'get' as Identifier,
+    }
+    const argument = Ast.parseExpression("(Enso_Secret.get 'secret://db')")!
+    const call = Ast.unwrapGroups(argument) as Ast.App
+    const currentPath = useCurrentPath({
+      typeInfo: { types: { file: false, directory: false, secret: true }, rawPath: null },
+      input: argument,
+      getMethodPointer: (id) => (id === call.id ? secretGet : undefined),
+    })
+    const setPath = useSetPath({
+      currentPath,
+      preferRawPath: false,
+      portId: argument.id,
+      addMissingConstructorImports: () => true,
+    })
+    const update = setPath('secret', 'secret://warehouse', Ast.MutableModule.Transient())
+    expect((update.portUpdate as { value: Ast.Expression }).value.code()).toBe(
+      "'secret://warehouse'",
+    )
+    // The text literal is what is replaced, so the call around it stays as written.
+    expect(update.portUpdate.origin).toBe(call.argument.id)
+    expect(update.edit).toBeUndefined()
   })
 
   test('a file argument shows no secret items', async () => {
