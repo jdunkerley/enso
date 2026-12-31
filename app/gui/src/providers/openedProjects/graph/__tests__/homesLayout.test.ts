@@ -260,6 +260,123 @@ describe('edits by hand', () => {
     },
   )
 
+  /** Two lines in the function of `a`, neither with a saved place: `x`, and `aBody` under it. */
+  async function twoLines(positions: Parameters<typeof setupHomes>[0]) {
+    const ctx = await setup(positions)
+    ctx.module.edit((edit) => {
+      const text = ctx.module.source.text
+      edit.syncToCode(text.replace('item * 2', 'x = item * 4\n        item * 2'))
+      return Ok()
+    })
+    await ctx.settle()
+    await ctx.toggle('a', true)
+    const isX = ([, { pattern }]: [unknown, { pattern: Ast.Ast | undefined }]) =>
+      pattern?.code() === 'x'
+    const [x] = [...ctx.store.db.nodeIdToNode.entries()].find(isX)!
+    ctx.store.nodeBareSizes.set(x, ROW)
+    await ctx.settle()
+    const placeOf = () => ctx.store.db.nodeIdToNode.get(x)!.position
+    expect(placeOf().y).toBeLessThan(ctx.drawn('aBody').y)
+    return { ...ctx, x, placeOf }
+  }
+
+  test.each(['moved up beside the other for the first time', 'deleted'])(
+    'a line %s makes its frame lower: a node that would come back onto another stays',
+    async (how) => {
+      const ctx = await twoLines({ ...COLUMN, n: home(900, 0) })
+      const { store, nodeId, step } = ctx
+      const pushed = y(ctx, 'b')
+      const change = () =>
+        step(() =>
+          how === 'deleted' ?
+            store.deleteNodes([ctx.x])
+          : store.setNodePositions([[nodeId('aBody'), ctx.placeOf().add(new Vec2(200, 0))]]),
+        )
+      await change()
+      const back = y(ctx, 'b')
+      expect(back).toBeLessThan(pushed)
+      await ctx.undoStep()
+      ctx.store.nodeBareSizes.set(ctx.x, ROW)
+      await ctx.settle()
+      expect(y(ctx, 'b')).toBe(pushed)
+      // Put where `b` is going to come back to.
+      await ctx.move({ n: new Vec2(20, back) })
+      await change()
+      await pause(ctx)
+      expect(y(ctx, 'n')).toBe(back)
+      expect(Math.abs(y(ctx, 'b') - back)).toBeGreaterThanOrEqual(32)
+    },
+  )
+
+  test('a frame follows its handle, and a cancelled resize leaves nothing', async () => {
+    const ctx = await setup(COLUMN)
+    const { store, nodeId } = ctx
+    await ctx.toggle('a', true)
+    const [opened, saved] = [ctx.picture(), ctx.saved()]
+    const { width, height } = store.openFrames.get(nodeId('a'))!.layout.rect
+    store.setFrameDraftSize(nodeId('a'), { width, height: height + 300 })
+    await ctx.settle()
+    expect(y(ctx, 'b')).toBe(opened.b!.y + 300)
+    store.setFrameDraftSize(nodeId('a'), undefined)
+    await ctx.settle()
+    expect(ctx.picture()).toEqual(opened)
+    expect(ctx.saved()).toEqual(saved)
+  })
+
+  test('an input node is not pushed', async () => {
+    const ctx = await setup(COLUMN)
+    ctx.module.edit((edit) => {
+      edit.syncToCode(ctx.module.source.text.replace('main =', 'main q ='))
+      return Ok()
+    })
+    await ctx.settle()
+    const [input] = [...ctx.store.db.nodeIdToNode.entries()].find(
+      ([, node]) => node.type === 'input',
+    )!
+    ctx.store.nodeBareSizes.set(input, ROW)
+    await ctx.step(() => ctx.store.setNodePositions([[input, new Vec2(0, 50)]]))
+    await ctx.toggle('a', true)
+    expect(y(ctx, 'b')).toBeGreaterThan(100)
+    expect(ctx.store.db.nodeIdToNode.get(input)!.position).toEqual(new Vec2(0, 50))
+  })
+
+  test('a drag sees that something else moved the node by its home, not by its pushes', async () => {
+    const ctx = await setup(COLUMN)
+    const b = ctx.nodeId('b')
+    await ctx.toggle('a', true)
+    expect(ctx.store.savedPlaceOf(b)).toEqual(new Vec2(0, 100))
+    ctx.bodySize.a = new Vec2(160, 232)
+    await ctx.settle()
+    expect(ctx.store.savedPlaceOf(b)).toEqual(new Vec2(0, 100))
+    await ctx.remotely('b', (metadata) => metadata.set('position', home(0, 110)))
+    expect(ctx.store.savedPlaceOf(b)).toEqual(new Vec2(0, 110))
+  })
+
+  test('nodes placed automatically together get homes where they are drawn', async () => {
+    const ctx = await setup(COLUMN)
+    const { store, module } = ctx
+    await ctx.toggle('a', true)
+    const picture = ctx.picture()
+    module.edit((edit) => {
+      edit.syncToCode(module.source.text.replace('    m\n', '    q = 1\n    r = 2\n    m\n'))
+      return Ok()
+    })
+    await ctx.settle()
+    for (const [id, { position }] of store.db.nodeIdToNode.entries())
+      if (position.isFinite()) store.nodeRects.set(id, new Rect(position, ROW))
+    const typed = ['q', 'r'].map((name) => store.db.getIdentDefiningNode(name)!)
+    for (const id of typed) {
+      store.nodeBareSizes.set(id, ROW)
+      store.updateNodeRect(id, new Rect(Vec2.Infinity, ROW))
+    }
+    await ctx.settle()
+    const places = typed.map((id) => store.db.nodeIdToNode.get(id)!)
+    for (const { position, home } of places)
+      expect(home).toMatchObject({ ...position.xy(), home: true })
+    expect(places[0]!.position).not.toEqual(places[1]!.position)
+    expect(ctx.picture()).toEqual(picture)
+  })
+
   test('a line of a frame is saved relative to its frame, and what it makes larger pushes', async () => {
     const ctx = await setup(COLUMN)
     await ctx.toggle('a', true)
@@ -331,13 +448,19 @@ describe('edits by hand', () => {
           module: ctx.module as never,
           graphStore: ctx.store,
           placeCollapsedNode: () => new Vec2(700, 500),
-          placeOutputNode: () => new Vec2(b.x, b.y),
+          placeOutputNode: () => new Vec2(b.x + 0.4, b.y + 0.4),
         },
         [ctx.nodeId('n')],
       ).ok
     })
     expect(done).toBe(true)
     expect(position(ctx, 'n')).toEqual(home(n.x, n.y))
+    const places: unknown[] = []
+    Ast.visitRecursive(ctx.mod.root()!, (ast) => {
+      places.push(ast.nodeMetadata.get('position'))
+      return true
+    })
+    expect(places).toContainEqual(home(b.x, b.y))
     // The output of the function is in another method: nothing here makes room for it.
     expect(position(ctx, 'b')).toEqual(home(0, 100))
     await ctx.undoStep()
@@ -463,6 +586,55 @@ describe('a method saved with the places where nodes were drawn', () => {
     expect(ctx.undo.undoStack).toHaveLength(1)
   })
 
+  test('the first edit can be a function written into a pushed node, whose root it replaces', async () => {
+    const ctx = openedFrom(await savedByToday())
+    await ctx.settle()
+    const before = ctx.picture()
+    const { id } = ctx.node('b')!.rootExpr
+    await ctx.step(() =>
+      ctx.store.createNodeFrame(ctx.nodeId('b'), (edit) => {
+        const call = edit.getVersion(ctx.node('b')!.rootExpr)
+        call.updateValue((call) =>
+          Ast.App.positional(call, Ast.parseExpression('item-> item')!, edit),
+        )
+        return Ok(undefined)
+      }),
+    )
+    const { rootExpr } = ctx.node('b')!
+    expect(rootExpr.id).not.toBe(id)
+    expect(ctx.node('b')!.home).toEqual(rootExpr.nodeMetadata.get('position'))
+    expect(ctx.node('b')!.home).toMatchObject({ x: 0, y: 100, home: true })
+    expect(ctx.drawn('b')).toEqual(before.b)
+    await ctx.toggle('a', false)
+    expect(y(ctx, 'b')).toBe(100)
+  })
+
+  test('the first edit can open something on a node that is not measured', async () => {
+    const ctx = openedFrom(await savedByToday())
+    await ctx.settle()
+    ctx.store.nodeBareSizes.delete(ctx.nodeId('m'))
+    await ctx.settle()
+    await ctx.show('m', true)
+    for (const name of HOMES_NODES) expect(position(ctx, name)!.home, name).toBe(true)
+    expect(ctx.undo.undoStack).toHaveLength(1)
+  })
+
+  test('the first edit keeps a saved height', async () => {
+    const ctx = await setup({ a: { x: 0, y: 0 }, b: { x: 0, y: 100, h: 64 } })
+    await ctx.move({ m: new Vec2(3000, 40) })
+    expect(position(ctx, 'b')).toEqual({ ...home(0, 100), h: 64 })
+    await ctx.move({ b: new Vec2(20, 100) })
+    expect(position(ctx, 'b')).toEqual({ ...home(20, 100), h: 64 })
+  })
+
+  test('the layout is ready once the lines of the open frame are measured', async () => {
+    const ctx = openedFrom(await savedByToday())
+    await ctx.settle(false)
+    expect(ctx.store.isLayoutReady).toBe(false)
+    await ctx.settle()
+    expect(ctx.store.isLayoutReady).toBe(true)
+  })
+
   test('converted by another client, or an old version restored', async () => {
     const today = await savedByToday()
     const ctx = openedFrom(today)
@@ -566,8 +738,49 @@ describe('two clients', () => {
     await sync()
     expect(position(one, 'b')).toBeUndefined()
     for (const ctx of [one, two]) expect(ctx.drawn('b')).toEqual(new Vec2(300, 300))
+    // An edit of another node here does not write the place that is only drawn.
+    await one.move({ m: new Vec2(3000, 40) })
+    await one.show('m', true)
+    expect(position(one, 'b')).toBeUndefined()
     await one.move({ b: new Vec2(310, 300) })
     expect(position(one, 'b')).toEqual(home(310, 300))
+  })
+
+  test('an edit that changes a contact of a node whose position is gone does not write it', async () => {
+    const { one, two, sync } = await twoClients({ ...COLUMN, n: home(900, 0) })
+    await one.toggle('a', true)
+    await sync()
+    const place = new Vec2(20, bottomOf(one, 'a') + 8)
+    await one.move({ b: new Vec2(600, 40) })
+    await two.move({ b: place })
+    await sync()
+    await two.undoStep()
+    await sync()
+    expect(position(one, 'b')).toBeUndefined()
+    expect(one.drawn('b')).toEqual(place)
+    // Closed, the frame is no contact of `b` any more.
+    await one.toggle('a', false)
+    expect(position(one, 'b')).toBeUndefined()
+    expect(one.drawn('b')).toEqual(place)
+    await two.redoStep()
+    await sync()
+    for (const ctx of [one, two]) expect(position(ctx, 'b')).toMatchObject(home(20, place.y))
+  })
+
+  test('the edit that saved a lost place undone: the node goes back to it', async () => {
+    const { one, two, sync } = await twoClients()
+    await one.move({ b: new Vec2(20, 200) })
+    await two.move({ b: new Vec2(300, 300) })
+    await sync()
+    await two.undoStep()
+    await sync()
+    await two.move({ b: new Vec2(600, 600) })
+    expect(two.drawn('b')).toEqual(new Vec2(600, 600))
+    await two.undoStep()
+    expect(two.drawn('b')).toEqual(new Vec2(300, 300))
+    // What is worked out again starts from there too.
+    await two.show('m', true)
+    expect(two.drawn('b')).toEqual(new Vec2(300, 300))
   })
 
   test('a node is not drawn at its home first when another client writes', async () => {

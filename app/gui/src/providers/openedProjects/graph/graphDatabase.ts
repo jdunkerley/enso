@@ -973,6 +973,12 @@ export class GraphDb {
         // and tells of no change to its metadata.
         const argumentRows = rootExpr.nodeMetadata.get('argumentRows') === true
         if (oldNode.argumentRows !== argumentRows) node.argumentRows = argumentRows
+        // Likewise its home, which the same edit may have written into the copy.
+        const saved = rootExpr.nodeMetadata.get('position')
+        if (this.savesHomes && newFrameHost == null && saved && !saved.inFrame) {
+          node.home = saved
+          this.lastPlaces.found(nodeId, saved)
+        }
       }
       if (rootReplaced && newFrameHost == null) {
         const fields = frameFieldsOfMetadata(rootExpr.nodeMetadata)

@@ -74,6 +74,35 @@ test('a node measured larger pushes at once; measured smaller, it lets go after 
   expect(y('b')).toBe(164)
 })
 
+test('a smaller size counts after its time, whatever else is measured meanwhile', async () => {
+  const { update, y } = setup({ ...COLUMN[0]!, frame: new Vec2(200, 282) }, COLUMN[1]!, {
+    id: id('c'),
+    home: home(900, 0),
+  })
+  await update('a', { frame: new Vec2(200, 182) })
+  for (let i = 1; i <= 4; i++) {
+    expect(y('b')).toBe(314)
+    await vi.advanceTimersByTimeAsync(SHRINK_SETTLE_MS / 4)
+    await update('c', { bare: new Vec2(100 + i, 32) })
+  }
+  expect(y('b')).toBe(214)
+})
+
+test('a draft size is drawn, and forgotten when the drag ends', async () => {
+  const { update, y } = setup({ ...COLUMN[0]!, frame: new Vec2(200, 182) }, COLUMN[1]!)
+  await update('a', { draftFrame: new Vec2(200, 382) })
+  expect(y('b')).toBe(414)
+  await update('a', { draftFrame: new Vec2(200, 132) })
+  expect(y('b')).toBe(164)
+  await update('a', { draftFrame: undefined })
+  expect(y('b')).toBe(214)
+})
+
+test('an input node is never pushed', () => {
+  const { y } = setup({ ...COLUMN[0]!, vis: VIS }, { ...COLUMN[1]!, fixed: true })
+  expect(y('b')).toBe(70)
+})
+
 test('what the user made smaller lets go at once', async () => {
   const { update, y } = setup(
     { ...COLUMN[0]!, frame: new Vec2(200, 282), savedSize: '1' },
@@ -144,6 +173,70 @@ test('the first edit of such a method gives every node its home; one without eff
   })
 })
 
+test('found while something was measured too large, homes fit the size it is left with', async () => {
+  const { update, y } = setup({ ...OLD[0]!, vis: undefined, frame: new Vec2(200, 300) }, OLD[1]!)
+  expect(y('b')).toBe(214)
+  await update('a', { frame: new Vec2(200, 182) })
+  await vi.advanceTimersByTimeAsync(SHRINK_SETTLE_MS)
+  expect(y('b')).toBe(214)
+  // It grows: `b` is pushed, as from its home at 70.
+  await update('a', { frame: new Vec2(200, 232) })
+  expect(y('b')).toBe(264)
+})
+
+test('a line added, or an old node deleted, while something has grown: nothing jumps back', async () => {
+  const { nodes, update, y, edit } = setup(...OLD, {
+    id: id('c'),
+    home: { x: 600, y: 0 },
+  })
+  await update('a', { bare: new Vec2(100, 64) })
+  expect(y('b')).toBe(220)
+  nodes.set(id('typed'), { ...nodes.get(id('c'))!, id: id('typed'), home: undefined })
+  await nextTick()
+  await update('typed', { home: home(900, 0) })
+  expect(y('b')).toBe(220)
+  nodes.delete(id('c'))
+  await nextTick()
+  expect(y('b')).toBe(220)
+  const homes = edit({ moved: new Map([[id('typed'), new Vec2(910, 0)]]) })
+  expect(homes.get(id('b'))).toMatchObject({ home: { x: 0, y: 70 } })
+})
+
+test('two clients that measured in another order write homes that draw what each shows', async () => {
+  const sizes = [new Vec2(200, 300), new Vec2(200, 120), new Vec2(200, 182), new Vec2(200, 240)]
+  for (const order of [
+    [0, 1, 2, 3],
+    [2, 0, 1, 3],
+    [1, 3, 0, 2],
+    [3, 2, 1, 0],
+  ]) {
+    const { update, y, edit } = setup(
+      { ...OLD[0]!, vis: undefined, frame: sizes[order[0]!]! },
+      OLD[1]!,
+      { id: id('c'), home: { x: 20, y: 284 } },
+    )
+    for (const i of order.slice(1)) {
+      await update('a', { frame: sizes[i]! })
+      await vi.advanceTimersByTimeAsync(SHRINK_SETTLE_MS)
+    }
+    const shown = [y('b'), y('c')]
+    const homes = edit({
+      moved: new Map([[id('a'), new Vec2(0, 0)]]),
+      changed: new Map([[id('a'), { vis: VIS }]]),
+    })
+    // What it saves, opened with the same sizes.
+    for (const name of ['a', 'b', 'c'])
+      await update(name, {
+        home: {
+          ...home(0, 0),
+          ...homes.get(id(name))!.home,
+          contacts: homes.get(id(name))!.contacts as never,
+        },
+      })
+    expect([y('b'), y('c')], `${order}`).toEqual(shown)
+  }
+})
+
 test('homes found before all was measured are found again after', async () => {
   // `b` was put just below the frame of `a`, which is as high as its line is measured.
   const frame = { frame: new Vec2(200, 100), isMeasured: false }
@@ -155,6 +248,16 @@ test('homes found before all was measured are found again after', async () => {
   edit({ moved: new Map([[id('b'), new Vec2(600, 0)]]) })
   await update('a', { frame: new Vec2(200, 182), isMeasured: true })
   expect(y('b')).toBe(190)
+})
+
+test('something opened on a node that is not measured is a first edit too', () => {
+  const { edit } = setup(
+    { ...OLD[0]!, vis: undefined, bare: undefined, isMeasured: false },
+    OLD[1]!,
+  )
+  const homes = edit({ changed: new Map([[id('a'), { vis: VIS }]]) })
+  expect([...homes.keys()].sort()).toEqual(['a', 'b'])
+  expect(edit({ changed: new Map([[id('a'), { vis: { ...VIS, visible: false } }]]) }).size).toBe(0)
 })
 
 test('the left handle moves a pushed node by as much, and keeps its push', () => {

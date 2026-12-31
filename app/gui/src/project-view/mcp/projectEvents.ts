@@ -3,6 +3,7 @@
  * own edits of the module, the node database's next update, and the end of the next execution.
  */
 import type { ModuleStore } from '$/providers/openedProjects/module'
+import { watch } from 'vue'
 import { isLocalUserActionOrigin } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
@@ -158,6 +159,42 @@ export function watchGraphUpdate(graph: {
       if (done) return
       stop()
       finish?.(false)
+    },
+  }
+}
+
+/** A wait for the layout of the graph to be editable ({@link layoutReadiness}). */
+export interface LayoutWatch {
+  /** Resolves true once it is, false when `timeoutMs` pass first or the watch is cancelled. */
+  ready(timeoutMs: number): Promise<boolean>
+  cancel(): void
+}
+
+/**
+ * Whether the layout of the graph can be edited, and how to wait for it. `graph()` is read each time:
+ * a project's graph store is replaced with its session.
+ */
+export function layoutReadiness(graph: () => { readonly isLayoutReady: boolean }) {
+  const isReady = () => graph().isLayoutReady
+  return {
+    isReady,
+    watch(): LayoutWatch {
+      let end = (_ready: boolean) => {}
+      return {
+        ready: (timeoutMs) =>
+          new Promise((resolve) => {
+            const timer = setTimeout(() => end(false), timeoutMs)
+            // Not `sync`: reading it works the picture out, which must not happen inside Yjs.
+            const stop = watch(isReady, (ready) => ready && end(true), { flush: 'post' })
+            end = (ready) => {
+              clearTimeout(timer)
+              stop()
+              resolve(ready)
+            }
+            if (isReady()) end(true)
+          }),
+        cancel: () => end(false),
+      }
     },
   }
 }

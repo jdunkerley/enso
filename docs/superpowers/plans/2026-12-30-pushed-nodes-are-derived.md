@@ -514,6 +514,15 @@ changes out off the undo stack.
 - **Its bare size** is the first row: 32 px high, and as wide as the node was
   last measured on one line, else as wide as it is now. Otherwise opening the
   rows would turn a push from right to down.
+- **So a node in rows has two sizes.** The first line is its bare size, for the
+  direction of a push. The whole box is for what hangs below it. The store gives
+  only one of them today (`bareSizeOf` in `graph.ts`).
+- **What the store needs for it:** a hook in `LayoutRules` for the opening and
+  closing of rows (now `changingRows`), so that an old method is converted and a
+  smaller size counts at once; `bare` as a size that an edit can change
+  (`PlacesChange`, `editIn`); and an `isMeasured` that knows how the node was
+  measured, in rows or on one line, so that a size of the other kind is not
+  taken for the present one.
 - **Kept from it:** selecting a node must not change the size it is laid out
   for. That filter on the size moves to `nodePlaces.ts`.
 - **To tell its author now:** the held step and the marks after an undo will go,

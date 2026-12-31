@@ -36,8 +36,10 @@ export interface PlacesNode {
   /** Its measured size with nothing open on it. */
   bare: Vec2 | undefined
   vis: Opt<VisualizationMetadata>
-  /** The extent of its open function frame (`frames.frameExtent`). */
+  /** The extent of its open function frame (`frames.frameExtent`), without the drafts of a drag. */
   frame: Vec2 | undefined
+  /** The extent of the frame as it is drawn while the user resizes it or drags a line in it. */
+  draftFrame?: Vec2 | undefined
   /** Whether all that its size depends on is measured. */
   isMeasured: boolean
   /** Never pushed: an input node. */
@@ -88,6 +90,19 @@ function sizeOf(
   }
 }
 
+/** Whether the change leaves the node's size as it is. */
+function isSameChange({ vis, frame }: PlacesNode, change: PlacesChange): boolean {
+  const [newVis, newFrame] = [
+    'vis' in change ? change.vis : vis,
+    'frame' in change ? change.frame : frame,
+  ]
+  const sizeOf = (vis: Opt<VisualizationMetadata>) => (vis?.visible ? [vis.width, vis.height] : '')
+  return (
+    `${sizeOf(vis)}` === `${sizeOf(newVis)}` && frame?.x === newFrame?.x && frame?.y === newFrame?.y
+  )
+}
+
+const pointOf = ({ x, y }: Point): Point => ({ x, y })
 const isKnown = ({ size }: Size) => size.x > 0 && size.y > 0
 const isSame = (a: Point, b: Point) => a.x === b.x && a.y === b.y
 const larger = (a: Point, b: Point = a) => ({ x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) })
@@ -101,52 +116,93 @@ export function useNodePlaces(
 
   // === Sizes ===
 
-  /** The sizes the graph is laid out for, also of nodes that are gone: they may come back. */
-  const used = new Map<NodeId, Size & { savedSize: string }>()
+  /**
+   * The sizes the graph is laid out for, also of nodes that are gone: they may come back. `shrinkAt` is
+   * when a smaller size counts that only a measurement brought about.
+   */
+  const used = new Map<NodeId, Size & { savedSize: string; shrinkAt?: number | undefined }>()
   let shrinkTimer: ReturnType<typeof setTimeout> | undefined
   onScopeDispose(() => clearTimeout(shrinkTimer))
 
-  /** Take over the sizes of now. One that only a measurement made smaller waits, unless `shrinks`. */
-  function takeSizes(shrinks: boolean) {
-    let isWaiting = false
+  /** Take over the sizes of now. */
+  function takeSizes() {
+    const now = Date.now()
+    let next = Infinity
     for (const { id, bare, vis, frame, isMeasured, savedSize } of input.value) {
       const old = used.get(id)
       const isSaved = old?.savedSize === savedSize
       // Not measured (any more, when it was away): as it was last.
       if (!isMeasured && isSaved && isKnown(old)) continue
-      const now = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame)
-      const [bareSize, size] = [larger(now.bare, old?.bare), larger(now.size, old?.size)]
-      const waits = isSaved && !shrinks && !(isSame(bareSize, now.bare) && isSame(size, now.size))
-      isWaiting ||= waits
-      used.set(id, { ...now, ...(waits ? { bare: bareSize, size } : {}), savedSize })
+      const size = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame)
+      const largest = { bare: larger(size.bare, old?.bare), size: larger(size.size, old?.size) }
+      const isSmaller = !isSame(largest.bare, size.bare) || !isSame(largest.size, size.size)
+      const shrinkAt = isSaved && isSmaller ? (old.shrinkAt ?? now + SHRINK_SETTLE_MS) : undefined
+      const waits = shrinkAt != null && now < shrinkAt
+      if (waits) next = Math.min(next, shrinkAt)
+      used.set(id, {
+        ...size,
+        ...(waits ? largest : {}),
+        savedSize,
+        shrinkAt: waits ? shrinkAt : undefined,
+      })
     }
     clearTimeout(shrinkTimer)
-    if (isWaiting) shrinkTimer = setTimeout(() => derive(true), SHRINK_SETTLE_MS)
+    if (next < Infinity) shrinkTimer = setTimeout(derive, next - now)
   }
 
   // === Methods saved with the places where nodes were drawn ===
 
   /** The homes of the nodes that are saved with places, and what they were found from. */
   let solution:
-    { from: string; isComplete: boolean; places: ReadonlyMap<string, NodePlace> } | undefined
+    | {
+        /** What was saved of each node. */
+        saved: ReadonlyMap<string, string>
+        open: ReadonlySet<string>
+        sizes: string
+        isComplete: boolean
+        places: ReadonlyMap<string, NodePlace>
+      }
+    | undefined
 
   const isUnmarked = ({ home }: PlacesNode) => home != null && !home.home
+  const savedOf = ({ home, displaced }: PlacesNode) => JSON.stringify([home, displaced])
 
   /**
-   * The homes of the unmarked nodes, found once and kept while the same is saved: they are not found
-   * again for other sizes, or a node pushed since would jump back.
+   * The homes of the unmarked nodes. They are kept while the same is saved of these, and the same is
+   * open. When sizes change, they are found again only as long as the graph looks as it was saved, so
+   * that they fit the sizes it is then left with; once something has been pushed since, finding them
+   * again would make it jump back.
    */
   function solve(nodes: readonly PlacesNode[]): ReadonlyMap<string, NodePlace> {
-    const from = JSON.stringify(
-      nodes
-        .filter(({ home }) => home != null)
-        .map(({ id, home, displaced }) => [id, home, displaced, used.get(id)!.open])
-        .sort(([a], [b]) => (a! < b! ? -1 : 1)),
-    )
+    const unmarked = nodes.filter(isUnmarked)
     const isComplete = isAllMeasured(nodes)
-    if (solution?.from !== from || (isComplete && !solution.isComplete))
-      solution = { from, isComplete, places: solveSavedPicture(nodes.map(savedNode)) }
-    return solution.places
+    const sizes = JSON.stringify(
+      nodes.map(({ id }) => [id, used.get(id)!.bare, used.get(id)!.size]),
+    )
+    const old = solution
+    // (A node that is deleted takes nothing with it.)
+    const isKept =
+      old != null &&
+      (old.isComplete || !isComplete) &&
+      unmarked.every((node) => old.saved.get(node.id) === savedOf(node)) &&
+      nodes.every(({ id, home }) => !home || used.get(id)!.open === old.open.has(id))
+    if (isKept && (old.sizes === sizes || !looksAsSaved(nodes, old.places))) return old.places
+    const places = solveSavedPicture(nodes.map(savedNode))
+    solution = {
+      saved: new Map(unmarked.map((node) => [node.id, savedOf(node)])),
+      open: new Set(nodes.filter(({ id }) => used.get(id)!.open).map(({ id }) => id)),
+      sizes,
+      isComplete,
+      places,
+    }
+    return places
+  }
+
+  function looksAsSaved(nodes: readonly PlacesNode[], homes: ReadonlyMap<string, NodePlace>) {
+    const { places } = derivePushes(withHomes(nodes, homes))
+    return nodes.every(
+      (node) => !isUnmarked(node) || isSamePlace(places.get(node.id), pointOf(node.home!)),
+    )
   }
 
   function savedNode({ id, home, displaced, fixed }: PlacesNode): SavedNode {
@@ -154,7 +210,7 @@ export function useNodePlaces(
     const { contacts, earlier } = home ?? {}
     return {
       ...{ id, bare, size, open, fixed, contacts, earlier },
-      saved: home ? { x: home.x, y: home.y } : UNPLACED,
+      saved: home ? pointOf(home) : UNPLACED,
       marked: home?.home === true,
       displaced,
     }
@@ -167,11 +223,17 @@ export function useNodePlaces(
   function placedNodes(now: boolean): PlacedNode[] {
     const nodes = input.value
     const isOld = nodes.some(isUnmarked)
-    const solved = isOld && (now || isAllMeasured(nodes)) ? solve(nodes) : undefined
+    return withHomes(nodes, isOld && (now || isAllMeasured(nodes)) ? solve(nodes) : undefined)
+  }
+
+  function withHomes(
+    nodes: readonly PlacesNode[],
+    solved: ReadonlyMap<string, NodePlace> | undefined,
+  ): PlacedNode[] {
     return nodes.map((node) => {
       const { id, home, fixed } = node
-      const place = solved?.get(id) ?? {
-        home: home ? { x: home.x, y: home.y } : UNPLACED,
+      const place = (isUnmarked(node) ? solved?.get(id) : undefined) ?? {
+        home: home ? pointOf(home) : UNPLACED,
         contacts: home?.contacts ?? [],
         earlier: home?.earlier,
       }
@@ -183,10 +245,15 @@ export function useNodePlaces(
   // === The picture ===
 
   /** Work out where the nodes are drawn. To be called after an edit, before anything reads it. */
-  function derive(shrinks = false) {
-    takeSizes(shrinks)
+  function derive() {
+    takeSizes()
+    // What the user drags is drawn at its draft size, which nothing else takes for its size.
+    const drafts = new Map<string, Size>()
+    for (const { id, vis, draftFrame } of input.value)
+      if (draftFrame) drafts.set(id, sizeOf(used.get(id)!.bare, vis, draftFrame))
+    const nodes = placedNodes(false).map((node) => ({ ...node, ...drafts.get(node.id) }))
     const places = new Map<NodeId, Vec2>()
-    for (const [id, { x, y }] of derivePushes(placedNodes(false)).places)
+    for (const [id, { x, y }] of derivePushes(nodes).places)
       if (Number.isFinite(x) && Number.isFinite(y)) places.set(id as NodeId, new Vec2(x, y))
     draw(places)
   }
@@ -200,7 +267,7 @@ export function useNodePlaces(
    */
   function edit({ changed, moved, created, removed }: PlacesEdit): Map<NodeId, NodePlace> {
     const result = new Map<NodeId, NodePlace>()
-    takeSizes(false)
+    takeSizes()
     const before = placedNodes(true)
     const { places: drawn } = derivePushes(before)
     const nodes = new Map(input.value.map((node) => [node.id as string, node]))
@@ -227,14 +294,15 @@ export function useNodePlaces(
       placed.set(id, place)
     }
     for (const [id, place] of layoutEdit(before, after, placed)) result.set(id as NodeId, place)
-    const isResized = (node: PlacedNode, i: number) => {
-      const old = before[i]!
-      return node.open !== old.open || node.size.x !== old.size.x || node.size.y !== old.size.y
+    // (By what is asked for: a node that is not measured has no size that could change.)
+    const isResized = ([id, change]: [NodeId, PlacesChange]) => {
+      const node = nodes.get(id)
+      return node != null && !isSameChange(node, change)
     }
     const changesNothing =
       result.size === 0 &&
       after.length === before.length &&
-      !after.some(isResized) &&
+      ![...(changed ?? [])].some(isResized) &&
       [...placed].every(([id, place]) => isSamePlace(place, drawn.get(id)))
     // The first edit of a method saved with places gives all of its nodes their homes.
     if (!changesNothing)

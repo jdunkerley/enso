@@ -335,9 +335,18 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   the layout before that, it solves with the nodes that are measured; the others
   keep their saved places as homes. Nodes that are already marked keep their
   homes; only the others are solved.
-- Before the result is written it is checked against the present input: the same
-  saved values, the same sizes, the same things open. If something differs, it
-  is solved again.
+- The result is kept while the unmarked nodes have the same saved values and the
+  same things are open. If one of these differs, it is solved again. An unmarked
+  node that is deleted changes nothing for the others, and neither does a marked
+  node that comes, goes or moves.
+- When only sizes change, it is solved again if the graph, with the new sizes,
+  still draws the saved picture with the kept result. Otherwise the kept result
+  stays. So a frame that is first measured too tall and then smaller ends with
+  homes for its real size, while a frame that has grown since keeps what it
+  pushed: solving again would take the saved places for the grown size, and the
+  nodes would jump back under it.
+- So two clients that measured in another order can hold different homes. Each
+  writes homes that draw what it shows, and the first to write decides.
 - The first layout edit writes the solved values of all unmarked nodes, marked,
   and then does its own work. Undoing it brings the old values back, and the
   method is old again.

@@ -902,8 +902,8 @@ export function createGraphStore(
     moduleUpdated(update: Ast.ModuleUpdate): void
     /** The place in the scene by which a drag notices that something else moved the node. */
     savedPlaceOf(id: NodeId): Vec2 | undefined
-    /** The position to save for a node that is placed automatically. */
-    firstPosition(id: NodeId, place: Vec2, height: number | undefined): NodePositionMetadata
+    /** The positions to save for nodes that are placed automatically. */
+    firstPositions(places: ReadonlyMap<NodeId, Vec2>): ReadonlyMap<NodeId, NodePositionMetadata>
     /** Whether the layout can be edited: see `useNodePlaces`' `isReady`. */
     isReady: Readonly<Ref<boolean>>
     frameRelayout: Pick<ReturnType<typeof useFrameRelayout>, 'expectLayout'>
@@ -1080,10 +1080,7 @@ export function createGraphStore(
           rowsRelayout.edited(openNodesEditedBy(update))
       },
       savedPlaceOf: (id) => db.placeOf(id),
-      firstPosition: (_, place, height) => ({
-        ...place.xy(),
-        ...(height != null ? { h: height } : {}),
-      }),
+      firstPositions: (places) => new Map(Array.from(places, ([id, place]) => [id, place.xy()])),
       isReady: ref(true),
       frameRelayout,
       rowsRelayout,
@@ -1112,7 +1109,8 @@ export function createGraphStore(
           displaced: home && !home.home ? node.rootExpr.nodeMetadata.get('displaced') : undefined,
           bare: bareSizeOf(id),
           vis,
-          frame: frame && frames.frameExtent(id),
+          frame: frame && frames.frameExtent(id, undefined, { withoutDrafts: true }),
+          draftFrame: frame && frames.hasDrafts(id, frame) ? frames.frameExtent(id) : undefined,
           isMeasured: bareSizeOf(id) != null && (!frame || frames.isMeasured(id)),
           fixed: node.type === 'input',
           savedSize: JSON.stringify([
@@ -1123,12 +1121,23 @@ export function createGraphStore(
       }
     }
 
-    function writeHomes(homes: ReadonlyMap<NodeId, NodePlace>, edit: MutableModule | undefined) {
+    /**
+     * A node whose saved position an undo of another client removed is only drawn at its last place
+     * (`lastPlaces.ts`): written here, the redo of that client would do nothing. Unless it is `put`
+     * somewhere by this edit.
+     */
+    function writeHomes(
+      homes: ReadonlyMap<NodeId, NodePlace>,
+      edit: MutableModule | undefined,
+      put?: { has(id: NodeId): boolean },
+    ) {
       for (const [id, place] of homes) {
         const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
         if (!metadata) continue
         const saved = metadata.get('position')
-        const position = homePosition(place, (saved ?? db.lastPlaces.lost(id))?.h)
+        const lost = saved ? undefined : db.lastPlaces.lost(id)
+        if (lost && !put?.has(id)) continue
+        const position = homePosition(place, (saved ?? lost)?.h)
         if (!positionEquals(saved, position)) metadata.set('position', position)
         if (metadata.get('displaced')) metadata.set('displaced', undefined)
       }
@@ -1141,7 +1150,10 @@ export function createGraphStore(
 
     function saveHomes(change: PlacesEdit, edit?: MutableModule) {
       const homes = places.edit(change)
-      writeHomes(homes, edit)
+      const { moved, changed } = change
+      writeHomes(homes, edit, {
+        has: (id) => moved?.has(id) === true || changed?.get(id)?.left != null,
+      })
       return homes
     }
 
@@ -1153,7 +1165,8 @@ export function createGraphStore(
         const layout = host != null ? frames.openFrames.value.get(host)?.layout : undefined
         if (host == null || !layout) continue
         const place = clampBodyPlace(position.sub(layout.contentOrigin))
-        map.setIfUndefined(places, host, () => new Map()).set(id, place)
+        // The other lines are saved where they are with it (`saveFramePlaces`).
+        map.setIfUndefined(places, host, () => frames.bodyHomes(host)).set(id, place)
       }
       const hosts = new Set(places.keys())
       for (const id of removed ?? []) {
@@ -1162,7 +1175,7 @@ export function createGraphStore(
       }
       return new Map(
         Array.from(hosts, (host) => {
-          const change: FrameChange = { places: places.get(host) ?? new Map() }
+          const change: FrameChange = { places: places.get(host) ?? new Map(), withoutDrafts: true }
           if (removed) change.removed = removed
           return [host, { frame: frames.frameExtent(host, undefined, change) }]
         }),
@@ -1209,7 +1222,9 @@ export function createGraphStore(
           ast.mutableNodeMetadata().set('position', saved)
         }
         for (const [ast, position] of createdElsewhere ?? [])
-          ast.mutableNodeMetadata().set('position', { ...position, home: true })
+          ast
+            .mutableNodeMetadata()
+            .set('position', { x: Math.round(position.x), y: Math.round(position.y), home: true })
         // In the function they are moved into, nothing pushes them: they are at home as drawn here.
         const drawn = Array.from(leaving ?? [], (id): [NodeId, NodePlace] => {
           const { x, y } = db.placeOf(id) ?? Vec2.Zero
@@ -1225,7 +1240,7 @@ export function createGraphStore(
       },
       beforeFrameResized(id, userSize) {
         saveLostPlaces()
-        const frame = frames.frameExtent(id, undefined, { userSize })
+        const frame = frames.frameExtent(id, undefined, { userSize, withoutDrafts: true })
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
       edited: () => places.derive(),
@@ -1234,16 +1249,15 @@ export function createGraphStore(
         const home = db.nodeIdToNode.get(id)?.home
         return home && Vec2.FromXY(home)
       },
-      firstPosition(id, place, height) {
-        const homes = places.edit({ moved: new Map([[id, place]]) })
-        const { x, y } = place
-        return homePosition(
-          homes.get(id) ?? {
-            home: { x: Math.round(x), y: Math.round(y) },
-            contacts: [],
-            earlier: undefined,
-          },
-          height,
+      firstPositions(moved) {
+        const homes = places.edit({ moved })
+        // Only their own: no other node is moved off the undo stack.
+        return new Map(
+          Array.from(moved, ([id, { x, y }]) => {
+            const home = { x: Math.round(x), y: Math.round(y) }
+            const place = homes.get(id) ?? { home, contacts: [], earlier: undefined }
+            return [id, homePosition(place, undefined)]
+          }),
         )
       },
       isReady: places.isReady,
@@ -1787,12 +1801,12 @@ export function createGraphStore(
       const nodesToProcess = [...nonInputNodesSortedByLines, ...inputNodesSortedByArgIndex]
       nodesToPlace.length = 0
       module.batchEdits(() => {
+        const placed = new Map<NodeId, Vec2>()
         for (const nodeId of nodesToProcess) {
           const nodeType = db.nodeIdToNode.get(nodeId)?.type
           const rect = nodeRects.get(nodeId)
           if (!rect) continue
-          const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-          if (!metadata) continue
+          if (!module.mutableNodeMetadata(db.idFromExternal(nodeId))) continue
           // Placed meanwhile (a saved position arrived). A saved position does not count while the
           // node is unplaced: it is a place in the frame the line was re-indented out of.
           if (!db.nodeIdToNode.get(nodeId)?.position.equals(Vec2.Infinity)) continue
@@ -1805,11 +1819,15 @@ export function createGraphStore(
           } else {
             position = placeNode([], rect.size)
           }
+          placed.set(nodeId, position)
+          nodeRects.set(nodeId, new Rect(position, rect.size))
+        }
+        for (const [nodeId, position] of layoutRules.firstPositions(placed)) {
+          const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
           // A saved height stays (a line re-indented out of a frame keeps it): only the place is
           // not carried across blocks.
-          const height = metadata.get('position')?.h
-          metadata.set('position', layoutRules.firstPosition(nodeId, position, height))
-          nodeRects.set(nodeId, new Rect(position, rect.size))
+          const height = metadata?.get('position')?.h
+          metadata?.set('position', height != null ? { ...position, h: height } : position)
         }
       }, 'local:autoLayout')
       layoutRules.edited()

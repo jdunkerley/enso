@@ -33,6 +33,8 @@ export interface FrameChange {
   places?: ReadonlyMap<NodeId, Vec2>
   /** Lines that go. */
   removed?: ReadonlySet<NodeId>
+  /** Leave out what a drag of the user has not saved yet: the size of the frame, places of lines. */
+  withoutDrafts?: boolean
 }
 
 /** An open frame: its host, the frame and where its parts are drawn. */
@@ -122,6 +124,12 @@ export function useFrames(
    * saved size meanwhile, so the frame (and what it pushes) follows the pointer.
    */
   const draftSizes = shallowReactive(new Map<NodeId, { width: number; height: number }>())
+  /** Whether the user is resizing the frame, or dragging a line of it. */
+  function hasDrafts(hostId: NodeId, frame: FunctionFrame): boolean {
+    if (draftSizes.has(hostId)) return true
+    if (draftPlaces.size === 0) return false
+    return frame.body.some((line) => draftPlaces.has(asNodeId(line.externalId)))
+  }
   function setDraftSize(hostId: NodeId, size: { width: number; height: number } | undefined) {
     if (size) draftSizes.set(hostId, clampFrameSize(size))
     else draftSizes.delete(hostId)
@@ -187,6 +195,7 @@ export function useFrames(
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !at?.isFinite()) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
+    const draftPlace = (id: NodeId) => (change.withoutDrafts ? undefined : draftPlaces.get(id))
     return layoutFrame({
       hostNode: new Rect(at, bare),
       hostMessage: hasMessage(hostId),
@@ -196,24 +205,28 @@ export function useFrames(
         : undefined,
       inputCount: frame.inputs.length,
       inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
-      userSize: 'userSize' in change ? change.userSize : (draftSizes.get(hostId) ?? host.frameSize),
-      body: frame.body
-        .filter((line) => !change.removed?.has(asNodeId(line.externalId)))
-        .map((line) => {
-          const id = asNodeId(line.externalId)
-          const node = db.nodeIdToNode.get(id)
-          const bare = bareSize(id)
-          return {
-            size: nodeSize(id, overrides),
-            // Argument rows are growth, as a visualization is: the lines below return when they close.
-            bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
-            position: change.places?.get(id) ?? draftPlaces.get(id) ?? node?.framePosition,
-            laneWidth: laneWidth(id),
-            hasMessage: hasMessage(id),
-            messageWidth: messageWidth(id),
-            dragged: isDragged(id),
-          }
-        }),
+      userSize:
+        'userSize' in change ? change.userSize
+        : change.withoutDrafts ? host.frameSize
+        : (draftSizes.get(hostId) ?? host.frameSize),
+      body: (change.removed ?
+        frame.body.filter((line) => !change.removed!.has(asNodeId(line.externalId)))
+      : frame.body
+      ).map((line) => {
+        const id = asNodeId(line.externalId)
+        const node = db.nodeIdToNode.get(id)
+        const bare = bareSize(id)
+        return {
+          size: nodeSize(id, overrides),
+          // Argument rows are growth, as a visualization is: the lines below return when they close.
+          bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
+          position: change.places?.get(id) ?? draftPlace(id) ?? node?.framePosition,
+          laneWidth: laneWidth(id),
+          hasMessage: hasMessage(id),
+          messageWidth: messageWidth(id),
+          dragged: !change.withoutDrafts && isDragged(id),
+        }
+      }),
     })
   }
 
@@ -413,6 +426,7 @@ export function useFrames(
     outputEdges,
     returnTargets,
     frameExtent,
+    hasDrafts,
     frameSize,
     isMeasured,
     setInputPlace,
