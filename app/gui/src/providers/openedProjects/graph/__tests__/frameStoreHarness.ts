@@ -143,6 +143,8 @@ function staticModule(
     getMethodAst: () => Ok(func),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
+    /** A test with an undo manager of its own sets it. */
+    undoManager: { isUndoingOrRedoing: false },
   }
 }
 
@@ -202,6 +204,8 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
     },
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
+    /** A test with an undo manager of its own sets it. */
+    undoManager: { isUndoingOrRedoing: false },
   }
 }
 

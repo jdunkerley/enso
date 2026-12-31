@@ -929,7 +929,7 @@ test('a node of the method whose saved position is removed keeps its place and i
   const astId = store.db.idFromExternal(nodeId('host'))!
   mod.transact(() => mod.getVersion(mod.get(astId)).mutableNodeMetadata().delete('position'))
   await nextTick()
-  // See `GraphDb.lostPlaces`.
+  // An undo can remove it as well, when two clients wrote it at the same moment (`lastPlaces.ts`).
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.position).toEqual(new Vec2(100, 50))
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBe(120)
 })

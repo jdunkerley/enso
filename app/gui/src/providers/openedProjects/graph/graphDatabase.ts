@@ -1,4 +1,5 @@
 import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
+import { LastPlaces } from '$/providers/openedProjects/graph/lastPlaces'
 import {
   ComputedValueRegistry,
   translateMethodCall,
@@ -55,7 +56,6 @@ import {
   type Ref,
   type WatchStopHandle,
 } from 'vue'
-import type { NodePositionMetadata } from 'ydoc-shared/ast'
 import type { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
 import type {
   ExpressionUpdatePayload,
@@ -82,11 +82,7 @@ export class GraphDb {
   nodeIdToNode = new ReactiveDb<NodeId, Node>()
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
-  /**
-   * The last saved position of each node of a method. An undo can remove it from the metadata (see
-   * {@link lostPlaces}): the node stays there.
-   */
-  private readonly lastPlaces = new Map<NodeId, SavedPosition>()
+  readonly lastPlaces = new LastPlaces()
   private readonly idToExternalMap = reactive(new Map<Ast.AstId, ExternalId>())
   private readonly idFromExternalMap = reactive(new Map<ExternalId, Ast.AstId>())
   private readonly bindings = new ReactiveDb<AstId, BindingInfo>()
@@ -841,6 +837,9 @@ export class GraphDb {
     })
     for (const [nodeId, info] of this.nodeSources.entries()) {
       if (!currentNodeIds.has(nodeId)) {
+        // Still in the code: its line is in a function now, whose frame is closed.
+        if (this.lastPlaces.lost(nodeId) && holdsExternalId(functionAst_, nodeId))
+          this.lastPlaces.forget(nodeId)
         info.stop()
         this.nodeIdToNode.delete(nodeId)
         this.nodeSources.delete(nodeId)
@@ -872,10 +871,12 @@ export class GraphDb {
     const oldNode = this.nodeIdToNode.getUntracked(nodeId)
     if (oldNode == null) {
       const nodeMeta = newNode.rootExpr.nodeMetadata
-      const pos =
-        nodeMeta.get('position') ?? (frameHost == null ? this.lastPlaces.get(nodeId) : undefined)
+      const metadataPosition = nodeMeta.get('position')
+      if (frameHost != null) this.lastPlaces.forget(nodeId)
+      else if (metadataPosition && !metadataPosition.inFrame)
+        this.lastPlaces.found(nodeId, metadataPosition)
+      const pos = metadataPosition ?? this.lastPlaces.lost(nodeId)
       const savedPosition = scenePositionFromMetadata(pos)
-      if (frameHost == null && pos && savedPosition) this.lastPlaces.set(nodeId, pos)
       // A body node's place is laid out by the graph store from its saved place in the frame
       // (`framePosition`); until the layout, it sits on its host, never unplaced (which would make
       // it place itself).
@@ -929,7 +930,7 @@ export class GraphDb {
           node.framePosition = undefined
         } else {
           node.framePosition = bodyPositionFromMetadata(pos)
-          this.lastPlaces.delete(nodeId)
+          this.lastPlaces.forget(nodeId)
         }
       }
       type NodeAstField = objects.ExtractKeys<Node, Ast.Ast | undefined>
@@ -1054,27 +1055,17 @@ export class GraphDb {
   }
 
   /**
-   * The nodes of the method whose saved position is gone, with the last ones they had. When two clients write a
-   * node's position at the same moment and one of them undoes, `Y.UndoManager` deletes its own
-   * value and cannot restore the one before it. The node stays where it was; writing its place
-   * back is left to the user's next layout edit, because a write off the undo stack would make
-   * later undo steps of that position do nothing (#1003).
+   * Apply the provided metadata updates. `byOwnUndo`: they are made by an undo or a redo of this
+   * client.
    */
-  *lostPlaces(): IterableIterator<[NodeId, SavedPosition]> {
-    for (const [id, saved] of this.lastPlaces) {
-      const node = this.nodeIdToNode.get(id)
-      if (node && node.frameHost == null && node.rootExpr.nodeMetadata.get('position') == null)
-        yield [id, saved]
-    }
-  }
-
-  /** The last saved position of a node of a method, also when an undo has removed it. */
-  lastPlace(id: NodeId): SavedPosition | undefined {
-    return this.lastPlaces.get(id)
-  }
-
-  /** Apply the provided metadata updates. */
-  updateMetadata(astId: Ast.AstId, changes: NodeMetadata) {
+  updateMetadata(astId: Ast.AstId, changes: NodeMetadata, byOwnUndo = false) {
+    const nodeId = asNodeId(this.idToExternal(astId))
+    if (nodeId == null) return
+    // Also for a node that is not in the graph now (another method is shown).
+    const backTo =
+      changes.has('position') && !changes.get('position') ?
+        this.lastPlaces.removed(nodeId, byOwnUndo)
+      : undefined
     const node = this.nodeByRootAstId(astId)
     if (!node) return
     if (changes.has('position')) {
@@ -1088,14 +1079,15 @@ export class GraphDb {
         // A place in a frame (of a line re-indented out of it, written by another client) is no
         // scene position: it changes nothing.
         const newPosVec = scenePositionFromMetadata(newPos)
-        if (newPosVec && !newPosVec.equals(node.position)) node.position = newPosVec
+        if (newPos && newPosVec) this.lastPlaces.arrived(nodeId, newPos)
+        const place = newPosVec ?? scenePositionFromMetadata(backTo)
+        if (place && !place.equals(node.position)) node.position = place
       }
-      // The height is saved in the position. A line of a frame with no position (an undo of the
-      // first resize, which saved both) has no saved height either; a node of the method that lost
-      // its position keeps both (see `lostPlaces`).
-      if ((newPos || node.frameHost != null) && newPos?.h !== node.height) node.height = newPos?.h
-      if (newPos && !newPos.inFrame && node.frameHost == null)
-        this.lastPlaces.set(asNodeId(node.rootExpr.externalId), newPos)
+      // The height is saved in the position: with no position (an undo of the first resize of a line
+      // in a frame, which saved both), there is no saved height either. A node of the method that
+      // lost its position keeps both (`lastPlaces.ts`).
+      const height = (newPos ?? this.lastPlaces.lost(nodeId))?.h
+      if (height !== node.height) node.height = height
     }
     if (changes.has('frameSize') && node.frameHost == null) {
       const size = copyFrameSize(changes.get('frameSize'))
@@ -1287,6 +1279,16 @@ function inModule(ast: Ast.Ast): boolean {
   return ast.module.tryGet(ast.id) != null
 }
 
+/** Whether the code of `ast` holds the expression with this id. */
+function holdsExternalId(ast: Ast.Ast, id: ExternalId): boolean {
+  let holds = false
+  Ast.visitRecursive(ast, (child) => {
+    holds ||= child.externalId === id
+    return !holds
+  })
+  return holds
+}
+
 /**
  * The saved place of a node in a frame, from its `position` metadata: relative to the frame's
  * content origin, clamped to be never negative. `undefined` for none: no position, a scene position
@@ -1300,9 +1302,6 @@ export function bodyPositionFromMetadata(
   if (pos == null || !pos.inFrame || (pos.x === 0 && pos.y === 0)) return undefined
   return new Vec2(Math.max(0, pos.x), Math.max(0, pos.y))
 }
-
-/** A `position` as the metadata holds it. */
-type SavedPosition = DeepReadonly<NodePositionMetadata>
 
 /**
  * The saved scene position of a node of a method, from its `position` metadata. `undefined` for

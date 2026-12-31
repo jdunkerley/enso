@@ -257,6 +257,11 @@ export async function createModuleStore(
       get redoDepth(): number {
         return moduleModel.value?.undoManager.redoStack.length ?? 0
       },
+      /** Whether an undo or a redo is being applied (for an observer of the module). */
+      get isUndoingOrRedoing(): boolean {
+        const manager = moduleModel.value?.undoManager
+        return manager != null && (manager.undoing || manager.redoing)
+      },
       canUndo: computed(() => undoManagerStatus.canUndo),
       canRedo: computed(() => undoManagerStatus.canRedo),
     })
