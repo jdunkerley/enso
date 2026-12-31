@@ -5,7 +5,7 @@
 - [An argument that takes a function and is not shown until it is set, such as
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
-  writes the function and opens it as a frame.][1009]
+  writes the function and opens it as a frame.][1145]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
@@ -689,7 +689,7 @@
   now has a real bar-chart icon rather than falling back to the logo too.
 
 [1012]: https://github.com/jdunkerley/enso/pull/1012
-[1009]: https://github.com/jdunkerley/enso/pull/1009
+[1145]: https://github.com/jdunkerley/enso/pull/1145
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
