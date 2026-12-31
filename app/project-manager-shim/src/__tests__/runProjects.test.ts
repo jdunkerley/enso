@@ -8,6 +8,9 @@ import type { EngineLaunch, Runner } from '../projectService/ensoRunner.js'
 import { Path, UUID } from '../projectService/types.js'
 import { runLocalProjectByPath, runLocalProjectByUuid } from '../runProjects.js'
 import { findLiveRunMarker } from '../samples/runMarker.js'
+import { allowForRealIo } from './timeBudget.js'
+
+allowForRealIo()
 
 let root: string
 let launches: (EngineLaunch | undefined)[]

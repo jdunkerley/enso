@@ -2,7 +2,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { findNewSessionLog, listActiveLogsSync } from '../sessionFiles.js'
+
+allowForRealIo()
 
 const OLDER = 'enso-language-server-2026-10-20-09-00-00'
 const NEWER = 'enso-language-server-2026-10-20-10-00-00'

@@ -110,7 +110,7 @@ export async function runGit(
     readonly input?: string
     /** Extra environment variables, e.g. `GIT_INDEX_FILE`. */
     readonly env?: Readonly<Record<string, string>>
-    /** For output that is file content: `latin1` keeps every byte. */
+    /** For file content, and names passed back to git: `latin1` keeps every byte. */
     readonly encoding?: 'latin1'
   },
 ): Promise<string> {

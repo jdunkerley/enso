@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import type { ProjectLifecycleListener } from '../../localMetadata/index.js'
@@ -11,6 +12,8 @@ import { VERSIONING_TIMEOUT_MS, type LocalVersioning } from '../../localVersioni
 import type { EngineLogSink, Runner } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 // Delete instead of filling the real system trash.
 vi.mock('trash', () => ({

@@ -7,11 +7,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
 import { Path } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { RUNNING_PROJECTS_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 const FAKE_ENSO = `
 import * as fs from 'node:fs'

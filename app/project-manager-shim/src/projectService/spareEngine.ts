@@ -196,7 +196,8 @@ export class SpareEngine {
   constructor(options: SpareEngineOptions = {}) {
     this.echo = options.echo ?? (() => {})
     this.log = options.log ?? ((message) => console.info(`Spare engine: ${message}`))
-    this.now = options.now ?? Date.now
+    // A monotonic clock: the wall clock can step back, which made these times negative (#1036).
+    this.now = options.now ?? (() => performance.now())
     this.stopGraceMs = options.stopGraceMs ?? SPARE_STOP_GRACE_MS
     this.treeKillLimitMs = options.treeKillLimitMs ?? SPARE_TREE_KILL_LIMIT_MS
     this.killedExitLimitMs = options.killedExitLimitMs ?? SPARE_KILLED_EXIT_LIMIT_MS
@@ -260,7 +261,7 @@ export class SpareEngine {
         tail = (tail + chunk.toString()).slice(-STDERR_TAIL_LENGTH)
         const match = STANDBY_READY.exec(tail)
         if (match == null) return
-        running.readyAfterMs = this.now() - startedAt
+        running.readyAfterMs = Math.round(this.now() - startedAt)
         this.log(`ready after ${running.readyAfterMs} ms (${match[1]} ms from its own start)`)
       },
       onExit: () => {

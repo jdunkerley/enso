@@ -2,7 +2,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { LogFileTailer } from '../logFileTailer.js'
+
+allowForRealIo()
 
 /** Lets a test make the tailer's `open` fail; every other call goes to the real module. */
 const failOpen = vi.hoisted(() => ({ error: undefined as Error | undefined }))
@@ -10,23 +13,44 @@ const failOpen = vi.hoisted(() => ({ error: undefined as Error | undefined }))
 const fakeStat = vi.hoisted(() => ({
   file: undefined as { ino: bigint; birthtimeNs: bigint } | undefined,
 }))
+/** Lets a test act right after the tailer's next look at the file, before it does anything else. */
+const meanwhile = vi.hoisted(() => ({ run: undefined as (() => Promise<void>) | undefined }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const act = async () => {
+    const run = meanwhile.run
+    meanwhile.run = undefined
+    await run?.()
+  }
+  const faked = <T extends object>(
+    stat: T,
+    options: { bigint?: boolean | undefined } | undefined,
+  ): T => {
+    if (fakeStat.file == null) return stat
+    const { ino, birthtimeNs } = fakeStat.file
+    const birthtimeMs = birthtimeNs / 1_000_000n
+    return Object.assign(
+      stat,
+      options?.bigint ?
+        { ino, birthtimeNs, birthtimeMs }
+      : { ino: Number(ino), birthtimeMs: Number(birthtimeMs) },
+    )
+  }
   return {
     ...actual,
-    open: ((...args: Parameters<typeof actual.open>) =>
-      failOpen.error ? Promise.reject(failOpen.error) : actual.open(...args)) as typeof actual.open,
+    open: (async (...args: Parameters<typeof actual.open>) => {
+      if (failOpen.error) throw failOpen.error
+      const handle = await actual.open(...args)
+      const stat = handle.stat.bind(handle)
+      handle.stat = (async (options?: { bigint?: boolean | undefined }) =>
+        faked(await stat(options), options)) as typeof handle.stat
+      await act()
+      return handle
+    }) as typeof actual.open,
     stat: (async (...args: Parameters<typeof actual.stat>) => {
-      const stat = await actual.stat(...args)
-      if (fakeStat.file == null) return stat
-      const { ino, birthtimeNs } = fakeStat.file
-      const birthtimeMs = birthtimeNs / 1_000_000n
-      return Object.assign(
-        stat,
-        args[1]?.bigint ?
-          { ino, birthtimeNs, birthtimeMs }
-        : { ino: Number(ino), birthtimeMs: Number(birthtimeMs) },
-      )
+      const stat = faked(await actual.stat(...args), args[1])
+      await act()
+      return stat
     }) as typeof actual.stat,
   }
 })
@@ -112,6 +136,43 @@ describe('LogFileTailer', () => {
     await fs.writeFile(file, 'after roll, a longer first line\n')
     await t.poll()
     expect(lines).toEqual(['before roll', 'after roll, a longer first line'])
+  })
+
+  describe('a roll-over during a read', () => {
+    afterEach(() => {
+      meanwhile.run = undefined
+      vi.restoreAllMocks()
+    })
+
+    /** Read `one`, append `two`, and roll the file with `roll` while the next read runs. */
+    async function rollWhileReading(roll: (file: string) => Promise<void>) {
+      const file = path.join(dir, 'a.log')
+      await fs.writeFile(file, 'one\n')
+      const t = follow(file)
+      await t.poll()
+      await fs.appendFile(file, 'two\n')
+      meanwhile.run = async () => {
+        await fs.rename(file, path.join(dir, 'a.0.log'))
+        await roll(file)
+      }
+      await t.poll()
+      return t
+    }
+
+    test('takes no bytes of the new file for the old one', async () => {
+      const t = await rollWhileReading((file) => fs.writeFile(file, 'the new file, longer\n'))
+      await t.poll()
+      expect(lines).toEqual(['one', 'two', 'the new file, longer'])
+    })
+
+    test('is not an error when no new file is there yet', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const t = await rollWhileReading(async () => {})
+      expect(error).not.toHaveBeenCalled()
+      await fs.writeFile(path.join(dir, 'a.log'), 'new\n')
+      await t.poll()
+      expect(lines).toEqual(['one', 'two', 'new'])
+    })
   })
 
   describe('a new file is told apart from the old one', () => {

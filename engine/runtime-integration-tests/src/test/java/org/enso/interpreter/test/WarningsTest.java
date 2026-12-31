@@ -23,6 +23,8 @@ import org.enso.interpreter.runtime.data.hash.HashMapInsertNode;
 import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.data.text.Text;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeHelpers;
+import org.enso.interpreter.runtime.error.PanicException;
+import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.warning.AppendWarningNode;
 import org.enso.interpreter.runtime.warning.Warning;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
@@ -77,6 +79,18 @@ public class WarningsTest {
     assertEquals(value, with2.getValue());
     Assert.assertArrayEquals(new Object[] {warn1}, with1.getWarningsArray(false));
     Assert.assertArrayEquals(new Object[] {warn1, warn2}, with2.getWarningsArray(false));
+  }
+
+  @Test
+  public void aPanicSentinelTakesNoWarnings() {
+    var sentinel = new PanicSentinel(new PanicException(Text.create("boom"), null), null);
+    var warn = Warning.create(ctxRule.ensoContext(), "w", this);
+    var append = AppendWarningNode.getUncached();
+    var asMap = Warning.fromArrayToMap(new Warning[] {warn}, HashMapInsertNode.getUncached());
+
+    assertThat(append.executeAppend(null, sentinel, warn), sameInstance(sentinel));
+    assertThat(append.executeAppend(null, sentinel, new Warning[] {warn}), sameInstance(sentinel));
+    assertThat(append.executeAppend(null, sentinel, asMap), sameInstance(sentinel));
   }
 
   @Test

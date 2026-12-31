@@ -4,34 +4,43 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 
 final class PerMap {
   private static final int serialVersionUID = 976; // Use PR number
   private final Map<Integer, Persistance<?>> ids = new HashMap<>();
   private final Map<Class<?>, Persistance<?>> types = new HashMap<>();
+
+  /**
+   * Computed from the set of registered IDs, not from the order of registration: an incremental
+   * compilation can reorder the generated {@code Persistables}, and streams written before it (the
+   * caches of the shipped libraries) stay readable.
+   */
   final int versionStamp;
 
   PerMap(Persistance<?>[] all) {
-    int hash = registerPersistance(PerReferencePeristance.INSTANCE, serialVersionUID);
+    registerPersistance(PerReferencePeristance.INSTANCE);
     for (var orig : all) {
-      hash = registerPersistance(orig, hash);
+      registerPersistance(orig);
+    }
+    int hash = serialVersionUID;
+    for (var id : new TreeSet<>(ids.keySet())) {
+      hash = Objects.hash(hash, id);
     }
     versionStamp = hash;
   }
 
-  private int registerPersistance(Persistance<?> p, int hash) throws IllegalStateException {
+  private void registerPersistance(Persistance<?> p) throws IllegalStateException {
     var prevId = ids.put(p.id, p);
     if (prevId != null) {
       throw new IllegalStateException(
           "Multiple registrations for ID " + p.id + " " + prevId + " != " + p);
     }
-    hash = Objects.hash(hash, p.id);
     var prevType = types.put(p.clazz, p);
     if (prevType != null) {
       throw new IllegalStateException(
           "Multiple registrations for " + p.clazz.getName() + " " + prevId + " != " + p);
     }
-    return hash;
   }
 
   @SuppressWarnings(value = "unchecked")
