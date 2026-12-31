@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import {
+  holderOf,
+  inRows,
+  ITEMS_ON_ONE_LINE,
+  MAX_ITEM_ROWS,
+  savedOpen,
+} from '$/providers/openedProjects/graph/argumentRows'
+import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import {
   defineWidget,
   Score,
   WidgetInput,
@@ -17,13 +25,34 @@ import {
 import { kindDefaultCode } from '@/components/GraphEditor/widgets/WidgetKindPicker/kindMatch'
 import { useKindImports } from '@/components/GraphEditor/widgets/WidgetKindPicker/kindImports'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
+import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
+import HiddenItems from '@/components/GraphEditor/widgets/WidgetVector/HiddenItems.vue'
+import ListPopup from '@/components/GraphEditor/widgets/WidgetVector/ListPopup.vue'
+import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
-import { injectArgumentRow } from '@/providers/argumentRow'
+import {
+  injectArgumentRow,
+  injectCallRows,
+  provideCallRows,
+  useArrowFocus,
+  useRowsLayout,
+} from '@/providers/argumentRow'
+import { usePopoverRoot } from '@/providers/popoverRoot'
 import type { PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
-import { computed, shallowRef, toRef, toValue, watchEffect, type WatchSource } from 'vue'
+import { ArgumentInfoKey } from '@/util/callTree'
+import {
+  computed,
+  nextTick,
+  shallowRef,
+  toRef,
+  toValue,
+  useTemplateRef,
+  watchEffect,
+  type WatchSource,
+} from 'vue'
 import { isAstId, MutableModule } from 'ydoc-shared/ast'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -183,14 +212,142 @@ const editHandler = WidgetEditHandler.New(props, {
   edit,
 })
 
-function itemInput(ast: Ast.Expression): WidgetInput {
+function itemInput(
+  ast: Ast.Expression,
+  handler: WidgetEditHandler = editHandler.value,
+): WidgetInput {
   return {
     ...WidgetInput.FromAst(ast),
     ...(itemType.value != null ? { expectedType: itemType.value } : {}),
     dynamicConfig: itemConfig.value,
     forcePort: true,
-    editHandler: editHandler.value,
+    editHandler: handler,
   }
+}
+
+// === Rows and the pop-up ===
+
+const root = useTemplateRef<HTMLElement>('root')
+const popoverRoot = usePopoverRoot(true)
+const graph = project.graph
+const holder = injectCallRows(true)
+const nodeId = computed(() => (tree.externalId != null ? asNodeId(tree.externalId) : undefined))
+const list = computed(() =>
+  props.input.value instanceof Ast.Vector ? props.input.value : undefined,
+)
+/** The list is the whole node: the node's own state opens it. */
+const outermost = computed(() => {
+  const node = nodeId.value && graph.value.db.nodeIdToNode.get(nodeId.value)
+  return node != null && list.value != null && Ast.unwrapGroups(node.innerExpr).id === list.value.id
+})
+const heldInRows = computed(
+  () =>
+    holder != null &&
+    list.value != null &&
+    holder.rows.value &&
+    holderOf(list.value) === holder.callId.value,
+)
+const rows = computed(
+  () =>
+    list.value != null &&
+    value.value.length > 0 &&
+    inRows({
+      nodeOpen: tree.argumentRows,
+      // `tree.argumentRows` is false while a frame hangs from the node.
+      frameOpen: false,
+      parentInRows: heldInRows.value,
+      saved: savedOpen(list.value),
+      opensByDefault: value.value.length > 1,
+      depth: outermost.value ? 0 : 1,
+      // An operand is held by no list: see `holderOf`.
+      inOperatorChain: false,
+    }),
+)
+const layout =
+  holder?.layout ??
+  useRowsLayout(
+    root,
+    () => tree.rootElement,
+    () => rows.value,
+  )
+provideCallRows({
+  callId: toRef(() => list.value?.id),
+  name: toRef(() => 'the list'),
+  rows,
+  outermost,
+  toggle: pressArrow,
+  layout,
+})
+
+// The node has something to put in rows.
+watchEffect((onCleanup) => {
+  const id = outermost.value && value.value.length > 0 ? nodeId.value : undefined
+  if (id == null) return
+  const { nodeShowsArguments } = graph.value
+  nodeShowsArguments.add(id)
+  onCleanup(() => nodeShowsArguments.delete(id))
+})
+
+const argumentName = computed(() => props.input[ArgumentInfoKey]?.info?.name)
+const itemCount = computed(() =>
+  value.value.length === 1 ? '1 item' : `${value.value.length} items`,
+)
+
+/** The items drawn on one line. With nowhere to show the others (outside a node), all of them. */
+const shown = computed(() =>
+  popoverRoot?.value != null ? value.value.slice(0, ITEMS_ON_ONE_LINE) : value.value,
+)
+const hiddenCount = computed(() => value.value.length - shown.value.length)
+
+/** The arrow opens rows in the node where there is a place for them, and the pop-up elsewhere. */
+const opensInNode = computed(
+  () =>
+    value.value.length > 0 &&
+    (heldInRows.value ||
+      (outermost.value && nodeId.value != null && graph.value.canOpenRows(nodeId.value))),
+)
+const arrowFocus = useArrowFocus(root, 'toggle-list')
+const keepsArrow = arrowFocus.keepsArrow
+/** On one line it shows on a selected node, and always where it is the way to what is not drawn. */
+const showArrow = computed(
+  () =>
+    popoverRoot?.value != null &&
+    (hiddenCount.value > 0 ||
+      tree.showDetails ||
+      heldInRows.value ||
+      keepsArrow.value ||
+      popup.value != null),
+)
+const arrowLabel = computed(() => {
+  const name = argumentName.value ?? 'the list'
+  return opensInNode.value || rows.value ? `Items of ${name} in rows` : `Edit ${name}`
+})
+
+function pressArrow() {
+  const id = nodeId.value
+  if (rows.value || opensInNode.value) {
+    if (id == null || list.value == null) return
+    const listId = list.value.id
+    const open = !rows.value
+    arrowFocus.pressed(open, () => {
+      if (outermost.value) graph.value.setArgumentRows([id], open)
+      else graph.value.setCallRows(id, listId, open)
+    })
+  } else if (popup.value) popup.value = undefined
+  else openPopup(root.value)
+}
+
+/** The pop-up, while it is open: what it hangs from, and the item it opened at. */
+const popup = shallowRef<{ anchor: HTMLElement; startAt: number; byKeyboard: boolean }>()
+function openPopup(anchor: HTMLElement | null, startAt = 0) {
+  if (!anchor) return
+  const byKeyboard = anchor.contains(document.activeElement)
+  popup.value = { anchor, startAt, byKeyboard }
+}
+function closePopup(hadFocus: boolean) {
+  const byKeyboard = popup.value?.byKeyboard
+  popup.value = undefined
+  if (hadFocus && byKeyboard) void nextTick(arrowFocus.focusArrow)
 }
 </script>
 
@@ -214,36 +371,175 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
 </script>
 
 <template>
-  <div class="WidgetVector widgetParent">
-    <span class="token widgetSingleLine widgetApplyPadding">[</span>
-    <DraggableList
+  <div
+    ref="root"
+    class="WidgetVector"
+    :class="{ widgetParent: !rows, listRows: rows, outermost }"
+    data-testid="list"
+  >
+    <template v-if="rows">
+      <div class="head" @click.stop>
+        <span class="chip widgetSingleLine">
+          <span class="token">[ … ]</span>
+          <ArgumentRowsToggle
+            open
+            testId="toggle-list"
+            :label="arrowLabel"
+            :atNodeEnd="outermost"
+            @toggle="pressArrow"
+          />
+        </span>
+        <span class="itemCount" data-testid="item-count">{{ itemCount }}</span>
+      </div>
+      <ListRows
+        class="rows"
+        :items="value"
+        :limit="MAX_ITEM_ROWS"
+        :showHandles="tree.showDetails"
+        :refusesDrops="popup != null"
+        @addItem="handleAddItem"
+        @remove="handleRemove"
+        @reorder="handleReorder"
+        @dropInsert="handleDropInsert"
+      >
+        <template #default="{ item }">
+          <NodeWidget :input="itemInput(item)" nest />
+        </template>
+        <template #more="{ hidden }">
+          <HiddenItems
+            v-if="hidden > 0 && list"
+            key="hidden"
+            asRow
+            :list="list.id"
+            :count="hidden"
+            :updateCallback="props.updateCallback"
+            @open="(button) => openPopup(button, MAX_ITEM_ROWS)"
+          />
+        </template>
+      </ListRows>
+    </template>
+    <template v-else>
+      <span class="token widgetSingleLine widgetApplyPadding">[</span>
+      <DraggableList
+        :items="shown"
+        axis="x"
+        :showHandles="tree.showDetails"
+        :keepHandlesRoom="argumentRow?.row.value != null"
+        :refusesDrops="popup != null"
+        :getKey="(ast) => ast.id"
+        dragMimeType="application/x-enso-ast-node"
+        :toPlainText="Ast.serializeExpression"
+        :toDragPayload="Ast.serializeExpression"
+        :toDragPosition="(p) => navigator?.clientToScenePos(p) ?? p"
+        @addItem="handleAddItem"
+        @remove="handleRemove"
+        @reorder="handleReorder"
+        @dropInsert="handleDropInsert"
+      >
+        <template #default="{ item }">
+          <NodeWidget :input="itemInput(item)" nest />
+        </template>
+        <template #separator>
+          <div class="token widgetSingleLine widgetApplyPadding">,&nbsp;</div>
+        </template>
+        <template #after>
+          <HiddenItems
+            v-if="hiddenCount > 0 && list"
+            key="hidden"
+            :list="list.id"
+            :count="hiddenCount"
+            :updateCallback="props.updateCallback"
+          />
+        </template>
+      </DraggableList>
+      <span class="token widgetSingleLine widgetApplyPadding">]</span>
+      <ArgumentRowsToggle
+        v-if="showArrow"
+        testId="toggle-list"
+        :open="popup != null"
+        :label="arrowLabel"
+        :popup="!opensInNode"
+        @toggle="pressArrow"
+        @blur="keepsArrow = false"
+      />
+    </template>
+    <ListPopup
+      v-if="popup"
+      :port="props.input.portId"
+      :anchor="popup.anchor"
+      :startAt="popup.startAt"
+      :name="argumentName"
       :items="value"
-      axis="x"
-      :showHandles="tree.showDetails"
-      :keepHandlesRoom="argumentRow?.row.value != null"
-      :getKey="(ast) => ast.id"
-      dragMimeType="application/x-enso-ast-node"
-      :toPlainText="Ast.serializeExpression"
-      :toDragPayload="Ast.serializeExpression"
-      :toDragPosition="(p) => navigator?.clientToScenePos(p) ?? p"
+      @close="closePopup"
       @addItem="handleAddItem"
       @remove="handleRemove"
       @reorder="handleReorder"
       @dropInsert="handleDropInsert"
     >
-      <template #default="{ item }">
-        <NodeWidget :input="itemInput(item)" nest />
+      <template #default="{ item, interaction }">
+        <NodeWidget :input="itemInput(item, interaction)" nest />
       </template>
-      <template #separator>
-        <div class="token widgetSingleLine widgetApplyPadding">,&nbsp;</div>
-      </template>
-    </DraggableList>
-    <span class="token widgetSingleLine widgetApplyPadding">]</span>
+    </ListPopup>
   </div>
 </template>
 <style scoped>
 .token {
   opacity: 0.33;
   user-select: none;
+}
+
+/* In rows: the brackets and the count, then a line for each item behind a thin line. */
+.listRows {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+
+  &.outermost {
+    position: static;
+    padding-bottom: 4px;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--node-port-height);
+  /* The room of the arrow at the node's right end. */
+  .outermost > & {
+    padding-right: calc(var(--node-port-height) + 4px);
+  }
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  height: var(--node-port-height);
+  padding-left: 8px;
+  border-radius: var(--node-port-border-radius);
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+  .outermost > .head > & {
+    padding-right: 8px;
+  }
+}
+
+.itemCount {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  opacity: 0.65;
+  white-space: nowrap;
+}
+
+.rows {
+  margin-left: 11px;
+  padding-left: 11px;
+  border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  .outermost > & {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+  }
 }
 </style>

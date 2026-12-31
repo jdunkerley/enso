@@ -1,0 +1,507 @@
+/** @file Longer lists (#880): cut on one line, in rows in an open node, and in a pop-up elsewhere. */
+import { axeBuilder } from 'integration-test/accessibility'
+import type EditorPageActions from 'integration-test/actions/EditorPageActions'
+import { expect, test, type Locator, type Page } from 'integration-test/base'
+import {
+  restoreMockMainFile,
+  setMockMainFile,
+  setMockNodeStates,
+} from 'integration-test/mock/lsHandler'
+import * as actions from './actions'
+import { mockMethodCallInfo } from './expressionUpdates'
+import * as locate from './locate'
+
+test.afterEach(restoreMockMainFile)
+
+const NAMES = ['id', 'name', 'region', 'status', 'tax']
+const quoted = (names: string[]) => names.map((name) => `'${name}'`).join(', ')
+const MAIN = `from Standard.Base import all
+
+main =
+    extra = 'notes'
+    third = 'c'
+    long = Data.read [${quoted(NAMES)}, extra] on_problems=Report_Warning
+    short = Data.read ['a', 'b', third]
+    rows = Data.read [${quoted(NAMES)}, extra] on_problems=Report_Warning
+    whole = [1, 2, 3, 4, 5]
+    chain = 'x' + (Data.read [${quoted(NAMES)}])
+    calls = Data.read [Data.read_many 'a.csv' format=Auto_Detect, 'b']
+`
+const READ = {
+  module: 'Standard.Base.Data',
+  definedOnType: 'Standard.Base.Data',
+  name: 'read',
+} as const
+
+function useMain(main: string, places: Record<string, { x: number; y: number }>, open: string[]) {
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(main)
+        setMockNodeStates(
+          Object.entries(places).map(([binding, position]) => ({
+            binding,
+            position,
+            argumentRows: open.includes(binding),
+          })),
+        )
+      },
+    },
+  })
+}
+const PLACES = {
+  // The editor fixture waits for the first node to be at x = -16.
+  extra: { x: -16, y: 0 },
+  third: { x: 200, y: 400 },
+  long: { x: 0, y: 100 },
+  short: { x: 0, y: 480 },
+  rows: { x: 0, y: 560 },
+  whole: { x: 450, y: 560 },
+  chain: { x: 0, y: 850 },
+  calls: { x: 0, y: 930 },
+}
+
+async function answer(page: Page) {
+  for (const name of ['long', 'rows'])
+    await mockMethodCallInfo(page, name, { methodPointer: READ, notAppliedArguments: [1] })
+  for (const name of ['short', 'calls'])
+    await mockMethodCallInfo(page, name, { methodPointer: READ, notAppliedArguments: [1, 2] })
+}
+const nodeAt = (editorPage: EditorPageActions, name: string) => editorPage.locateNodes(name)
+const arrowOf = (node: Locator) => node.getByTestId('toggle-list')
+const popupOf = (page: Page) => page.getByTestId('list-popup')
+const rowsOf = (list: Locator) => list.getByTestId('list-row')
+const textsOf = (list: Locator) =>
+  list.getByTestId('list-item-content').getByTestId('widget-text-content')
+
+async function moduleCode(page: Page): Promise<string> {
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeVisible()
+  const code = await page.evaluate(() => (window as any).__codeEditorApi.textContent())
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeHidden()
+  return code
+}
+/** The line of the node `binding` in the code. */
+async function lineOf(page: Page, binding: string) {
+  const line = (await moduleCode(page)).split('\n').find((l) => l.trim().startsWith(`${binding} =`))
+  return line?.trim()
+}
+async function box(locator: Locator) {
+  const box = await locator.boundingBox()
+  expect(box).not.toBeNull()
+  return box!
+}
+/** Where the edges into the node end, on the screen. */
+async function edgeEnds(page: Page, node: Locator) {
+  const target = await node.getAttribute('data-node-id')
+  return page.locator(`.GraphEdge[data-target-node-id="${target}"] path.io`).evaluateAll((paths) =>
+    (paths as SVGPathElement[]).map((path) => {
+      const { x, y } = path
+        .getPointAtLength(path.getTotalLength())
+        .matrixTransform(path.getScreenCTM()!)
+      return { x, y }
+    }),
+  )
+}
+
+test.describe('On one line', () => {
+  useMain(MAIN, PLACES, ['rows'])
+
+  test('a list of more than three items shows three and how many more; its arrow always shows', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const long = nodeAt(editorPage, 'long')
+    await expect(textsOf(long)).toHaveText(['id', 'name', 'region'])
+    await expect(long.getByTestId('hidden-items')).toHaveText('… +3')
+    await expect(long.getByTestId('hidden-items')).toHaveAccessibleName('3 more items')
+    await expect(arrowOf(long)).toHaveCount(1)
+    // Nothing is cut from a shorter one, and its arrow shows on a selected node.
+    const short = nodeAt(editorPage, 'short')
+    await expect(short.getByTestId('list-item-content')).toHaveCount(3)
+    await expect(short.getByTestId('hidden-items')).toHaveCount(0)
+    await expect(arrowOf(short)).toHaveCount(0)
+    await short.click({ position: { x: 14, y: 14 } })
+    await expect(arrowOf(short)).toHaveCount(1)
+    // The node is as high as any other.
+    expect((await box(long)).height).toBe(32)
+  })
+
+  test('the edge into an item that is not drawn ends at the count, and can be disconnected', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const long = nodeAt(editorPage, 'long')
+    const count = await box(long.getByTestId('hidden-items'))
+    await expect.poll(async () => (await edgeEnds(page, long)).length).toBe(1)
+    const middle = count.x + count.width / 2
+    await expect
+      .poll(async () => Math.abs((await edgeEnds(page, long))[0]!.x - middle))
+      .toBeLessThan(1)
+    const [end] = await edgeEnds(page, long)
+    await page.mouse.click(end!.x, end!.y - 5)
+    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
+    // Dropped on empty space, far from both nodes.
+    await page.mouse.click(1000, -500)
+    await expect.poll(async () => (await edgeEnds(page, long)).length).toBe(0)
+    expect(await lineOf(page, 'long')).toBe(
+      `long = Data.read [${quoted(NAMES)}, _] on_problems=Report_Warning`,
+    )
+  })
+})
+
+test.describe('In rows', () => {
+  useMain(MAIN, PLACES, ['rows'])
+
+  test('a list opens with its node, an item to a line', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await expect(rowsOf(node)).toHaveCount(6)
+    await expect(textsOf(node)).toHaveText(NAMES)
+    await expect(node.getByTestId('item-count')).toHaveText('6 items')
+    await expect(node.getByTestId('hidden-items')).toHaveCount(0)
+    const boxes = await Promise.all((await rowsOf(node).all()).map(box))
+    boxes.reduce((above, below) => {
+      expect([Math.round(below.x - above.x), Math.round(below.y - above.y)]).toEqual([0, 28])
+      return below
+    })
+    // Its last line, then the next argument.
+    const add = await box(node.getByTestId('add-list-item'))
+    expect(Math.round(add.y - boxes.at(-1)!.y)).toBe(28)
+    const next = await box(locate.argumentRow(node, 'on_problems'))
+    expect(Math.round(next.y - add.y)).toBe(28)
+  })
+
+  test('its arrow closes it, which is kept while the node is closed; one undo each', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await expect(rowsOf(node)).toHaveCount(6)
+    const open = await box(node)
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(0)
+    await expect(textsOf(node)).toHaveCount(3)
+    await expect(node.getByTestId('hidden-items')).toHaveText('… +3')
+    await expect(arrowOf(node)).toHaveAttribute('aria-expanded', 'false')
+    const own = locate.argumentRowsToggle(node)
+    await own.click()
+    await expect(locate.argumentRows(node)).toHaveCount(0)
+    await node.click({ position: { x: 14, y: 14 } })
+    await own.click()
+    await expect(locate.argumentRows(node)).toHaveCount(2)
+    await expect(rowsOf(node)).toHaveCount(0)
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(6)
+    await expect.poll(async () => (await box(node)).height).toBe(open.height)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(0)
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(6)
+  })
+
+  test('selecting the node only shows the handles', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await expect(rowsOf(node)).toHaveCount(6)
+    await expect(node.getByRole('button', { name: 'Remove item' })).toHaveCount(0)
+    const before = await Promise.all((await rowsOf(node).all()).map(box))
+    const { height } = await box(node)
+    await node.click({ position: { x: 14, y: 14 } })
+    await expect(node.getByRole('button', { name: 'Remove item' })).toHaveCount(6)
+    expect(await Promise.all((await rowsOf(node).all()).map(box))).toEqual(before)
+    expect((await box(node)).height).toBe(height)
+  })
+
+  test('items are removed, added and dragged to another place', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await node.click({ position: { x: 14, y: 14 } })
+    await node.getByRole('button', { name: 'Remove item' }).nth(1).click()
+    await expect(textsOf(node)).toHaveText(['id', 'region', 'status', 'tax'])
+    await node.getByTestId('add-list-item').click()
+    await expect(rowsOf(node)).toHaveCount(6)
+    await node.locator('[draggable]').first().hover()
+    await page.mouse.down()
+    const target = await box(rowsOf(node).nth(2))
+    for (const dy of [0, 6, 12, 18, 22]) await page.mouse.move(target.x + 20, target.y + dy)
+    await expect(node.getByTestId('dragPlaceholder')).toHaveCount(1)
+    await page.mouse.up()
+    await expect(textsOf(node)).toHaveText(['region', 'status', 'id', 'tax'])
+    expect(await lineOf(page, 'rows')).toBe(
+      `rows = Data.read ['region', 'status', 'id', 'tax', extra, _] on_problems=Report_Warning`,
+    )
+  })
+
+  test('the edge into an item goes to its row, from the left', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    await expect(rowsOf(node)).toHaveCount(6)
+    const toItem = async () => {
+      const [end] = await edgeEnds(page, node)
+      const row = await box(rowsOf(node).last())
+      const { x } = await box(node)
+      return end && [Math.round(end.x - x), Math.round(end.y - (row.y + 12))]
+    }
+    await expect.poll(toItem).toEqual([0, 0])
+    await expect(node.getByTestId('row-input-arrow')).toHaveCount(1)
+    // Its row moves up when one above goes.
+    await node.click({ position: { x: 14, y: 14 } })
+    await node.getByRole('button', { name: 'Remove item' }).first().click()
+    await expect(rowsOf(node)).toHaveCount(5)
+    await expect.poll(toItem).toEqual([0, 0])
+    // Closed, the list has the edge at its line.
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(0)
+    await expect
+      .poll(async () => {
+        const [end] = await edgeEnds(page, node)
+        return Math.round(end!.y - (await box(locate.argumentRow(node, 'path'))).y)
+      })
+      .toBe(12)
+  })
+
+  test('a list that is the whole node opens with the arrow of the node', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'whole')
+    await expect(node.getByTestId('list-item-content')).toHaveCount(3)
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(5)
+    await expect(popupOf(page)).toHaveCount(0)
+    // The first line and the arrow stay on the node's own.
+    const { x, y, width } = await box(node)
+    const arrow = await box(arrowOf(node))
+    expect(arrow.y + arrow.height).toBeLessThanOrEqual(y + 32)
+    expect(arrow.x + arrow.width).toBeGreaterThan(x + width - 12)
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(0)
+    await expect.poll(async () => (await box(node)).height).toBe(32)
+    // The node's own menu and shortcut do the same.
+    await node.click({ position: { x: 14, y: 14 } })
+    await page.keyboard.press('ControlOrMeta+Alt+E')
+    await expect(rowsOf(node)).toHaveCount(5)
+  })
+
+  test('a call in a list opens in its row', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'calls')
+    await node.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(node).click()
+    await expect(rowsOf(node)).toHaveCount(2)
+    await rowsOf(node).first().getByTestId('toggle-argument-rows').click()
+    const names = locate.argumentRows(rowsOf(node).first())
+    await expect(names).toHaveCount(2)
+    const [first, second] = await Promise.all((await rowsOf(node).all()).map(box))
+    expect(second!.y - first!.y).toBeGreaterThan(80)
+  })
+})
+
+test.describe('The pop-up', () => {
+  useMain(MAIN, PLACES, ['rows'])
+
+  test('shows all items below the list, and closes on Escape or a press elsewhere', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'long')
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await expect(popup).toHaveCount(1)
+    await expect(textsOf(popup)).toHaveText(NAMES)
+    await expect(popup).toContainText('path: 6 items')
+    await expect(arrowOf(node)).toHaveAttribute('aria-expanded', 'true')
+    const list = await box(node.getByTestId('list').first())
+    expect((await box(popup)).y).toBeGreaterThan(list.y + list.height)
+    expect((await box(node.locator('.nodeBackground'))).height).toBe(32)
+    // The node has the ports, the pop-up none.
+    await expect(popup.locator('[data-port]')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    await arrowOf(node).click()
+    await expect(popup).toHaveCount(1)
+    await arrowOf(node).click()
+    await expect(popup).toHaveCount(0)
+    await arrowOf(node).click()
+    await actions.clickAtBackground(page)
+    await expect(popup).toHaveCount(0)
+  })
+
+  test('each edit in it applies at once, and it stays open', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'long')
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await popup.getByRole('button', { name: 'Remove item' }).nth(3).click()
+    await expect(textsOf(popup)).toHaveText(['id', 'name', 'region', 'tax'])
+    await expect(node.getByTestId('hidden-items')).toHaveText('… +2')
+    await textsOf(popup).nth(1).click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('surname')
+    await page.keyboard.press('Enter')
+    await expect(textsOf(popup)).toHaveText(['id', 'surname', 'region', 'tax'])
+    await popup.getByTestId('add-list-item').click()
+    await expect(rowsOf(popup)).toHaveCount(6)
+    await popup.locator('[draggable]').first().hover()
+    await page.mouse.down()
+    const target = await box(rowsOf(popup).nth(2))
+    for (const dy of [0, 6, 12, 18, 22]) await page.mouse.move(target.x + 20, target.y + dy)
+    await page.mouse.up()
+    await expect(textsOf(popup)).toHaveText(['surname', 'region', 'id', 'tax'])
+    await expect(popup).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    expect(await lineOf(page, 'long')).toBe(
+      `long = Data.read ['surname', 'region', 'id', 'tax', extra, _] on_problems=Report_Warning`,
+    )
+  })
+
+  test('works from the keyboard, and axe finds nothing new', async ({ page, editorPage }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'long')
+    const arrow = arrowOf(node)
+    await arrow.focus()
+    await page.keyboard.press('Enter')
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    await expect(popup).toHaveAccessibleName('Items of path')
+    // The keys of the graph are not for it: this would delete the node.
+    await page.keyboard.press('Delete')
+    await expect(node).toHaveCount(1)
+    const rules = async (selector: string) =>
+      (await axeBuilder(page).include(selector).analyze()).violations.map(({ id }) => id)
+    // What a list on one line has too.
+    const known = await rules('.GraphNode .WidgetTreeRoot .WidgetVector')
+    expect((await rules('[data-testid="list-popup"]')).filter((id) => !known.includes(id))).toEqual(
+      [],
+    )
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    await expect(arrow).toBeFocused()
+  })
+
+  test('a list in an operator chain has one, also in an open node', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'chain')
+    await arrowOf(node).click()
+    await expect(rowsOf(popupOf(page))).toHaveCount(5)
+  })
+})
+
+test.describe('With a column picker', () => {
+  const COLUMNS = `from Standard.Base import all
+from Standard.Table import all
+
+main =
+    data = Data.read 'a.csv'
+    selected = data.select_columns ['Column A', 'x', 'y', 'z']
+`
+  const AT = { data: { x: -16, y: 0 }, selected: { x: 0, y: 100 } }
+  useMain(COLUMNS, AT, [])
+
+  test.beforeEach(async ({ editorPage, page }) => {
+    await editorPage
+    await mockMethodCallInfo(page, 'selected', {
+      methodPointer: {
+        module: 'Standard.Table.Table',
+        definedOnType: 'Standard.Table.Table.Table',
+        name: 'select_columns',
+      },
+      notAppliedArguments: [],
+    })
+  })
+  const pickerOf = (node: Locator) => node.locator('.SelectionSubmenu .DropdownWidget')
+
+  test('"Add item" opens the picker, from the pop-up too; the other controls do not', async ({
+    page,
+    editorPage,
+  }) => {
+    const node = nodeAt(editorPage, 'selected')
+    await expect(node.getByRole('button', { name: 'Edit columns' })).toHaveCount(1)
+    await expect(arrowOf(node)).toHaveCount(1)
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await popup.getByRole('button', { name: 'Remove item' }).last().click()
+    await expect(rowsOf(popup)).toHaveCount(3)
+    await popup.locator('[draggable]').first().click()
+    await expect(pickerOf(node)).toHaveCount(0)
+    await popup.getByTestId('add-list-item').click()
+    await expect(pickerOf(node)).toHaveCount(1)
+    await pickerOf(node).getByText('Column B').click()
+    await expect(arrowOf(node)).toHaveCount(1)
+    expect(await lineOf(page, 'selected')).toBe(
+      `selected = data.select_columns ['Column A', 'x', 'y', 'Column B']`,
+    )
+  })
+
+  test('in rows too', async ({ page, editorPage }) => {
+    const node = nodeAt(editorPage, 'selected')
+    await node.click({ position: { x: 14, y: 14 } })
+    await locate.argumentRowsToggle(node).click()
+    await expect(rowsOf(node)).toHaveCount(4)
+    await node.locator('[draggable]').first().click()
+    await node.getByRole('button', { name: 'Remove item' }).last().click()
+    await expect(rowsOf(node)).toHaveCount(3)
+    await expect(pickerOf(node)).toHaveCount(0)
+    await node.getByTestId('add-list-item').click()
+    await expect(pickerOf(node)).toHaveCount(1)
+    // Below the list, not over it.
+    const add = await box(node.getByTestId('add-list-item'))
+    expect((await box(pickerOf(node))).y).toBeGreaterThan(add.y + add.height - 1)
+  })
+})
+
+test.describe('A list of more than 200 items', () => {
+  const MANY = Array.from({ length: 450 }, (_, i) => (i === 420 ? 'far' : String(i + 1)))
+  useMain(
+    `from Standard.Base import all
+
+main =
+    far = 5
+    many = Data.read [${MANY.join(', ')}]
+`,
+    { far: { x: -16, y: 0 }, many: { x: 0, y: 100 } },
+    ['many'],
+  )
+
+  test('has 200 rows; the last line opens the pop-up at the others, which draws them by 200', async ({
+    page,
+    editorPage,
+  }) => {
+    await editorPage
+    await mockMethodCallInfo(page, 'many', { methodPointer: READ, notAppliedArguments: [1, 2] })
+    const node = nodeAt(editorPage, 'many')
+    const list = node.locator('.listRows')
+    await expect(rowsOf(list)).toHaveCount(200)
+    const more = node.getByTestId('hidden-items')
+    await expect(more).toHaveText('… +250')
+    // The edge into the item 421 ends at that line.
+    const line = await box(more)
+    await expect
+      .poll(async () => Math.abs((await edgeEnds(page, node))[0]!.y - (line.y + 12)))
+      .toBeLessThan(1)
+    await more.evaluate((el) => (el as HTMLElement).click())
+    const popup = popupOf(page)
+    await expect(rowsOf(popup)).toHaveCount(400)
+    // (The pop-up is out of the window: the node is some 6,000 px high.)
+    const top = (await box(popup.locator('.DraggableList'))).y
+    await expect
+      .poll(async () => Math.abs((await box(rowsOf(popup).nth(200))).y - top))
+      .toBeLessThan(2)
+    const showMore = popup.getByRole('button', { name: 'Show 50 more' })
+    await showMore.evaluate((el) => (el as HTMLElement).click())
+    await expect(rowsOf(popup)).toHaveCount(450)
+    await expect(popup.getByRole('button', { name: /more/ })).toHaveCount(0)
+    await expect(rowsOf(list)).toHaveCount(200)
+  })
+})

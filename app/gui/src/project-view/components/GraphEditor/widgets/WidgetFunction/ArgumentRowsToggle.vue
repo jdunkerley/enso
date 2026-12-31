@@ -1,17 +1,20 @@
 <script setup lang="ts">
 /**
- * @file The arrow that puts a call's arguments in rows and back on one line: the function frame's
- * arrow, with its meaning (pointing right it opens, pointing up it closes). It keeps its presses and
+ * @file The arrow that puts a call's arguments, or a list's items, in rows and back on one line, or
+ * opens the pop-up of a list that has no place for them: the function frame's arrow, with its meaning (pointing right it opens, pointing up it closes). It keeps its presses and
  * keys to itself: it neither drags nor selects the node, and Enter and Space press it. A click does
  * not focus it, so that the graph's keys (Space shows the visualization) still work after one.
  */
 import SvgIcon from '@/components/SvgIcon.vue'
 
 defineProps<{
-  /** The arguments are in rows. */
+  /** The arguments (or items) are in rows, or the pop-up is open. */
   open: boolean
-  /** The called function. */
-  callName: string
+  /** The accessible name. */
+  label: string
+  testId?: string
+  /** It opens a pop-up. */
+  popup?: boolean
   /** Stands at the right end of the open node's first line, however wide the node is. */
   atNodeEnd?: boolean
 }>()
@@ -23,8 +26,9 @@ const emit = defineEmits<{ toggle: [] }>()
     type="button"
     class="ArgumentRowsToggle clickable"
     :class="{ atNodeEnd }"
-    data-testid="toggle-argument-rows"
-    :aria-label="`Arguments of ${callName} in rows`"
+    :data-testid="testId ?? 'toggle-argument-rows'"
+    :aria-label="label"
+    :aria-haspopup="popup ? 'dialog' : undefined"
     :aria-expanded="open"
     @pointerdown.stop
     @mousedown.prevent

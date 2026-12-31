@@ -1,4 +1,4 @@
-/** @file What a call whose arguments are in rows, and each of its rows, tell the widgets inside. */
+/** @file What a call or list that is in rows, and each of its rows, tell the widgets inside. */
 import { createContextStore } from '@/providers'
 import type { PortId } from '@/providers/portInfo'
 import type { AstId } from '@/util/ast/abstract'
@@ -38,13 +38,13 @@ export const [provideArgumentRow, injectArgumentRow] = createContextStore(
   (context: ArgumentRowContext) => context,
 )
 
-/** What a call tells the calls that are its arguments. */
+/** What a call tells the calls and lists that are its arguments, and a list those that are items. */
 interface CallRowsContext {
-  /** The call's own expression. */
+  /** The call's (or list's) own expression. */
   callId: Readonly<Ref<AstId | undefined>>
   /** The called function, as it is written, without what it is called on. */
   name: Readonly<Ref<string>>
-  /** Whether its arguments are in rows. */
+  /** Whether its arguments (or items) are in rows. */
   rows: Readonly<Ref<boolean>>
   /** The call is the node's outermost. */
   outermost: Readonly<Ref<boolean>>
@@ -58,6 +58,33 @@ export const [provideCallRows, injectCallRows] = createContextStore(
   'Call rows',
   (context: CallRowsContext) => context,
 )
+
+/**
+ * Keeps the keyboard focus on the arrow of a call or list, which is drawn in another place once it is
+ * pressed. `keepsArrow` says that the arrow has to stay while it has the focus, though it would not
+ * show otherwise.
+ */
+export function useArrowFocus(root: Readonly<Ref<HTMLElement | null | undefined>>, testId: string) {
+  const selector = `[data-testid="${testId}"]`
+  const keepsArrow = ref(false)
+  return {
+    keepsArrow,
+    /** Do `change`, which opens or closes the rows. */
+    pressed(open: boolean, change: () => void) {
+      const active = document.activeElement
+      const focused = !!active?.matches(selector) && !!root.value?.contains(active)
+      keepsArrow.value = !open && focused
+      change()
+      // The first inside is its own: on its first line when it is in rows; on one line it is the only
+      // one.
+      if (focused) void nextTick(() => focusArrow())
+    },
+    focusArrow,
+  }
+  function focusArrow() {
+    root.value?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+  }
+}
 
 /** The attribute each row carries on its element: its {@link ArgumentRow.id}. */
 export const ARGUMENT_ROW_ATTRIBUTE = 'data-argument-row'

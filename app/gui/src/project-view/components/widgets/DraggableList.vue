@@ -43,6 +43,10 @@ const props = defineProps<{
   keepHandlesRoom?: boolean
   axis: 'x' | 'y'
   horizontalScroll?: boolean
+  /** Without the button that adds an item: something else beside the list does. */
+  noAddButton?: boolean
+  /** Take no drops: the same items are drawn in another list, which does. */
+  refusesDrops?: boolean
 }>()
 const emit = defineEmits<{
   addItem: []
@@ -240,6 +244,7 @@ interface DropHoverInfo {
 }
 
 function areaDragOver(e: DragEvent) {
+  if (props.refusesDrops) return
   const metaMime = e.dataTransfer?.types.find((ty) => ty.startsWith(dragMetaMimePrefix))
   const typesMatch = e.dataTransfer?.types.includes(mimeType.value)
   if (!metaMime || (!typesMatch && draggedIndex.value == null)) return
@@ -435,6 +440,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
                 <SvgIcon name="grab" class="handle" />
               </div>
             </SizeTransition>
+            <slot name="before" :item="entry.item" :index="entry.index" />
             <div
               class="deletable"
               :class="{ hintDeletable: entry.hintDeletable.value }"
@@ -468,10 +474,12 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
         ></li>
       </template>
     </template>
+    <!-- After the last item; what is in it needs a `key`. -->
+    <slot name="after" />
     <SizeTransition key="add-icon" :width="axis === 'x'" :height="axis === 'y'">
       <!-- This wrapper is a workaround: If the `v-if` is applied to the `SvgIcon`, once the button is shown it will
              never go back to hidden. This might be a Vue bug? -->
-      <div v-if="handlesDrawn" class="iconWrapper axisAligned">
+      <div v-if="handlesDrawn && !props.noAddButton" class="iconWrapper axisAligned">
         <SvgButton
           class="item-button after-last-item"
           name="vector_add"
