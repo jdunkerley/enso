@@ -764,13 +764,12 @@ export function createGraphStore(
   }
 
   /**
-   * Start a move of the nodes `ids` by hand (a drag). A node of the method is written where it is
-   * dragged (see {@link dragNodePositions}); a line of a frame is not: until the drag ends, the
-   * places of its frame are drafts (`useFrames`), and nothing of the frame is saved. The drag starts
-   * from where each line is drawn: a line drawn below its saved place, pushed by a line that grew,
-   * is taken from there, and does not jump under the pointer. The frame's lines with no saved place
-   * keep their places in the stack, as the first saved move will save them (see
-   * {@link saveFramePlaces}): they are drawn as lines with saved places are.
+   * Start a move of the nodes `ids` by hand (a drag). Until it ends nothing is saved: the nodes are
+   * drawn at drafts (see {@link dragNodePositions}). The drag starts from where each node is drawn: a
+   * line of a frame drawn below its saved place, pushed by a line that grew, is taken from there, and
+   * does not jump under the pointer. The frame's lines with no saved place keep their places in the
+   * stack, as the first saved move will save them (see {@link saveFramePlaces}): they are drawn as
+   * lines with saved places are.
    */
   function startNodesDrag(ids: Iterable<NodeId>) {
     const dragged = new Set(ids)
@@ -794,45 +793,56 @@ export function createGraphStore(
   }
 
   /**
-   * The dragged nodes are at `moves` (scene coordinates): a node of the method is written there, a
-   * line of a frame is drawn there (its draft, see {@link startNodesDrag}).
+   * Draw the nodes that are still dragged at `moves` (scene coordinates). A dragged node that is not
+   * among them has left the drag, and is drawn at its place again.
    *
-   * A line's position is left to its frame's layout, which draws it at its draft (`useFrames`): the
-   * layout is its only writer. The drag watches where its nodes are; were the position also set
-   * here, as the content origin plus the place, it could differ from the layout's (the host's
-   * position plus the row height plus the place) by a rounding, with a row of fractional height
-   * (measured at a zoom other than 100%), and the two would rewrite it in turn forever.
+   * The position of a line of a frame is left to its frame's layout, which draws it at its draft
+   * (`useFrames`): the layout is its only writer. Were the position also set here, as the content
+   * origin plus the place, it could differ from the layout's (the host's position plus the row height
+   * plus the place) by a rounding, with a row of fractional height (measured at a zoom other than
+   * 100%), and the two would rewrite it in turn forever.
    */
   function dragNodePositions(moves: Iterable<readonly [NodeId, Vec2]>) {
-    const written: (readonly [NodeId, Vec2])[] = []
     const drafts = new Map<NodeId, Vec2>()
-    for (const move of moves) {
-      const [id, position] = move
-      const node = db.nodeIdToNode.get(id)
-      if (node?.frameHost == null) {
-        written.push(move)
+    const lines = new Map<NodeId, Vec2>()
+    const dragged = new Set<NodeId>()
+    for (const [id, position] of moves) {
+      dragged.add(id)
+      const host = db.nodeIdToNode.get(id)?.frameHost
+      if (host == null) {
+        drafts.set(id, position)
         continue
       }
-      const origin = frames.openFrames.value.get(node.frameHost)?.layout.contentOrigin
-      if (!origin) continue
-      drafts.set(id, clampBodyPlace(position.sub(origin)))
+      const origin = frames.openFrames.value.get(host)?.layout.contentOrigin
+      if (origin) lines.set(id, clampBodyPlace(position.sub(origin)))
     }
-    frames.moveDraftPlaces(drafts)
-    if (written.length === 0) return
-    module.batchEdits(() => {
-      saveLostPlaces()
-      writeNodePositions(written)
-    })
+    for (const id of [...draggedNodes]) {
+      if (dragged.has(id)) continue
+      draggedNodes.delete(id)
+      frames.dropDraftPlace(id)
+    }
+    frames.moveDraftPlaces(lines)
+    db.setDrafts(drafts)
+  }
+
+  /**
+   * The saved place of a node, by which a drag notices that something else moved it: in the scene, or
+   * in its frame for a line (`undefined`: it has none there).
+   */
+  function savedPlaceOf(id: NodeId): Vec2 | undefined {
+    const node = db.nodeIdToNode.get(id)
+    return node?.frameHost != null ? node.framePosition : db.placeOf(id)
   }
 
   /**
    * End the drag: the drafts are dropped, and the nodes `moved` (those that ended away from where
-   * they started) are moved by hand there (see {@link setNodePositions}). A line of a frame that
-   * did not move writes nothing: its saved place, or its lack of one, is as before the drag, and so
-   * is where it is drawn.
+   * they started) are moved by hand there, in one edit worked out from the graph without the drafts
+   * (see {@link setNodePositions}). A node that did not move writes nothing: its place, or its lack of
+   * one in its frame, is as before the drag, and so is where it is drawn.
    */
   function endNodesDrag(moved: Iterable<readonly [NodeId, Vec2]>) {
     frames.setDraftPlaces(new Map())
+    db.setDrafts(new Map())
     setNodesDragged([])
     setNodePositions(moved)
   }
@@ -853,7 +863,8 @@ export function createGraphStore(
         if (node.frameHost != null) continue
         yield {
           id,
-          position: node.position,
+          // Not where a drag draws it: a layout during the drag would save that.
+          position: db.placeOf(id) ?? node.position,
           vis: node.vis,
           // The size the layout last gave the frame: its measured size may have changed since.
           frame: frameRelayout.laidOutSize(id),
@@ -2170,6 +2181,7 @@ export function createGraphStore(
     writeNodePositions,
     startNodesDrag,
     dragNodePositions,
+    savedPlaceOf,
     endNodesDrag,
     nodePositionFloor,
     newBodyNodePlaces,

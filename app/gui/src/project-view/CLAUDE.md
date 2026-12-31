@@ -96,12 +96,16 @@ saved in its metadata (`displaced`). Five things to keep:
   move by hand, `releasePushedBy` for a removal inside an edit). They lay out
   before they write, in one edit, so the pushes share the action's undo step. A
   drag goes through `startNodesDrag`, `dragNodePositions` (on every step of the
-  drag; a node of the method is written as it goes, a frame's lines are drafts
-  until the drop) and `endNodesDrag` (the moved nodes, by hand; a line of a
-  frame that did not move writes nothing). `setNodePositions` makes every node
-  it is given forget its home, moved or not (Tidy up over the whole graph clears
-  every home), so a finished drag passes only the nodes that actually moved: a
-  click is not a move.
+  drag, with every node still dragged) and `endNodesDrag` (the moved nodes, by
+  hand; one that did not move writes nothing). **Nothing is written before the
+  drop:** the nodes are drawn at drafts, which `position` in the node database
+  shows (`GraphDb.setDrafts`, the only place that sets it to one), so edges,
+  frames and snap lines follow the pointer. What lays the graph out reads
+  `GraphDb.placeOf`, the place under the draft; a drag that finds that place
+  changed (`graph.savedPlaceOf`) lets go of the node. `setNodePositions` makes
+  every node it is given forget its home, moved or not (Tidy up over the whole
+  graph clears every home), so a finished drag passes only the nodes that
+  actually moved: a click is not a move.
 - **A new layout setter calls `saveLostPlaces` first**, in its edit, once. When
   two clients move a node at once and this one undoes, the node's position is
   gone from the metadata; it stays where it was, and the user's next layout edit
@@ -119,12 +123,13 @@ saved in its metadata (`displaced`). Five things to keep:
   the node's edges and output port stay on the bare node. Only a pinned
   visualization reroutes edges.
 - **A drag holds one undo step** (`module.undoManager.holdStep`): a
-  visualization handle drag, and a node drag by pointer or arrow keys
-  (`nodesDragging.ts`, so a pause before the release does not split it). It must
-  release the step on every way a drag can end: finish, cancel, the handles or
-  the dragged node unmounting, the editor going. Overlapping holds make one step
-  that ends with the last release; `stopCapturing()` from anything else (the
-  deselect-all boundary) still ends it.
+  visualization handle drag writes as it goes, so a pause before the release
+  must not split it. It must release the step on every way a drag can end:
+  finish, cancel, the handles unmounting, the editor going. A node drag holds
+  one only around the drop, its one edit, to keep it apart from the edits before
+  and after. Overlapping holds make one step that ends with the last release;
+  `stopCapturing()` from anything else (the deselect-all boundary) still ends
+  it.
 
 The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 

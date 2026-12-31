@@ -119,9 +119,9 @@ where nothing moved writes nothing. Otherwise, in one edit:
    right of what is in the way if that pushed it right before, else 32 px below
    it. Its contacts go, its old home is kept as `earlier` (unless it has one),
    and it now counts as placed. Back to 2, until none is left. (A long column
-   would take a round for each node. So a round goes on while each next node
-   down has to settle as well, and ends at the first that has not; that gave the
-   same results.)
+   would take a round for each node. So a round goes on down the graph: each
+   next node is first put where the nodes settled before it leave it, and the
+   round ends at the first that is in place there.)
 
 4. **Go back.** Each node that had an `earlier` home before this edit, the one
    whose earlier home is highest first: if, with that home and no contacts, it
@@ -146,7 +146,8 @@ only for nodes that were there before: a node pasted with something open does
 make room.
 
 **Closing or removing a pusher** runs 3 and 4 in the same edit. That replaces
-today's "home taken".
+today's "home taken". A pusher that stays open but gets smaller counts as
+closing.
 
 **A return can come much later, and because of another node.** C settled because
 of B, and later X was put on C's earlier home. When X is dragged away, C goes

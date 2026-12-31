@@ -132,8 +132,9 @@ export class SnapGrid {
  * Composable handling dragging nodes, including snapping them to axes determined by other nodes'
  * boundaries (to make node aligning easier for the user).
  *
- * The set of dragged nodes is determined upon construction. The new position is stored in the
- * node metadata only when dragging is finished.
+ * The set of dragged nodes is determined when a drag starts; a node that something else moves or
+ * deletes meanwhile leaves it. Nothing is written until the drag is finished: the nodes are drawn at
+ * drafts (`graph.dragNodePositions`), and the drop is one edit and one undo step.
  *
  * The `offset` is always based of the nodes' initial positions.
  */
@@ -157,21 +158,18 @@ export function useNodesDragging() {
     currentPos: Vec2
     /** The least position the node may be moved to (the edges of its frame), if any. */
     floor: Vec2 | undefined
+    /** Its saved place when the drag started, and the frame it was in: a change is not ours. */
+    savedPlace: Vec2 | undefined
+    frameHost: NodeId | undefined
   }
   class CurrentDrag {
     draggedNodes: Map<NodeId, DraggedNode>
     grid: SnapGrid
     stopPositionUpdate: WatchStopHandle
-    /**
-     * The drag writes positions on every frame and the final ones when it ends: a pause before
-     * the release must not split it into two undo steps.
-     */
-    releaseUndoStep: () => void
 
     /** Start dragging: initialize all properties and animations above */
     constructor(movedId: NodeId) {
       markRaw(this)
-      this.releaseUndoStep = module.value.undoManager.holdStep()
       function* draggedNodes(): Generator<[NodeId, DraggedNode]> {
         const ids = selection?.isSelected(movedId) ? selection.selected : [movedId]
         for (const id of ids) {
@@ -183,6 +181,8 @@ export function useNodesDragging() {
                 initialPos: node.position,
                 currentPos: node.position,
                 floor: graph.value.nodePositionFloor(id),
+                savedPlace: graph.value.savedPlaceOf(id),
+                frameHost: node.frameHost,
               },
             ]
         }
@@ -228,18 +228,19 @@ export function useNodesDragging() {
     /** Finish dragging and set nodes' positions */
     finishDragging(): void {
       this.stopPositionUpdate()
+      let moved: (readonly [NodeId, Vec2])[] = []
       try {
         this.updateNodesPosition()
         // The drag is over: the nodes the dragged ones were pushing return, and a dragged node
         // forgets the place it was pushed from. `updateNodesPosition` has dropped any node that
         // something else moved meanwhile. A node that did not move (a click is a drag that went
         // nowhere) was not moved by hand, and keeps its home; a line of a frame keeps its place.
-        const moved = Array.from(this.draggedNodes)
+        moved = Array.from(this.draggedNodes)
           .filter(([, dragged]) => !dragged.currentPos.equals(dragged.initialPos))
           .map(([id, dragged]) => [id, dragged.currentPos] as const)
-        graph.value.endNodesDrag(moved)
       } finally {
-        this.releaseUndoStep()
+        // Whatever failed above, the nodes are no longer dragged.
+        this.end(moved)
       }
     }
 
@@ -254,17 +255,24 @@ export function useNodesDragging() {
       try {
         this.updateNodesPosition()
       } finally {
-        // Nothing was moved by hand; a line of a frame was never written.
-        graph.value.endNodesDrag([])
-        this.releaseUndoStep()
+        this.end([])
       }
     }
 
     /** Drop the drag without writing anything: the editor is going away. */
     abandon(): void {
       this.stopPositionUpdate()
-      graph.value.endNodesDrag([])
-      this.releaseUndoStep()
+      this.end([])
+    }
+
+    /** The nodes `moved` are where they were dropped: a step of its own on the undo stack. */
+    private end(moved: Iterable<readonly [NodeId, Vec2]>) {
+      const releaseUndoStep = module.value.undoManager.holdStep()
+      try {
+        graph.value.endNodesDrag(moved)
+      } finally {
+        releaseUndoStep()
+      }
     }
 
     /**
@@ -293,26 +301,29 @@ export function useNodesDragging() {
     }
 
     private updateNodesPosition() {
-      module.value.batchEdits(() => {
-        const moves: [NodeId, Vec2][] = []
-        for (const [id, dragged] of this.draggedNodes) {
-          const node = graph.value.db.nodeIdToNode.get(id)
-          if (node == null) continue
-          // If node was moved in other way than current dragging, we want to stop dragging it.
-          if (node.position.distanceSquared(dragged.currentPos) > 1.0) {
-            this.draggedNodes.delete(id)
-          } else {
-            dragged.currentPos = dragged.initialPos.add(this.clampedOffset(snappedOffset.value))
-            moves.push([id, dragged.currentPos])
-          }
+      const moves: [NodeId, Vec2][] = []
+      for (const [id, dragged] of this.draggedNodes) {
+        // A node that something else moved or deleted is not dragged any more.
+        if (this.isTakenAway(id, dragged)) {
+          this.draggedNodes.delete(id)
+          continue
         }
-        graph.value.dragNodePositions(moves)
-      })
+        dragged.currentPos = dragged.initialPos.add(this.clampedOffset(snappedOffset.value))
+        moves.push([id, dragged.currentPos])
+      }
+      graph.value.dragNodePositions(moves)
+    }
+
+    private isTakenAway(id: NodeId, { savedPlace, frameHost }: DraggedNode): boolean {
+      const node = graph.value.db.nodeIdToNode.get(id)
+      if (node == null || node.frameHost !== frameHost) return true
+      // A line with no place gets the one it has in the stack when another line is moved.
+      return savedPlace != null && !graph.value.savedPlaceOf(id)?.equals(savedPlace)
     }
   }
 
   let currentDrag: CurrentDrag | undefined
-  // A drag still open when the graph editor goes must not hold the undo step for what follows.
+  // A drag still open when the graph editor goes leaves no drafts behind.
   onScopeDispose(() => {
     currentDrag?.abandon()
     currentDrag = undefined
@@ -324,12 +335,14 @@ export function useNodesDragging() {
       currentDrag.updateOffset(offset)
     },
     finishDrag() {
-      currentDrag?.finishDragging()
+      const drag = currentDrag
       currentDrag = undefined
+      drag?.finishDragging()
     },
     cancelDrag() {
-      currentDrag?.cancelDragging()
+      const drag = currentDrag
       currentDrag = undefined
+      drag?.cancelDragging()
     },
   }
 }
