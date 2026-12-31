@@ -1,9 +1,6 @@
-import {
-  createDisplacement,
-  nodeBox,
-  type NodeChange,
-} from '$/providers/openedProjects/graph/displacement'
+import { createDisplacement, type NodeChange } from '$/providers/openedProjects/graph/displacement'
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { nodeBox } from '$/providers/openedProjects/graph/nodeBox'
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'

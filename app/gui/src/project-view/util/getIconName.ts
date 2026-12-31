@@ -68,19 +68,18 @@ export function displayedIconOf(
 
 /**
  * The fallback icon to pass to {@link displayedIconOf} for a node that may be pending: its cached
- * icon, or — while `pending` — `DEFAULT_ICON` if it has a `cachedAppearance` (at least a cached
- * colour) but no cached icon. The writer stores an icon equal to `DEFAULT_ICON` as absent (see
+ * icon, or — while `pending` — `DEFAULT_ICON` if it has a cached colour but no cached icon. The writer stores an icon equal to `DEFAULT_ICON` as absent (see
  * `appearanceToCache`), so an absent cached icon on an otherwise-cached node means the logo, not
  * "never cached" — without this, such a node would show its type-derived icon while pending and
- * then switch to the logo once its suggestion entry arrives. A node with no `cachedAppearance` at
- * all was never cached, so there is nothing to prefer: it keeps showing the type-derived icon.
+ * then switch to the logo once its suggestion entry arrives. A node with neither (it may
+ * have cached sizes) was never cached, so there is nothing to prefer: it keeps showing the type-derived icon.
  */
 function cachedIconFallback(
   cachedAppearance: ValidCachedAppearance | undefined,
   pending: boolean,
 ): Icon | undefined {
-  if (cachedAppearance == null) return undefined
-  return cachedAppearance.icon ?? (pending ? DEFAULT_ICON : undefined)
+  if (cachedAppearance?.icon != null) return cachedAppearance.icon
+  return pending && cachedAppearance?.color != null ? DEFAULT_ICON : undefined
 }
 
 /**

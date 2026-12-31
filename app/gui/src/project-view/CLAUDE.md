@@ -616,15 +616,16 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   as before directly under the node. The frame layer is under the nodes, so the
   node covers the frame's border and tint where they meet.
 - **One box**: a host with an open frame is one object made of its node, its
-  frame, its visualization and its message. `frames.frameSize` is the extent of
-  the node, the frame and the message's room **without the visualization** (laid
-  out with none), and `displacement.nodeBox` adds the visualization's height and
-  takes the wider of the two, which is exactly the drawn box (the frame widens
-  to the visualization), so the displacement sees the visualization of a host
-  with an open frame appear, change or go like any other. `GraphNode` reports
-  the whole box as the node's rectangle (`graph.nodeRects`, so `visibleArea`):
-  selection, dragging, snapping, fit to view, placement, the MCP areas and tidy
-  up use it.
+  frame, its visualization and its message. `frames.frameExtent` is the extent
+  of the node, the frame and the message's room **without the visualization**
+  (laid out with none), wherever the host is (`frameSize` is the same, but
+  `undefined` for a host with no place yet), and `nodeBox` adds the
+  visualization's height and takes the wider of the two, which is exactly the
+  drawn box (the frame widens to the visualization), so the displacement sees
+  the visualization of a host with an open frame appear, change or go like any
+  other. `GraphNode` reports the whole box as the node's rectangle
+  (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
+  view, placement, the MCP areas and tidy up use it.
 - **Frame size and layout**: the frame is as big as its measured parts: the body
   nodes with their visualizations (`nodeBareSizes`), the node's natural row
   (`nodeBareSizes` of the host, chips included) and the messages of the body

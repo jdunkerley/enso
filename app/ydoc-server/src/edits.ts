@@ -108,15 +108,45 @@ export function applyDocumentUpdates(
   return { newCode, newIdMap, newPersistedIdMap, newMetadata }
 }
 
-/** Copy a cached appearance, omitting absent fields so they are not written as keys. */
+/**
+ * Copy a cached appearance, omitting absent fields so they are not written as keys. Sizes are rounded
+ * to whole pixels, and one that the file format does not accept is left out.
+ */
 function copyCachedAppearance(
-  cached: { readonly color?: string | undefined; readonly icon?: string | undefined } | undefined,
+  cached:
+    { readonly [K in keyof Ast.CachedAppearance]: Ast.CachedAppearance[K] | undefined } | undefined,
 ): Ast.CachedAppearance | undefined {
-  if (cached?.color == null && cached?.icon == null) return undefined
+  if (!cached) return undefined
+  const { color, icon } = cached
+  const bareSize = wholePixels(cached.bareSize)
+  const openSize = wholePixels(cached.openSize)
+  if (color == null && icon == null && !bareSize && !openSize) return undefined
   return {
-    ...(cached.color != null ? { color: cached.color } : {}),
-    ...(cached.icon != null ? { icon: cached.icon } : {}),
+    ...(color != null ? { color } : {}),
+    ...(icon != null ? { icon } : {}),
+    ...(bareSize ? { bareSize } : {}),
+    ...(openSize ? { openSize } : {}),
   }
+}
+
+function wholePixels(size: Ast.CachedSize | undefined): Ast.CachedSize | undefined {
+  if (!size) return undefined
+  const rounded = { width: Math.round(size.width), height: Math.round(size.height) }
+  return fileFormat.cachedSize.safeParse(rounded).success ? rounded : undefined
+}
+
+function isSameAppearance(
+  a: Ast.CachedAppearance | undefined,
+  b: Ast.CachedAppearance | undefined,
+): boolean {
+  const isSameSize = (a: Ast.CachedSize | undefined, b: Ast.CachedSize | undefined) =>
+    a?.width === b?.width && a?.height === b?.height
+  return (
+    a?.color === b?.color &&
+    a?.icon === b?.icon &&
+    isSameSize(a?.bareSize, b?.bareSize) &&
+    isSameSize(a?.openSize, b?.openSize)
+  )
 }
 
 type FileDisplaced = NonNullable<fileFormat.NodeMetadata['displaced']>
@@ -222,10 +252,10 @@ export function applyNodeMetadataFromFile(
   const oldDisplayMode = metadata.get('displayMode')
   const newDisplayMode = meta.displayMode
   if (oldDisplayMode !== newDisplayMode) metadata.set('displayMode', newDisplayMode)
+  // The document's own value: a size in it that is not in whole pixels is replaced.
   const oldCached = metadata.get('cachedAppearance')
   const newCached = copyCachedAppearance(meta.cachedAppearance)
-  if (oldCached?.color !== newCached?.color || oldCached?.icon !== newCached?.icon)
-    metadata.set('cachedAppearance', newCached)
+  if (!isSameAppearance(oldCached, newCached)) metadata.set('cachedAppearance', newCached)
   const oldDisplaced = metadata.get('displaced')
   const newDisplaced = displacedFromFile(meta.displaced)
   if (JSON.stringify(oldDisplaced ?? null) !== JSON.stringify(newDisplaced ?? null))
