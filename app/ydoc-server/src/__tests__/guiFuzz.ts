@@ -11,6 +11,7 @@ import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { moduleState } from 'ydoc-shared/ydocControl'
 import * as Y from 'yjs'
 import { withUnixLineEnds } from '../outsideChange'
+import type { WSSharedDoc } from '../ydoc'
 import { seedCrypto, seededRandom } from './seededRandom'
 import { openWithGui } from './sessionTestKit'
 import { textServer } from './textServer'
@@ -37,6 +38,10 @@ export interface FuzzOptions {
   endAtOnce?: boolean
   /** The GUI does not say which changes it has. */
   isSilent?: boolean
+  /** Another GUI is open, too. It gets every change at once and says so, and nobody types in it. */
+  isWatched?: boolean
+  /** The server starts again at times, when all is saved. */
+  restart?: boolean
   /** Of a long module. */
   methods?: number
   linesInMethod?: number
@@ -49,6 +54,22 @@ const INDENT = '    '
 const isDeletable = (line: string) => /^[mgo]\d/.test(line)
 
 let sessions = 0
+
+/** A GUI in which nobody types, which gets every change at once and says so. */
+function openWatcher(wsDoc: WSSharedDoc) {
+  // As its connection does.
+  wsDoc.clients.add('watcher')
+  const doc = new Y.Doc({ guid: wsDoc.doc.guid })
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(wsDoc.doc))
+  new Ast.MutableModule(doc).observe(() => {})
+  wsDoc.doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'watcher') Y.applyUpdate(doc, update, 'server')
+  })
+  doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'server') Y.applyUpdate(wsDoc.doc, update, 'watcher')
+  })
+  answerChanges(doc)
+}
 
 /** What went wrong with this seed. */
 export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<string[]> {
@@ -108,21 +129,25 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
 
   const ls = textServer(code)
   const { isSilent = false } = options
-  const opening = openWithGui(`ws://fuzz-${sessions++}`, ls, undefined, { isSilent })
-  let isOpen = false
-  void opening.then(() => (isOpen = true))
-  while (!isOpen) await pass(25)
-  const { session, flushModules, answers } = await opening
-  await pass(500)
-  const serverDoc = session.model.modules.get('Main.enso')!
-
-  // The GUI.
-  const doc = new Y.Doc({ guid: serverDoc.guid })
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
-  const module = new Ast.MutableModule(doc)
-  module.observe(() => {})
-  const undoManager = new NodesUndoManager(doc.getMap('nodes'))
-  undoManager.addTrackedOrigin('local:userAction')
+  const url = `ws://fuzz-${sessions++}`
+  const openModule = async () => {
+    const opening = openWithGui(url, ls, undefined, { isSilent })
+    let isOpen = false
+    void opening.then(() => (isOpen = true))
+    while (!isOpen) await pass(25)
+    const { session, flushModules, answers } = await opening
+    await pass(500)
+    const serverDoc = session.model.modules.get('Main.enso')!
+    // The GUI.
+    const doc = new Y.Doc({ guid: serverDoc.guid })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
+    const module = new Ast.MutableModule(doc)
+    module.observe(() => {})
+    const undoManager = new NodesUndoManager(doc.getMap('nodes'))
+    undoManager.addTrackedOrigin('local:userAction')
+    return { session, flushModules, answers, serverDoc, doc, module, undoManager }
+  }
+  let { session, flushModules, answers, serverDoc, doc, module, undoManager } = await openModule()
   const shown = () => module.root()!.code()
   const maxDown = options.maxDown ?? pick([0, 30, 300, 1500, 4000])
   const down = chance(0.3) ? maxDown : below(maxDown + 1)
@@ -162,13 +187,35 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
     () => up,
     (update) => Y.applyUpdate(serverDoc, update, 'gui'),
   )
-  serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'gui') toGui.send(update)
-  })
-  doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'server') toServer.send(update)
-  })
-  if (!isSilent) answerChanges(doc)
+  /** Connect the GUI's document with the server's. */
+  const link = () => {
+    serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'gui') toGui.send(update)
+    })
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'server') toServer.send(update)
+    })
+    if (!isSilent) answerChanges(doc)
+    if (options.isWatched) openWatcher(session.getYDoc(serverDoc.guid)!)
+  }
+  link()
+  const close = async () => {
+    let isReleased = false
+    void session.release().then(() => (isReleased = true))
+    await pass(5_000)
+    if (!isReleased) problems.push('the session does not end')
+  }
+  const restart = async () => {
+    // What becomes of an edit that is not saved is up to the GUI (`carryOver.ts` there).
+    await pass(20_000)
+    if (shown() !== ls.code()) problems.push('not saved before the server starts again')
+    checkFlushes()
+    toGui.drop()
+    toServer.drop()
+    await close()
+    ;({ session, flushModules, answers, serverDoc, doc, module, undoManager } = await openModule())
+    link()
+  }
   const disconnect = () => {
     isConnected = false
     connection += 1
@@ -342,6 +389,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
         awayFor = 1 + below(6)
       }
       if (options.flush && isConnected && chance(0.08)) flush(`version ${i}`)
+      if (options.restart && chance(0.06)) await restart()
       await pass(chance(0.2) ? 0 : below(pace * 2))
       checkFlushes()
     }
@@ -362,10 +410,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
     }
     for (const [warning, error] of warnings.mock.calls)
       if (String(warning).startsWith('Cannot tell what the GUI has')) problems.push(`${error}`)
-    let isReleased = false
-    void session.release().then(() => (isReleased = true))
-    await pass(5_000)
-    if (!isReleased) problems.push('the session does not end')
+    await close()
 
     const written = ls
       .code()

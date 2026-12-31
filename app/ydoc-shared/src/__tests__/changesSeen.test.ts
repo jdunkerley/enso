@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import {
-  answerChanges,
-  applyNumberedChange,
-  guiUpdateReader,
-  isAnswered,
-  type GuiUpdate,
-} from '../changesSeen'
+import { answerChanges, applyNumberedChange, guiUpdateReader, type GuiUpdate } from '../changesSeen'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -22,11 +16,10 @@ function setup() {
   const toServer: Uint8Array[] = []
   server.on('update', (update, origin) => origin !== 'gui' && toGui.push(update))
   gui.on('update', (update, origin) => origin !== 'server' && toServer.push(update))
-  let number = 0
   const change = (edit: (values: Y.Map<unknown>) => void) => {
     const before = Y.encodeStateVector(own)
     own.transact(() => edit(own.getMap('values')))
-    applyNumberedChange(server, Y.encodeStateAsUpdate(own, before), ++number, 'file')
+    applyNumberedChange(server, Y.encodeStateAsUpdate(own, before), 'file')
   }
   const read = guiUpdateReader(server)
   const received: GuiUpdate[] = []
@@ -47,7 +40,7 @@ const numbers = (updates: readonly GuiUpdate[]) =>
 
 describe('The GUI says which changes it has', () => {
   test('in the order of its edits', () => {
-    const { gui, server, change, deliverToGui, deliverToServer, received } = setup()
+    const { gui, change, deliverToGui, deliverToServer, received } = setup()
     const edit = (key: string) => gui.getMap('values').set(key, 1)
     change((values) => values.set('opened', 1))
     deliverToGui()
@@ -60,9 +53,7 @@ describe('The GUI says which changes it has', () => {
     change((values) => values.set('second', 1))
     change((values) => values.set('third', 1))
     deliverToGui()
-    expect(isAnswered(server)).toBe(false)
     deliverToServer()
-    expect(isAnswered(server)).toBe(true)
     expect(numbers(received)).toEqual([[1], [], [], [2], [], [3], [4]])
   })
 
@@ -146,6 +137,48 @@ describe('The GUI says which changes it has', () => {
     vi.advanceTimersByTime(60_000)
     values.set('key', 'last')
     expect(contents()).not.toContain('later')
+  })
+
+  test('each of two for itself, wherever their answers are put', () => {
+    for (const isLower of [true, false]) {
+      const server = new Y.Doc()
+      const answers: Record<string, number[]> = { a: [], b: [] }
+      const guis = ['a', 'b'].map((name, i) => {
+        const doc = new Y.Doc()
+        doc.clientID = 100 + (isLower ? i : -i)
+        doc.on('update', (update, origin) => origin !== 'server' && sent.push([name, update]))
+        return doc
+      })
+      const sent: [string, Uint8Array][] = []
+      const read = guiUpdateReader(server)
+      server.on('update', (update, origin) => {
+        if (typeof origin === 'string' && origin !== 'file')
+          answers[origin]!.push(...read(update).answers.map(({ number }) => number))
+      })
+      for (const doc of guis) answerChanges(doc)
+      for (let i = 0; i < 3; i++) {
+        applyNumberedChange(server, Y.encodeStateAsUpdate(new Y.Doc()), 'file')
+        for (const doc of guis) Y.applyUpdate(doc, Y.encodeStateAsUpdate(server), 'server')
+        for (const [name, update] of sent.splice(0)) Y.applyUpdate(server, update, name)
+      }
+      expect(answers).toEqual({ a: [1, 2, 3], b: [1, 2, 3] })
+    }
+  })
+
+  test('and its answers do not pile up, nor do they take updates of their own', () => {
+    const { gui, server, change, deliverToGui, deliverToServer, received } = setup()
+    answerChanges(gui)
+    const updates = vi.fn()
+    server.on('update', updates)
+    for (let i = 1; i <= 100; i++) {
+      change((values) => values.set('value', i))
+      deliverToGui()
+      deliverToServer()
+    }
+    expect(numbers(received)).toEqual(Array.from({ length: 100 }, (_, i) => [i + 1]))
+    expect(updates).toHaveBeenCalledTimes(200)
+    for (const doc of [gui, server])
+      expect(doc.getArray('fileChangesSeen').length).toBeLessThanOrEqual(1)
   })
 
   test('until it stops', () => {

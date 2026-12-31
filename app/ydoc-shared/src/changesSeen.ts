@@ -24,6 +24,9 @@ import * as Y from 'yjs'
  * To take such an update apart, the server needs what the edits in it had written, also where a later
  * one replaced it. Yjs would forget that, so the GUI's document keeps it for a while after a change.
  *
+ * The server takes the answers it has read out of the document again with its next change: they would
+ * pile up otherwise, and an update of their own would be one more message.
+ *
  * A GUI that has never answered cannot tell, and the server guesses.
  */
 
@@ -33,10 +36,12 @@ export const CHANGES_SEEN_ORIGIN = 'changesSeen'
 /** How long the GUI's document forgets nothing after a change of the server's. */
 const KEEP_MS = 10_000
 
+const CHANGES = 'fileChanges'
+const ANSWERS = 'fileChangesSeen'
 const LAST = 'last'
 
-const changesOf = (doc: Y.Doc) => doc.getMap<number>('fileChanges')
-const answersOf = (doc: Y.Doc) => doc.getArray<Answer>('fileChangesSeen')
+const changesOf = (doc: Y.Doc) => doc.getMap<number>(CHANGES)
+const answersOf = (doc: Y.Doc) => doc.getArray<Answer>(ANSWERS)
 
 /** The GUI's answer to a change. */
 export interface Answer {
@@ -45,17 +50,31 @@ export interface Answer {
   readonly before: readonly (readonly [client: number, clock: number])[]
 }
 
-/** Apply a change of the server's to its document, which the GUI gets as change `number`. */
-export function applyNumberedChange(
-  doc: Y.Doc,
-  update: Uint8Array,
-  number: number,
-  origin: unknown,
-) {
+/** The number of the server's next change of its document. */
+export function nextChange(doc: Y.Doc): number {
+  return (changesOf(doc).get(LAST) ?? 0) + 1
+}
+
+/** Apply a change of the server's to its document, which the GUI gets with {@link nextChange}. */
+export function applyNumberedChange(doc: Y.Doc, update: Uint8Array, origin: unknown) {
   doc.transact(() => {
     Y.applyUpdate(doc, update, origin)
-    changesOf(doc).set(LAST, number)
+    changesOf(doc).set(LAST, nextChange(doc))
+    forgetAnswers(doc)
   }, origin)
+}
+
+/** Take the answers out of the document. They must have been read. */
+export function forgetAnswers(doc: Y.Doc, origin?: unknown) {
+  const answers = answersOf(doc)
+  if (answers.length > 0) doc.transact(() => answers.delete(0, answers.length), origin)
+}
+
+/** Whether a transaction at most numbered a change, or answered one: it is no news of the module. */
+export function isOnlyOfAnswers({ doc, changed }: Y.Transaction): boolean {
+  // Not with `getMap`, which replaces a type that nobody has asked for yet.
+  const ofAnswers = new Set<unknown>([doc.share.get(CHANGES), doc.share.get(ANSWERS)])
+  return Array.from(changed.keys()).every((type) => ofAnswers.has(type))
 }
 
 /** From now on, answer the server's changes in the module's document. */
@@ -84,11 +103,6 @@ export function answerChanges(doc: Y.Doc): () => void {
   }
 }
 
-/** Whether the GUI answers the changes in this document. */
-export function isAnswered(doc: Y.Doc): boolean {
-  return answersOf(doc).length > 0
-}
-
 /** An update of the GUI's, as the ydoc server gets it. */
 export interface GuiUpdate {
   readonly update: Uint8Array
@@ -96,13 +110,19 @@ export interface GuiUpdate {
   readonly answers: readonly Answer[]
 }
 
-/** Get the answers out of the updates that come from the GUI into `doc`. */
+/**
+ * Get the answers out of the updates that come from the GUI into `doc`: to be called with each, in
+ * its `update` event.
+ */
 export function guiUpdateReader(doc: Y.Doc): (update: Uint8Array) => GuiUpdate {
-  let read = answersOf(doc).length
+  // Not by their place in the array: the answers of another client can be put in before them.
+  let added: Y.Item[] = []
+  answersOf(doc).observe((event) => {
+    added.push(...event.changes.added)
+  })
   return (update) => {
-    const all = answersOf(doc)
-    const answers = all.length > read ? all.slice(read) : []
-    read += answers.length
-    return { update, answers }
+    const items = added.sort((a, b) => a.id.client - b.id.client || a.id.clock - b.id.clock)
+    added = []
+    return { update, answers: items.flatMap((item) => item.content.getContent() as Answer[]) }
   }
 }

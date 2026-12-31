@@ -9,8 +9,9 @@ import * as Ast from 'ydoc-shared/ast'
 import { astCount } from 'ydoc-shared/ast'
 import {
   applyNumberedChange,
+  forgetAnswers,
   guiUpdateReader,
-  isAnswered,
+  nextChange,
   type GuiUpdate,
 } from 'ydoc-shared/changesSeen'
 import { combineFileParts, splitFileContents, type EnsoFileParts } from 'ydoc-shared/ensoFile'
@@ -326,7 +327,7 @@ export class LanguageServerSession {
       const wsDoc = new WSSharedDoc()
       this.docs.set(wsDoc.doc.guid, wsDoc)
       this.model.createUnloadedModule(name, wsDoc.doc)
-      const mod = new ModulePersistence(this.ls, path, wsDoc.doc)
+      const mod = new ModulePersistence(this.ls, path, wsDoc)
       mod.once('removed', () => {
         const index = this.model.findModuleByDocId(wsDoc.doc.guid)
         this.docs.delete(wsDoc.doc.guid)
@@ -520,8 +521,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * Before The GUI Got A Change]).
    */
   private guiState: GuiState | undefined
-  /** The number of the last change that the GUI was sent. */
-  private lastChange = 0
+  /** The clients that say which changes they have. */
+  private readonly tellingClients = new Set<unknown>()
   /** When the GUI's next edits may be merged, while it is behind, and the timer that does it. */
   private nextMergeTime = 0
   private mergeTimer: ReturnType<typeof setTimeout> | undefined
@@ -529,6 +530,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   cleanup = (): void => {}
   /** Changes made here are not passed on to the GUIs any more. */
   private stopPassingOn = (): void => {}
+  private readonly wsDoc: WSSharedDoc
   private readonly sharedDoc: Y.Doc
   private readonly readGuiUpdate: (update: Uint8Array) => GuiUpdate
 
@@ -544,12 +546,13 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** After so many rejections in a row the edits wait until something changes. */
   static MAX_REJECTIONS = 3
 
-  /** Keep the module at `path` in sync between `sharedDoc` (the GUI's) and the Language Server. */
-  constructor(ls: LanguageServer, path: Path, sharedDoc: Y.Doc) {
+  /** Keep the module at `path` in sync between `wsDoc` (the GUI's) and the Language Server. */
+  constructor(ls: LanguageServer, path: Path, wsDoc: WSSharedDoc) {
     super()
     this.ls = ls
     this.path = path
-    this.sharedDoc = sharedDoc
+    this.wsDoc = wsDoc
+    const sharedDoc = (this.sharedDoc = wsDoc.doc)
     this.readGuiUpdate = guiUpdateReader(sharedDoc)
 
     const onRemoteUpdate = this.queueRemoteUpdate.bind(this)
@@ -557,10 +560,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       // The file's changes, and the repair of a tree they were merged into (Note [One Owner For
       // Each Node] in `ydoc-shared/ast/ownership.ts`).
       if (origin !== 'file' && origin !== 'treeRepair') return
-      const number = ++this.lastChange
-      this.askGuiState((guiState) => guiState.addChange(update, number))
+      this.askGuiState((guiState) => guiState.addChange(update, nextChange(sharedDoc)))
       this.dropGuiStateInTime()
-      applyNumberedChange(sharedDoc, update, number, this)
+      applyNumberedChange(sharedDoc, update, this)
     }
     const onFileModified = this.handleFileModified.bind(this)
     const onFileRemoved = this.handleFileRemoved.bind(this)
@@ -703,6 +705,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   queueRemoteUpdate(update: Uint8Array, origin: unknown): void {
     if (origin === this) return
     const guiUpdate = this.readGuiUpdate(update)
+    const client = this.wsDoc.clientOf(origin)
+    this.wsDoc.clients.add(client)
+    if (guiUpdate.answers.length > 0) this.tellingClients.add(client)
     this.updatesToApply.push(guiUpdate)
     if (!isOnlyAnswers(guiUpdate)) this.isSendingPaused = false
     this.trySyncRemoteUpdates()
@@ -753,6 +758,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         const updates = this.updatesToApply.slice(0, waiting)
         const applied = this.applyRemoteUpdates(updates)
         this.updatesToApply.splice(0, waiting)
+        forgetAnswers(this.doc.ydoc)
         if (updates.every(isOnlyAnswers)) continue
         // `moduleUpdate` describes only the last.
         if (moduleUpdate) this.hasUnsentEdits = true
@@ -929,7 +935,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * line just typed was gone from the block, or the lines of the file were (#1079).
    *
    * So `guiState` is the module as the GUI has it, from the change on. The GUI says which changes it
-   * has (Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`). If one was
+   * has (Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`), as long as
+   * it is the only one that was ever connected (`isTold`). If one was
    * missing, what an edit did to the text of `guiState` is merged with the text here, as with every
    * other outside change, and the tree is corrected if merging it with Yjs gave another text. A
    * correction is a change that the GUI has to get, too, so a person who types on needs one after
@@ -945,7 +952,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * is told from an edit by its client id (`clientIds.ts`): it changes `guiState`, not the text here.
    *
    * What this cannot do:
-   * - the edits of two GUIs are taken for those of one;
+   * - the edits of two GUIs are taken for those of one, and what they have is guessed;
    * - an edit that the GUI began before it got a change, and applied after it (one that waited for
    *   something), is taken for one made with the change;
    * - for a client that does not say which changes it has, that is guessed from what its edits build
@@ -979,6 +986,15 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.dropGuiState()
       throw error
     }
+  }
+
+  /**
+   * Whether all edits are by one client, which says which changes it has. `guiState` cannot follow
+   * more than one: an answer of one says nothing of another's edits.
+   */
+  private isTold(): boolean {
+    const [client, ...others] = this.wsDoc.clients
+    return others.length === 0 && this.tellingClients.has(client)
   }
 
   /** What `ask` returns, or `undefined` if the GUI has every change, or cannot be followed. */
@@ -1016,9 +1032,10 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    */
   private takeWaitingEdits() {
     if (this.updatesToApply.length === 0 || this.commonContent == null) return
+    const isEdited = !this.updatesToApply.every(isOnlyAnswers)
     try {
       this.applyWaitingUpdates()
-      this.hasUnsentEdits = true
+      if (isEdited) this.hasUnsentEdits = true
     } catch (error) {
       // It stays in the queue: `trySyncRemoteUpdates` tries again, and reports it.
       console.warn(`Could not apply the last edits to ${this.path.segments.join('/')} yet:`, error)
@@ -1045,7 +1062,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.commonContent != null &&
       splitFileContents(this.commonContent).code !== contentsReceived.code
     )
-      this.guiState ??= new GuiState(this.doc.ydoc, isAnswered(this.sharedDoc))
+      this.guiState ??= new GuiState(this.doc.ydoc, () => this.isTold())
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived

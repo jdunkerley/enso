@@ -37,6 +37,8 @@ export class WSSharedDoc {
    */
   conns: Map<ConnectionId, Set<number>>
   awareness: Awareness
+  /** Every client that was ever connected (see {@link clientOf}). */
+  readonly clients = new Set<unknown>()
 
   /** Create a {@link WSSharedDoc}. */
   constructor(gc = true) {
@@ -67,6 +69,11 @@ export class WSSharedDoc {
       },
     )
     this.doc.on('update', (update, origin) => this.updateHandler(update, origin))
+  }
+
+  /** Which client made an update with this origin: the same one after it connected again. */
+  clientOf(origin: unknown): unknown {
+    return origin instanceof YjsConnection ? origin.client : origin
   }
 
   /** Send a message to all connected clients, except any client whose connection is passed as `exclude`. */
@@ -156,7 +163,8 @@ export function setupGatewayClient(
     if (!dataSocket.channel.releasedByAll) lsSession.channelLost()
   })
 
-  const connection = new YjsConnection(ws, wsDoc)
+  // Each GUI has a data channel of its own, which it asks for again when it connects again.
+  const connection = new YjsConnection(ws, wsDoc, dataUrl ?? undefined)
   connection.once('close', async () => {
     try {
       stopWatchingData?.()
@@ -228,11 +236,15 @@ export interface YjsSocket {
 export class YjsConnection extends ObservableV2<{ close(): void }> {
   ws: YjsSocket
   wsDoc: WSSharedDoc
+  /** The client at the other end: its name, or this connection if it did not give any. */
+  readonly client: unknown
   /** Create new connection between specified websocket and document */
-  constructor(ws: YjsSocket, wsDoc: WSSharedDoc) {
+  constructor(ws: YjsSocket, wsDoc: WSSharedDoc, client?: string) {
     super()
     this.ws = ws
     this.wsDoc = wsDoc
+    this.client = client ?? this
+    wsDoc.clients.add(this.client)
     const isLoaded = wsDoc.conns.size > 0
     wsDoc.conns.set(this, new Set())
     ws.on('message', (message: ArrayBuffer | Buffer) =>

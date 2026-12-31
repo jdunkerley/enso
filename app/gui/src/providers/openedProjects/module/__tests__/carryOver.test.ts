@@ -1,6 +1,7 @@
 /** @file The rules of a module's carry-over across a ydoc session replacement (#604). */
 import { Ast } from '@/util/ast'
 import { describe, expect, test } from 'vitest'
+import { answerChanges, applyNumberedChange } from 'ydoc-shared/changesSeen'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 import {
@@ -287,6 +288,28 @@ describe('recording the texts a module went through', () => {
     record.record('s', false)
     record.record('v2', false)
     expect([...record.snapshot()]).toEqual(['#v1', '#s', '#v2'])
+  })
+
+  test('what another GUI says of the changes it has is no news of the text', () => {
+    const doc = new Y.Doc()
+    const text = doc.getText('code')
+    const server = {}
+    const record = new OwnTexts(10, hash)
+    recordOwnTexts(
+      doc,
+      () => text.toString(),
+      record,
+      (origin) => origin === server,
+    )
+    doc.transact(() => text.insert(0, 'local'), 'local:userAction')
+    const another = new Y.Doc()
+    answerChanges(another)
+    another.on('update', (update: Uint8Array) => Y.applyUpdate(doc, update, server))
+    applyNumberedChange(another, Y.encodeStateAsUpdate(new Y.Doc()), 'file')
+    expect([...record.snapshot()]).toEqual(['#', '#local'])
+
+    doc.transact(() => text.insert(0, 'server '), server)
+    expect([...record.snapshot()]).toEqual(['#server local'])
   })
 
   test('a doc’s transactions are recorded with their origin', () => {

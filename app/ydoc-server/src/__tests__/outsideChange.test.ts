@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -32,8 +33,7 @@ describe.each([
 
   let count = 0
   /** A module that is open in the GUI. `type` edits it as a person does, `shown` is what they see. */
-  async function open(content: string) {
-    const ls = textServer(content)
+  async function open(content: string, ls = textServer(content)) {
     const gui = await openWithGui(`ws://outside-${count++}`, ls, undefined, { isSilent })
     session = gui.session
     const serverDoc = session.model.modules.get('Main.enso')!
@@ -192,17 +192,125 @@ describe.each([
         type(add('line2 = 2'))
         await sleep(5)
         catchUp()
-        await eventually(() => {
-          const lines = ls.code().split('\n')
-          for (const line of ['outside = 0', 'typed =', 'line1 = 1', 'line2 = 2'])
-            expect(lines).toContain(`    ${line}`)
-        })
-        await settled(ls.code())
+        await settled(program('a = 1', 'typed =', 'outside = 0', 'line1 = 1', 'line2 = 2', 'end'))
         await session!.release()
         session = undefined
       }
     },
   )
+
+  /** Another GUI with the module, which gets every change at once. */
+  function openAnother(client: string, { isSilent = false } = {}) {
+    const serverDoc = session!.model.modules.get('Main.enso')!
+    // As its connection does.
+    session!.getYDoc(serverDoc.guid)!.clients.add(client)
+    const doc = new Y.Doc({ guid: serverDoc.guid })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
+    const module = new Ast.MutableModule(doc)
+    module.observe(() => {})
+    let toGui: Uint8Array[] | undefined
+    serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin === client) return
+      if (toGui) toGui.push(update)
+      else Y.applyUpdate(doc, update, 'server')
+    })
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'server') Y.applyUpdate(serverDoc, update, client)
+    })
+    if (!isSilent) answerChanges(doc)
+    return {
+      shown: () => module.root()!.code(),
+      type: (change: (code: string) => string) => {
+        const edit = module.edit()
+        edit.getVersion(module.root()!).syncToCode(change(module.root()!.code()))
+        module.applyEdit(edit)
+      },
+      slowDown: () => (toGui = []),
+      catchUp: () => {
+        const waiting = toGui ?? []
+        toGui = undefined
+        for (const update of waiting) Y.applyUpdate(doc, update, 'server')
+      },
+    }
+  }
+
+  test('and a line is typed in one GUI, when only another one has the change', async () => {
+    for (const _ of RUNS) {
+      const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+      const another = openAnother('another')
+      slowDown()
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+      await sleep(60)
+      expect(another.shown()).toContain('outside = 0')
+      type(add('typed = 99'))
+      await sleep(20)
+      catchUp()
+      await settled(program('a = 1', 'outside = 0', 'typed = 99', 'end'))
+      expect(another.shown()).toBe(ls.code())
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('and a line is typed in a GUI that never says what it has, after another one has left', async () => {
+    for (const _ of RUNS) {
+      const { ls, settled } = await open(program('end'))
+      // The one that was there says that it has this one.
+      ls.changeOutside(program('a = 1', 'end'))
+      await settled(program('a = 1', 'end'))
+      const later = openAnother('later', { isSilent: true })
+      later.slowDown()
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+      await sleep(60)
+      later.type(add('typed = 99'))
+      await sleep(20)
+      later.catchUp()
+      await settled(program('a = 1', 'outside = 0', 'typed = 99', 'end'))
+      expect(later.shown()).toBe(ls.code())
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('and the GUI gets it while the file is read again: nothing is sent for that', async () => {
+    const { ls, type, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    type(add('typed = 1'))
+    await eventually(() => expect(ls.state.disk).toContain('METADATA'))
+    slowDown()
+    ls.changeOutside(ls.state.disk.replace('    end', '    outside = 0\n    end'))
+    await sleep(300)
+    const before = ls.editsReceived()
+    ls.state.holdReads = true
+    ls.changeOutside(ls.state.disk.replace('{"ide"', '{"another program":1,"ide"'))
+    await eventually(() => expect(ls.held()).toBeGreaterThan(0))
+    catchUp()
+    ls.release()
+    await sleep(300)
+    expect(ls.editsReceived()).toBe(before)
+  })
+
+  test('after the server started again: its documents are new, and the GUI says again what it has', async () => {
+    const { ls, settled } = await open(program('a = 1', 'end'))
+    const lastChange = () =>
+      session!.model.modules.get('Main.enso')!.getMap<number>('fileChanges').get('last')
+    const { guid } = session!.model.modules.get('Main.enso')!
+    ls.changeOutside(program('a = 2', 'end'))
+    await settled(program('a = 2', 'end'))
+    expect(lastChange()).toBe(2)
+    await session!.release()
+
+    // It counts from the start again. So does the GUI, whose documents have the server's ids.
+    const after = await open(program('a = 2', 'end'), ls)
+    expect(session!.model.modules.get('Main.enso')!.guid).not.toBe(guid)
+    expect(lastChange()).toBe(1)
+    after.slowDown()
+    ls.changeOutside(program('a = 2', 'outside = 0', 'end'))
+    await sleep(60)
+    after.type(add('typed = 1'))
+    await sleep(20)
+    after.catchUp()
+    await after.settled(program('a = 2', 'outside = 0', 'typed = 1', 'end'))
+  })
 
   test('and a line is typed and taken away again before the GUI has the change', async () => {
     for (const _ of RUNS) {

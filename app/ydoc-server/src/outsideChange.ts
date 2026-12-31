@@ -37,7 +37,9 @@ export function mergeOutsideChange(
     const theirLines = theirDiff.added.get(i) ?? []
     const ourLines = ourDiff.added.get(i) ?? []
     const isOurLineAbove = theirDiff.removed.has(i) && !ourDiff.removed.has(i)
-    merged.push(...(isOurLineAbove ? union(ourLines, theirLines) : union(theirLines, ourLines)))
+    const added = isOurLineAbove ? union(ourLines, theirLines) : union(theirLines, ourLines)
+    // Not all at once: there can be more than a call takes arguments.
+    for (const line of added) merged.push(line)
     if (i < baseLines.length && !theirDiff.removed.has(i) && !ourDiff.removed.has(i))
       merged.push(baseLines[i]!)
   }
@@ -266,12 +268,12 @@ export class GuiState {
   private readonly unseenMs: number
 
   /**
-   * The GUI has all that is in `doc` now. As long as it is not `isTelling` which changes it has, that
-   * is guessed.
+   * The GUI has all that is in `doc` now. As long as it does not tell (`isTelling`) which changes it
+   * has, that is guessed.
    */
   constructor(
     doc: Y.Doc,
-    private isTelling: boolean,
+    private readonly isTelling: () => boolean,
   ) {
     Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(doc))
     this.code = this.print()
@@ -294,7 +296,7 @@ export class GuiState {
    * in time for the next edit: two repairs of one tree have not the same items.
    */
   private apply(update: Uint8Array) {
-    if (this.isTelling) Y.applyUpdate(this.doc, update)
+    if (this.tells) Y.applyUpdate(this.doc, update)
     else new Ast.MutableModule(this.doc).applyUpdate(update, 'remote')
   }
 
@@ -311,7 +313,7 @@ export class GuiState {
 
   /** Whether the GUI says which changes it has. */
   get tells() {
-    return this.isTelling
+    return this.isTelling()
   }
 
   /** How long until {@link dropExpired} finds that a client that does not tell has every change. */
@@ -321,7 +323,7 @@ export class GuiState {
 
   /** A client that does not tell has the changes that were made long enough ago. */
   dropExpired() {
-    if (this.isTelling) return
+    if (this.tells) return
     const now = Date.now()
     while (this.unseen.length > 0 && this.unseen[0]!.until < now) this.seeNext()
   }
@@ -336,10 +338,9 @@ export class GuiState {
    * must have been given to {@link applyEdits}. A repair is always on its own, and so is an answer.
    */
   countMadeTogether(updates: readonly GuiUpdate[]): number {
-    this.isTelling ||= updates[0]!.answers.length > 0
     this.dropExpired()
     if (this.isUpToDate) return updates.length
-    if (this.isTelling) {
+    if (this.tells) {
       const isAlone = ({ update, answers }: GuiUpdate) => answers.length > 0 || isRepair(update)
       const next = updates.findIndex(isAlone)
       return next < 0 ? updates.length : Math.max(1, next)
@@ -362,26 +363,25 @@ export class GuiState {
    */
   applyEdits(updates: readonly GuiUpdate[]): TextChange[] {
     const [{ update, answers }] = updates as [GuiUpdate]
-    if (answers.length === 0) return this.applyMadeTogether(updates.map(({ update }) => update))
+    if (answers.length === 0 || !this.tells) return this.applyMadeTogether(updates)
     // What of it was there before each answer was made without the change, and the rest with it.
     const changes: TextChange[] = []
     const before = new Map<number, number>()
     for (const answer of answers) {
       for (const [client, clock] of answer.before) before.set(client, clock)
       const madeBefore = itemsUntil(update, before)
-      if (madeBefore) changes.push(...this.applyMadeTogether([madeBefore]))
+      if (madeBefore) changes.push(...this.applyMadeTogether([{ update: madeBefore, answers: [] }]))
       while (this.unseen.length > 0 && this.unseen[0]!.number <= answer.number) this.seeNext()
     }
-    return changes.concat(this.applyMadeTogether([update], answers.length))
+    return changes.concat(this.applyMadeTogether(updates))
   }
 
-  /** `answers` is the number of answers in `updates`. */
-  private applyMadeTogether(updates: readonly Uint8Array[], answers = 0): TextChange[] {
-    const contents = new Set(updates.map((update) => contentOf(update, answers)))
+  private applyMadeTogether(updates: readonly GuiUpdate[]): TextChange[] {
+    const contents = new Set(updates.map(contentOf))
     const isEdited = contents.has('edit')
     const base = isEdited ? (this.code ?? this.print()) : undefined
     // One by one: what one of them deletes may be what another one wrote.
-    for (const update of updates) this.apply(updateForEarlierState(update, this.doc))
+    for (const { update } of updates) this.apply(updateForEarlierState(update, this.doc))
     this.code = isEdited ? this.print() : undefined
     if (base != null && this.code != null) return [{ base, edited: this.code }]
     // Nobody typed a repair: the text here is to stay as it is.
@@ -405,18 +405,18 @@ function isRepair(update: Uint8Array): boolean {
 
 /** Whether the GUI only says which changes it has: nobody edited anything. */
 export function isOnlyAnswers({ update, answers }: GuiUpdate): boolean {
-  return answers.length > 0 && contentOf(update, answers.length) === 'answers'
+  return answers.length > 0 && contentOf({ update, answers }) === 'answers'
 }
 
-/** Whether there is a person's edit in `update`, or only a client's repair, or so many answers. */
-function contentOf(update: Uint8Array, answers: number): 'edit' | 'repair' | 'answers' {
+/** Whether there is a person's edit in `update`, or only a client's repair, or only its answers. */
+function contentOf({ update, answers }: GuiUpdate): 'edit' | 'repair' | 'answers' {
   const { structs, ds } = Y.decodeUpdate(update)
   let length = 0
   let isRepaired = false
   for (const struct of structs)
     if (struct.id.client < LOWEST_EDIT_CLIENT_ID) isRepaired = true
     else length += struct.length
-  if (length > answers || (!isRepaired && ds.clients.size > 0)) return 'edit'
+  if (length > answers.length || (!isRepaired && ds.clients.size > 0)) return 'edit'
   return isRepaired ? 'repair' : 'answers'
 }
 

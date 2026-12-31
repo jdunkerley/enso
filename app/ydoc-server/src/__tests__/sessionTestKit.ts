@@ -106,6 +106,7 @@ export async function openWithGui(
         repairs.push([serverDoc, update])
       else if (origin !== 'server') undelivered.push([serverDoc, update])
     })
+    session.getYDoc(serverDoc.guid)!.clients.add('gui')
     if (!isSilent) answerChanges(guiDoc)
     guiDocs.set(name, guiDoc)
   }
