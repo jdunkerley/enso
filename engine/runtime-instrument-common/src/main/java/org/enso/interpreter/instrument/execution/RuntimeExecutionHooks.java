@@ -2,7 +2,6 @@ package org.enso.interpreter.instrument.execution;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,12 +11,12 @@ public final class RuntimeExecutionHooks implements ExecutionHooks {
   private final List<Hook> hooks = new ArrayList<>();
 
   /**
-   * @param liveRunOf the context whose Live execution the hook is for, or null if any execution
-   *     runs it
+   * @param request the request whose Live execution the hook is for, or null if any execution runs
+   *     it
    */
-  private record Hook(Runnable action, UUID liveRunOf) {
-    boolean isFor(UUID contextId, boolean isLive) {
-      return liveRunOf == null || (isLive && liveRunOf.equals(contextId));
+  private record Hook(Runnable action, LiveRequest request) {
+    boolean isFor(LiveRequest liveRequestOrNull) {
+      return request == null || request.equals(liveRequestOrNull);
     }
   }
 
@@ -29,8 +28,8 @@ public final class RuntimeExecutionHooks implements ExecutionHooks {
   }
 
   @Override
-  public void addForLiveRun(UUID contextId, Runnable hook) {
-    add(new Hook(hook, contextId));
+  public void addForLiveRun(LiveRequest request, Runnable hook) {
+    add(new Hook(hook, request));
   }
 
   /** A hook that is there already is not added again. */
@@ -43,17 +42,24 @@ public final class RuntimeExecutionHooks implements ExecutionHooks {
   }
 
   @Override
-  public boolean hasHooks(UUID contextId, boolean isLive) {
+  public boolean hasHooks(LiveRequest liveRequestOrNull) {
     synchronized (hooks) {
-      return hooks.stream().anyMatch(hook -> hook.isFor(contextId, isLive));
+      return hooks.stream().anyMatch(hook -> hook.isFor(liveRequestOrNull));
     }
   }
 
   @Override
-  public void run(UUID contextId, boolean isLive) {
+  public void drop(LiveRequest request) {
+    synchronized (hooks) {
+      hooks.removeIf(hook -> request.equals(hook.request));
+    }
+  }
+
+  @Override
+  public void run(LiveRequest liveRequestOrNull) {
     List<Hook> hooksToRun;
     synchronized (hooks) {
-      hooksToRun = hooks.stream().filter(hook -> hook.isFor(contextId, isLive)).toList();
+      hooksToRun = hooks.stream().filter(hook -> hook.isFor(liveRequestOrNull)).toList();
     }
 
     for (Hook hook : hooksToRun) {

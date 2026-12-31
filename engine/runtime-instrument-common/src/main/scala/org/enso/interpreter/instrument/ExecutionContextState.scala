@@ -18,6 +18,11 @@ case class ExecutionContextState(
   visualizations: VisualizationHolder
 ) {
 
+  /** The number of the last Stop of the context, 0 if there was none (Note
+    * [A Stop Reaches What Has Not Started] in ExecuteJob).
+    */
+  var lastStop: Long = 0
+
   /** The selected calls (function frames): a parameter of the context,
     * written only by `SetCallSamplesCmd`, kept until the context goes.
     */

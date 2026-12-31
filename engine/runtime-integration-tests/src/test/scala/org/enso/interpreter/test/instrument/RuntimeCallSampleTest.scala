@@ -3081,6 +3081,125 @@ class RuntimeCallSampleTest
     }
   }
 
+  // === Stop (#1203) =========================================================
+
+  /** Sends a Stop and waits for its answer.
+    *
+    * @return what was received until then
+    */
+  private def stop(contextId: UUID): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.InterruptContextRequest(contextId)))
+    val received = ListBuffer[Api.Response]()
+    receiveUntil(received)(
+      received.contains(
+        Api.Response(requestId, Api.InterruptContextResponse(contextId))
+      )
+    )
+    received.toList
+  }
+
+  // Note [A Stop Reaches What Has Not Started] in ExecuteJob
+  for {
+    parallelism <- Seq(1, 8)
+    stops       <- Seq(1, 2)
+  } {
+    it should s"not start a Live run that waited when it was stopped, but one asked for later ($parallelism jobs at once, $stops times)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val received = duringLiveRun(program, contextId) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("written"))
+          )
+        )
+        Thread.sleep(300)
+        for (_ <- 1 to stops) stop(contextId)
+      }(completions(contextId)(_) >= 2)
+      outputCount("live") shouldEqual 0
+      // the run that was going, and the one that waited: the client waits for it
+      completions(contextId)(received) shouldEqual 2
+
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          liveRun(contextId, program.id("written"))
+        )
+      )
+      furtherRuns(contextId) shouldEqual 1
+      outputCount("live") shouldEqual 1
+    }
+  }
+
+  for (
+    (when, logger, message) <- Seq(
+      ("before it takes its locks", executeJobLogger, "Hooks are run"),
+      (
+        "just before its program",
+        "org.enso.interpreter.instrument.job.ProgramExecutionSupport",
+        "Run program"
+      )
+    )
+  )
+    it should s"not let a Live run slip through that is stopped $when" in {
+      context.close()
+      startContext(sequential = false, parallelism = 8)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      context.out.reset()
+      withThreadHeldAt(logger, message) { (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("written"))
+          )
+        )
+        awaitHeld()
+        stop(contextId)
+        release()
+        furtherRuns(contextId) shouldEqual 1
+        outputCount("live") shouldEqual 0
+      }
+    }
+
+  // the IDE's button on a node: an ordinary run, in which the node is Live
+  for (isStopped <- Seq(true, false)) {
+    val outcome = if (isStopped) "not write" else "write"
+    it should s"$outcome for a node that is to run once, when its run waits and is ${if (isStopped) "stopped" else "not stopped"}" in {
+      context.close()
+      startContext(sequential = false)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      duringLiveRun(program, contextId) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.RecomputeContextRequest(
+              contextId,
+              None,
+              None,
+              Seq(
+                Api.ExpressionConfig(
+                  program.id("written"),
+                  Some(Api.ExecutionEnvironment.Live())
+                )
+              )
+            )
+          )
+        )
+        Thread.sleep(300)
+        if (isStopped) stop(contextId)
+      }(completions(contextId)(_) >= 2)
+      outputCount("live") shouldEqual (if (isStopped) 0 else 1)
+    }
+  }
+
   it should "run a function returned to at the very moment of the late cancellation" in
   withLateCancellationAfter(3000) {
     val program   = pausableProgram

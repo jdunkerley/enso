@@ -7,39 +7,52 @@ import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.enso.interpreter.instrument.execution.LiveRequest;
 import org.enso.interpreter.instrument.execution.RuntimeExecutionHooks;
 import org.junit.Test;
 
 public class RuntimeExecutionHooksTest {
 
-  private final UUID context = UUID.randomUUID();
+  private final LiveRequest request = new LiveRequest(UUID.randomUUID(), 0);
   private final List<String> ran = new ArrayList<>();
   private final RuntimeExecutionHooks hooks = new RuntimeExecutionHooks();
 
   @Test
   public void anyRunTakesAnOrdinaryHookOnce() {
     hooks.add(() -> ran.add("hook"));
-    hooks.run(context, false);
-    hooks.run(context, false);
+    hooks.run(null);
+    hooks.run(null);
     assertEquals(List.of("hook"), ran);
   }
 
   // Note [A Live Run Invalidates For Itself] in ExecuteJob
   @Test
-  public void onlyALiveRunOfTheContextTakesTheHookOfALiveRun() {
-    hooks.addForLiveRun(context, () -> ran.add("live"));
+  public void onlyTheLiveRunTakesTheHookOfALiveRun() {
+    hooks.addForLiveRun(request, () -> ran.add("live"));
     hooks.add(() -> ran.add("any"));
 
-    hooks.run(context, false);
-    hooks.run(UUID.randomUUID(), true);
+    var ofAnotherContext = new LiveRequest(UUID.randomUUID(), 0);
+    var afterAStop = new LiveRequest(request.contextId(), 1);
+    hooks.run(null);
+    hooks.run(ofAnotherContext);
+    hooks.run(afterAStop);
     assertEquals(List.of("any"), ran);
-    assertFalse(hooks.hasHooks(context, false));
-    assertFalse(hooks.hasHooks(UUID.randomUUID(), true));
-    assertTrue(hooks.hasHooks(context, true));
+    assertFalse(hooks.hasHooks(null));
+    assertFalse(hooks.hasHooks(afterAStop));
+    assertTrue(hooks.hasHooks(request));
 
-    hooks.run(context, true);
-    hooks.run(context, true);
+    hooks.run(new LiveRequest(request.contextId(), 0));
+    hooks.run(request);
     assertEquals(List.of("any", "live"), ran);
+  }
+
+  @Test
+  public void aLiveRunThatWillNotBeLeavesNoHook() {
+    hooks.addForLiveRun(request, () -> ran.add("live"));
+    hooks.add(() -> ran.add("any"));
+    hooks.drop(request);
+    hooks.run(request);
+    assertEquals(List.of("any"), ran);
   }
 
   @Test
@@ -47,7 +60,7 @@ public class RuntimeExecutionHooksTest {
     Runnable hook = () -> ran.add("hook");
     hooks.add(hook);
     hooks.add(hook);
-    hooks.run(context, false);
+    hooks.run(null);
     assertEquals(List.of("hook"), ran);
   }
 }

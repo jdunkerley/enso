@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.instrument.execution.LiveRequest
 import org.enso.pkg.QualifiedName
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
@@ -71,6 +72,26 @@ class ExecutionContextManager {
   def isShown(id: ContextId, stack: List[InstrumentFrame]): Boolean =
     synchronized {
       contexts.get(id).exists(_.stack.toList == stack)
+    }
+
+  /** Stops what was asked for before the given Stop and has effects.
+    *
+    * @param id the context id.
+    * @param stop the number of the Stop.
+    */
+  def stop(id: ContextId, stop: Long): Unit =
+    synchronized {
+      contexts.get(id).foreach { state =>
+        state.lastStop = Math.max(state.lastStop, stop)
+      }
+    }
+
+  /** Whether a request for effects was stopped, or its context is gone. */
+  def isStopped(request: LiveRequest): Boolean =
+    synchronized {
+      contexts
+        .get(request.contextId)
+        .forall(_.lastStop > request.stopsBefore)
     }
 
   /** If the context exists, push the item on the stack.

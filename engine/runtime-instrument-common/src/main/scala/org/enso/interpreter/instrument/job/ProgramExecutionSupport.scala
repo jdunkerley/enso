@@ -47,7 +47,7 @@ import org.enso.polyglot.runtime.Runtime.Api
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.{CompletionException, ExecutionException}
-import java.util.function.{Consumer, Supplier}
+import java.util.function.{BooleanSupplier, Consumer, Supplier, UnaryOperator}
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
 
@@ -69,10 +69,18 @@ object ProgramExecutionSupport {
     executionFrame: ExecutionFrame,
     callStack: List[LocalCallFrame],
     env: Option[ExecutionEnvironment],
+    isStopped: BooleanSupplier,
     callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
+
+    // the first thing the program's guest task calls (Note [A Stop Reaches What
+    // Has Not Started] in ExecuteJob)
+    val guardCache: UnaryOperator[RuntimeCache.Mutable] = { cache =>
+      if (isStopped.getAsBoolean) throw new ThreadInterruptedException()
+      callSamples.guardCache.apply(cache)
+    }
 
     // the selected lambdas are those of the shown function: the last frame
     val callSampleRun =
@@ -212,7 +220,7 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          callSamples.guardCache
+          guardCache
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
@@ -243,7 +251,7 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          callSamples.guardCache
+          guardCache
         )
     }
 
@@ -321,7 +329,14 @@ object ProgramExecutionSupport {
               item.cache,
               item.syncState
             )
-          executeProgram(contextId, executionFrame, tail, env, callSamples)
+          executeProgram(
+            contextId,
+            executionFrame,
+            tail,
+            env,
+            isStopped,
+            callSamples
+          )
         }
     }
   }
@@ -378,6 +393,8 @@ object ProgramExecutionSupport {
     *
     * @param contextId an identifier of an execution context
     * @param stack a call stack
+    * @param env the execution environment, if it is not that of the engine
+    * @param isStopped whether the run was stopped; asked on the guest thread
     * @param ctx a runtime context
     * @return an execution result
     */
@@ -385,7 +402,8 @@ object ProgramExecutionSupport {
   final def runProgram(
     contextId: Api.ContextId,
     stack: List[InstrumentFrame],
-    env: Option[ExecutionEnvironment]
+    env: Option[ExecutionEnvironment],
+    isStopped: BooleanSupplier
   )(implicit ctx: RuntimeContext): Option[Api.ExecutionResult] = {
     logger.trace(s"Run program {}", contextId)
     @scala.annotation.tailrec
@@ -429,7 +447,14 @@ object ProgramExecutionSupport {
         )
       _ <-
         Try(
-          executeProgram(contextId, stackItem, localCalls, env, callSamples)
+          executeProgram(
+            contextId,
+            stackItem,
+            localCalls,
+            env,
+            isStopped,
+            callSamples
+          )
         ).toEither.left
           .map { error =>
             interrupted = isInterruption(error)

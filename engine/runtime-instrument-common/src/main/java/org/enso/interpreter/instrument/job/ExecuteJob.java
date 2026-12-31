@@ -1,10 +1,12 @@
 package org.enso.interpreter.instrument.job;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import org.enso.interpreter.instrument.InstrumentFrame;
 import org.enso.interpreter.instrument.execution.Executable;
+import org.enso.interpreter.instrument.execution.LiveRequest;
 import org.enso.interpreter.instrument.execution.RuntimeContext;
 import org.enso.interpreter.runtime.state.ExecutionEnvironment;
 import org.enso.polyglot.runtime.Runtime$Api$ExecutionComplete;
@@ -35,6 +37,9 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
   private final Option<?> executionEnvironment;
   private final String triggerContext;
   private final scala.collection.Iterable<UUID> visualizationTriggered;
+
+  /** The request of a Live run, {@code null} for another one. */
+  private final LiveRequest liveRequest;
 
   private String threadName = "<unknown>";
   private volatile boolean hasStarted = false;
@@ -86,7 +91,30 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
    * A Live run is not skipped, as no abort takes it away either: somebody asked for its effects.
    * It answers no selection, though (`ExecutionContextManager.snapshotCallSamples`), and what it
    * changes in the functions below, whose values it does not report, is seen with their next run.
-   * Only when the context was destroyed is a Live run skipped as well.
+   * Only a Stop, or the end of the context, takes it away.
+   */
+
+  /* Note [A Stop Reaches What Has Not Started]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * An interrupt ends the programs that run. A Live run that still waited, for its turn or for a
+   * compilation, started afterwards and wrote its files although the client had been told that
+   * everything was stopped (#1203). So did a node that is to be evaluated in Live by an ordinary
+   * run (`ExpressionExecutionState`). Nothing with effects may start after a Stop unless it was
+   * asked for later.
+   *
+   * Commands can run in another order than they arrived in. So Stops are numbered when they arrive,
+   * a request for effects takes along how many there were by then (`LiveRequest`), and the context
+   * keeps the number of its last Stop. That is enough at any time to tell whether a request was
+   * stopped; nothing has to be looked for and taken out of a queue. Two Live runs with a Stop in
+   * between are not equal, so the one that was stopped does not count for the other.
+   *
+   * A job looks when it starts and before its program. But a program can wait long for the guest
+   * thread after that. So each of its guest tasks looks once more as the first thing it does. By
+   * then an interrupt reaches the task, and a Stop makes itself known before it interrupts: one of
+   * the two always sees the other.
+   *
+   * A Live run that was stopped ends as one that was interrupted does, with `ExecutionComplete`:
+   * the client waits for it. An ordinary run that waits is not stopped, as it has no effects.
    */
 
   /**
@@ -97,13 +125,15 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
    * @param executionEnvironment the execution environment to use
    * @param triggerContext human-readable explanation for execution job
    * @param visualizationTriggered the UUIDs of expressions that triggered this execution
+   * @param request the request, if the execution environment can be Live
    */
-  public ExecuteJob(
+  private ExecuteJob(
       UUID contextId,
       scala.collection.immutable.List<InstrumentFrame> stack,
       Option<?> executionEnvironment,
       String triggerContext,
-      scala.collection.Iterable<UUID> visualizationTriggered) {
+      scala.collection.Iterable<UUID> visualizationTriggered,
+      LiveRequest request) {
     super(
         ScalaConversions.cons(contextId, ScalaConversions.nil()),
         computeIsCancellable(executionEnvironment),
@@ -113,6 +143,7 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
     this.executionEnvironment = executionEnvironment;
     this.triggerContext = triggerContext;
     this.visualizationTriggered = visualizationTriggered;
+    this.liveRequest = isLive(executionEnvironment) ? request : null;
   }
 
   /**
@@ -122,13 +153,31 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
    * @param stack a call stack to execute
    * @param executionEnvironment the execution environment to use
    * @param triggerContext human-readable explanation for execution job
+   * @param request the request: a Stop that came after it stops the run, if it is a Live one
    */
   public ExecuteJob(
       UUID contextId,
       scala.collection.immutable.List<InstrumentFrame> stack,
       Option<?> executionEnvironment,
-      String triggerContext) {
-    this(contextId, stack, executionEnvironment, triggerContext, ScalaConversions.nil());
+      String triggerContext,
+      LiveRequest request) {
+    this(contextId, stack, executionEnvironment, triggerContext, ScalaConversions.nil(), request);
+  }
+
+  /**
+   * Create an ExecuteJob in the execution environment of the engine.
+   *
+   * @param contextId an identifier of a context to execute
+   * @param stack a call stack to execute
+   * @param triggerContext human-readable explanation for execution job
+   * @param visualizationTriggered the UUIDs of expressions that triggered this execution
+   */
+  private ExecuteJob(
+      UUID contextId,
+      scala.collection.immutable.List<InstrumentFrame> stack,
+      String triggerContext,
+      scala.collection.Iterable<UUID> visualizationTriggered) {
+    this(contextId, stack, scala.Option.empty(), triggerContext, visualizationTriggered, null);
   }
 
   /**
@@ -210,7 +259,8 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
     if (that instanceof ExecuteJob e) {
       return e.contextId.equals(contextId)
           && e.stack.equals(stack)
-          && e.executionEnvironment.equals(executionEnvironment);
+          && e.executionEnvironment.equals(executionEnvironment)
+          && Objects.equals(e.liveRequest, liveRequest);
     }
     return false;
   }
@@ -252,6 +302,11 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
   }
 
   private void execute(RuntimeContext ctx) {
+    if (isStopped(ctx)) {
+      programStarted = true;
+      endStopped(ctx);
+      return;
+    }
     // Note [One Run Of A Context At A Time]
     ctx.locking()
         .withRunLock(
@@ -264,22 +319,28 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
   }
 
   private void executeAlone(RuntimeContext ctx) {
-    var isLive = isLive(executionEnvironment);
-    ctx.state().executionHooks().run(contextId, isLive);
+    ctx.state().executionHooks().run(liveRequest);
     // a test holds this thread here
     logger.trace("Hooks are run for ExecuteJob[{}]", jobId);
     if (!executeWithLocks(ctx)) {
       // it covers no other request any more, so once is enough
-      ctx.state().executionHooks().run(contextId, isLive);
+      ctx.state().executionHooks().run(liveRequest);
       executeWithLocks(ctx);
     }
   }
 
-  /** Whether the context does not need this run any more. */
-  private boolean isLeft(RuntimeContext ctx) {
-    return isCancellable()
-        ? !ctx.contextManager().isShown(contextId, stack)
-        : !ctx.contextManager().contains(contextId);
+  /** Whether this is a Live run that is not to be: Note [A Stop Reaches What Has Not Started]. */
+  private boolean isStopped(RuntimeContext ctx) {
+    return liveRequest != null && ctx.contextManager().isStopped(liveRequest);
+  }
+
+  /** Ends a Live run that was stopped before its program. */
+  private void endStopped(RuntimeContext ctx) {
+    logger.debug("Skipping ExecuteJob[{}]: it was stopped, or its context is gone", jobId);
+    ctx.state().executionHooks().drop(liveRequest);
+    if (ctx.contextManager().contains(contextId)) {
+      handleOutcome(Option.empty(), ctx);
+    }
   }
 
   /**
@@ -305,15 +366,18 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
                           }
                           if (!programStarted) {
                             programStarted = true;
-                            if (ctx.state()
-                                .executionHooks()
-                                .hasHooks(contextId, isLive(executionEnvironment))) {
+                            if (ctx.state().executionHooks().hasHooks(liveRequest)) {
                               hasLateHooks[0] = true;
                               return null;
                             }
                           }
+                          if (isStopped(ctx)) {
+                            endStopped(ctx);
+                            return null;
+                          }
                           // Note [A Run Of A Function That Was Left]
-                          if (isLeft(ctx)) {
+                          if (liveRequest == null
+                              && !ctx.contextManager().isShown(contextId, stack)) {
                             logger.debug(
                                 "Skipping ExecuteJob[{}]: its frames are not shown any more",
                                 jobId);
@@ -321,7 +385,11 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
                           }
                           Option<?> outcome =
                               ProgramExecutionSupport$.MODULE$.runProgram(
-                                  contextId, stack, Option.apply(runInEnv), ctx);
+                                  contextId,
+                                  stack,
+                                  Option.apply(runInEnv),
+                                  () -> isStopped(ctx),
+                                  ctx);
                           handleOutcome(outcome, ctx);
                         } catch (ExecutionException e) {
                           ctx.endpoint()
@@ -398,7 +466,6 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
     return new ExecuteJob(
         executable.contextId(),
         executable.stack().toList(),
-        scala.Option.empty(),
         triggerContext,
         visualizationTriggered.toList());
   }
@@ -426,6 +493,6 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
       UUID contextId,
       scala.collection.immutable.List<InstrumentFrame> stack,
       String triggerContext) {
-    return new ExecuteJob(contextId, stack, scala.Option.empty(), triggerContext);
+    return new ExecuteJob(contextId, stack, triggerContext, ScalaConversions.nil());
   }
 }

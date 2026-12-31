@@ -8,7 +8,7 @@ import org.enso.interpreter.instrument.{
   ExecutionConfig,
   InstrumentFrame
 }
-import org.enso.interpreter.instrument.execution.RuntimeContext
+import org.enso.interpreter.instrument.execution.{LiveRequest, RuntimeContext}
 import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.RequestId
@@ -24,6 +24,10 @@ class RecomputeContextCmd(
   maybeRequestId: Option[RequestId],
   request: Api.RecomputeContextRequest
 ) extends AsynchronousCommand(maybeRequestId) {
+
+  /** Made on creation, in the order the requests arrive. */
+  private val liveRequest =
+    new LiveRequest(request.contextId, InterruptContextCmd.stopsSoFar)
 
   /** @inheritdoc */
   override def executeAsynchronously(implicit
@@ -74,7 +78,7 @@ class RecomputeContextCmd(
             // Note [A Live Run Invalidates For Itself] in ExecuteJob
             if (ExecuteJob.isLive(request.executionEnvironment)) {
               ctx.state.executionHooks
-                .addForLiveRun(request.contextId, invalidate)
+                .addForLiveRun(liveRequest, invalidate)
             } else ctx.state.executionHooks.add(invalidate)
             reply(Api.RecomputeContextResponse(request.contextId))
             Some(stack)
@@ -106,7 +110,10 @@ class RecomputeContextCmd(
         request.expressionConfigs
       )
     ctx.state.expressionExecutionState
-      .setExpressionConfigs(executionConfig.expressionConfigs)
+      .setExpressionConfigs(
+        executionConfig.expressionConfigs,
+        () => ctx.contextManager.isStopped(liveRequest)
+      )
     for {
       _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
       _ <- ctx.jobProcessor.run(
@@ -114,7 +121,8 @@ class RecomputeContextCmd(
           request.contextId,
           stack,
           request.executionEnvironment,
-          "recompute context"
+          "recompute context",
+          liveRequest
         )
       )
     } yield ()
