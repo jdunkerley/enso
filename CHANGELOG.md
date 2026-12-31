@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][PPPP]
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
   it, one to a line, to drag, change, remove and add. In a node whose arguments

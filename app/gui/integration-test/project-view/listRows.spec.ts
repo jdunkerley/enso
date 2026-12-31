@@ -422,6 +422,95 @@ test.describe('The pop-up', () => {
   })
 })
 
+test.describe('Paste', () => {
+  useMain(MAIN, PLACES, ['rows'])
+  const copy = (page: Page, text: string) =>
+    page.evaluate((text) => window.navigator.clipboard.writeText(text), text)
+  const pasteIn = (list: Locator) => list.getByTestId('paste-list-items')
+  const toasts = (page: Page) => page.getByTestId('toast-host')
+
+  test('adds the values after the last item, in the node and in the pop-up; one undo each', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'rows')
+    const before = await lineOf(page, 'rows')
+    await copy(page, "one\r\nit's\r\nthree\r\n")
+    await pasteIn(node).click()
+    await expect(rowsOf(node)).toHaveCount(9)
+    expect(await lineOf(page, 'rows')).toBe(
+      before!.replace('extra]', `extra, 'one', 'it\\'s', 'three']`),
+    )
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(node)).toHaveCount(6)
+    expect(await lineOf(page, 'rows')).toBe(before)
+
+    // More than fit in the pop-up: the last one is brought into sight.
+    const long = nodeAt(editorPage, 'long')
+    await arrowOf(long).click()
+    const popup = popupOf(page)
+    await copy(page, Array.from({ length: 250 }, (_, i) => `v${i + 1}`).join('\n'))
+    await pasteIn(popup).click()
+    await expect(rowsOf(popup)).toHaveCount(256)
+    await expect(textsOf(popup).last()).toHaveText('v250')
+    await expect(rowsOf(popup).last()).toBeInViewport()
+    await expect(popup).toContainText('path: 256 items')
+  })
+
+  test('takes Mod+V while the list has the focus, but not from a text field', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const nodes = await locate.graphNode(page).count()
+    const long = nodeAt(editorPage, 'long')
+    await arrowOf(long).click()
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    await copy(page, 'one, two')
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(rowsOf(popup)).toHaveCount(8)
+    await pasteIn(popup).focus()
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(rowsOf(popup)).toHaveCount(10)
+    await textsOf(popup).first().click()
+    await page.keyboard.press('ControlOrMeta+V')
+    // (A paste into the list would be there after this.)
+    await page.waitForTimeout(300)
+    await expect(rowsOf(popup)).toHaveCount(10)
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    const rows = nodeAt(editorPage, 'rows')
+    await rows.getByTestId('add-list-item').focus()
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(rowsOf(rows)).toHaveCount(8)
+    await expect(locate.graphNode(page)).toHaveCount(nodes)
+  })
+
+  test('a list of numbers takes numbers, a vector of anything, and says why it takes nothing', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page)
+    const node = nodeAt(editorPage, 'whole')
+    await node.click({ position: { x: 14, y: 14 } })
+    await arrowOf(node).click()
+    await expect(rowsOf(node)).toHaveCount(5)
+    await copy(page, '6\t7.5')
+    await pasteIn(node).click()
+    await expect(rowsOf(node)).toHaveCount(7)
+    await copy(page, "['a', third]")
+    await pasteIn(node).click()
+    await expect(rowsOf(node)).toHaveCount(9)
+    expect(await lineOf(page, 'whole')).toBe("whole = [1, 2, 3, 4, 5, 6, 7.5, 'a', third]")
+    await copy(page, ' \n')
+    await pasteIn(node).click()
+    await expect(toasts(page)).toContainText('the clipboard has no values')
+    await expect(rowsOf(node)).toHaveCount(9)
+  })
+})
+
 test.describe('With a column picker', () => {
   const COLUMNS = `from Standard.Base import all
 from Standard.Table import all
@@ -465,6 +554,24 @@ main =
     await expect(arrowOf(node)).toHaveCount(1)
     expect(await lineOf(page, 'selected')).toBe(
       `selected = data.select_columns ['Column A', 'x', 'y', 'Column B']`,
+    )
+  })
+
+  test('"Paste" adds names of columns, and does not open the picker', async ({
+    page,
+    editorPage,
+  }) => {
+    const node = nodeAt(editorPage, 'selected')
+    await expect(node.getByRole('button', { name: 'Edit columns' })).toHaveCount(1)
+    await expect(arrowOf(node)).toHaveCount(1)
+    await arrowOf(node).click()
+    const popup = popupOf(page)
+    await page.evaluate(() => window.navigator.clipboard.writeText('2024\n2025'))
+    await popup.getByTestId('paste-list-items').click()
+    await expect(rowsOf(popup)).toHaveCount(6)
+    await expect(pickerOf(node)).toHaveCount(0)
+    expect(await lineOf(page, 'selected')).toBe(
+      `selected = data.select_columns ['Column A', 'x', 'y', 'z', '2024', '2025']`,
     )
   })
 

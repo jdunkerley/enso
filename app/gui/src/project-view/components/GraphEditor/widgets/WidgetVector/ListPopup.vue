@@ -7,6 +7,7 @@
 import { MAX_ITEM_ROWS } from '$/providers/openedProjects/graph/argumentRows'
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
+import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { pickerMenuStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
 import { provideArgumentRow, provideCallRows } from '@/providers/argumentRow'
 import { injectListPopup, provideListPopup } from '@/providers/listPopup'
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   /** `hadFocus`: the keyboard focus was in the pop-up, and is lost with it. */
   close: [hadFocus: boolean]
   addItem: []
+  paste: []
   reorder: [oldIndex: number, newIndex: number]
   remove: [index: number]
   dropInsert: [index: number, payload: string]
@@ -93,17 +95,11 @@ onMounted(async () => {
   if (props.startAt > 0 && list && first) list.scrollTop = first.offsetTop - list.offsetTop
 })
 
-// An added item is the last: bring it into sight.
-let adding = false
-function addItem() {
-  adding = true
-  emit('addItem')
-}
+// Items were added after the last: bring them into sight.
 watch(
-  () => props.items.length,
-  (now, before) => {
-    if (!adding || now <= before) return
-    adding = false
+  () => [props.items.length, props.items.at(-1)?.id] as const,
+  ([now, last], [before, lastBefore]) => {
+    if (now <= before || last === lastBefore) return
     limit.value = Math.max(limit.value, MAX_ITEM_ROWS * Math.ceil(now / MAX_ITEM_ROWS))
     void nextTick(() => scroller()?.scrollTo({ top: Number.MAX_SAFE_INTEGER }))
   },
@@ -114,6 +110,10 @@ function onKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     interaction.value.cancel()
+    return
+  }
+  if (isListPaste(event)) {
+    emit('paste')
     return
   }
   // The graph's keys (Delete, Space ...) are not meant. Its shortcuts with Ctrl or Cmd still are.
@@ -146,7 +146,8 @@ function onKeydown(event: KeyboardEvent) {
           :limit="limit"
           showHandles
           inPopup
-          @addItem="addItem"
+          @addItem="emit('addItem')"
+          @paste="emit('paste')"
           @remove="(index) => emit('remove', index)"
           @reorder="(from, to) => emit('reorder', from, to)"
           @dropInsert="(index, payload) => emit('dropInsert', index, payload)"

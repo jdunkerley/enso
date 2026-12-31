@@ -29,6 +29,7 @@ import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/
 import HiddenItems from '@/components/GraphEditor/widgets/WidgetVector/HiddenItems.vue'
 import ListPopup from '@/components/GraphEditor/widgets/WidgetVector/ListPopup.vue'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
+import { listContent, pastedItems } from '@/components/GraphEditor/widgets/WidgetVector/pasteItems'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import {
@@ -43,6 +44,7 @@ import type { PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { ArgumentInfoKey } from '@/util/callTree'
+import { useToast } from '@/util/toast'
 import {
   computed,
   nextTick,
@@ -133,6 +135,23 @@ function handleAddItem() {
     addKindImports(edit, defaultItemKind.value)
     ast.push(defaultItem.value)
   })
+}
+
+const pasteRefused = useToast.error()
+async function handlePaste() {
+  const text = await window.navigator.clipboard.readText().catch((error: unknown) => {
+    console.error('Reading the clipboard failed.', error)
+  })
+  if (text == null) return pasteRefused.show('The clipboard could not be read.')
+  const { dynamicConfig } = props.input
+  // A type's default widget says less than the type, where that names one: in `Text | Vector Text`
+  // only the widget does.
+  const config = itemType.value != null && isTypeDefault(dynamicConfig) ? undefined : dynamicConfig
+  const pasted = pastedItems(text, listContent(itemType.value, config), value.value)
+  if (!pasted.ok) return pasteRefused.show(pasted.error.payload)
+  doEdit((ast) =>
+    ast.splice(ast.length, 0, ...pasted.value.map((code) => Ast.parseExpression(code)!)),
+  )
 }
 
 function handleRemove(index: number) {
@@ -409,6 +428,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         :showHandles="tree.showDetails"
         :refusesDrops="popup != null"
         @addItem="handleAddItem"
+        @paste="handlePaste"
         @remove="handleRemove"
         @reorder="handleReorder"
         @dropInsert="handleDropInsert"
@@ -484,6 +504,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
       :items="value"
       @close="closePopup"
       @addItem="handleAddItem"
+      @paste="handlePaste"
       @remove="handleRemove"
       @reorder="handleReorder"
       @dropInsert="handleDropInsert"

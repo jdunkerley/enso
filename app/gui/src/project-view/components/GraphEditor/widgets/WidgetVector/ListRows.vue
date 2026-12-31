@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
  * @file The items of a list, one to a row: a handle to drag, its number, its own widget and a button
- * that removes it, with "Add item" after the last. An open node and a list's pop-up draw the same.
+ * that removes it, with "Add item" and "Paste" after the last. An open node and a list's pop-up draw
+ * the same.
  */
 import ArgumentRowProvider from '@/components/GraphEditor/ArgumentRowProvider'
+import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
@@ -27,6 +29,7 @@ const {
 }>()
 const emit = defineEmits<{
   addItem: []
+  paste: []
   reorder: [oldIndex: number, newIndex: number]
   remove: [index: number]
   dropInsert: [index: number, payload: string]
@@ -53,6 +56,10 @@ if (!inPopup)
     { flush: 'post', immediate: true },
   )
 
+function onKeydown(event: KeyboardEvent) {
+  if (isListPaste(event)) emit('paste')
+}
+
 /** Only a click on an item is one on the list: the column picker opens on one. */
 function onClick(event: MouseEvent) {
   const { target } = event
@@ -66,6 +73,7 @@ function onClick(event: MouseEvent) {
     class="ListRows"
     :style="{ '--number-width': `${String(items.length).length}ch` }"
     @click="onClick"
+    @keydown="onKeydown"
   >
     <DraggableList
       :items="drawn"
@@ -109,6 +117,18 @@ function onClick(event: MouseEvent) {
         @click.stop="emit('addItem')"
       >
         <SvgIcon name="vector_add" />Add item
+      </button>
+      <button
+        type="button"
+        class="textButton clickable"
+        data-testid="paste-list-items"
+        @pointerdown.stop
+        @mousedown.prevent
+        @keydown.enter.stop
+        @keydown.space.stop
+        @click.stop="emit('paste')"
+      >
+        <SvgIcon name="paste" />Paste
       </button>
     </div>
   </div>

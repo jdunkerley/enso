@@ -556,5 +556,13 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
 - The pop-up provides a popover root of its own, so menus opened in it are drawn
   in it. The rules for a token's padding hold in any `.widgetPaddingRoot`
   (`WidgetTreeRoot.vue`), the pop-up included.
+- **"Paste"** (`WidgetVector/pasteItems.ts`, pure) adds the clipboard's values
+  after the last item in one `splice`, so one edit and one undo step. What the
+  list holds (`listContent`) decides whether they are written as texts or as
+  numbers, or are refused with a reason; an annotation counts more than the
+  type, and a column picker always means texts. An Enso vector is added as it
+  is, whatever the list holds. A number with a leading zero is a text: it is a
+  code. `Mod+V` does the same while the focus is in the rows or the pop-up, but
+  not in a text field (`listPaste.ts`).
 - "Add item" asks the widget around the list first (`editHandler.addItem()`):
   the column picker opens, and takes the place of the pop-up.
