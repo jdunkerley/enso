@@ -100,6 +100,7 @@ export interface OpenProject {
   readonly projectId: UUID
   readonly languageServerJsonAddress: Socket
   readonly languageServerYdocAddress: Socket
+  readonly languageServerYdocToken?: string | undefined
   readonly projectName: string
   readonly projectNormalizedName: string
   readonly projectNamespace: string
@@ -584,6 +585,7 @@ export class ProjectService {
       projectId,
       languageServerJsonAddress: sockets.jsonSocket,
       languageServerYdocAddress: sockets.ydocSocket,
+      languageServerYdocToken: sockets.ydocToken,
       projectName: project.name,
       projectNormalizedName: nameValidation.normalizedName(project.name),
       projectNamespace: project.namespace,

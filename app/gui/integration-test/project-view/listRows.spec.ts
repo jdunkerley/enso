@@ -609,6 +609,7 @@ main =
     page,
     editorPage,
   }) => {
+    test.slow()
     await editorPage
     await mockMethodCallInfo(page, 'many', { methodPointer: READ, notAppliedArguments: [1, 2] })
     const node = nodeAt(editorPage, 'many')

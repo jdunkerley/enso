@@ -138,6 +138,7 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
       host: '127.0.0.1',
       port: ydocPort,
       languageServer: { host: '127.0.0.1', port: rpcPort, token },
+      token,
     })
     await execute()
   }, START_MS)
@@ -243,7 +244,8 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
   /** Open the project in a GUI. The text of a module is what a person sees, and edits. */
   async function openInGui() {
     const session = `gui-${crypto.randomUUID()}`
-    const url = (doc: string) => `ws://127.0.0.1:${ydocPort}/project/${doc}?ls=${session}`
+    const url = (doc: string) =>
+      `ws://127.0.0.1:${ydocPort}/project/${doc}?ls=${session}&token=${token}`
     const index = new Y.Doc()
     const clients = [new DocClient(url('index'), index)]
     const project = new DistributedProject(index)

@@ -49,6 +49,8 @@ export type ProviderParams = {
   ls: string
   /** URL for the project's data connection. */
   data: string
+  /** The secret of this open, which the server's listener asks for. */
+  token?: string
 }
 
 /** TODO: Add docs */

@@ -53,6 +53,8 @@ import * as Y from 'yjs'
 export interface LsUrls {
   rpcUrl: string
   ydocUrl: string
+  /** What every ydoc socket sends as `token=`. */
+  ydocToken?: string | undefined
 }
 
 const VISUALIZATION_PREPROCESSOR_PATH = ProjectPath.create(
@@ -108,7 +110,11 @@ export function createProjectStore(
     yDocsProvider = attachProvider(
       ydocUrl.href,
       'index',
-      { ls: guiRpcId, data: guiDataId },
+      {
+        ls: guiRpcId,
+        data: guiDataId,
+        ...(props.engine.ydocToken ? { token: props.engine.ydocToken } : {}),
+      },
       doc,
       awareness.internal,
     )
