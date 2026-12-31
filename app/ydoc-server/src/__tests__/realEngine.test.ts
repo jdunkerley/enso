@@ -203,7 +203,9 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
   async function visualize(expressionId: string) {
     const socket = new WebSocket(`ws://127.0.0.1:${rpcPort}/channel/vis-control?token=${token}`)
     const data = new WebSocket(`ws://127.0.0.1:${rpcPort}/channel/vis-data?token=${token}`)
-    for (const it of [socket, data]) await new Promise((resolve) => it.once('open', resolve))
+    await Promise.all(
+      [socket, data].map((it) => new Promise((resolve) => it.once('open', resolve))),
+    )
     const module = 'Standard.Visualization.Preprocessor'
     socket.send(
       JSON.stringify({

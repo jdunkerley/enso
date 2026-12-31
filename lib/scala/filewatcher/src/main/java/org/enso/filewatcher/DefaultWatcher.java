@@ -120,17 +120,15 @@ final class DefaultWatcher implements Watcher {
     var eventPath = (Path) event.context();
     var absolutePath = dir.resolve(eventPath);
     var isDir = Files.isDirectory(absolutePath);
-    var isRepeated = event.count() > 1;
     var eventType = deduceType(event);
     LOGGER.trace(
-        "Dispatching event: kind={}, path={}, isDir={}, isRepeated={}",
+        "Dispatching event: kind={}, path={}, isDir={}, count={}",
         event.kind(),
         absolutePath,
         isDir,
-        isRepeated);
-    if (isRepeated) {
-      return;
-    }
+        event.count());
+    // An event with a count above one does not repeat an earlier one: it stands for several changes
+    // in a row, none of which was reported. Emptying a file and then writing it can cause one.
     if (eventType == Watcher.EventType.CREATE && isDir) {
       registerWatchService(absolutePath);
     } else if (eventType == Watcher.EventType.DELETE && isDir) {
