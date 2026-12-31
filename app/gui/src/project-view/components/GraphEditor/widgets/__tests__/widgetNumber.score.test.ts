@@ -1,13 +1,13 @@
 /** @file Which inputs the number widget takes: the configuration or a literal, not the declared type. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as numberWidget } from '@/components/GraphEditor/widgets/WidgetNumber.vue'
 import { Ast } from '@/util/ast'
 import { describe, expect, test } from 'vitest'
 import { typeDefaultConfig } from './typeDefaultFixture'
 
 function score(input: WidgetInput): Score {
-  return numberWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return numberWidget.score({ input } as Parameters<typeof numberWidget.score>[0], {} as GraphDb)
 }
 const placeholder = (extra: Partial<WidgetInput> = {}): WidgetInput => ({
   portId: 'port' as WidgetInput['portId'],

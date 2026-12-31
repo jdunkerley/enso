@@ -33,6 +33,20 @@ export async function openVisualization(page: Page, visName: string) {
     .click()
 }
 
+/**
+ * Show the scatter plot of `node` in fullscreen, and wait until it is drawn at the screen's width.
+ * The "Exit Fullscreen" button is there while the panel still grows, and the plot, sized from a
+ * resize observer, is a frame behind the panel: a press or a drag made then can miss its brush.
+ */
+export async function enterScatterplotFullscreen(page: Page, node: Locator) {
+  await locate.enterFullscreenButton(node).click()
+  await expect(locate.exitFullscreenButton(page)).toExist()
+  await expect(locate.scatterplotVisualization(page).locator(':scope > svg')).toHaveAttribute(
+    'width',
+    String(page.viewportSize()!.width),
+  )
+}
+
 // ===============
 // === Widgets ===
 // ===============

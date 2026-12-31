@@ -6,7 +6,8 @@
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { useModals } from '$/providers/modals'
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
+import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
 import { useText } from '$/providers/text'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import {
@@ -18,6 +19,7 @@ import {
 } from '@/components/GraphEditor/widgets/WidgetFileBrowser/browsableTypes'
 import { widgetDefinition as selectionWidget } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
 import type { CustomDropdownItem } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
+import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import type { MethodPointer } from '@/util/methodPointer'
 import { ProjectPath } from '@/util/projectPath'
@@ -75,13 +77,13 @@ beforeEach(() => {
   document.body.appendChild(portalRoot)
 })
 
-const FILE_BROWSE = {
+const FILE_BROWSE: WidgetConfiguration = {
   kind: 'File_Browse',
   // eslint-disable-next-line camelcase
   existing_only: true,
   // eslint-disable-next-line camelcase
   file_types: [],
-} as const
+}
 
 /**
  * Mount the items for an argument of the given dynamic config, the way `WidgetFileBrowser` does.
@@ -151,9 +153,12 @@ describe('useLocalSecretItems', () => {
     expect(items.value.at(-1)!.icon).toBe('key_add')
     // The items give the argument a dropdown, which a secret-only argument had none of before.
     const input = withBrowserItems(WidgetInput.FromAst(Ast.parseExpression('x')!), items.value)
-    expect(selectionWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)).toBe(
-      Score.Perfect,
-    )
+    expect(
+      selectionWidget.score(
+        { input } as Parameters<typeof selectionWidget.score>[0],
+        {} as GraphDb,
+      ),
+    ).toBe(Score.Perfect)
   })
 
   test('a list that cannot be read says why, beside New secret…, and can be tried again', async () => {
@@ -227,6 +232,7 @@ describe('useLocalSecretItems', () => {
       addMissingConstructorImports: () => true,
     })
     const update = setPath('secret', 'secret://warehouse', Ast.MutableModule.Transient())
+    assert(update.portUpdate != null)
     expect((update.portUpdate as { value: Ast.Expression }).value.code()).toBe(
       "'secret://warehouse'",
     )

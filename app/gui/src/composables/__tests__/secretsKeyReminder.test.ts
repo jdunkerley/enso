@@ -1,6 +1,7 @@
 /** @file The yearly reminder to rotate the secrets key: when it is due, and the start-up toast. */
 import { isKeyDue, snoozeForAMonth, useSecretsKeyReminder } from '$/composables/secretsKeyReminder'
 import SettingsTabType from '$/configurations/settingsTabs'
+import type { ToastContent } from '$/providers/toasts'
 import { useToasts } from '$/providers/toasts'
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -105,8 +106,9 @@ describe('useSecretsKeyReminder', () => {
       keyFromEnvironment: false,
     })
     const scope = await run()
-    const content = shown()[0]?.content as { props: { onRotate: () => void } }
-    content.props.onRotate()
+    const content = shown()[0]?.content as Extract<ToastContent, object>
+    const props = content.props as { onRotate: () => void }
+    props.onRotate()
     expect(shown()).toEqual([])
     expect(fake.push).toHaveBeenCalledOnce()
     const [location] = fake.push.mock.calls[0] as [{ path: string; query: Record<string, string> }]
@@ -122,8 +124,9 @@ describe('useSecretsKeyReminder', () => {
       keyFromEnvironment: false,
     })
     const scope = await run()
-    const content = shown()[0]?.content as { props: { onSnooze: () => void } }
-    content.props.onSnooze()
+    const content = shown()[0]?.content as Extract<ToastContent, object>
+    const props = content.props as { onSnooze: () => void }
+    props.onSnooze()
     expect(shown()).toEqual([])
     expect(fake.push).not.toHaveBeenCalled()
     const stored = JSON.parse(localStorage.getItem('enso-secrets-reminder') ?? '{}') as {

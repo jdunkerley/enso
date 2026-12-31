@@ -1,3 +1,4 @@
+import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Prefixes } from '@/util/ast/prefixes'
 import { expect, test } from 'vitest'
@@ -68,6 +69,7 @@ test.each([
 ])('modify', ({ prefixes: lines, modifications, source, target }) => {
   const prefixes = Prefixes.FromLines(lines as any)
   const sourceAst = Ast.parseExpression(source)
+  assert(sourceAst != null)
   const edit = sourceAst.module.edit()
   const modificationAsts = Object.fromEntries(
     Object.entries(modifications).map(([k, v]) => [

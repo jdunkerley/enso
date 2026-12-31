@@ -69,8 +69,7 @@ async function showScatterplot(
     data,
   )
   // Fullscreen gives the plot room: in the node it is too small for the toolbar to clear its resize handle.
-  await locate.enterFullscreenButton(locate.graphNodeByBinding(page, 'aggregated')).click()
-  await expect(locate.exitFullscreenButton(page)).toExist()
+  await actions.enterScatterplotFullscreen(page, locate.graphNodeByBinding(page, 'aggregated'))
 }
 
 /** Scenario: a brushed rectangle of the scatter plot becomes `filter` components on the axes. */

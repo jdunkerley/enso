@@ -1,5 +1,7 @@
 import { mount } from '@vue/test-utils'
+import type { Column, GridApi } from 'ag-grid-community'
 import { expect, test, vi } from 'vitest'
+import type { ComponentProps } from 'vue-component-type-helpers'
 import TableHeader from '../TableHeader.vue'
 
 function baseProps() {
@@ -7,8 +9,8 @@ function baseProps() {
     column: {
       getColId: () => 'a',
       getColDef: () => ({ mainMenuItems: ['autoSizeThis'] }),
-    },
-    api: { autoSizeColumns: vi.fn() },
+    } as Partial<Column> as Column,
+    api: { autoSizeColumns: vi.fn() } as Partial<GridApi> as GridApi,
     context: undefined,
     displayName: 'A',
     showColumnMenuAfterMouseClick: vi.fn(),
@@ -26,7 +28,9 @@ test('opens GridPopupMenu with the column mainMenuItems on right-click', async (
   // `AgGridTableView.contextMenu.test.ts` — the auto-stub still records the real props this test
   // asserts on, and `resolveGridMenuItems` runs unmocked.
   const wrapper = mount(TableHeader, {
-    props,
+    props: props as Partial<ComponentProps<typeof TableHeader>> as ComponentProps<
+      typeof TableHeader
+    >,
     attachTo: document.body,
     global: { stubs: { GridPopupMenu: true } },
   })

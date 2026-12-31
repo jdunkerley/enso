@@ -1,6 +1,6 @@
 /** @file Which inputs the regex widget takes. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { widgetDefinition as regexWidget } from '@/components/GraphEditor/widgets/WidgetRegex.vue'
 import { Ast } from '@/util/ast'
 import { describe, expect, test } from 'vitest'
@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest'
 const REGEX_INPUT = { kind: 'Regex_Input' } as const
 
 function score(input: WidgetInput): Score {
-  return regexWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return regexWidget.score({ input } as Parameters<typeof regexWidget.score>[0], {} as GraphDb)
 }
 const fromCode = (code: string, extra: Partial<WidgetInput> = {}): WidgetInput => ({
   ...WidgetInput.FromAst(Ast.parseExpression(code)!),
