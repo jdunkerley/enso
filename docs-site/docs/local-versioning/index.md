@@ -114,6 +114,22 @@ type is added to the save in progress; if that save has already been committed,
 your comment is saved in a second version straight after, with any edits made in
 between.
 
+### If you also use Git yourself
+
+Enso does not save a version of a project when that would lose something you are
+in the middle of doing with Git. It tells you which files are waiting:
+
+- **Files in conflict**, for example after a merge or `git stash apply`. Open
+  each file, make it say what you want, then run `git add <file>` and
+  `git commit`.
+- **A copy ready to be committed (staged), of a file you have since changed
+  again**, for example after `git add`. To keep the staged copy, run
+  `git commit`. To drop it and keep the file as it is on your computer, run
+  `git reset -- <file>`.
+
+Until you have done this, no version of that project is saved, also not when you
+close it. Your files are left as they are.
+
 ## The Versions tab
 
 To see a project's versions, select it in the drive (or open it) and choose the

@@ -1011,20 +1011,28 @@ Two things keep the restore itself to what was checked:
 ### Files that wait for the user
 
 Two states stop a save and a restore before anything changes, with a
-`FilesWaitError` that names the files:
+`FilesWaitError` that names the files and the git commands that settle them:
 
 - **Unresolved conflicts** (`git stash apply`), anywhere in the repository, as a
   merge in progress does: git commits nothing while there are any.
-- **Contents staged and then edited again** (`stagedThenEdited`), in the paths
-  being saved only: `add` would replace the staged copy, which no version holds.
-  Line endings, modes and times make no difference, nor does `add -N` or a
-  staged removal.
+- **Contents staged and then edited again** (`stagedState`), in the paths being
+  saved only: a save would replace the staged copy, which no version holds.
+  Whether a file was edited again is git's own answer (`git diff`, with line
+  endings left aside), so modes, times, line-ending conversion, files outside a
+  sparse checkout, names git cannot spell, `add -N` and a staged removal make no
+  difference. A staged copy whose content is elsewhere on disk (the file was
+  renamed) or in some version is not lost by saving, so it stops nothing.
 
-`status` reports them as `blocked`, which the GUI shows as for a merge (saving
-off, the reason in its tooltip). The close hook stays quiet about them
-(`quietWhenFilesWait`), while `commit-if-enabled` still rejects, so an edition
-switch does not go ahead without its version. So that the app's own work never
-reads as the user's, a save that fails unstages what it staged.
+`status` asks the same functions and reports the answer as `blocked`, which the
+GUI shows as for a merge (saving off, the reason in its tooltip). The close hook
+stays quiet about them (`quietWhenFilesWait`), while `commit-if-enabled` still
+rejects, so an edition switch does not go ahead without its version.
+
+A **move** has already happened, so it is recorded all the same: the staged
+copies that only the index holds are committed first, as
+`Kept the staged copy before a move`, and the move carries its trailer. Only
+unresolved conflicts (and a merge) refuse it, and the history then stays at the
+old path.
 
 A restore is also refused when it would bring back older ignore rules under
 which the next save would add a file that is ignored now (`exposedByRestoring`):
@@ -1041,15 +1049,12 @@ spelling its index has: `add -A` never records a rename by case, and
 new one as an alias (`will not add file alias`). So (#641):
 
 - Only where `core.ignorecase` is set (asked once per repository), `commitIn`
-  first drops from the index the project's files that are on disk under another
-  case (`unstageCaseRenames`, using `spellingsOnDisk` from `src/fileCase.ts`),
-  so `add -A` adds them under the disk's spelling, then `add -f`s those
-  spellings (they were tracked, so one an ignore rule matches stays tracked);
-  and when the index then stages a file of `HEAD` under another case (two staged
-  names that differ only in case, `hasCaseAliases`), it commits with
-  `commitStaged` instead of `git commit -- <paths>`. A folder of another case
-  where a file was is not a rename: `add -f` would take all that is in it. A
-  change the user staged elsewhere is still left out.
+  first drops from its temporary index the project's files that are on disk
+  under another case (`unstageCaseRenames`, using `spellingsOnDisk` from
+  `src/fileCase.ts`), so `add -A` adds them under the disk's spelling, then
+  `add -f`s those spellings (they were tracked, so one an ignore rule matches
+  stays tracked). A folder of another case where a file was is not a rename:
+  `add -f` would take all that is in it.
 - `restore` (and `replaceAsVersion`'s put-back) restores the index, then the
   work tree (`restoreInPlace`), never `--staged --worktree` in one step: that
   wrote the renamed file under its old name and then deleted it as the new name,
@@ -1080,25 +1085,35 @@ new one as an alias (`will not add file alias`). So (#641):
   repository's lock until it ends, so later operations on that repository wait
   for it. That is the accepted cost.
 - IDE commits and notes are automatic snapshots, so the user's configuration for
-  hand-written commits never applies: `-c commit.cleanup=whitespace` (a line
-  starting with `#` stays), `--no-verify` (skips `pre-commit` and `commit-msg`),
-  `-c core.hooksPath=<null device>` (no hook at all runs, `post-commit` and
-  auto-push hooks included) and `-c commit.gpgsign=false` (no signing prompt).
+  hand-written commits never applies. Commits are made with `commit-tree` and
+  `update-ref` (`commitTree`), never `git commit`;
+  `-c core.hooksPath=<null device>` keeps every hook from running (auto-push
+  hooks included), `-c commit.gpgsign=false` prevents a signing prompt, and a
+  line of a message starting with `#` stays.
 - A merge, rebase, cherry-pick, revert or bisect in progress blocks versioning
   (`blocked` in `status`; `commit` rejects). One `git rev-parse --git-path …`
   call finds every state's file.
 - `commit` skips paths with nothing tracked (no `HEAD`, not staged) and no
   changes on disk.
-- `commitStaged` commits from the index through a temporary one, without
-  `git commit`. It takes renames by case, a deleted file whose name is now a
-  folder's (which `git commit -- <paths>` rejects), moves out and restored
-  versions. It reads `HEAD` once, builds the commit with `commit-tree` on it and
-  moves `HEAD` with `update-ref` only if it is still there, so a commit the user
-  makes meanwhile is never undone; no gc starts (on the temporary index it could
-  prune what only the real one holds). The message is cleaned by `stripspace`
-  and the reflog reads `commit: <subject>`, as after `git commit`. Index entries
-  go from one git call to the next as bytes (`indexRunner`), so a name that is
-  not UTF-8 stays as it is.
+- **A save never stages in the user's index.** `commitIn` copies the index
+  (`copyIndex` keeps its time, so git does not reread every file), adds the
+  project's paths in the copy, resets every other path there to `HEAD`, and
+  commits the copy's tree. The copy starts as the index is, not as `HEAD`, so
+  that what only the index says (a file added despite an ignore rule, one taken
+  out of git, a staged mode) is saved as told. Only then is the real index set
+  to the new commit for those paths (`followInIndex`), so a save cut off at any
+  step, or one that fails, leaves nothing staged that could later read as the
+  user's. If only that last step is lost, the next save finds the tree unchanged
+  and does it again. A save is not committed while another git holds the index
+  (`assertIndexFree`).
+- `commitStaged` commits entries of the real index over `HEAD`, through a
+  temporary index: moves out, restored versions, and the staged copies kept
+  before a move. Index entries go from one git call to the next as bytes
+  (`indexRunner`), so a name that is not UTF-8 stays as it is.
+- `commitTree` moves `HEAD` with `update-ref` only if it is still the commit the
+  tree was built on, so a commit the user makes meanwhile is never undone; no gc
+  starts (on a temporary index it could prune what only the real one holds). The
+  reflog reads `commit: <subject>`, as after `git commit`.
 - The git options used need git 2.26 or newer (`--pathspec-from-file`).
 - `exportAt` creates the target's parent if needed and claims the target with a
   non-recursive `mkdir` (an existing directory is rejected, never used or
