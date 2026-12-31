@@ -263,6 +263,34 @@ enum Step<'s> {
     MacroStackPop(Item<'s>),
 }
 
+/// Whether the lines hold nothing but comments, however deeply they are indented.
+fn only_comments(lines: &[syntax::item::Line]) -> bool {
+    lines.iter().all(|line| match line.items.first() {
+        // A plain comment leaves no item; a documentation comment starts with `##`.
+        Some(Item::Token(first)) => **first.code == "##",
+        _ => {
+            line.items.iter().all(|item| matches!(item, Item::Block(block) if only_comments(block)))
+        }
+    })
+}
+
+/// Appends the lines of a comment-only block to `lines`, taking any block in them apart too.
+fn push_comment_lines<'s>(
+    lines: &mut Vec<syntax::item::Line<'s>>,
+    block: Box<[syntax::item::Line<'s>]>,
+) {
+    for syntax::item::Line { newline, items } in block.into_vec() {
+        let (blocks, items): (Vec<_>, Vec<_>) =
+            items.into_iter().partition(|item| matches!(item, Item::Block(_)));
+        lines.push(syntax::item::Line { newline, items });
+        for item in blocks {
+            if let Item::Block(nested) = item {
+                push_comment_lines(lines, nested);
+            }
+        }
+    }
+}
+
 /// Information about macro resolution state that is stored while processing a deeper indentation
 /// level.
 ///
@@ -331,9 +359,26 @@ impl<'s> ResolverState<'s> {
         if let Some(Block { macros_start, outputs_start, items }) = self.blocks.pop() {
             debug_assert_eq!(macros_start, self.macros.len());
             debug_assert_eq!(items, self.items.len());
-            let block = self.lines.drain(outputs_start..).collect();
-            self.items.push(Item::Block(block));
+            let block: Box<[_]> = self.lines.drain(outputs_start..).collect();
+            // A comment indented below an import or an export is no block of it (#1180): how far
+            // a comment is indented means nothing, so its lines follow that line as its siblings.
+            if only_comments(&block) && self.in_import_line() {
+                self.finish_current_line();
+                push_comment_lines(&mut self.lines, block);
+            } else {
+                self.items.push(Item::Block(block));
+            }
         }
+    }
+
+    /// Whether the line still open in the current scope begins an import or an export.
+    fn in_import_line(&self) -> bool {
+        self.groups.is_empty()
+            && self.macros.get(self.macro_scope_start()).is_some_and(|mac| {
+                let first = &self.segments[mac.segments_start];
+                first.items_start == self.items_start()
+                    && matches!(**first.header.code, "import" | "export" | "from" | "polyglot")
+            })
     }
 
     fn start_group(&mut self, open: token::OpenSymbol<'s>) {
