@@ -24,6 +24,11 @@ constructor.
   (`BuildVersion.ensoVersion()`), so there is no separate cache version to bump.
 - **`T in Ctx` in a type is a syntax error** (`Syntax.TypeContextUnsupported`);
   the `Type.Context` IR node was removed. `in` itself is not reserved.
+- **`CodeComparison` tells whether two texts are the same program** (they differ
+  in comments, documentation and spacing only). It compares the parser's trees
+  by reflection, so new syntax counts without a change there. If `TreeToIr`
+  comes to read something the comparison leaves out (spacing, a line break,
+  documentation), the comparison has to count it.
 
 ## Tests
 
