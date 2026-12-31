@@ -12,7 +12,6 @@ import * as encoding from 'lib0/encoding'
 import { ObservableV2 } from 'lib0/observable'
 import type { YjsChannelServer } from 'ydoc-channel'
 import { YjsBinaryChannel, type JavaByteBuffer, type JavaByteBufferClass } from './YjsBinaryChannel'
-import type { InspectManager } from './inspect'
 import { LanguageServerSession } from './languageServerSession'
 
 const pingTimeout = 30000
@@ -116,7 +115,6 @@ export function setupGatewayClient(
   binaryChannelServer: YjsChannelServer<JavaByteBuffer>,
   visControlChannelServer: YjsChannelServer<string>,
   visDataChannelServer: YjsChannelServer<JavaByteBuffer>,
-  inspectManager?: InspectManager | null,
 ): void {
   console.log(
     `Setting up Gateway Client: docName=${docName}, lsUrl=${lsUrl ?? 'none'}, dataUrl=${dataUrl ?? 'none'}`,
@@ -136,7 +134,6 @@ export function setupGatewayClient(
     visDataChannelServer,
     byteBuffer,
   )
-  inspectManager?.registerSession(lsSession.docs)
   const wsDoc = getSessionDoc(lsSession, docName)
   if (!wsDoc) {
     ws.close()
@@ -170,9 +167,6 @@ export function setupGatewayClient(
       stopWatchingData?.()
       dataSocket?.release()
       await lsSession.release()
-      if (LanguageServerSession.sessions.size === 0) {
-        inspectManager?.unregisterSession()
-      }
     } catch (error) {
       console.error('Session release failed.\n', error)
     }

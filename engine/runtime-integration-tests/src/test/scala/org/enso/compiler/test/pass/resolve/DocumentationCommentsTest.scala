@@ -4,7 +4,7 @@ import org.enso.compiler.Passes
 import org.enso.compiler.context.{FreshNameSupply, InlineContext, ModuleContext}
 import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.core.IR
-import org.enso.compiler.core.ir.Expression
+import org.enso.compiler.core.ir.{Empty, Expression}
 import org.enso.compiler.core.ir.Function
 import org.enso.compiler.core.ir.Module
 import org.enso.compiler.core.ir.expression.{Case, Operator}
@@ -265,6 +265,24 @@ class DocumentationCommentsTest extends CompilerTest with Inside {
       body.expressions.head shouldBe an[Operator.Binary]
       getDoc(body.expressions.head) shouldEqual " Id"
       getDoc(body.returnValue) shouldEqual " Return thing"
+    }
+
+    "leave an empty block if there is nothing else" in {
+      implicit val moduleContext: ModuleContext = mkModuleContext
+      val ir =
+        """
+          |method x =
+          |    ## Nothing yet
+          |
+          |    ## Still nothing
+          |""".stripMargin.preprocessModule.resolve
+      val body = ir.bindings.head
+        .asInstanceOf[definition.Method.Binding]
+        .body
+        .asInstanceOf[Expression.Block]
+
+      body.expressions shouldBe empty
+      body.returnValue shouldBe an[Empty]
     }
   }
 

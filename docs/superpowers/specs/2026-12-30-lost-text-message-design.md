@@ -45,9 +45,10 @@ time: `g17 = 17` and one more key became `g17 = 17` and `g17 = 1 +`.
 - There is no time limit any more. The guess and its limit are left for a client
   that has never answered.
 
-**Limits.** Two GUIs in one session are taken for one; every GUI has a session
-of its own. An edit that the GUI began before a change and applied after it (one
-that waited for something) is taken for one made with the change.
+**Limits.** With two GUIs in one session the server guesses, as before; every
+GUI has a session of its own. An edit that the GUI began before a change and
+applied after it (one that waited for something) is taken for one made with the
+change.
 
 ## 2. A message when an edit stays refused
 

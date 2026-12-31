@@ -11,10 +11,13 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner } from '../ensoRunner.js'
 import { Path } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { STARTUP_CRASH_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 /**
  * The startup timeout of every engine whose startup is not the subject of a test. It must be far

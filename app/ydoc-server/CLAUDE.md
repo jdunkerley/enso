@@ -32,8 +32,6 @@ This server:
 
 - `ydoc-shared/` — types and the AST module shared with clients.
 - `ydoc-channel/` — thin Yjs transport wrapper used by both sides.
-- `ydoc-inspect/` — dev proxy that dumps all traffic; use it when debugging sync
-  bugs.
 
 ## Source layout
 
@@ -52,8 +50,6 @@ This server:
   engine doesn't parse).
 - `src/nodeHost.ts`, `src/remoteChannelServer.ts`, `src/nodeByteBuffer.ts` — the
   Node host (see "Node host" below).
-- `src/inspect.ts` — developer instrumentation; gated by env vars and used by
-  `ydoc-inspect`.
 
 ## Running
 
@@ -68,7 +64,6 @@ This server:
   host is created once).
 - A hand-started `enso --server` serves no ydoc: start a `NodeYdocHost` beside
   it.
-- Standalone: `pnpm run dev:inspect` runs the server through `ydoc-inspect`.
 
 ## Gotchas
 
@@ -104,9 +99,10 @@ This server:
   block: such an edit is merged as text (Note [Edits Made Before The GUI Got A
   Change]). The GUI says which changes it has, in the module's own document:
   Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`.
-  For a client that does not (`answerChanges`), the server guesses, and may
-  garble a line that is typed on just then. The merge (`mergeOutsideChange`) is
-  the same as `OutsideChange.scala`'s, and both are tested with the cases in
+  For a client that does not (`answerChanges`), and once a second client was
+  connected (`WSSharedDoc.clients`), the server guesses, and may garble a line
+  that is typed on just then. The merge (`mergeOutsideChange`) is the same as
+  `OutsideChange.scala`'s, and both are tested with the cases in
   `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
   change them together.
 - **A stand-in for the Language Server must check versions and answer

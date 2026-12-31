@@ -64,7 +64,7 @@ const SEEDS: [profile: string, seed: number][] = [
   ['connection lost', 3],
   ['connection lost', 102],
   ['connection lost', 117],
-  ['server started again', 1],
+  ['server started again', 76],
   ['plain', 1],
 ]
 
