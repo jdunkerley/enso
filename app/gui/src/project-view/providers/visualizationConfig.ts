@@ -34,6 +34,11 @@ export interface VisualizationConfig {
    */
   setToolbarOverlay: (enableOverlay: boolean) => void
   /**
+   * Whether `executeExpression` can answer: not for a preview, a node without a name or one in a
+   * function frame's body, where a visualization has only the data it was given.
+   */
+  readonly canExecuteExpression: boolean
+  /**
    * Evaluate an expression on the visualized node. It gives up after `timeoutMs` (5 s when
    * omitted); `null` waits for the engine's answer however long it takes.
    */
