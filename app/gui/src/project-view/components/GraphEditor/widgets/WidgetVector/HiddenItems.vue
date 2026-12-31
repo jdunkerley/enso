@@ -12,7 +12,7 @@ import type {
   UpdateHandler,
   WidgetUpdate,
 } from '$/providers/openedProjects/widgetRegistry'
-import { removeUndrawnArgument } from '@/components/GraphEditor/widgets/WidgetFunction/removeArgument'
+import { disconnectHidden } from '@/components/GraphEditor/widgets/WidgetVector/disconnectHidden'
 import { usePortRect } from '@/composables/portRect'
 import { ARGUMENT_ROW_ATTRIBUTE, injectArgumentRow, injectCallRows } from '@/providers/argumentRow'
 import { injectListPopup } from '@/providers/listPopup'
@@ -44,19 +44,15 @@ const row = computed(() =>
 const text = computed(() => `… +${count}`)
 const label = computed(() => (count === 1 ? '1 more item' : `${count} more items`))
 
-/** Disconnecting an argument of an item's call removes it, as the call's own widget does. */
+/** A disconnected edge: the count is in the place of the widgets that would know what to remove. */
 function onUpdate(update: WidgetUpdate): HandledUpdate {
   const { edit, portUpdate, directInteraction } = update
-  if (!portUpdate || !('value' in portUpdate) || portUpdate.value !== undefined)
-    return updateCallback(update)
+  const isDisconnected =
+    portUpdate != null && 'value' in portUpdate && portUpdate.value === undefined
+  if (!isDisconnected || !Ast.isAstId(portUpdate.origin)) return updateCallback(update)
   if (!edit) return module.value.edit((edit) => onUpdate({ ...update, edit }))
-  const { origin } = portUpdate
-  const argument = Ast.isAstId(origin) ? edit.tryGet(origin) : undefined
-  const removed = argument && removeUndrawnArgument(edit, argument, graph.value.db)
-  if (!removed) return updateCallback(update)
-  return removed.ok ?
-      updateCallback({ edit, portUpdate: removed.value, directInteraction })
-    : removed
+  const replaced = disconnectHidden(edit, portUpdate.origin)
+  return updateCallback({ edit, portUpdate: replaced, directInteraction })
 }
 
 watchEffect(
