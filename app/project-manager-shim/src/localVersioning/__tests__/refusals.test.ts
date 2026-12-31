@@ -227,6 +227,22 @@ describe('a restore that would bring back older ignore rules', () => {
       expect(await read(path.join(a, 'secret.csv'))).toBe('secret')
     })
   })
+
+  test("goes ahead when the user's own excludes file ignores the file, for a project at the root", async () => {
+    await withRepo(async (root, versioning) => {
+      // As `~/.gitignore` often is: absolute, and outside the repository.
+      const file = path.join(path.dirname(root), 'my-excludes')
+      await fs.writeFile(file, '*.csv\n')
+      await git(root, 'config', 'core.excludesFile', file)
+      await writeFiles(root, { 'package.yaml': 'name: Root\n', 'x.txt': 'two\n' })
+      const first = (await save(versioning, root))!
+      await writeFiles(root, { 'x.txt': 'three\n', 'secret.csv': 'secret' })
+      await save(versioning, root)
+      await versioning.restore(root, first)
+      expect(await read(path.join(root, 'x.txt'))).toBe('two\n')
+      expect(await read(path.join(root, 'secret.csv'))).toBe('secret')
+    })
+  })
 })
 
 describe('contents staged and then edited again', () => {
