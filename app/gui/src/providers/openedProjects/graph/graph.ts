@@ -503,7 +503,7 @@ export function createGraphStore(
 
           // A use with no editing widget (inside a closed function frame's lambda, drawn as a
           // summary) is blanked directly, as a widget would.
-          if (isAstId(usage) && getPortPrimaryInstance(usage) == null) {
+          if (isAstId(usage) && getPortPrimaryInstance(getDrawnPort(usage)) == null) {
             edit.replaceValue(usage, Ast.Wildcard.new(edit))
             continue
           }

@@ -21,7 +21,7 @@ export function defaultItemCode(elementType: string | undefined): string | undef
   return elementType != null ? DEFAULT_ITEMS[elementType] : undefined
 }
 
-const VECTOR_TYPE = 'Standard.Base.Data.Vector.Vector'
+export const VECTOR_TYPE = 'Standard.Base.Data.Vector.Vector'
 
 /**
  * The element type of a vector type as the language server reports it: `Vector Date` arrives as

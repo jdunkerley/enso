@@ -177,6 +177,7 @@ exports[`Rows of each pinned server page > ssrm_rows 1`] = `
       "y": 6.5,
     },
   ],
+  "versionHash": "<hash>",
 }
 `;
 
@@ -193,6 +194,7 @@ exports[`Rows of each pinned server page > ssrm_rows_column 1`] = `
       "y": 6.5,
     },
   ],
+  "versionHash": "<hash>",
 }
 `;
 
@@ -229,6 +231,7 @@ exports[`Rows of each pinned server page > ssrm_rows_filtered 1`] = `
       "y": 6.5,
     },
   ],
+  "versionHash": "<hash>",
 }
 `;
 
@@ -279,6 +282,7 @@ exports[`Rows of each pinned server page > ssrm_rows_sorted 1`] = `
       "y": 4.5,
     },
   ],
+  "versionHash": "<hash>",
 }
 `;
 
@@ -302,10 +306,12 @@ exports[`Table view of each pinned golden > table_array 1`] = `
       "createdNodes": [
         "operator1.at 0",
         "operator1.at 1",
+        "operator1.at 2",
       ],
       "linkCells": [
         "<div class='link'> 0 </div>",
         "<div class='link'> 1 </div>",
+        "<div class='link'> 2 </div>",
       ],
       "linkTooltip": "Double click to view this value in a separate component",
     },
@@ -343,6 +349,7 @@ exports[`Table view of each pinned golden > table_array 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -353,7 +360,7 @@ exports[`Table view of each pinned golden > table_array 1`] = `
     "isSSRM": false,
     "versionHash": null,
   },
-  "isTruncated": true,
+  "isTruncated": false,
   "numberGrouping": {
     "#": false,
     "Value": false,
@@ -367,6 +374,10 @@ exports[`Table view of each pinned golden > table_array 1`] = `
     {
       "#": 1,
       "Value": 2,
+    },
+    {
+      "#": 2,
+      "Value": 3,
     },
   ],
   "showRowCount": true,
@@ -410,6 +421,7 @@ exports[`Table view of each pinned golden > table_atom 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -518,6 +530,7 @@ exports[`Table view of each pinned golden > table_cells 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 5,
     "bottomStatusBarRequested": true,
@@ -629,6 +642,7 @@ exports[`Table view of each pinned golden > table_cells_vector 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 5,
     "bottomStatusBarRequested": false,
@@ -699,6 +713,7 @@ exports[`Table view of each pinned golden > table_connection 1`] = `
       "linkTooltip": "Double click to view this table in a separate component",
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -799,6 +814,7 @@ exports[`Table view of each pinned golden > table_db_column 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -843,6 +859,7 @@ exports[`Table view of each pinned golden > table_db_read_error 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -1027,6 +1044,7 @@ exports[`Table view of each pinned golden > table_db_table 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -1130,6 +1148,7 @@ exports[`Table view of each pinned golden > table_dictionary 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 2,
     "bottomStatusBarRequested": false,
@@ -1173,6 +1192,7 @@ exports[`Table view of each pinned golden > table_error 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -1232,6 +1252,7 @@ exports[`Table view of each pinned golden > table_function 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -1293,6 +1314,7 @@ exports[`Table view of each pinned golden > table_hashset 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -1393,6 +1415,7 @@ exports[`Table view of each pinned golden > table_js_object 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 2,
     "bottomStatusBarRequested": false,
@@ -1518,6 +1541,7 @@ exports[`Table view of each pinned golden > table_matrix 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 2,
     "bottomStatusBarRequested": false,
@@ -1638,6 +1662,7 @@ exports[`Table view of each pinned golden > table_mem_1col_table 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": true,
@@ -1756,6 +1781,7 @@ exports[`Table view of each pinned golden > table_mem_1x1_table 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 1,
     "bottomStatusBarRequested": true,
@@ -1870,6 +1896,7 @@ exports[`Table view of each pinned golden > table_mem_column 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": true,
@@ -2040,6 +2067,7 @@ exports[`Table view of each pinned golden > table_mem_server_table 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 20000,
     "bottomStatusBarRequested": true,
@@ -2318,6 +2346,7 @@ exports[`Table view of each pinned golden > table_mem_table 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": true,
@@ -2430,6 +2459,7 @@ exports[`Table view of each pinned golden > table_number 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -2612,6 +2642,7 @@ exports[`Table view of each pinned golden > table_object_matrix 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 2,
     "bottomStatusBarRequested": false,
@@ -2719,6 +2750,7 @@ exports[`Table view of each pinned golden > table_row 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 4,
     "bottomStatusBarRequested": false,
@@ -2927,6 +2959,7 @@ exports[`Table view of each pinned golden > table_rows_matrix 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -3034,6 +3067,7 @@ exports[`Table view of each pinned golden > table_text 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 0,
     "bottomStatusBarRequested": false,
@@ -3076,10 +3110,12 @@ exports[`Table view of each pinned golden > table_vector 1`] = `
       "createdNodes": [
         "operator1.at 0",
         "operator1.at 1",
+        "operator1.at 2",
       ],
       "linkCells": [
         "<div class='link'> 0 </div>",
         "<div class='link'> 1 </div>",
+        "<div class='link'> 2 </div>",
       ],
       "linkTooltip": "Double click to view this value in a separate component",
     },
@@ -3117,6 +3153,7 @@ exports[`Table view of each pinned golden > table_vector 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,
@@ -3127,7 +3164,7 @@ exports[`Table view of each pinned golden > table_vector 1`] = `
     "isSSRM": false,
     "versionHash": null,
   },
-  "isTruncated": true,
+  "isTruncated": false,
   "numberGrouping": {
     "#": false,
     "Value": false,
@@ -3141,6 +3178,10 @@ exports[`Table view of each pinned golden > table_vector 1`] = `
     {
       "#": 1,
       "Value": 2,
+    },
+    {
+      "#": 2,
+      "Value": 3,
     },
   ],
   "showRowCount": true,
@@ -3243,6 +3284,7 @@ exports[`Table view of each pinned golden > table_xml_document 1`] = `
       },
     },
   ],
+  "firstRows": undefined,
   "flags": {
     "allRowCount": 3,
     "bottomStatusBarRequested": false,

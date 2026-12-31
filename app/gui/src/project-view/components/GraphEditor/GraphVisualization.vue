@@ -95,6 +95,7 @@ const {
   setToolbarDefinition,
   visualizationDefinedToolbar,
   toolbarOverlay,
+  canExecuteExpression,
   executeExpression,
 } = useVisualizationData({
   selectedVis: toRef(props, 'currentType'),
@@ -292,6 +293,7 @@ const visParams: VisualizationHostParams = proxyRefs({
   size: contentElementSize,
   nodeType,
   preprocessorArguments,
+  canExecuteExpression,
   executeExpression,
 })
 </script>

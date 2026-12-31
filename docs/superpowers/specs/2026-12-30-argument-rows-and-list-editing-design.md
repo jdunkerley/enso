@@ -107,13 +107,15 @@ The pop-up and the open node show the same rows:
 - "Paste".
 
 The pop-up hangs below the list, shows eight rows and scrolls. It closes on
-Escape or a click outside, and each edit in it applies at once.
+Escape or a click outside, and each edit in it applies at once. Escape first
+gives up what is being edited, or closes the menu that is open, in it.
 
 In an open node a list has at most 200 rows. A longer one ends with a `… +N`
 row, which opens the pop-up at the first item after them. The pop-up draws 200
-at a time, with a "Show 200 more" row at its end, which is local to it and not
-saved. So the size of a node never depends on how far someone has paged. No
-widget is created for an item that is not drawn.
+at a time, with a "Show 200 more" row at its end and a "Show 200 before" row at
+its start: the page it is on is local to it and not saved. So the size of a node
+never depends on how far someone has paged. No widget is created for an item
+that is not drawn.
 
 ### Pasting many values
 
@@ -121,7 +123,8 @@ Pressing "Paste" adds the clipboard's values after the last item. So does
 `Mod+V` while the list has the focus: the list takes it before the graph's own
 paste, but a text field that has the focus keeps it.
 
-1. If the whole text is an Enso vector, its items are added as they are.
+1. If the whole text is a JSON array or an Enso vector, its items are added as
+   they are. One that cannot be read, or has an item missing, is refused.
 2. Otherwise it is split into lines and tabs, or at commas when it is a single
    line without tabs. Blank entries are dropped and spaces around values
    trimmed.
@@ -137,7 +140,9 @@ paste, but a text field that has the focus keeps it.
 
 An item that is a connection (a name) does not count as one of "all the items":
 what it is does not show in the code. A number with a leading zero is a code,
-and is written as text.
+and is written as text. One line that is a number with one comma in it (`1,25`)
+could be one number or two, and is refused where numbers are written. At most
+10,000 values are taken at once.
 
 Refused means that nothing is added and a message says why. One paste is one
 edit and one undo step. Duplicates are kept.

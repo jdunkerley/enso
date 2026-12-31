@@ -3,10 +3,10 @@
  * @file A labelled form field, styled by `FIELD_STYLES`. The inputs render their control inside
  * one; a custom control can too.
  *
- * It shows the label (with a `*` when required, and an optional contextual-help button), the
- * control in a `<label>` so that clicking the text focuses it (unless `preventLabelFocus`), a
- * description, and the field's error from the form. The default slot receives the field's state
- * (`isInvalid`, `isDirty`, `isTouched`, `isValidating`, `hasError`, `error`).
+ * It shows the label (with a `*` when required), the control in a `<label>` so that clicking the
+ * text focuses it (unless `preventLabelFocus`), a description, and the field's error from the form.
+ * The default slot receives the field's state (`isInvalid`, `isDirty`, `isTouched`,
+ * `isValidating`, `hasError`, `error`).
  *
  * `help` is an explanation behind an (i) beside the label (`HelpButton.vue`), with its text hidden
  * under the field (`HelpText.vue`) for the control's `aria-describedby`. A button is labelable, so
@@ -23,7 +23,6 @@
  * </Field>
  * ```
  */
-import ContextualHelp from '$/components/ContextualHelp/ContextualHelp.vue'
 import HelpButton from '$/components/Form/HelpButton.vue'
 import HelpText from '$/components/Form/HelpText.vue'
 import { FIELD_STYLES } from '$/components/Form/variants'
@@ -41,7 +40,6 @@ const {
   description,
   help,
   helpSubject,
-  contextualHelp,
   error = undefined,
   isRequired = false,
   isInvalid = false,
@@ -62,7 +60,6 @@ const {
   help?: string | undefined
   /** What `help` explains, when the field has no `label`. */
   helpSubject?: string | undefined
-  contextualHelp?: string | undefined
   /** Overrides the field's error. `null` shows none. */
   error?: string | null | undefined
   isRequired?: boolean | undefined
@@ -148,12 +145,6 @@ function onLabelClick(event: MouseEvent) {
           </span>
         </component>
         <HelpButton v-if="help != null && label != null" :text="help" :subject="label" />
-
-        <div :class="classes.contextualHelp()">
-          <ContextualHelp v-if="contextualHelp != null || $slots.contextualHelp" placement="top">
-            <slot name="contextualHelp">{{ contextualHelp }}</slot>
-          </ContextualHelp>
-        </div>
       </div>
 
       <div :class="classes.content()">

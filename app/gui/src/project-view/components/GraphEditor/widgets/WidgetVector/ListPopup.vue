@@ -2,20 +2,26 @@
 /**
  * @file The pop-up of a list that has no place for rows in its node (the node, or the call that holds
  * the list, is on one line): the same rows, eight of them in sight, below the list. Each edit in it
- * applies at once. It closes on Escape and on a press outside it. What is drawn in it takes no edges.
+ * applies at once. It closes on Escape and on a press outside it, and keeps the keyboard focus. What
+ * is drawn in it takes no edges.
  */
+import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { MAX_ITEM_ROWS } from '$/providers/openedProjects/graph/argumentRows'
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
+import { isEditableElement, isTextControl, isTextControlShortcut } from '$/utils/event'
+import { graphBindings } from '@/bindings'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
 import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
-import { pickerMenuStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
+import { popupStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
+import { modKey, useEvent } from '@/composables/events'
 import { provideArgumentRow, provideCallRows } from '@/providers/argumentRow'
-import { injectListPopup, provideListPopup } from '@/providers/listPopup'
+import { injectGraphNavigator } from '@/providers/graphNavigator'
+import { provideListPopup } from '@/providers/listPopup'
 import { providePopoverRoot, usePopoverRoot } from '@/providers/popoverRoot'
 import type { PortId } from '@/providers/portInfo'
 import type { Ast } from '@/util/ast'
 import { targetIsOutside } from '@/util/autoBlur'
-import { nextTick, onMounted, ref, shallowRef, toRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, toRef, useTemplateRef, watch } from 'vue'
 
 const props = defineProps<{
   port: PortId
@@ -28,8 +34,8 @@ const props = defineProps<{
   startAt: number
 }>()
 const emit = defineEmits<{
-  /** `hadFocus`: the keyboard focus was in the pop-up, and is lost with it. */
-  close: [hadFocus: boolean]
+  /** `dismissed`: from the keyboard or with its arrow, not by a press or an action elsewhere. */
+  close: [dismissed: boolean]
   addItem: []
   paste: []
   reorder: [oldIndex: number, newIndex: number]
@@ -37,41 +43,94 @@ const emit = defineEmits<{
   dropInsert: [index: number, payload: string]
 }>()
 
+/** Drawn around the last item when the end of a long list is shown: fewer than a page, as each costs. */
+const TAIL = 40
+
 const popoverRoot = usePopoverRoot()
+const { module } = useCurrentProject()
+const navigator = injectGraphNavigator(true)
 const root = useTemplateRef<HTMLElement>('root')
-const { floatingStyles } = pickerMenuStyles(toRef(props, 'anchor'), root)
+const availableHeight = ref<number>()
+const { floatingStyles } = popupStyles(
+  toRef(props, 'anchor'),
+  root,
+  (height) => (availableHeight.value = height),
+)
+const maxHeight = computed(() =>
+  availableHeight.value != null ?
+    { maxHeight: `${availableHeight.value / (navigator?.scale ?? 1)}px` }
+  : {},
+)
+
+// === The items drawn: a window of `MAX_ITEM_ROWS`, which "Show 200 more" and "before" move ===
 
 const scroller = () => root.value?.querySelector<HTMLElement>('.DraggableList')
+const tailStart = () => Math.max(0, props.items.length - TAIL)
+const first = ref(Math.min(props.startAt, tailStart()))
+/** The index of the first item drawn. Items may be removed from under the window. */
+const start = computed(() => (first.value < props.items.length ? first.value : tailStart()))
 
-/** The most items drawn: "Show 200 more" raises it. */
-const limit = ref(MAX_ITEM_ROWS * (Math.floor(props.startAt / MAX_ITEM_ROWS) + 1))
+/** Draw the items from `index` on, then bring the item `inSight` to the top or the bottom. */
+async function showFrom(index: number, inSight: number, edge: 'top' | 'bottom') {
+  first.value = index
+  await nextTick()
+  // Only the list is scrolled, never what the pop-up is in: `scrollIntoView` would.
+  const list = scroller()
+  const row = list?.querySelectorAll('li')[inSight - start.value]
+  if (!list || !row) return
+  const top = row.offsetTop - list.offsetTop
+  list.scrollTop = edge === 'top' ? top : top + row.offsetHeight - list.clientHeight + 8
+}
+function showMore() {
+  const next = start.value + MAX_ITEM_ROWS
+  void showFrom(next, next, 'top')
+}
+function showBefore() {
+  void showFrom(Math.max(0, start.value - MAX_ITEM_ROWS), start.value - 1, 'bottom')
+}
 
-const outerPopup = injectListPopup(true)
-const close = () => emit('close', root.value?.contains(document.activeElement) ?? false)
+// Items were added after the last: bring them into sight.
+watch(
+  () => [props.items.length, props.items.at(-1)?.id] as const,
+  ([now, last], [before, lastBefore]) => {
+    if (now <= before || last === lastBefore) return
+    const isDrawn = now <= start.value + MAX_ITEM_ROWS
+    void showFrom(isDrawn ? start.value : tailStart(), now - 1, 'bottom')
+  },
+)
+
+// === Editing ===
+
+let dismissed = false
 const interaction = WidgetEditHandler.NewNested(
   () => props.port,
-  () => outerPopup?.interaction.value,
+  () => undefined,
   {
-    end: close,
-    cancel: close,
-    // An edit of an item is a part of it.
+    end: () => emit('close', dismissed),
+    // Escape. A menu or an edit inside is canceled before.
+    cancel: () => emit('close', true),
+    // An edit of an item is a part of it: neither its end nor its cancelling is that of the pop-up.
     childEnded: () => {},
+    outlivesChildren: true,
     pointerdown: (e) => {
       if (
         targetIsOutside(e, root.value) &&
         targetIsOutside(e, props.anchor) &&
         targetIsOutside(e, document.getElementById('floatingLayer'))
-      ) {
-        interaction.value.end()
-        return true
-      }
-      // The widget being edited inside may want to know.
+      )
+        // The widget being edited inside comes first: it writes what was typed.
+        queueMicrotask(() => root.value && interaction.value.end())
       return false
     },
   },
 )
+/** Close it with its arrow: as from the keyboard, the focus goes back to what opened it. */
+function dismiss() {
+  dismissed = true
+  interaction.value.end()
+}
 
-defineExpose({ end: () => interaction.value.end() })
+defineExpose({ end: () => interaction.value.end(), dismiss })
 provideListPopup({ interaction })
 // Menus opened in the pop-up are drawn inside it, so that a press on one is not outside.
 providePopoverRoot(root)
@@ -88,37 +147,64 @@ provideCallRows({
 onMounted(async () => {
   interaction.value.start()
   await nextTick()
-  root.value?.focus({ preventScroll: true })
-  // Only the list is scrolled, never what the pop-up is in: `scrollIntoView` would.
-  const list = scroller()
-  const first = list?.querySelectorAll('li')[props.startAt]
-  if (props.startAt > 0 && list && first) list.scrollTop = first.offsetTop - list.offsetTop
+  focusRoot()
+  if (props.startAt > 0) await showFrom(first.value, props.startAt, 'top')
 })
 
-// Items were added after the last: bring them into sight.
-watch(
-  () => [props.items.length, props.items.at(-1)?.id] as const,
-  ([now, last], [before, lastBefore]) => {
-    if (now <= before || last === lastBefore) return
-    limit.value = Math.max(limit.value, MAX_ITEM_ROWS * Math.ceil(now / MAX_ITEM_ROWS))
-    void nextTick(() => scroller()?.scrollTo({ top: Number.MAX_SAFE_INTEGER }))
-  },
-)
+// === The keyboard ===
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    interaction.value.cancel()
-    return
-  }
-  if (isListPaste(event)) {
-    emit('paste')
-    return
-  }
-  // The graph's keys (Delete, Space ...) are not meant. Its shortcuts with Ctrl or Cmd still are.
-  if (!event.ctrlKey && !event.metaKey) event.stopPropagation()
+const focusRoot = () => root.value?.focus({ preventScroll: true })
+const isFocusLost = () => document.activeElement == null || document.activeElement === document.body
+
+/** An edit that ends, and a control that goes, leave the focus nowhere: the pop-up keeps it. */
+function keepFocus() {
+  void nextTick(() => {
+    if (isFocusLost()) focusRoot()
+  })
 }
+watch(() => [props.items, start.value], keepFocus)
+
+const undoAndRedo = graphBindings.handler({
+  'graph.undo': () => module.value.undoManager.undo(),
+  'graph.redo': () => module.value.undoManager.redo(),
+})
+
+/**
+ * Keys are for the pop-up while it is open: none of the graph's, but undo and redo. (Escape never gets
+ * here: the app cancels the interaction.)
+ */
+function onKeydown(event: KeyboardEvent) {
+  // The app keeps track of which modifiers are held.
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
+  event.stopPropagation()
+  if (isListPaste(event)) return emit('paste')
+  // An `input` has its own undo.
+  if (isTextControl(event.target) && isTextControlShortcut(event)) return
+  if (undoAndRedo(event)) return
+  // "Select all" would select the text of the whole page.
+  if (modKey(event) && event.key.toLowerCase() === 'a' && !isEditableElement(event.target))
+    event.preventDefault()
+}
+
+// The same where the focus is nowhere, or on a control of the node: the graph would take the keys.
+useEvent(
+  window,
+  'keydown',
+  (event) => {
+    // A pop-up opened from this one is inside it, and takes them.
+    if (!root.value || root.value.querySelector('.ListPopup')) return
+    const { activeElement } = document
+    const isLost = isFocusLost()
+    const isOnNode =
+      !root.value.contains(activeElement) &&
+      !isEditableElement(activeElement) &&
+      props.anchor.closest('.GraphNode')?.contains(activeElement) === true
+    if (!isLost && !isOnNode) return
+    if (isLost) focusRoot()
+    onKeydown(event)
+  },
+  { capture: true },
+)
 </script>
 
 <template>
@@ -130,8 +216,9 @@ function onKeydown(event: KeyboardEvent) {
       role="dialog"
       :aria-label="name ? `Items of ${name}` : 'Items of the list'"
       tabindex="-1"
-      :style="floatingStyles"
+      :style="[floatingStyles, maxHeight]"
       @keydown="onKeydown"
+      @focusout="keepFocus"
       @pointerdown.stop
       @click.stop
       @wheel.stop.passive
@@ -143,7 +230,8 @@ function onKeydown(event: KeyboardEvent) {
       <div class="body">
         <ListRows
           :items="items"
-          :limit="limit"
+          :start="start"
+          :limit="MAX_ITEM_ROWS"
           showHandles
           inPopup
           @addItem="emit('addItem')"
@@ -155,13 +243,24 @@ function onKeydown(event: KeyboardEvent) {
           <template #default="{ item }">
             <slot :item="item" :interaction="interaction" />
           </template>
+          <template #first>
+            <button
+              v-if="start > 0"
+              key="before"
+              type="button"
+              class="showMore clickable"
+              @click="showBefore"
+            >
+              Show {{ Math.min(start, MAX_ITEM_ROWS) }} before
+            </button>
+          </template>
           <template #more="{ hidden }">
             <button
               v-if="hidden > 0"
               key="more"
               type="button"
               class="showMore clickable"
-              @click="limit += MAX_ITEM_ROWS"
+              @click="showMore"
             >
               Show {{ Math.min(hidden, MAX_ITEM_ROWS) }} more
             </button>
@@ -174,15 +273,32 @@ function onKeydown(event: KeyboardEvent) {
 
 <style scoped>
 .ListPopup {
-  z-index: calc(var(--z-index-component-menu) + 1);
+  /* Over the node too: near the lower edge of the window it stands on it. */
+  z-index: calc(var(--z-index-component) + 1);
   min-width: 220px;
   max-width: 600px;
   padding: 8px 6px 8px 10px;
   border-radius: 14px;
   background-color: var(--color-node-background);
   color: var(--color-node-text);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.12),
+    0 4px 16px rgb(0 0 0 / 0.25);
   outline: none;
+  display: flex;
+  flex-direction: column;
+}
+
+/* In a low window only the list gets lower. */
+.header,
+.body :deep(.footer) {
+  flex: none;
+}
+.body,
+.body :deep(.ListRows) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .header {
@@ -197,6 +313,7 @@ function onKeydown(event: KeyboardEvent) {
   /* The room of a drop-down's arrow, which hangs out under the last item. */
   padding-bottom: 8px;
   max-height: calc(8 * (var(--node-port-height) + 4px) + 4px);
+  min-height: var(--node-port-height);
   overflow: hidden auto;
   align-self: stretch;
 }

@@ -1,5 +1,5 @@
 /** @file Longer lists (#880): cut on one line, in rows in an open node, and in a pop-up elsewhere. */
-import { axeBuilder } from 'integration-test/accessibility'
+import { axeBuilder, waitForAnimationsToSettle } from 'integration-test/accessibility'
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
@@ -381,8 +381,10 @@ test.describe('The pop-up', () => {
     // The keys of the graph are not for it: this would delete the node.
     await page.keyboard.press('Delete')
     await expect(node).toHaveCount(1)
-    const rules = async (selector: string) =>
-      (await axeBuilder(page).include(selector).analyze()).violations.map(({ id }) => id)
+    const rules = async (selector: string) => {
+      await waitForAnimationsToSettle(page)
+      return (await axeBuilder(page).include(selector).analyze()).violations.map(({ id }) => id)
+    }
     // What a list on one line has too.
     const known = await rules('.GraphNode .WidgetTreeRoot .WidgetVector')
     expect((await rules('[data-testid="list-popup"]')).filter((id) => !known.includes(id))).toEqual(
@@ -465,21 +467,24 @@ test.describe('Paste', () => {
     expect(await lineOf(page, 'rows')).toBe(before)
   })
 
-  test('of more than the pop-up draws brings the last one into sight', async ({
+  test('of a thousand values draws only the last ones, in one undo step', async ({
     page,
     editorPage,
   }) => {
-    test.slow()
     await answer(page)
     const long = nodeAt(editorPage, 'long')
     await arrowOf(long).click()
     const popup = popupOf(page)
-    await copy(page, Array.from({ length: 200 }, (_, i) => `v${i + 1}`).join('\n'))
+    await copy(page, Array.from({ length: 1000 }, (_, i) => `v${i + 1}`).join('\n'))
     await pasteIn(popup).click()
-    await expect(rowsOf(popup)).toHaveCount(206)
-    await expect(textsOf(popup).last()).toHaveText('v200')
+    await expect(popup).toContainText('path: 1006 items')
+    await expect(textsOf(popup).last()).toHaveText('v1000')
+    await expect(popup.locator('.number').last()).toHaveText('1006')
     await expect(rowsOf(popup).last()).toBeInViewport()
-    await expect(popup).toContainText('path: 206 items')
+    expect(await rowsOf(popup).count()).toBeLessThanOrEqual(200)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(popup).toContainText('path: 6 items')
+    await expect(rowsOf(popup)).toHaveCount(6)
   })
 
   test('takes Mod+V while the list has the focus, but not from a text field', async ({
@@ -489,20 +494,37 @@ test.describe('Paste', () => {
     await answer(page)
     const nodes = await locate.graphNode(page).count()
     const long = nodeAt(editorPage, 'long')
+    // On its arrow, the list has the focus.
+    await copy(page, 'one, two')
+    await arrowOf(long).focus()
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(long.getByTestId('hidden-items')).toHaveText('… +5')
     await arrowOf(long).click()
     const popup = popupOf(page)
     await expect(popup).toBeFocused()
-    await copy(page, 'one, two')
     await page.keyboard.press('ControlOrMeta+V')
-    await expect(rowsOf(popup)).toHaveCount(8)
+    await expect(rowsOf(popup)).toHaveCount(10)
     await pasteIn(popup).focus()
     await page.keyboard.press('ControlOrMeta+V')
-    await expect(rowsOf(popup)).toHaveCount(10)
-    await textsOf(popup).first().click()
+    await expect(rowsOf(popup)).toHaveCount(12)
+    // Nor is it lost with the focus, when an edit ends.
+    const text = textsOf(popup).first()
+    await text.click()
+    await page.keyboard.press('Enter')
     await page.keyboard.press('ControlOrMeta+V')
-    // (A paste into the list would be there after this.)
-    await page.waitForTimeout(300)
-    await expect(rowsOf(popup)).toHaveCount(10)
+    await expect(rowsOf(popup)).toHaveCount(14)
+    // (The browser pastes into a field from the clipboard of the system, not from the mock.)
+    await text.click()
+    await page.keyboard.press('ControlOrMeta+V')
+    await page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', 'pasted')
+      const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      document.activeElement!.dispatchEvent(event)
+    })
+    await expect(text).toHaveText('pasted')
+    await expect(rowsOf(popup)).toHaveCount(14)
+    await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     const rows = nodeAt(editorPage, 'rows')
@@ -524,6 +546,9 @@ test.describe('Paste', () => {
     await copy(page, '6\t7.5')
     await pasteIn(node).click()
     await expect(rowsOf(node)).toHaveCount(7)
+    await copy(page, '1,234')
+    await pasteIn(node).click()
+    await expect(toasts(page)).toContainText('“1,234”')
     await copy(page, "['a', third]")
     await pasteIn(node).click()
     await expect(rowsOf(node)).toHaveCount(9)
@@ -594,6 +619,8 @@ main =
     await popup.getByTestId('paste-list-items').click()
     await expect(rowsOf(popup)).toHaveCount(6)
     await expect(pickerOf(node)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'selected')).toBe(
       `selected = data.select_columns ['Column A', 'x', 'y', 'z', '2024', '2025']`,
     )
@@ -629,7 +656,7 @@ main =
     ['many'],
   )
 
-  test('has 200 rows; the last line opens the pop-up at the others, which draws them by 200', async ({
+  test('has 200 rows; the last line opens the pop-up at the others, a page at a time', async ({
     page,
     editorPage,
   }) => {
@@ -646,17 +673,17 @@ main =
     await expect
       .poll(async () => Math.abs((await edgeEnds(page, node))[0]!.y - (line.y + 12)))
       .toBeLessThan(1)
-    await more.evaluate((el) => (el as HTMLElement).click())
+    // Bring it into sight, to press it and the pop-up's buttons as a user does.
+    await actions.scrollGraphTo(page, more, 800)
+    await more.click()
     const popup = popupOf(page)
-    await expect(rowsOf(popup)).toHaveCount(400)
-    // (The pop-up is out of the window: the node is some 6,000 px high.)
-    const top = (await box(popup.locator('.DraggableList'))).y
-    await expect
-      .poll(async () => Math.abs((await box(rowsOf(popup).nth(200))).y - top))
-      .toBeLessThan(2)
-    const showMore = popup.getByRole('button', { name: 'Show 50 more' })
-    await showMore.evaluate((el) => (el as HTMLElement).click())
-    await expect(rowsOf(popup)).toHaveCount(450)
+    const numbers = popup.locator('.number')
+    await expect(rowsOf(popup)).toHaveCount(200)
+    await expect(numbers.first()).toHaveText('201')
+    await expect(rowsOf(popup).first()).toBeInViewport()
+    await popup.getByRole('button', { name: 'Show 50 more' }).click()
+    await expect(rowsOf(popup)).toHaveCount(50)
+    await expect(numbers.last()).toHaveText('450')
     await expect(popup.getByRole('button', { name: /more/ })).toHaveCount(0)
     await expect(rowsOf(list)).toHaveCount(200)
   })

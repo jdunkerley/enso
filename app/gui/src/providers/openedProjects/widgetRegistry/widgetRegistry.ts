@@ -206,6 +206,7 @@ export interface WidgetUpdate {
   portUpdate?:
     | { origin: PortId; value: Ast.Owned<Ast.MutableExpression> | string | undefined }
     | { origin: PortId; metadataKey: string; metadata: unknown }
+    | undefined
 
   /**
    * Set to true if the updated is caused by direct interaction with the origin widget - a usual case.

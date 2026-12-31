@@ -29,8 +29,15 @@ import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/
 import HiddenItems from '@/components/GraphEditor/widgets/WidgetVector/HiddenItems.vue'
 import ListPopup from '@/components/GraphEditor/widgets/WidgetVector/ListPopup.vue'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
+import {
+  insertItems,
+  moveItem,
+  removeItem,
+} from '@/components/GraphEditor/widgets/WidgetVector/listItems'
+import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { listContent, pastedItems } from '@/components/GraphEditor/widgets/WidgetVector/pasteItems'
 import DraggableList from '@/components/widgets/DraggableList.vue'
+import { PORT_AREA_ATTRIBUTE, REFUSES_EDGES_ATTRIBUTE } from '@/composables/selection'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import {
   injectArgumentRow,
@@ -133,39 +140,46 @@ function handleAddItem() {
   doEdit((ast, edit) => {
     // The kind's imports, as switching to that kind in the picker adds them.
     addKindImports(edit, defaultItemKind.value)
-    ast.push(defaultItem.value)
+    insertItems(ast, [defaultItem.value])
   })
 }
 
-const pasteRefused = useToast.error()
+const pasteToast = useToast.error()
 async function handlePaste() {
-  const text = await window.navigator.clipboard.readText().catch((error: unknown) => {
-    console.error('Reading the clipboard failed.', error)
-  })
-  if (text == null) return pasteRefused.show('The clipboard could not be read.')
-  const { dynamicConfig } = props.input
-  // A type's default widget says less than the type, where that names one: in `Text | Vector Text`
-  // only the widget does.
-  const config = itemType.value != null && isTypeDefault(dynamicConfig) ? undefined : dynamicConfig
-  const pasted = pastedItems(text, listContent(itemType.value, config), value.value)
-  if (!pasted.ok) return pasteRefused.show(pasted.error.payload)
-  doEdit((ast) =>
-    ast.splice(ast.length, 0, ...pasted.value.map((code) => Ast.parseExpression(code)!)),
-  )
+  try {
+    const text = await window.navigator.clipboard.readText()
+    const { expectedType, dynamicConfig } = props.input
+    // The default widget of a type says no more than the type.
+    const annotation = isTypeDefault(dynamicConfig) ? undefined : dynamicConfig
+    const pasted = pastedItems(text, listContent(expectedType, annotation), value.value)
+    if (!pasted.ok) return pasteToast.show(pasted.error.payload)
+    // Parsed together: one by one, thousands take seconds.
+    const items = Ast.parseExpression(`[${pasted.value.join(', ')}]`)
+    if (!(items instanceof Ast.MutableVector) || items.length !== pasted.value.length)
+      throw new Error('The pasted items are not a list.')
+    doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+  } catch (error) {
+    console.error('Pasting into a list failed.', error)
+    pasteToast.show('Pasting failed, and the list was not changed.')
+  }
+}
+/** `Mod+V` on the list itself, its arrow and buttons included. (Its pop-up has its own.) */
+function onKeydown(event: KeyboardEvent) {
+  if (isListPaste(event)) void handlePaste()
 }
 
 function handleRemove(index: number) {
-  doEdit((ast) => ast.splice(index, 1))
+  doEdit((ast) => removeItem(ast, index))
 }
 
 function handleReorder(oldIndex: number, newIndex: number) {
-  doEdit((ast) => ast.move(oldIndex, newIndex))
+  doEdit((ast) => moveItem(ast, oldIndex, newIndex))
 }
 
 function handleDropInsert(index: number, payload: string) {
   const expr = Ast.deserializeExpression(payload)
   if (!expr) return
-  doEdit((ast) => ast.splice(index, 0, expr))
+  doEdit((ast) => insertItems(ast, [expr], index))
 }
 
 const value = computed({
@@ -333,7 +347,10 @@ const opensInNode = computed(
     (heldInRows.value ||
       (outermost.value && nodeId.value != null && graph.value.canOpenRows(nodeId.value))),
 )
-const arrowFocus = useArrowFocus(root, 'toggle-list')
+const arrowFocus = useArrowFocus(
+  root,
+  ':scope > [data-testid="toggle-list"], :scope > .head [data-testid="toggle-list"]',
+)
 const keepsArrow = arrowFocus.keepsArrow
 /** On one line it shows on a selected node, and always where it is the way to what is not drawn. */
 const showArrow = computed(
@@ -360,7 +377,7 @@ function pressArrow() {
       if (outermost.value) graph.value.setArgumentRows([id], open)
       else graph.value.setCallRows(id, listId, open)
     })
-  } else if (popup.value) popupComponent.value?.end()
+  } else if (popup.value) popupComponent.value?.dismiss()
   else openPopup(root.value)
 }
 
@@ -369,16 +386,41 @@ const popup = shallowRef<{ anchor: HTMLElement; startAt: number; byKeyboard: boo
 const popupComponent = useTemplateRef('popupComponent')
 // Its items are in rows now, or on one line (another client, or an undo, did it).
 watch(rows, () => popupComponent.value?.end())
+// The count it hangs from is gone with the last item that was not drawn.
+watch(
+  () => value.value.length,
+  () => {
+    if (popup.value?.anchor.isConnected === false && root.value)
+      popup.value = { ...popup.value, anchor: root.value }
+  },
+  { flush: 'post' },
+)
 function openPopup(anchor: HTMLElement | null, startAt = 0) {
   if (!anchor) return
   const byKeyboard = anchor.contains(document.activeElement)
   popup.value = { anchor, startAt, byKeyboard }
 }
-function closePopup(hadFocus: boolean) {
-  const byKeyboard = popup.value?.byKeyboard
+/** `dismissed`: from the keyboard or with the arrow, not by a press or an action elsewhere. */
+function closePopup(dismissed: boolean) {
+  const closed = popup.value
   popup.value = undefined
-  if (hadFocus && byKeyboard) void nextTick(arrowFocus.focusArrow)
+  if (!dismissed || !closed?.byKeyboard) return
+  // Back to what opened it: the count, or the arrow.
+  void nextTick(() => {
+    if (closed.anchor !== root.value && closed.anchor.isConnected)
+      closed.anchor.focus({ preventScroll: true })
+    else arrowFocus.focusArrow()
+  })
 }
+
+/**
+ * An edge over the list is for the item it is over, or for none: dropped on the count or a button, it
+ * would replace all the items. An empty list has none to lose, and nothing else to take the edge.
+ */
+const edgeAttributes = computed(() =>
+  value.value.length > 0 ? { [REFUSES_EDGES_ATTRIBUTE]: '' } : {},
+)
+const itemAttributes = (item: Ast.Ast) => ({ [PORT_AREA_ATTRIBUTE]: item.id })
 </script>
 
 <script lang="ts">
@@ -406,6 +448,8 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     class="WidgetVector"
     :class="{ widgetParent: !rows, listRows: rows, outermost }"
     data-testid="list"
+    v-bind="edgeAttributes"
+    @keydown="onKeydown"
   >
     <template v-if="rows">
       <div class="head" @click.stop>
@@ -426,7 +470,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         :items="value"
         :limit="MAX_ITEM_ROWS"
         :showHandles="tree.showDetails"
-        :refusesDrops="popup != null"
+        :noDragging="popup != null"
         @addItem="handleAddItem"
         @paste="handlePaste"
         @remove="handleRemove"
@@ -456,7 +500,8 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         axis="x"
         :showHandles="tree.showDetails"
         :keepHandlesRoom="argumentRow?.row.value != null"
-        :refusesDrops="popup != null"
+        :noDragging="popup != null"
+        :itemAttributes="itemAttributes"
         :getKey="(ast) => ast.id"
         dragMimeType="application/x-enso-ast-node"
         :toPlainText="Ast.serializeExpression"
@@ -516,6 +561,10 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
   </div>
 </template>
 <style scoped>
+.WidgetVector {
+  position: relative;
+}
+
 .token {
   opacity: 0.33;
   user-select: none;
@@ -523,7 +572,6 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
 
 /* In rows: the brackets and the count, then a line for each item behind a thin line. */
 .listRows {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;

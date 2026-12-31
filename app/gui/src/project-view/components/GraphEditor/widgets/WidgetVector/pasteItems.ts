@@ -4,9 +4,20 @@ import {
   type WidgetConfiguration,
 } from '$/providers/openedProjects/widgetRegistry/configuration'
 import { unionMembers } from '$/providers/openedProjects/widgetRegistry/unionKinds'
+import {
+  VECTOR_TYPE,
+  vectorElementType,
+} from '@/components/GraphEditor/widgets/WidgetVector/elementType'
 import { Ast } from '@/util/ast'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { escapeTextLiteral } from 'ydoc-shared/ast/text'
+
+/** The most values taken at once: each is an expression of the program, and a part of the node. */
+export const MAX_PASTED_VALUES = 10_000
+/** Not even looked at when longer. */
+const MAX_PASTED_LENGTH = 5_000_000
+
+// === What a list holds ===
 
 /** What a list holds, as far as it matters to a value that is pasted. */
 export type ListContent = 'text' | 'number' | 'unknown' | 'other'
@@ -17,21 +28,44 @@ const NOTHING_TYPE = 'Standard.Base.Nothing.Nothing'
 const ANY_TYPE = 'Standard.Base.Any.Any'
 
 /**
- * What a list holds, from the type of its items (`vectorElementType`) and the widget configuration
- * the list's argument is annotated with, which counts more: the names of columns are texts whatever
- * the type says.
+ * What a list holds, from its declared type and the widget configuration its argument is annotated
+ * with, which counts more: the names of columns are texts whatever the type says.
  */
 export function listContent(
-  elementType: string | undefined,
+  listType: string | undefined,
   config: WidgetConfiguration | undefined,
 ): ListContent {
   if (config?.kind === 'SomeOfFunctionCalls')
     return contentOfPicker([...config.possibleFunctions.keys()])
   if (config?.kind === 'Vector_Editor') return contentOfEditor(config.item_editor)
-  if (elementType == null || elementType === ANY_TYPE) return 'unknown'
-  const types = unionMembers(elementType).filter((type) => type !== NOTHING_TYPE)
-  if (types.includes(TEXT_TYPE)) return 'text'
-  return types.length > 0 && types.every((type) => NUMBER_TYPE.test(type)) ? 'number' : 'other'
+  const lists = unionMembers(listType ?? '').filter(
+    (type) => type === VECTOR_TYPE || type.startsWith(`${VECTOR_TYPE} `),
+  )
+  return lists.length > 0 ? contentOfAny(lists.map(contentOfListType)) : 'unknown'
+}
+
+/** What a value may be that is one of several kinds: a text, where that is one of them. */
+function contentOfAny(kinds: ListContent[]): ListContent {
+  if (kinds.includes('text')) return 'text'
+  if (kinds.includes('unknown')) return 'unknown'
+  return kinds.length > 0 && kinds.every((kind) => kind === 'number') ? 'number' : 'other'
+}
+
+function contentOfListType(type: string): ListContent {
+  if (type === VECTOR_TYPE) return 'unknown'
+  const element = vectorElementType(type)
+  // A list of lists, or of something else that takes a type of its own.
+  if (element == null) return 'other'
+  const kinds = unionMembers(element).filter((type) => type !== NOTHING_TYPE)
+  return contentOfAny(
+    kinds.map((type) =>
+      type === TEXT_TYPE ? 'text'
+      : NUMBER_TYPE.test(type) ? 'number'
+        // A type variable (`Vector a`) says nothing.
+      : type === ANY_TYPE || /^[a-z]\w*$/.test(type) ? 'unknown'
+      : 'other',
+    ),
+  )
 }
 
 function contentOfEditor(editor: WidgetConfiguration): ListContent {
@@ -44,11 +78,10 @@ function contentOfEditor(editor: WidgetConfiguration): ListContent {
       return 'number'
     case 'Single_Choice':
       return contentOfChoices(editor.values.flatMap(flattenChoice).map(({ value }) => value))
-    case 'Union': {
-      const kinds = editor.kinds.flatMap(({ config }) => (config ? contentOfEditor(config) : []))
-      if (kinds.includes('text')) return 'text'
-      return kinds.length > 0 && kinds.every((kind) => kind === 'number') ? 'number' : 'other'
-    }
+    case 'Union':
+      return contentOfAny(
+        editor.kinds.flatMap(({ config }) => (config ? [contentOfEditor(config)] : [])),
+      )
     default:
       return 'other'
   }
@@ -62,78 +95,206 @@ function contentOfPicker(values: string[]): ListContent {
   return values.every((value) => COLUMN_FLAG.test(value)) ? 'text' : contentOfChoices(values)
 }
 
-/** A choice of a text among others makes texts of the items, unless numbers can be chosen as well. */
+/** What can be chosen says what an item can be; with texts and numbers among it, either. */
 function contentOfChoices(values: string[]): ListContent {
   const choices = values.map((value) => Ast.parseExpression(value))
-  const numbers = choices.some((choice) => choice instanceof Ast.NumericLiteral)
-  if (choices.some((choice) => choice instanceof Ast.TextLiteral))
-    return numbers ? 'unknown' : 'text'
-  return 'other'
+  const texts = choices.some((choice) => choice instanceof Ast.TextLiteral)
+  const numbers = values.some(isNumber)
+  return (
+    texts && numbers ? 'unknown'
+    : texts ? 'text'
+    : numbers ? 'number'
+    : 'other'
+  )
 }
+
+// === What the values become ===
 
 /**
  * The code of the items that `text` adds to a list that holds `content`, now `items`; or why it adds
- * none. An Enso vector gives its items as they are. Any other text is split into lines and tabs, or
- * at commas when it is a single line without tabs.
+ * none. A JSON array and an Enso vector give their items as they are. Any other text is split into
+ * lines and tabs, or at commas when it is a single line without tabs.
  */
 export function pastedItems(
   text: string,
   content: ListContent,
   items: readonly Ast.Ast[],
 ): Result<string[], string> {
-  const vector = itemsOfVector(text)
-  const values = vector ?? split(text)
+  if (text.length > MAX_PASTED_LENGTH) return Err('The text on the clipboard is too long to paste.')
+  const written = isInBrackets(text.trim()) ? itemsOfList(text.trim()) : undefined
+  if (written && !written.ok) return written
+  const values = written ? written.value : split(text)
   if (values.length === 0) return Err('There is nothing to paste: the clipboard has no values.')
-  if (vector) return Ok(vector)
+  if (values.length > MAX_PASTED_VALUES)
+    return Err(
+      `${values.length} values are too many to paste into a list: the most is ${MAX_PASTED_VALUES}.`,
+    )
+  if (written) return Ok(values)
   switch (content) {
     case 'other':
       return Err(
         'Only an Enso vector can be pasted into this list: it holds neither texts nor numbers.',
       )
     case 'number': {
+      if (isOneNumberOrTwo(text)) return refuseNumberWithComma(text)
       const other = values.find((value) => !isNumber(value))
       if (other == null) return Ok(values)
       return Err(`“${shorten(other)}” is not a number, and this list holds numbers.`)
     }
     case 'unknown':
-      if (values.every(isNumber) && items.every(isNumberOrName)) return Ok(values)
+      if (values.every(isNumber) && items.every(isNumberOrConnection))
+        return isOneNumberOrTwo(text) ? refuseNumberWithComma(text) : Ok(values)
   }
-  return Ok(values.map((value) => `'${escapeTextLiteral(value)}'`))
-}
-
-function itemsOfVector(text: string): string[] | undefined {
-  const code = text.trim()
-  if (!code.startsWith('[') || !code.endsWith(']')) return undefined
-  // One over several lines, as JSON is written, is not one to the parser.
-  const ast = Ast.parseExpression(code.replace(/\s*[\r\n]\s*/g, ' '))
-  if (!(ast instanceof Ast.Vector)) return undefined
-  let isValid = true
-  Ast.visitRecursive(ast, (inner) => {
-    if (inner instanceof Ast.Invalid) isValid = false
-  })
-  return isValid ? Array.from(ast.values(), (item) => item.code()) : undefined
+  return Ok(values.map(textCode))
 }
 
 function split(text: string): string[] {
-  const trimmed = text.trim()
-  const separator = /[\r\n\t]/.test(trimmed) ? /[\r\n\t]/ : ','
-  return trimmed
-    .split(separator)
-    .map((value) => value.trim())
-    .filter((value) => value !== '')
+  const lines = text.split(/[\r\n]+/).filter((line) => line.trim() !== '')
+  // Tabs make a table of it, one at the end of a line too, which is an empty cell.
+  const separator = text.includes('\t') ? '\t' : ','
+  const values =
+    separator === ',' && lines.length > 1 ? lines : lines.flatMap((line) => line.split(separator))
+  return values.map((value) => value.trim()).filter((value) => value !== '')
 }
+
+const textCode = (value: string) => `'${escapeTextLiteral(value)}'`
 
 /** A number as a person writes it. With a leading zero it is a code, whose zero must not be lost. */
 function isNumber(value: string): boolean {
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)
 }
 
-/** A name is a connected value: what it is does not show in the code. */
-function isNumberOrName(item: Ast.Ast): boolean {
-  return item instanceof Ast.Ident || item instanceof Ast.Wildcard || isNumber(item.code())
+/** One line that is one number to who separates the thousands, or the decimals, with a comma. */
+function isOneNumberOrTwo(text: string): boolean {
+  return !text.includes('\t') && /^-?[\d.]+,[\d.]+$/.test(text.trim())
+}
+function refuseNumberWithComma(text: string) {
+  return Err(
+    `“${shorten(text.trim())}” could be one number or two. Put a space after the comma, or each number on a line of its own.`,
+  )
+}
+
+/** What a connected value is does not show in the code. `Nothing` is no connection, but a value. */
+function isNumberOrConnection(item: Ast.Ast): boolean {
+  if (item instanceof Ast.Wildcard) return true
+  return item instanceof Ast.Ident ? /^[a-z_]/.test(item.code()) : isNumber(item.code())
 }
 
 const LONGEST_SHOWN = 30
 function shorten(value: string): string {
   return value.length > LONGEST_SHOWN ? `${value.slice(0, LONGEST_SHOWN)}…` : value
+}
+
+// === Lists that are written as such ===
+
+/** The items of a text in brackets: of a JSON array if it is one, else of an Enso vector. */
+function itemsOfList(code: string): Result<string[], string> {
+  const json = parseJson(code)
+  if (Array.isArray(json)) {
+    const items = json.map(jsonCode)
+    return items.every((item) => item != null) ?
+        Ok(items)
+      : Err(
+          'This JSON array cannot be pasted: it holds an object, or a number that cannot be written out.',
+        )
+  }
+  return itemsOfVector(code) ?? Err('This is not a list that can be read, so nothing was pasted.')
+}
+
+function parseJson(code: string): unknown {
+  try {
+    // The number as it is written: a long one would be rounded.
+    const keepNumbers = (_key: string, value: unknown, context?: { source?: string }) =>
+      typeof value === 'number' ? new JsonNumber(value, context?.source ?? String(value)) : value
+    return JSON.parse(code, keepNumbers as (key: string, value: unknown) => unknown)
+  } catch {
+    return undefined
+  }
+}
+
+class JsonNumber {
+  constructor(
+    readonly value: number,
+    readonly source: string,
+  ) {}
+}
+
+/** The Enso code of a JSON value; `undefined` for one that has none. */
+function jsonCode(value: unknown): string | undefined {
+  if (value === null) return 'Nothing'
+  if (typeof value === 'boolean') return value ? 'True' : 'False'
+  if (typeof value === 'string') return textCode(value)
+  if (value instanceof JsonNumber)
+    // An exponent is written out.
+    return (
+      isNumber(value.source) ? value.source
+      : Number.isInteger(value.value) ? BigInt(value.value).toString()
+      : writtenOut(value.value)
+    )
+  if (!Array.isArray(value)) return undefined
+  const items = value.map(jsonCode)
+  return items.every((item) => item != null) ? `[${items.join(', ')}]` : undefined
+}
+
+function writtenOut(value: number): string | undefined {
+  return [String(value), value.toFixed(20).replace(/0+$/, '')].find(
+    (decimals) => isNumber(decimals) && Number(decimals) === value,
+  )
+}
+
+function itemsOfVector(code: string): Result<string[], string> | undefined {
+  const line = onOneLine(code)
+  const ast = line != null ? Ast.parseExpression(line) : undefined
+  if (!(ast instanceof Ast.Vector)) return undefined
+  let isValid = true
+  Ast.visitRecursive(ast, (inner) => {
+    if (inner instanceof Ast.Invalid) isValid = false
+  })
+  const slots = [...ast.enumerate()].map(([, item]) => item)
+  // A comma after the last item is only that; anywhere else an item is missing.
+  if (slots.at(-1) == null) slots.pop()
+  const items = slots.flatMap((item) => (item ? [item.code()] : []))
+  // An item may need lines of its own (`case … of`), which the list has no place for.
+  if (!isValid || items.length < slots.length || items.some((item) => /[\r\n]/.test(item)))
+    return undefined
+  return Ok(items)
+}
+
+/** Walk over the characters of `code` that are in no text literal. `'…'` has escapes, `"…"` none. */
+function* outsideTexts(code: string): Generator<{ index: number; char: string; inText: boolean }> {
+  let quote: string | undefined
+  for (let index = 0; index < code.length; index++) {
+    const char = code[index]!
+    yield { index, char, inText: quote != null }
+    if (quote === undefined) quote = char === "'" || char === '"' ? char : undefined
+    else if (char === '\\' && quote === "'") index++
+    else if (char === quote) quote = undefined
+  }
+}
+
+/** Whether the bracket at the start is closed by the one at the end: `[a] [b]` is no list. */
+function isInBrackets(code: string): boolean {
+  if (!code.startsWith('[') || !code.endsWith(']')) return false
+  let depth = 0
+  for (const { index, char, inText } of outsideTexts(code)) {
+    if (inText) continue
+    if (char === '[') depth++
+    else if (char === ']') depth--
+    if (depth === 0) return index === code.length - 1
+  }
+  // It ends in a text that is not closed.
+  return true
+}
+
+/** The parser reads a list on one line only. `undefined` when a text in it has a line end. */
+function onOneLine(code: string): string | undefined {
+  let line = ''
+  let end = 0
+  for (const { index, char, inText } of outsideTexts(code)) {
+    if (!/[\r\n]/.test(char)) continue
+    if (inText) return undefined
+    line += code.slice(end, index) + ' '
+    end = index + 1
+  }
+  return line + code.slice(end)
 }

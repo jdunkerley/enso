@@ -9,7 +9,6 @@ import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/edi
 import type { HiddenParameter } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
 import PickerMenuFrame from '@/components/GraphEditor/widgets/WidgetPicker/PickerMenuFrame.vue'
 import { pickerMenuStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
-import { injectListPopup } from '@/providers/listPopup'
 import { usePopoverRoot } from '@/providers/popoverRoot'
 import type { PortId } from '@/providers/portInfo'
 import { targetIsOutside } from '@/util/autoBlur'
@@ -25,7 +24,6 @@ const props = defineProps<{
 const emit = defineEmits<{ pick: [HiddenParameter] }>()
 
 const popoverRoot = usePopoverRoot()
-const listPopup = injectListPopup(true)
 const buttonElement = useTemplateRef<HTMLElement>('buttonElement')
 const menuElement = useTemplateRef<HTMLElement>('menuElement')
 const open = ref(false)
@@ -34,8 +32,7 @@ const { floatingStyles } = pickerMenuStyles(buttonElement, menuElement)
 
 const interaction = WidgetEditHandler.NewNested(
   () => props.port,
-  // In a list's pop-up the menu is a part of it, and does not close it.
-  () => listPopup?.interaction.value,
+  () => undefined,
   {
     end: () => (open.value = false),
     cancel: () => (open.value = false),
