@@ -52,12 +52,28 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
 
   /** Build the changeset containing the nodes invalidated by the edits.
     *
+    * If the compiler failed on the source, its IR does not tell what depends on
+    * what. Then every node is invalidated: the edits must not be lost, or the
+    * source never becomes one that compiles (#1133).
+    *
     * @param edits the edits applied to the source
     * @param idMap the idMap of the source
     * @return the computed changeset
     */
+  def build(edits: Seq[PendingEdit], idMap: Option[IdMap]): Changeset[A] =
+    try buildFromDependencies(edits, idMap)
+    catch {
+      case _: CompilerError =>
+        val ids = Set.newBuilder[UUID @ExternalID]
+        IR.preorder(ir, _.getExternalId.foreach(ids.addOne))
+        Changeset(source, ir, None, ids.result(), idMap)
+    }
+
   @throws[CompilerError]
-  def build(edits: Seq[PendingEdit], idMap: Option[IdMap]): Changeset[A] = {
+  private def buildFromDependencies(
+    edits: Seq[PendingEdit],
+    idMap: Option[IdMap]
+  ): Changeset[A] = {
 
     val simpleEditOptionFromSetValue: Option[PendingEdit.SetExpressionValue] =
       edits.collect { case edit: PendingEdit.SetExpressionValue =>
