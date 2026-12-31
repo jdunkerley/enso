@@ -349,6 +349,77 @@ class CollaborativeBufferSpec
     }
   }
 
+  "A write that fails after it wrote a part" should {
+
+    "not be taken for an outside change when it cut a character in two" in withFile {
+      t =>
+        t.edit(t.client, "a\u00e9\n")
+        t.failNextWrite(leaving =
+          Some("a\u00e9".getBytes("UTF-8").dropRight(1))
+        )
+        t.read() shouldEqual Some("a\u00e9\noriginal")
+        t.publishChange()
+        t.read() shouldEqual Some("a\u00e9\noriginal")
+        t.close(t.client)
+        t.onDisk shouldEqual "a\u00e9\noriginal"
+    }
+
+    "not be taken for an outside change after another one failed" in withFile {
+      t =>
+        t.edit(t.client, "one\n")
+        t.failNextWrite(leaving = Some("on".getBytes("UTF-8")))
+        t.edit(t.client, "zero\n")
+        t.failNextWrite(leaving = None)
+        t.onDisk shouldEqual "on"
+        t.publishChange()
+        t.read() shouldEqual Some("zero\none\noriginal")
+        t.close(t.client)
+        t.onDisk shouldEqual "zero\none\noriginal"
+    }
+
+    "not be taken for an outside change when the file was away meanwhile" in withFile {
+      t =>
+        t.edit(t.client, "one\n")
+        t.failNextWrite(leaving = Some("on".getBytes("UTF-8")))
+        Files.delete(t.file)
+        t.autoSave(t.client)
+        t.read() shouldEqual Some("one\noriginal")
+        t.edit(t.client, "zero\n")
+        t.changeOutside("on")
+        t.read() shouldEqual Some("zero\none\noriginal")
+        t.close(t.client)
+        t.onDisk shouldEqual "zero\none\noriginal"
+    }
+
+    "count as its own only until the file is changed outside" in withFile { t =>
+      t.edit(t.client, "one\n")
+      t.failNextWrite(leaving = Some("on".getBytes("UTF-8")))
+      t.changeOutside("one\noriginal\noutside")
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.changeOutside("one")
+      t.controller(t.client).expectMsg(FileModifiedOnDisk(t.path))
+      t.read() shouldEqual Some("one")
+    }
+  }
+
+  "A write that did not begin before a later one" should {
+
+    "not begin any more" in withFile { t =>
+      t.edit(t.client, "one\n")
+      t.blockWrites = true
+      t.autoSave(t.client)
+      awaitAssert(t.blockedWrite should not be empty)
+      val first = t.blockedWrite.get
+      first.replace(Some("original")) shouldEqual Some("one\noriginal")
+      Thread.sleep(1200)
+      t.blockWrites = false
+      t.edit(t.client, "two\n")
+      t.close(t.client)
+      t.onDisk shouldEqual "two\none\noriginal"
+      first.replace(Some("original")) shouldEqual None
+    }
+  }
+
   "A write whose answer comes too late" should {
 
     "not be taken for the next one, which waits for it" in withFile { t =>
@@ -444,6 +515,20 @@ class CollaborativeBufferSpec
     /** Writes do not begin while set. */
     @volatile var blockWrites = false
 
+    /** The last write that did not begin. */
+    @volatile var blockedWrite
+      : Option[FileManagerProtocol.WriteFileIfUnchanged] = None
+
+    /** What is left in the file by a write that fails, if it touches the file. */
+    @volatile private var failure: Option[Option[Array[Byte]]] = None
+
+    /** Has the buffer save now, which fails. */
+    def failNextWrite(leaving: Option[Array[Byte]]): Unit = {
+      failure = Some(leaving)
+      autoSave(client)
+      awaitAssert(failure shouldEqual None): Unit
+    }
+
     /** Between the buffer and the file manager. */
     private val fileManager = system.actorOf(Props(new Actor {
       private var asker: ActorRef      = _
@@ -460,6 +545,15 @@ class CollaborativeBufferSpec
         case it: FileManagerProtocol.WriteFileIfUnchanged if blockWrites =>
           asker = sender()
           blocked :+= it
+          blockedWrite = Some(it)
+        case it: FileManagerProtocol.WriteFileIfUnchanged
+            if failure.isDefined =>
+          failure.flatten.foreach(Files.write(file, _))
+          failure = None
+          sender() ! FileManagerProtocol.WriteFileIfUnchangedResult(
+            it.id,
+            Left(GenericFileSystemFailure("disk full"))
+          )
         case it if sender() == realFileManager => asker ! it
         case it =>
           asker = sender()

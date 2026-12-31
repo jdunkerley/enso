@@ -48,6 +48,17 @@ describe('mergeOutsideChange', () => {
     )
   })
 
+  test('a long file of a few lines over and over', () => {
+    const base = Array.from({ length: 5000 }, (_, i) => `    line ${i % 8}`)
+    const change = (changes: Record<number, string[]>) =>
+      base.flatMap((line, i) => changes[i] ?? line).join('\n')
+    const theirs = { 0: ['theirs 1', base[0]!], 4990: ['theirs 2'] }
+    const ours = { 3: ['ours 1'], 4980: ['ours 2', base[4980]!] }
+    expect(mergeOutsideChange(base.join('\n'), change(theirs), change(ours))).toBe(
+      change({ ...theirs, ...ours }),
+    )
+  })
+
   test.each([undefined, 2])(
     'no line is lost, and none that one side removed stays (%s)',
     (maxPairs) => {

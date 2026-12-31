@@ -152,19 +152,19 @@ object OutsideChange {
     * as there can be, if there are not too many pairs to compare them all.
     * Otherwise the lines that are there once on both sides are matched first, and
     * then what is between them (as patience diff does). A part without such lines
-    * counts as replaced.
+    * is compared piece by piece, which may miss some.
     */
   private class Matching(
     a: Vector[String],
     b: Vector[String],
     maxPairs: Long
   ) {
-    private val matches = Vector.newBuilder[(Int, Int)]
+    private val matches = ArrayBuffer.empty[(Int, Int)]
 
     /** The places of the common lines in both texts. */
     lazy val all: Vector[(Int, Int)] = {
       matchParts(0, a.length, 0, b.length)
-      matches.result()
+      matches.toVector
     }
 
     private def matchParts(
@@ -198,8 +198,32 @@ object OutsideChange {
           bStart = anchorB + 1
         }
         if (anchors.nonEmpty) matchParts(aStart, aEnd, bStart, bEnd)
+        else matchPiece(aStart, aEnd, bStart, bEnd)
       }
       for (i <- 0 until end) matches += ((aEnd + i, bEnd + i))
+    }
+
+    /** Compares the starts of two long parts in full, and then the rest. */
+    private def matchPiece(
+      aStart: Int,
+      aEnd: Int,
+      bStart: Int,
+      bEnd: Int
+    ): Unit = {
+      val rows    = aEnd - aStart
+      val columns = bEnd - bStart
+      val side    = math.sqrt(maxPairs.toDouble).toLong.max(1)
+      val aPiece  = rows.toLong.min(side.max(maxPairs / columns)).toInt
+      val bPiece  = columns.toLong.min(side.max(maxPairs / rows)).toInt
+      matchParts(aStart, aStart + aPiece, bStart, bStart + bPiece)
+      // On from the last common line, unless that is a small step.
+      val (a, b) = matches.lastOption
+        .map { case (lastA, lastB) => (lastA + 1, lastB + 1) }
+        .filter { case (a, b) =>
+          a - aStart > aPiece / 2 && b - bStart > bPiece / 2
+        }
+        .getOrElse((aStart + aPiece, bStart + bPiece))
+      matchParts(a, aEnd, b, bEnd)
     }
 
     private def longestCommonSubsequence(

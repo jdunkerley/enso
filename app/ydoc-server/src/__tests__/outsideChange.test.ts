@@ -327,6 +327,20 @@ describe('A file that another program changes while it is open', () => {
     await settled(program('a = 1', 'outside = 0', 'typed1 = 1', 'typed2 = 2', 'typed3 = 3', 'end'))
   })
 
+  test('and many lines are typed before the GUI has got the change: all are kept', async () => {
+    const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    slowDown()
+    ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+    await sleep(60)
+    const typed = Array.from({ length: 30 }, (_, i) => `typed${i} = ${i}`)
+    for (const line of typed) {
+      type(add(line))
+      await sleep(5)
+    }
+    catchUp()
+    await settled(program('a = 1', 'outside = 0', ...typed, 'end'))
+  })
+
   test('twice before the GUI has got the first change, with lines typed in between', async () => {
     const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
     slowDown()

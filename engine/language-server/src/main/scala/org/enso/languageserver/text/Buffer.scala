@@ -57,16 +57,18 @@ case class Buffer(
     copy(fileWithMetadata =
       fileWithMetadata.copy(
         contentsOnDisk = Some(contentsOnDisk),
-        // One that is under way may still change the file.
-        openWrite = fileWithMetadata.openWrite.filter(_.isUnderWay)
+        failedWrites   = Set.empty
       )
     )
 
   /** Create a buffer whose contents are being written to its file. */
   def withWriteStarted(id: UUID): Buffer =
     copy(fileWithMetadata =
-      fileWithMetadata.copy(openWrite =
-        Some(OpenWrite(id, contents.toString, Deadline.now))
+      fileWithMetadata.copy(
+        openWrite = Some(OpenWrite(id, contents.toString, Deadline.now)),
+        // One that is still open is given up.
+        failedWrites = fileWithMetadata.failedWrites ++
+          fileWithMetadata.openWrite.map(_.contents)
       )
     )
 
@@ -75,22 +77,17 @@ case class Buffer(
     * @param result a failure, or whether the file was written
     */
   def withWriteAnswered(result: Either[FileSystemFailure, Boolean]): Buffer = {
-    val answered = fileWithMetadata.openWrite.map(_.copy(isUnderWay = false))
+    val written  = fileWithMetadata.openWrite.map(_.contents)
+    val answered = fileWithMetadata.copy(openWrite = None)
     copy(fileWithMetadata = result match {
       case Right(true) =>
-        fileWithMetadata.copy(
-          contentsOnDisk = answered.map(_.contents),
-          openWrite      = None
-        )
-      case Right(false) => fileWithMetadata.copy(openWrite = None)
+        answered.copy(contentsOnDisk = written, failedWrites = Set.empty)
+      case Right(false) => answered
       // A part of it may have been written.
-      case Left(_) => fileWithMetadata.copy(openWrite = answered)
+      case Left(_) =>
+        answered.copy(failedWrites = answered.failedWrites ++ written)
     })
   }
-
-  /** The write that has not been answered yet. */
-  def writeUnderWay: Option[OpenWrite] =
-    fileWithMetadata.openWrite.filter(_.isUnderWay)
 
   /** Whether the file does not have the contents of the buffer. */
   def hasUnsavedEdits: Boolean =

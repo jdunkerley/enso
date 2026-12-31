@@ -411,6 +411,9 @@ export class LanguageServerSession {
   }
 }
 
+/** How many earlier states of a module are kept (`ModulePersistence.rememberBeforeChange`). */
+const MAX_COPIES = 100
+
 /** Change `module`, which has a root, to have the text `code`. */
 function syncToMergedCode(module: Ast.MutableModule, code: string) {
   const edit = module.edit()
@@ -913,13 +916,13 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     let edit: { base: string; edited: string } | undefined
     try {
       this.beforeChanges = this.beforeChanges.filter(({ doc }) => {
-        const module = new Ast.MutableModule(doc)
-        const base = module.root()?.code()
+        const code = () => new Ast.MutableModule(doc).root()?.code()
+        // The oldest copy that it can be applied to is what the GUI had.
+        const base = edit == null ? code() : undefined
         Y.applyUpdate(doc, updateForEarlierState(update, doc))
         if (doc.store.pendingStructs != null) return false
-        const edited = module.root()?.code()
-        // The oldest copy that it can be applied to is what the GUI had.
-        if (edit == null && base != null && edited != null) edit = { base, edited }
+        const edited = base != null ? code() : undefined
+        if (base != null && edited != null) edit = { base, edited }
         return true
       })
     } catch (error) {
@@ -934,7 +937,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(this.doc.ydoc))
     this.beforeChanges.push({ doc, until: Date.now() + ModulePersistence.CHANGE_UNSEEN_MS })
-    if (this.beforeChanges.length > 8) this.beforeChanges.shift()
+    // `CHANGE_UNSEEN_MS` is what bounds them; this is for a program that types. The oldest stays,
+    // since it can be what the GUI has.
+    if (this.beforeChanges.length > MAX_COPIES) this.beforeChanges.splice(MAX_COPIES / 2, 1)
   }
 
   /**

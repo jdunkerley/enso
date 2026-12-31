@@ -97,7 +97,8 @@ type Match = readonly [a: number, b: number]
  * Add to `matches`, in order, the lines that `a` from `aStart` to `aEnd` and `b` from `bStart` to
  * `bEnd` have in common: as many as there can be, if there are not too many pairs to compare them
  * all. Otherwise the lines that are there once on both sides are matched first, and then what is
- * between them (as patience diff does). A part without such lines counts as replaced.
+ * between them (as patience diff does). A part without such lines is compared piece by piece, which
+ * may miss some.
  */
 function matchLines(
   a: string[],
@@ -128,8 +129,33 @@ function matchLines(
       bStart = anchorB + 1
     }
     if (anchors.length > 0) matchLines(a, aStart, aEnd, b, bStart, bEnd, maxPairs, matches)
+    else matchPiece(a, aStart, aEnd, b, bStart, bEnd, maxPairs, matches)
   }
   for (let i = 0; i < end; i++) matches.push([aEnd + i, bEnd + i])
+}
+
+/** Compare the starts of two long parts in full, and then the rest. */
+function matchPiece(
+  a: string[],
+  aStart: number,
+  aEnd: number,
+  b: string[],
+  bStart: number,
+  bEnd: number,
+  maxPairs: number,
+  matches: Match[],
+) {
+  const rows = aEnd - aStart
+  const columns = bEnd - bStart
+  const side = Math.max(1, Math.floor(Math.sqrt(maxPairs)))
+  const aPiece = Math.min(rows, Math.max(side, Math.floor(maxPairs / columns)))
+  const bPiece = Math.min(columns, Math.max(side, Math.floor(maxPairs / rows)))
+  matchLines(a, aStart, aStart + aPiece, b, bStart, bStart + bPiece, maxPairs, matches)
+  // On from the last common line, unless that is a small step.
+  const [lastA, lastB] = matches.at(-1) ?? [-1, -1]
+  const isFar = lastA + 1 - aStart > aPiece / 2 && lastB + 1 - bStart > bPiece / 2
+  const [nextA, nextB] = isFar ? [lastA + 1, lastB + 1] : [aStart + aPiece, bStart + bPiece]
+  matchLines(a, nextA, aEnd, b, nextB, bEnd, maxPairs, matches)
 }
 
 function longestCommonSubsequence(

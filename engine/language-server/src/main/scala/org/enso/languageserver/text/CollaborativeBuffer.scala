@@ -42,6 +42,7 @@ import org.enso.text.buffer.Rope
 import org.enso.text.editing.model.{IdMap, TextEdit}
 
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration._
 
@@ -71,6 +72,11 @@ class CollaborativeBuffer(
     * Change]).
     */
   private var takeInTimer: Option[Cancellable] = None
+
+  /** The id of the last write that was asked for. The file manager reads it: an
+    * earlier write that was held up must not begin any more.
+    */
+  private val lastWrite = new AtomicReference[UUID]
 
   override def preStart(): Unit = {
     context.system.eventStream
@@ -310,7 +316,7 @@ class CollaborativeBuffer(
       }
 
     case FileManagerProtocol.WriteFileIfUnchangedResult(id, result)
-        if buffer.writeUnderWay.exists(_.id == id) =>
+        if buffer.fileWithMetadata.openWrite.exists(_.id == id) =>
       // The answer to a save that is not waited for any more. The file may have
       // been changed after that save, too.
       val answered = buffer.withWriteAnswered(result)
@@ -474,7 +480,7 @@ class CollaborativeBuffer(
     * up.
     */
   private def isWriting(buffer: Buffer): Boolean =
-    buffer.writeUnderWay.exists(it =>
+    buffer.fileWithMetadata.openWrite.exists(it =>
       (it.startedAt + MaxWriteTime).hasTimeLeft()
     )
 
@@ -567,7 +573,7 @@ class CollaborativeBuffer(
   ): Unit =
     if (autoSave.contains(clientId)) {
       val reason = SaveReason.Close(clientId, replyTo)
-      buffer.writeUnderWay match {
+      buffer.fileWithMetadata.openWrite match {
         case Some(write) if isWriting(buffer) =>
           context.system.scheduler.scheduleOnce(
             timingsConfig.requestTimeout,
@@ -614,12 +620,15 @@ class CollaborativeBuffer(
     currentAutoSaves.get(reason.clientId).foreach(_.cancel())
     val id       = UUID.randomUUID()
     val contents = buffer.contents.toString
+    lastWrite.set(id)
     fileManager ! FileManagerProtocol.WriteFileIfUnchanged(
       id,
       bufferPath,
       present =>
         Option.when(
-          buffer.fileWithMetadata.isKnown(present.map(LineEnds.toUnix))
+          lastWrite.get == id && buffer.fileWithMetadata.isKnown(
+            present.map(LineEnds.toUnix)
+          )
         )(LineEnds.like(present, contents))
     )
     val timeoutCancellable = context.system.scheduler
@@ -744,7 +753,8 @@ class CollaborativeBuffer(
       val onDisk = LineEnds.toUnix(content.content)
       if (buffer.fileWithMetadata.isKnown(Some(onDisk))) {
         val isWritten =
-          buffer.fileWithMetadata.openWrite.exists(_.contents == onDisk)
+          buffer.fileWithMetadata.openWrite.exists(_.contents == onDisk) ||
+          buffer.fileWithMetadata.failedWrites.contains(onDisk)
         tookIn(
           if (isWritten) buffer.withContentsOnDisk(onDisk) else buffer,
           clients,

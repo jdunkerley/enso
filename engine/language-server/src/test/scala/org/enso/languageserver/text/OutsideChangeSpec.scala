@@ -84,6 +84,21 @@ class OutsideChangeSpec extends AnyWordSpec with Matchers {
       ) shouldEqual change(disk ++ buffer)
     }
 
+    "merge a long file of a few lines over and over" in {
+      val base   = (0 until 5000).toVector.map(i => s"    line ${i % 8}")
+      val disk   = "disk 1" +: base.updated(4990, "disk 2")
+      val buffer = base.updated(3, "our 1").patch(4980, Vector("our 2"), 0)
+      val merged = "disk 1" +: base
+        .updated(4990, "disk 2")
+        .updated(3, "our 1")
+        .patch(4980, Vector("our 2"), 0)
+      OutsideChange.merge(
+        base.mkString("\n"),
+        disk.mkString("\n"),
+        buffer.mkString("\n")
+      ) shouldEqual merged.mkString("\n")
+    }
+
     "merge long files that have no line in common" in {
       val base   = (1 to 5000).map(i => s"line $i").toVector
       val disk   = base.map(line => s"$line changed")
