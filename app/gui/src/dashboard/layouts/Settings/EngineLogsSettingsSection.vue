@@ -33,12 +33,13 @@ function onChange(name: string, value: unknown) {
       <Switch
         name="sqlQueries"
         :label="getText('logSqlQueriesSetting')"
-        :description="getText('logSqlQueriesSettingDescription')"
+        :help="getText('logSqlQueriesSettingDescription')"
+        :description="getText('logSqlQueriesSettingWarning')"
       />
       <Switch
         name="performanceTimings"
         :label="getText('logPerformanceTimingsSetting')"
-        :description="getText('logPerformanceTimingsSettingDescription')"
+        :help="getText('logPerformanceTimingsSettingDescription')"
       />
     </Form>
     <Text>{{ getText('engineLogsSettingsNextStart') }}</Text>

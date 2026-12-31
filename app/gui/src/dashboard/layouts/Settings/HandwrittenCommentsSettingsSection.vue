@@ -18,7 +18,7 @@ const handwrittenComments = useHandwrittenComments()
     <Switch
       name="handwrittenComments"
       :label="getText('handwrittenCommentsSetting')"
-      :description="getText('handwrittenCommentsSettingDescription')"
+      :help="getText('handwrittenCommentsSettingDescription')"
     />
   </Form>
 </template>

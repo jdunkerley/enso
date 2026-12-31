@@ -5,18 +5,13 @@ import {
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { createModalsStore } from '$/providers/modals'
 import { describe, expect, test, vi } from 'vitest'
-import { h, nextTick, type SetupContext, type VNode } from 'vue'
+import { h, nextTick, type FunctionalComponent, type VNode } from 'vue'
 
 usePrimitiveTestEnvironment()
 
 /** A modal that closes itself when clicked. */
-function Modal(props: { name: string }, { emit }: SetupContext<['close']>) {
-  return h(
-    'button',
-    { 'data-testid': `modal-${props.name}`, onClick: () => emit('close') },
-    props.name,
-  )
-}
+const Modal: FunctionalComponent<{ name: string }, ['close']> = (props, { emit }) =>
+  h('button', { 'data-testid': `modal-${props.name}`, onClick: () => emit('close') }, props.name)
 Modal.props = ['name']
 Modal.emits = ['close']
 

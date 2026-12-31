@@ -37,7 +37,8 @@ export default defineConfig({
   cacheDir: fileURLToPath(new URL('../../node_modules/.cache/vite', import.meta.url)),
   plugins: [
     wasm(),
-    ...(isDevMode ?
+    // Not in the dev server of the integration tests: its button is on every page they look at.
+    ...(isDevMode && process.env.DASHBOARD_TESTS !== 'true' ?
       [
         await VueDevTools({
           // The component inspector adds significant load time.

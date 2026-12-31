@@ -25,10 +25,12 @@ export interface UseFieldOptions {
   readonly focus?: () => void
 }
 
-/** Ids that tie a field's input to its label, description and error, for `aria-*` wiring. */
+/** Ids that tie a field's input to its label, description, help and error, for `aria-*` wiring. */
 export interface FieldIds {
+  readonly controlId: string
   readonly labelId: string
   readonly descriptionId: string
+  readonly helpId: string
   readonly errorId: string
 }
 
@@ -58,8 +60,10 @@ export function useField<T = unknown>(options: UseFieldOptions) {
 
   const id = useId()
   const ids: FieldIds = {
+    controlId: `${id}-control`,
     labelId: `${id}-label`,
     descriptionId: `${id}-description`,
+    helpId: `${id}-help`,
     errorId: `${id}-error`,
   }
 

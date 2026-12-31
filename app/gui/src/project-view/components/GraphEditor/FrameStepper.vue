@@ -89,7 +89,7 @@ function commitTyped() {
       data-testid="frame-call"
       title="Type a call number"
       @click="startTyping"
-      v-text="`call ${call} of ${totalCalls}`"
+      v-text="call > totalCalls ? `call ${call} not run` : `call ${call} of ${totalCalls}`"
     />
     <button
       class="step"

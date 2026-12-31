@@ -276,8 +276,7 @@ test('zooming a scatter plot to a selection asks once, and stays zoomed', async 
   await actions.openVisualization(page, 'Scatter Plot')
   const plot = locate.scatterplotVisualization(page)
   await expect(plot).toExist()
-  await locate.enterFullscreenButton(locate.graphNodeByBinding(page, 'aggregated')).click()
-  await expect(locate.exitFullscreenButton(page)).toExist()
+  await actions.enterScatterplotFullscreen(page, locate.graphNodeByBinding(page, 'aggregated'))
   await plot.evaluate((element) => element.setAttribute('data-same', ''))
 
   await page.getByRole('button', { name: 'Enable Selection' }).click()
