@@ -63,7 +63,12 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
    * run, not at once, since a run that is going would put them back. An ordinary run that came
    * before the Live one took the hook, evaluated the expressions without writing anything, and
    * left their values in the cache: the Live run then found nothing to do (#1045). So only a Live
-   * run of the context runs the hooks of a Live recompute.
+   * run of the context runs the hooks of a Live recompute. They invalidate in the frames that were
+   * shown when it was asked for, which are those the run evaluates.
+   *
+   * A job covers equal requests until its program starts, and the hook of such a request can come
+   * when the job has run its hooks and waits for a lock. So the job looks for hooks once more when
+   * it has stopped covering requests, and lets go of its locks to run them, if there are any.
    */
 
   /* Note [A Run Of A Function That Was Left]
@@ -79,7 +84,9 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
    * the request for them must not count on it.
    *
    * A Live run is not skipped, as no abort takes it away either: somebody asked for its effects.
-   * It answers no selection, though (`ExecutionContextManager.snapshotCallSamples`).
+   * It answers no selection, though (`ExecutionContextManager.snapshotCallSamples`), and what it
+   * changes in the functions below, whose values it does not report, is seen with their next run.
+   * Only when the context was destroyed is a Live run skipped as well.
    */
 
   /**
@@ -257,8 +264,30 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
   }
 
   private void executeAlone(RuntimeContext ctx) {
-    ctx.state().executionHooks().run(contextId, isLive(executionEnvironment));
+    var isLive = isLive(executionEnvironment);
+    ctx.state().executionHooks().run(contextId, isLive);
+    // a test holds this thread here
+    logger.trace("Hooks are run for ExecuteJob[{}]", jobId);
+    if (!executeWithLocks(ctx)) {
+      // it covers no other request any more, so once is enough
+      ctx.state().executionHooks().run(contextId, isLive);
+      executeWithLocks(ctx);
+    }
+  }
 
+  /** Whether the context does not need this run any more. */
+  private boolean isLeft(RuntimeContext ctx) {
+    return isCancellable()
+        ? !ctx.contextManager().isShown(contextId, stack)
+        : !ctx.contextManager().contains(contextId);
+  }
+
+  /**
+   * @return false if the job has to run hooks first: those of a request that it came to cover after
+   *     it had run its hooks (Note [A Live Run Invalidates For Itself])
+   */
+  private boolean executeWithLocks(RuntimeContext ctx) {
+    var hasLateHooks = new boolean[1];
     ctx.locking()
         .withReadContextLock(
             ctx.locking().getOrCreateContextLock(contextId),
@@ -274,9 +303,17 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
                             var env = (Runtime$Api$ExecutionEnvironment) executionEnvironment.get();
                             runInEnv = ExecutionEnvironment.forName(env.name());
                           }
-                          programStarted = true;
+                          if (!programStarted) {
+                            programStarted = true;
+                            if (ctx.state()
+                                .executionHooks()
+                                .hasHooks(contextId, isLive(executionEnvironment))) {
+                              hasLateHooks[0] = true;
+                              return null;
+                            }
+                          }
                           // Note [A Run Of A Function That Was Left]
-                          if (isCancellable() && !ctx.contextManager().isShown(contextId, stack)) {
+                          if (isLeft(ctx)) {
                             logger.debug(
                                 "Skipping ExecuteJob[{}]: its frames are not shown any more",
                                 jobId);
@@ -300,6 +337,7 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
                       });
               return null;
             });
+    return !hasLateHooks[0];
   }
 
   private void handleOutcome(Option<?> outcome, RuntimeContext ctx) {

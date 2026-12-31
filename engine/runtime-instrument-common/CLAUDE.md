@@ -22,8 +22,9 @@ caches and visualizations.
 - A context has one run at a time, from its hooks to its end (Note [One Run Of A
   Context At A Time] in `ExecuteJob`). An ordinary run whose frames are not
   shown any more does nothing. A Live run (`recompute` with the environment
-  `live`) is never dropped: somebody asked for its effects. It alone runs the
-  hooks of its request, such as the invalidation of what it is to evaluate.
+  `live`) is dropped only if its context is destroyed: somebody asked for its
+  effects. It alone runs the hooks of its request, such as the invalidation of
+  what it is to evaluate.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just

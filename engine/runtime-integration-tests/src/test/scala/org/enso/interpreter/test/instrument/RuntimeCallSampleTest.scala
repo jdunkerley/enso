@@ -2466,7 +2466,8 @@ class RuntimeCallSampleTest
   /** The map program with a binding after the host, `pause`, that prints
     * `pause` and waits for the latch `cs-pause`, if there is one, one,
     * `after`, that calls a method of the module, and one, `written`, that
-    * prints `live` in a Live run and `design` in another. Then every run prints
+    * prints `live` in a Live run and `design` in another. In the method,
+    * `noted` prints `inner live` or `inner design`. Then every run prints
     * `turn` and acquires the semaphore `cs-turns`, if there is one.
     */
   private def pausableProgram: Program = {
@@ -2489,12 +2490,13 @@ class RuntimeCallSampleTest
         ("pause", "pause = await_latch prices", "await_latch prices"),
         ("after", "after = plus_one rate", "plus_one rate"),
         ("written", "written = write", "write"),
-        ("y", "y = x + 1", "x + 1")
+        ("y", "y = x + 1", "x + 1"),
+        ("noted", "noted = note x", "note x")
       ),
       header =
         "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\npolyglot java import java.lang.System as Java_System\n",
       trailer =
-        "\nwrite = IO.println (if Output.is_enabled then \"live\" else \"design\")\n\nplus_one x =\n    y = x + 1\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n\nawait_turn =\n    turns = Java_System.getProperties.get \"cs-turns\"\n    if turns.is_nothing.not then\n        IO.println \"turn\"\n        Polyglot.invoke turns \"acquire\" []\n"
+        "\nwrite = IO.println (if Output.is_enabled then \"live\" else \"design\")\n\nnote x =\n    IO.println (if Output.is_enabled then \"inner live\" else \"inner design\")\n    x\n\nplus_one x =\n    y = x + 1\n    noted = note x\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n\nawait_turn =\n    turns = Java_System.getProperties.get \"cs-turns\"\n    if turns.is_nothing.not then\n        IO.println \"turn\"\n        Polyglot.invoke turns \"acquire\" []\n"
     )
   }
 
@@ -2729,6 +2731,40 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Runs `body` while the first thread that logs a message is held there,
+    * once `arm` was called.
+    *
+    * @param name the logger
+    * @param message what the message starts with
+    * @param body gets `arm`, a function that waits until the thread is held,
+    *             and one that lets it go on
+    */
+  private def withThreadHeldAt[T](name: String, message: String)(
+    body: (() => Unit, () => Unit, () => Unit) => T
+  ): Unit = {
+    val isArmed  = new java.util.concurrent.atomic.AtomicBoolean()
+    val held     = new java.util.concurrent.CountDownLatch(1)
+    val released = new java.util.concurrent.CountDownLatch(1)
+    onMessageOf(name) { logged =>
+      if (
+        logged.startsWith(message) &&
+        isArmed.compareAndSet(true, false)
+      ) {
+        held.countDown()
+        val _ = released.await(60, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    } {
+      try {
+        val _ = body(
+          () => isArmed.set(true),
+          () =>
+            held.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true,
+          () => released.countDown()
+        )
+      } finally released.countDown()
+    }
+  }
+
   /** Runs `body` with another time after which an aborted job is cancelled. */
   private def withLateCancellationAfter(millis: Int)(body: => Unit): Unit = {
     context.close()
@@ -2738,6 +2774,13 @@ class RuntimeCallSampleTest
       body
     } finally System.clearProperty("enso.jobs.forceInterruptTimeout")
   }
+
+  /** Lets the run that is held in `pause` go on. */
+  private def releasePause(): Unit =
+    System.getProperties
+      .get("cs-pause")
+      .asInstanceOf[java.util.concurrent.CountDownLatch]
+      .countDown()
 
   private def completions(
     contextId: UUID
@@ -2906,59 +2949,136 @@ class RuntimeCallSampleTest
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
     val lambdaId  = program.id("lambda")
-    val isArmed   = new java.util.concurrent.atomic.AtomicBoolean()
-    val held      = new java.util.concurrent.CountDownLatch(1)
-    val released  = new java.util.concurrent.CountDownLatch(1)
-    onMessageOf(executeJobLogger) { message =>
-      if (
-        message.startsWith("Finished ExecuteJob") &&
-        isArmed.compareAndSet(true, false)
-      ) {
-        held.countDown()
-        val _ = released.await(60, java.util.concurrent.TimeUnit.SECONDS)
-      }
-    } {
-      val received = duringLiveRun(program, contextId) {
-        isArmed.set(true)
-        System.getProperties
-          .get("cs-pause")
-          .asInstanceOf[java.util.concurrent.CountDownLatch]
-          .countDown()
-        held.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
-        try {
+    withThreadHeldAt(executeJobLogger, "Finished ExecuteJob") {
+      (arm, awaitHeld, release) =>
+        val received = duringLiveRun(program, contextId) {
+          arm()
+          releasePause()
+          awaitHeld()
           awaitRunRequested(liveRun(contextId, program.id("written")))
           sendCallSamples(contextId, lambdaId -> 3)
           Thread.sleep(500)
-        } finally released.countDown()
-      }(completions(contextId)(_) >= 3)
-      outputCount("live") shouldEqual 1
-      outputCount("design") shouldEqual 0
-      sampleUpdates(received).last.samples.map(brief) shouldEqual
-      Seq(sampled(lambdaId, 3, 3))
+          release()
+        }(completions(contextId)(_) >= 3)
+        outputCount("live") shouldEqual 1
+        outputCount("design") shouldEqual 0
+        sampleUpdates(received).last.samples.map(brief) shouldEqual
+        Seq(sampled(lambdaId, 3, 3))
     }
   }
 
   // somebody asked for its effects; but its answer would be about a function
   // that is not shown
-  it should "make a Live run of a function that was left, and answer no selection with it" in {
+  for (parallelism <- Seq(1, 8)) {
+    it should s"make a Live run of a function that was left, and answer no selection with it ($parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val received = duringLiveRun(program, contextId) {
+        enter(contextId, program)
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("noted"))
+          )
+        )
+        Thread.sleep(300)
+        leave(contextId)
+      }(_ => outputCount("inner live") > 0)
+      outputCount("inner live") shouldEqual 1
+      outputCount("inner design") shouldEqual 0
+      sampleUpdates(received).last.samples.map(brief) shouldEqual
+      Seq(sampled(program.id("lambda"), 2, 3))
+    }
+  }
+
+  /** Opens the program and enters `plus_one`, then starts a Live run of it and
+    * holds that when it has let go of its locks. `during` runs while it is held,
+    * and gets a function that lets it go on.
+    */
+  private def afterLiveRunOfTheFunction(program: Program, contextId: UUID)(
+    during: (() => Unit) => Unit
+  ): Unit = {
     context.close()
-    startContext(sequential = false)
+    startContext(sequential = false, parallelism = 8)
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    enter(contextId, program)
+    furtherRuns(contextId)
+    context.out.reset()
+    withThreadHeldAt(executeJobLogger, "Finished ExecuteJob") {
+      (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("y")))
+        )
+        awaitHeld()
+        context.out.reset()
+        during(release)
+    }
+  }
+
+  it should "make a Live run that waits for another one once its function was left" in {
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
-    val received = duringLiveRun(program, contextId) {
-      enter(contextId, program)
-      context.send(
-        Api.Request(
-          UUID.randomUUID(),
-          liveRun(contextId, program.id("written"))
-        )
-      )
-      Thread.sleep(300)
+    afterLiveRunOfTheFunction(program, contextId) { release =>
+      awaitRunRequested(liveRun(contextId, program.id("noted")))
       leave(contextId)
-    }(completions(contextId)(_) >= 2)
-    outputCount("live") shouldEqual 1
-    sampleUpdates(received).last.samples.map(brief) shouldEqual
-    Seq(sampled(program.id("lambda"), 2, 3))
+      release()
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 1
+      outputCount("inner design") shouldEqual 0
+
+      // nothing of the request is left for the next Live run
+      context.send(
+        Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("rate")))
+      )
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 1
+    }
+  }
+
+  it should "not make a Live run once its context is destroyed" in {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    afterLiveRunOfTheFunction(program, contextId) { release =>
+      awaitRunRequested(liveRun(contextId, program.id("noted")))
+      context.send(
+        Api.Request(UUID.randomUUID(), Api.DestroyContextRequest(contextId))
+      )
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(
+        received.exists(_.payload == Api.DestroyContextResponse(contextId))
+      )
+      release()
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 0
+    }
+  }
+
+  // Note [A Live Run Invalidates For Itself] in ExecuteJob: the first request's
+  // job has run its hooks, and the second request counts on it
+  it should "evaluate what a Live run is asked for when it waits for its locks" in {
+    context.close()
+    startContext(sequential = false, parallelism = 8)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    context.out.reset()
+    withThreadHeldAt(executeJobLogger, "Hooks are run") {
+      (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("rate")))
+        )
+        awaitHeld()
+        awaitRunRequested(liveRun(contextId, program.id("written")))
+        release()
+        furtherRuns(contextId) shouldEqual 1
+        outputCount("live") shouldEqual 1
+    }
   }
 
   it should "run a function returned to at the very moment of the late cancellation" in

@@ -27,4 +27,12 @@ public interface ExecutionHooks {
    * @param isLive whether the execution is a Live one
    */
   void run(UUID contextId, boolean isLive);
+
+  /**
+   * Whether {@link #run} would run a hook now.
+   *
+   * @param contextId the context to be executed
+   * @param isLive whether the execution is a Live one
+   */
+  boolean hasHooks(UUID contextId, boolean isLive);
 }

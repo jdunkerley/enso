@@ -365,9 +365,9 @@ final class JobExecutionEngine(
    * answer that attach. (A refused push was such a case: it aborted the job and
    * asked for nothing in its place. It aborts nothing now.)
    *
-   * A waiting job carries the stack it was asked for, so it does not run once
-   * its context shows other frames, or is gone (`isStillShown`). A job in the
-   * queue finds that out itself (Note [A Run Of A Function That Was Left] in
+   * A waiting job carries the stack it was asked for, so, unless it is a Live
+   * run, it does not run once its context shows other frames, or is gone
+   * (`isStillShown`). A job in the queue finds that out itself (Note [A Run Of A Function That Was Left] in
    * ExecuteJob).
    */
 
@@ -407,10 +407,12 @@ final class JobExecutionEngine(
     */
   private val runAfter = new util.HashMap[UUID, Job[_]]()
 
-  /** Whether the frames a job runs are still those its context shows. */
+  /** Whether the frames a job runs are still those its context shows. A Live
+    * run is needed in any case.
+    */
   private def isStillShown(job: Job[_]): Boolean =
     job match {
-      case job: ExecuteJob =>
+      case job: ExecuteJob if job.isCancellable =>
         runtimeContext.contextManager.isShown(job.contextId, job.stack)
       case _ => true
     }

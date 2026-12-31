@@ -1,6 +1,8 @@
 package org.enso.interpreter.instrument;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +33,9 @@ public class RuntimeExecutionHooksTest {
     hooks.run(context, false);
     hooks.run(UUID.randomUUID(), true);
     assertEquals(List.of("any"), ran);
+    assertFalse(hooks.hasHooks(context, false));
+    assertFalse(hooks.hasHooks(UUID.randomUUID(), true));
+    assertTrue(hooks.hasHooks(context, true));
 
     hooks.run(context, true);
     hooks.run(context, true);

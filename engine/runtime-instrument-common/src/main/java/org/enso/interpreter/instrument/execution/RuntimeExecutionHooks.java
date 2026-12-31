@@ -15,7 +15,11 @@ public final class RuntimeExecutionHooks implements ExecutionHooks {
    * @param liveRunOf the context whose Live execution the hook is for, or null if any execution
    *     runs it
    */
-  private record Hook(Runnable action, UUID liveRunOf) {}
+  private record Hook(Runnable action, UUID liveRunOf) {
+    boolean isFor(UUID contextId, boolean isLive) {
+      return liveRunOf == null || (isLive && liveRunOf.equals(contextId));
+    }
+  }
 
   public RuntimeExecutionHooks() {}
 
@@ -39,14 +43,17 @@ public final class RuntimeExecutionHooks implements ExecutionHooks {
   }
 
   @Override
+  public boolean hasHooks(UUID contextId, boolean isLive) {
+    synchronized (hooks) {
+      return hooks.stream().anyMatch(hook -> hook.isFor(contextId, isLive));
+    }
+  }
+
+  @Override
   public void run(UUID contextId, boolean isLive) {
     List<Hook> hooksToRun;
     synchronized (hooks) {
-      hooksToRun =
-          hooks.stream()
-              .filter(
-                  hook -> hook.liveRunOf == null || (isLive && hook.liveRunOf.equals(contextId)))
-              .toList();
+      hooksToRun = hooks.stream().filter(hook -> hook.isFor(contextId, isLive)).toList();
     }
 
     for (Hook hook : hooksToRun) {
