@@ -199,11 +199,6 @@ describe('a commit made through a temporary index', () => {
     await git(root, 'commit', '-q', '-m', 'by hand', '--', 'B/user.txt')
   }
 
-  async function expectKept(root: string) {
-    expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
-    expect(await tracked(root, 'B')).toContain('B/user.txt')
-  }
-
   test('never undoes a commit made while a save runs', async () => {
     await withRepo(async (root, versioning, a) => {
       await swapped(versioning, a)
@@ -211,11 +206,12 @@ describe('a commit made through a temporary index', () => {
         commits,
         () => byHand(root),
         async () => {
-          await expect(versioning.commit([a], 'swapped')).rejects.toThrow()
+          // Tried again, on top of the commit made by hand.
+          expect(await save(versioning, a, 'swapped')).toBeTruthy()
         },
       )
-      await expectKept(root)
-      expect(await save(versioning, a)).toBeTruthy()
+      expect(await git(root, 'log', '-2', '--format=%s')).toBe('swapped\nby hand')
+      expect(await tracked(root, 'B')).toContain('B/user.txt')
     })
   })
 
