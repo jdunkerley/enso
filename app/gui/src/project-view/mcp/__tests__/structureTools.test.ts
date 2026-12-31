@@ -6,8 +6,9 @@ import { Ast } from '@/util/ast'
 import type { MethodPointer } from '@/util/methodPointer'
 import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
-import type { McpToolResult } from 'enso-common/src/mcp'
+import type { McpCaller, McpToolResult } from 'enso-common/src/mcp'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
+import type { Mock } from 'vitest'
 import { expect, test, vi } from 'vitest'
 import { watchEffect } from 'vue'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
@@ -71,7 +72,8 @@ function fakeSession(settled = true) {
         const result = await edit()
         return result.ok ? Ok<EditOutcome<T>>({ value: result.value, settled }) : result
       },
-    ),
+      // `vi.fn` loses the type parameter.
+    ) as EditSession['run'] & Mock,
   }
 }
 
@@ -230,7 +232,7 @@ test('collapse_nodes in Live mode is refused by the session', async () => {
     enablesOutput: () => false,
     saveVersion: async () => {},
     watchGraphUpdate: () => ({ updated: async () => true, cancel: () => {} }),
-    watchExecution: () => ({ settled: async () => true, cancel: () => {} }),
+    watchExecution: () => ({ editApplied: () => {}, settled: async () => true, cancel: () => {} }),
     now: () => 0,
     setTimeout: () => undefined,
     clearTimeout: () => {},
@@ -424,14 +426,14 @@ function sessionWith(before: () => void) {
   return {
     run: vi.fn(
       async <T>(
-        callerArg: unknown,
+        callerArg: McpCaller,
         edit: () => Result<T> | Promise<Result<T>>,
         options?: EditRunOptions<T>,
       ) => {
         before()
         return inner.run(callerArg, edit, options)
       },
-    ),
+    ) as EditSession['run'] & Mock,
   }
 }
 

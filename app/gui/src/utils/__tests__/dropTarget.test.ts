@@ -33,7 +33,9 @@ describe('isDirectoryWithin', () => {
   })
 
   test('an id that is not a typed path is within only itself', () => {
-    const odd = DirectoryId('not-a-typed-id')
+    // Not the shape the type asks for, on purpose.
+    const untyped: string = 'not-a-typed-id'
+    const odd = DirectoryId(untyped as `directory-${string}`)
     expect(isDirectoryWithin(odd, dir('/r/X'))).toBe(false)
     expect(isDirectoryWithin(odd, odd)).toBe(true)
   })

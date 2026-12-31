@@ -1,6 +1,6 @@
 {
   // The application with the tests of the folders that typecheck; CI runs it (`typecheck`), so
-  // that they stay that way (#1026). The exclusions are the folders still to be fixed: remove one
+  // that they stay that way (#1026). The exclusions are the tests still to be fixed: remove one
   // once it has no errors. A new test folder is checked from the start.
   "extends": "./tsconfig.app.json",
   "compilerOptions": {
@@ -9,12 +9,10 @@
     "types": ["node", "vitest/importMeta", "@testing-library/jest-dom"]
   },
   "exclude": [
-    "./src/composables/**/__tests__",
-    "./src/configurations/**/__tests__",
-    "./src/mcp/**/__tests__",
-    "./src/project-view/**/__tests__",
+    "./src/project-view/components/**/__tests__",
     "./src/providers/**/__tests__",
-    "./src/utils/**/__tests__",
-    "./src/versionChecker/**/__tests__"
+    // These import the standard library's visualizations, whose `.vue` files have errors.
+    "./src/project-view/stores/visualization/__tests__/availability.test.ts",
+    "./src/project-view/stores/visualization/__tests__/shipped*.test.ts"
   ]
 }

@@ -1,5 +1,6 @@
 /** @file Secrets (the user's Mapbox token above all) must not reach Sentry. */
 import { mapboxSettingsStore } from '$/providers/mapboxToken'
+import type { Event as SentryEvent } from '@sentry/vue'
 import * as sentry from '@sentry/vue'
 import { afterEach, describe, expect, test } from 'vitest'
 import {
@@ -35,7 +36,7 @@ describe('Sentry hooks', () => {
     expect(nav.data).toEqual({ from: REDACTED, to: REDACTED })
   })
   test('scrubEvent redacts request.url and breadcrumbs', () => {
-    const event = scrubEvent({
+    const event = scrubEvent<SentryEvent>({
       spans: [{ description: 'GET ' + MAPBOX } as never],
       request: { url: MAPBOX },
       breadcrumbs: [{ category: 'fetch', data: { url: MAPBOX } }],
