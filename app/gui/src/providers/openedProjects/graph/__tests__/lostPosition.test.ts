@@ -9,6 +9,8 @@ import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, onTestFinished, test } from 'vitest'
 import { nextTick } from 'vue'
+import { LOWEST_EDIT_CLIENT_ID } from 'ydoc-shared/clientIds'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -68,11 +70,11 @@ function twoClients(winner: 'here' | 'there' = 'here', unplaced: readonly Name[]
     store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
   const there = new Y.Doc()
   Y.applyUpdate(there, Y.encodeStateAsUpdate(here))
-  // The value of the higher client id stays.
-  here.clientID = 1000
-  there.clientID = winner === 'here' ? 1 : 2000
+  // The value of the higher client id stays. A lower one than these is not kept for an edit.
+  here.clientID = LOWEST_EDIT_CLIENT_ID + 2
+  there.clientID = LOWEST_EDIT_CLIENT_ID + (winner === 'here' ? 1 : 3)
   const undoOf = (doc: Y.Doc) => {
-    const manager = new Y.UndoManager([doc.getMap('nodes')], { captureTimeout: 0 })
+    const manager = new NodesUndoManager(doc.getMap('nodes'), { captureTimeout: 0 })
     for (const origin of localUserActionOrigins) manager.addTrackedOrigin(origin)
     return manager
   }
@@ -337,7 +339,7 @@ test('random edits of two clients: a node always has a place, and an undo writes
     const place = () => Math.floor(random() * 50) * 10
     const clients = twoClients()
     const { here, undo, node, saved } = clients
-    if (random() < 0.5) here.clientID = 0
+    if (random() < 0.5) here.clientID = LOWEST_EDIT_CLIENT_ID
     let written: unknown[] = []
     here.on('afterTransaction', (tr: Y.Transaction) => {
       if (tr.changed.size > 0) written.push(tr.origin)
