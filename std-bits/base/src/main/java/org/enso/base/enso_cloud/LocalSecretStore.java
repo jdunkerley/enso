@@ -75,6 +75,8 @@ final class LocalSecretStore {
   private final Clock clock;
   // Replaced by tests, to have the lock's file operations refused.
   SecretsLockFile.FileCalls lockFiles = SecretsLockFile.FILES;
+  // Where else to look when the key does not fit the file: Note [A Key Read During A Rotation].
+  List<Supplier<byte[]>> otherKeys = List.of();
   private boolean keyResolved = false;
   private byte[] resolvedKey;
 
@@ -99,6 +101,41 @@ final class LocalSecretStore {
       keyResolved = true;
     }
     return resolvedKey;
+  }
+
+  /* Note [A Key Read During A Rotation]
+   * ===================================
+   * The app rotates the key in four steps (Note [Crash-Safe Key Rotation] in its secretsKey.ts): it
+   * saves the new key as the keychain item `secrets-key-next`, rewrites the file under it, saves it
+   * as `secrets-key`, and deletes `secrets-key-next`. A run from a terminal is not held back by a
+   * rotation, so it can read the old `secrets-key` and then the rewritten file. It then looks at
+   * `secrets-key-next` and, if that does not fit either, at `secrets-key` again: the second is saved
+   * before the first is deleted, so one of the two is the new key. A rotation that stopped after
+   * rewriting the file is read by the first too, as the app's next start would settle it.
+   *
+   * Only a key whose id is the file's is ever taken, and only when the key came from the keychain:
+   * `ENSO_SECRETS_KEY` is used as it is. */
+
+  /** The key for a file written with {@code fileKeyId}, or the one already read when none fits. */
+  private synchronized byte[] keyFor(String fileKeyId) {
+    var key = key();
+    if (keyId(key).equals(fileKeyId)) {
+      return key;
+    }
+    for (var other : otherKeys) {
+      byte[] found;
+      try {
+        found = other.get();
+      } catch (LocalSecretException e) {
+        // A damaged item is not the file's key.
+        continue;
+      }
+      if (found != null && keyId(found).equals(fileKeyId)) {
+        resolvedKey = found;
+        return found;
+      }
+    }
+    return key;
   }
 
   List<String> list() throws IOException {
@@ -126,7 +163,8 @@ final class LocalSecretStore {
     if (entry == null) {
       throw notFound(name);
     }
-    if (!keyId(key).equals(root.path("keyId").asText())) {
+    var fileKeyId = root.path("keyId").asText();
+    if (!keyId(keyFor(fileKeyId)).equals(fileKeyId)) {
       throw LocalSecretException.wrongKey();
     }
     return decrypt(name, entry.path("nonce").asText(), entry.path("value").asText());
@@ -293,7 +331,8 @@ final class LocalSecretStore {
             root.put("keyId", keyId(key));
             root.put("keyCreated", now);
             root.set("secrets", JsonNodeFactory.instance.objectNode());
-          } else if (!keyId(key).equals(root.path("keyId").asText())) {
+          } else if (!keyId(keyFor(root.path("keyId").asText()))
+              .equals(root.path("keyId").asText())) {
             // A file with no secrets holds nothing the old key could decrypt, so it adopts the
             // current key rather than failing every save after a lost keychain item. Note
             // [An Empty File Adopts The Current Key] in the app's Node store does the same.

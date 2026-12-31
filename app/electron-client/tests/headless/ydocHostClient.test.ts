@@ -35,6 +35,7 @@ const request = (port: number): YdocListenRequest => ({
   host: '127.0.0.1',
   port,
   languageServer: { host: '127.0.0.1', port: port + 1, token: 'a'.repeat(64) },
+  token: 'b'.repeat(64),
 })
 
 function setup(answer: (r: YdocHostRequest) => YdocHostResponse | undefined = done) {
