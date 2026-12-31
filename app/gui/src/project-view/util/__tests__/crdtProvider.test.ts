@@ -1,6 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import { Awareness } from 'y-protocols/awareness'
+import { MutableModule } from 'ydoc-shared/ast'
 import * as Y from 'yjs'
+import { Awareness as ProjectAwareness } from '../../stores/awareness'
 import { attachProvider } from '../crdt'
 
 test('disposing a provider destroys it, and the providers of its subdocs', () => {
@@ -27,4 +29,48 @@ test('disposing a provider destroys it, and the providers of its subdocs', () =>
   // The index doc's provider and the subdoc's.
   expect(destroyed).toContain(attached.provider)
   expect(destroyed).toHaveLength(2)
+})
+
+/** A project's index doc with the ids Yjs gave them, and the provider of it and of its one module. */
+function attachWithModule(room: string, awareness: Awareness, doc: Y.Doc) {
+  const attached = attachProvider('ws://127.0.0.1:9', room, { ls: 'a', data: 'b' }, doc, awareness)
+  const module = new Y.Doc({ guid: `${room}-module`, shouldLoad: false })
+  doc.getMap('modules').set('Main', module)
+  module.load()
+  return { ...attached, module }
+}
+
+test('all providers are destroyed, though a document has got another client id', () => {
+  // A module's edits are made under ids that repairs do not have, and Yjs itself gives a document
+  // another id if it meets its own. The presence of the client is kept under the first one.
+  const doc = new Y.Doc()
+  const awareness = new Awareness(doc)
+  const { provider, module, dispose } = attachWithModule('id-changed', awareness, doc)
+  const vis = new Y.Doc({ shouldLoad: false })
+  doc.getMap('visualizations').set('vis', vis)
+  vis.load()
+  const newId = module.clientID + 1
+  module.clientID = newId
+
+  const destroyed = vi.spyOn(Object.getPrototypeOf(provider), 'destroy')
+  expect(dispose).not.toThrow()
+  expect(destroyed).toHaveBeenCalledTimes(3)
+  expect(destroyed.mock.results.every(({ type }) => type === 'return')).toBe(true)
+  expect(module.clientID).toBe(newId)
+  destroyed.mockRestore()
+  awareness.destroy()
+})
+
+test('the documents of a project have client ids for edits before their presence is announced', () => {
+  const doc = new Y.Doc()
+  // As one in four of the ids that Yjs draws, it is kept for repairs.
+  doc.clientID = 5
+  const awareness = new ProjectAwareness(doc).internal
+  const { module, dispose } = attachWithModule('low-id', awareness, doc)
+  const { clientID } = module
+  expect(clientID).toBe(awareness.clientID)
+  new MutableModule(module).syncToCode('main = 1')
+  expect(module.clientID).toBe(clientID)
+  dispose()
+  awareness.destroy()
 })

@@ -1,6 +1,7 @@
 import { Vec2 } from '@/util/data/vec2'
 import { reactive } from 'vue'
 import { Awareness as YjsAwareness } from 'y-protocols/awareness'
+import { takeEditClientId } from 'ydoc-shared/clientIds'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 
@@ -21,8 +22,11 @@ export class Awareness {
   public internal: YjsAwareness
   private uploadingFiles: Map<ClientId, Uploads>
 
-  /** TODO: Add docs */
+  /** The presence in a project, by its index doc: every document in it gets the client id of that. */
   constructor(doc: Y.Doc) {
+    // Before anything uses the id: a module's document would change it at the first edit, and is
+    // looked up in the presence by its id.
+    takeEditClientId(doc)
     this.internal = new YjsAwareness(doc)
     this.internal.setLocalState(initialState())
     this.uploadingFiles = reactive(new Map())
