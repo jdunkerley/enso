@@ -614,7 +614,7 @@ final class JobExecutionEngine(
     }
 
   /** @inheritdoc */
-  override def stop(): Unit = {
+  override def stop(): Unit = synchronized {
     dropFollowers("stop", _ => true)
     val allJobs = runningJobsRef.get()
     allJobs.foreach(_.future.cancel(true))
