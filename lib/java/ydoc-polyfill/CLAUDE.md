@@ -75,3 +75,7 @@ event was lost when the peer's close raced it (#494). The WebSocket tests take
 their locks from `TimedLock` (10 s, then fail) and their ports from
 `TimedLock.freePort()`, so a missed handler fails a test instead of hanging the
 job.
+
+A message reaches JS whole, text or binary, however many frames it came in.
+Helidon decodes each text frame on its own, though, so a character split between
+two frames arrives broken.
