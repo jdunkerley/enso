@@ -11,9 +11,9 @@ import { Vec2 } from '@/util/data/vec2'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
-import * as Y from 'yjs'
 
 const CODE = `main =
     prices = [12.5, 8, 20]
@@ -45,7 +45,7 @@ function setup() {
   ctx.store.nodeBareSizes.set(ctx.nodeId('host'), new Vec2(160, 32))
   assert('doc' in ctx.module)
   // The app's undo manager: the module's `nodes` map, the user's actions (`ModuleStore`).
-  const undo = new Y.UndoManager([ctx.module.doc.getMap('nodes')])
+  const undo = new NodesUndoManager(ctx.module.doc.getMap('nodes'))
   for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
   /** The node of the line `result = …`, whatever its expression is now. */
   const host = () => {

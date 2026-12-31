@@ -1,6 +1,7 @@
 /** @file Which node each line is after a text edit: identities and node state across `syncToCode`. */
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { LOWEST_EDIT_CLIENT_ID } from '../../clientIds'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
 import { spanMapToIdMap } from '../idMap'
@@ -538,7 +539,7 @@ describe('Edits of one line by two clients at once', () => {
     const client = (code: string, clientID: number) => {
       const doc = new Y.Doc()
       Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
-      doc.clientID = clientID
+      doc.clientID = LOWEST_EDIT_CLIENT_ID + clientID
       new MutableModule(doc).syncToCode(method(code))
       return doc
     }

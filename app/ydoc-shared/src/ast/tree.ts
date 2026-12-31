@@ -645,12 +645,37 @@ function idRewriter(
 }
 
 /**
+ * The nodes that the fields of a node refer to, in an order that depends on the fields alone, where
+ * that of a `Y.Map`'s entries depends on the order updates arrived in.
+ */
+export function referredIds(fields: FixedMapView<AstFields>): AstId[] {
+  const keys: string[] = []
+  // Not `entries()`, whose iterator takes most of the time in a walk of a whole module.
+  ;(fields as unknown as Y.Map<unknown>).forEach((_value, key) => {
+    if (!astFieldKeys.has(key)) keys.push(key)
+  })
+  const ids: AstId[] = []
+  for (const key of keys.sort()) addReferredIds(fields.get(key as any), ids)
+  return ids
+}
+
+function addReferredIds(value: unknown, ids: AstId[]) {
+  if (value == null || typeof value !== 'object' || value instanceof Y.AbstractType) return
+  if (Array.isArray(value)) for (const item of value) addReferredIds(item, ids)
+  else if ('node' in value) {
+    if (typeof value.node === 'string') ids.push(value.node as AstId)
+  } else for (const key in value) addReferredIds((value as Record<string, unknown>)[key], ids)
+}
+
+/**
  * Apply the given function to each `AstId` in the fields of `ast`. For each value that it returns an output, that
  *  output will be substituted for the input ID.
  */
 export function rewriteRefs(ast: MutableAst, f: (id: AstId) => AstId | undefined) {
   let fieldsChanged = 0
-  for (const [key, value] of fieldDataEntries(ast.fields)) {
+  // The order of a `Y.Map`'s entries depends on the order updates arrived in; `f` may count.
+  const entries = [...fieldDataEntries(ast.fields)].sort(([a], [b]) => (a < b ? -1 : 1))
+  for (const [key, value] of entries) {
     const newValue = rewriteFieldRefs(value, idRewriter(f))
     if (newValue !== undefined) {
       ast.fields.set(key as any, newValue)
