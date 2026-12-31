@@ -67,7 +67,8 @@ final class ChangesetBuilder[A: TextEditor: IndexedSource](
   /** The changeset that invalidates every node. */
   def invalidateAll(idMap: Option[IdMap]): Changeset[A] = {
     val ids = Set.newBuilder[UUID @ExternalID]
-    IR.preorder(ir, _.getExternalId.foreach(ids.addOne))
+    // a source that could not even be parsed has none
+    if (ir != null) IR.preorder(ir, _.getExternalId.foreach(ids.addOne))
     Changeset(source, ir, None, ids.result(), idMap)
   }
 
