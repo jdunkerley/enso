@@ -18,19 +18,27 @@ export function parenthesisedApplication(
   current: WidgetInput['value'],
   portId: WidgetInput['portId'],
 ): string {
-  if (!(current instanceof Ast.Ast)) return `(${code})`
+  return isBarePosition(current, portId) ? code : `(${code})`
+}
+
+/** Whether an application may stand unparenthesised at the port: see {@link parenthesisedApplication}. */
+export function isBarePosition(
+  current: WidgetInput['value'],
+  portId: WidgetInput['portId'],
+): boolean {
+  if (!(current instanceof Ast.Ast)) return false
   let port: Ast.Ast | undefined = current
   while (port != null && port.id !== portId) port = port.parent()
-  if (port == null) return `(${code})`
+  if (port == null) return false
   const parent = port.parent()
-  const bare =
+  return (
     parent == null ||
     parent instanceof Ast.Assignment ||
     parent instanceof Ast.ExpressionStatement ||
     parent instanceof Ast.BodyBlock ||
     parent instanceof Ast.Group ||
     parent instanceof Ast.Vector
-  return bare ? code : `(${code})`
+  )
 }
 
 /** The code of the input's value, without the parentheses around it: `(Date.new 2020 1 15)` is a date. */

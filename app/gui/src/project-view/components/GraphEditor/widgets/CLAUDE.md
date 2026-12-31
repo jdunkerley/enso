@@ -359,6 +359,14 @@ render only its own slot content. The icon is already on the row, drawn by
   long and one undo still removes node and import); `formatTypeForDrop` does
   both. The import goes in the node creation's edit.
 
+## A new choice keeps arguments
+
+Picking a dropdown choice keeps the arguments the new constructor or method also
+has, by parameter name (`WidgetSelection/keepArguments.ts`): the old one's
+positional arguments take their names from its definition, the choice's own
+arguments win, a value whose type cannot fit is dropped and one of unknown type
+is kept. The values are moved, not copied, so connections and metadata stay.
+
 ## Kind picker
 
 A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by

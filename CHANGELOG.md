@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [Choosing another option in a dropdown keeps the arguments the new option also
+  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
+  value, or the connection, you gave it.][NNNN]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -703,6 +706,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
