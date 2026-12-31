@@ -11,7 +11,6 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { CommandError } from '../childProcess/runCommand.js'
 import { foldCase, matchSpelling, spellingsOnDisk } from '../fileCase.js'
-import { renameWithRetry } from '../localMetadata/jsonFile.js'
 import type { VersioningConsent } from './consent.js'
 import { findGit, findRepoRoot, identityArgs, repositoryKey, runGit } from './git.js'
 export { VersioningConsent, type VersioningConsentOptions } from './consent.js'
@@ -238,12 +237,14 @@ async function removeFromIndex(
  * moved only if it is still there, so a commit the user makes meanwhile is never undone: the call
  * fails instead. The message is cleaned as `git commit -m` cleans it and the reflog reads as after
  * one; no hook runs and nothing is signed.
+ * @param beforeMove - runs last before `HEAD` moves; what it throws stops the commit.
  */
 async function commitStaged(
   repoRoot: string,
   pathspecs: readonly string[],
   paragraphs: readonly string[],
   entries: 'index' | 'none' = 'index',
+  beforeMove?: () => Promise<void>,
 ): Promise<string | null> {
   const run = (args: readonly string[], input?: string) =>
     runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
@@ -264,7 +265,7 @@ async function commitStaged(
     const tree = (await temporary(['write-tree'])).trim()
     if (parent != null && tree === (await run(['rev-parse', `${parent}^{tree}`])).trim())
       return null
-    return await commitTree(repoRoot, tree, parent, paragraphs)
+    return await commitTree(repoRoot, tree, parent, paragraphs, beforeMove)
   } finally {
     // A commit that was made must not be reported as failed over a temporary file.
     await fs
@@ -294,60 +295,6 @@ async function copyIndex(from: string, to: string): Promise<void> {
     await fs.utimes(to, atime, mtime)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-}
-
-/** A commit was made, and then the index could not be put in place. */
-class IndexNotUpdatedError extends Error {}
-
-/**
- * Replace the index with what `change` makes of a copy of it, holding git's own lock on the index
- * meanwhile, so that no other git writes it. `commit` runs once the new index is ready and before
- * it is put in place: nothing undoes a commit, so all that can fail comes before it, but for the
- * final rename, which throws an {@link IndexNotUpdatedError}.
- * @param change - given `run`, an {@link indexRunner} working on the copy.
- */
-async function replaceIndex<T>(
-  repoRoot: string,
-  change: (run: ReturnType<typeof indexRunner>) => Promise<void>,
-  commit: () => Promise<T>,
-): Promise<T> {
-  const index = await indexPath(repoRoot)
-  const lock = `${index}.lock`
-  try {
-    await (await fs.open(lock, 'wx')).close()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    throw new Error(indexLockedMessage(lock), { cause: error })
-  }
-  let installed = false
-  let directory: string | undefined
-  try {
-    directory = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-index-'))
-    const copy = path.join(directory, 'index')
-    await copyIndex(index, copy)
-    await change(indexRunner(repoRoot, { GIT_INDEX_FILE: copy }))
-    await copyIndex(copy, lock)
-    const result = await commit()
-    if (await exists(copy)) {
-      try {
-        await renameWithRetry(lock, index)
-        installed = true
-      } catch (error) {
-        throw new IndexNotUpdatedError(error instanceof Error ? error.message : String(error), {
-          cause: error,
-        })
-      }
-    }
-    return result
-  } finally {
-    // Once renamed, a lock of this name is someone else's.
-    if (!installed) await fs.rm(lock, { force: true })
-    if (directory != null) {
-      await fs
-        .rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-        .catch((error: unknown) => console.warn(`Failed to remove ${directory}:`, error))
-    }
   }
 }
 
@@ -1618,18 +1565,23 @@ export class LocalVersioning {
         `Moved ${path.basename(oldPath)} out of the repository`,
         `${MOVED_OUT_TRAILER}: ${relative}`,
       ]
+      // Nothing is recorded that the index could not then follow.
+      const id =
+        hasHead ?
+          await commitStaged(repoRoot, [literal(relative)], paragraphs, 'none', async () =>
+            assertIndexFree(await indexPath(repoRoot)),
+          )
+        : null
       // The files leave the index too, committed or not, or the user's next commit would hold them.
       try {
-        await replaceIndex(
-          repoRoot,
-          (index) => removeFromIndex(index, [literal(relative)]),
-          async () =>
-            hasHead ? commitStaged(repoRoot, [literal(relative)], paragraphs, 'none') : null,
-        )
+        await removeFromIndex(indexRunner(repoRoot), [literal(relative)])
       } catch (error) {
-        if (!(error instanceof IndexNotUpdatedError)) throw error
+        const reason =
+          lockMessage(error) ?? (error instanceof Error ? error.message : String(error))
         throw new Error(
-          `The move was recorded, but git could not update its index: ${error.message}`,
+          id == null ? reason : (
+            `The move was recorded, but git could not update its index: ${reason}`
+          ),
           { cause: error },
         )
       }
