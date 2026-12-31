@@ -195,6 +195,23 @@ final class JobExecutionEngine(
         )
       }
     }
+
+    /** Cancels a job unless it was asked for again since the abort; the check
+      * and the cancellation are one step.
+      *
+      * @return whether it was cancelled
+      */
+    private def cancelIfDue(cancellation: PendingCancellation): Boolean =
+      JobExecutionEngine.this.synchronized {
+        val due = isCancellationDue(cancellation)
+        if (due) {
+          val job = cancellation.job
+          // a test holds this thread here, between the two
+          logger.trace("Cancelling job {}.", job.id)
+          job.future.cancel(job.job.mayInterruptIfRunning)
+        }
+        due
+      }
   }
 
   /** Cancels a job now, or says how it is to be cancelled later. In the
@@ -229,21 +246,6 @@ final class JobExecutionEngine(
         cancellation.job.id,
         0L
       ) == cancellation.abort
-    }
-
-  /** Cancels a job unless it was asked for again since the abort; the check
-    * and the cancellation are one step.
-    *
-    * @return whether it was cancelled
-    */
-  private def cancelIfDue(cancellation: PendingCancellation): Boolean =
-    synchronized {
-      val due = isCancellationDue(cancellation)
-      if (due) {
-        val job = cancellation.job
-        job.future.cancel(job.job.mayInterruptIfRunning)
-      }
-      due
     }
 
   /** Forgets a cancellation that has been dealt with. */

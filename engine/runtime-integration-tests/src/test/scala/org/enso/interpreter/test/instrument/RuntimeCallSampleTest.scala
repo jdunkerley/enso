@@ -2594,6 +2594,9 @@ class RuntimeCallSampleTest
   private val schedulerLogger =
     "org.enso.interpreter.instrument.execution.JobExecutionEngine"
 
+  /** Logs what becomes of the jobs that are to be cancelled late. */
+  private val cancellationsLogger = s"$schedulerLogger.ForceJobCancellations"
+
   /** Runs `body` while `handle` gets every message a logger of the scheduler
     * logs, on the thread that logs it.
     */
@@ -2636,7 +2639,16 @@ class RuntimeCallSampleTest
   /** Sends a request that asks for a run, and waits until the scheduler has
     * decided what to do with it: queue it, or count on one that is queued.
     */
-  private def awaitRunRequested(payload: ApiRequest): Unit = {
+  private def awaitRunRequested(payload: ApiRequest): Unit =
+    awaitRunRequested(payload, _ => ())
+
+  /** @param sent runs once the request is sent; it gets a function that says
+    *             whether the scheduler has decided
+    */
+  private def awaitRunRequested(
+    payload: ApiRequest,
+    sent: (() => Boolean) => Unit
+  ): Unit = {
     val decided = new java.util.concurrent.CountDownLatch(1)
     onMessageOf(schedulerLogger) { message =>
       if (
@@ -2645,12 +2657,69 @@ class RuntimeCallSampleTest
       ) decided.countDown()
     } {
       context.send(Api.Request(UUID.randomUUID(), payload))
+      sent(() => decided.getCount == 0)
       decided.await(
         30,
         java.util.concurrent.TimeUnit.SECONDS
       ) shouldBe true
     }
   }
+
+  /** Runs `body` and waits until so many jobs have been cancelled late, and so
+    * many have not because they were asked for again.
+    */
+  private def awaitLateCancellations(cancelled: Int, spared: Int)(
+    body: => Unit
+  ): Unit = {
+    val cancellations = new java.util.concurrent.CountDownLatch(cancelled)
+    val spares        = new java.util.concurrent.CountDownLatch(spared)
+    onMessageOf(cancellationsLogger) { message =>
+      if (message.startsWith("Timeout is reached while")) {
+        cancellations.countDown()
+      } else if (message.startsWith("Not cancelling job")) {
+        spares.countDown()
+      }
+    } {
+      body
+      for (latch <- Seq(cancellations, spares)) {
+        latch.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+      }
+    }
+  }
+
+  /** Runs `body` while the first thread that logs a message of a late
+    * cancellation is held there.
+    *
+    * @param message what the message starts with
+    * @param body gets a function that waits until the thread is held, and one
+    *             that lets it go on
+    */
+  private def withLateCancellationHeld(message: String)(
+    body: (() => Unit, () => Unit) => Unit
+  ): Unit = {
+    val held     = new java.util.concurrent.CountDownLatch(1)
+    val released = new java.util.concurrent.CountDownLatch(1)
+    onMessageOf(cancellationsLogger) { logged =>
+      if (logged.startsWith(message)) {
+        held.countDown()
+        val _ = released.await(60, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    } {
+      try body(
+        () =>
+          held.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true,
+        () => released.countDown()
+      )
+      finally released.countDown()
+    }
+  }
+
+  /** Whether a thread waits for the scheduler's monitor. */
+  private def isSchedulerWaitedFor: Boolean =
+    Thread.getAllStackTraces.entrySet.stream.anyMatch { entry =>
+      entry.getKey.getState == Thread.State.BLOCKED &&
+      entry.getValue.headOption.exists(_.getClassName == schedulerLogger)
+    }
 
   /** Asks for a run of the shown function, by a visualization of an unknown
     * expression. During a Live run it waits in the queue: one job at a time.
@@ -2693,10 +2762,12 @@ class RuntimeCallSampleTest
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
     val received = duringLiveRun(program, contextId) {
-      queueRun(contextId)
-      enter(contextId, program)
-      leave(contextId)
-      Thread.sleep(3700)
+      // the run of the function that was left is cancelled, not that of `main`
+      awaitLateCancellations(cancelled = 1, spared = 1) {
+        queueRun(contextId)
+        enter(contextId, program)
+        leave(contextId)
+      }
     }(completions(contextId)(_) >= 2)
     // the Live run and the one of the pop
     completions(contextId)(received) shouldEqual 2
@@ -2706,31 +2777,32 @@ class RuntimeCallSampleTest
   withLateCancellationAfter(3000) {
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
-    val timedOut  = new java.util.concurrent.CountDownLatch(1)
-    val goesOn    = new java.util.concurrent.CountDownLatch(1)
-    // holds the thread that cancels between finding that a job took too long
-    // and cancelling it
-    onMessageOf(s"$schedulerLogger.ForceJobCancellations") { message =>
-      if (message.startsWith("Timeout is reached for job")) {
-        timedOut.countDown()
-        val _ = goesOn.await(20, java.util.concurrent.TimeUnit.SECONDS)
+    val received = duringLiveRun(program, contextId) {
+      // the first run of `main`, and that of the function that was left
+      awaitLateCancellations(cancelled = 2, spared = 0) {
+        // between the check that the job is still to be cancelled and the
+        // cancellation: the pop has to wait, or it would count on a job that
+        // is cancelled next
+        withLateCancellationHeld("Cancelling job") { (awaitHeld, release) =>
+          queueRun(contextId)
+          enter(contextId, program)
+          awaitHeld()
+          awaitRunRequested(
+            Api.PopContextRequest(contextId),
+            isDecided => {
+              val deadline = System.nanoTime() + 30000000000L
+              while (!isDecided() && !isSchedulerWaitedFor) {
+                if (System.nanoTime() > deadline) fail("The pop did not come")
+                Thread.sleep(5)
+              }
+              release()
+            }
+          )
+        }
       }
-    } {
-      val received = duringLiveRun(program, contextId) {
-        queueRun(contextId)
-        enter(contextId, program)
-        timedOut.await(
-          20,
-          java.util.concurrent.TimeUnit.SECONDS
-        ) shouldBe true
-        leave(contextId)
-        goesOn.countDown()
-        // the run of the function that was left is cancelled
-        Thread.sleep(3700)
-      }(completions(contextId)(_) >= 2)
-      // the Live run and the one of the pop
-      completions(contextId)(received) shouldEqual 2
-    }
+    }(completions(contextId)(_) >= 2)
+    // the Live run and the one of the pop
+    completions(contextId)(received) shouldEqual 2
   }
 
   it should "cancel a job that was needed again once it is aborted again" in
@@ -2738,11 +2810,14 @@ class RuntimeCallSampleTest
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
     val received = duringLiveRun(program, contextId) {
-      queueRun(contextId)
-      enter(contextId, program)
-      leave(contextId)
-      enter(contextId, program)
-      Thread.sleep(3700)
+      // the runs of `main` and of the function as first entered; the wait of
+      // the first abort finds that the job of `main` was asked for again
+      awaitLateCancellations(cancelled = 2, spared = 1) {
+        queueRun(contextId)
+        enter(contextId, program)
+        leave(contextId)
+        enter(contextId, program)
+      }
     }(completions(contextId)(_) >= 2)
     // the Live run and the one of the second push; not the one of `main`
     completions(contextId)(received) shouldEqual 2
@@ -2753,14 +2828,19 @@ class RuntimeCallSampleTest
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
     val received = duringLiveRun(program, contextId) {
-      queueRun(contextId)
-      enter(contextId, program)
-      leave(contextId)
-      Thread.sleep(3900)
-      enter(contextId, program)
-      // past the time of the first abort, not past that of the last
-      Thread.sleep(2700)
-    }(completions(contextId)(_) >= 2)
+      awaitLateCancellations(cancelled = 1, spared = 1) {
+        // the time of the first abort is over when the last one comes
+        withLateCancellationHeld("Timeout is reached for job") {
+          (awaitHeld, release) =>
+            queueRun(contextId)
+            enter(contextId, program)
+            leave(contextId)
+            awaitHeld()
+            enter(contextId, program)
+            release()
+        }
+      }
+    }(completions(contextId)(_) >= 3)
     // the Live run, the one of `main`, and the one of the second push
     completions(contextId)(received) shouldEqual 3
   }
@@ -2775,7 +2855,7 @@ class RuntimeCallSampleTest
     val vis       = UUID.randomUUID()
     val ended     = new java.util.concurrent.CountDownLatch(1)
     try {
-      onMessageOf(s"$schedulerLogger.ForceJobCancellations") { message =>
+      onMessageOf(cancellationsLogger) { message =>
         if (message.startsWith("Timeout is reached while")) ended.countDown()
       } {
         val received = duringLiveRun(program, contextId) {
