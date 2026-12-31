@@ -52,6 +52,32 @@ final class ThreadExecutors {
     return s;
   }
 
+  /* Note [Idle Guest Threads End]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * When a language is used for the first time in a context with more than one
+   * thread, Truffle waits until every thread in the context has passed a
+   * safepoint. A guest thread that waits for work passes none: it is parked in
+   * the queue of its pool, which cannot be told to poll one. So with several
+   * guest threads the first look-up of a Java class, as in the first
+   * `Runtime.sleep`, waited for an idle one for ever (#1111).
+   *
+   * So with several of them, one that has had nothing to do for a moment ends,
+   * and leaves the context; the pool starts another when there is work. With one
+   * guest thread, the default, no other thread runs guest code while it is
+   * idle, and it stays.
+   */
+  private static final Duration IDLE_GUEST_THREAD = Duration.ofMillis(100);
+
+  ScheduledExecutorService newGuestThreadPool(int cnt, String name) {
+    var s = new ScheduledThreadPoolExecutor(cnt, new Factory(name, false));
+    if (cnt > 1) {
+      s.setKeepAliveTime(IDLE_GUEST_THREAD.toMillis(), TimeUnit.MILLISECONDS);
+      s.allowCoreThreadTimeOut(true);
+    }
+    pools.put(s, name);
+    return s;
+  }
+
   /* Note [Closing Lets Safepoints Pass]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The thread that closes a context waits, in the context, for the guest

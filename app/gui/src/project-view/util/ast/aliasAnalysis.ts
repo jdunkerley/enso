@@ -227,6 +227,17 @@ export class AliasAnalyzer {
     }
   }
 
+  /**
+   * Binds a parameter of a function or lambda, in the current scope. Its default is read first, as
+   * the engine does: the parameter is visible only after it.
+   */
+  private processArgument(argument: RawAst.ArgumentDefinition): void {
+    this.processTree(argument.default?.expression)
+    this.withContext(Context.Pattern, () => {
+      this.processTree(argument.pattern)
+    })
+  }
+
   /** Method that processes a single AST node. */
   processTree(node?: RawAst.Tree): void {
     if (node == null) {
@@ -290,12 +301,13 @@ export class AliasAnalyzer {
           this.processTree(node.name)
         })
         this.withNewScopeOver(node, () => {
-          for (const argument of node.args) {
-            this.withContext(Context.Pattern, () => {
-              this.processTree(argument.pattern)
-            })
-            this.processTree(argument.default?.expression)
-          }
+          for (const argument of node.args) this.processArgument(argument)
+          this.processTree(node.body)
+        })
+        break
+      case RawAst.Tree.Type.Lambda:
+        this.withNewScopeOver(node, () => {
+          for (const argument of node.arguments) this.processArgument(argument)
           this.processTree(node.body)
         })
         break

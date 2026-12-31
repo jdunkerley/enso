@@ -439,6 +439,79 @@ describe('A file that another program changes while it is open', () => {
     )
   })
 
+  describe('and widget metadata', () => {
+    const a = '00000000-0000-4000-8000-00000000000a' as ExternalId
+    const b = '00000000-0000-4000-8000-00000000000b' as ExternalId
+    const code = program('a = 11', 'b = 22', 'end')
+    type Widgets = Record<ExternalId, Record<string, object>>
+    const file = (widget: Widgets | undefined, x = 0) =>
+      combineFileParts({
+        code,
+        idMapJson: JSON.stringify([
+          [{ index: { value: code.indexOf('11') }, size: { value: 2 } }, a],
+          [{ index: { value: code.indexOf('22') }, size: { value: 2 } }, b],
+        ]),
+        metadataJson: JSON.stringify({
+          ide: { node: { [a]: { position: { vector: [x, 0] } } }, ...(widget && { widget }) },
+        }),
+      })
+    const BEFORE: Widgets = {
+      [a]: { Rows: { open: true }, Table: { width: 5 } },
+      [b]: { Rows: {} },
+    }
+
+    /** A module with the widget metadata of `BEFORE`, saved. */
+    async function openWithWidgets() {
+      const { ls, gui, module } = await open(file(BEFORE))
+      await eventually(() => expect(ls.state.disk).toContain('snapshot'))
+      const node = (id: ExternalId) => {
+        let found: Ast.MutableAst | undefined
+        Ast.visitRecursive(module().root()!, (ast) => {
+          if (ast.externalId === id) found = module().getVersion(ast)
+        })
+        return found!
+      }
+      const widgets = (): Widgets =>
+        Object.fromEntries(
+          [a, b].map((id) => [id, Object.fromEntries(node(id).widgetsMetadata().entries())]),
+        )
+      expect(widgets()).toEqual(BEFORE)
+      return { ls, gui, node, widgets }
+    }
+
+    test('what the file does not have any more is gone', async () => {
+      const { ls, widgets } = await openWithWidgets()
+      ls.changeOutside(file({ [a]: { Table: { width: 7 } } }))
+      await eventually(() => expect(widgets()).toEqual({ [a]: { Table: { width: 7 } }, [b]: {} }))
+      ls.changeOutside(file({}))
+      await eventually(() => expect(widgets()).toEqual({ [a]: {}, [b]: {} }))
+    })
+
+    test('a file without any keeps it: an editor may have dropped the metadata', async () => {
+      const { ls, node, widgets } = await openWithWidgets()
+      ls.changeOutside(file(undefined, 90))
+      await eventually(() => expect(node(a).nodeMetadata.get('position')?.x).toBe(90))
+      expect(widgets()).toEqual(BEFORE)
+      ls.changeOutside(program('a = 12', 'b = 22', 'end'))
+      await eventually(() => expect(node(b).module.root()!.code()).toContain('a = 12'))
+      expect(widgets()).toEqual(BEFORE)
+    })
+
+    test('an edit that is not in the file yet stays', async () => {
+      const { ls, gui, node, widgets } = await openWithWidgets()
+      node(a).mutableWidgetsMetadata().set('Rows', { open: false })
+      node(b).mutableWidgetsMetadata().set('New', { x: 1 })
+      // The other program removes all, and the server takes that in before our edit arrives.
+      ls.changeOutsideUnseen(file({}))
+      gui.deliver()
+      ls.takeInNow()
+      await eventually(() => {
+        expect(ls.rejected).toHaveLength(1)
+        expect(widgets()).toEqual({ [a]: { Rows: { open: false } }, [b]: { New: { x: 1 } } })
+      })
+    })
+  })
+
   test('keeps a node where it was moved, and takes the file’s positions of the others', async () => {
     const a = '00000000-0000-4000-8000-00000000000a' as ExternalId
     const b = '00000000-0000-4000-8000-00000000000b' as ExternalId
