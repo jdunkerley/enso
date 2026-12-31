@@ -212,6 +212,19 @@ class CollaborativeBufferSpec
       t.open(t.client) shouldEqual "typed\noriginal\noutside"
     }
 
+    "let another client open it meanwhile" in withFile { t =>
+      t.edit(t.client, "typed\n")
+      t.writeOutside("original\noutside")
+      t.registry ! CloseFile(t.client.clientId, t.path)
+      val opening = TestProbe()
+      t.registry.tell(OpenFile(t.newClient(), t.path), opening.ref)
+      expectMsg(8.seconds, FileClosed)
+      t.confirmOpening()
+      opening.expectMsgPF(5.seconds) { case OpenFileResponse(Right(result)) =>
+        result.buffer.contents.toString shouldEqual "typed\noriginal\noutside"
+      }
+    }
+
     "keep both after a save on request and a second outside change" in withFile {
       t =>
         t.edit(t.client, "one\n")
@@ -375,15 +388,20 @@ class CollaborativeBufferSpec
         case OpenFileResponse(Right(result)) =>
           result.buffer.contents.toString
         case null =>
-          val request = runtime.fishForSpecificMessage(5.seconds) {
-            case Api.Request(Some(id), _: Api.OpenFileRequest) => id
-          }
-          runtime.reply(Api.Response(Some(request), Api.OpenFileResponse))
+          confirmOpening()
           expectMsgPF(5.seconds) { case OpenFileResponse(Right(result)) =>
             result.buffer.contents.toString
           }
         case other => fail(s"Unexpected answer to an open: $other")
       }
+    }
+
+    /** Answers a new buffer, as the runtime does. */
+    def confirmOpening(): Unit = {
+      val request = runtime.fishForSpecificMessage(5.seconds) {
+        case Api.Request(Some(id), _: Api.OpenFileRequest) => id
+      }
+      runtime.reply(Api.Response(Some(request), Api.OpenFileResponse))
     }
 
     /** Inserts `prefix` at the start of the file. */

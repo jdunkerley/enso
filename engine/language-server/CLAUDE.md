@@ -60,6 +60,18 @@ libraries and `Standard.Base` load without a download, keeping the project's own
 `libraries` overrides; it writes nothing (Note [Checking An Edition Switch]).
 The GUI then calls `editions/setParentEdition` and reopens.
 
+## Files changed by other programs
+
+An open file that another program changes is merged with the edits that are not
+saved yet; the runtime gets the merged text and the clients
+`text/fileModifiedOnDisk` (#1101; Note [Taking In An Outside Change] in
+`CollaborativeBuffer`, Note [Merging An Outside Change] in `OutsideChange`).
+Whether a file was changed is decided by its contents at that moment, never by a
+time or by the order of the watcher's events, and every write of a buffer goes
+through `WriteFileIfUnchanged`. The ydoc server has the same merge
+(`app/ydoc-server/src/outsideChange.ts`), tested with the same cases
+(`outside-change-cases.json`); its `realEngine.test.ts` tests the two together.
+
 ## Suggestions database snapshot
 
 `search/getSuggestionsDatabase` is answered only after the runtime has

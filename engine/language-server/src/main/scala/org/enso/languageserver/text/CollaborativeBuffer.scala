@@ -1,6 +1,14 @@
 package org.enso.languageserver.text
 
-import akka.actor.{Actor, ActorRef, Cancellable, Props, Stash, Status}
+import akka.actor.{
+  Actor,
+  ActorRef,
+  Cancellable,
+  PoisonPill,
+  Props,
+  Stash,
+  Status
+}
 import com.typesafe.scalalogging.LazyLogging
 import org.enso.languageserver.boot.TimingsConfig
 import org.enso.languageserver.capability.CapabilityProtocol._
@@ -1105,9 +1113,20 @@ class CollaborativeBuffer(
     takeInTimer.foreach(_.cancel())
     context.system.eventStream.publish(BufferClosed(bufferPath))
     // Before anyone hears that the file is closed: a client that opens it again
-    // at once must not be sent to this actor.
+    // at once must not be sent to this actor. The requests that came here before
+    // that go back to the registry, which opens the file anew for them.
     context.parent ! BufferStopped
-    context.stop(self)
+    unstashAll()
+    context.become(stopped)
+    self ! PoisonPill
+  }
+
+  private def stopped: Receive = {
+    case request @ (_: OpenFile | _: OpenBuffer | _: CloseFile | _: ApplyEdit |
+        _: ApplyExpressionValue | _: SaveFile | _: ReadCollaborativeBuffer |
+        _: AcquireCapability | _: ReleaseCapability) =>
+      context.parent.forward(request)
+    case _ =>
   }
 
 }

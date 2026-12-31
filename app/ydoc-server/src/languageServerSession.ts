@@ -878,10 +878,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * So `beforeChanges` keeps the module as it was before the change, and the GUI's updates are
    * applied to that copy as well (`updateForEarlierState`). If an update can be, the GUI had not seen
    * the change: an update that builds on it refers to items the copy does not have, and Yjs holds it
-   * back. What it did to
-   * the text of the copy is then merged with the text here, as with every other outside change, and
-   * the tree is corrected if merging it with Yjs gave another text. A correction is a change that
-   * the GUI has to get, too, so it leaves a copy of its own.
+   * back. What it did to the text of the copy is then merged with the text here, as with every other
+   * outside change, and the tree is corrected if merging it with Yjs gave another text. A correction
+   * is a change that the GUI has to get, too, so it leaves a copy of its own.
    *
    * What the edit that lost had written is deleted in the shared doc, which would forget it before
    * it even reports the update. While there are copies, it keeps what is deleted (`gcFilter`).

@@ -41,6 +41,8 @@ This server:
   state.
 - `src/languageServerSession.ts` — one session per open project; owns the LS
   JSON-RPC client.
+- `src/outsideChange.ts` — merges a change that another program made to a file
+  with edits that are not in the file yet.
 - `src/edits.ts` — translation between Yjs operations and LS `TextEdit`s (via
   `fast-diff`).
 - `src/serialization.ts` — binary ydoc wire format.
@@ -80,18 +82,37 @@ This server:
   whatever applying and writing an update throws. It keeps an update that was
   not applied, and `hasUnsentEdits` for one that was not written: the next edit
   and a flush try again, and a flush that cannot refuses. The end of a session
-  does not: an edit then makes the Language Server save as it closes the file,
-  and that save can go over a newer file (see `ModulePersistence.dispose`).
+  tries once more too, and waits up to `DISPOSE_DEADLINE_MS` for edits under
+  way.
 - **Edits can be concurrent with one person too.** `reload()` applies the text
   it reads to the session's own copy of the module, which does not have the
-  GUI's edits that arrive meanwhile. That text differs after another session's
-  edit, and after an edit that the Language Server refused (the file is closed
-  and opened again). A change on disk does not get here until #1101 is fixed:
-  the Language Server answers `file/read` from its own buffer, with the old
-  text. Merging two edits can leave the tree in a state that cannot be printed;
-  `MutableModule.applyUpdate` repairs it (Note [One Owner For Each Node] in
-  `ydoc-shared/src/ast/ownership.ts`), and the repair (origin `'treeRepair'`)
-  goes to the shared doc as the file's changes do.
+  GUI's edits that arrive meanwhile. That text differs after another program's
+  change of the file, after another session's edit, and after an edit that the
+  Language Server refused. Merging two edits can leave the tree in a state that
+  cannot be printed; `MutableModule.applyUpdate` repairs it (Note [One Owner For
+  Each Node] in `ydoc-shared/src/ast/ownership.ts`), and the repair (origin
+  `'treeRepair'`) goes to the shared doc as the file's changes do.
+- **A file that another program changes is merged, on both sides** (#1101). The
+  Language Server merges the change with its buffer and sends
+  `text/fileModifiedOnDisk`; `file/read` then gives the merged text, and an edit
+  of the version before is refused. This server reads the file again, merges
+  that with the edits the Language Server refused or never got, and sends them
+  once more (Note [A Rejected Edit Is Sent Again]). An edit that the GUI made
+  before the change reached it is concurrent with it, and Yjs keeps only one of
+  two concurrent edits of a block: such an edit is found and merged as text
+  (Note [Edits Made Before The GUI Got A Change]; #1079 is open for edits that
+  are concurrent for any other reason). The merge (`mergeOutsideChange`) is the
+  same as `OutsideChange.scala`'s, and both are tested with the cases in
+  `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
+  change them together.
+- **A stand-in for the Language Server must check versions and answer
+  `file/read` from its buffer**, as `textServer` in
+  `__tests__/outsideChange.test.ts` does; the one in
+  `languageServerSession.test.ts` does neither, which hid #1101.
+  `__tests__/realEngine.test.ts` runs a real engine and this server, changes
+  files outside and compares them with what both sides typed. It is skipped, in
+  CI too, unless `ENSO_TEST_ENGINE` names a built engine package: run it after a
+  change to the sync or to `CollaborativeBuffer`.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**
@@ -258,24 +279,24 @@ each module, `ModulePersistence.flush`:
 
 1. waits until the shared doc covers that state vector and delete set, which
    proves the GUI's last edit arrived over the module's own socket;
-2. waits until those edits reached the Language Server (`updateToApply` empty,
+2. waits until those edits reached the Language Server (`updatesToApply` empty,
    state `Synchronized`);
 3. checks the disk time: the file's `lastModifiedTime` must equal the one the
    session recorded after its last open, reload, `text/autoSave` or own save. A
    mismatch is checked again after `DISK_RECHECK_MS` (500 ms, or less near the
-   deadline), so an auto-save already on its way is not an outside change. Plain
-   `text/save` overwrites unconditionally, so without this check a flush could
-   overwrite an outside edit that the Language Server's own auto-save would have
-   declined;
+   deadline), so an auto-save already on its way is not an outside change. The
+   Language Server looks at the file as well, and refuses a `text/save` that
+   would go over an outside change (`FileModifiedOnDiskError`, 3005);
 4. waits for sync again (edits made during the check), reads `syncedVersion` and
    sends `text/save` in the same tick. The session holds the write lock and no
    edit of its own is then in flight, so the lock and version checks pass unless
    the Language Server's buffer changed by some other route.
 
-It refuses if the Language Server rejected one of the module's edits while it
-waited (`droppedEdits`): the module then reloads from disk and ends up
-`Synchronized` again, with the edit gone. Any refusal writes nothing, so the
-Language Server's pending auto-save stays in place. A `text/save` that fails is
-reported and tried once more after `SAVE_RETRY_MS` (6 s, the engine's auto-save
-delay), unless the module has moved on; one that times out is not retried, since
-it may still be carried out. Modules the session does not know are skipped.
+It refuses if one of the module's edits was given up while it waited
+(`droppedEdits`), after `MAX_REJECTIONS` rejections in a row: the module then
+takes over the file and ends up `Synchronized` again, with the edit gone. Any
+refusal writes nothing, so the Language Server's pending auto-save stays in
+place. A `text/save` that fails is reported and tried once more after
+`SAVE_RETRY_MS` (6 s, the engine's auto-save delay), unless the module has moved
+on; one that times out is not retried, since it may still be carried out.
+Modules the session does not know are skipped.
