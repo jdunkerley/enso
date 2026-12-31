@@ -40,7 +40,7 @@ class CollaborativeBufferSpec
   private val zioRuntime =
     new ExecutionContextRuntime(ExecutionContext.fromExecutor(threadPool))
   zioRuntime.init()
-  private val zioExec = ZioExec(zioRuntime)
+  private val zioExec    = ZioExec(zioRuntime)
   private val fileSystem = new FileSystem(LoggerFactory.getLogger(getClass))
 
   override def afterAll(): Unit = {
@@ -195,7 +195,9 @@ class CollaborativeBufferSpec
       JsonSession(id, controller.ref)
     }
 
-    def controller(client: JsonSession): TestProbe = controllers(client.clientId)
+    def controller(client: JsonSession): TestProbe = controllers(
+      client.clientId
+    )
 
     val client: JsonSession = newClient()
 
