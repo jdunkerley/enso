@@ -86,7 +86,9 @@ const {
   effectiveVisualization,
   effectiveVisualizationData,
   status,
+  isVisualizationShown,
   refreshing,
+  preprocessorArguments,
   updatePreprocessor,
   allVisualizations,
   currentVisualization,
@@ -98,6 +100,7 @@ const {
   selectedVis: toRef(props, 'currentType'),
   dataSource: toRef(props, 'dataSource'),
   typeinfo: toRef(props, 'typeinfo'),
+  shown: toRef(props, 'show'),
 })
 
 // ===========
@@ -276,11 +279,11 @@ const nodeType = computed(() => props.typeinfo?.primaryType ?? undefined)
  * The visualization's custom element is made anew for each visualization component: the CSS of a
  * component stays in the shadow root it was mounted in, so a reused element would keep the rules of
  * a visualization it no longer shows (or of the version before a recompile). The loading and error
- * views come and go with every preprocessor change and are not a reason to start over, so the key
- * is that of the last real visualization shown.
+ * views come and go and are not a reason to start over, so the key is that of the last visualization
+ * shown.
  */
 const hostKey = computed<number | undefined>((previous) =>
-  hostKeyFor(status.value, effectiveVisualization.value, previous),
+  hostKeyFor(isVisualizationShown.value, effectiveVisualization.value, previous),
 )
 // Use proxy object instead of computed to keep granular reactive updates across the `params` prop fields.
 const visParams: VisualizationHostParams = proxyRefs({
@@ -288,6 +291,7 @@ const visParams: VisualizationHostParams = proxyRefs({
   data: effectiveVisualizationData,
   size: contentElementSize,
   nodeType,
+  preprocessorArguments,
   executeExpression,
 })
 </script>

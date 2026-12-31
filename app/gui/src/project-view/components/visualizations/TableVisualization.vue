@@ -96,8 +96,8 @@ export function computeBottomStatusBar(
 const props = defineProps<{ data: unknown }>()
 const config = useVisualizationConfig()
 
-// The limit of `defaultPreprocessor`: the data the table opens with was asked for with it.
-const rowLimit = ref(DEFAULT_ROW_LIMIT)
+// The limit the data was asked for with: the default, or one chosen before the table was hidden.
+const rowLimit = ref(Number(config.preprocessorArguments[0]) || DEFAULT_ROW_LIMIT)
 const rowCount = ref(0)
 const filteredRowCount = ref<number | null>(null)
 const showRowCount = ref(true)
@@ -218,12 +218,14 @@ const selectableRowLimits = computed(() => {
   return defaults
 })
 
-function setRowLimit(newRowLimit: number) {
-  if (newRowLimit !== rowLimit.value) {
+const chosenRowLimit = computed({
+  get: () => rowLimit.value,
+  set: (newRowLimit) => {
+    if (newRowLimit === rowLimit.value) return
     rowLimit.value = newRowLimit
     awaitingRowLimit = true
-  }
-}
+  },
+})
 /** Whether another limit was chosen and its rows have not come. */
 let awaitingRowLimit = false
 /** Whether the rows shown are more or fewer of those shown before, not another value of the node. */
@@ -624,10 +626,7 @@ config.setToolbar(
          twice. The bottom bar also replaces the row-limit selector. -->
     <template v-if="!bottomStatusBar">
       <div class="table-visualization-status-bar">
-        <select
-          v-if="isRowCountSelectorVisible"
-          @change="setRowLimit(Number(($event.target as HTMLOptionElement).value))"
-        >
+        <select v-if="isRowCountSelectorVisible" v-model="chosenRowLimit">
           <option
             v-for="limit in selectableRowLimits"
             :key="limit"

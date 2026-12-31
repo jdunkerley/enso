@@ -8,6 +8,7 @@
 import { expect, test, type Page } from 'integration-test/base'
 import {
   answerVisualization,
+  failVisualization,
   visualizationRequestMark,
   visualizationRequestsSince,
 } from 'integration-test/mock/lsHandler'
@@ -140,6 +141,19 @@ test('another row limit keeps the table, its state and its rows until the new on
   await expect(table).toContainText('row 2499 of 2500')
 })
 
+test('another row limit keeps the sort', async ({ editorPage, page }) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  const column = table.getByRole('columnheader').nth(1)
+  await column.click()
+  await expect(column).toHaveAttribute('aria-sort', 'ascending')
+  await column.click()
+  await expect(column).toHaveAttribute('aria-sort', 'descending')
+  await limit.selectOption('2500')
+  await expect(table).toContainText('of 2500')
+  await expect(column).toHaveAttribute('aria-sort', 'descending')
+})
+
 test('of two row limits chosen in a row, the last one is shown, whenever the answers come', async ({
   editorPage,
   page,
@@ -162,6 +176,63 @@ test('of two row limits chosen in a row, the last one is shown, whenever the ans
   await expect(limit).toHaveValue('5000')
   await settle(page)
   expect(visualizationRequestsSince(mark, TABLE)).toEqual([['2500'], ['5000']])
+})
+
+/** Hide the visualization of the node `aggregated`, or show it. */
+const toggle = (page: Page) =>
+  locate.toggleVisualizationButton(locate.graphNodeByBinding(page, 'aggregated')).click()
+
+test('the chosen row limit is still there when the table is shown again, or its node recovers', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  await limit.selectOption('2500')
+  await expect(table).toContainText('row 0 of 2500')
+  const mark = visualizationRequestMark()
+
+  await toggle(page)
+  await expect(table).toBeHidden()
+  await toggle(page)
+  await expect(table).toContainText('row 0 of 2500')
+  await expect(limit).toHaveValue('2500')
+
+  // The node fails when it is computed again, and is then put right.
+  failVisualization(TABLE, 'The node failed.')
+  await expect(locate.anyVisualization(page)).toContainText('The node failed.')
+  answerVisualization(TABLE, ([limit]) => rowsFor(Number(limit)), 'all')
+  await expect(table).toContainText('row 0 of 2500')
+  await expect(limit).toHaveValue('2500')
+  await settle(page)
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([])
+})
+
+test('a row limit that failed is not asked for again when the table is shown again', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const { table, limit } = await openTable(page)
+  answerVisualization(TABLE, ([limit]) => {
+    if (limit !== '1000') throw new Error('Too many rows.')
+    return rowsFor(1000)
+  })
+  const mark = visualizationRequestMark()
+  await limit.selectOption('5000')
+  await expect(locate.anyVisualization(page)).toContainText('Too many rows.')
+  await settle(page)
+  // It stays on screen: nothing else is asked for until the user does something.
+  await expect(locate.anyVisualization(page)).toContainText('Too many rows.')
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([['5000']])
+
+  await toggle(page)
+  await expect(locate.anyVisualization(page)).toBeHidden()
+  await toggle(page)
+  await expect(table).toContainText('row 0 of 1000')
+  await expect(limit).toHaveValue('1000')
+  await settle(page)
+  expect(visualizationRequestsSince(mark, TABLE)).toEqual([['5000'], ['1000']])
 })
 
 test('an error with the new row limit is shown', async ({ editorPage, page }) => {

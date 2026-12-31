@@ -12,6 +12,12 @@ export interface VisualizationConfig {
   readonly nodeType: ProjectPath | undefined
   /** The size of the area available for the visualization to draw its content. */
   readonly size: Vec2
+  /**
+   * The arguments of the preprocessor (see `setPreprocessor`) the data was asked for with. A
+   * visualization that lets the user choose them starts from these: it is mounted again when it is
+   * hidden and shown, and when its node fails and recovers.
+   */
+  readonly preprocessorArguments: readonly string[]
   /** Create graph nodes. */
   createNodes: (...options: NodeCreationOptions[]) => void
   /** Set the preprocessor that prepares the visualization data on the backend. */

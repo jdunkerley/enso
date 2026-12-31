@@ -1518,13 +1518,30 @@ const visualizationAnswers = new Map<string, VisualizationAnswer>()
 /**
  * Test entry point: answer the requests for `preprocessor` by their arguments, from now until the
  * test ends. `undefined` leaves a request waiting (it is asked again when another answer is set);
- * an error that is thrown is the visualization's failure.
+ * an error that is thrown is the visualization's failure. With `all`, the requests answered before
+ * are answered again too, as when the node is computed again.
  */
-export function answerVisualization(preprocessor: string, answer: VisualizationAnswer) {
+export function answerVisualization(
+  preprocessor: string,
+  answer: VisualizationAnswer,
+  which: 'waiting' | 'all' = 'waiting',
+) {
   visualizationAnswers.set(preprocessor, answer)
   for (const slots of visSlotsMaps)
-    for (const [, slot] of slots.entries())
-      if (slot.get(VIS_SLOT_FIELDS.status) === 'pending') maybeRespondToSlot(slot)
+    for (const [, slot] of slots.entries()) {
+      const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
+      if (request == null || slotPreprocessorKey(request) !== preprocessor) continue
+      if (which === 'all' || slot.get(VIS_SLOT_FIELDS.status) === 'pending')
+        maybeRespondToSlot(slot)
+    }
+}
+
+/** Test entry point: every visualization with `preprocessor` fails, as when its node does. */
+export function failVisualization(preprocessor: string, message: string) {
+  const fail = () => {
+    throw new Error(message)
+  }
+  answerVisualization(preprocessor, fail, 'all')
 }
 
 /** Answer the slot as {@link answerVisualization} says; whether it says anything of it. */

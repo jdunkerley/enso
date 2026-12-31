@@ -514,7 +514,8 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   lambdas stay `pending`, and the whole set is sent again (500 ms, doubling up
   to 30 s). Every visualization of a body expression (the node's, its
   default-visualization query, widget queries, the text of a dataflow error) is
-  keyed in one place, `useVisualizationData` in `project.ts`
+  keyed in one place, `useVisualizationId` in `project.ts`, which
+  `useVisualizationData` and `useLatestVisualizationData` both use
   (`keyedConfiguration`): it asks for data only once its frame is sampled, and
   its configuration carries a `sampleKey` (`GraphDb.frameSampleKey`,
   `lambda:selectedAt`, where `selectedAt` is the revision at which the frame's
@@ -528,7 +529,12 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   read directly only by `GraphDb` itself, by the project's own `dataflowErrors`
   (for the expressions it reports), by the one-shot query frame choice (body
   expressions are excluded: there is no frame to run in) and by
-  `stackItemToMethodName` (entered nodes are top-level).
+  `stackItemToMethodName` (entered nodes are top-level). **Showing or reading a
+  visualization's data:** `useLatestVisualizationData` keeps the data,
+  `pending`, while the same is asked with other arguments. It is for showing it
+  only (the visualization panel). Everything else asks `useVisualizationData`,
+  which has none until its own question is answered: a widget query must tell
+  its answer from the one before, also when the two are equal (#1099).
 - **Frame geometry** (`frameLayout.ts`, decided with the owner): the open node
   **spans the frame**. `GraphNode` gives the node the frame's width (its left,
   top and right edges are the frame's; the frame's top corners have the node's
