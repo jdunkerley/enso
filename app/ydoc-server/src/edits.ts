@@ -279,6 +279,46 @@ export function applyNodeMetadataFromFile(
     metadata.set('argumentRows', meta.argumentRows)
 }
 
+/** The widget metadata of a file, by the external ids of the expressions it belongs to. */
+type FileWidgets = fileFormat.IdeMetadata['widget']
+
+/**
+ * Update the widget metadata of all of `root` from its file representation. What the file does not
+ * have any more is removed, unless it does not say what it has (it has no metadata section, say, as
+ * an editor may have dropped it).
+ *
+ * After a merge, `common` is the file's metadata before the change: only what differs from it is
+ * applied, and what was edited here since then stays.
+ */
+export function applyWidgetMetadataFromFile(
+  root: Ast.MutableAst,
+  astOf: (id: ExternalId) => Ast.Ast | undefined,
+  file: FileWidgets,
+  common?: { readonly widget?: FileWidgets },
+) {
+  if (file == null) return
+  const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const isChanged = (id: string, key: string) =>
+    !common || !isSame(file[id]?.[key], common.widget?.[id]?.[key])
+  for (const [id, widgets] of Object.entries(file)) {
+    const ast = astOf(id as ExternalId)
+    if (!ast) continue
+    const metadata = root.module.getVersion(ast).mutableWidgetsMetadata()
+    for (const [key, widget] of Object.entries(widgets))
+      if (isChanged(id, key) && !isSame(metadata.get(key), widget)) metadata.set(key, widget)
+  }
+  Ast.visitRecursive(root, (ast) => {
+    const id = ast.externalId
+    const gone = [...ast.widgetsMetadata()].filter(
+      ([key, widget]) =>
+        file[id]?.[key] === undefined && (!common || isSame(widget, common.widget?.[id]?.[key])),
+    )
+    if (gone.length === 0) return
+    const metadata = root.module.getVersion(ast).mutableWidgetsMetadata()
+    for (const [key] of gone) metadata.delete(key)
+  })
+}
+
 function copyFrameSize(
   size: Ast.DeepReadonly<{ width: number; height: number }> | undefined,
 ): { width: number; height: number } | undefined {

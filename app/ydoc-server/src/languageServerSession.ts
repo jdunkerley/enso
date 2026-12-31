@@ -47,6 +47,7 @@ import {
   applyDiffAsTextEdits,
   applyDocumentUpdates,
   applyNodeMetadataFromFile,
+  applyWidgetMetadataFromFile,
   getIdMapToPersist,
   prettyPrintDiff,
 } from './edits'
@@ -1017,7 +1018,6 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       const { code, idMapJson, metadataJson } = contentsReceived
       const metadata = fileFormat.tryParseMetadataOrFallback(metadataJson)
       const nodeMeta = Object.entries(metadata.ide.node)
-      const widgetMeta = Object.entries(metadata.ide.widget ?? {})
 
       let parsedSpans
       let parsedIdMap
@@ -1090,7 +1090,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         (code !== this.syncedCode ||
           idMapJson !== this.syncedIdMap ||
           metadataJson !== this.syncedMetaJson) &&
-        (nodeMeta.length !== 0 || widgetMeta.length !== 0)
+        (nodeMeta.length !== 0 || metadata.ide.widget != null)
       ) {
         const externalIdToAst = new Map<ExternalId, Ast.Ast>()
         Ast.visitRecursive(astRoot, (ast) => {
@@ -1112,18 +1112,12 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
           const metadata = syncModule.getVersion(ast).mutableNodeMetadata()
           applyNodeMetadataFromFile(metadata, meta)
         }
-        for (const [id, meta] of widgetMeta) {
-          if (typeof id !== 'string' || !isNew(meta, commonMeta?.widget?.[id])) continue
-          const ast = externalIdToAst.get(id as ExternalId)
-          if (!ast) {
-            missing.add(id)
-            continue
-          }
-          const widgetsMetadata = syncModule.getVersion(ast).mutableWidgetsMetadata()
-          for (const [widgetKey, widgetMeta] of Object.entries(meta)) {
-            widgetsMetadata.set(widgetKey, widgetMeta)
-          }
-        }
+        applyWidgetMetadataFromFile(
+          syncModule.getVersion(astRoot),
+          (id) => externalIdToAst.get(id),
+          metadata.ide.widget,
+          commonMeta,
+        )
       }
 
       this.syncedCode = code
