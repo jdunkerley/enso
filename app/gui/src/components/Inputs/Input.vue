@@ -34,7 +34,6 @@ const props = withDefaults(
     description?: string | undefined
     /** An explanation behind an (i) beside the label. */
     help?: string | undefined
-    contextualHelp?: string | undefined
     placeholder?: string | undefined
     icon?: IconName | undefined
     defaultValue?: unknown
@@ -120,7 +119,6 @@ const describedBy = computed(
     :form="field.form"
     :label="label"
     :help="help"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :isHidden="hidden"
@@ -131,7 +129,6 @@ const describedBy = computed(
     :testId="testId"
     :class="fieldClass"
   >
-    <template v-if="$slots.contextualHelp" #contextualHelp><slot name="contextualHelp" /></template>
     <BasicInput
       ref="basicInput"
       v-bind="help != null ? { ...$attrs, id: field.ids.controlId } : $attrs"

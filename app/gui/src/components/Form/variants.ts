@@ -31,7 +31,6 @@ export const FIELD_STYLES = tv({
   },
   slots: {
     fieldContent: 'contents',
-    contextualHelp: '',
     labelContainer: 'flex gap-1 items-center',
     label: TEXT_STYLE({ variant: 'body' }),
     content: 'flex flex-col items-start w-full',
