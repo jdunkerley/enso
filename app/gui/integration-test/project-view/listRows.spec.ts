@@ -1,5 +1,5 @@
 /** @file Longer lists (#880): cut on one line, in rows in an open node, and in a pop-up elsewhere. */
-import { axeBuilder } from 'integration-test/accessibility'
+import { axeBuilder, waitForAnimationsToSettle } from 'integration-test/accessibility'
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
@@ -381,8 +381,10 @@ test.describe('The pop-up', () => {
     // The keys of the graph are not for it: this would delete the node.
     await page.keyboard.press('Delete')
     await expect(node).toHaveCount(1)
-    const rules = async (selector: string) =>
-      (await axeBuilder(page).include(selector).analyze()).violations.map(({ id }) => id)
+    const rules = async (selector: string) => {
+      await waitForAnimationsToSettle(page)
+      return (await axeBuilder(page).include(selector).analyze()).violations.map(({ id }) => id)
+    }
     // What a list on one line has too.
     const known = await rules('.GraphNode .WidgetTreeRoot .WidgetVector')
     expect((await rules('[data-testid="list-popup"]')).filter((id) => !known.includes(id))).toEqual(
@@ -519,7 +521,7 @@ main =
     ['many'],
   )
 
-  test('has 200 rows; the last line opens the pop-up at the others, which draws them by 200', async ({
+  test('has 200 rows; the last line opens the pop-up at the others, a page at a time', async ({
     page,
     editorPage,
   }) => {
@@ -536,17 +538,17 @@ main =
     await expect
       .poll(async () => Math.abs((await edgeEnds(page, node))[0]!.y - (line.y + 12)))
       .toBeLessThan(1)
-    await more.evaluate((el) => (el as HTMLElement).click())
+    // Bring it into sight, to press it and the pop-up's buttons as a user does.
+    await actions.scrollGraphTo(page, more, 800)
+    await more.click()
     const popup = popupOf(page)
-    await expect(rowsOf(popup)).toHaveCount(400)
-    // (The pop-up is out of the window: the node is some 6,000 px high.)
-    const top = (await box(popup.locator('.DraggableList'))).y
-    await expect
-      .poll(async () => Math.abs((await box(rowsOf(popup).nth(200))).y - top))
-      .toBeLessThan(2)
-    const showMore = popup.getByRole('button', { name: 'Show 50 more' })
-    await showMore.evaluate((el) => (el as HTMLElement).click())
-    await expect(rowsOf(popup)).toHaveCount(450)
+    const numbers = popup.locator('.number')
+    await expect(rowsOf(popup)).toHaveCount(200)
+    await expect(numbers.first()).toHaveText('201')
+    await expect(rowsOf(popup).first()).toBeInViewport()
+    await popup.getByRole('button', { name: 'Show 50 more' }).click()
+    await expect(rowsOf(popup)).toHaveCount(50)
+    await expect(numbers.last()).toHaveText('450')
     await expect(popup.getByRole('button', { name: /more/ })).toHaveCount(0)
     await expect(rowsOf(list)).toHaveCount(200)
   })

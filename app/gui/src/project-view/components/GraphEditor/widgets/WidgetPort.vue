@@ -229,3 +229,20 @@ export const widgetDefinition = defineWidget(
   background: rgba(128, 255, 0, 0.1);
 }
 </style>
+<!-- Not scoped: the elements are other widgets'. -->
+<style>
+/*
+ * The areas of `useGraphHover`: for a port they stand for, or taking no edge. As a port's hover area
+ * above, each lies over those of the ports around it and under those of the ports in it.
+ */
+.GraphEditor.draggingEdge :is([data-port-area], [data-refuses-edges])::before {
+  pointer-events: all;
+  content: '';
+  position: absolute;
+  display: block;
+  inset: var(--widget-port-drag-inset) 0;
+}
+.GraphEditor.draggingEdge [data-port-area] {
+  position: relative;
+}
+</style>

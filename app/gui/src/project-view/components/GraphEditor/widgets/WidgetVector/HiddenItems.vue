@@ -4,15 +4,20 @@
  * items end here (see `hiddenItems.ts`). In rows it is a line of its own, a button that opens the
  * pop-up at the first of them.
  */
-import { useGraphStore } from '$/components/WithCurrentProject.vue'
+import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { PortViewInstance } from '$/providers/openedProjects/graph'
 import { hiddenItemsPort } from '$/providers/openedProjects/graph/hiddenItems'
-import type { UpdateHandler } from '$/providers/openedProjects/widgetRegistry'
+import type {
+  HandledUpdate,
+  UpdateHandler,
+  WidgetUpdate,
+} from '$/providers/openedProjects/widgetRegistry'
+import { removeUndrawnArgument } from '@/components/GraphEditor/widgets/WidgetFunction/removeArgument'
 import { usePortRect } from '@/composables/portRect'
 import { ARGUMENT_ROW_ATTRIBUTE, injectArgumentRow, injectCallRows } from '@/providers/argumentRow'
 import { injectListPopup } from '@/providers/listPopup'
 import { injectWidgetTree } from '@/providers/widgetTree'
-import type { Ast } from '@/util/ast'
+import { Ast } from '@/util/ast'
 import { computed, ref, useTemplateRef, watchEffect } from 'vue'
 
 const { list, count, updateCallback, asRow } = defineProps<{
@@ -24,7 +29,7 @@ const { list, count, updateCallback, asRow } = defineProps<{
 }>()
 const emit = defineEmits<{ open: [button: HTMLElement] }>()
 
-const graph = useGraphStore()
+const { graph, module } = useCurrentProject()
 const tree = injectWidgetTree()
 const element = useTemplateRef<HTMLElement>('element')
 const rect = usePortRect(element)
@@ -39,14 +44,30 @@ const row = computed(() =>
 const text = computed(() => `… +${count}`)
 const label = computed(() => (count === 1 ? '1 more item' : `${count} more items`))
 
+/** Disconnecting an argument of an item's call removes it, as the call's own widget does. */
+function onUpdate(update: WidgetUpdate): HandledUpdate {
+  const { edit, portUpdate, directInteraction } = update
+  if (!portUpdate || !('value' in portUpdate) || portUpdate.value !== undefined)
+    return updateCallback(update)
+  if (!edit) return module.value.edit((edit) => onUpdate({ ...update, edit }))
+  const { origin } = portUpdate
+  const argument = Ast.isAstId(origin) ? edit.tryGet(origin) : undefined
+  const removed = argument && removeUndrawnArgument(edit, argument, graph.value.db)
+  if (!removed) return updateCallback(update)
+  return removed.ok ?
+      updateCallback({ edit, portUpdate: removed.value, directInteraction })
+    : removed
+}
+
 watchEffect(
   (onCleanup) => {
     const { externalId } = tree
-    if (isInPopup || externalId == null || !graph.db.isNodeId(externalId)) return
+    if (isInPopup || externalId == null || !graph.value.db.isNodeId(externalId)) return
     const id = port.value
-    const instance = new PortViewInstance(rect, ref(undefined), externalId, updateCallback, row)
-    graph.addPortInstance(id, instance)
-    onCleanup(() => graph.removePortInstance(id, instance))
+    const instance = new PortViewInstance(rect, ref(undefined), externalId, onUpdate, row)
+    const store = graph.value
+    store.addPortInstance(id, instance)
+    onCleanup(() => store.removePortInstance(id, instance))
   },
   { flush: 'post' },
 )

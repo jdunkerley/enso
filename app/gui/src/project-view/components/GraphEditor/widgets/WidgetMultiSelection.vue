@@ -17,6 +17,7 @@ import {
   useExpressionTags,
   useTagEntries,
 } from '@/components/GraphEditor/widgets/WidgetSelection/tags'
+import { insertItems } from '@/components/GraphEditor/widgets/WidgetVector/listItems'
 import { unrefElement } from '@/composables/events'
 import { provideSelectionArrow } from '@/providers/selectionArrow'
 import { useRowAnchor } from '@/providers/argumentRow'
@@ -128,7 +129,7 @@ function toggleVectorValue(vector: Ast.MutableVector, value: string, previousSta
   if (previousState) {
     vector.keep((ast) => ast.code() !== value)
   } else {
-    vector.push(Ast.parseExpression(value, vector.module)!)
+    insertItems(vector, [Ast.parseExpression(value, vector.module)!])
   }
 }
 

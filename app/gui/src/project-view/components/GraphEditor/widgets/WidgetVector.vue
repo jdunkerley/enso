@@ -29,7 +29,13 @@ import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/
 import HiddenItems from '@/components/GraphEditor/widgets/WidgetVector/HiddenItems.vue'
 import ListPopup from '@/components/GraphEditor/widgets/WidgetVector/ListPopup.vue'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
+import {
+  insertItems,
+  moveItem,
+  removeItem,
+} from '@/components/GraphEditor/widgets/WidgetVector/listItems'
 import DraggableList from '@/components/widgets/DraggableList.vue'
+import { PORT_AREA_ATTRIBUTE, REFUSES_EDGES_ATTRIBUTE } from '@/composables/selection'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import {
   injectArgumentRow,
@@ -131,22 +137,22 @@ function handleAddItem() {
   doEdit((ast, edit) => {
     // The kind's imports, as switching to that kind in the picker adds them.
     addKindImports(edit, defaultItemKind.value)
-    ast.push(defaultItem.value)
+    insertItems(ast, [defaultItem.value])
   })
 }
 
 function handleRemove(index: number) {
-  doEdit((ast) => ast.splice(index, 1))
+  doEdit((ast) => removeItem(ast, index))
 }
 
 function handleReorder(oldIndex: number, newIndex: number) {
-  doEdit((ast) => ast.move(oldIndex, newIndex))
+  doEdit((ast) => moveItem(ast, oldIndex, newIndex))
 }
 
 function handleDropInsert(index: number, payload: string) {
   const expr = Ast.deserializeExpression(payload)
   if (!expr) return
-  doEdit((ast) => ast.splice(index, 0, expr))
+  doEdit((ast) => insertItems(ast, [expr], index))
 }
 
 const value = computed({
@@ -314,7 +320,10 @@ const opensInNode = computed(
     (heldInRows.value ||
       (outermost.value && nodeId.value != null && graph.value.canOpenRows(nodeId.value))),
 )
-const arrowFocus = useArrowFocus(root, 'toggle-list')
+const arrowFocus = useArrowFocus(
+  root,
+  ':scope > [data-testid="toggle-list"], :scope > .head [data-testid="toggle-list"]',
+)
 const keepsArrow = arrowFocus.keepsArrow
 /** On one line it shows on a selected node, and always where it is the way to what is not drawn. */
 const showArrow = computed(
@@ -341,7 +350,7 @@ function pressArrow() {
       if (outermost.value) graph.value.setArgumentRows([id], open)
       else graph.value.setCallRows(id, listId, open)
     })
-  } else if (popup.value) popupComponent.value?.end()
+  } else if (popup.value) popupComponent.value?.dismiss()
   else openPopup(root.value)
 }
 
@@ -350,16 +359,41 @@ const popup = shallowRef<{ anchor: HTMLElement; startAt: number; byKeyboard: boo
 const popupComponent = useTemplateRef('popupComponent')
 // Its items are in rows now, or on one line (another client, or an undo, did it).
 watch(rows, () => popupComponent.value?.end())
+// The count it hangs from is gone with the last item that was not drawn.
+watch(
+  () => value.value.length,
+  () => {
+    if (popup.value?.anchor.isConnected === false && root.value)
+      popup.value = { ...popup.value, anchor: root.value }
+  },
+  { flush: 'post' },
+)
 function openPopup(anchor: HTMLElement | null, startAt = 0) {
   if (!anchor) return
   const byKeyboard = anchor.contains(document.activeElement)
   popup.value = { anchor, startAt, byKeyboard }
 }
-function closePopup(hadFocus: boolean) {
-  const byKeyboard = popup.value?.byKeyboard
+/** `dismissed`: from the keyboard or with the arrow, not by a press or an action elsewhere. */
+function closePopup(dismissed: boolean) {
+  const closed = popup.value
   popup.value = undefined
-  if (hadFocus && byKeyboard) void nextTick(arrowFocus.focusArrow)
+  if (!dismissed || !closed?.byKeyboard) return
+  // Back to what opened it: the count, or the arrow.
+  void nextTick(() => {
+    if (closed.anchor !== root.value && closed.anchor.isConnected)
+      closed.anchor.focus({ preventScroll: true })
+    else arrowFocus.focusArrow()
+  })
 }
+
+/**
+ * An edge over the list is for the item it is over, or for none: dropped on the count or a button, it
+ * would replace all the items. An empty list has none to lose, and nothing else to take the edge.
+ */
+const edgeAttributes = computed(() =>
+  value.value.length > 0 ? { [REFUSES_EDGES_ATTRIBUTE]: '' } : {},
+)
+const itemAttributes = (item: Ast.Ast) => ({ [PORT_AREA_ATTRIBUTE]: item.id })
 </script>
 
 <script lang="ts">
@@ -387,6 +421,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     class="WidgetVector"
     :class="{ widgetParent: !rows, listRows: rows, outermost }"
     data-testid="list"
+    v-bind="edgeAttributes"
   >
     <template v-if="rows">
       <div class="head" @click.stop>
@@ -407,7 +442,7 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         :items="value"
         :limit="MAX_ITEM_ROWS"
         :showHandles="tree.showDetails"
-        :refusesDrops="popup != null"
+        :noDragging="popup != null"
         @addItem="handleAddItem"
         @remove="handleRemove"
         @reorder="handleReorder"
@@ -436,7 +471,8 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
         axis="x"
         :showHandles="tree.showDetails"
         :keepHandlesRoom="argumentRow?.row.value != null"
-        :refusesDrops="popup != null"
+        :noDragging="popup != null"
+        :itemAttributes="itemAttributes"
         :getKey="(ast) => ast.id"
         dragMimeType="application/x-enso-ast-node"
         :toPlainText="Ast.serializeExpression"
@@ -495,6 +531,10 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
   </div>
 </template>
 <style scoped>
+.WidgetVector {
+  position: relative;
+}
+
 .token {
   opacity: 0.33;
   user-select: none;
@@ -502,7 +542,6 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
 
 /* In rows: the brackets and the count, then a line for each item behind a thin line. */
 .listRows {
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;

@@ -45,8 +45,10 @@ const props = defineProps<{
   horizontalScroll?: boolean
   /** Without the button that adds an item: something else beside the list does. */
   noAddButton?: boolean
-  /** Take no drops: the same items are drawn in another list, which does. */
-  refusesDrops?: boolean
+  /** Nothing is dragged from or to here: the same items are drawn in another list, which is used. */
+  noDragging?: boolean
+  /** Attributes of the element that holds all of an item: its handle, its content and its button. */
+  itemAttributes?: (item: T) => Record<string, string | undefined>
 }>()
 const emit = defineEmits<{
   addItem: []
@@ -83,7 +85,8 @@ function decodeMetadataFromMime(mime: string): DropMetadata | undefined {
   return JSON.parse(data)
 }
 
-const draggedIndex = ref<number>()
+/** The key of the item being dragged: the list may change under the drag, by another client's edit. */
+const draggedKey = ref<string | number>()
 
 interface BaseItem {
   key: string | number
@@ -113,6 +116,12 @@ const mappedItems = computed<DragItem[]>(() => {
     key: props.getKey?.(item) ?? index,
     hintDeletable: ref(false),
   }))
+})
+
+/** Where the dragged item is now; `undefined` also when it is gone. */
+const draggedIndex = computed(() => {
+  const dragged = mappedItems.value.find((item) => item.key === draggedKey.value)
+  return dragged?.type === 'item' ? dragged.index : undefined
 })
 
 const dropInfo = ref<DropHoverInfo>()
@@ -157,7 +166,7 @@ function transformPosition(p: Vec2): Vec2 {
 }
 
 function onDragStart(event: DragEvent, index: number) {
-  if (!event.dataTransfer) return
+  if (!event.dataTransfer || props.noDragging) return event.preventDefault()
   if (!(event.target instanceof HTMLElement)) return
   // The element that will be shown following the mouse.
   const previewElement = event.target.parentElement
@@ -223,7 +232,7 @@ function onDragStart(event: DragEvent, index: number) {
   // immediately, we need to put it in setTimeout (nextTick is not enough).
   setTimeout(() => {
     updateItemBounds()
-    draggedIndex.value = index
+    draggedKey.value = meta.key
     dropInfo.value = { meta, position: currentMousePos }
   }, 0)
 }
@@ -244,10 +253,10 @@ interface DropHoverInfo {
 }
 
 function areaDragOver(e: DragEvent) {
-  if (props.refusesDrops) return
+  if (props.noDragging) return
   const metaMime = e.dataTransfer?.types.find((ty) => ty.startsWith(dragMetaMimePrefix))
   const typesMatch = e.dataTransfer?.types.includes(mimeType.value)
-  if (!metaMime || (!typesMatch && draggedIndex.value == null)) return
+  if (!metaMime || (!typesMatch && draggedKey.value == null)) return
   e.preventDefault()
   const meta = decodeMetadataFromMime(metaMime)
   if (meta == null) return
@@ -302,11 +311,12 @@ function areaOnDrop(e: DragEvent) {
   e.preventDefault()
   e.stopImmediatePropagation()
 
-  if (draggedIndex.value != null) {
+  if (draggedKey.value != null) {
+    // An item of this list that is gone meanwhile is not brought back.
+    if (draggedIndex.value == null) return endDrag()
     // draggedIndex works as if the dragged element was still part of the collection.
     // We have to offset it when the element is dragged past its original position.
-    const newIndex =
-      draggedIndex.value != null && index >= draggedIndex.value + 1 ? index - 1 : index
+    const newIndex = index >= draggedIndex.value + 1 ? index - 1 : index
     if (draggedIndex.value != newIndex) {
       emit('reorder', draggedIndex.value, newIndex)
     }
@@ -314,8 +324,11 @@ function areaOnDrop(e: DragEvent) {
     const payload = e.dataTransfer?.getData(mimeType.value)
     if (payload) emit('dropInsert', index, payload)
   }
+  endDrag()
+}
 
-  draggedIndex.value = undefined
+function endDrag() {
+  draggedKey.value = undefined
   dropInfo.value = undefined
 }
 
@@ -324,8 +337,7 @@ function onDragEnd(event: DragEvent) {
   if (effect !== 'none' && draggedIndex.value != null) {
     deleteItem(draggedIndex.value)
   }
-  draggedIndex.value = undefined
-  dropInfo.value = undefined
+  endDrag()
 }
 
 const dragDetected = ref(0)
@@ -412,20 +424,26 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
     name="list"
     class="DraggableList"
     :class="{
-      animate: dropInfo != null || draggedIndex != null,
+      animate: dropInfo != null || draggedKey != null,
       [`axis-${axis}`]: true,
       horizontalScroll,
       keepsHandlesRoom: props.keepHandlesRoom,
       handlesHidden: props.keepHandlesRoom && !props.showHandles,
     }"
-    :css="dropInfo != null || draggedIndex != null"
+    :css="dropInfo != null || draggedKey != null"
     @pointerdown="
       !$event.shiftKey && !$event.altKey && !$event.metaKey && $event.stopImmediatePropagation()
     "
   >
+    <!-- Before the first item; what is in it needs a `key`, as in `after`. -->
+    <slot name="first" />
     <template v-for="entry in displayedChildren" :key="entry.key">
       <template v-if="entry.type === 'item'">
-        <li :ref="patchBoundingClientRectScaling" class="item">
+        <li
+          :ref="patchBoundingClientRectScaling"
+          class="item"
+          v-bind="props.itemAttributes?.(entry.item)"
+        >
           <div :ref="(el) => setItemRef(el, entry.index)" class="draggableContent">
             <SizeTransition width>
               <!-- This wrapper is needed because an SVG element cannot directly be draggable. -->
@@ -433,7 +451,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
                 v-if="handlesDrawn"
                 class="deletable handleWrapper"
                 :class="{ hintDeletable: entry.hintDeletable.value }"
-                draggable="true"
+                :draggable="!props.noDragging"
                 @dragstart="onDragStart($event, entry.index)"
                 @dragend="onDragEnd"
               >

@@ -62,27 +62,31 @@ export const [provideCallRows, injectCallRows] = createContextStore(
 /**
  * Keeps the keyboard focus on the arrow of a call or list, which is drawn in another place once it is
  * pressed. `keepsArrow` says that the arrow has to stay while it has the focus, though it would not
- * show otherwise.
+ * show otherwise. `selector` finds the arrow in `root`, first of all: other calls and lists inside may
+ * have theirs.
  */
-export function useArrowFocus(root: Readonly<Ref<HTMLElement | null | undefined>>, testId: string) {
-  const selector = `[data-testid="${testId}"]`
+export function useArrowFocus(
+  root: Readonly<Ref<HTMLElement | null | undefined>>,
+  selector: string,
+) {
   const keepsArrow = ref(false)
   return {
     keepsArrow,
     /** Do `change`, which opens or closes the rows. */
     pressed(open: boolean, change: () => void) {
-      const active = document.activeElement
-      const focused = !!active?.matches(selector) && !!root.value?.contains(active)
+      const arrow = findArrow()
+      const focused = arrow != null && arrow === document.activeElement
       keepsArrow.value = !open && focused
       change()
-      // The first inside is its own: on its first line when it is in rows; on one line it is the only
-      // one.
       if (focused) void nextTick(() => focusArrow())
     },
     focusArrow,
   }
+  function findArrow() {
+    return root.value?.querySelector<HTMLElement>(selector)
+  }
   function focusArrow() {
-    root.value?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+    findArrow()?.focus({ preventScroll: true })
   }
 }
 

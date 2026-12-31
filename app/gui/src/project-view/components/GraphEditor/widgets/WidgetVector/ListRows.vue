@@ -8,22 +8,26 @@ import DraggableList from '@/components/widgets/DraggableList.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { ARGUMENT_ROW_ATTRIBUTE, injectCallRows, type ArgumentRow } from '@/providers/argumentRow'
+import { PORT_AREA_ATTRIBUTE } from '@/composables/selection'
 import { Ast } from '@/util/ast'
 import { computed, shallowRef, watch } from 'vue'
 
 const {
   items,
+  start = 0,
   limit,
   showHandles,
   inPopup = false,
 } = defineProps<{
   items: Ast.Expression[]
+  /** The index of the first item drawn. */
+  start?: number
   /** The most items drawn. */
   limit: number
   showHandles: boolean
   inPopup?: boolean
-  /** The same list is open in a pop-up, which takes the drops. */
-  refusesDrops?: boolean
+  /** The same list is open in a pop-up: nothing is dragged from or to here. */
+  noDragging?: boolean
 }>()
 const emit = defineEmits<{
   addItem: []
@@ -34,12 +38,14 @@ const emit = defineEmits<{
 
 const navigator = injectGraphNavigator(true)
 const layout = injectCallRows(true)?.layout
-const drawn = computed(() => (items.length > limit ? items.slice(0, limit) : items))
+const drawn = computed(() => items.slice(start, start + limit))
 
 /** The row of an item, for the edges into it. The pop-up has none. */
 function rowOf(item: Ast.Ast): ArgumentRow | undefined {
   return inPopup ? undefined : { id: item.id, entryY: layout?.entryY(item.id) }
 }
+/** An edge anywhere on the line of an item is for the item. */
+const itemAttributes = (item: Ast.Ast) => (inPopup ? {} : { [PORT_AREA_ATTRIBUTE]: item.id })
 function rowAttributes(item: Ast.Ast) {
   return inPopup ? {} : { [ARGUMENT_ROW_ATTRIBUTE]: item.id }
 }
@@ -73,18 +79,20 @@ function onClick(event: MouseEvent) {
       :showHandles="showHandles"
       :keepHandlesRoom="!inPopup"
       noAddButton
-      :refusesDrops="refusesDrops"
+      :noDragging="noDragging"
+      :itemAttributes="itemAttributes"
       :getKey="(ast) => ast.id"
       dragMimeType="application/x-enso-ast-node"
       :toPlainText="Ast.serializeExpression"
       :toDragPayload="Ast.serializeExpression"
       :toDragPosition="(p) => navigator?.clientToScenePos(p) ?? p"
-      @remove="(index) => emit('remove', index)"
-      @reorder="(from, to) => emit('reorder', from, to)"
-      @dropInsert="(index, payload) => emit('dropInsert', index, payload)"
+      @remove="(index) => emit('remove', start + index)"
+      @reorder="(from, to) => emit('reorder', start + from, start + to)"
+      @dropInsert="(index, payload) => emit('dropInsert', start + index, payload)"
     >
+      <template #first><slot name="first" /></template>
       <template #before="{ index }">
-        <span class="number" aria-hidden="true">{{ index + 1 }}</span>
+        <span class="number" aria-hidden="true">{{ start + index + 1 }}</span>
       </template>
       <template #default="{ item }">
         <ArgumentRowProvider :row="rowOf(item)" :own="false" :context="rowContext">
@@ -94,7 +102,7 @@ function onClick(event: MouseEvent) {
         </ArgumentRowProvider>
       </template>
       <template #after>
-        <slot name="more" :hidden="items.length - drawn.length" />
+        <slot name="more" :hidden="items.length - start - drawn.length" />
       </template>
     </DraggableList>
     <div class="footer">
