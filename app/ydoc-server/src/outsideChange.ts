@@ -479,14 +479,19 @@ function buildsOnUnknown(update: Uint8Array, doc: Y.Doc, others = new Map<number
  * client's edit lost against a concurrent one, its items are in the update as deleted, and where it
  * won, those of the other edit are. In the earlier state, where there was no such other edit, neither
  * is.
+ *
+ * `earlier` can have a part of the update already (`itemsUntil`). Of the fields that were set in it, a
+ * later one deletes the one before by itself; so if the update says that one is deleted, that is
+ * because it lost, too.
  */
 function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
-  const { ds } = Y.decodeUpdate(update)
-  /** The delete set, with as much of each range as `lengthKept` says. */
-  const encode = (lengthKept: (client: number, clock: number, len: number) => number) => {
+  const { structs, ds } = Y.decodeUpdate(update)
+  type Range = readonly [clock: number, length: number]
+  /** The delete set, with what `keep` leaves of each range. */
+  const encode = (keep: (client: number, clock: number, len: number) => readonly Range[]) => {
     const encoder = encoding.createEncoder()
     const kept = Array.from(ds.clients, ([client, items]) => {
-      const ranges = items.map(({ clock, len }) => [clock, lengthKept(client, clock, len)] as const)
+      const ranges = items.flatMap(({ clock, len }) => keep(client, clock, len))
       return [client, ranges.filter(([, len]) => len > 0)] as const
     }).filter(([, ranges]) => ranges.length > 0)
     encoding.writeVarUint(encoder, kept.length)
@@ -501,10 +506,28 @@ function updateForEarlierState(update: Uint8Array, earlier: Y.Doc): Uint8Array {
     return encoding.toUint8Array(encoder)
   }
   // An update is its items, and then its delete set.
-  const items = update.subarray(0, update.length - encode((_client, _clock, len) => len).length)
-  const deletes = encode((client, clock, len) =>
-    Math.min(len, Y.getState(earlier.store, client) - clock),
-  )
+  const whole = encode((_client, clock, len) => [[clock, len]])
+  const items = update.subarray(0, update.length - whole.length)
+  /** Where the items of the update start, of each client. */
+  const starts = new Map<number, number>()
+  for (const { id } of structs)
+    starts.set(id.client, Math.min(id.clock, starts.get(id.client) ?? Infinity))
+  const deletes = encode((client, clock, len) => {
+    const end = Math.min(clock + len, Y.getState(earlier.store, client))
+    const start = Math.max(clock, Math.min(end, starts.get(client) ?? Infinity))
+    const kept: Range[] = [[clock, start - clock]]
+    if (start < end) {
+      const known = earlier.store.clients.get(client)!
+      for (let i = Y.findIndexSS(known, start); i < known.length; i++) {
+        const { id, length } = known[i]!
+        if (id.clock >= end) break
+        const from = Math.max(start, id.clock)
+        const isField = known[i] instanceof Y.Item && (known[i] as Y.Item).parentSub != null
+        if (!isField) kept.push([from, Math.min(end, id.clock + length) - from])
+      }
+    }
+    return kept
+  })
   const result = new Uint8Array(items.length + deletes.length)
   result.set(items)
   result.set(deletes, items.length)
