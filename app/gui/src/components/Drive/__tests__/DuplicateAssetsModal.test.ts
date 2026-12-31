@@ -97,7 +97,7 @@ describe('the duplicate-name dialog', () => {
       props: {
         targetId: TARGET_ID,
         conflictingIds: conflicting.map((asset) => asset.id),
-        category: { type: 'cloud' },
+        category: { type: 'local' },
         backend,
         onSubmit,
         onCancel,
@@ -340,7 +340,7 @@ describe('the duplicate-name dialog', () => {
       props: {
         targetId: TARGET_ID,
         conflictingIds: [NEW_DATA.id],
-        category: { type: 'cloud' },
+        category: { type: 'local' },
         backend,
         onSubmit,
         onCancel,

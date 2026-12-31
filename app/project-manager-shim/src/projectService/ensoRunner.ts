@@ -135,6 +135,8 @@ export interface LanguageServerSockets {
   readonly jsonSocket: Socket
   readonly secureJsonSocket?: Socket
   readonly ydocSocket: Socket
+  /** What the GUI sends on its ydoc sockets: not the engine's channel token. */
+  readonly ydocToken?: string | undefined
 }
 
 export interface Socket {
@@ -314,6 +316,7 @@ class OpenedProject {
     path: Path,
     jsonPort: number,
     ydocPort: number,
+    ydocToken: string,
     spawner: () => Promise<childProcess.ChildProcess>,
     logSink: EngineLogSink | undefined,
     startupTimeoutMs: number,
@@ -324,6 +327,7 @@ class OpenedProject {
     const sockets = {
       jsonSocket: { host: '127.0.0.1', port: jsonPort },
       ydocSocket: { host: '127.0.0.1', port: ydocPort },
+      ydocToken,
     }
     const project = new OpenedProject(
       path,
@@ -791,6 +795,8 @@ export class EnsoRunner implements Runner {
         const rootId = crypto.randomUUID()
         // Each engine gets its own token, which the Language Server requires of a channel socket.
         const token = newChannelToken()
+        // The GUI holds this one, so it opens nothing but the ydoc listener.
+        const ydocToken = newChannelToken()
         // The ydoc listener is up before the engine is spawned, so the GUI never meets a refused port.
         const nodeHost = this.options.ydocHost
         if (nodeHost) {
@@ -799,6 +805,7 @@ export class EnsoRunner implements Runner {
               host: '127.0.0.1',
               port: ydocPort,
               languageServer: { host: '127.0.0.1', port: jsonPort, token },
+              token: ydocToken,
             })
           } catch (error) {
             // As for the engine's own ports: taken between the search and the bind, so search again.
@@ -869,6 +876,7 @@ export class EnsoRunner implements Runner {
             projectPath,
             jsonPort,
             ydocPort,
+            ydocToken,
             () => {
               // The first spawn of an open that took a spare is the spare: it gets the line and
               // becomes this open's engine. Every later spawn (a respawn) is an ordinary one.

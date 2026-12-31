@@ -58,10 +58,15 @@ async function anEngineStarted(): Promise<boolean> {
 }
 
 /** A host that records its calls as text, and whether an engine had started at each `listen`. */
-function recordingHost(calls: string[], engineStartedAtListen: boolean[] = []): YdocHost {
+function recordingHost(
+  calls: string[],
+  engineStartedAtListen: boolean[] = [],
+  tokens: string[] = [],
+): YdocHost {
   return {
     listen: async (r) => {
       engineStartedAtListen.push(await anEngineStarted())
+      tokens.push(r.token)
       calls.push(
         `listen ${r.host}:${r.port} ls=${r.languageServer.host}:${r.languageServer.port} token=${r.languageServer.token}`,
       )
@@ -82,10 +87,11 @@ afterEach(async () => {
 test('the host listens on the ydoc port before the engine starts, with the engine token', async () => {
   const calls: string[] = []
   const engineStartedAtListen: boolean[] = []
+  const tokens: string[] = []
   const runner = new EnsoRunner(await fakeEnso(root), {
     engineCommand: fakeLauncherCommand,
     firstPort: YDOC_HOST_PORT,
-    ydocHost: recordingHost(calls, engineStartedAtListen),
+    ydocHost: recordingHost(calls, engineStartedAtListen, tokens),
   })
   const p = path.join(root, 'N')
   const sockets = await runner.openProject(Path(p), 'id-n')
@@ -95,6 +101,12 @@ test('the host listens on the ydoc port before the engine starts, with the engin
     `listen 127.0.0.1:${sockets.ydocSocket.port} ls=127.0.0.1:${sockets.jsonSocket.port} token=${seen.LANGUAGE_SERVER_CHANNEL_TOKEN}`,
   ])
   expect(engineStartedAtListen).toEqual([false])
+  // The GUI gets the listener's token, which is not the engine's.
+  expect(tokens).toEqual([sockets.ydocToken])
+  expect(sockets.ydocToken).toMatch(/^[0-9a-f]{64}$/)
+  expect(sockets.ydocToken).not.toBe(seen.LANGUAGE_SERVER_CHANNEL_TOKEN)
+  // Opening a project that is open answers with the same one.
+  expect((await runner.openProject(Path(p), 'id-n')).ydocToken).toBe(sockets.ydocToken)
   await runner.closeProject(Path(p))
   expect(calls.at(-1)).toBe(`close ${sockets.ydocSocket.port}`)
 })

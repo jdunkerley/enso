@@ -132,7 +132,7 @@ describe('ErrorBoundary with `onlyRenderErrors` (the route and tab roots)', () =
         }),
       ),
     )
-    wrapper.vm.$.appContext.config.errorHandler = (error) => {
+    wrapper.vm.$.appContext.config.errorHandler = (error: unknown) => {
       appErrors.push(error)
     }
     byTestId('content')!.click()
