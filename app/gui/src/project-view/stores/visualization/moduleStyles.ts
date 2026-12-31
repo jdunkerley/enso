@@ -38,19 +38,18 @@ export function visualizationKey(component: object): number {
 }
 
 /**
- * The `key` of the host element after the view on screen became `view` with `status`. Only a real
- * visualization (`ready`) sets it; the loading and error views, which come and go with every
- * preprocessor change, keep the key of the last real one, so the element is made anew only on a
- * switch between visualizations or a recompile.
+ * The `key` of the host element after the view on screen became `view`. Only a visualization sets
+ * it, also one that waits for other data than it shows; the loading and error views
+ * (`isVisualization` is false), which come and go, keep the key of the last one, so the element is
+ * made anew only on a switch between visualizations or a recompile.
  */
 export function hostKeyFor(
-  status: 'ready' | 'loading' | 'error',
+  isVisualization: boolean,
   view: unknown,
   previous: number | undefined,
 ): number | undefined {
   return (
-      status === 'ready' &&
-        ((typeof view === 'object' && view !== null) || typeof view === 'function')
+      isVisualization && ((typeof view === 'object' && view !== null) || typeof view === 'function')
     ) ?
       visualizationKey(view)
     : previous
