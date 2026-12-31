@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import {
   findGit,
@@ -11,6 +12,8 @@ import {
   runGit,
 } from '../git.js'
 import { withTempRepo, writeFiles } from './testRepo.js'
+
+allowForRealIo()
 
 vi.mock('../../childProcess/runCommand.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../childProcess/runCommand.js')>()

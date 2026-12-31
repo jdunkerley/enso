@@ -40,7 +40,7 @@ type Sample
     @arg _choice_of_label
     of_self self (arg = 0) = arg
 
-    @arg Bad_Resolvers.choice_of_cache
+    @arg (Widget.Resolver Bad_Resolvers.choice_of_cache)
     of_cache self (arg = 0) (other = 0) = arg + other
 
     @arg (Error.throw (Illegal_Argument.Error "no choices" (Illegal_State.Error "the cause")))
@@ -60,7 +60,7 @@ type Sample
     @arg _choice_of_search
     searching self (arg = 0) = arg
 
-    @arg Bad_Resolvers.misspelt
+    @arg (Widget.Resolver Bad_Resolvers.misspelt)
     misspelt self (arg = 0) (other = 0) = arg + other
 
     @arg (Widget.Resolver _choice_of_other)
@@ -133,9 +133,9 @@ module_probe (arg = 0) = arg
 private _choice_of_label subject -> Widget =
     Widget.Single_Choice [Choice.Option subject.label]
 
-## Resolvers that break the rule on purpose, to test the run-time check. A
-   type's methods, which the compiler's lint (`ResolverSignatureCheck`, which
-   reads module methods) does not see.
+## Resolvers that break the rule on purpose, to test the run-time check. Their
+   annotations wrap them in `Widget.Resolver`, which the compiler's lint
+   (`ResolverSignatureCheck`) does not look into.
 type Bad_Resolvers
     ## The old form, reading other arguments through `cache`.
     choice_of_cache _ cache=Nothing -> Widget =

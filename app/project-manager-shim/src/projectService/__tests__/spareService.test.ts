@@ -4,11 +4,14 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import type { JvmAotCache } from '../../jvmAot/index.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import type { EngineLaunch, Runner, SpareRequest } from '../ensoRunner.js'
 import { ProjectService, type EngineSettings } from '../index.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 let root: string
 let starts: SpareRequest[]
