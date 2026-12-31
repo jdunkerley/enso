@@ -96,10 +96,8 @@ export function computeBottomStatusBar(
 const props = defineProps<{ data: unknown }>()
 const config = useVisualizationConfig()
 
-// The limit of `defaultPreprocessor`: the data the table opens with was asked for with it.
-const rowLimit = ref(DEFAULT_ROW_LIMIT)
-const page = ref(0)
-const pageLimit = ref(0)
+// The limit the data was asked for with: the default, or one chosen before the table was hidden.
+const rowLimit = ref(Number(config.preprocessorArguments[0]) || DEFAULT_ROW_LIMIT)
 const rowCount = ref(0)
 const filteredRowCount = ref<number | null>(null)
 const showRowCount = ref(true)
@@ -220,11 +218,26 @@ const selectableRowLimits = computed(() => {
   return defaults
 })
 
-function setRowLimit(newRowLimit: number) {
-  if (newRowLimit !== rowLimit.value) {
+const chosenRowLimit = computed({
+  get: () => rowLimit.value,
+  set: (newRowLimit) => {
+    if (newRowLimit === rowLimit.value) return
     rowLimit.value = newRowLimit
-  }
-}
+    awaitingRowLimit = true
+  },
+})
+/** Whether another limit was chosen and its rows have not come. */
+let awaitingRowLimit = false
+/** Whether the rows shown are more or fewer of those shown before, not another value of the node. */
+const rowsOfSameTable = ref(false)
+watch(
+  () => props.data,
+  () => {
+    rowsOfSameTable.value = awaitingRowLimit
+    awaitingRowLimit = false
+  },
+  { flush: 'sync' },
+)
 
 watchEffect(() =>
   config.setPreprocessor(
@@ -511,6 +524,8 @@ watchEffect(() => {
 })
 
 // Update state computed from the input `data`.
+// Not from `rowLimit`: choosing another makes no new rows until they come, and new rows (the same ones
+// too) scroll the grid to its top.
 function refresh() {
   const view = buildTableView(props.data, {
     isSSRM: isSSRM.value,
@@ -523,11 +538,6 @@ function refresh() {
   dataGroupingMap.value = view.dataGrouping
   rowCount.value = view.rowCount
   showRowCount.value = view.showRowCount
-  const newPageLimit = Math.ceil(view.rowCount / rowLimit.value)
-  pageLimit.value = newPageLimit
-  if (page.value > newPageLimit) {
-    page.value = newPageLimit
-  }
 
   // If data is truncated, we cannot rely on sorting/filtering so will disable.
   defaultColDef.value.filter = !isTruncated.value
@@ -616,10 +626,7 @@ config.setToolbar(
          twice. The bottom bar also replaces the row-limit selector. -->
     <template v-if="!bottomStatusBar">
       <div class="table-visualization-status-bar">
-        <select
-          v-if="isRowCountSelectorVisible"
-          @change="setRowLimit(Number(($event.target as HTMLOptionElement).value))"
-        >
+        <select v-if="isRowCountSelectorVisible" v-model="chosenRowLimit">
           <option
             v-for="limit in selectableRowLimits"
             :key="limit"
@@ -652,6 +659,7 @@ config.setToolbar(
         :datasource="datasource"
         :isServerSideModel="isSSRM"
         :gridIdHash="tableVersionHash"
+        :keepScrollOnNewData="rowsOfSameTable"
         :getContextMenuItems="getContextMenuItems"
         @sortOrFilterUpdated="checkSortAndFilter"
         @columnVisibleChanged="onColumnStateChange"

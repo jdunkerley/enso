@@ -46,26 +46,21 @@ class PushContextCmd(
     ec: ExecutionContext
   ): Future[Boolean] =
     Future {
-      ctx.jobControlPlane.abortJobs(request.contextId, "push context", false)
       val stack = ctx.contextManager.getStack(request.contextId)
-      val pushed = request.stackItem match {
-        case _: Api.StackItem.ExplicitCall if stack.isEmpty =>
-          ctx.contextManager.push(request.contextId, request.stackItem)
-          true
-
-        case _: Api.StackItem.LocalCall if stack.nonEmpty =>
-          ctx.contextManager.push(request.contextId, request.stackItem)
-          true
-
-        case _ =>
-          false
+      val isAccepted = request.stackItem match {
+        case _: Api.StackItem.ExplicitCall => stack.isEmpty
+        case _: Api.StackItem.LocalCall    => stack.nonEmpty
       }
-      if (pushed) {
+      if (isAccepted) {
+        // only now: a refused push asks for no execution in place of an
+        // aborted one, and what waits for that one would never be answered
+        ctx.jobControlPlane.abortJobs(request.contextId, "push context", false)
+        ctx.contextManager.push(request.contextId, request.stackItem)
         reply(Api.PushContextResponse(request.contextId))
       } else {
         reply(Api.InvalidStackItemError(request.contextId))
       }
-      pushed
+      isAccepted
     }
 
   private def scheduleExecutionIfNeeded(pushed: Boolean)(implicit

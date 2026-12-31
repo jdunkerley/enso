@@ -328,7 +328,8 @@ export function createGraphStore(
 
   const fallbackMethodAst = computed(() => {
     const id = lastKnownResolvedMethodAstId.value
-    const ast = id != null ? module.ast?.tryGet(id) : undefined
+    // The module has the nodes of a method that was deleted, or whose making was undone, too.
+    const ast = id != null && module.ast?.isInTree(id) ? module.ast.tryGet(id) : undefined
     if (ast instanceof Ast.FunctionDef) return ast
     return undefined
   })
@@ -1165,12 +1166,18 @@ export function createGraphStore(
 
   /**
    * Save nodes' computed appearance in their metadata. This is derived data, so it is written off
-   * the undo stack.
+   * the undo stack. A saved size that an appearance does not have stays.
    */
   function setNodeCachedAppearances(appearances: ReadonlyMap<NodeId, CachedAppearance>) {
     module.batchEdits(() => {
       for (const [nodeId, appearance] of appearances) {
-        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('cachedAppearance', appearance)
+        const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
+        const { bareSize, openSize } = metadata?.get('cachedAppearance') ?? {}
+        metadata?.set('cachedAppearance', {
+          ...(bareSize ? { bareSize } : {}),
+          ...(openSize ? { openSize } : {}),
+          ...appearance,
+        })
       }
     }, 'local:derivedMetadata')
   }
@@ -1875,7 +1882,7 @@ export function createGraphStore(
 
   /**
    * Whether the edge `lifted` is still the connection it was at the drop: its port is still in the
-   * module (in `edit`'s version when given) with the code it had, and still reads the binding it
+   * tree (in `edit`'s version when given) with the code it had, and still reads the binding it
    * read. A port whose code was changed since (in the code editor, by another client, by undo),
    * that reads another binding of the name, or whose node is gone (deleted, its frame closed, the
    * method left) is not.
@@ -1883,8 +1890,8 @@ export function createGraphStore(
   function liftedEdgeStands(lifted: LiftedEdge, edit?: MutableModule): boolean {
     const { target, source, code } = lifted
     if (!isAstId(target)) return getPortPrimaryInstance(target) != null
-    const port = (edit ?? module.ast)?.tryGet(target)
-    if (port == null || port.code() !== code) return false
+    const ast = edit ?? module.ast
+    if (!ast?.isInTree(target) || ast.get(target).code() !== code) return false
     return db.connections.lookup(source).has(target)
   }
 
@@ -2204,6 +2211,7 @@ export function createGraphStore(
     setNodesDragged,
     frameBodyValuesHidden,
     frameSize: (hostId: NodeId) => frames.frameSize(hostId),
+    frameExtent: (hostId: NodeId) => frames.frameExtent(hostId),
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
     frameHostPortSources: frames.hostPortSources,

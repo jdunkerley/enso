@@ -477,6 +477,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * and ends up `Synchronized` again, so a flush compares this count instead of watching the state.
    */
   droppedEdits = 0
+  /**
+   * Whether edits are in this copy of the module that could not be turned into an edit of the file.
+   * They are sent with the next one that can; until then, nothing may be reported as saved.
+   */
+  hasUnsentEdits = false
   cleanup = (): void => {}
   private readonly sharedDoc: Y.Doc
 
@@ -499,7 +504,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
 
     const onRemoteUpdate = this.queueRemoteUpdate.bind(this)
     const onLocalUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin === 'file') Y.applyUpdate(sharedDoc, update, this)
+      // The file's changes, and the repair of a tree they were merged into (Note [One Owner For
+      // Each Node] in `ydoc-shared/ast/ownership.ts`).
+      if (origin === 'file' || origin === 'treeRepair') Y.applyUpdate(sharedDoc, update, this)
     }
     const onFileModified = this.handleFileModified.bind(this)
     const onFileRemoved = this.handleFileRemoved.bind(this)
@@ -546,23 +553,26 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   }
 
   /**
-   * Set the current state to the given state while the callback is running.
-   * Set the current state back to {@link LsSyncState.Synchronized} when the callback finishes.
+   * Set the current state to the given state while the callback is running, and to
+   * {@link LsSyncState.Synchronized} when it is done. When it fails, or throws, the state is again
+   * what it was: nothing else would ever leave `state`, and every later try would wait for it.
    */
-  private async withState(state: LsSyncState, callback: () => void | Promise<void>): Promise<void>
   private async withState(
     state: LsSyncState,
-    callback: () => Result<void> | Promise<Result<void>>,
-  ): Promise<Result<void>>
-  private async withState(
-    state: LsSyncState,
-    callback: () => void | Promise<void> | Result<void> | Promise<Result<void>>,
-  ): Promise<Result<void> | void> {
+    callback: () => Promise<Result<void>>,
+  ): Promise<Result<void>> {
+    const previous = this.state
     this.setState(state)
-    const result = await callback()
-    if (result && !result.ok) return result
-    this.setState(LsSyncState.Synchronized)
-    if (result) return result
+    let result: Result<void>
+    try {
+      result = await callback()
+    } catch (error) {
+      console.error(error)
+      result = Err(`Unexpected error: ${error}`)
+    }
+    if (result.ok) this.setState(LsSyncState.Synchronized)
+    else if (this.state === state) this.setState(previous)
+    return result
   }
 
   /** Open the file in the Language Server, taking its write capability, and read its contents. */
@@ -646,18 +656,34 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     if (!this.inState(LsSyncState.Synchronized)) return
     const update = this.updateToApply
     this.updateToApply = null
-
-    const syncModule = new Ast.MutableModule(this.doc.ydoc)
-    const moduleUpdate = syncModule.applyUpdate(update, 'remote')
-    if (moduleUpdate && this.syncedContent) {
-      const synced = splitFileContents(this.syncedContent)
-      const { newCode, newIdMap, newPersistedIdMap, newMetadata } = applyDocumentUpdates(
-        this.doc,
-        synced,
-        moduleUpdate,
-      )
-      this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
+    let isApplied = false
+    try {
+      const moduleUpdate = new Ast.MutableModule(this.doc.ydoc).applyUpdate(update, 'remote')
+      isApplied = true
+      if (moduleUpdate || this.hasUnsentEdits) this.writeEdits(moduleUpdate)
+    } catch (error) {
+      // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event of
+      // a doc again after a listener threw, so no later edit would be saved or passed on.
+      this.hasUnsentEdits = true
+      if (!isApplied)
+        this.updateToApply =
+          this.updateToApply ? Y.mergeUpdates([update, this.updateToApply]) : update
+      console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
     }
+  }
+
+  /** Send what `moduleUpdate` changed, and any edits not sent before, to the Language Server. */
+  private writeEdits(moduleUpdate: Ast.ModuleUpdate | undefined) {
+    if (!this.syncedContent) return
+    const synced = splitFileContents(this.syncedContent)
+    const { newCode, newIdMap, newPersistedIdMap, newMetadata } = applyDocumentUpdates(
+      this.doc,
+      synced,
+      moduleUpdate,
+      this.hasUnsentEdits,
+    )
+    this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
+    this.hasUnsentEdits = false
   }
 
   private static encodeCodeSnapshot(code: string): string | undefined {
@@ -1092,8 +1118,12 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       const left = deadline - Date.now()
       if (left <= 0) return Err(`${where} did not reach the Language Server in time.`)
       this.trySyncRemoteUpdates()
-      await Promise.race([this.lastAction, sleep(Math.min(50, left))])
+      // Always a timer: the last action may be done while what was started after it is not, and an
+      // update that could not be applied waits for no action. Without a pause, trying again would
+      // leave nothing else a turn.
+      await sleep(Math.min(25, left))
     }
+    if (this.hasUnsentEdits) return Err(`The last edits to ${where} could not be written as text.`)
     return Ok()
   }
 
@@ -1132,7 +1162,13 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }, ModulePersistence.SAVE_RETRY_MS)
   }
 
-  /** Stop syncing, and close the file in the Language Server. */
+  /**
+   * Stop syncing, and close the file in the Language Server. Edits that are not sent by now are not
+   * sent: an edit makes the Language Server save its text as the file is closed, and after a change
+   * of the file on disk it writes over the newer file then. It takes the time of that change for that
+   * of its own last save (`FileEvent` in `CollaborativeBuffer.scala`), so the check before the save
+   * finds nothing changed.
+   */
   async dispose(): Promise<void> {
     try {
       this.cleanup()

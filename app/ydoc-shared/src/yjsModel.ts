@@ -1,5 +1,6 @@
 import * as object from 'lib0/object'
 import * as Y from 'yjs'
+import { NodesUndoManager } from './nodesUndoManager'
 import { sourceRangeKey, type SourceRange, type SourceRangeKey } from './util/data/text'
 
 export type Uuid = `${string}-${string}-${string}-${string}-${string}`
@@ -227,7 +228,7 @@ export class DistributedModule {
   /** TODO: Add docs */
   constructor(ydoc: Y.Doc) {
     this.doc = new ModuleDoc(ydoc)
-    this.undoManager = new Y.UndoManager([this.doc.nodes])
+    this.undoManager = new NodesUndoManager(this.doc.nodes)
   }
 
   /** TODO: Add docs */
@@ -246,7 +247,9 @@ export type LocalUserActionOrigin = (typeof localUserActionOrigins)[number]
 /**
  * `'local:autoLayout'`, `'local:derivedMetadata'` and `'local:autoImport'` are local changes the
  * user did not make directly (node placement, cached node appearance, imports the IDE added when
- * a project opened). They are not user actions, so the undo manager does not track them.
+ * a project opened). They are not user actions, so the undo manager does not track them. Nor is
+ * `'treeRepair'`, the repair of a merged tree (Note [One Owner For Each Node] in
+ * `ast/ownership.ts`).
  */
 export type Origin =
   | LocalUserActionOrigin
@@ -254,6 +257,7 @@ export type Origin =
   | 'local:autoLayout'
   | 'local:derivedMetadata'
   | 'local:autoImport'
+  | 'treeRepair'
 /** Locally-originated changes not otherwise specified. */
 export const defaultLocalOrigin: LocalUserActionOrigin = 'local:userAction'
 /** TODO: Add docs */
@@ -268,6 +272,7 @@ export function tryAsOrigin(origin: string): Origin | undefined {
   if (origin === 'local:derivedMetadata') return origin
   if (origin === 'local:autoImport') return origin
   if (origin === 'remote') return origin
+  if (origin === 'treeRepair') return origin
 }
 
 /** TODO: Add docs */

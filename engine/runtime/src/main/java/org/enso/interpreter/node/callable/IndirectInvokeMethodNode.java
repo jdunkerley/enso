@@ -25,6 +25,7 @@ import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.callable.UnresolvedSymbol;
 import org.enso.interpreter.runtime.callable.argument.CallArgumentInfo;
 import org.enso.interpreter.runtime.callable.function.Function;
+import org.enso.interpreter.runtime.control.TailCallException;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
 import org.enso.interpreter.runtime.data.text.Text;
 import org.enso.interpreter.runtime.error.DataflowError;
@@ -144,19 +145,24 @@ public abstract class IndirectInvokeMethodNode extends Node {
     } catch (UnsupportedMessageException e) {
       throw CompilerDirectives.shouldNotReachHere(e);
     }
-    Object result =
-        childDispatch.execute(
-            frame,
-            state,
-            symbol,
-            self.getValue(),
-            arguments,
-            schema,
-            defaultsExecutionMode,
-            argumentsExecutionMode,
-            isTail,
-            thisArgumentPosition);
-    return appendWarningNode.executeAppend(null, result, warnings);
+    try {
+      Object result =
+          childDispatch.execute(
+              frame,
+              state,
+              symbol,
+              self.getValue(),
+              arguments,
+              schema,
+              defaultsExecutionMode,
+              argumentsExecutionMode,
+              isTail,
+              thisArgumentPosition);
+      return appendWarningNode.executeAppend(null, result, warnings);
+    } catch (TailCallException e) {
+      // Note [Every Tail Call's Warnings Are Kept] in LoopingCallOptimiserNode
+      throw new TailCallException(e, warnings);
+    }
   }
 
   @Specialization

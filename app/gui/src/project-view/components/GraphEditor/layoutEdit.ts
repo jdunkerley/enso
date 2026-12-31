@@ -151,8 +151,9 @@ class LayoutEdit {
    *
    * Settling a node changes the picture for those below it. To draw the graph again after each would
    * take one round for every node of a long column. So a round goes on, with each next node where the
-   * nodes settled before it leave it ({@link placeNow}), and ends at the first that is in place there:
-   * that one, and those after it, are looked at again in the new picture.
+   * nodes settled before it leave it ({@link placeNow}), and ends at the first that is in place there,
+   * or that would settle beside something these nodes push further: that one, and those after it, are
+   * looked at again in the new picture.
    */
   settle(): boolean {
     const carried = [...this.nodes.values()]
@@ -167,7 +168,9 @@ class LayoutEdit {
         if (settled) break
         continue
       }
-      const home = rounded(this.freePlaceFor(node))
+      const place = this.freePlaceFor(node, settled)
+      if (!place) break
+      const home = rounded(place)
       this.fixedNow.add(node.id)
       this.change(node.id, { home, contacts: [], earlier: node.earlier ?? node.home })
       drawn.set(node.id, home)
@@ -247,13 +250,21 @@ class LayoutEdit {
     return overlap(nodeA, this.drawnBefore.get(a)!, nodeB, this.drawnBefore.get(b)!)
   }
 
-  /** Where the node was drawn before the edit; beside or below what is in the way there. */
-  private freePlaceFor(node: PlacedNode): Point {
+  /**
+   * Where the node was drawn before the edit; beside or below what is in the way there. `undefined`,
+   * when others have settled since the graph was drawn (`isStale`), if what is in the way does not stay
+   * there: they push it further.
+   */
+  private freePlaceFor(node: PlacedNode, isStale: boolean): Point | undefined {
     let place = this.drawnBefore.get(node.id)!
     for (;;) {
       const other = this.inTheWay(node, place)
       if (!other) return place
       const { x, y } = this.drawn.get(other.id)!
+      if (isStale) {
+        const now = this.placeNow(other)
+        if (now.x >= x + TOLERANCE || now.y >= y + TOLERANCE) return undefined
+      }
       const right = x + other.size.x + PUSH_GAP
       const pushedRight = this.directionBefore({ by: other.id, of: node.id }) === 'right'
       // Never back to where it was: each step goes further right or down.
@@ -415,7 +426,7 @@ function rounded({ x, y }: Point): Point {
 }
 
 /** Whether two places are the same to the eye. */
-function isSamePlace(a: Point | undefined, b: Point | undefined): boolean {
+export function isSamePlace(a: Point | undefined, b: Point | undefined): boolean {
   if (!a || !b) return a === b
   if (isSamePoint(a, b)) return true
   return Math.abs(a.x - b.x) < TOLERANCE && Math.abs(a.y - b.y) < TOLERANCE

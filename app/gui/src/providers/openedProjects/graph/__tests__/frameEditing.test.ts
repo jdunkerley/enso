@@ -31,9 +31,9 @@ import {
   nodeMetadataToFile,
   tryParseMetadataOrFallback,
 } from 'ydoc-server'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
-import * as Y from 'yjs'
 
 /** The spans of `texts` in `code`, each the `occurrence`th (default first) match. */
 function spansIn<T extends Record<string, string | [string, number]>>(code: string, texts: T) {
@@ -898,7 +898,7 @@ test('Delete and Connect Around in a frame substitutes the input where its name 
 test('undoing the first resize of a line in a frame no one edited drops its height', async () => {
   const { store, nodeId, metadataOf, module } = await liveFrame()
   assert('doc' in module)
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
     captureTimeout: 0,
     trackedOrigins: new Set(localUserActionOrigins),
   })
@@ -1480,7 +1480,7 @@ async function liveThree() {
   await nextTick()
   const { module } = ctx
   assert('doc' in module)
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
     captureTimeout: 0,
     trackedOrigins: new Set(localUserActionOrigins),
   })
@@ -1871,7 +1871,7 @@ async function liveFrameWithUndo() {
   const { module } = ctx
   assert('doc' in module)
   // As the app's (`module.ts`): a change with no origin is the user's too.
-  const undo = new Y.UndoManager([module.doc.getMap('nodes')], {
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
     captureTimeout: 0,
     trackedOrigins: new Set<unknown>([null, ...localUserActionOrigins]),
   })
