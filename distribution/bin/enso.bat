@@ -129,7 +129,9 @@ goto :env_line
 :env_done
 set "strip-first="
 
-"%java-exe%" --module-path "%comp-dir%" %cwd-opt% %jvm-opts% -m org.enso.runner/org.enso.runner.Main %*
+rem JLine's native library is in component\, not in its jar. Without it the REPL
+rem gets a dumb terminal. The options after it may override this.
+"%java-exe%" --module-path "%comp-dir%" "-Dlibrary.jline.path=%comp-dir%" %cwd-opt% %jvm-opts% -m org.enso.runner/org.enso.runner.Main %*
 exit /B %errorlevel%
 
 rem Appends opt (cleaned, escaped and quoted) to jvm-opts, unless it is empty or, in

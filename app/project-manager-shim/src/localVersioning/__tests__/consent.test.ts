@@ -2,7 +2,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { VERSIONING_FILE_NAME, VersioningConsent } from '../consent.js'
+
+allowForRealIo()
 
 let dir: string
 let warn: ReturnType<typeof vi.fn>

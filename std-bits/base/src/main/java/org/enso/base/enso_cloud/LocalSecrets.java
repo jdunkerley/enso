@@ -109,8 +109,10 @@ public final class LocalSecrets {
   }
 
   /**
-   * Reads the key stored under {@code account} for the {@code Enso} service. A missing, unreadable
-   * or malformed item gives {@code null}, so the store reports it as locked.
+   * Reads the key stored under {@code account} for the {@code Enso} service. A missing, empty or
+   * unreadable item gives {@code null}, so the store reports it as locked. An item that is read and
+   * is not a key throws the damaged-key error, as the desktop app tells the two apart. Nothing here
+   * changes the keychain or the file.
    */
   static byte[] keyFromKeychain(KeychainReader reader, String account) {
     String text;
@@ -119,13 +121,13 @@ public final class LocalSecrets {
     } catch (RuntimeException | LinkageError e) {
       return null;
     }
-    if (text == null || text.isBlank()) {
+    if (text == null || text.isEmpty()) {
       return null;
     }
     try {
       return LocalSecretStore.decodeKey(text);
     } catch (IllegalArgumentException e) {
-      return null;
+      throw LocalSecretException.damagedKey();
     }
   }
 

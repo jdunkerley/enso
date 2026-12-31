@@ -23,7 +23,6 @@ import type {
 } from 'ag-grid-community'
 import {
   computed,
-  onMounted,
   ref,
   shallowRef,
   watch,
@@ -65,10 +64,11 @@ export const name = 'Table'
 export const icon = 'table'
 export const inputType =
   'Standard.Table.Table.Table | Standard.Table.Column.Column | Standard.Table.Row.Row | Standard.Base.Data.Vector.Vector | Standard.Base.Data.Array.Array | Standard.Base.Any.Any'
+const DEFAULT_ROW_LIMIT = 1000
 export const defaultPreprocessor = [
   'Standard.Visualization.Table.Visualization',
   'prepare_visualization',
-  '1000',
+  DEFAULT_ROW_LIMIT.toString(),
 ] as const
 
 export type TextFormatOptions = 'full' | 'partial' | 'off'
@@ -96,7 +96,8 @@ export function computeBottomStatusBar(
 const props = defineProps<{ data: unknown }>()
 const config = useVisualizationConfig()
 
-const rowLimit = ref(0)
+// The limit of `defaultPreprocessor`: the data the table opens with was asked for with it.
+const rowLimit = ref(DEFAULT_ROW_LIMIT)
 const page = ref(0)
 const pageLimit = ref(0)
 const rowCount = ref(0)
@@ -584,13 +585,6 @@ const refreshGrid = () => {
   grid.value?.gridApi?.setFilterModel(null)
   grid.value?.gridApi?.resetColumnState()
 }
-
-// ===============
-// === Updates ===
-// ===============
-onMounted(() => {
-  rowLimit.value = 1000
-})
 
 // ===============
 // === Toolbar ===

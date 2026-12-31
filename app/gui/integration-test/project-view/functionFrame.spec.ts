@@ -2166,6 +2166,24 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  /** Make the next function frame fail to render, once: a mixin of the app's, set from here. */
+  const failNextFrame = (page: Page) =>
+    page.evaluate(() => {
+      const app = (document.querySelector('[data-v-app]') as any).__vue_app__
+      let failed = false
+      app.mixin({
+        beforeCreate() {
+          if (failed || this.$options.__name !== 'GraphFrame') return
+          failed = true
+          this.$.render = () => {
+            throw new Error('A function frame failed to render (test).')
+          }
+        },
+      })
+      // A component's options are merged with the mixins once, and a frame was open before.
+      app._context.optionsCache = new WeakMap()
+    })
+
   test('"Try again" after a render error in a frame brings back the graph and the open frame', async ({
     editorPage,
     page,
@@ -2183,7 +2201,7 @@ test.describe('Function frames: the host edge', () => {
       0,
     )
     // The frame fails to render once: the tab's error boundary shows instead of the graph.
-    await page.evaluate(() => ((window as any)._mockFrameRenderError = true))
+    await failNextFrame(page)
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(frame(page)).toHaveCount(0)
     await frameToggle(editorPage.locateNodes('result')).click()

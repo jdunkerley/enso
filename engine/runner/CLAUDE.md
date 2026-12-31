@@ -105,6 +105,11 @@ relaunch from them, so `Main.launchJvm` is not involved:
   'UseJVMCICompiler' is experimental …"). A CI job that runs a built
   distribution's `bin/enso` therefore uses `setup-jvm` first.
 
+- **JLine's native library.** The distribution keeps it in `component/`, not in
+  JLine's jar, so these launchers and `Main.launchJvm` pass
+  `-Dlibrary.jline.path=<component>`, before the other options. Without it the
+  JNI provider does not load: the REPL is then a dumb terminal on Windows (no
+  `Ctrl-D`, no history between sessions) and runs on `stty` elsewhere.
 - They read `jvm.options`, fixed options included, then `ENSO_JVM_OPTIONS`, with
   `JvmOptions`' rules (trim, byte order mark, `#` comments in the file only, the
   newline rule for the variable). `enso.bat` quotes each option, so spaces and

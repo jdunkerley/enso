@@ -143,6 +143,41 @@ function displacedFromFile(d: FileDisplaced | undefined): Ast.NodeDisplacementMe
   }
 }
 
+type FilePosition = fileFormat.NodeMetadata['position']
+
+/** Parts that are absent have no key, so that a file without them keeps its bytes. */
+function positionToFile(position: Ast.DeepReadonly<Ast.NodePositionMetadata>): FilePosition {
+  const { x, y, inFrame, home, contacts, earlier } = position
+  return {
+    vector: [Math.round(x), Math.round(-y)],
+    ...(inFrame ? { inFrame } : {}),
+    ...(home ? { home } : {}),
+    ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
+    ...(earlier ? { earlier: [Math.round(earlier.x), Math.round(-earlier.y)] } : {}),
+  }
+}
+
+function positionFromFile(position: FilePosition): Ast.NodePositionMetadata {
+  const { vector, inFrame, home, contacts, earlier } = position
+  return Ast.normalizePosition({
+    x: vector[0],
+    y: -vector[1],
+    inFrame,
+    home,
+    contacts: contacts?.map(({ id, gap }) => ({ id: id as ExternalId, gap })),
+    earlier: earlier && { x: earlier[0], y: -earlier[1] },
+  })
+}
+
+/** Whether the file has the node where the document has it: the file holds whole pixels. */
+function isSamePlace(inDocument: Ast.NodePositionMetadata, inFile: Ast.NodePositionMetadata) {
+  return (
+    Math.round(inDocument.x) === inFile.x &&
+    Math.round(inDocument.y) === inFile.y &&
+    inDocument.inFrame === inFile.inFrame
+  )
+}
+
 /**
  * The file representation of a node's metadata, or `undefined` if the node has nothing to save.
  * Only nodes with a position (or a visualization, which implies one) are saved.
@@ -156,11 +191,7 @@ export function nodeMetadataToFile(
   if (!pos) return undefined
   // Key order is part of the file format: new keys go last so existing files keep their bytes.
   return {
-    position: {
-      vector: [Math.round(pos.x), Math.round(-pos.y)],
-      // Only a place in a frame has the key: a node of a method keeps its bytes.
-      ...(pos.inFrame ? { inFrame: true as const } : {}),
-    },
+    position: positionToFile(pos),
     visualization: vis && translateVisualizationToFile(vis),
     colorOverride: metadata.get('colorOverride'),
     displayMode: metadata.get('displayMode'),
@@ -179,13 +210,10 @@ export function applyNodeMetadataFromFile(
   meta: fileFormat.NodeMetadata,
 ) {
   const oldPos = metadata.get('position')
-  const newPos = {
-    x: meta.position.vector[0],
-    y: -meta.position.vector[1],
-    ...(meta.position.inFrame ? { inFrame: true as const } : {}),
-  }
-  if (oldPos?.x !== newPos.x || oldPos?.y !== newPos.y || oldPos?.inFrame !== newPos.inFrame)
-    metadata.set('position', newPos)
+  const newPos = positionFromFile(meta.position)
+  // The file has no height: one that the document has is no difference, and stays with the place.
+  if (oldPos?.h && isSamePlace(oldPos, newPos)) newPos.h = oldPos.h
+  if (!Ast.positionEquals(oldPos, newPos)) metadata.set('position', newPos)
   const oldVis = metadata.get('visualization')
   const newVis = meta.visualization && translateVisualizationFromFile(meta.visualization)
   if (!visMetadataEquals(newVis, oldVis)) metadata.set('visualization', newVis)

@@ -316,6 +316,7 @@ final class WebSocket implements ProxyExecutable {
     // The server's `verifyClient`, if any; set before Helidon calls `onHttpUpgrade`.
     private volatile Value verifier;
     private final List<byte[]> fragments = new ArrayList<>();
+    private final StringBuilder textFragments = new StringBuilder();
     private final AtomicBoolean closeDispatched = new AtomicBoolean();
 
     private WebSocketConnection(
@@ -382,7 +383,15 @@ final class WebSocket implements ProxyExecutable {
     public void onMessage(WsSession session, String text, boolean last) {
       log.debug("onMessage [{}]", text);
 
-      handleCallback(() -> handleMessage.executeVoid(text));
+      // As with binary messages, JS gets the whole message, not its frames. Helidon decodes each
+      // frame on its own, so a character split between two frames is already lost here.
+      textFragments.append(text);
+      if (!last) {
+        return;
+      }
+      var message = textFragments.toString();
+      textFragments.setLength(0);
+      handleCallback(() -> handleMessage.executeVoid(message));
     }
 
     @Override

@@ -80,9 +80,12 @@ object JarExtractor {
     *
     * @param arch If specified, will be copied only iff the architecture is
     *        the same as the current platform.
+    * @param keepExtension Do not rename the file to the architecture's extension:
+    *        its own loader looks for the name it has in the jar.
     */
   case class PolyglotLib(
-    arch: NativeLibArch
+    arch: NativeLibArch,
+    keepExtension: Boolean = false
   ) extends Command
 
   /** Traverses all the entries in the input JAR file and extracts files
@@ -124,7 +127,7 @@ object JarExtractor {
                 command match {
                   case CopyToOutputJar =>
                     copyEntry(outputJar, inputJar, entry, logger)
-                  case PolyglotLib(arch) =>
+                  case PolyglotLib(arch, keepExtension) =>
                     // Silently rename the old `*.jnilib` files to `*.dylib`.
                     val fullPath = entryPath.getFileName.toString
                     val idx      = fullPath.lastIndexOf('.')
@@ -132,7 +135,7 @@ object JarExtractor {
                       val oldExtension = fullPath.substring(idx + 1)
 
                       val fullPath1 =
-                        if (oldExtension != arch.extension)
+                        if (oldExtension != arch.extension && !keepExtension)
                           fullPath.replace(
                             "." + oldExtension,
                             "." + arch.extension
