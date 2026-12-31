@@ -211,6 +211,10 @@ class CollaborativeBuffer(
     case JsonSessionTerminated(client) =>
       if (clients.contains(client.clientId)) {
         autoSave.get(client.clientId) match {
+          case Some((_, cancellable)) if keepsNewerFileOnClose(buffer) =>
+            cancellable.cancel()
+            reportNewerFileKept(clients)
+            removeClient(buffer, clients, lockHolder, client.clientId, autoSave)
           case Some((contentVersion, cancellable)) =>
             cancellable.cancel()
             saveFile(
@@ -232,6 +236,11 @@ class CollaborativeBuffer(
     case CloseFile(clientId, _) =>
       if (clients.contains(clientId)) {
         autoSave.get(clientId) match {
+          case Some((_, cancellable)) if keepsNewerFileOnClose(buffer) =>
+            cancellable.cancel()
+            reportNewerFileKept(clients)
+            removeClient(buffer, clients, lockHolder, clientId, autoSave)
+            sender() ! FileClosed
           case Some((contentVersion, cancellable)) =>
             cancellable.cancel()
             saveFile(
@@ -451,7 +460,8 @@ class CollaborativeBuffer(
 
     case FileManagerProtocol.WriteFileIfNotModifiedResult(Right(result)) =>
       replyTo match {
-        case Some(replyTo) => replyTo ! FileSaved
+        case Some(_) if result.isEmpty => reportNewerFileKept(clients)
+        case Some(replyTo)             => replyTo ! FileSaved
         case None =>
           val message = result.fold[Any](FileModifiedOnDisk(bufferPath))(_ =>
             FileAutoSaved(bufferPath)
@@ -533,6 +543,32 @@ class CollaborativeBuffer(
       }
       reportProgress.foreach(_ ! SaveFailed)
     }
+  }
+
+  /* Note [Closing A File That Changed On Disk]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Closing a file saves the edits whose auto-save is still pending. When the
+   * file was changed outside after those edits, that would replace the newer
+   * file by an older text. `WriteFileIfNotModified` does not prevent it: it
+   * compares the file's time with `lastModifiedTime`, which by then is the time
+   * of the outside change (`FileEvent`). So the newer file is kept, and the
+   * edits, at most one auto-save delay old, are not saved (#1101).
+   *
+   * Edits made after the outside change are another matter, and are still saved,
+   * over that change. The client goes on with the text of this buffer
+   * (`file/read` answers with it), and every auto-save is refused, so all that
+   * was typed since exists only here, however long ago the change was.
+   */
+  private def keepsNewerFileOnClose(buffer: Buffer): Boolean =
+    buffer.fileWithMetadata.isModifiedOnDisk &&
+    !buffer.fileWithMetadata.isEditedAfterModifiedOnDisk
+
+  private def reportNewerFileKept(clients: Map[ClientId, JsonSession]): Unit = {
+    logger.warn(
+      "Closing [{}] without saving its last edits: the file was changed on disk after them.",
+      bufferPath
+    )
+    clients.values.foreach(_.rpcController ! FileModifiedOnDisk(bufferPath))
   }
 
   private def upsertAutoSaveTimer(

@@ -42,6 +42,9 @@ case class Buffer(
     inMemory: Boolean = inMemory
   )(implicit versionCalculator: ContentBasedVersioning): Buffer =
     copy(
+      fileWithMetadata = fileWithMetadata.copy(
+        isEditedAfterModifiedOnDisk = fileWithMetadata.isModifiedOnDisk
+      ),
       contents = newContents,
       version  = versionCalculator.evalVersion(newContents.toString),
       inMemory = inMemory
