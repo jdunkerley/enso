@@ -40,12 +40,19 @@ export type SettingsSearchableEntry =
       readonly type: 'custom'
       readonly aliasesId?: TextId & `${string}SettingsCustomEntryAliases`
       readonly getExtraAliases?: ((getText: GetText) => readonly string[]) | undefined
+      /** The explanations the entry's component shows, on the page or behind an (i). */
+      readonly descriptionIds?: readonly TextId[]
     }
-  | { readonly type: 'form'; readonly inputs: readonly { readonly nameId: TextId }[] }
+  | {
+      readonly type: 'form'
+      readonly inputs: readonly { readonly nameId: TextId; readonly descriptionId?: TextId }[]
+    }
 
 /** The parts of a section the search reads. */
 export interface SettingsSearchableSection<Entry extends SettingsSearchableEntry> {
   readonly nameId: TextId & `${string}SettingsSection`
+  /** The explanation of the whole section, behind an (i) beside its heading. */
+  readonly helpId?: TextId
   readonly entries: readonly Entry[]
 }
 
@@ -78,7 +85,7 @@ export function isSettingsQueryBlank(query: string) {
   return !/\S/.test(query)
 }
 
-/** Whether an entry matches: by its inputs' labels, or by its aliases. */
+/** Whether an entry matches: by its inputs' labels, by its aliases, or by its explanations. */
 export function doesSettingsEntryMatch(
   entry: SettingsSearchableEntry,
   isMatch: (name: string) => boolean,
@@ -86,15 +93,31 @@ export function doesSettingsEntryMatch(
 ) {
   switch (entry.type) {
     case 'form': {
-      return entry.inputs.some((input) => isMatch(getText(input.nameId)))
+      return entry.inputs.some(
+        (input) =>
+          isMatch(getText(input.nameId)) ||
+          (input.descriptionId != null && isMatch(getText(input.descriptionId))),
+      )
     }
     case 'custom': {
       if (entry.aliasesId != null && getText(entry.aliasesId).split('\n').some(isMatch)) {
         return true
       }
+      if (entry.descriptionIds?.some((id) => isMatch(getText(id)))) return true
       return entry.getExtraAliases?.(getText).some(isMatch) ?? false
     }
   }
+}
+
+/** Whether a section matches by itself, without any of its entries: by its name or explanation. */
+function doesSettingsSectionMatch(
+  section: SettingsSearchableSection<SettingsSearchableEntry>,
+  isMatch: (name: string) => boolean,
+  getText: GetText,
+) {
+  return (
+    isMatch(getText(section.nameId)) || (section.helpId != null && isMatch(getText(section.helpId)))
+  )
 }
 
 /** Whether a tab matches: by its name, its group's name, or any of its sections. */
@@ -109,7 +132,7 @@ export function doesSettingsTabMatch(
     isMatch(getText(tabSectionNameId)) ||
     tab.sections.some(
       (section) =>
-        isMatch(getText(section.nameId)) ||
+        doesSettingsSectionMatch(section, isMatch, getText) ||
         section.entries.some((entry) => doesSettingsEntryMatch(entry, isMatch, getText)),
     )
   )
@@ -118,7 +141,7 @@ export function doesSettingsTabMatch(
 /**
  * The sections of a tab that match a query, each with only its matching entries; `noResults` when
  * none does. A tab whose name matches keeps all of its sections, and so does a section whose name
- * matches.
+ * or explanation matches.
  */
 export function filterSettingsSections<
   Entry extends SettingsSearchableEntry,
@@ -132,7 +155,7 @@ export function filterSettingsSections<
   if (isMatch(getText(tab.nameId))) return tab.sections
   const sections = tab.sections.flatMap((section) => {
     const entries =
-      isMatch(getText(section.nameId)) ?
+      doesSettingsSectionMatch(section, isMatch, getText) ?
         section.entries
       : section.entries.filter((entry) => doesSettingsEntryMatch(entry, isMatch, getText))
     return entries.length === 0 ? [] : [{ ...section, entries }]
@@ -213,6 +236,8 @@ export interface SettingsCustomEntryData {
   readonly type: 'custom'
   readonly aliasesId?: TextId & `${string}SettingsCustomEntryAliases`
   readonly getExtraAliases?: (getText: GetText) => readonly string[]
+  /** The explanations the component shows, on the page or behind an (i), for the search. */
+  readonly descriptionIds?: readonly TextId[]
   readonly component: Component
   /** Further props for `component`. */
   readonly props?: Readonly<Record<string, unknown>>

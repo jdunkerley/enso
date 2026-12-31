@@ -26,7 +26,8 @@ function onChange(name: string, value: unknown) {
       <Switch
         name="preStart"
         :label="getText('preStartEngineSetting')"
-        :description="getText('preStartEngineSettingDescription')"
+        :help="getText('preStartEngineSettingDescription')"
+        :description="getText('preStartEngineSettingMemory')"
       />
     </Form>
   </div>

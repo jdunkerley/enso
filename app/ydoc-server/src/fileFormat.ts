@@ -170,12 +170,15 @@ export const idMap = z.array(idMapEntry).catch((ctx) => {
   return []
 })
 
+/**
+ * What is known without a (well-formed) metadata section: nothing. It has no `widget`, where an empty
+ * one would say that the file has no widget metadata any more (`applyWidgetMetadataFromFile`).
+ */
 function defaultMetadata() {
   return {
     ide: {
       node: {},
       import: {},
-      widget: {},
     },
   }
 }

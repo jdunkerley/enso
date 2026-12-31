@@ -42,12 +42,18 @@ test('the Claude Desktop block offers set-up, asks first, and then says it is se
   const section = page.getByTestId('mcp-settings-section')
   await section.getByText(TEXT.mcpEnabledSetting, { exact: true }).click()
   const block = section.getByTestId('mcp-claude-desktop')
-  await expect(block).toContainText(TEXT.mcpClaudeDesktopNeeds)
+  await expect(block.getByText(TEXT.mcpClaudeDesktopNeedsWarning)).toBeVisible()
   // The manual route: where the file is, and its JSON.
   await expect(block.getByTestId('mcp-claude-desktop-config-file')).toHaveText(
     '/mock/Claude/claude_desktop_config.json',
   )
-  await expect(block).toContainText(TEXT.mcpClaudeDesktopManualSteps)
+  await expect(block.getByText(TEXT.mcpClaudeDesktopManualWarning)).toBeVisible()
+  // The reason is behind the (i), and describes the button it is about.
+  await expect(
+    block.getByRole('button', { name: TEXT.mcpClaudeDesktopCopyJson }),
+  ).toHaveAccessibleDescription(
+    `${TEXT.mcpClaudeDesktopManualWarning} ${TEXT.mcpClaudeDesktopManualSteps}`,
+  )
   await block.getByRole('button', { name: TEXT.mcpClaudeDesktopCopyJson }).click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __mcpCopied?: string }).__mcpCopied))

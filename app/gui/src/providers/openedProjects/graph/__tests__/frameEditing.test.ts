@@ -117,6 +117,13 @@ test('code order lists the lines of an open frame after their host, in the bodyâ
   )
 })
 
+test('in a method that is not there, no node has a place in the code order', () => {
+  const { store, module, nodeId } = twoFrames()
+  const ids = new Set([nodeId('rate')])
+  Object.assign(module, { getMethodAst: () => Err('no such method') })
+  expect(store.pickInCodeOrder(ids)).toEqual([])
+})
+
 const REORDER = `main =
     prices = [12.5, 8, 20]
     result = prices.map item->
