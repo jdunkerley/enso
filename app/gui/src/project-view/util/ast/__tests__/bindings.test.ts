@@ -33,7 +33,9 @@ function mainOf(code: string) {
   const edit = syncModule.edit()
   edit.setRoot(Ast.parseBlock(code, edit))
   syncModule.applyEdit(edit)
-  const mainMethod = findModuleMethod(syncModule.root()!, 'main')
+  const root = syncModule.root()
+  assert(root instanceof Ast.BodyBlock)
+  const mainMethod = findModuleMethod(root, 'main')
   assertDefined(mainMethod)
   const bindings = analyzeBindings(mainMethod.statement, sourceDoc)
   /** The `index`th AST (in source order) that is the identifier `name`. */
