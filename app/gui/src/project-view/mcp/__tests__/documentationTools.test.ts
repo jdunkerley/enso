@@ -6,6 +6,7 @@ import { stdPath } from '@/util/projectPath'
 import type { Identifier } from '@/util/qualifiedName'
 import type { McpToolResult } from 'enso-common/src/mcp'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
+import type { Mock } from 'vitest'
 import { expect, test, vi } from 'vitest'
 import {
   DOCUMENTATION_CHARS,
@@ -58,7 +59,10 @@ function makeDeps(overrides: Partial<SetDocumentationDeps> = {}) {
   const { root } = Ast.parseUpdatingIdMap(CODE)
   const func = [...root.statements()].find((s) => s instanceof Ast.FunctionDef)
   assert(func instanceof Ast.MutableFunctionDef)
-  const editModule = vi.fn(<T>(f: (edit: Ast.MutableModule) => Result<T>) => f(root.module))
+  // `vi.fn` loses the type parameter.
+  const editModule = vi.fn(<T>(f: (edit: Ast.MutableModule) => Result<T>) =>
+    f(root.module),
+  ) as SetDocumentationDeps['editModule'] & Mock
   const deps: SetDocumentationDeps = {
     db: GraphDb.Mock(),
     currentMethod: { ast: Ok(func), pointer: Ok(pointer) },

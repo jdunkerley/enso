@@ -12,12 +12,12 @@ import {
 } from '$/utils/driveMutations'
 import { newFolderTitle, newProjectName, renameAssetVariables } from '$/utils/driveQueries'
 import { QueryClient } from '@tanstack/query-core'
+import type { AnyAsset } from 'enso-common/src/services/Backend'
 import {
   AssetType,
   BackendType,
   DirectoryId,
   DuplicateAssetError,
-  type AnyAsset,
   type AssetId,
   type Backend,
 } from 'enso-common/src/services/Backend'
@@ -73,11 +73,13 @@ describe('the batched mutations', () => {
   })
 
   test('copy resolves with the copies', async () => {
-    const copyAsset = vi.fn((id: AssetId) => Promise.resolve({ id: `copy-of-${id}` }))
-    const options = copyAssetsMutationOptions(backendWith({ copyAsset } as Partial<Backend>))
+    const copyAsset = vi.fn<Backend['copyAsset']>((id) =>
+      Promise.resolve({ asset: { id: `copy-of-${id}` } as AnyAsset }),
+    )
+    const options = copyAssetsMutationOptions(backendWith({ copyAsset }))
     await expect(
       executeMutation(new QueryClient(), options, [ids.slice(0, 2), TARGET]),
-    ).resolves.toEqual([{ id: 'copy-of-file-1' }, { id: 'copy-of-file-2' }])
+    ).resolves.toEqual([{ asset: { id: 'copy-of-file-1' } }, { asset: { id: 'copy-of-file-2' } }])
   })
 
   test('downloads one asset after the other', async () => {

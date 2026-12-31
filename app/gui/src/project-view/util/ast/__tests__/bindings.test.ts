@@ -18,7 +18,7 @@ test('Bad foreign function', () => {
   syncModule.applyEdit(edit1)
   assert(sourceDoc.text === code)
   const syncModuleRoot = syncModule.root()
-  assertDefined(syncModuleRoot)
+  assert(syncModuleRoot instanceof Ast.BodyBlock)
   const mainMethod = findModuleMethod(syncModuleRoot, 'main')
   assertDefined(mainMethod)
   // In #12497, an assertion fails here.

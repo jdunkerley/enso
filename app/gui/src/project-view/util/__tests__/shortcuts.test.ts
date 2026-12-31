@@ -283,7 +283,10 @@ test.each([
   const event = () => new KeyboardEvent('keydown', init as KeyboardEventInit)
   for (const shortcut of [captured(event()), savedBefore]) {
     const run = vi.fn()
-    defineKeybinds(`captured-${Math.random()}`, { run: [shortcut] }).handler({ run })(event())
+    const saved = { run: { bindings: [shortcut] } }
+    defineRebindableKeybinds<'run'>(`captured-${Math.random()}`, () => saved).handler({ run })(
+      event(),
+    )
     expect(run, shortcut).toHaveBeenCalledTimes(1)
   }
 })
