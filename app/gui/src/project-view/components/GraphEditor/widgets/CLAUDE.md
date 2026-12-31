@@ -521,6 +521,10 @@ A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by
   infix operator shows a name. The argument is drawn as a chip of its own (name,
   small and dim, then the value); a top-level argument with a chip drops the
   separator line before it.
+- Removing an argument (`WidgetFunction/removeArgument.ts`) must not give its
+  parameter to another one: the arguments after it that are known by their place
+  are then given by name. Where their names are not known, or the argument that
+  would take the place is outside the call (`(foo x) 2`), it only becomes `_`.
 - `WidgetPort` marks an argument that can be popped out with `data-pop-out-port`
   (plus `data-pop-out-name` and `data-pop-out-type`); dragging it off the node
   makes it a node of its own. The drag and the edit are in `../popOut/` - see
