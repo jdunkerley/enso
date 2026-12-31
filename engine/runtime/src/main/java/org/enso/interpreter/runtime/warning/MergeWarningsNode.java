@@ -86,6 +86,12 @@ public abstract class MergeWarningsNode extends Node {
    */
   @TruffleBoundary
   private static EnsoHashMap mergeOldest(EnsoHashMap warnings, EnsoHashMap added, int limit) {
+    if (areFullAndOlder(warnings, added, limit)) {
+      return warnings;
+    }
+    if (areFullAndOlder(added, warnings, limit)) {
+      return added;
+    }
     var ordered = OldestWarnings.byAge(warnings);
     var addedOrdered = OldestWarnings.byAge(added);
     if (isOldest(ordered, addedOrdered, limit)) {
@@ -98,6 +104,27 @@ public abstract class MergeWarningsNode extends Node {
     oldest.addAll(warnings);
     oldest.addAll(added);
     return oldest.toMap();
+  }
+
+  /**
+   * Whether there are {@code limit} warnings, all of them older than all the others. The usual
+   * case, and seen without sorting them.
+   */
+  private static boolean areFullAndOlder(EnsoHashMap warnings, EnsoHashMap others, int limit) {
+    var values = warnings.getValues();
+    if (values.length != limit) {
+      return false;
+    }
+    var youngest = Long.MIN_VALUE;
+    for (var warning : values) {
+      youngest = Math.max(youngest, ((Warning) warning).getAge());
+    }
+    for (var other : others.getValues()) {
+      if (((Warning) other).getAge() <= youngest) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Whether {@code all} are the {@code limit} oldest ones of both; both have the oldest first. */
