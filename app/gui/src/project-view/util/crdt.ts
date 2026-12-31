@@ -59,7 +59,16 @@ export function attachProvider(
   doc: Y.Doc,
   awareness: Awareness,
 ) {
-  const provider = new WebsocketProvider(url, room, doc, { awareness, params })
+  const provider = new WebsocketProvider(url, room, doc, {
+    awareness,
+    params,
+    // By default the provider passes every update to the other tabs with the same `url` and `room`.
+    // Another tab with this project has a session of its own on the ydoc server (`params.ls`), with
+    // its own documents: made one, each tab would take the other's session for a new one of its own
+    // and make its stores again (Note [A New Server Session] in `ydoc-shared`'s `yjsModel.ts`), and
+    // what the other typed would be in its module without going to its server.
+    disableBc: true,
+  })
   const onSync = () => doc.emit('sync', [true, doc])
   const onDrop = () => doc.emit('sync', [false, doc])
 
