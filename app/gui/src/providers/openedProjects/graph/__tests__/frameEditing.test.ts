@@ -1590,6 +1590,77 @@ async function liveWithRate(frame: { open: boolean; call: number }) {
   return ctx
 }
 
+const DEDENTED = MOVE.replace('        gross.round', '    gross.round')
+
+/** Dedent the last line of the lambda of {@link MOVE} as an edit of the code, and give it a place in the method. */
+async function dedentRound(ctx: Awaited<ReturnType<typeof liveFrame>>) {
+  const { store, module, nodeId } = ctx
+  assert('doc' in module)
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
+    captureTimeout: 0,
+    trackedOrigins: new Set(localUserActionOrigins),
+  })
+  module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(DEDENTED), {
+    origin: 'local:userAction:CodeEditor',
+  })
+  await nextTick()
+  const round = nodeId('roundExpr')
+  const node = () => store.db.nodeIdToNode.get(round)!
+  expect(node().frameHost).toBeUndefined()
+  store.updateNodeRect(round, new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  expect(node().position.equals(Vec2.Infinity)).toBe(false)
+  return { undo, round, node }
+}
+
+test('undoing a dedent brings a line of a frame back to its place there', async () => {
+  const PLACE = { x: 250, y: 120, inFrame: true } as const
+  const ctx = await liveFrame((mod, id) =>
+    mod.get(id('roundExpr')).mutableNodeMetadata().set('position', PLACE),
+  )
+  const { undo, node } = await dedentRound(ctx)
+  const inMethod = node().position
+  undo.undo()
+  await nextTick()
+  await nextTick()
+  expect(node().frameHost).toBe(ctx.nodeId('host'))
+  expect(node().framePosition).toEqual(new Vec2(250, 120))
+  // Saved, too: it is there when the project is opened again.
+  expect(ctx.metadataOf('roundExpr').get('position')).toEqual(PLACE)
+  // The redo is still there. The line gets a place in the method again, and is brought back again.
+  expect(undo.redoStack).toHaveLength(1)
+  undo.redo()
+  await nextTick()
+  expect(node().frameHost).toBeUndefined()
+  ctx.store.updateNodeRect(ctx.nodeId('roundExpr'), new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  expect(node().position).toEqual(inMethod)
+  undo.undo()
+  await nextTick()
+  expect(node().framePosition).toEqual(new Vec2(250, 120))
+})
+
+test('a dedented line that was moved since is stacked by the frame it comes back to', async () => {
+  const ctx = await liveFrame((mod, id) =>
+    mod
+      .get(id('roundExpr'))
+      .mutableNodeMetadata()
+      .set('position', { x: 250, y: 120, inFrame: true }),
+  )
+  const { round, node } = await dedentRound(ctx)
+  ctx.store.setNodePositions([[round, new Vec2(900, 700)]])
+  await nextTick()
+  // Typed in again, not undone.
+  ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(MOVE))
+  await nextTick()
+  await nextTick()
+  expect(node().frameHost).toBe(ctx.nodeId('host'))
+  expect(node().framePosition).toBeUndefined()
+  expect(ctx.metadataOf('roundExpr').get('position')).toMatchObject({ x: 900, y: 700 })
+})
+
 test.each([{ open: true }, { open: false }])(
   'a line with a place in its frame re-indented out of it (frame open: $open) waits for the normal placement',
   async ({ open }) => {

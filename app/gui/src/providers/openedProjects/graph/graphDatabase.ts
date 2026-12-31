@@ -1,4 +1,5 @@
 import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
+import { FramePlaces } from '$/providers/openedProjects/graph/framePlaces'
 import { LastPlaces, type SavedPosition } from '$/providers/openedProjects/graph/lastPlaces'
 import {
   ComputedValueRegistry,
@@ -82,6 +83,7 @@ export class GraphDb {
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
   readonly lastPlaces = new LastPlaces()
+  readonly framePlaces = new FramePlaces()
   /**
    * Whether the graph store works out where the nodes of the method are drawn from their saved
    * positions, their homes (`nodePlaces.ts`), and tells it with {@link setPlaces}.
@@ -872,7 +874,10 @@ export class GraphDb {
         argumentRows: nodeMeta.get('argumentRows') === true,
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
         ...(frameHost != null ? NO_FRAME_FIELDS : frameFieldsOfMetadata(nodeMeta)),
-        framePosition: frameHost != null ? bodyPositionFromMetadata(pos) : undefined,
+        framePosition:
+          frameHost != null ?
+            bodyPositionFromMetadata(this.framePlaces.positionOf(nodeId, pos))
+          : undefined,
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -910,7 +915,7 @@ export class GraphDb {
           node.framePosition = undefined
         } else {
           node.home = undefined
-          node.framePosition = bodyPositionFromMetadata(pos)
+          node.framePosition = bodyPositionFromMetadata(this.framePlaces.positionOf(nodeId, pos))
           this.lastPlaces.forget(nodeId)
         }
       }

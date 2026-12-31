@@ -295,6 +295,27 @@ describe('A line given a name, or its name deleted', () => {
     ])
   })
 
+  test('keeps it when its expression is edited, too', () => {
+    expect(byDiff('foo 1', 'x = foo 2')).toEqual(['foo 1 => x = foo 2'])
+    expect(byDiff('x = foo 1', 'foo 2')).toEqual(['x = foo 1 => foo 2'])
+    expect(byEdits('foo 1', 'x = foo 2', ['foo 1', 'x = foo 2'])).toEqual(['new => x = foo 2'])
+    expect(byDiff('foo 1\n    bar 2', 'x = foo 2\n    bar 2')).toEqual([
+      'foo 1 => x = foo 2',
+      'bar 2 => bar 2',
+    ])
+  })
+
+  test('does not when little is left of the line, or it is a copy of another', () => {
+    expect(byDiff('foo 1', 'x = bar + foo')).toEqual(['new => x = bar + foo'])
+    expect(byDiff('x = foo a\n    foo 1 a', 'x = foo a\n    x = foo a')).toEqual([
+      'x = foo a => x = foo a',
+      'new => x = foo a',
+    ])
+  })
+
+  test('does not when the line has the name of another one', () =>
+    expect(byDiff('x = foo 1\n    bar 2', 'x = bar 3')).toEqual(['x = foo 1 => x = bar 3']))
+
   test('its expression moved to a line of another name', () =>
     expect(
       byEdits('foo 1\n    x = bar 2', 'foo 3\n    x = foo 1', ['1', '3'], ['bar 2', 'foo 1']),
@@ -495,6 +516,23 @@ test('An expression that was a line does not bring its position to a new line', 
   expect(first!.expression.externalId).toBe(id)
   expect(first!.expression.nodeMetadata.get('position')).toEqual({ x: 5, y: 6 })
   expect(second!.expression.nodeMetadata.get('position')).toBeUndefined()
+})
+
+test('A line that was put into another one does not bring its position back as a new line', () => {
+  const edit = parseModule(method('foo 1\n    bar 2')).module.edit()
+  const [, foo] = nodeLines(edit.root())
+  edit.getVersion(foo!.expression).mutableNodeMetadata().set('position', { x: 5, y: 6 })
+  // It is an argument of a line that has a name: neither old line is this one.
+  edit.syncToCode(method('x = bar (foo 1)'))
+  expect(nodeLines(edit.root()).map((it) => it.expression.nodeMetadata.get('position'))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ])
+  edit.syncToCode(method('x = bar 3\n    foo 1'))
+  expect(nodeLines(edit.root()).map(label)).toContain('foo 1')
+  for (const line of nodeLines(edit.root()))
+    expect(line.expression.nodeMetadata.get('position')).toBeUndefined()
 })
 
 /** The code as loaded from a file: a line without a name has the id of its expression, as they share a range. */

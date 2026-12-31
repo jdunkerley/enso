@@ -112,7 +112,10 @@ saved in its metadata (`displaced`). Five things to keep:
   the user that changes the layout (a height, a frame's size). When two clients
   move a node at once and this one undoes, the node's position is gone from the
   metadata; it stays where it was, and the user's next layout edit saves the
-  place (`$/providers/openedProjects/graph/lastPlaces.ts`).
+  place (`$/providers/openedProjects/graph/lastPlaces.ts`). A line that leaves a
+  function frame gets a place in the method; when the dedent is undone it is
+  back at its place in the frame, which this client remembers
+  (`framePlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
