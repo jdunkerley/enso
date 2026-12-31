@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   lazyKeyringEntries,
   RESET_BLOCKED_BY_CHANGED_KEY,
+  RESET_BLOCKED_BY_EMPTY_VARIABLE,
   RESET_BLOCKED_BY_KEYCHAIN,
+  RESET_BLOCKED_BY_VARIABLE,
   resetSecrets,
   retrySecretsKey,
   rotateSecretsKey,
@@ -923,6 +925,41 @@ describe('rotation', () => {
       await fs.rm(lock)
       await expect(result).rejects.toThrow(RESET_BLOCKED_BY_CHANGED_KEY)
       await expectNothingDeleted()
+    })
+  })
+
+  /* A mistyped variable looks like a lost key, and the secrets are fine. */
+  describe('reset while ENSO_SECRETS_KEY is set', () => {
+    test.each([
+      ['not a key', 'hunter2 is not a key!', 'invalid', RESET_BLOCKED_BY_VARIABLE],
+      ['another key', encodeKey(randomBytes(32)), 'key', RESET_BLOCKED_BY_VARIABLE],
+      // The key comes from the keychain then, so the words must not say otherwise.
+      ['empty', '', 'empty', RESET_BLOCKED_BY_EMPTY_VARIABLE],
+    ] as const)('is refused when it is %s, and deletes nothing', async (_, value, holds, why) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const before = await fs.readFile(file, 'utf8')
+      const items = [...keyring.items]
+      keySource = new SecretsKeySource({
+        env: { ENSO_SECRETS_KEY: value },
+        entry: keyring.entry,
+        fileKeyId: () => store.fileKeyId(),
+        fileHasSecrets: async () => true,
+      })
+      expect(keySource.variable).toBe(holds)
+      await keySource.initialise()
+      const afterKeyChange = vi.fn(async () => {})
+      await expect(
+        resetSecrets({ keySource, store, hasRunningProjects: async () => false, afterKeyChange }),
+      ).rejects.toThrow(why)
+      expect(await fs.readFile(file, 'utf8')).toBe(before)
+      expect([...keyring.items]).toEqual(items)
+      expect(afterKeyChange).not.toHaveBeenCalled()
+      if (value !== '') expect(why).not.toContain(value)
+      else expect(why).toContain('ENSO_SECRETS_KEY is set but empty')
+    })
+
+    test('an unset variable is nothing of the kind', () => {
+      expect(newSource().variable).toBeUndefined()
     })
   })
 

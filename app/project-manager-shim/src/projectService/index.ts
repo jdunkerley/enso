@@ -563,7 +563,10 @@ export class ProjectService {
           // The repository lookup is git too, so it counts towards the timeout.
           await withinVersioningTimeout(
             (async () => {
-              await versioning.commitIfEnabled([project.path], 'Saved on close')
+              // Files that wait for the user show as `blocked`, not as a failure of each close.
+              await versioning.commitIfEnabled([project.path], 'Saved on close', {
+                quietWhenFilesWait: true,
+              })
             })(),
           )
         } catch (error) {

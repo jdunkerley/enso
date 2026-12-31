@@ -171,8 +171,8 @@ public final class WithWarnings extends EnsoObject {
     if (warningsLibrary != null && warningsLibrary.hasWarnings(value)) {
       try {
         var valueWarnings = warningsLibrary.getWarnings(value, shouldWrap);
-        var allWarns =
-            mapInsertAllNode.executeInsertAll(null, warnings, valueWarnings, maxWarnings);
+        var room = maxWarnings - interop.getHashSize(warnings);
+        var allWarns = mapInsertAllNode.executeInsertAll(null, warnings, valueWarnings, room);
         allWarnsArray = Warning.fromMapToArray(allWarns, interop);
       } catch (UnsupportedMessageException e) {
         throw EnsoContext.get(warningsLibrary).raiseAssertionPanic(warningsLibrary, null, e);

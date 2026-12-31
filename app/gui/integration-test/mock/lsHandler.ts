@@ -704,6 +704,7 @@ function resetTypeDefaults() {
  * map via their own `beforeEach`/`afterEach` hooks and must not be stomped on.
  */
 export function clearPreprocessorOverrides() {
+  visualizationAnswers.clear()
   // `updateVisualizationData` writes its data into the widget map too; undo that as well, or the
   // data leaks into later tests in the same worker (a table test's rows showing up in another).
   for (const key of preprocessorOverrides.keys()) {
@@ -990,11 +991,15 @@ export function setMockBodyVisualization(
   mockBodyVisualization = data
 }
 
-/** Whether the slot is a one-shot evaluation (`inFrame`): no live frame holds a stored value for it. */
-function isOneShotSlot(slot: YMap<unknown>): boolean {
-  const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
-  return typeof request?.expression === 'object' && 'inFrame' in request.expression
+/** The code of a slot that is a one-shot evaluation (`inFrame`), `undefined` for any other. */
+function oneShotCode(slot: YMap<unknown>): string | undefined {
+  const expression = (slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined)
+    ?.expression
+  return typeof expression === 'object' && 'inFrame' in expression ? expression.inFrame : undefined
 }
+
+/** Whether the slot is a one-shot evaluation (`inFrame`): no live frame holds a stored value for it. */
+const isOneShotSlot = (slot: YMap<unknown>) => oneShotCode(slot) != null
 
 /** The call whose stored entry has a value for the expression, if any. */
 function storedCallWithValueOf(
@@ -1058,7 +1063,13 @@ export function restoreMockCallSamples() {
  * detached. A spec that pins what an action sends reads them from its mark.
  */
 export const mockRequestLog: string[] = []
-export const mockSlotLog: { op: 'attach' | 'detach'; slot: string; node: string | undefined }[] = []
+export const mockSlotLog: {
+  op: 'attach' | 'detach'
+  slot: string
+  node: string | undefined
+  /** The code of a one-shot evaluation, for which the engine always runs the program. */
+  inFrame: string | undefined
+}[] = []
 
 /**
  * Every update of the main module's document since the mock started, in order: one per transaction
@@ -1504,6 +1515,23 @@ function responseBytesFor(
  */
 const visSlotsMaps = new Set<YMap<YMap<unknown>>>()
 
+/** Every request for a visualization's data since the mock started, in order. */
+const visualizationRequests: VisRequestPreprocessor[] = []
+
+/** Test entry point: how many requests there have been, to count from (see below). */
+export const visualizationRequestMark = () => visualizationRequests.length
+
+/**
+ * Test entry point: the arguments of each request for `preprocessor` made since `mark`, in order.
+ * For a preview the first is the expression.
+ */
+export function visualizationRequestsSince(mark: number, preprocessor: string): string[][] {
+  return visualizationRequests
+    .slice(mark)
+    .filter((request) => slotPreprocessorKey(request) === preprocessor)
+    .map(slotPositionalArgs)
+}
+
 /** Test entry point: how many requests for `preprocessor` are waiting for an answer. */
 export function pendingVisualizationRequests(preprocessor: string): number {
   let pending = 0
@@ -1526,6 +1554,54 @@ export function visualizationSlotsOf(nodeExternalId: string): string[] {
   return keys
 }
 
+type VisualizationAnswer = (args: string[]) => unknown
+const visualizationAnswers = new Map<string, VisualizationAnswer>()
+
+/**
+ * Test entry point: answer the requests for `preprocessor` by their arguments, from now until the
+ * test ends. `undefined` leaves a request waiting (it is asked again when another answer is set);
+ * an error that is thrown is the visualization's failure. With `all`, the requests answered before
+ * are answered again too, as when the node is computed again.
+ */
+export function answerVisualization(
+  preprocessor: string,
+  answer: VisualizationAnswer,
+  which: 'waiting' | 'all' = 'waiting',
+) {
+  visualizationAnswers.set(preprocessor, answer)
+  for (const slots of visSlotsMaps)
+    for (const [, slot] of slots.entries()) {
+      const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
+      if (request == null || slotPreprocessorKey(request) !== preprocessor) continue
+      if (which === 'all' || slot.get(VIS_SLOT_FIELDS.status) === 'pending')
+        maybeRespondToSlot(slot)
+    }
+}
+
+/** Test entry point: every visualization with `preprocessor` fails, as when its node does. */
+export function failVisualization(preprocessor: string, message: string) {
+  const fail = () => {
+    throw new Error(message)
+  }
+  answerVisualization(preprocessor, fail, 'all')
+}
+
+/** Answer the slot as {@link answerVisualization} says; whether it says anything of it. */
+function answeredByTest(slot: YMap<unknown>, key: string, request: VisRequestPreprocessor) {
+  const answer = visualizationAnswers.get(key)
+  if (!answer) return false
+  try {
+    const data = answer(slotPositionalArgs(request))
+    if (data !== undefined) writeSlotResponse(slot, encodeJSON(data))
+  } catch (error) {
+    slot.doc?.transact(() => {
+      slot.set(VIS_SLOT_FIELDS.failure, { message: (error as Error).message })
+      slot.set(VIS_SLOT_FIELDS.status, 'failed')
+    })
+  }
+  return true
+}
+
 /** Write response bytes + `status: 'ready'` into `slot`. */
 function writeSlotResponse(slot: YMap<unknown>, bytes: Uint8Array): void {
   const doc = slot.doc
@@ -1538,6 +1614,15 @@ function writeSlotResponse(slot: YMap<unknown>, bytes: Uint8Array): void {
 
 /** The mocked module documents, to tell which expression ids the engine would execute. */
 const mockModuleDocs = new Set<Doc>()
+
+/**
+ * Edit the main module as another client does (another window, an MCP tool): the edit reaches the
+ * page through the module's document.
+ */
+export function editMockMain(edit: (module: Ast.MutableModule) => void) {
+  for (const doc of mockMainDocs) doc.transact(() => edit(new Ast.MutableModule(doc)))
+}
+const mockMainDocs = new Set<Doc>()
 
 /** Whether `id` is the external id of the body of a method of a mocked module. */
 function isMethodBodyId(id: string | undefined): boolean {
@@ -1595,6 +1680,7 @@ function maybeRespondToSlot(slot: YMap<unknown>): void {
   if (!request) return
   const key = slotPreprocessorKey(request)
   if (!key) return
+  if (answeredByTest(slot, key, request)) return
   // A visualization of an expression in a sampled call's body: evaluated from the stored sample.
   if (mockBodyVisualization && !isOneShotSlot(slot)) {
     const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined
@@ -1766,12 +1852,19 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
     visSlotsMaps.add(vis.slots)
     vis.slots.observe((event) => {
       for (const [key, change] of event.changes.keys) {
+        const request = change.action === 'add' && vis.slots.get(key)?.get(VIS_SLOT_FIELDS.request)
+        if (request) visualizationRequests.push(request as VisRequestPreprocessor)
+      }
+    })
+    vis.slots.observe((event) => {
+      for (const [key, change] of event.changes.keys) {
         if (change.action === 'add') {
           const slot = vis.slots.get(key)
           mockSlotLog.push({
             op: 'attach',
             slot: key,
             node: slot?.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+            inFrame: slot && oneShotCode(slot),
           })
         } else if (change.action === 'delete') {
           const old = change.oldValue as YMap<unknown> | undefined
@@ -1779,6 +1872,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
             op: 'detach',
             slot: key,
             node: old?.get?.(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined,
+            inFrame: old?.get && oneShotCode(old),
           })
         }
       }
@@ -1801,6 +1895,7 @@ export const mockYdocProvider = (room: string, doc: Doc) => {
       }
       mockModuleDocs.add(doc)
       if (room === 'mock-Main.enso') {
+        mockMainDocs.add(doc)
         // An edit of the code (not of metadata) is an execution of the contexts that sample.
         let lastCode = mod.root()?.code()
         doc.on('update', () => {

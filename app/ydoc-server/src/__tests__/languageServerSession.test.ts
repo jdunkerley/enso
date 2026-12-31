@@ -6,6 +6,7 @@ import { YjsChannel as Channel, type YjsChannel, type YjsChannelServer } from 'y
 import * as Ast from 'ydoc-shared/ast'
 import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
 import { computeTextChecksum } from 'ydoc-shared/languageServer'
+import type { Path } from 'ydoc-shared/languageServerTypes'
 import { createModuleFlusher } from 'ydoc-shared/moduleFlusher'
 import {
   encodeControlMessage,
@@ -213,11 +214,20 @@ function fakeLanguageServerWithModules(
   const state = {
     modifiedTime: '2026-10-16T10:00:00Z',
     holdEdits: false,
+    holdReads: false,
+    /**
+     * The file, as `file/read` gives it. The real Language Server gives the text of its buffer
+     * instead, also after a change on disk (#1101).
+     */
+    disk: content,
+    /** The Language Server's text of the module, which it saves. */
+    buffer: content,
     holdFileInfo: false,
     failNextSave: false,
     failNextEdit: false,
   }
   let releaseEdits: (() => void)[] = []
+  let heldReads: (() => void)[] = []
   let lastChannel: YjsChannel<string> | undefined
   const server: YjsChannelServer = {
     onConnect: (untypedChannel) => {
@@ -273,6 +283,12 @@ function fakeLanguageServerWithModules(
                 },
               }),
             )
+          case 'file/read': {
+            const answer = () => reply({ result: { contents: state.disk } })
+            if (state.holdReads) heldReads.push(answer)
+            else queueMicrotask(answer)
+            return
+          }
           case 'text/applyEdit': {
             edits.push({
               path: message.params.edit.path.segments.join('/'),
@@ -285,6 +301,8 @@ function fakeLanguageServerWithModules(
                 reply({ error: { code: 3003, message: 'invalid version' } }),
               )
             }
+            for (const { range, text } of message.params.edit.edits)
+              state.buffer = applyTextEdit(state.buffer, range, text)
             const answer = () => reply({ result: null })
             if (state.holdEdits) releaseEdits.push(answer)
             else queueMicrotask(answer)
@@ -308,10 +326,38 @@ function fakeLanguageServerWithModules(
     for (const answer of releaseEdits) answer()
     releaseEdits = []
   }
+  const releaseReads = () => {
+    for (const answer of heldReads) answer()
+    heldReads = []
+  }
   /** Send a notification, as the Language Server does, on the session's connection. */
   const notify = (method: string, params: object) =>
     lastChannel!.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
-  return { server, saves, edits, fileInfos, state, release, notify }
+  return {
+    server,
+    saves,
+    edits,
+    fileInfos,
+    state,
+    release,
+    releaseReads,
+    heldReads: () => heldReads.length,
+    notify,
+  }
+}
+
+function applyTextEdit(
+  text: string,
+  range: { start: LsPosition; end: LsPosition },
+  replacement: string,
+) {
+  const lineStarts = [0, ...Array.from(text.matchAll(/\n/g), ({ index }) => index + 1)]
+  const offset = ({ line, character }: LsPosition) => lineStarts[line]! + character
+  return text.slice(0, offset(range.start)) + replacement + text.slice(offset(range.end))
+}
+interface LsPosition {
+  line: number
+  character: number
 }
 
 /**
@@ -365,6 +411,285 @@ async function openWithGui(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+describe('Edits made at the same time', () => {
+  let session: LanguageServerSession | undefined
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await session?.release()
+    session = undefined
+  })
+
+  const method = (lines: string) => `main =\n    a = 1\n    ${lines}\n    a\n`
+  // One edit takes the argument to a line of its own, where the other changes it. Merged, the
+  // argument names a parent that does not hold it, and the module could not be printed.
+  const BEFORE = 'x = foo (bar 1)'
+  const EXTRACTED = 'b = bar 1\n    x = foo b'
+  const CHANGED = 'x = foo (bar 2)'
+  const savedCode = (ls: ReturnType<typeof fakeLanguageServerWithModules>) =>
+    splitFileContents(ls.state.buffer).code
+
+  test('by two clients: what they do afterwards is still saved, and reaches both', async () => {
+    const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://two-clients', ls)
+    session = gui.session
+    const serverDoc = session.model.modules.get('Main.enso')!
+    const other = new Y.Doc()
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(serverDoc))
+    new Ast.MutableModule(gui.guiDoc).syncToCode(method(EXTRACTED))
+    new Ast.MutableModule(other).syncToCode(method(CHANGED))
+    gui.deliver()
+    Y.applyUpdate(serverDoc, Y.encodeStateAsUpdate(other), 'other')
+    await vi.waitFor(() => expect(repaired).toHaveBeenCalled())
+    // The clients take the server's doc with its repair.
+    for (const doc of [gui.guiDoc, other]) Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
+    const module = new Ast.MutableModule(gui.guiDoc)
+    expect(new Ast.MutableModule(other).root()!.code()).toBe(module.root()!.code())
+
+    module.syncToCode(method('later = 2'))
+    gui.deliver()
+    gui.flush('later')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([{ type: 'flushed', id: 'later', ok: true }]),
+    )
+    expect(savedCode(ls)).toBe(method('later = 2'))
+    expect(new Ast.MutableModule(serverDoc).root()!.code()).toBe(method('later = 2'))
+  })
+
+  test.each([
+    { file: EXTRACTED, typed: CHANGED },
+    { file: CHANGED, typed: EXTRACTED },
+  ])(
+    'by one person, as the file changes on disk ($file, and $typed typed)',
+    async ({ file, typed }) => {
+      const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+      const gui = await openWithGui(`ws://file-changed-${file.length}`, ls)
+      session = gui.session
+      const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
+      const module = session.tryGetExistingModuleModel(path)!
+      // The session reads the changed file; the edit arrives before the answer.
+      ls.state.disk = method(file)
+      ls.state.holdReads = true
+      const reloaded = module.reload()
+      await vi.waitFor(() => expect(ls.heldReads()).toBe(1))
+      new Ast.MutableModule(gui.guiDoc).syncToCode(method(typed))
+      gui.deliver()
+      ls.state.buffer = ls.state.disk
+      ls.releaseReads()
+      expect((await reloaded).ok).toBe(true)
+      expect(repaired).toHaveBeenCalled()
+
+      const serverDoc = session.model.modules.get('Main.enso')!
+      Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+      new Ast.MutableModule(gui.guiDoc).syncToCode(method('later = 2'))
+      gui.deliver()
+      await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
+    },
+  )
+
+  test('by one person, as an edit that was refused is taken back', async () => {
+    const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://refused-edit', ls)
+    session = gui.session
+    const module = new Ast.MutableModule(gui.guiDoc)
+    // The session opens the file again, which has the text from before; the next edit arrives first.
+    ls.state.failNextEdit = true
+    module.syncToCode(method(EXTRACTED))
+    gui.deliver()
+    module.syncToCode(method('b = bar 2\n    x = foo b'))
+    gui.deliver()
+    await vi.waitFor(() => expect(repaired).toHaveBeenCalled())
+
+    const serverDoc = session.model.modules.get('Main.enso')!
+    Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    module.syncToCode(method('later = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
+  })
+
+  /** Open a module in a session, and make the next update it gets from the GUI fail. */
+  async function withFailingUpdate(url: string) {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui(url, ls)
+    session = gui.session
+    const failing = vi
+      .spyOn(Ast.MutableModule.prototype, 'applyUpdate')
+      .mockImplementationOnce(() => {
+        throw new Error('not applied')
+      })
+    const edit = (lines: string) => {
+      new Ast.MutableModule(gui.guiDoc).syncToCode(method(lines))
+      gui.deliver()
+    }
+    edit('x = 2')
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled())
+    expect(failing).toHaveBeenCalled()
+    expect(savedCode(ls)).toBe(method(BEFORE))
+    return { ls, gui, edit }
+  }
+
+  test('an edit that could not be applied is kept, and is saved with the next', async () => {
+    const { ls, edit } = await withFailingUpdate('ws://not-applied')
+    edit('x = 2\n    y = 3')
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('x = 2\n    y = 3')))
+  })
+
+  test('an edit that could not be applied is written when a version is saved', async () => {
+    const { ls, gui } = await withFailingUpdate('ws://not-applied-flush')
+    gui.flush('saved')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
+    )
+    expect(savedCode(ls)).toBe(method('x = 2'))
+  })
+
+  test('while an edit cannot be applied, saving a version waits without holding up the rest', async () => {
+    const { ls, gui } = await withFailingUpdate('ws://never-applied')
+    const tries = vi.spyOn(Ast.MutableModule.prototype, 'applyUpdate').mockImplementation(() => {
+      throw new Error('not applied')
+    })
+    tries.mockClear()
+    ModulePersistence.FLUSH_DEADLINE_MS = 300
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      gui.flush('refused')
+      await vi.waitFor(() =>
+        expect(gui.answers).toEqual([
+          {
+            type: 'flushed',
+            id: 'refused',
+            ok: false,
+            error: expect.stringContaining('did not reach the Language Server in time'),
+          },
+        ]),
+      )
+    } finally {
+      clearInterval(timer)
+      ModulePersistence.FLUSH_DEADLINE_MS = 4_000
+    }
+    expect(ticks).toBeGreaterThan(3)
+    expect(tries.mock.calls.length).toBeLessThan(20)
+    expect(ls.saves).toEqual([])
+  })
+
+  test('while the file is read again, saving a version waits without holding up the rest', async () => {
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://flush-in-reload', ls)
+    session = gui.session
+    const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
+    const module = session.tryGetExistingModuleModel(path)!
+    await vi.waitFor(async () => expect((await module.reload()).ok).toBe(true))
+    // The file has been read; its modification time is never answered.
+    const infos = ls.fileInfos.length
+    ls.state.holdFileInfo = true
+    void module.reload()
+    await vi.waitFor(() => expect(ls.fileInfos.length).toBeGreaterThan(infos))
+    ModulePersistence.FLUSH_DEADLINE_MS = 300
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 10)
+    try {
+      gui.flush('refused')
+      await vi.waitFor(() => expect(gui.answers).toHaveLength(1))
+    } finally {
+      clearInterval(timer)
+      ModulePersistence.FLUSH_DEADLINE_MS = 4_000
+    }
+    expect(ticks).toBeGreaterThan(3)
+  })
+
+  test('the end of a session writes nothing: the Language Server could put it over a newer file', async () => {
+    const { ls } = await withFailingUpdate('ws://not-applied-end')
+    await session!.release()
+    session = undefined
+    expect(ls.edits).toEqual([])
+
+    const waiting = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://waiting-end', waiting)
+    const module = new Ast.MutableModule(gui.guiDoc)
+    waiting.state.holdEdits = true
+    module.syncToCode(method('x = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(waiting.edits).toHaveLength(1))
+    module.syncToCode(method('x = 3'))
+    gui.deliver()
+    const released = gui.session.release()
+    waiting.state.holdEdits = false
+    waiting.release()
+    await released
+    expect(waiting.edits).toHaveLength(1)
+  })
+
+  test('a reload that fails does not keep the later ones waiting', async () => {
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://failing-reload', ls)
+    session = gui.session
+    const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
+    const module = session.tryGetExistingModuleModel(path)!
+    await vi.waitFor(async () => expect((await module.reload()).ok).toBe(true))
+    ls.state.disk = method('x = 5')
+    ls.state.buffer = ls.state.disk
+    vi.spyOn(Ast.MutableModule.prototype, 'edit').mockImplementationOnce(() => {
+      throw new Error('cannot be printed')
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await module.reload()).ok).toBe(false)
+    expect(errors).toHaveBeenCalled()
+    expect((await module.reload()).ok).toBe(true)
+    const serverDoc = session.model.modules.get('Main.enso')!
+    expect(new Ast.MutableModule(serverDoc).root()!.code()).toBe(method('x = 5'))
+    // And edits are still saved.
+    Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    new Ast.MutableModule(gui.guiDoc).syncToCode(method('x = 6'))
+    gui.deliver()
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('x = 6')))
+  })
+
+  test('an edit that cannot be written is not reported as saved, and is saved with the next', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://cannot-write', ls)
+    session = gui.session
+    const passedOn = vi.fn()
+    session.model.modules.get('Main.enso')!.on('update', passedOn)
+    const module = new Ast.MutableModule(gui.guiDoc)
+    // Node state that no client writes, and that writing the file throws on.
+    module.root()!.setNodeMetadata({ position: { x: 0, y: 0 }, displaced: {} as any })
+    module.syncToCode(method('x = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled())
+    gui.flush('refused')
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([
+        {
+          type: 'flushed',
+          id: 'refused',
+          ok: false,
+          error: expect.stringContaining('could not be written'),
+        },
+      ]),
+    )
+    expect(ls.saves).toEqual([])
+    // The other clients still get every update.
+    expect(passedOn).toHaveBeenCalled()
+
+    // The next edit changes no text, but the text of the one before goes with it.
+    passedOn.mockClear()
+    module.root()!.setNodeMetadata({ displaced: undefined })
+    gui.deliver()
+    expect(passedOn).toHaveBeenCalled()
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('x = 2')))
+    gui.flush('saved')
+    await vi.waitFor(() =>
+      expect(gui.answers).toContainEqual({ type: 'flushed', id: 'saved', ok: true }),
+    )
+  })
+})
 
 describe('flush', () => {
   let flushSession: LanguageServerSession | undefined

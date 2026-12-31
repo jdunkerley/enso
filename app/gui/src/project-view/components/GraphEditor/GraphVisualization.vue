@@ -13,6 +13,7 @@ import VisualizationToolbar from '@/components/GraphEditor/GraphVisualization/Vi
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
+import LoadingSpinner from '@/components/shared/LoadingSpinner.vue'
 import WithFullscreenMode from '@/components/WithFullscreenMode.vue'
 import { focusIsIn, useEvent, useResizeObserver } from '@/composables/events'
 import { registerVisualization } from '@/mcp/visualizationRegistry'
@@ -85,6 +86,9 @@ const {
   effectiveVisualization,
   effectiveVisualizationData,
   status,
+  isVisualizationShown,
+  refreshing,
+  preprocessorArguments,
   updatePreprocessor,
   allVisualizations,
   currentVisualization,
@@ -96,6 +100,7 @@ const {
   selectedVis: toRef(props, 'currentType'),
   dataSource: toRef(props, 'dataSource'),
   typeinfo: toRef(props, 'typeinfo'),
+  shown: toRef(props, 'show'),
 })
 
 // ===========
@@ -120,7 +125,12 @@ const currentProject = useCurrentProject()
 // A Ctrl-hover preview and the Component Browser's preview are not registered.
 watch(
   () =>
-    props.show && !props.isPreview && props.dataSource?.type === 'node' ?
+    (
+      props.show &&
+      !props.isPreview &&
+      props.dataSource?.type === 'node' &&
+      !props.dataSource.preview
+    ) ?
       props.dataSource.nodeId
     : undefined,
   (nodeId, _previous, onCleanup) => {
@@ -269,11 +279,11 @@ const nodeType = computed(() => props.typeinfo?.primaryType ?? undefined)
  * The visualization's custom element is made anew for each visualization component: the CSS of a
  * component stays in the shadow root it was mounted in, so a reused element would keep the rules of
  * a visualization it no longer shows (or of the version before a recompile). The loading and error
- * views come and go with every preprocessor change and are not a reason to start over, so the key
- * is that of the last real visualization shown.
+ * views come and go and are not a reason to start over, so the key is that of the last visualization
+ * shown.
  */
 const hostKey = computed<number | undefined>((previous) =>
-  hostKeyFor(status.value, effectiveVisualization.value, previous),
+  hostKeyFor(isVisualizationShown.value, effectiveVisualization.value, previous),
 )
 // Use proxy object instead of computed to keep granular reactive updates across the `params` prop fields.
 const visParams: VisualizationHostParams = proxyRefs({
@@ -281,6 +291,7 @@ const visParams: VisualizationHostParams = proxyRefs({
   data: effectiveVisualizationData,
   size: contentElementSize,
   nodeType,
+  preprocessorArguments,
   executeExpression,
 })
 </script>
@@ -340,7 +351,11 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
           :class="{ overlay: toolbarOverlay }"
           @update:currentVis="emit('update:id', $event)"
         />
-        <div ref="contentElement" class="VisualizationHostContainer content scrollable">
+        <div
+          ref="contentElement"
+          class="VisualizationHostContainer content scrollable"
+          :aria-busy="refreshing || undefined"
+        >
           <component
             :is="ensoVisualizationHost"
             :key="hostKey"
@@ -352,6 +367,10 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
             @updateToolbarOverlay="toolbarOverlay = $event.detail[0]"
             @createNodes="emit('createNodes', $event.detail[0])"
           />
+          <!-- Over the data shown until the data asked for comes. -->
+          <div v-if="refreshing" class="refreshing" data-testid="visualization-refreshing">
+            <LoadingSpinner phase="loading-medium" />
+          </div>
         </div>
       </div>
     </WithFullscreenMode>
@@ -413,6 +432,23 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
 
 .nonInteractive {
   pointer-events: none;
+}
+
+/* Where the loading view has its spinner. Late, so that a quick answer does not make it flash. */
+.refreshing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  place-content: center;
+  place-items: center;
+  pointer-events: none;
+  animation: refreshing-appears 0.2s 0.3s both;
+}
+
+@keyframes refreshing-appears {
+  from {
+    opacity: 0;
+  }
 }
 
 .overlay {

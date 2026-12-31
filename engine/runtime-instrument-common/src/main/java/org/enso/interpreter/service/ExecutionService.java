@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -126,26 +126,56 @@ public final class ExecutionService {
     return context;
   }
 
-  public CompletionStage<FunctionCallInstrumentationNode.FunctionCall> prepareFunctionCall(
+  public GuestTask<FunctionCallInstrumentationNode.FunctionCall> prepareFunctionCall(
       Module module, String typeName, String methodName)
       throws TypeNotFoundException, MethodNotFoundException {
-    return submitExecution(
-        () -> {
-          ModuleScope scope = module.compileScope(context);
-          Type type = scope.getType(typeName, false);
-          if (type == null) {
-            throw new TypeNotFoundException(module.getName().toString(), typeName);
-          }
-          Function function = scope.lookupMethodDefinition(type, methodName);
-          if (function == null) {
-            throw new MethodNotFoundException(module.getName().toString(), type, methodName);
-          }
-          Object[] arguments =
-              MAIN_METHOD.equals(methodName) ? new Object[] {} : new Object[] {type};
-          return new FunctionCallInstrumentationNode.FunctionCall(
-              function, State.create(context), arguments);
-        });
+    return submitExecution(() -> findFunctionCall(module, typeName, methodName));
   }
+
+  /** Finds a method to call, compiling its module first if that is needed. On a guest thread. */
+  private FunctionCallInstrumentationNode.FunctionCall findFunctionCall(
+      Module module, String typeName, String methodName) {
+    ModuleScope scope = module.compileScope(context);
+    Type type = scope.getType(typeName, false);
+    if (type == null) {
+      throw new TypeNotFoundException(module.getName().toString(), typeName);
+    }
+    Function function = scope.lookupMethodDefinition(type, methodName);
+    if (function == null) {
+      throw new MethodNotFoundException(module.getName().toString(), type, methodName);
+    }
+    Object[] arguments = MAIN_METHOD.equals(methodName) ? new Object[] {} : new Object[] {type};
+    return new FunctionCallInstrumentationNode.FunctionCall(
+        function, State.create(context), arguments);
+  }
+
+  /* Note [An Aborted Job Compiles Nothing]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A module is compiled under the compilation lock, which a job takes on its own thread. Guest
+   * code runs on the guest thread, and the job waits for it there. Aborting a job interrupts that
+   * wait, and the job lets go of its locks; the guest task it had asked for stayed in the queue.
+   * When the guest thread came to it, the task compiled its module with nobody holding the lock
+   * for it. After two quick steps of a function frame that happened while an EnsureCompiledJob
+   * compiled the same module for the nodes' metadata: the two ran the compiler's passes over one
+   * IR, the job's compilation failed ("Unexpected FrameAnalysisMeta associated with IR", #1001),
+   * and with it went the invalidation of the caches that follows it.
+   *
+   * So what an aborted job asked for does not outlive its locks where it can compile:
+   *
+   *   - a task that the guest thread has not started never starts (`GuestTask.await`; the check is
+   *     the first thing the task itself does). A visualization's modules are compiled before its
+   *     expression is evaluated, so one that has started finds them compiled;
+   *   - an execution looks up the function it calls in a guest task of its own, which the job waits
+   *     for before it asks for the execution. That task compiles the module if it has to, so once
+   *     it has started, an aborted job keeps its locks until it has ended (`GuestTask.awaitEnd`).
+   *     Whoever wants the lock would otherwise compile beside it.
+   *
+   * There is no bound on how long that takes: compiling a module compiles what it imports, and an
+   * import can load a library, or download it. Until then everything that needs the context's or
+   * the compilation lock for writing waits: an edit, a push, destroying the context.
+   *
+   * A program that is already running when its job is aborted goes on without the locks (#996).
+   */
 
   public void initializeLanguageServerConnection(Endpoint endpoint) {
     var notificationHandler = new InteractiveMode(endpoint);
@@ -181,7 +211,7 @@ public final class ExecutionService {
    *     written back, or {@code null} (Note [A Superseded Run Writes No Cache] in CallSampleGuard)
    * @return computation of call to a function
    */
-  public CompletionStage<Object> execute(
+  public GuestTask<Object> execute(
       VisualizationHolder visualizationHolder,
       Module module,
       FunctionCallInstrumentationNode.FunctionCall call,
@@ -362,8 +392,10 @@ public final class ExecutionService {
    * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null}
    * @param guardCacheOrNull wraps the run's cache, or {@code null}
    * @return computation of execution
+   * @throws InterruptedException if the calling job is aborted before the execution is submitted
+   *     (Note [An Aborted Job Compiles Nothing])
    */
-  public CompletionStage<Object> execute(
+  public GuestTask<Object> execute(
       String moduleName,
       String typeName,
       String methodName,
@@ -386,30 +418,33 @@ public final class ExecutionService {
           MethodNotFoundException,
           ModuleNotFoundException,
           UnsupportedMessageException,
-          UnsupportedTypeException {
+          UnsupportedTypeException,
+          InterruptedException {
     Module module =
         context.findModule(moduleName).orElseThrow(() -> new ModuleNotFoundException(moduleName));
-    CompletionStage<FunctionCallInstrumentationNode.FunctionCall> callFuture =
-        prepareFunctionCall(module, typeName, methodName);
-    return callFuture.thenCompose(
-        call ->
-            execute(
-                visualizationHolder,
-                module,
-                call,
-                cache,
-                methodCallsCache,
-                syncState,
-                nextExecutionItem,
-                envOrNull,
-                expressionExecutionState,
-                progressTimingCollector,
-                funCallCallback,
-                onComputedCallback,
-                onCachedCallback,
-                onExecutedVisualizationCallback,
-                callSampleRunOrNull,
-                guardCacheOrNull));
+    FunctionCallInstrumentationNode.FunctionCall call;
+    try {
+      call = prepareFunctionCall(module, typeName, methodName).awaitEnd();
+    } catch (ExecutionException ex) {
+      return GuestTask.failed(ex.getCause());
+    }
+    return execute(
+        visualizationHolder,
+        module,
+        call,
+        cache,
+        methodCallsCache,
+        syncState,
+        nextExecutionItem,
+        envOrNull,
+        expressionExecutionState,
+        progressTimingCollector,
+        funCallCallback,
+        onComputedCallback,
+        onCachedCallback,
+        onExecutedVisualizationCallback,
+        callSampleRunOrNull,
+        guardCacheOrNull);
   }
 
   /**
@@ -447,8 +482,7 @@ public final class ExecutionService {
    * @param context human-readable explanation for triggering evaluation
    * @return a computation representing the evaluation of an expression
    */
-  public CompletionStage<Object> evaluateExpression(
-      Module module, String expression, String context) {
+  public GuestTask<Object> evaluateExpression(Module module, String expression, String context) {
     LOGGER.trace("evaluateExpression in {} code ({}): {}", module.getName(), context, expression);
     return submitExecution(() -> invoke.getCallTarget().call(module, expression));
   }
@@ -476,7 +510,7 @@ public final class ExecutionService {
    * @param argument the argument applied to the function
    * @return computation of a function call
    */
-  public CompletionStage<Object> callFunction(Object fn, Object argument) {
+  public GuestTask<Object> callFunction(Object fn, Object argument) {
     return submitExecution(
         () -> {
           var callArgs =
@@ -497,7 +531,7 @@ public final class ExecutionService {
    * @param arguments the sequence of arguments applied to the function
    * @return the computation of a function call
    */
-  public CompletionStage<Object> callFunctionWithInstrument(
+  public GuestTask<Object> callFunctionWithInstrument(
       VisualizationHolder visualizationHolder,
       RuntimeCache cache,
       RuntimeCache executionCache,
@@ -565,7 +599,7 @@ public final class ExecutionService {
    * @param t an exception to analyze
    * @return computation that infers the message from an exception
    */
-  public CompletionStage<Optional<Object>> getDiagnosticOutcome(Throwable t) {
+  public GuestTask<Optional<Object>> getDiagnosticOutcome(Throwable t) {
     return submitExecution(
         () -> {
           if (t instanceof AbstractTruffleException ex) {
@@ -602,7 +636,7 @@ public final class ExecutionService {
    * @param value node to compute
    * @return computation that infers the type of a value
    */
-  public CompletionStage<Object> typeOfValue(Object value) {
+  public GuestTask<Object> typeOfValue(Object value) {
     return submitExecution(() -> TypeOfNode.getUncached().findTypeOrError(value));
   }
 
@@ -759,7 +793,7 @@ public final class ExecutionService {
    * @param panic the panic to display
    * @return a computation of a human-readable version of an exception
    */
-  public CompletionStage<String> getExceptionMessage(AbstractTruffleException panic) {
+  public GuestTask<String> getExceptionMessage(AbstractTruffleException panic) {
     return submitExecution(() -> computeExceptionMessage(panic));
   }
 
@@ -793,7 +827,7 @@ public final class ExecutionService {
     throw (E) ex;
   }
 
-  private <T> CompletionStage<T> submitExecutionWithCacheAccess(
+  private <T> GuestTask<T> submitExecutionWithCacheAccess(
       RuntimeCache cache, java.util.function.Function<RuntimeCache.Mutable, T> action) {
     // let's assume the submitException knows how to "upgrade" access to cache to a mutable one
     var cacheMut = (RuntimeCache.Mutable) cache;
@@ -808,13 +842,13 @@ public final class ExecutionService {
    * @param fun a generic operation involving a mutable cache
    * @return result of the operation
    */
-  public <T, S> CompletionStage<S> submitExecutionWithCacheAccess(
+  public <T, S> GuestTask<S> submitExecutionWithCacheAccess(
       RuntimeCache cache, T v, BiFunction<RuntimeCache.Mutable, T, S> fun) {
     return submitExecutionWithCacheAccess(cache, (cacheMut) -> fun.apply(cacheMut, v));
   }
 
-  private <T> CompletionStage<T> submitExecution(Supplier<T> action) {
-    return context.getThreadManager().submit(action);
+  private <T> GuestTask<T> submitExecution(Supplier<T> action) {
+    return GuestTask.submit(context.getThreadManager()::submit, action);
   }
 
   private static final class ExecuteRootNode extends RootNode {

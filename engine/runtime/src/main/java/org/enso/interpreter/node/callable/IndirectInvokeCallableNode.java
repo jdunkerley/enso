@@ -17,7 +17,9 @@ import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.callable.UnresolvedSymbol;
 import org.enso.interpreter.runtime.callable.argument.CallArgumentInfo;
 import org.enso.interpreter.runtime.callable.function.Function;
+import org.enso.interpreter.runtime.control.TailCallException;
 import org.enso.interpreter.runtime.data.atom.AtomConstructor;
+import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
 import org.enso.interpreter.runtime.error.DataflowError;
 import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.state.State;
@@ -73,10 +75,19 @@ public abstract class IndirectInvokeCallableNode extends Node {
       @Cached IndirectInvokeCallableNode invokeCallableNode,
       @CachedLibrary(limit = "3") WarningsLibrary warnings,
       @Cached AppendWarningNode appendWarningNode) {
+    EnsoHashMap extracted;
+    Object callable;
+    try {
+      extracted = warnings.getWarnings(warning, false);
+      callable = warnings.removeWarnings(warning);
+    } catch (UnsupportedMessageException e) {
+      var ctx = EnsoContext.get(this);
+      throw ctx.raiseAssertionPanic(this, null, e);
+    }
     try {
       var result =
           invokeCallableNode.execute(
-              warnings.removeWarnings(warning),
+              callable,
               callerFrame,
               state,
               arguments,
@@ -84,12 +95,10 @@ public abstract class IndirectInvokeCallableNode extends Node {
               defaultsExecutionMode,
               argumentsExecutionMode,
               isTail);
-
-      var extracted = warnings.getWarnings(warning, false);
       return appendWarningNode.executeAppend(null, result, extracted);
-    } catch (UnsupportedMessageException e) {
-      var ctx = EnsoContext.get(this);
-      throw ctx.raiseAssertionPanic(this, null, e);
+    } catch (TailCallException e) {
+      // Note [Every Tail Call's Warnings Are Kept] in LoopingCallOptimiserNode
+      throw new TailCallException(e, extracted);
     }
   }
 

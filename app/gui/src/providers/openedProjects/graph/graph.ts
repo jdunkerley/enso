@@ -328,7 +328,8 @@ export function createGraphStore(
 
   const fallbackMethodAst = computed(() => {
     const id = lastKnownResolvedMethodAstId.value
-    const ast = id != null ? module.ast?.tryGet(id) : undefined
+    // The module has the nodes of a method that was deleted, or whose making was undone, too.
+    const ast = id != null && module.ast?.isInTree(id) ? module.ast.tryGet(id) : undefined
     if (ast instanceof Ast.FunctionDef) return ast
     return undefined
   })
@@ -359,7 +360,8 @@ export function createGraphStore(
       id: AstId
       changes: Ast.NodeMetadata
     }[]
-    for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes)
+    const byOwnUndo = module.undoManager.isUndoingOrRedoing
+    for (const { id, changes } of nodeMetadataUpdates) db.updateMetadata(id, changes, byOwnUndo)
     // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
     if (update.origin == null) rowsRelayout.restored()
     else if (isLocalUserActionOrigin(update.origin)) rowsRelayout.edited(openNodesEditedBy(update))
@@ -618,7 +620,7 @@ export function createGraphStore(
       const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
       if (!metadata) continue
       const oldPos = metadata.get('position')
-      const newPos = scenePosition(position, oldPos)
+      const newPos = scenePosition(position, oldPos ?? db.lastPlaces.lost(nodeId))
       if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
     }
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
@@ -641,6 +643,19 @@ export function createGraphStore(
   /** A place in a frame as the GUI saves it: clear of the frame's left border and of the row. */
   function clampBodyPlace(place: Vec2): Vec2 {
     return new Vec2(Math.max(BODY_MIN_X, place.x), Math.max(0, place.y))
+  }
+
+  /**
+   * Save the places of the nodes whose saved position an undo of this client removed (see
+   * `lastPlaces.ts`). Every layout edit of the user calls it first: what it writes goes over it.
+   */
+  function saveLostPlaces(edit?: MutableModule, except?: ReadonlySet<NodeId>) {
+    for (const [id, position] of db.lastPlaces.toSave()) {
+      const metadata = module.mutableNodeMetadata(db.idFromExternal(id), edit)
+      if (!metadata || metadata.get('position') || except?.has(id)) continue
+      db.lastPlaces.saving(id)
+      metadata.set('position', { ...position })
+    }
   }
 
   /**
@@ -808,7 +823,11 @@ export function createGraphStore(
       drafts.set(id, clampBodyPlace(position.sub(origin)))
     }
     frames.moveDraftPlaces(drafts)
-    if (written.length > 0) writeNodePositions(written)
+    if (written.length === 0) return
+    module.batchEdits(() => {
+      saveLostPlaces()
+      writeNodePositions(written)
+    })
   }
 
   /**
@@ -1084,26 +1103,33 @@ export function createGraphStore(
         nodeIds.filter((id) => !isFrameBodyNode(id)),
         inRows,
       )
-      module.batchEdits(write)
+      module.batchEdits(() => {
+        saveLostPlaces()
+        write()
+      })
     } finally {
       release()
     }
   }
 
   function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+    const positionOf = (metadata: Ast.MutableNodeMetadata) =>
+      metadata.get('position') ?? db.lastPlaces.lost(nodeId)
     setNodeMetadata(
       nodeId,
       (metadata) => {
-        const pos = metadata.get('position')
+        const pos = positionOf(metadata)
         // A node with no position has its height saved once it has one; a line of a frame has one
         // as it is laid out.
         return pos != null ? pos.h !== height : isFrameBodyNode(nodeId)
       },
-      (metadata) => {
-        const pos = metadata.get('position')
-        if (pos && pos.h !== height)
-          metadata.set('position', normalizePosition({ ...pos, h: height }))
-      },
+      (metadata) =>
+        module.batchEdits(() => {
+          saveLostPlaces()
+          const pos = positionOf(metadata)
+          if (pos && pos.h !== height)
+            metadata.set('position', normalizePosition({ ...pos, h: height }))
+        }),
     )
   }
 
@@ -1129,12 +1155,18 @@ export function createGraphStore(
 
   /**
    * Save nodes' computed appearance in their metadata. This is derived data, so it is written off
-   * the undo stack.
+   * the undo stack. A saved size that an appearance does not have stays.
    */
   function setNodeCachedAppearances(appearances: ReadonlyMap<NodeId, CachedAppearance>) {
     module.batchEdits(() => {
       for (const [nodeId, appearance] of appearances) {
-        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('cachedAppearance', appearance)
+        const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
+        const { bareSize, openSize } = metadata?.get('cachedAppearance') ?? {}
+        metadata?.set('cachedAppearance', {
+          ...(bareSize ? { bareSize } : {}),
+          ...(openSize ? { openSize } : {}),
+          ...appearance,
+        })
       }
     }, 'local:derivedMetadata')
   }
@@ -1166,6 +1198,7 @@ export function createGraphStore(
         const position = positions?.get(nodeId)
         changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
+      saveLostPlaces()
       // Lay out first: until this edit commits, the node database describes the graph as it was.
       layOut(withHostFrames(changes))
       for (const [nodeId, { vis, position }] of changes) {
@@ -1225,6 +1258,7 @@ export function createGraphStore(
     // that grows is laid out by `frameRelayout`.
     const outside = new Map([...positions].filter(([id]) => !isFrameBodyNode(id)))
     module.batchEdits(() => {
+      saveLostPlaces()
       if (outside.size > 0) displacement.afterMove(outside)
       writeNodePositions(positions)
     })
@@ -1246,6 +1280,7 @@ export function createGraphStore(
       if (openChanges && !frame.open && node.argumentRows) rowsRelayout.begin([nodeId], true)
       module.batchEdits(() => {
         if (openChanges) {
+          saveLostPlaces()
           let size: Vec2 | undefined
           if (frame.open) openingFrame = nodeId
           try {
@@ -1294,6 +1329,7 @@ export function createGraphStore(
     if (!node || node.frameHost != null) return Err('This node cannot hold a function frame.')
     const line = node.outerAst
     const result = module.edit((edit) => {
+      saveLostPlaces(edit)
       module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)?.set('frame', { open: true })
       const mark = (result: UpdateResult): UpdateResult => {
         if (!result.ok) return result
@@ -1324,6 +1360,7 @@ export function createGraphStore(
     if (node.frameSize?.width === size?.width && node.frameSize?.height === size?.height) return
     const saved = size && clampFrameSize(size)
     module.batchEdits(() => {
+      saveLostPlaces()
       module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frameSize', saved)
     })
   }
@@ -1442,7 +1479,9 @@ export function createGraphStore(
 
   /** The user removed these nodes: the nodes they were pushing return, in `edit` when given. */
   function releasePushedBy(ids: Iterable<NodeId>, edit?: MutableModule) {
-    displacement.afterRemoval(ids, edit)
+    const removed = new Set(ids)
+    saveLostPlaces(edit, removed)
+    displacement.afterRemoval(removed, edit)
   }
 
   function updateNodeRect(nodeId: NodeId, rect: Rect) {
@@ -1832,7 +1871,7 @@ export function createGraphStore(
 
   /**
    * Whether the edge `lifted` is still the connection it was at the drop: its port is still in the
-   * module (in `edit`'s version when given) with the code it had, and still reads the binding it
+   * tree (in `edit`'s version when given) with the code it had, and still reads the binding it
    * read. A port whose code was changed since (in the code editor, by another client, by undo),
    * that reads another binding of the name, or whose node is gone (deleted, its frame closed, the
    * method left) is not.
@@ -1840,8 +1879,8 @@ export function createGraphStore(
   function liftedEdgeStands(lifted: LiftedEdge, edit?: MutableModule): boolean {
     const { target, source, code } = lifted
     if (!isAstId(target)) return getPortPrimaryInstance(target) != null
-    const port = (edit ?? module.ast)?.tryGet(target)
-    if (port == null || port.code() !== code) return false
+    const ast = edit ?? module.ast
+    if (!ast?.isInTree(target) || ast.get(target).code() !== code) return false
     return db.connections.lookup(source).has(target)
   }
 
@@ -2160,6 +2199,7 @@ export function createGraphStore(
     setNodesDragged,
     frameBodyValuesHidden,
     frameSize: (hostId: NodeId) => frames.frameSize(hostId),
+    frameExtent: (hostId: NodeId) => frames.frameExtent(hostId),
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
     frameHostPortSources: frames.hostPortSources,
@@ -2167,6 +2207,7 @@ export function createGraphStore(
     frameInputAnimations,
     frameOutputEdges: frames.outputEdges,
     releasePushedBy,
+    saveLostPlaces,
     updateNodeRect,
     updateNodeOutputAnim,
     addPortInstance,

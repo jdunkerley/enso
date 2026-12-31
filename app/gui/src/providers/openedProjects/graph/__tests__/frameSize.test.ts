@@ -60,6 +60,22 @@ test('the saved size is the frame unless it is smaller than what fits the conten
   expect(layout().rect.size).toEqual(fit)
 })
 
+test('the extent of a frame is the same wherever its host is, and for a host with no place', () => {
+  const { store, nodeId } = setup()
+  const host = store.db.nodeIdToNode.get(nodeId('host'))!
+  store.nodeHasMessage.set(nodeId('host'), true)
+  const extent = store.frameExtent(nodeId('host'))
+  assert(extent != null)
+  expect(extent.y).toBeGreaterThan(32)
+  expect(store.frameSize(nodeId('host'))).toEqual(extent)
+  for (const place of [new Vec2(-700, 1300), new Vec2(0.1, 0.7), Vec2.Infinity]) {
+    host.position = place
+    expect(store.frameExtent(nodeId('host'))).toEqual(extent)
+  }
+  // The frame of a host with no place is laid out once it has one.
+  expect(store.frameSize(nodeId('host'))).toBeUndefined()
+})
+
 test('the size is saved with the project, as a step of the undo stack, and clears with undefined', () => {
   const { store, nodeId, module, hostMetadata, sync } = setup()
   const batches = module.batchEdits.mock.calls.length

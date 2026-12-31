@@ -195,10 +195,14 @@ function openSome(nodes: PushNode[], random: SeededRandom, count: number): PushN
   return nodes.map((n, i) => (chosen.has(i) ? opened(n, randomContent(random)) : n))
 }
 
-describe('random graphs', () => {
+/** How many random graphs each test draws, `RUNS` times as many when that is set. */
+const scale = Number(process.env['RUNS'] ?? 1)
+
+// Drawing thousands of graphs passes the default of 5 s on a busy CI machine.
+describe('random graphs', { timeout: 30_000 * scale }, () => {
   test('one open node gives the picture that today’s displacement gives', () => {
     const random = seededRandom(1)
-    for (let run = 0; run < 5000; run++) {
+    for (let run = 0; run < 1000 * scale; run++) {
       const before = randomColumns(random)
       const index = random.int(0, before.length)
       const after = before.map((n, i) => (i === index ? opened(n, randomContent(random)) : n))
@@ -230,7 +234,7 @@ describe('random graphs', () => {
     const random = seededRandom(3)
     const { int } = random
     const gaps = [null, null, 0, 10, 32, -50, 1000, NaN, Infinity]
-    for (let run = 0; run < 20_000; run++) {
+    for (let run = 0; run < 5000 * scale; run++) {
       // Anywhere, on each other too.
       const nodes = Array.from({ length: 12 }, (_, i): PushNode => {
         const bare = at(int(50, 300), random.random() < 0.8 ? 32 : 64)

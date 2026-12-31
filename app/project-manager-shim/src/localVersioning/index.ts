@@ -238,20 +238,25 @@ async function removeFromIndex(
  * moved only if it is still there, so a commit the user makes meanwhile is never undone: the call
  * fails instead. The message is cleaned as `git commit -m` cleans it and the reflog reads as after
  * one; no hook runs and nothing is signed.
+ * @param beforeMove - runs last before `HEAD` moves; what it throws stops the commit.
  */
 async function commitStaged(
   repoRoot: string,
   pathspecs: readonly string[],
   paragraphs: readonly string[],
   entries: 'index' | 'none' = 'index',
+  beforeMove?: () => Promise<void>,
 ): Promise<string | null> {
   const run = (args: readonly string[], input?: string) =>
     runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-commit-'))
   try {
     const temporary = indexRunner(repoRoot, { GIT_INDEX_FILE: path.join(directory, 'index') })
-    const parent = (await run(['rev-parse', '--verify', 'HEAD'])).trim()
-    await temporary(['read-tree', parent])
+    const parent = await run(['rev-parse', '--verify', '--quiet', 'HEAD']).then(
+      (id) => id.trim(),
+      () => null,
+    )
+    await temporary(['read-tree', parent ?? '--empty'])
     // Not `rm`, which reads every file, and refuses paths outside a sparse checkout.
     await removeFromIndex(temporary, pathspecs)
     if (entries === 'index') {
@@ -259,15 +264,9 @@ async function commitStaged(
       if (staged !== '') await temporary(['update-index', '-z', '--index-info'], staged)
     }
     const tree = (await temporary(['write-tree'])).trim()
-    if (tree === (await run(['rev-parse', `${parent}^{tree}`])).trim()) return null
-    const message = await run(['stripspace'], paragraphs.join('\n\n'))
-    const configured = [...(await identityArgs(repoRoot)), ...AUTOMATIC]
-    const id = (
-      await run([...configured, 'commit-tree', tree, '-p', parent, '-F', '-'], message)
-    ).trim()
-    const reflog = `commit: ${message.split('\n', 1)[0]}`
-    await run([...configured, 'update-ref', '-m', reflog, 'HEAD', id, parent])
-    return id
+    if (parent != null && tree === (await run(['rev-parse', `${parent}^{tree}`])).trim())
+      return null
+    return await commitTree(repoRoot, tree, parent, paragraphs, beforeMove)
   } finally {
     // A commit that was made must not be reported as failed over a temporary file.
     await fs
@@ -276,71 +275,32 @@ async function commitStaged(
   }
 }
 
-/** A commit was made, and then the index could not be put in place. */
-class IndexNotUpdatedError extends Error {}
+/** Where git keeps `name` for the repository at `repoRoot` (a linked work tree has its own). */
+async function gitPath(repoRoot: string, name: string): Promise<string> {
+  const args = ['rev-parse', '--git-path', name]
+  return path.resolve(repoRoot, (await runGit(repoRoot, args, { queueKey: repoRoot })).trim())
+}
+
+/** The index file of the repository at `repoRoot`. */
+function indexPath(repoRoot: string): Promise<string> {
+  return gitPath(repoRoot, 'index')
+}
+
+function indexLockedMessage(lock: string): string {
+  return `Another git process seems to be running in this repository: ${lock} exists. If no git is running, that file was left behind and may be deleted.`
+}
 
 /**
- * Replace the index with what `change` makes of a copy of it, holding git's own lock on the index
- * meanwhile, so that no other git writes it. `commit` runs once the new index is ready and before
- * it is put in place: nothing undoes a commit, so all that can fail comes before it, but for the
- * final rename, which throws an {@link IndexNotUpdatedError}.
- * @param change - given `run`, an {@link indexRunner} working on the copy.
+ * Copy the index file `from` to `to` with its time, by which git tells which entries it has to
+ * look at again. A repository with no index yet has nothing to copy.
  */
-async function replaceIndex<T>(
-  repoRoot: string,
-  change: (run: ReturnType<typeof indexRunner>) => Promise<void>,
-  commit: () => Promise<T>,
-): Promise<T> {
-  const index = path.resolve(
-    repoRoot,
-    (await runGit(repoRoot, ['rev-parse', '--git-path', 'index'], { queueKey: repoRoot })).trim(),
-  )
-  const lock = `${index}.lock`
+async function copyIndex(from: string, to: string): Promise<void> {
   try {
-    await (await fs.open(lock, 'wx')).close()
+    const { atime, mtime } = await fs.stat(from)
+    await fs.copyFile(from, to)
+    await fs.utimes(to, atime, mtime)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    throw new Error(`Another git process seems to be running in this repository: ${lock} exists.`, {
-      cause: error,
-    })
-  }
-  let installed = false
-  let directory: string | undefined
-  try {
-    directory = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-index-'))
-    const copy = path.join(directory, 'index')
-    // With its time, by which git tells which entries it has to look at again.
-    const copyKeepingTime = async (from: string, to: string) => {
-      const { atime, mtime } = await fs.stat(from)
-      await fs.copyFile(from, to)
-      await fs.utimes(to, atime, mtime)
-    }
-    await copyKeepingTime(index, copy).catch((error: unknown) => {
-      // No index yet: there is nothing to copy.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    })
-    await change(indexRunner(repoRoot, { GIT_INDEX_FILE: copy }))
-    if (await exists(copy)) await copyKeepingTime(copy, lock)
-    const result = await commit()
-    if (await exists(copy)) {
-      try {
-        await renameWithRetry(lock, index)
-        installed = true
-      } catch (error) {
-        throw new IndexNotUpdatedError(error instanceof Error ? error.message : String(error), {
-          cause: error,
-        })
-      }
-    }
-    return result
-  } finally {
-    // Once renamed, a lock of this name is someone else's.
-    if (!installed) await fs.rm(lock, { force: true })
-    if (directory != null) {
-      await fs
-        .rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-        .catch((error: unknown) => console.warn(`Failed to remove ${directory}:`, error))
-    }
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 }
 
@@ -382,11 +342,10 @@ const ignoresCaseByRepository = new Map<string, boolean>()
  * untracked file, nothing lost); the next commit adds them again.
  */
 async function unstageCaseRenames(
+  run: (args: readonly string[], input?: string) => Promise<string>,
   repoRoot: string,
   relatives: readonly string[],
 ): Promise<readonly string[]> {
-  const run = (args: readonly string[], input?: string) =>
-    runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
   try {
     const cached = (
       await run(['ls-files', '-z', '-s', '--', ...relatives.flatMap(projectPathspecs)])
@@ -418,21 +377,6 @@ async function unstageCaseRenames(
     console.warn(`Could not record files renamed by case in ${repoRoot}:`, error)
     return []
   }
-}
-
-/**
- * Whether two of `files` differ only in case: where git ignores case, a file of `HEAD` the index
- * stages under another case, which `git commit -- <paths>` cannot commit (see
- * {@link commitStaged}).
- */
-function hasCaseAliases(files: readonly string[]): boolean {
-  const seen = new Set<string>()
-  for (const file of files) {
-    const folded = foldCase(file)
-    if (seen.has(folded)) return true
-    seen.add(folded)
-  }
-  return false
 }
 
 /** Whether there is a folder at `p`; a link to one counts when `followLinks`. */
@@ -884,6 +828,563 @@ function refusalMessage({ lost, changedLinks }: RestoreCheck): string {
   return `This version cannot be restored. ${reasons.join(' ')}`
 }
 
+/**
+ * Why conflicts stop the repository at `repoRoot`, as `git stash apply` leaves them, or `null`.
+ * Like a merge, they stop every project: git commits nothing while there are any.
+ */
+async function conflictReason(repoRoot: string): Promise<string | null> {
+  const unmerged = (await runGit(repoRoot, ['ls-files', '-u', '-z'], { queueKey: repoRoot }))
+    .split('\0')
+    .filter((entry) => entry !== '')
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  if (unmerged.length === 0) return null
+  return `These files have conflicts that are not resolved yet: ${namesOf([...new Set(unmerged)])}. In the folder ${repoRoot}, edit each file to choose what to keep, then run git add -- <file> and git commit -m "Resolve conflicts". Saving works again after that.`
+}
+
+/** What git holds ready to commit (staged) for a project. */
+interface Staged {
+  /**
+   * The files whose staged copy neither a version nor the disk would keep: it differs from `HEAD`
+   * and from the disk, and no commit holds it. Repository-relative.
+   */
+  readonly held: readonly string[]
+  /** Whether anything at all is staged, `git add -N` included. */
+  readonly any: boolean
+}
+
+/** The id of an empty file, which is also what `git add -N` puts in the index. */
+const EMPTY_BLOB = /^(?:e69de29bb2d1d643|473a0f4c3be8a936)/
+
+/**
+ * What is staged of the project at `relative`. A staged copy whose content is elsewhere on disk (a
+ * file renamed) or in some commit, of any branch, is not lost by saving.
+ *
+ * With `movedTo`, where the project's files are now, they are compared with those there, under the
+ * attributes of their new place. The number of git calls does not grow with the number of files.
+ * `env` names the index to read, when it is not the repository's.
+ */
+async function stagedState(
+  repoRoot: string,
+  relative: string,
+  movedTo?: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<Staged> {
+  const run = (args: readonly string[]) =>
+    runGit(repoRoot, args, { queueKey: repoRoot, ...(env != null ? { env } : {}) })
+  const split = (output: string) => output.split('\0').filter((field) => field !== '')
+  const pathspecs = projectPathspecs(relative)
+  const cached = ['diff', '--cached', '--no-renames', '-z']
+  const changes = split(
+    await run([...cached, '--raw', '--no-abbrev', '--ita-visible-in-index', '--', ...pathspecs]),
+  )
+  const candidates = new Map<string, string>()
+  const maybeIntent: string[] = []
+  for (let i = 0; i + 1 < changes.length; i += 2) {
+    const [, mode, saved, staged, status] = changes[i]!.slice(1).split(' ')
+    if (status === 'D' || mode === GITLINK_MODE || saved === staged) continue
+    const file = changes[i + 1]!
+    candidates.set(file, staged!)
+    if (status === 'A' && EMPTY_BLOB.test(staged!)) maybeIntent.push(file)
+  }
+  const any = changes.length > 0
+  // An entry `git add -N` made holds no copy: it looks like a staged empty file, and is not one.
+  for (const batch of byLength(maybeIntent, MAX_ARGUMENTS_LENGTH)) {
+    const real = split(
+      await run([
+        ...cached,
+        '--name-only',
+        '--ita-invisible-in-index',
+        '--',
+        ...batch.map(literal),
+      ]),
+    )
+    for (const file of batch) if (!real.includes(file)) candidates.delete(file)
+  }
+  if (candidates.size === 0) return { held: [], any }
+
+  const changed =
+    movedTo == null ?
+      await editedSinceStaged(repoRoot, candidates, env)
+    : await differingAt(repoRoot, relative, movedTo, candidates)
+  if (changed.length === 0) return { held: [], any }
+
+  // A file renamed on disk still has its content there.
+  const others = split(
+    await run(['ls-files', '-z', '--others', '--exclude-standard', '--', ...pathspecs]),
+  ).filter((file) => !file.endsWith('/') && !/[\r\n]/.test(file))
+  const elsewhere = new Set(
+    await hashFiles(
+      repoRoot,
+      others.map((file) => `./${file}`),
+    ),
+  )
+  const unfound = changed.filter((file) => !elsewhere.has(candidates.get(file)!))
+  const committed = await committedBlobs(
+    repoRoot,
+    unfound.map((file) => candidates.get(file)!),
+  )
+  return { held: unfound.filter((file) => !committed.has(candidates.get(file)!)), any }
+}
+
+/** The ids git would give the files at `paths`, in one call; none when it cannot read one. */
+async function hashFiles(repoRoot: string, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return []
+  const input = paths.map((file) => `${file}\n`).join('')
+  return runGit(repoRoot, ['hash-object', '--stdin-paths'], { queueKey: repoRoot, input }).then(
+    (output) => output.split('\n').filter((line) => line !== ''),
+    () => [],
+  )
+}
+
+/**
+ * Those of the `staged` files (path to id) edited since: git's own answer, with line endings left
+ * aside, so modes, times, line-ending conversion, files outside a sparse checkout and names git
+ * cannot spell make no difference.
+ */
+async function editedSinceStaged(
+  repoRoot: string,
+  staged: ReadonlyMap<string, string>,
+  env: Readonly<Record<string, string>> | undefined,
+): Promise<string[]> {
+  const changed: string[] = []
+  const binary: string[] = []
+  for (const batch of byLength([...staged.keys()], MAX_ARGUMENTS_LENGTH)) {
+    // The raw lines tell a deletion or a change of type, which `--numstat` counts as no lines for
+    // an empty file; `--numstat` counts none for a change of mode or line endings.
+    const fields = (
+      await runGit(
+        repoRoot,
+        [
+          'diff',
+          '--raw',
+          '--numstat',
+          '--no-renames',
+          '--ignore-cr-at-eol',
+          '-z',
+          '--',
+          ...batch.map(literal),
+        ],
+        { queueKey: repoRoot, ...(env != null ? { env } : {}) },
+      )
+    ).split('\0')
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i]!
+      if (field.startsWith(':')) {
+        const file = fields[++i]!
+        if (/ [DT]$/.test(field)) changed.push(file)
+      } else if (field !== '') {
+        const [added, deleted, ...rest] = field.split('\t')
+        const file = rest.join('\t')
+        if (added === '-') binary.push(file)
+        else if (added !== '0' || deleted !== '0') changed.push(file)
+      }
+    }
+  }
+  // For a file git takes as binary (`-diff`), it cannot say whether only line endings differ.
+  changed.push(...(await differingBeyondLineEndings(repoRoot, staged, binary)))
+  return [...new Set(changed)].filter((file) => staged.has(file))
+}
+
+/** Those of `files` that differ from their `staged` blob by more than CR before LF. */
+async function differingBeyondLineEndings(
+  repoRoot: string,
+  staged: ReadonlyMap<string, string>,
+  files: readonly string[],
+): Promise<string[]> {
+  if (files.length === 0) return []
+  const output = Buffer.from(
+    await runGit(repoRoot, ['cat-file', '--batch'], {
+      queueKey: repoRoot,
+      encoding: 'latin1',
+      input: files.map((file) => `${staged.get(file)!}\n`).join(''),
+    }),
+    'latin1',
+  )
+  const withoutCr = (content: Buffer) => content.toString('latin1').replaceAll('\r\n', '\n')
+  const differing: string[] = []
+  let offset = 0
+  for (const file of files) {
+    // `<id> blob <size>`, a line feed, the content, a line feed.
+    const start = output.indexOf('\n', offset) + 1
+    const size = Number(output.toString('latin1', offset, start - 1).split(' ')[2])
+    offset = start + size + 1
+    const onDisk = await fs.readFile(path.join(repoRoot, file)).catch(() => null)
+    if (onDisk == null || withoutCr(onDisk) !== withoutCr(output.subarray(start, start + size)))
+      differing.push(file)
+  }
+  return differing
+}
+
+/** Those of the `staged` files of the project at `relative` that are not so at `movedTo`. */
+async function differingAt(
+  repoRoot: string,
+  relative: string,
+  movedTo: string,
+  staged: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  const newPlace = await repoRelative(repoRoot, movedTo)
+  const inside = newPlace !== '..' && !newPlace.startsWith('../') && !path.isAbsolute(newPlace)
+  const there: { readonly file: string; readonly at: string }[] = []
+  const changed: string[] = []
+  for (const file of staged.keys()) {
+    const inProject = relative === '.' ? file : file.slice(relative.length + 1)
+    // Inside the repository git reads the attributes of the path it is given.
+    const at = inside ? `${newPlace}/${inProject}` : path.join(movedTo, inProject)
+    const isFile = await fs.stat(path.join(movedTo, inProject)).then(
+      (stat) => stat.isFile(),
+      () => false,
+    )
+    if (isFile && !/^"|[\r\n]/.test(at)) there.push({ file, at })
+    else changed.push(file)
+  }
+  const ids = await hashFiles(
+    repoRoot,
+    there.map(({ at }) => at),
+  )
+  for (const [i, { file }] of there.entries()) if (ids[i] !== staged.get(file)) changed.push(file)
+  return changed
+}
+
+/** How many ids one `git log` is asked about. */
+const FIND_OBJECT_BATCH = 200
+
+/** Those of `blobs` that some commit, of any branch or stash, holds or held. */
+async function committedBlobs(repoRoot: string, blobs: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>()
+  const wanted = [...new Set(blobs)]
+  for (let start = 0; start < wanted.length; start += FIND_OBJECT_BATCH) {
+    const batch = wanted.slice(start, start + FIND_OBJECT_BATCH)
+    const output = await runGit(
+      repoRoot,
+      [
+        // Whatever the user's configuration hides: a merge's changes, the first commit's.
+        '-c',
+        'log.diffMerges=separate',
+        'log',
+        '--all',
+        '--root',
+        '-m',
+        '--no-renames',
+        '--raw',
+        '--no-abbrev',
+        '--format=',
+        ...batch.map((blob) => `--find-object=${blob}`),
+      ],
+      { queueKey: repoRoot },
+    )
+    for (const line of output.split('\n')) {
+      if (!line.startsWith(':')) continue
+      const [, , before, after] = line.split(' ')
+      found.add(before!)
+      found.add(after!)
+    }
+  }
+  return found
+}
+
+/** The message for files {@link stagedState} holds back, or `null` when there are none. */
+function stagedReason(repoRoot: string, files: readonly string[]): string | null {
+  if (files.length === 0) return null
+  return `Git is holding a copy of these files that is ready to be committed, and they have been changed again since: ${namesOf(files)}. Saving a version now would throw that copy away. In the folder ${repoRoot}: to keep that copy, run git commit -m "Keep the staged copy"; to drop it and keep what is on disk, run git reset -- <file>. Then save again.`
+}
+
+/**
+ * A commit message as `git commit -m` with these paragraphs would leave it: no space at a line's
+ * end, no run of blank lines, none at either end.
+ */
+function cleanedMessage(paragraphs: readonly string[]): string {
+  const lines = paragraphs
+    .join('\n\n')
+    .split('\n')
+    .map((line) => line.trimEnd())
+  return (
+    lines
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/^\n+|\n+$/g, '') + '\n'
+  )
+}
+
+/**
+ * Commit `tree` on `parent` (`null` for the first commit) and move `HEAD` to it, only if `HEAD` is
+ * still `parent`: a commit the user makes meanwhile is never undone, the call fails instead. No hook
+ * runs, nothing is signed, no gc starts, and the reflog reads as after `git commit -m`.
+ * @param beforeMove - runs last before `HEAD` moves; what it throws stops the commit.
+ */
+async function commitTree(
+  repoRoot: string,
+  tree: string,
+  parent: string | null,
+  paragraphs: readonly string[],
+  beforeMove?: () => Promise<void>,
+): Promise<string> {
+  const run = (args: readonly string[], input?: string) =>
+    runGit(repoRoot, args, { queueKey: repoRoot, ...(input != null ? { input } : {}) })
+  const message = cleanedMessage(paragraphs)
+  const configured = [...(await identityArgs(repoRoot)), ...AUTOMATIC]
+  const parents = parent != null ? ['-p', parent] : []
+  const id = (
+    await run([...configured, 'commit-tree', tree, ...parents, '-F', '-'], message)
+  ).trim()
+  const reflog = `commit${parent == null ? ' (initial)' : ''}: ${message.split('\n', 1)[0]}`
+  // Forty zeros (or as many as an id has): the branch must not exist yet.
+  const expected = parent ?? '0'.repeat(id.length)
+  await beforeMove?.()
+  await run([...configured, 'update-ref', '-m', reflog, 'HEAD', id, expected]).catch(
+    (error: unknown) => {
+      if (!(error instanceof CommandError)) throw error
+      if (/but expected|reference already exists/.test(error.stderr))
+        throw new GitBusyError(
+          'Another commit was being made in this repository while the version was saved. Save again.',
+          { cause: error },
+        )
+      // Another git holds the branch, or left its lock behind: git's text names the file.
+      if (/Unable to create '[^']*\.lock'/.test(error.stderr))
+        throw new GitBusyError(error.stderr.trim(), { cause: error })
+      throw error
+    },
+  )
+  return id
+}
+
+/** Fail when another git holds the index: nothing is committed that the index could not then follow. */
+async function assertIndexFree(indexFile: string): Promise<void> {
+  const lock = `${indexFile}.lock`
+  if (await exists(lock)) throw new GitBusyError(indexLockedMessage(lock))
+}
+
+/** What a save read of the index, before it staged anything. */
+interface IndexRead {
+  readonly file: string
+  /** `null` where there was no index. */
+  readonly content: Buffer | null
+}
+
+function readIndex(file: string): Promise<Buffer | null> {
+  return fs.readFile(file).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+}
+
+const sameContent = (a: Buffer | null, b: Buffer | null) =>
+  a == null || b == null ? a === b : a.equals(b)
+
+/** How often, and how long apart, an index that another git holds or changes is tried again. */
+const INDEX_ATTEMPTS = 5
+const INDEX_RETRY_MS = 200
+
+/**
+ * The files of `pathspecs` whose entry in the index `now` is not the one in the index `read`.
+ * Names as bytes (`latin1`).
+ */
+async function stagedSince(
+  repoRoot: string,
+  read: string,
+  now: string,
+  pathspecs: readonly string[],
+): Promise<string[]> {
+  const entries = async (index: string) => {
+    const run = indexRunner(repoRoot, { GIT_INDEX_FILE: index })
+    const output = await run(['ls-files', '-s', '-z', '--', ...pathspecs])
+    const lines = output.split('\0').filter((line) => line !== '')
+    return new Map(lines.map((line) => [line.slice(line.indexOf('\t') + 1), line]))
+  }
+  const [before, after] = [await entries(read), await entries(now)]
+  const files = new Set([...before.keys(), ...after.keys()])
+  return [...files].filter((file) => before.get(file) !== after.get(file))
+}
+
+/**
+ * Put `next` in place of the index file `index`, only if that still is `expected`. Git's lock is
+ * held for the comparison and the rename alone, never over a git call: one left behind would stop
+ * every save.
+ */
+async function installIndex(
+  index: string,
+  expected: Buffer | null,
+  next: string,
+): Promise<boolean> {
+  const lock = `${index}.lock`
+  try {
+    await (await fs.open(lock, 'wx')).close()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    return false
+  }
+  let installed = false
+  try {
+    if (!sameContent(await readIndex(index), expected)) return false
+    await copyIndex(next, lock)
+    await renameWithRetry(lock, index)
+    installed = true
+    return true
+  } finally {
+    // Once renamed, a lock of this name is someone else's.
+    if (!installed) await fs.rm(lock, { force: true })
+  }
+}
+
+/**
+ * Set the index to `HEAD` for `pathspecs`, after a save. Only entries that still are what the save
+ * `read`: what the user staged since stays. The new index is made from a copy, and put in place
+ * only if the index has not changed meanwhile.
+ */
+async function followHead(
+  repoRoot: string,
+  read: IndexRead,
+  pathspecs: readonly string[],
+): Promise<void> {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-index-'))
+  try {
+    const next = path.join(directory, 'index')
+    const before = path.join(directory, 'read')
+    if (read.content != null) await fs.writeFile(before, read.content)
+    for (let attempt = 1; attempt <= INDEX_ATTEMPTS; attempt++) {
+      if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, INDEX_RETRY_MS))
+      await fs.rm(next, { force: true })
+      await copyIndex(read.file, next)
+      const current = await readIndex(next)
+      const since =
+        sameContent(current, read.content) ?
+          []
+        : await stagedSince(repoRoot, before, next, pathspecs)
+      // The names git gave are bytes already; the pathspecs are text.
+      const asBytes = (text: string) => Buffer.from(text, 'utf8').toString('latin1')
+      const specs = [...pathspecs.map(asBytes), ...since.map((file) => `:(exclude,literal)${file}`)]
+      await indexRunner(repoRoot, { GIT_INDEX_FILE: next })(
+        ['reset', '-q', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'],
+        specs.map((spec) => `${spec}\0`).join(''),
+      )
+      if (await installIndex(read.file, current, next)) return
+    }
+    const lock = `${read.file}.lock`
+    throw new Error(
+      (await exists(lock)) ? indexLockedMessage(lock) : 'The index kept changing meanwhile.',
+    )
+  } finally {
+    await fs
+      .rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      .catch((error: unknown) => console.warn(`Failed to remove ${directory}:`, error))
+  }
+}
+
+/** A pattern for `file` (repository-relative) in an ignore file, matching it and nothing else. */
+function ignorePattern(file: string): string {
+  return `/${file.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ')}`
+}
+
+/**
+ * The files git ignores in the project now, which a restore of the tree `source` leaves where they
+ * are, and which the ignore rules would no longer cover afterwards: the next save would add them.
+ * Git is asked with the rules as they will be, laid out in an empty folder: the version's
+ * `.gitignore` files (and any ignored one of the project's, which stays), those of the folders above
+ * the project, and the repository's and user's own. `excludable` says whether listing the files in
+ * `.git/info/exclude` would keep them ignored; a rule that takes them back by name outranks it.
+ */
+async function exposedByRestoring(
+  repoRoot: string,
+  relative: string,
+  source: string,
+): Promise<{ readonly files: readonly string[]; readonly excludable: boolean }> {
+  const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+  const split = (output: string) => output.split('\0').filter((line) => line !== '')
+  const prefix = relative === '.' ? '' : `${relative}/`
+  const fold = (await ignoresCase(repoRoot)) ? foldCase : (file: string) => file
+  const ignored = split(
+    await run([
+      'ls-files',
+      '-z',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--',
+      ...projectPathspecs(relative),
+    ]),
+  )
+  if (ignored.length === 0) return { files: [], excludable: false }
+  /** The version's files, project-relative, with their blobs. */
+  const version = new Map(
+    split(await run(['ls-tree', '-r', '-z', source])).map((line) => {
+      const tab = line.indexOf('\t')
+      return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2]!]
+    }),
+  )
+  const inVersion = new Set([...version.keys()].map((file) => fold(`${prefix}${file}`)))
+  const candidates = ignored.filter((file) => !inVersion.has(fold(file)))
+  if (candidates.length === 0) return { files: [], excludable: false }
+
+  const isRules = (file: string) => fold(file).split('/').at(-1) === '.gitignore'
+  const rules = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-ignore-'))
+  try {
+    const tree = path.join(rules, 'tree')
+    await fs.mkdir(tree)
+    const place = async (file: string, content: Buffer) => {
+      const target = path.join(tree, ...file.split('/'))
+      await fs.mkdir(path.dirname(target), { recursive: true })
+      await fs.writeFile(target, content)
+    }
+    const copy = async (file: string) => {
+      const content = await fs.readFile(path.join(repoRoot, file)).catch(() => null)
+      if (content != null) await place(file, content)
+    }
+    const segments = relative === '.' ? [] : relative.split('/')
+    for (let depth = 0; depth < segments.length; depth++) {
+      await copy([...segments.slice(0, depth), '.gitignore'].join('/'))
+    }
+    for (const file of candidates.filter(isRules)) await copy(file)
+    for (const [file, blob] of version) {
+      if (!isRules(file)) continue
+      // As a checkout would write it: a filter may change what the file says.
+      const content = await runGit(
+        repoRoot,
+        ['cat-file', '--filters', `--path=${prefix}${file}`, blob],
+        {
+          queueKey: repoRoot,
+          encoding: 'latin1',
+        },
+      )
+      await place(`${prefix}${file}`, Buffer.from(content, 'latin1'))
+    }
+    const gitDirectory = (await run(['rev-parse', '--absolute-git-dir'])).trim()
+    /** Those of `files` the rules laid out ignore, with `config` over the user's. */
+    const ignoredBy = async (files: readonly string[], config: readonly string[]) => {
+      const output = await runGit(
+        tree,
+        [...config, 'check-ignore', '--no-index', '-z', '--stdin'],
+        {
+          queueKey: repoRoot,
+          env: { GIT_DIR: gitDirectory, GIT_WORK_TREE: tree },
+          input: files.map((file) => `${file}\0`).join(''),
+        },
+      ).catch((error: unknown) => {
+        // Exit code 1: none of them is ignored.
+        if (error instanceof CommandError && error.code === 1) return ''
+        throw error
+      })
+      return new Set(split(output))
+    }
+    const stillIgnored = await ignoredBy(candidates, [])
+    const files = candidates.filter((file) => !stillIgnored.has(file))
+    if (files.length === 0) return { files, excludable: false }
+    const extra = path.join(rules, 'exclude')
+    await fs.writeFile(extra, files.map((file) => `${ignorePattern(file)}\n`).join(''))
+    const excluded = await ignoredBy(files, ['-c', `core.excludesFile=${extra}`])
+    return { files, excludable: excluded.size === files.length }
+  } finally {
+    await fs.rm(rules, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+}
+
+/** The message of the error for a restore that would expose ignored files. */
+function exposedFilesMessage(files: readonly string[], excludeFile: string | null): string {
+  const help =
+    excludeFile != null ?
+      `Move them out of the project, or list them in ${excludeFile} (a private ignore file that a restore does not change)`
+    : 'Move them out of the project'
+  return `This version cannot be restored: its ignore rules (.gitignore) are older, and these files, which git leaves alone now, would be saved from then on: ${namesOf(files)}. ${help}, then restore again.`
+}
+
 /** `p` relative to `repoRoot` (resolving links first), with `/` separators; `.` for the root. */
 async function repoRelative(repoRoot: string, p: string): Promise<string> {
   const relative = path.relative(await fs.realpath(repoRoot), await realpathOrParent(p))
@@ -1068,6 +1569,18 @@ export interface LocalVersioningOptions {
  */
 export class VersionSaveError extends Error {}
 
+/**
+ * Files stop a save or a restore until the user deals with them: unresolved conflicts, or contents
+ * staged and then edited again. A repository in the middle of a merge or the like is a plain error.
+ */
+export class FilesWaitError extends Error {}
+
+/** Another git was at work in the repository: trying again may well succeed. */
+class GitBusyError extends Error {}
+
+/** The message of the version that keeps staged copies a move would otherwise drop. */
+const STAGED_COPY_MESSAGE = 'Kept the staged copy before a move'
+
 /** The message of the error thrown for an operation on a repository that is not enabled. */
 export function notEnabledMessage(repoRoot: string): string {
   return `Versioning is not enabled for the repository at ${repoRoot}.`
@@ -1116,6 +1629,11 @@ export class LocalVersioning {
         '--',
         ...projectPathspecs(relative),
       ])
+      // The same checks as a save and a restore make, so that none refuses what this does not show.
+      const waiting =
+        blocked ??
+        (await conflictReason(repoRoot)) ??
+        stagedReason(repoRoot, (await stagedState(repoRoot, relative)).held)
       let lastVersion: VersionSummary | null = null
       if (
         await run(['rev-parse', '--verify', '--quiet', 'HEAD']).then(
@@ -1144,7 +1662,7 @@ export class LocalVersioning {
         repoRoot,
         changed: changes.trim() !== '',
         lastVersion,
-        blocked,
+        blocked: waiting,
         enabled,
         optedOut,
       }
@@ -1257,7 +1775,7 @@ export class LocalVersioning {
       const oldRoot = await this.repositoryOf(oldPath)
       if (oldRoot == null) return
       if (repoRoot == null || (await repositoryKey(repoRoot)) !== (await repositoryKey(oldRoot))) {
-        await this.commitMoveOut(oldRoot, oldPath)
+        await this.commitMoveOut(oldRoot, oldPath, newPath)
         return
       }
       await exclusive(repoRoot, async () => {
@@ -1271,6 +1789,7 @@ export class LocalVersioning {
           [oldPath, newPath],
           typeof message === 'string' ? message : message(moved),
           [`${MOVED_FROM_TRAILER}: ${moved.from}`],
+          newPath,
         )
       })
     }
@@ -1284,7 +1803,7 @@ export class LocalVersioning {
   }
 
   /** Commit the removal of the project that was at `oldPath`, moved out of `repoRoot`. */
-  private async commitMoveOut(repoRoot: string, oldPath: string): Promise<void> {
+  private async commitMoveOut(repoRoot: string, oldPath: string, newPath: string): Promise<void> {
     await exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return
       // Something is (still, or again) at the old path: there is no removal to record.
@@ -1302,6 +1821,13 @@ export class LocalVersioning {
         .split('\0')
         .some((entry) => entry.startsWith(GITLINK_MODE) && entry.endsWith(`\t${relative}`))
       if (isSubmodule) return
+      const conflicts = await conflictReason(repoRoot)
+      if (conflicts != null) throw new FilesWaitError(conflicts)
+      // The move has happened, so it is recorded; what only the index holds gets a version first.
+      const { held } = await stagedState(repoRoot, relative, newPath)
+      if (held.length > 0) {
+        await commitStaged(repoRoot, held.map(literal), [STAGED_COPY_MESSAGE])
+      }
       // Through the index, not `add`: the removal may be staged already, and `add` looks past files
       // marked unchanged or outside a sparse checkout. A tracked `.enso` has left too.
       const hasHead = await objectExists(repoRoot, 'HEAD')
@@ -1309,18 +1835,23 @@ export class LocalVersioning {
         `Moved ${path.basename(oldPath)} out of the repository`,
         `${MOVED_OUT_TRAILER}: ${relative}`,
       ]
+      // Nothing is recorded that the index could not then follow.
+      const id =
+        hasHead ?
+          await commitStaged(repoRoot, [literal(relative)], paragraphs, 'none', async () =>
+            assertIndexFree(await indexPath(repoRoot)),
+          )
+        : null
       // The files leave the index too, committed or not, or the user's next commit would hold them.
       try {
-        await replaceIndex(
-          repoRoot,
-          (index) => removeFromIndex(index, [literal(relative)]),
-          async () =>
-            hasHead ? commitStaged(repoRoot, [literal(relative)], paragraphs, 'none') : null,
-        )
+        await removeFromIndex(indexRunner(repoRoot), [literal(relative)])
       } catch (error) {
-        if (!(error instanceof IndexNotUpdatedError)) throw error
+        const reason =
+          lockMessage(error) ?? (error instanceof Error ? error.message : String(error))
         throw new Error(
-          `The move was recorded, but git could not update its index: ${error.message}`,
+          id == null ? reason : (
+            `The move was recorded, but git could not update its index: ${reason}`
+          ),
           { cause: error },
         )
       }
@@ -1349,11 +1880,13 @@ export class LocalVersioning {
 
   /**
    * {@link commit} for automatic saves (a close): when there is no repository, git is not
-   * installed, or the repository is not enabled, nothing is recorded and `id` is `null`.
+   * installed, or the repository is not enabled, nothing is recorded and `id` is `null`. With
+   * `quietWhenFilesWait` that is so for a {@link FilesWaitError} too: `status` shows it meanwhile.
    */
   async commitIfEnabled(
     paths: readonly string[],
     message: string,
+    options: { readonly quietWhenFilesWait?: boolean } = {},
   ): Promise<{ readonly id: string | null }> {
     const first = paths[0]
     if (first == null) return { id: null }
@@ -1361,97 +1894,184 @@ export class LocalVersioning {
     if (repoRoot == null) return { id: null }
     return exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return { id: null }
-      return this.commitIn(repoRoot, paths, message)
+      try {
+        return await this.commitIn(repoRoot, paths, message)
+      } catch (error) {
+        if (options.quietWhenFilesWait === true && error instanceof FilesWaitError) {
+          return { id: null }
+        }
+        throw error
+      }
     })
   }
 
-  /** {@link commit} without the lock; `trailers` form the message's last paragraph. */
+  /**
+   * Let git pack the repository if it has grown enough, as `git commit` would (`commit-tree`
+   * starts nothing). It runs after the operation in progress, which nothing waits for, and a
+   * failure is ignored.
+   */
+  private maintain(repoRoot: string): void {
+    const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
+    void exclusive(repoRoot, async () => {
+      // `git commit` starts none where this is off; `gc --auto` does not look. Unset: exit 1.
+      const auto = await run(['config', '--bool', 'maintenance.auto']).catch(() => '')
+      if (auto.trim() !== 'false') await run([...AUTOMATIC, 'gc', '--auto', '--quiet'])
+    }).catch(() => {})
+  }
+
+  /**
+   * {@link commit} without the lock; `trailers` form the message's last paragraph. For a move,
+   * `movedTo` is where the files of the first path are now.
+   *
+   * The version is put together in a temporary index, and the index itself changes only after the
+   * commit, so a save that fails, or that the app does not live to finish, leaves nothing staged
+   * that would pass for the user's.
+   */
   private async commitIn(
     repoRoot: string,
     paths: readonly string[],
     message: string,
     trailers: readonly string[] = [],
+    movedTo?: string,
+  ): Promise<{ readonly id: string | null }> {
+    const once = () => this.commitOnce(repoRoot, paths, message, trailers, movedTo)
+    return once().catch(async (error: unknown) => {
+      // The user's git was at work: once more, from what is there now.
+      if (!(error instanceof GitBusyError)) throw error
+      await new Promise((resolve) => setTimeout(resolve, INDEX_RETRY_MS))
+      return once()
+    })
+  }
+
+  /** One attempt of {@link commitIn}. */
+  private async commitOnce(
+    repoRoot: string,
+    paths: readonly string[],
+    message: string,
+    trailers: readonly string[],
+    movedTo: string | undefined,
   ): Promise<{ readonly id: string | null }> {
     const blocked = await blockedReason(repoRoot)
     if (blocked != null) throw new Error(blocked)
+    const conflicts = await conflictReason(repoRoot)
+    if (conflicts != null) throw new FilesWaitError(conflicts)
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'enso-save-'))
     try {
       const allRelatives = await Promise.all(paths.map((p) => repoRelative(repoRoot, p)))
       const run = (args: readonly string[]) => runGit(repoRoot, args, { queueKey: repoRoot })
-      const hasHead = await run(['rev-parse', '--verify', '--quiet', 'HEAD']).then(
-        () => true,
-        () => false,
-      )
-      // `git add` and `git commit` fail on a pathspec that matches nothing known to git (the old
-      // path of a project that was never versioned, a new path holding only ignored files).
-      const isTracked = async (relative: string) =>
-        (await run(['ls-files', '--cached', '--', literal(relative)])).trim() !== '' ||
-        (hasHead &&
-          (await run(['ls-tree', '-r', '--name-only', 'HEAD', '--', literal(relative)])).trim() !==
+      /** `HEAD` and its tree, or `null`s before the first commit. */
+      const head = () =>
+        run(['rev-parse', 'HEAD', 'HEAD^{tree}']).then(
+          (output) => output.trim().split('\n') as [string, string],
+          () => [null, null] as const,
+        )
+      let [parent, parentTree] = await head()
+      // `git add` fails on a pathspec that matches nothing known to git (the old path of a
+      // project that was never versioned, a new path holding only ignored files).
+      const known = async (git: typeof run, relative: string) =>
+        (await git(['ls-files', '--cached', '--', literal(relative)])).trim() !== '' ||
+        (parent != null &&
+          (await git(['ls-tree', '-r', '--name-only', parent, '--', literal(relative)])).trim() !==
             '')
       const toAdd: string[] = []
       for (const [i, relative] of allRelatives.entries()) {
-        if ((await exists(paths[i]!)) || (await isTracked(relative))) toAdd.push(relative)
+        if ((await exists(paths[i]!)) || (await known(run, relative))) toAdd.push(relative)
       }
       if (toAdd.length === 0) return { id: null }
+
+      // The check for what is staged and the version are both made from one copy of the index:
+      // what is staged after it is taken is the user's, and stays.
+      const copy = path.join(directory, 'index')
+      const indexFile = await indexPath(repoRoot)
+      const env = { GIT_INDEX_FILE: copy }
+      const takeIndex = async () => {
+        await copyIndex(indexFile, copy)
+        return readIndex(copy)
+      }
+      let content = await takeIndex()
+
+      let staged = false
+      const moving: string[] = []
+      for (const [i, relative] of allRelatives.entries()) {
+        if (!toAdd.includes(relative)) continue
+        const movedFrom = i === 0 && movedTo != null
+        const newPlace = movedFrom ? movedTo : undefined
+        const state = await stagedState(repoRoot, relative, newPlace, env)
+        staged ||= state.any
+        // A move cannot be refused: it has happened. The staged copies get a version of their own.
+        if (movedFrom) moving.push(...state.held)
+        else {
+          const waiting = stagedReason(repoRoot, state.held)
+          if (waiting != null) throw new FilesWaitError(waiting)
+        }
+      }
+      if (moving.length > 0) {
+        await commitStaged(repoRoot, moving.map(literal), [STAGED_COPY_MESSAGE])
+        ;[parent, parentTree] = await head()
+        content = await takeIndex()
+      }
+
+      // Everything from here on is staged in the copy. It starts as the index is, so that what
+      // only the index says (a file added despite an ignore rule, a mode) is saved.
+      const read: IndexRead = { file: indexFile, content }
+      const index = (args: readonly string[], input?: string) =>
+        runGit(repoRoot, args, {
+          queueKey: repoRoot,
+          env,
+          ...(input != null ? { input } : {}),
+        })
       const ignoreCase = await ignoresCase(repoRoot)
-      const renamed = ignoreCase ? await unstageCaseRenames(repoRoot, toAdd) : []
-      // `add` rejects an exclude pathspec that matches an ignored folder, so unstage `.enso` afterwards.
-      await run(['add', '-A', '--', ...toAdd.map(literal)])
+      const renamed = ignoreCase ? await unstageCaseRenames(index, repoRoot, toAdd) : []
+      // `add` rejects an exclude pathspec that matches an ignored folder, so unstage `.enso` after.
+      await index(['add', '-A', '--', ...toAdd.map(literal)])
       // Tracked before, so tracked still, even where an ignore rule matches them.
       if (renamed.length > 0) {
-        await runGit(repoRoot, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-          queueKey: repoRoot,
-          input: renamed.map((file) => `${literal(file)}\0`).join(''),
-        })
+        await index(
+          ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
+          renamed.map((file) => `${literal(file)}\0`).join(''),
+        )
       }
-      await run([
-        'reset',
-        '--quiet',
-        '--',
-        ...toAdd.map((relative) => literal(ensoFolder(relative))),
-      ])
+      await index(['reset', '--quiet', '--', ...toAdd.map((r) => literal(ensoFolder(r)))])
+      // Everything else as `HEAD` has it: what the user staged there is not committed.
+      if (!toAdd.includes('.')) {
+        const projects = toAdd.map((r) => `:(exclude,literal)${r}`)
+        await index(['reset', '--quiet', '--', '.', ...projects])
+      }
+      const tree = (await index(['write-tree'])).trim()
+      const unchanged = tree === parentTree
+      if (unchanged && !staged) return { id: null }
       const relatives: string[] = []
-      for (const relative of toAdd) if (await isTracked(relative)) relatives.push(relative)
-      if (relatives.length === 0) return { id: null }
+      for (const relative of toAdd) if (await known(index, relative)) relatives.push(relative)
       const pathspecs = [...relatives.map(literal), ...relatives.map(excludeEnso)]
-      const staged = (
-        await run(['diff', '--cached', '--name-only', '--no-renames', '-z', '--', ...pathspecs])
-      )
-        .split('\0')
-        .filter((file) => file !== '')
-      if (staged.length === 0) return { id: null }
+      if (unchanged || relatives.length === 0) {
+        // Nothing to save. What is still staged is in a version or on disk already, left by a save
+        // or a restore that did not finish: the index goes back to `HEAD`.
+        if (staged && parent != null && relatives.length > 0) {
+          await followHead(repoRoot, read, pathspecs)
+        }
+        return { id: null }
+      }
       const paragraphs = [message, ...(trailers.length > 0 ? [trailers.join('\n')] : [])]
-      // `git commit -- <paths>` rejects a deleted file whose name is now a folder's.
-      const deleted = (
-        await run([
-          'diff',
-          '--cached',
-          '--name-only',
-          '--no-renames',
-          '--diff-filter=D',
-          '-z',
-          '--',
-          ...pathspecs,
-        ])
+      // Nothing is committed that the index could not then follow.
+      const id = await commitTree(repoRoot, tree, parent, paragraphs, () =>
+        assertIndexFree(indexFile),
       )
-        .split('\0')
-        .filter((file) => file !== '')
-      const folders = await Promise.all(deleted.map((file) => isFolder(path.join(repoRoot, file))))
-      if (hasHead && ((ignoreCase && hasCaseAliases(staged)) || folders.includes(true)))
-        return { id: await commitStaged(repoRoot, pathspecs, paragraphs) }
-      await run([
-        ...(await identityArgs(repoRoot)),
-        ...AUTOMATIC,
-        'commit',
-        '--no-verify',
-        ...paragraphs.flatMap((paragraph) => ['-m', paragraph]),
-        '--',
-        ...pathspecs,
-      ])
-      // Still under the lock, so HEAD is this commit.
-      return { id: (await run(['rev-parse', 'HEAD'])).trim() }
+      await followHead(repoRoot, read, pathspecs).catch((error: unknown) => {
+        const reason =
+          lockMessage(error) ?? (error instanceof Error ? error.message : String(error))
+        throw new Error(
+          `The version was saved, but git could not update its index, so git still shows the changes as not committed: ${reason}`,
+          { cause: error },
+        )
+      })
+      this.maintain(repoRoot)
+      return { id }
     } catch (error) {
       throw lockMessage(error) != null ? new Error(lockMessage(error)!) : error
+    } finally {
+      await fs
+        .rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+        .catch((error: unknown) => console.warn(`Failed to remove ${directory}:`, error))
     }
   }
 
@@ -1665,6 +2285,11 @@ export class LocalVersioning {
       ) => runGit(repoRoot, args, { queueKey: repoRoot, ...options })
       const moved = version.relativePath !== relative
       // Every precondition is checked before anything in the work tree or index changes.
+      const waiting =
+        (await blockedReason(repoRoot)) ??
+        (await conflictReason(repoRoot)) ??
+        stagedReason(repoRoot, (await stagedState(repoRoot, relative)).held)
+      if (waiting != null) throw new FilesWaitError(waiting)
       if (moved && (relative === '.' || version.relativePath === '.'))
         throw new Error('A version from another path cannot be restored at the repository root.')
       const source = version.relativePath === '.' ? `${id}^{tree}` : `${id}:${version.relativePath}`
@@ -1679,6 +2304,14 @@ export class LocalVersioning {
       const check = await checkRestore(run, repoRoot, projectPath, relative, source)
       if (check.lost.length > 0 || check.changedLinks.length > 0)
         throw new Error(refusalMessage(check))
+      const exposed = await exposedByRestoring(repoRoot, relative, source)
+      if (exposed.files.length > 0)
+        throw new Error(
+          exposedFilesMessage(
+            exposed.files,
+            exposed.excludable ? await gitPath(repoRoot, 'info/exclude') : null,
+          ),
+        )
       const saved = await this.commitIn(repoRoot, [projectPath], 'Saved before restore')
       // `add` leaves some changes out without saying so (outside a sparse checkout, for one).
       // What is in a submodule is not the restore's to change.
@@ -1792,7 +2425,7 @@ export class LocalVersioning {
     if (repoRoot == null) return false
     return exclusive(repoRoot, async () => {
       if (!(await this.consent.isEnabled(repoRoot))) return false
-      return (await blockedReason(repoRoot)) == null
+      return ((await blockedReason(repoRoot)) ?? (await conflictReason(repoRoot))) == null
     })
   }
 
