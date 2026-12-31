@@ -2,13 +2,20 @@
 
 Status: design (#1079), third version, after the council's second review.
 Decided there: option A, tell the user when a merge drops text, and offer it
-back. Built after #1078 and #1097.
+back. Built after #1078, #1097 and the fix of #1101.
 
 ## Why
 
 When a file changes on disk while an edit in the IDE is on its way, the two are
 merged field by field. Where both changed one field, one side's text is not in
 the result, and nobody is told.
+
+**The case begins to exist with the fix of #1101.** Today a change on disk does
+not reach a project that is open: the Language Server answers `file/read` from
+its own buffer, with the old text. The prototype below has the file as it will
+be read then. Before that fix there is only the rare edit that the Language
+Server refuses: the session opens the file again, and takes the text it gets for
+a change of the file.
 
 **In the app this is the only way to meet it.** The app has one window and runs
 once. Every GUI has its own session on the ydoc server, and so its own Yjs
