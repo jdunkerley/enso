@@ -10,6 +10,8 @@ import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.CachedLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import java.util.Arrays;
+import java.util.Comparator;
 import org.enso.interpreter.dsl.AcceptsWarning;
 import org.enso.interpreter.dsl.Builtin;
 import org.enso.interpreter.runtime.EnsoContext;
@@ -72,10 +74,17 @@ public final class Warning extends BuiltinObject {
     return appendWarningNode.executeAppend(frame, value, warn);
   }
 
-  /** Slow version of {@link #fromMapToArray(EnsoHashMap, InteropLibrary)}. */
+  /**
+   * Slow version of {@link #fromMapToArray(EnsoHashMap, InteropLibrary)}, for showing the warnings.
+   *
+   * @return the warnings, the oldest first
+   */
   @TruffleBoundary
   public static Warning[] fromMapToArray(EnsoHashMap map) {
-    return fromMapToArray(map, InteropLibrary.getUncached());
+    var values = map.getValues();
+    var warnings = Arrays.copyOf(values, values.length, Warning[].class);
+    Arrays.sort(warnings, Comparator.comparing(Warning::getSequenceId));
+    return warnings;
   }
 
   public static Warning[] fromMapToArray(EnsoHashMap map, InteropLibrary interop) {
