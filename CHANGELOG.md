@@ -4,7 +4,9 @@
 
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
-  limit, and sorted only those.][1126]
+  limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
+  JSON objects, and a large sorted table scrolls without being sorted again for
+  each page.][1202]
 - [Settings are shorter to read: each setting's explanation is now behind an (i)
   beside its name, which opens on hover, keyboard focus or click. Warnings and
   costs stay in view, searching Settings also finds the words of an explanation
@@ -700,6 +702,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
+[1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005

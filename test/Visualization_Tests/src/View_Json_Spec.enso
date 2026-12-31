@@ -11,6 +11,9 @@ type Point
 
 ## The table view of a list, at most `max_rows` rows of it sent with the view.
 vector_view list max_rows = Viz_Table.from list . table_view_json max_rows
+dictionary_view dict max_rows = Viz_Table.from dict . table_view_json max_rows
+hashset_view set max_rows = Viz_Table.from set . table_view_json max_rows
+js_object_view object max_rows = Viz_Table.from object . table_view_json max_rows
 
 ## A source with the `"view_pieces"` capability and nothing else.
 type Pieces_Source
@@ -115,22 +118,16 @@ add_specs suite_builder =
             js_object_view (JS_Object.from_pairs []) 10 . parse_json . get "data" . should_equal [[], []]
             js_object_view (JS_Object.from_pairs []) 10 . parse_json . get "row_count" . should_equal 0
 
-        group_builder.specify "counts the entries past the limit of a Dictionary, Hashset and JS_Object" <|
-            dict = Dictionary.from_vector [["a", 1], ["b", 2], ["c", 3]]
-            dict_json = dictionary_view dict 2 . parse_json
-            dict_json.get "row_count" . should_equal 3
-            dict_json.get "data" . map .length . should_equal [2, 2]
-            hashset_json = hashset_view (Hashset.from_vector [1, 2, 3]) 2 . parse_json
-            hashset_json.get "row_count" . should_equal 3
-            hashset_json.get "data" . map .length . should_equal [2]
-            object = JS_Object.from_pairs [["a", 1], ["b", 2], ["c", 3]]
-            object_json = js_object_view object 2 . parse_json
-            object_json.get "row_count" . should_equal 3
-            object_json.get "data" . should_equal [["a", "b"], [1, 2]]
-            dictionary_view dict 0 . parse_json . get "data" . should_equal [[], []]
-            dictionary_view dict -1 . parse_json . get "row_count" . should_equal 3
-            hashset_view (Hashset.from_vector [1, 2, 3]) -1 . parse_json . get "data" . should_equal [[]]
-            js_object_view object -1 . parse_json . get "data" . should_equal [[], []]
+        group_builder.specify "sends a Dictionary, Hashset and JS_Object of up to a page whole, whatever the row limit" <|
+            pairs = [["a", 1], ["b", 2], ["c", 3]]
+            [2, 0, -1].each limit->
+                dict = Dictionary.from_vector pairs
+                dict_json = dictionary_view dict limit . parse_json
+                dict_json.get "row_count" . should_equal 3
+                dict_json.get "data" . should_equal [dict.to_vector.map .first, dict.to_vector.map .second]
+                dict_json.contains_key "server" . should_be_false
+                hashset_view (Hashset.from_vector [1, 2, 3]) limit . parse_json . get "data" . should_equal [Hashset.from_vector [1, 2, 3] . to_vector]
+                js_object_view (JS_Object.from_pairs pairs) limit . parse_json . get "data" . should_equal [["a", "b", "c"], [1, 2, 3]]
 
         group_builder.specify "leaves no warning on a view" <|
             warned = Warning.attach "w" [1, 2, 3]

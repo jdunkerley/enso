@@ -326,6 +326,108 @@ add_specs suite_builder =
             version list . should_not_equal before
             first_index (page list sort=[[0, ascending]]) 1 . should_equal [1500]
 
+    suite_builder.group "Longer dictionaries, sets and objects" group_builder->
+        value i = (i * 7919) % 3001
+        dictionary = Dictionary.from_vector (Vector.new 3000 i-> ["k" + i.to_text, value i])
+        set = Hashset.from_vector (Vector.new 3000 value)
+        object = JS_Object.from_pairs (Vector.new 3000 i-> ["k" + i.to_text, value i])
+        parsed = object.to_json.parse_json
+
+        group_builder.specify "send their first entries and let the IDE ask for pages" <|
+            [["dictionary", dictionary], ["object", object], ["parsed", parsed]].each p->
+                json = view p.second
+                json.get "row_count" . should_equal 3000
+                json.get "server" . should_equal True
+                json.contains_key "index" . should_be_false
+                json.get "columns" . map (c-> c.get "name") . should_equal ["key", "value"]
+                entries = p.second.to_vector
+                first_cells json 0 1000 . should_equal (entries.take 1000 . map .first)
+                first_cells json 1 1000 . should_equal (entries.take 1000 . map .second)
+                last = page p.second 2000 . get "data"
+                last.at 0 . should_equal (entries.drop 2000 . map .first)
+                last.at 1 . should_equal (entries.drop 2000 . map .second)
+            view dictionary . get "columns" . first . get "link" . get "action" . should_equal "at {{#key}}"
+            json = view set
+            json.get "columns" . map (c-> c.get "name") . should_equal ["key"]
+            json.get "row_count" . should_equal 3000
+            first_cells (page set 1000) 0 1000 . should_equal (set.to_vector.slice 1000 2000)
+            view dictionary 2500 . get "data" . at 0 . length . should_equal 2500
+
+        group_builder.specify "are sorted whole, by key or by value" <|
+            values = Vector.new 3000 value . sort
+            [dictionary, object, parsed].each entries->
+                up = page entries 1000 sort=[[1, ascending]] . get "data"
+                up.at 1 . should_equal (values.slice 1000 2000)
+                # The key is that of the value.
+                up.at 0 . take 3 . map (k-> dictionary.at k) . should_equal (up.at 1 . take 3)
+                down = page entries sort=[[1, descending]] . get "data"
+                down.at 1 . should_equal (values.reverse.take 1000)
+                keys = page entries sort=[[0, descending]] . get "data" . at 0
+                keys.should_equal (Vector.new 3000 (i-> "k" + i.to_text) . sort Sort_Direction.Descending . take 1000)
+            first_cells (page set 2000 sort=[[0, ascending]]) 0 1000 . should_equal (values.slice 2000 3000)
+
+        group_builder.specify "are sorted by the keys themselves, not by their texts" <|
+            numbers = Dictionary.from_vector (Vector.new 1500 i-> [1499 - i, Date.new 2020 . date_add i ..Day])
+            json = page numbers sort=[[0, ascending]] . get "data"
+            json.at 0 . take 3 . should_equal ["0", "1", "2"]
+            json.at 1 . first . should_equal (Date.new 2020 . date_add 1499 ..Day)
+
+        group_builder.specify "are filtered by the text of the key, sorted or not" <|
+            filtered start sort_columns sort_directions condition =
+                Visualization.get_rows_for_table dictionary start sort_columns sort_directions [0] [condition] . parse_json
+            keys = dictionary.to_vector.map .first
+            has_9 = keys.filter (_.contains "9")
+            has_9.length . should_equal 813
+            json = filtered 0 Nothing Nothing (Filter_Condition.Contains "9")
+            json.get "row_count" . should_equal 813
+            first_cells json 0 813 . should_equal has_9
+            down = filtered 0 [1] [descending] (Filter_Condition.Starts_With "k2")
+            down.get "row_count" . should_equal 1111
+            values = keys.filter (_.starts_with "k2") . map (k-> dictionary.at k) . sort Sort_Direction.Descending
+            first_cells down 1 1000 . should_equal (values.take 1000)
+            first_cells (filtered 1000 [1] [descending] (Filter_Condition.Starts_With "k2")) 1 111 . should_equal (values.drop 1000)
+            (filtered 0 Nothing Nothing (Filter_Condition.Equal "k17")) . get "data" . should_equal [["k17"], [value 17]]
+            none = filtered 0 [1] [ascending] (Filter_Condition.Equal "other")
+            none.get "row_count" . should_equal 0
+            none.get "data" . should_equal [[], []]
+            numbers = Dictionary.from_vector (Vector.new 1500 i-> [i, -i])
+            Visualization.get_rows_for_table numbers 0 Nothing Nothing [0] [Filter_Condition.Equal "17"] . parse_json . get "data" . should_equal [["17"], [-17]]
+
+        group_builder.specify "sort values of different kinds, each kind together" <|
+            mixed = Dictionary.from_vector (Vector.new 1500 i-> [i, if i % 2 == 0 then i else i.to_text])
+            all_cells = first_cells (page mixed sort=[[1, ascending]]) 1 751
+            all_cells.at 749 . should_equal 1498
+            all_cells.at 750 . should_equal "1"
+
+        warn_at_3 i x = if i == 3 then Warning.attach "item" x else x
+        warned_dictionary = Dictionary.from_vector (Vector.new 3000 i-> [i, warn_at_3 i i])
+        kinds = Dictionary.from_vector <|
+            [["a dictionary", dictionary], ["with a warned value", warned_dictionary], ["with a warning", Warning.attach "w" dictionary], ["changed", dictionary.insert "new" 5], ["with a key removed", dictionary.remove "k7"]]
+                + [["a set", set], ["a set with a warning", Warning.attach "w" set], ["a union", set.union (Hashset.from_vector [-1])], ["a JS_Object", object], ["parsed JSON", parsed], ["an object with a warning", Warning.attach "w" object]]
+        kinds.each_with_key name-> entries->
+            group_builder.specify "have one version for the view and its pages: "+name <|
+                seen = version entries
+                seen.is_nothing . should_be_false
+                version entries . should_equal seen
+                asked = Meta.call_module_method "Standard.Visualization.Table.Visualization" "get_rows_for_table" [1000, [0], [descending]] entries
+                asked.parse_json . get "version_hash" . should_equal seen
+                page entries 0 . get "version_hash" . should_equal seen
+                Warning.get_all asked . should_equal []
+
+        group_builder.specify "have another version for other entries" <|
+            versions = kinds.values.map version
+            versions.distinct.length . should_equal (versions.length - 3)
+
+        group_builder.specify "keep their order from page to page" <|
+            asked = Ref.new 0
+            counted = Dictionary.from_vector (Vector.new 3000 i-> [i, Counted.Value (value i) asked])
+            page counted sort=[[1, ascending]]
+            after_first = asked.get
+            (after_first > 0) . should_be_true
+            page counted 1000 sort=[[1, ascending]]
+            page counted 2000 sort=[[1, ascending]]
+            asked.get . should_equal after_first
+
 main filter=Nothing =
     suite = Test.build suite_builder->
         add_specs suite_builder
