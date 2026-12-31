@@ -12,6 +12,7 @@ import {
   type HomesNode,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
 import { collapseNodes } from '@/components/GraphEditor/collapseNodes'
 import { nodesToClipboardData } from '@/components/GraphEditor/graphClipboard'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
@@ -538,6 +539,20 @@ describe('a method saved with the places where nodes were drawn', () => {
     ctx.bodySize.a = TALL
     return ctx
   }
+
+  test('a copy of a node has the place where it is drawn', async () => {
+    const ctx = openedFrom(await savedByToday())
+    await ctx.settle()
+    // It has run, and its nodes have their sizes: what grows now pushes.
+    ctx.endRun()
+    await vi.advanceTimersByTimeAsync(ARRIVAL_MS + 1)
+    ctx.bodySize.a = TALL.add(new Vec2(0, 100))
+    await ctx.settle()
+    const drawn = y(ctx, 'b')
+    expect(drawn).toBeGreaterThan(position(ctx, 'b')!.y)
+    const data = Object.values(nodesToClipboardData([ctx.node('b')!])).join()
+    expect(data).toContain(`"position":{"x":0,"y":${drawn}}`)
+  })
 
   test('looks as it was saved, and nothing is written before an edit', async () => {
     const today = await savedByToday()
