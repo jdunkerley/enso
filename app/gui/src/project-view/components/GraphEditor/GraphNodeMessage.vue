@@ -12,7 +12,10 @@ const { projectNames: names, module } = useCurrentProject()
 const props = defineProps<{
   message: string
   type: MessageType
+  /** How many warnings the value has; a button on the icon that asks to see them all. */
+  count?: WarningCount | undefined
 }>()
+const emit = defineEmits<{ showWarnings: [] }>()
 
 function containsLibraryName(): ProjectPath | null {
   const prefix = 'Compile error: Fully qualified name references a library '
@@ -46,6 +49,12 @@ function fixImport() {
 </script>
 
 <script lang="ts">
+/** The number beside a warning icon, and what pressing it does, for tooltip and screen reader. */
+export interface WarningCount {
+  text: string
+  title: string
+}
+
 /** The type of a message. */
 export type MessageType = 'error' | 'warning' | 'missing' | 'panic'
 export const iconForMessageType: Record<MessageType, Icon> = {
@@ -65,7 +74,15 @@ export const colorForMessageType: Record<MessageType, string> = {
 
 <template>
   <div class="GraphNodeMessage" :style="{ '--background-color': colorForMessageType[props.type] }">
-    <SvgIcon class="icon" :name="iconForMessageType[props.type]" />
+    <SvgButton
+      v-if="count"
+      class="warningCount"
+      :name="iconForMessageType[props.type]"
+      :label="count.text"
+      :title="count.title"
+      @activate="emit('showWarnings')"
+    />
+    <SvgIcon v-else class="icon" :name="iconForMessageType[props.type]" />
     <div class="message" v-text="props.message"></div>
     <div class="toolbar">
       <SvgButton
@@ -108,6 +125,21 @@ export const colorForMessageType: Record<MessageType, string> = {
 
 .icon {
   margin: auto 0;
+}
+
+/* The icon stays where a lone icon is; the number follows it. */
+.GraphNodeMessage .warningCount {
+  --button-padding: 2px 6px;
+  height: 20px;
+  margin: 2px 0 2px -6px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+
+  &:hover,
+  &:focus-visible,
+  &:active {
+    background-color: color-mix(in oklab, black, transparent 85%);
+  }
 }
 
 .message {

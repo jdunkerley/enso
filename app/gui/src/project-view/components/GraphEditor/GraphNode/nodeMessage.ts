@@ -6,12 +6,30 @@ import {
   colorForMessageType,
   iconForMessageType,
   type MessageType,
+  type WarningCount,
 } from '@/components/GraphEditor/GraphNodeMessage.vue'
 import type SvgIcon from '@/components/SvgIcon.vue'
 import type { Opt } from '@/util/data/opt'
 import { computed, toValue } from 'vue'
 import type { ComponentProps } from 'vue-component-type-helpers'
-import type { ExternalId } from 'ydoc-shared/yjsModel'
+import type { Warnings } from 'ydoc-shared/languageServerTypes'
+import type { ExternalId, VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+
+/** The visualization that lists all of a value's warnings. */
+export const WARNINGS_VISUALIZATION: VisualizationIdentifier = {
+  module: { kind: 'Builtin' },
+  name: 'Warnings',
+}
+
+/**
+ * The number shown beside a value's warning icon; none for a single warning. The engine keeps a
+ * limited number of warnings (100), and says when it is reached: there may be more.
+ */
+function countBadge({ count, reachedMaxCount }: Warnings): WarningCount | undefined {
+  if (reachedMaxCount) return { text: `${count}+`, title: `Show warnings: ${count} or more` }
+  if (count > 1) return { text: `${count}`, title: `Show all ${count} warnings` }
+  return undefined
+}
 
 interface NodeMessageOptions {
   graphDb: GraphDb
@@ -44,6 +62,7 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
     type: MessageType
     text: string
     alwaysShow: boolean
+    count?: WarningCount | undefined
   }
   const availableMessage = computed<Message | undefined>(() => {
     const externalId = toValue(nodeId)
@@ -64,12 +83,13 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
         return { type, text, alwaysShow } satisfies Message
       }
       case 'Value': {
-        const warning = info.payload.warnings?.value
-        if (!warning) return undefined
+        const warnings = info.payload.warnings
+        if (!warnings?.value) return undefined
         return {
           type: 'warning',
-          text: 'Warning: ' + warning,
+          text: 'Warning: ' + warnings.value,
           alwaysShow: false,
+          count: countBadge(warnings),
         } satisfies Message
       }
       default:
@@ -83,6 +103,7 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
     return {
       type: availableMessage.value.type,
       message: availableMessage.value.text,
+      count: availableMessage.value.count,
     }
   })
 
@@ -94,5 +115,7 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
     }
   })
 
-  return { visibleMessage, hiddenMessage }
+  const warningCount = computed(() => availableMessage.value?.count)
+
+  return { visibleMessage, hiddenMessage, warningCount }
 }
