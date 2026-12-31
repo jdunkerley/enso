@@ -14,6 +14,13 @@ trait PendingEdits {
     */
   def enqueue(file: File, edits: Seq[PendingEdit]): Unit
 
+  /** The pending file edits, which stay in the queue.
+    *
+    * @param file the edited file
+    * @return the list of pending edits
+    */
+  def peek(file: File): Seq[PendingEdit]
+
   /** Dequeue pending file edits.
     *
     * @param file the edited file

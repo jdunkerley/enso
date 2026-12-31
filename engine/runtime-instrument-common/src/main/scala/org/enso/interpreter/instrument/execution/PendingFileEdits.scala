@@ -20,6 +20,10 @@ final class PendingFileEdits(
     }
 
   /** @inheritdoc */
+  override def peek(file: File): Seq[PendingEdit] =
+    pending.getOrElse(file, Seq())
+
+  /** @inheritdoc */
   override def dequeue(file: File): Seq[PendingEdit] =
     pending.remove(file).getOrElse(Seq())
 

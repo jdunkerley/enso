@@ -7,7 +7,7 @@ import org.enso.common.CachePreferences
 import org.enso.compiler.{data, CompilerResult}
 import org.enso.compiler.context._
 import org.enso.compiler.Implicits.AsMetadata
-import org.enso.compiler.core.{ExternalID, IR}
+import org.enso.compiler.core.{CodeComparison, ExternalID, IR}
 import org.enso.compiler.core.ir
 import org.enso.compiler.core.ir.{expression, Location}
 import org.enso.compiler.data.BindingsMap
@@ -40,6 +40,7 @@ import java.io.File
 import java.util
 import java.util.UUID
 import java.util.function.Consumer
+import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 
 /** A job that ensures that specified files are compiled.
@@ -114,13 +115,37 @@ class EnsureCompiledJob(
         )
       case _ =>
     }
-    applyEdits(new File(module.getPath)).map { case (changeset, isRunComing) =>
-      compile(module, changeset.idMap)
+    applyEdits(new File(module.getPath)).map { case (changeset, need) =>
+      val idsBefore =
+        if (need == RunNeed.IfIdsMoved) clientIds(module, changeset.source)
+        else Set[UUID]()
+      val compiled = compile(module, changeset.idMap)
+      // Note [A Comment Runs Nothing] in EditFileCmd
+      val isRunNeeded = need match {
+        case RunNeed.IfIdsMoved =>
+          compiled.isLeft || !areIdsKept(
+            changeset.ir,
+            idsBefore,
+            module.getIr,
+            clientIds(module, module.getLiteralSource)
+          )
+        case RunNeed.NotAskedFor => true
+        case _                   => false
+      }
+      if (isRunNeeded) executeAll()
+      compiled
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
           module.getSource()
-          invalidateCaches(module, changeset)
-          if (isRunComing) CallSamplesOfRun.dropOutdated()
+          val isProgramKept = need == RunNeed.IfIdsMoved && !isRunNeeded
+          invalidateCaches(
+            module,
+            if (isProgramKept) changeset.copy(invalidated = Set())
+            else changeset
+          )
+          if (need == RunNeed.AskedFor || isRunNeeded) {
+            CallSamplesOfRun.dropOutdated()
+          }
           val state =
             ctx.state.suggestions.getOrCreateFresh(module, module.getIr)
           ctx.jobProcessor.runBackground(
@@ -255,14 +280,14 @@ class EnsureCompiledJob(
     * @param file the file to apply edits to
     * @param ctx the runtime context
     * @return the [[Changeset]] after applying the edits to the source, and
-    *         whether one of the edits is executed: a run follows then
+    *         whether the edits need a run
     */
   private def applyEdits(
     file: File
   )(implicit
     ctx: RuntimeContext,
     logger: Logger
-  ): Option[(Changeset[Rope], Boolean)] = {
+  ): Option[(Changeset[Rope], RunNeed)] = {
     ctx.locking.withFileLock(
       file,
       this.getClass,
@@ -278,9 +303,15 @@ class EnsureCompiledJob(
               pendingEdits.length,
               idMap.map(_.values.length)
             )
-            val edits         = pendingEdits.map(_.edit)
-            val isRunComing   = pendingEdits.exists(_.execute)
-            val shouldExecute = pendingEdits.isEmpty || isRunComing
+            val edits = pendingEdits.map(_.edit)
+            val need =
+              if (pendingEdits.exists(e => e.execute && e.changesProgram))
+                RunNeed.AskedFor
+              else if (pendingEdits.forall(_.changesProgram)) RunNeed.No
+              else if (pendingEdits.exists(_.changesProgram))
+                RunNeed.NotAskedFor
+              else RunNeed.IfIdsMoved
+            val isCompiled = pendingEdits.isEmpty || need != RunNeed.No
             val module = ctx.executionService.getContext
               .getModuleForFile(file)
               .orElseThrow(() => new ModuleNotFoundForFileException(file))
@@ -292,13 +323,61 @@ class EnsureCompiledJob(
             ctx.executionService.modifyModuleSources(
               module,
               edits,
-              changeset.simpleUpdate.orNull,
+              // a comment is no change of the literal next to it
+              if (need == RunNeed.IfIdsMoved) null
+              else changeset.simpleUpdate.orNull,
               logger
             )
-            Option.when(shouldExecute)((changeset, isRunComing))
+            Option.when(isCompiled)((changeset, need))
           }
         )
     )
+  }
+
+  /** Runs the program in every context, once this job has let go of its
+    * lock.
+    */
+  private def executeAll()(implicit ctx: RuntimeContext): Unit =
+    ctx.contextManager.getAllContexts.foreach { case (contextId, stack) =>
+      if (stack.nonEmpty) {
+        ctx.jobProcessor.run(
+          ExecuteJob.apply(contextId, stack.toList, "ids of an edit moved")
+        )
+      }
+    }
+
+  /** Whether every id of the client is on the same expression in two IRs of the
+    * same program. The parser makes up an id for some names, another one each
+    * time: only an id that is not the client's can be another.
+    */
+  private def areIdsKept(
+    before: IR,
+    idsBefore: Set[UUID],
+    after: IR,
+    idsAfter: Set[UUID]
+  ): Boolean = {
+    def externalIds(ir: IR): Vector[UUID] = {
+      val builder = Vector.newBuilder[UUID]
+      IR.preorder(ir, _.getExternalId.foreach(builder.addOne))
+      builder.result()
+    }
+    val all      = externalIds(before)
+    val allAfter = externalIds(after)
+    all.size == allAfter.size && all.lazyZip(allAfter).forall { (id, idAfter) =>
+      id == idAfter ||
+      (!idsBefore.contains(id) && !idsAfter.contains(idAfter))
+    }
+  }
+
+  /** The ids that the client has given the expressions of a module: by an id
+    * map, or in the metadata of the text.
+    */
+  private def clientIds(module: Module, text: Rope): Set[UUID] = {
+    val mapped = Option(module.getIdMap).toSeq.flatMap(_.values.values.asScala)
+    val written = UuidPattern
+      .findAllIn(CodeComparison.metadataOf(text.toString))
+      .map(UUID.fromString)
+    mapped.toSet ++ written
   }
 
   /** Create cache invalidation commands after applying the edits.
@@ -549,6 +628,32 @@ class EnsureCompiledJob(
 object EnsureCompiledJob {
   private lazy val logger: Logger =
     LoggerFactory.getLogger(classOf[EnsureCompiledJob])
+
+  private val UuidPattern =
+    "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}".r
+
+  /** Whether the edits a compilation applies need a run (Note [A Comment Runs
+    * Nothing] in EditFileCmd).
+    */
+  sealed private trait RunNeed
+  private object RunNeed {
+
+    /** There are no edits, or none is to be executed. */
+    case object No extends RunNeed
+
+    /** The program is another one. Whoever made the edit asks for the run. */
+    case object AskedFor extends RunNeed
+
+    /** Only the comments change: no run if every id is still on the same
+      * expression.
+      */
+    case object IfIdsMoved extends RunNeed
+
+    /** The comments change, and something else by an edit that was not to be
+      * executed: nobody asks for the run.
+      */
+    case object NotAskedFor extends RunNeed
+  }
 
   /** The outcome of a compilation. */
   sealed trait CompilationStatus
