@@ -539,6 +539,24 @@ watchEffect(() => {
 
 watch([boxWidth, boxHeight], () => (shouldAnimate.value = false))
 
+// A selection is of ranges of the data, but the brush holds pixels. A new box size stretches the
+// scales over it (their domains stay), so stretching the rectangle keeps it on the same ranges.
+watch(
+  [boxWidth, boxHeight],
+  ([width, height], [oldWidth, oldHeight]) => {
+    const selection = brushExtent.value as [[number, number], [number, number]] | undefined
+    if (selection == null || !width || !height || !oldWidth || !oldHeight) return
+    d3Brush.value.call(
+      brush.value.move,
+      selection.map(
+        ([x, y]) => [(x * width) / oldWidth, (y * height) / oldHeight] as [number, number],
+      ) as [[number, number], [number, number]],
+    )
+  },
+  // After the brush has its new extent.
+  { flush: 'post' },
+)
+
 /** Helper function to match a d3 shape from its name. */
 function matchShape(d: Point) {
   return d.shape != null ? (SHAPE_TO_SYMBOL[d.shape] ?? d3.symbolCircle) : d3.symbolCircle

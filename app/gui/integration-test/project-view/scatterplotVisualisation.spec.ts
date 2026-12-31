@@ -4,8 +4,14 @@
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Page } from 'integration-test/base'
 import type { MockLocalApi } from 'integration-test/mock/localApi'
+import {
+  visualizationRequestMark,
+  visualizationRequestsSince,
+} from 'integration-test/mock/lsHandler'
 import * as actions from './actions'
 import * as locate from './locate'
+
+const SCATTER_PLOT = 'Standard.Visualization.Scatter_Plot.process_to_json_text'
 
 /** The action of a point's row, as `Scatter_Plot.process_to_json_text` sends it for a table. */
 const TABLE_ROW_ACTION = {
@@ -64,10 +70,7 @@ async function showScatterplot(
   await editorPage.mockExpressionUpdate('aggregated', { type: ['Standard.Table.Table.Table'] })
   await actions.openVisualization(page, 'Scatter Plot')
   await expect(locate.scatterplotVisualization(page)).toExist()
-  await localApi.updateVisualization(
-    'Standard.Visualization.Scatter_Plot.process_to_json_text',
-    data,
-  )
+  await localApi.updateVisualization(SCATTER_PLOT, data)
   // Fullscreen gives the plot room: in the node it is too small for the toolbar to clear its resize handle.
   await actions.enterScatterplotFullscreen(page, locate.graphNodeByBinding(page, 'aggregated'))
 }
@@ -154,3 +157,54 @@ test('The plot is zoomed and moved without selection enabled', async ({
   await page.mouse.up({ button: 'right' })
   await expect.poll(() => firstTick(page)).toBeGreaterThan(start)
 })
+
+/** The ranges under the selection rectangle, as `[xMin, yMin, xMax, yMax]`, for `SCATTER_DATA`. */
+async function selectedRanges(page: Page) {
+  const plot = locate.scatterplotVisualization(page)
+  const number = async (selector: string, attribute: string) =>
+    Number(await plot.locator(selector).getAttribute(attribute))
+  const width = await number('.background', 'width')
+  const height = await number('.background', 'height')
+  const left = await number('.selection', 'x')
+  const top = await number('.selection', 'y')
+  const right = left + (await number('.selection', 'width'))
+  const bottom = top + (await number('.selection', 'height'))
+  // The points span 0..2 across and 1..3 up, and the axes a tenth of that more at each end.
+  const x = (pixel: number) => -0.2 + 2.4 * (pixel / width)
+  const y = (pixel: number) => 3.2 - 2.4 * (pixel / height)
+  return [x(left), y(bottom), x(right), y(top)]
+}
+
+/** Scenario: a selection is of ranges of the data, and stays on them when the plot changes size. */
+for (const change of ['the node plot going fullscreen', 'a smaller window'] as const) {
+  test(`A selection keeps its ranges through ${change}`, async ({ editorPage, page, localApi }) => {
+    const fromNode = change === 'the node plot going fullscreen'
+    await editorPage.mockExpressionUpdate('aggregated', { type: ['Standard.Table.Table.Table'] })
+    await actions.openVisualization(page, 'Scatter Plot')
+    await localApi.updateVisualization(SCATTER_PLOT, SCATTER_DATA)
+    const node = locate.graphNodeByBinding(page, 'aggregated')
+    const plot = locate.scatterplotVisualization(page)
+    await expect(page.locator('.scatterPoint')).toHaveCount(SCATTER_DATA.data.length)
+    if (!fromNode) await actions.enterScatterplotFullscreen(page, node)
+
+    await page.getByRole('button', { name: 'Enable Selection' }).click()
+    const box = (await plot.boundingBox())!
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.3)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, { steps: 5 })
+    await page.mouse.up()
+    const selected = await selectedRanges(page)
+
+    if (fromNode) await actions.enterScatterplotFullscreen(page, node)
+    else {
+      await page.setViewportSize({ width: 1200, height: 900 })
+      await expect(plot.locator(':scope > svg')).toHaveAttribute('width', '1200')
+    }
+
+    const mark = visualizationRequestMark()
+    await page.getByRole('button', { name: 'Zoom to Selected' }).click()
+    await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT)).toHaveLength(1)
+    const bounds: number[] = JSON.parse(visualizationRequestsSince(mark, SCATTER_PLOT)[0]![0]!)
+    for (const [i, bound] of bounds.entries()) expect(bound).toBeCloseTo(selected[i]!, 6)
+  })
+}
