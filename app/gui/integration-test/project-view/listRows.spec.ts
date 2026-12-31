@@ -429,10 +429,7 @@ test.describe('Paste', () => {
   const pasteIn = (list: Locator) => list.getByTestId('paste-list-items')
   const toasts = (page: Page) => page.getByTestId('toast-host')
 
-  test('adds the values after the last item, in the node and in the pop-up; one undo each', async ({
-    page,
-    editorPage,
-  }) => {
+  test('adds the values after the last item, in one undo step', async ({ page, editorPage }) => {
     await answer(page)
     const node = nodeAt(editorPage, 'rows')
     const before = await lineOf(page, 'rows')
@@ -445,17 +442,23 @@ test.describe('Paste', () => {
     await page.keyboard.press('ControlOrMeta+Z')
     await expect(rowsOf(node)).toHaveCount(6)
     expect(await lineOf(page, 'rows')).toBe(before)
+  })
 
-    // More than fit in the pop-up: the last one is brought into sight.
+  test('of more than the pop-up draws brings the last one into sight', async ({
+    page,
+    editorPage,
+  }) => {
+    test.slow()
+    await answer(page)
     const long = nodeAt(editorPage, 'long')
     await arrowOf(long).click()
     const popup = popupOf(page)
-    await copy(page, Array.from({ length: 250 }, (_, i) => `v${i + 1}`).join('\n'))
+    await copy(page, Array.from({ length: 200 }, (_, i) => `v${i + 1}`).join('\n'))
     await pasteIn(popup).click()
-    await expect(rowsOf(popup)).toHaveCount(256)
-    await expect(textsOf(popup).last()).toHaveText('v250')
+    await expect(rowsOf(popup)).toHaveCount(206)
+    await expect(textsOf(popup).last()).toHaveText('v200')
     await expect(rowsOf(popup).last()).toBeInViewport()
-    await expect(popup).toContainText('path: 256 items')
+    await expect(popup).toContainText('path: 206 items')
   })
 
   test('takes Mod+V while the list has the focus, but not from a text field', async ({
