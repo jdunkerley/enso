@@ -34,8 +34,7 @@ public class ThreadManagerShutdownTest {
     closing.start();
     closing.join(TimeUnit.SECONDS.toMillis(90));
 
-    assertFalse(
-        "Still closing: " + Arrays.toString(closing.getStackTrace()), closing.isAlive());
+    assertFalse("Still closing: " + Arrays.toString(closing.getStackTrace()), closing.isAlive());
     assertNotNull(lookUp.get(1, TimeUnit.SECONDS));
   }
 
