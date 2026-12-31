@@ -108,13 +108,17 @@ This server:
   `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
   change them together.
 - **A stand-in for the Language Server must check versions and answer
-  `file/read` from its buffer**, as `textServer` in
-  `__tests__/outsideChange.test.ts` does; the one in
-  `languageServerSession.test.ts` does neither, which hid #1101.
-  `__tests__/realEngine.test.ts` runs a real engine and this server, changes
-  files outside and compares them with what both sides typed. It is skipped, in
-  CI too, unless `ENSO_TEST_ENGINE` names a built engine package: run it after a
-  change to the sync or to `CollaborativeBuffer`.
+  `file/read` from its buffer**, as `__tests__/textServer.ts` does; the one in
+  `languageServerSession.test.ts` does neither, which hid #1101. A stand-in for
+  the GUI must observe its module (`module.observe`), as the module store does:
+  only then it repairs a tree that a merge broke, and sends the repair.
+  `__tests__/guiFuzz.test.ts` has a person and another program change one file
+  at random, with a simulated clock: a few fixed seeds, or with
+  `ENSO_FUZZ_RUNS=150` many, and a table of what went wrong. Run many after a
+  change to `GuiState`. `__tests__/realEngine.test.ts` runs a real engine and
+  this server, changes files outside and compares them with what both sides
+  typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE` names a built
+  engine package: run it after a change to the sync or to `CollaborativeBuffer`.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**

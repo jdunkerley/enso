@@ -74,7 +74,7 @@ export function mergeFiles(base: string, disk: string, buffer: string, maxPairs?
 
 /**
  * A GUI: a copy of each module doc (with the same guid, as a subdoc has), whose updates the test
- * delivers when it chooses.
+ * delivers when it chooses. Like the real one, it repairs a tree that the server's changes broke.
  */
 export async function openWithGui(
   url: string,
@@ -89,6 +89,7 @@ export async function openWithGui(
     {} as JavaByteBufferClass,
   )
   const undelivered: [Y.Doc, Uint8Array][] = []
+  const repairs: [Y.Doc, Uint8Array][] = []
   const guiDocs = new Map<string, Y.Doc>()
   for (const name of names) {
     await vi.waitFor(() => expect(session.model.modules.get(name)).toBeDefined())
@@ -96,10 +97,18 @@ export async function openWithGui(
     await vi.waitFor(() => expect(new Ast.MutableModule(serverDoc).root()).toBeDefined())
     const guiDoc = new Y.Doc({ guid: serverDoc.guid })
     Y.applyUpdate(guiDoc, Y.encodeStateAsUpdate(serverDoc))
-    guiDoc.on('update', (update: Uint8Array) => undelivered.push([serverDoc, update]))
+    new Ast.MutableModule(guiDoc).observe(() => {})
+    guiDoc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin === 'treeRepair') repairs.push([serverDoc, update])
+      else if (origin !== 'server') undelivered.push([serverDoc, update])
+    })
     guiDocs.set(name, guiDoc)
   }
+  const deliverRepairs = () => {
+    for (const [serverDoc, update] of repairs.splice(0)) Y.applyUpdate(serverDoc, update, 'gui')
+  }
   const deliver = () => {
+    deliverRepairs()
     for (const [serverDoc, update] of undelivered.splice(0)) Y.applyUpdate(serverDoc, update, 'gui')
   }
   // Made on the first request: two subscribers on one local doc would both consume a message
@@ -119,7 +128,7 @@ export async function openWithGui(
       Object.fromEntries(Array.from(guiDocs.values(), (doc) => [doc.guid, moduleState(doc)])),
     )
   const guiDoc = guiDocs.get(names[0]!)!
-  return { session, guiDoc, guiDocs, deliver, flush, flushModules, answers }
+  return { session, guiDoc, guiDocs, deliver, deliverRepairs, flush, flushModules, answers }
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

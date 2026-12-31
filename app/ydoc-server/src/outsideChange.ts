@@ -1,6 +1,7 @@
 /** @file Merges a change of a file with edits that did not reach the Language Server. */
 import * as encoding from 'lib0/encoding'
 import * as Ast from 'ydoc-shared/ast'
+import { LOWEST_EDIT_CLIENT_ID } from 'ydoc-shared/clientIds'
 import * as Y from 'yjs'
 
 /** Up to so many pairs of lines are compared in full; see {@link matchLines}. */
@@ -262,8 +263,14 @@ export class GuiState {
     return new Ast.MutableModule(this.doc).root()?.code()
   }
 
+  /** As the GUI does it: a tree that two concurrent edits broke is repaired. */
+  private apply(update: Uint8Array) {
+    new Ast.MutableModule(this.doc).applyUpdate(update, 'remote')
+  }
+
   /** A change was made here, and sent to the GUI. */
   addChange(update: Uint8Array) {
+    this.dropExpired()
     this.unseen.push({ update, until: Date.now() + this.unseenMs })
   }
 
@@ -272,34 +279,60 @@ export class GuiState {
     return this.unseen.length === 0
   }
 
+  /** How long until {@link dropExpired} finds that the GUI has every change. */
+  get msUntilUpToDate() {
+    return Math.max(0, (this.unseen.at(-1)?.until ?? 0) + 1 - Date.now())
+  }
+
+  /** The GUI has the changes that were made long enough ago. */
+  dropExpired() {
+    const now = Date.now()
+    while (this.unseen.length > 0 && this.unseen[0]!.until < now) this.seeNext()
+  }
+
+  private seeNext() {
+    this.apply(this.unseen.shift()!.update)
+    this.code = undefined
+  }
+
   /**
    * How many of `updates` the GUI made with the same changes missing: at least one. Those before it
-   * must have been given to {@link applyEdit}.
+   * must have been given to {@link applyEdits}. A repair is always on its own.
    */
   countMadeTogether(updates: readonly Uint8Array[]): number {
-    const now = Date.now()
-    while (this.unseen.length > 0) {
-      const { update, until } = this.unseen[0]!
-      if (until >= now && !buildsOnUnknown(updates[0]!, this.doc)) break
-      this.unseen.shift()
-      Y.applyUpdate(this.doc, update)
-      this.code = undefined
-    }
+    this.dropExpired()
+    while (!this.isUpToDate && buildsOnUnknown(updates[0]!, this.doc)) this.seeNext()
     if (this.isUpToDate) return updates.length
+    if (isRepair(updates[0]!)) return 1
     const others = new Map<number, number>()
-    const isNext = (update: Uint8Array) => !buildsOnUnknown(update, this.doc, others)
+    const isNext = (update: Uint8Array) =>
+      !isRepair(update) && !buildsOnUnknown(update, this.doc, others)
     let count = 0
     while (count < updates.length && (isNext(updates[count]!) || count === 0)) count++
     return count
   }
 
-  /** The text that the GUI made `update` to, and what it made of it. */
-  applyEdit(update: Uint8Array): { readonly base: string; readonly edited: string } | undefined {
+  /**
+   * The text that the GUI made `updates` to, and what it made of it. The two can be equal: Yjs may
+   * still give up a change made here for edits that come to nothing.
+   */
+  applyEdits(
+    updates: readonly Uint8Array[],
+  ): { readonly base: string; readonly edited: string } | undefined {
     const base = this.code ?? this.print()
-    Y.applyUpdate(this.doc, updateForEarlierState(update, this.doc))
+    // One by one: what one of them deletes may be what another one wrote.
+    for (const update of updates) this.apply(updateForEarlierState(update, this.doc))
     const edited = (this.code = this.print())
-    return base != null && edited != null && base !== edited ? { base, edited } : undefined
+    if (base == null || edited == null) return undefined
+    // Nobody typed a repair: the text here is to stay as it is.
+    return { base: updates.every(isRepair) ? edited : base, edited }
   }
+}
+
+/** Whether `update` is a client's repair of its tree after it got a change, not a person's edit. */
+function isRepair(update: Uint8Array): boolean {
+  const { structs } = Y.decodeUpdate(update)
+  return structs.length > 0 && structs.every(({ id }) => id.client < LOWEST_EDIT_CLIENT_ID)
 }
 
 /**

@@ -285,6 +285,32 @@ class CollaborativeBufferSpec
       t.read() shouldEqual Some("typed\noriginal\noutside")
     }
 
+    "save them later when that fails and another client stays" in withFile {
+      t =>
+        val other = t.newClient()
+        t.open(other)
+        t.edit(t.client, "typed\n")
+        t.failWrite(leaving = None)
+        t.close(t.client)
+        t.onDisk shouldEqual "original"
+        awaitAssert(t.onDisk shouldEqual "typed\noriginal")
+        t.close(other)
+    }
+
+    "not make a deleted file again for another client that stays" in withFile {
+      t =>
+        val other = t.newClient()
+        t.open(other)
+        t.edit(t.client, "typed\n")
+        Files.delete(t.file)
+        t.close(t.client)
+        Thread.sleep(2000)
+        Files.exists(t.file) shouldBe false
+        t.read() shouldEqual Some("typed\noriginal")
+        t.close(other)
+        Files.exists(t.file) shouldBe false
+    }
+
     "not take its own write for an outside change of the next client's file" in withFile {
       t =>
         val other = t.newClient()
@@ -544,9 +570,12 @@ class CollaborativeBufferSpec
     /** What is left in the file by a write that fails, if it touches the file. */
     @volatile private var failure: Option[Option[Array[Byte]]] = None
 
+    /** Lets the next write fail. */
+    def failWrite(leaving: Option[Array[Byte]]): Unit = failure = Some(leaving)
+
     /** Has the buffer save now, which fails. */
     def failNextWrite(leaving: Option[Array[Byte]]): Unit = {
-      failure = Some(leaving)
+      failWrite(leaving)
       autoSave(client)
       awaitAssert(failure shouldEqual None): Unit
     }

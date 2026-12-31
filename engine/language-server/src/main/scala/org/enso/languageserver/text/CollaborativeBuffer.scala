@@ -427,7 +427,6 @@ class CollaborativeBuffer(
       logger.warn("[{}] keeps being changed outside.", bufferPath)
       reason match {
         case SaveReason.Close(clientId, replyTo, _) =>
-          reportEditsNotSaved()
           closed(
             unwrittenBuffer,
             clients,
@@ -860,7 +859,7 @@ class CollaborativeBuffer(
     lockHolder: Option[JsonSession],
     autoSave: Map[ClientId, Cancellable]
   ): Map[ClientId, Cancellable] =
-    if (buffer.hasUnsavedEdits && autoSave.isEmpty) {
+    if (buffer.hasUnsavedEdits && !buffer.inMemory && autoSave.isEmpty) {
       lockHolder
         .map(_.clientId)
         .orElse(clients.keys.headOption)
@@ -882,7 +881,6 @@ class CollaborativeBuffer(
     )
     resuming match {
       case Some(SaveReason.Close(clientId, replyTo, _)) =>
-        reportEditsNotSaved()
         closed(buffer, clients, lockHolder, clientId, replyTo, autoSave)
       case _ =>
         edited(
@@ -894,12 +892,6 @@ class CollaborativeBuffer(
         )
     }
   }
-
-  private def reportEditsNotSaved(): Unit =
-    logger.warn(
-      "Closing [{}] without saving its last edits: the file was changed outside.",
-      bufferPath
-    )
 
   private def upsertAutoSaveTimer(
     currentAutoSave: Map[ClientId, Cancellable],
@@ -1171,6 +1163,9 @@ class CollaborativeBuffer(
 
     val newClientMap = clients - clientId
     if (newClientMap.isEmpty) {
+      if (buffer.hasUnsavedEdits && !buffer.inMemory) {
+        logger.warn("Closing [{}] without saving its last edits.", bufferPath)
+      }
       runtimeConnector ! Api.Request(
         Api.CloseFileNotification(buffer.fileWithMetadata.file)
       )
@@ -1181,7 +1176,14 @@ class CollaborativeBuffer(
           buffer,
           newClientMap,
           newLock,
-          autoSave.removed(clientId)
+          // The edits of the client that left stay to be saved. (Not into a file
+          // that was deleted: a save finds that, and is not tried again.)
+          withAutoSave(
+            buffer,
+            newClientMap,
+            newLock,
+            autoSave.removed(clientId)
+          )
         )
       )
     }

@@ -251,6 +251,8 @@ describe.runIf(ENGINE)('with a real engine, a file that another program changes'
     for (const name of names) {
       const doc = project.modules.get(name)!
       doc.load()
+      // As the GUI's module store does, which so repairs a tree that a merge broke.
+      new Ast.MutableModule(doc).observe(() => {})
       clients.push(new DocClient(url(doc.guid), doc))
       modules.set(name.replace('.enso', ''), doc)
     }

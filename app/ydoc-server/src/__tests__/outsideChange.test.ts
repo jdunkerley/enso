@@ -1,225 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { YjsChannel, YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
 import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
-import { computeTextChecksum } from 'ydoc-shared/languageServer'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 import { ModulePersistence, type LanguageServerSession } from '../languageServerSession'
 import { withUnixLineEnds } from '../outsideChange'
-import { applyTextEdit, mergeFiles, openWithGui, PROJECT_ROOT, sleep } from './sessionTestKit'
-
-const PATH = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] }
-
-/**
- * Stands in for the Language Server with one module, and treats its text as the real one does
- * (`CollaborativeBuffer.scala`): `file/read` answers from the open buffer, an edit must name the
- * buffer's version, edits are saved after a delay and on closing, nothing is written over a file that
- * was changed outside, and such a change is merged into the buffer a moment after it was made.
- */
-function textServer(content: string) {
-  const SETTLE_MS = 20
-  const state = {
-    disk: content,
-    autoSaveMs: 150,
-    /** The file's time: every write moves it, and so does a touch. */
-    time: 0,
-    /** Answers to edits are held back while set. */
-    holdEdits: false,
-    /** Answers to `file/read` are held back while set. They have the contents of when it was asked. */
-    holdReads: false,
-    /** Every edit is refused while set, not for its version. */
-    refuseEdits: false,
-  }
-  let buffer: string | undefined
-  /** What the server last read or wrote. */
-  let known = withUnixLineEnds(content)
-  let autoSave: ReturnType<typeof setTimeout> | undefined
-  let settling: ReturnType<typeof setTimeout> | undefined
-  const held: (() => void)[] = []
-  const waitingReads: (() => void)[] = []
-  const rejected: string[] = []
-  let channel: YjsChannel<string> | undefined
-  const notify = (method: string, params: object) =>
-    channel?.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
-
-  /** The file, as the server compares it and gives it to clients. */
-  const onDisk = () => withUnixLineEnds(state.disk)
-  /** Keeps the line ends that the file has. */
-  const write = (text: string) => {
-    const isWindows = /\r\n/.test(state.disk) && !/[^\r]\n/.test(state.disk)
-    known = text
-    state.disk = isWindows ? text.replaceAll('\n', '\r\n') : text
-    state.time += 1
-  }
-  const takeIn = () => {
-    clearTimeout(settling)
-    settling = undefined
-    if (buffer != null && onDisk() !== known) {
-      buffer = mergeFiles(known, state.disk, buffer)
-      known = onDisk()
-      notify('text/fileModifiedOnDisk', { path: PATH })
-      if (buffer !== known) scheduleAutoSave()
-    }
-    for (const answer of waitingReads.splice(0)) answer()
-  }
-  const save = () => {
-    autoSave = undefined
-    if (buffer == null) return
-    if (onDisk() !== known) return takeIn()
-    write(buffer)
-    notify('text/autoSave', { path: PATH })
-  }
-  const scheduleAutoSave = () => {
-    clearTimeout(autoSave)
-    autoSave = setTimeout(save, state.autoSaveMs)
-  }
-  const settle = () => {
-    clearTimeout(settling)
-    settling = setTimeout(takeIn, SETTLE_MS)
-  }
-  const watcherEvent = () => {
-    notify('file/event', { path: PATH, kind: 'Modified' })
-    settle()
-  }
-
-  const handle = (method: string, params: any): { result: unknown } | { error: object } => {
-    switch (method) {
-      case 'session/initProtocolConnection':
-        return { result: { contentRoots: [{ type: 'Project', id: PROJECT_ROOT }] } }
-      case 'file/list':
-        return {
-          result: {
-            paths: [
-              {
-                type: 'File',
-                name: 'Main.enso',
-                path: { rootId: PROJECT_ROOT, segments: ['src'] },
-              },
-            ],
-          },
-        }
-      case 'text/openFile':
-        if (buffer == null) buffer = known = onDisk()
-        return {
-          result: {
-            writeCapability: { method: 'text/canEdit', registerOptions: { path: PATH } },
-            content: buffer,
-            currentVersion: computeTextChecksum(buffer),
-          },
-        }
-      case 'file/info': {
-        const time = `2026-12-31T10:00:${String(state.time).padStart(2, '0')}Z`
-        return {
-          result: {
-            attributes: {
-              creationTime: time,
-              lastAccessTime: time,
-              lastModifiedTime: time,
-              kind: { type: 'File', name: 'Main.enso', path: PATH },
-              byteSize: state.disk.length,
-            },
-          },
-        }
-      }
-      case 'file/read':
-        return { result: { contents: buffer ?? state.disk } }
-      case 'text/applyEdit': {
-        const { oldVersion, newVersion, edits } = params.edit
-        if (buffer == null) return { error: { code: 3001, message: 'File not opened' } }
-        if (state.refuseEdits) {
-          rejected.push(newVersion)
-          return { error: { code: 3002, message: 'Refused' } }
-        }
-        if (oldVersion !== computeTextChecksum(buffer)) {
-          rejected.push(newVersion)
-          return { error: { code: 3003, message: 'Invalid version' } }
-        }
-        let text = buffer
-        for (const edit of edits) text = applyTextEdit(text, edit.range, edit.text)
-        if (computeTextChecksum(text) !== newVersion)
-          return { error: { code: 3002, message: 'The edit does not give the version it names' } }
-        buffer = text
-        scheduleAutoSave()
-        return { result: null }
-      }
-      case 'text/save':
-        if (params.currentVersion !== computeTextChecksum(buffer!))
-          return { error: { code: 3003, message: 'Invalid version' } }
-        if (onDisk() !== known) {
-          settle()
-          return { error: { code: 3005, message: 'File modified on disk' } }
-        }
-        clearTimeout(autoSave)
-        write(buffer!)
-        return { result: null }
-      case 'text/closeFile':
-        if (autoSave != null) {
-          if (onDisk() !== known) takeIn()
-          clearTimeout(autoSave)
-          autoSave = undefined
-          write(buffer!)
-        }
-        clearTimeout(settling)
-        settling = undefined
-        buffer = undefined
-        return { result: null }
-      default:
-        return { result: null }
-    }
-  }
-
-  const server: YjsChannelServer = {
-    onConnect: (untyped) => {
-      const connected = untyped as YjsChannel<string>
-      connected.subscribe((raw) => {
-        const message = JSON.parse(raw)
-        if (typeof message.method !== 'string' || message.id == null) return
-        channel = connected
-        const answer = () => {
-          const body = handle(message.method, message.params)
-          const reply = () =>
-            connected.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...body }))
-          const isHeld =
-            (message.method === 'text/applyEdit' && state.holdEdits) ||
-            (message.method === 'file/read' && state.holdReads)
-          if (isHeld) held.push(reply)
-          else reply()
-        }
-        // A client is not given the old text while newer is about to be read.
-        if (message.method === 'file/read' && settling != null) waitingReads.push(answer)
-        else queueMicrotask(answer)
-      })
-    },
-  }
-  return {
-    server,
-    state,
-    rejected,
-    code: () => splitFileContents(state.disk).code,
-    /** Another program writes the file. */
-    changeOutside: (text: string) => {
-      state.disk = text
-      state.time += 1
-      watcherEvent()
-    },
-    /** Another program writes the file, and the watcher is late. */
-    changeOutsideUnseen: (text: string) => {
-      state.disk = text
-      state.time += 1
-    },
-    touch: () => {
-      state.time += 1
-      watcherEvent()
-    },
-    takeInNow: takeIn,
-    held: () => held.length,
-    release: () => {
-      state.holdEdits = state.holdReads = false
-      for (const reply of held.splice(0)) reply()
-    },
-  }
-}
+import { openWithGui, sleep } from './sessionTestKit'
+import { textServer } from './textServer'
 
 const program = (...lines: string[]) => `main =\n${lines.map((line) => `    ${line}\n`).join('')}`
 
@@ -247,7 +34,8 @@ describe('A file that another program changes while it is open', () => {
     let delay = 0
     const deliverOne = () => {
       const update = toGui.shift()
-      if (update) Y.applyUpdate(gui.guiDoc, update)
+      if (update) Y.applyUpdate(gui.guiDoc, update, 'server')
+      gui.deliverRepairs()
     }
     const catchUp = () => {
       delay = 0
@@ -271,7 +59,7 @@ describe('A file that another program changes while it is open', () => {
         expect(ls.code()).toBe(code)
         expect(shown()).toBe(code)
       })
-    return { ls, gui, module, shown, type, settled, slowDown, catchUp }
+    return { ls, gui, module, shown, type, settled, slowDown, catchUp, deliverOne }
   }
   const add = (line: string) => (code: string) =>
     code.replace('    end\n', `    ${line}\n    end\n`)
@@ -357,6 +145,127 @@ describe('A file that another program changes while it is open', () => {
     }
     catchUp()
     await settled(program('a = 1', 'outside = 0', ...typed, 'end'))
+  })
+
+  /** Ids decide which of two concurrent edits Yjs keeps: some of these runs meet each case. */
+  const RUNS = Array.from({ length: 8 }, (_, i) => i)
+
+  test('and one line is typed on when the GUI has the change, not the corrections', async () => {
+    for (const _ of RUNS) {
+      const { ls, type, settled, slowDown, catchUp, deliverOne } = await open(
+        program('a = 1', 'end'),
+      )
+      type(add('typed'))
+      await vi.waitFor(() => expect(ls.state.disk).toContain('METADATA'))
+      slowDown()
+      ls.changeOutside(ls.state.disk.replace('    end\n', '    outside = 0\n    end\n'))
+      await sleep(60)
+      type((code) => code.replace('typed\n', 'typed =\n'))
+      await sleep(5)
+      type(add('line1 = 1'))
+      deliverOne()
+      type(add('line2 = 2'))
+      await sleep(5)
+      catchUp()
+      await vi.waitFor(() => {
+        const lines = ls.code().split('\n')
+        for (const line of ['outside = 0', 'typed =', 'line1 = 1', 'line2 = 2'])
+          expect(lines).toContain(`    ${line}`)
+      })
+      await settled(ls.code())
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('and a line is typed and taken away again before the GUI has the change', async () => {
+    for (const _ of RUNS) {
+      const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+      slowDown()
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+      await sleep(60)
+      ls.state.holdEdits = true
+      type(add('typed = 1'))
+      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      // These two wait, and are merged together.
+      type(add('gone = 2'))
+      type((code) => code.replace('    gone = 2\n', ''))
+      ls.release()
+      await sleep(20)
+      catchUp()
+      await settled(program('a = 1', 'outside = 0', 'typed = 1', 'end'))
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('and the session ends while edits wait: they are in the file', async () => {
+    for (const _ of RUNS) {
+      const { ls, type, slowDown, catchUp } = await open(program('a = 1', 'end'))
+      slowDown()
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+      await sleep(60)
+      ls.state.holdEdits = true
+      type(add('typed1 = 1'))
+      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      type(add('typed2 = 2'))
+      catchUp()
+      type(add('typed3 = 3'))
+      type(add('typed4 = 4'))
+      const released = session!.release()
+      ls.release()
+      await released
+      session = undefined
+      const lines = ls.code().split('\n')
+      for (const line of ['outside = 0', 'typed1 = 1', 'typed2 = 2', 'typed3 = 3', 'typed4 = 4'])
+        expect(lines).toContain(`    ${line}`)
+    }
+  })
+
+  test('and text of a comment is typed and deleted before the GUI has the change', async () => {
+    for (const _ of RUNS) {
+      const { ls, gui, module, settled, slowDown, catchUp } = await open(
+        `## original\n${program('a = 1', 'end')}`,
+      )
+      slowDown()
+      ls.changeOutside(`## original\n${program('a = 1', 'outside = 0', 'end')}`)
+      await sleep(60)
+      ls.state.holdEdits = true
+      const text = () => {
+        const [method] = (module().root() as Ast.MutableBodyBlock).statements()
+        return (method as Ast.MutableFunctionDef).mutableDocumentationMarkdown()
+      }
+      text().insert(0, 'first ')
+      gui.deliver()
+      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      text().insert(0, 'TEMP ')
+      gui.deliver()
+      text().delete(0, 5)
+      gui.deliver()
+      ls.release()
+      await sleep(20)
+      catchUp()
+      await settled(`## first original\n${program('a = 1', 'outside = 0', 'end')}`)
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('over and over, and nobody types: nothing is kept for the GUI for long', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { ls, shown } = await open(program('a = 0', 'end'))
+      const persistence = [...session!.authoritativeModules.values()][0]!
+      const guiState = () => (persistence as unknown as { guiState?: { unseen: [] } }).guiState
+      for (let i = 1; i <= 10; i++) {
+        ls.changeOutside(program(`a = ${i}`, 'end'))
+        await vi.waitFor(() => expect(shown()).toContain(`a = ${i}\n`))
+        expect(guiState()!.unseen.length).toBeLessThan(4)
+        vi.setSystemTime(Date.now() + 3_000)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('twice before the GUI has got the first change, with lines typed in between', async () => {
