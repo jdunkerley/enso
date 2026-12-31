@@ -51,6 +51,7 @@ test.each([
 test.each([
   ['numbers among numbers are numbers', '4\n5', '[1, -2.5]', ['4', '5']],
   ['and in an empty list', '4, 5', '[]', ['4', '5']],
+  ['a connected item does not say', '4\n5', '[1, extra, _]', ['4', '5']],
   ['but not among texts', '4\n5', "['a']", ["'4'", "'5'"]],
   ['nor with one that is none', '4\nx', '[1]', ["'4'", "'x'"]],
   ['a code with a leading zero is no number', '007\n12', '[]', ["'007'", "'12'"]],

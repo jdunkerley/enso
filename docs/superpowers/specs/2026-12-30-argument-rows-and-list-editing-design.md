@@ -135,6 +135,10 @@ paste, but a text field that has the focus keeps it.
 | an unknown type (a bare `[…]`)                                        | numbers, if all the values and all the items are; otherwise text |
 | anything else (dates, aggregates, join conditions)                    | refused                                                          |
 
+An item that is a connection (a name) does not count as one of "all the items":
+what it is does not show in the code. A number with a leading zero is a code,
+and is written as text.
+
 Refused means that nothing is added and a message says why. One paste is one
 edit and one undo step. Duplicates are kept.
 

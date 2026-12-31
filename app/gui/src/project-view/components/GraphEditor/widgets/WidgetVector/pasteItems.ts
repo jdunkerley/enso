@@ -96,7 +96,7 @@ export function pastedItems(
       return Err(`“${shorten(other)}” is not a number, and this list holds numbers.`)
     }
     case 'unknown':
-      if (values.every(isNumber) && items.every((item) => isNumber(item.code()))) return Ok(values)
+      if (values.every(isNumber) && items.every(isNumberOrName)) return Ok(values)
   }
   return Ok(values.map((value) => `'${escapeTextLiteral(value)}'`))
 }
@@ -126,6 +126,11 @@ function split(text: string): string[] {
 /** A number as a person writes it. With a leading zero it is a code, whose zero must not be lost. */
 function isNumber(value: string): boolean {
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)
+}
+
+/** A name is a connected value: what it is does not show in the code. */
+function isNumberOrName(item: Ast.Ast): boolean {
+  return item instanceof Ast.Ident || item instanceof Ast.Wildcard || isNumber(item.code())
 }
 
 const LONGEST_SHOWN = 30
