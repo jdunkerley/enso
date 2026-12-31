@@ -2,6 +2,11 @@
 
 #### Enso IDE
 
+- [Long lists are easier to read and edit: on one line a list shows its first
+  three items and how many more there are, and its arrow opens all of them below
+  it, one to a line, to drag, change, remove and add. In a node whose arguments
+  are in rows, a list opens the same way inside the node, and each item takes a
+  connection of its own.][NNNN]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in

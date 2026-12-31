@@ -293,9 +293,16 @@ const itemCount = computed(() =>
   value.value.length === 1 ? '1 item' : `${value.value.length} items`,
 )
 
-/** The items drawn on one line. With nowhere to show the others (outside a node), all of them. */
+/** Whether there is a node for the pop-up to hang from: a default value in a signature has none. */
+const hasPopup = computed(
+  () =>
+    popoverRoot?.value != null &&
+    nodeId.value != null &&
+    graph.value.db.nodeIdToNode.has(nodeId.value),
+)
+/** The items drawn on one line: with nowhere to show the others, all of them. */
 const shown = computed(() =>
-  popoverRoot?.value != null ? value.value.slice(0, ITEMS_ON_ONE_LINE) : value.value,
+  hasPopup.value ? value.value.slice(0, ITEMS_ON_ONE_LINE) : value.value,
 )
 const hiddenCount = computed(() => value.value.length - shown.value.length)
 
@@ -311,7 +318,7 @@ const keepsArrow = arrowFocus.keepsArrow
 /** On one line it shows on a selected node, and always where it is the way to what is not drawn. */
 const showArrow = computed(
   () =>
-    popoverRoot?.value != null &&
+    hasPopup.value &&
     (hiddenCount.value > 0 ||
       tree.showDetails ||
       heldInRows.value ||

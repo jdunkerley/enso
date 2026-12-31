@@ -542,3 +542,19 @@ head on the first line and each argument as a row: the name, then `.value`.
 - What a widget draws beside the value (a query note, a kind's button) must fit
   the row's height of 24 px, or grow the row downwards: `entryY` is the first
   line's middle.
+
+## Lists
+
+`WidgetVector` draws a list on one line (cut after three items), in rows, or in
+a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
+
+- A menu that a widget opens as an interaction of its own, without a parent
+  handler, ends the pop-up it is opened in. Give it the pop-up's
+  (`injectListPopup(true)?.interaction.value`), as `ParameterMenu.vue` does. A
+  widget that passes on `props.input.editHandler` needs nothing: the pop-up
+  gives its own to its items.
+- The pop-up provides a popover root of its own, so menus opened in it are drawn
+  in it. The rules for a token's padding hold in any `.widgetPaddingRoot`
+  (`WidgetTreeRoot.vue`), the pop-up included.
+- "Add item" asks the widget around the list first (`editHandler.addItem()`):
+  the column picker opens, and takes the place of the pop-up.

@@ -141,11 +141,17 @@ test.describe('On one line', () => {
     await expect
       .poll(async () => Math.abs((await edgeEnds(page, long))[0]!.x - middle))
       .toBeLessThan(1)
-    const [end] = await edgeEnds(page, long)
-    await page.mouse.click(end!.x, end!.y - 5)
-    await expect(page.getByTestId('mouse-edited-edge')).toHaveCount(1)
-    // Dropped on empty space, far from both nodes.
-    await page.mouse.click(1000, -500)
+    // It is disconnected as any other.
+    const edge = page
+      .locator(`.GraphEdge[data-target-node-id="${await long.getAttribute('data-node-id')}"]`)
+      .locator('.edge.io')
+    const point = await edge.evaluate((path: SVGPathElement) => {
+      const middle = path.getPointAtLength(path.getTotalLength() * 0.5)
+      const { x, y } = middle.matrixTransform(path.getScreenCTM()!)
+      return { x, y }
+    })
+    await page.mouse.click(point.x, point.y, { button: 'right' })
+    await page.getByTestId('contextMenu').getByText('Delete Selected Connection').click()
     await expect.poll(async () => (await edgeEnds(page, long)).length).toBe(0)
     expect(await lineOf(page, 'long')).toBe(
       `long = Data.read [${quoted(NAMES)}, _] on_problems=Report_Warning`,
