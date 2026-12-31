@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isNodeClick } from '@/bindings'
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import { useAutoBlur } from '@/util/autoBlur'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { computed, ref, type StyleValue } from 'vue'
@@ -32,11 +32,6 @@ const inputWidth = computed(() => getTextWidth(model.value || placeholder) + ADD
 const inputStyle = computed<StyleValue>(() => ({ width: `${inputWidth.value}px` }))
 
 // A click that is the node's neither focuses the input nor is kept from the node.
-function onPointerDown(event: PointerEvent) {
-  if (isNodeClick(event)) event.preventDefault()
-  else event.stopPropagation()
-}
-
 function onClick(event: MouseEvent) {
   if (!isNodeClick(event)) event.stopPropagation()
 }
@@ -63,7 +58,7 @@ defineExpose({
     class="AutoSizedInput input"
     :placeholder="placeholder"
     :style="inputStyle"
-    @pointerdown="onPointerDown"
+    @pointerdown="keepPressUnlessNodeClick"
     @click="onClick"
     @contextmenu.stop
     @keydown.backspace.stop

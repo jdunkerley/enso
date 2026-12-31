@@ -756,6 +756,67 @@ test.describe('Ctrl+click on a widget opens the node code', () => {
   })
 })
 
+test.describe('Shift+click on a widget toggles the node selection', () => {
+  async function expectShiftClickToggles(page: Page, node: locate.Node, part: Locator) {
+    await expect(node).not.toBeSelected()
+    await part.click({ modifiers: ['Shift'] })
+    await expect(node).toBeSelected()
+    await expect(page.locator('.DropdownWidget')).toHaveCount(0)
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
+    await part.click({ modifiers: ['Shift'] })
+    await expect(node).not.toBeSelected()
+    await expect(page.locator('.DropdownWidget')).toHaveCount(0)
+  }
+
+  test('on a dropdown', async ({ editorPage, page }) => {
+    const node = await dataReadNodeWithMethodCallInfo(editorPage)
+    await expectShiftClickToggles(page, node, node.locator('.WidgetSelection').first())
+  })
+
+  test('on a number, unless it is being edited', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'five')
+    const number = node.locator('.WidgetNumber')
+    await expectShiftClickToggles(page, node, number)
+    await expect(number).not.toBeFocused()
+
+    await page.waitForTimeout(300)
+    await number.click()
+    await expect(number).toBeFocused()
+    // Editing selects the node, and the Shift+click must not take it out of the selection.
+    await expect(node).toBeSelected()
+    await page.keyboard.press('Home')
+    const box = (await number.boundingBox())!
+    await number.click({ position: { x: box.width - 2, y: box.height / 2 }, modifiers: ['Shift'] })
+    const selected = () =>
+      number.evaluate((input: HTMLInputElement) =>
+        input.value.slice(input.selectionStart!, input.selectionEnd!),
+      )
+    await expect.poll(selected).toBe('5')
+    await expect(node).toBeSelected()
+  })
+
+  test('on a text, unless it is being edited', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'text')
+    const text = node.getByTestId('widget-text-content')
+    await expectShiftClickToggles(page, node, text)
+    await expect(text).not.toBeFocused()
+
+    await page.waitForTimeout(300)
+    await text.click()
+    await expect(text).toBeFocused()
+    // Editing selects the node, and the Shift+click must not take it out of the selection.
+    await expect(node).toBeSelected()
+    await page.keyboard.press('Home')
+    const box = (await text.boundingBox())!
+    await text.click({ position: { x: box.width - 1, y: box.height / 2 }, modifiers: ['Shift'] })
+    await expect.poll(() => page.evaluate(() => getSelection()!.toString())).toBe('test')
+    await expect(node).toBeSelected()
+  })
+})
+
 test('Selection widgets in Data.read node', async ({ editorPage, page }) => {
   const node = await dataReadNodeWithMethodCallInfo(editorPage)
   // Check initially visible arguments
@@ -1288,6 +1349,29 @@ test('Table widget', async ({ editorPage, page }) => {
   // await expect(widget.locator('.ag-text-field-input')).toHaveCount(1)
   await page.keyboard.press('Escape')
   await expect(widget.locator('.ag-text-field-input')).toHaveCount(0)
+})
+
+test("A table's menus have their entries, and AG Grid logs no error for it", async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  const node = await actions.createTableNode(page)
+  const widget = node.locator('.WidgetTableEditor')
+  await widget.getByRole('button', { name: 'Add new column' }).click()
+  await expect(widget.locator('.ag-header-cell-text')).toHaveText(['#', 'Column 1'])
+
+  await widget.locator('.ag-header-cell-text', { hasText: 'Column 1' }).click({ button: 'right' })
+  await expect(page.getByText('Remove Column')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await widget.locator('.valueCell').first().click({ button: 'right' })
+  await expect(page.getByText('Remove Row')).toBeVisible()
+  await expect(page.getByText('Remove Column')).toBeVisible()
+  expect(errors.filter((error) => error.startsWith('AG Grid'))).toEqual([])
 })
 
 test('Text widget can be refocused after focus is lost in an unexpected way (#12571)', async ({
