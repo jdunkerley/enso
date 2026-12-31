@@ -107,7 +107,7 @@ public class VectorBuilderTest {
   @Test
   public void buildVectorOfLongAndOneWarning() throws Exception {
     var warn = Warning.create(ctx.ensoContext(), Text.create("Problematic"), 0);
-    var ww = WithWarnings.create(17L, 1, false, warn);
+    var ww = WithWarnings.create(ctx.ensoContext(), 17L, false, warn);
     var three = create.execute(true, 42, ww, -34);
     assertTrue("It is an array like structure", three.hasArrayElements());
     assertEquals(3, three.getArraySize());
@@ -135,7 +135,7 @@ public class VectorBuilderTest {
   @Test
   public void buildVectorOfLongAndOneWarningDontPropagate() throws Exception {
     var warn = Warning.create(ctx.ensoContext(), Text.create("Problematic"), 0);
-    var ww = WithWarnings.create(17L, 1, false, warn);
+    var ww = WithWarnings.create(ctx.ensoContext(), 17L, false, warn);
     var three = create.execute(false, 42, ww, -34);
     assertTrue("It is an array like structure", three.hasArrayElements());
     assertEquals(3, three.getArraySize());
@@ -167,7 +167,7 @@ public class VectorBuilderTest {
     var seventeen = Text.create("17");
     var thirtyFourMinus = Text.create("-34");
     var warn = Warning.create(ctx.ensoContext(), Text.create("Problematic"), 0);
-    var ww = WithWarnings.create(seventeen, 1, false, warn);
+    var ww = WithWarnings.create(ctx.ensoContext(), seventeen, false, warn);
     var three = create.execute(true, fourtyTwo, ww, thirtyFourMinus);
     assertTrue("It is an array like structure", three.hasArrayElements());
     assertEquals(3, three.getArraySize());
@@ -199,7 +199,7 @@ public class VectorBuilderTest {
     var seventeen = Text.create("17");
     var thirtyFourMinus = Text.create("-34");
     var warn = Warning.create(ctx.ensoContext(), Text.create("Problematic"), 0);
-    var ww = WithWarnings.create(seventeen, 1, false, warn);
+    var ww = WithWarnings.create(ctx.ensoContext(), seventeen, false, warn);
     var three = create.execute(false, fourtyTwo, ww, thirtyFourMinus);
     assertTrue("It is an array like structure", three.hasArrayElements());
     assertEquals(3, three.getArraySize());

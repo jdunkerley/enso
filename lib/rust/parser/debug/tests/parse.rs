@@ -885,6 +885,40 @@ fn import() {
         @"Expected identifier: (BodyBlock #((Import () ((Ident from) (PropertyAccess (PropertyAccess (PropertyAccess (Ident Standard) Base) Data) Array)) ((Ident import) (Invalid)) () () ())))");
 }
 
+/// How far a comment is indented means nothing below an import, an export or `private` (#1180).
+#[test]
+fn comment_indented_under_import() {
+    let parse = |code: &str| {
+        let tree = parse_module(code);
+        let error = enso_parser_debug::test::first_error(&tree);
+        (error.map(|e| e.to_string()), enso_parser_debug::to_s_expr(&tree, code).to_string())
+    };
+    let headers = [
+        "import A.B",
+        "import A.B as C",
+        "from A.B import C, D",
+        "from A.B import all",
+        "from A.B import all hiding C",
+        "polyglot java import java.lang.Long",
+        "polyglot java import java.net.URI as Java_URI",
+        "export A.B",
+        "from A.B export C",
+        "private",
+    ];
+    let comments = ["    ## c", "    # c", "\n    ## c\n", "    # c\n        # deeper\n    ## c"];
+    for header in headers {
+        for comment in comments {
+            let indented = format!("{header}\n{comment}\nmain = 1");
+            let level: Vec<_> = indented.lines().map(str::trim_start).collect();
+            let expected = parse(&level.join("\n"));
+            assert_eq!(expected.0, None, "{indented}");
+            assert_eq!(parse(&indented), expected, "{indented}");
+        }
+        // Only comments: code indented under one of these lines is still an error.
+        assert!(parse(&format!("{header}\n    # c\n    main = 1")).0.is_some(), "{header}");
+    }
+}
+
 #[test]
 fn export() {
     test_module!("export prj.Data.Foo",
@@ -1742,10 +1776,103 @@ fn nonsense_inputs() {
         @"Unexpected expression annotation: (BodyBlock #((ExpressionStatement () (Invalid))))");
 }
 
-// FIXME: These cases are currently unparseable
+// ==========================================
+// === Texts that the parser panicked on ===
+// ==========================================
+
+// The block after these operators is an argument of what comes before them, or, right after a single
+// `:`, the operand.
 #[test]
-#[ignore]
-fn nonsense_inputs_broken() {
-    test_module!("'`\n", @"");
-    test_module!(".'\\\n", @"");
+fn block_after_a_type_annotation_operator() {
+    test_module!("main =\n    f x:\n        y",
+        @"Operator must be applied to two operands: (BodyBlock #((Function () #() () () (Ident main) #() () (BodyBlock #((ExpressionStatement () (ArgumentBlockApplication (App (Ident f) (Invalid)) #((Call (Ident y))))))))))");
+    test_module!("x@y\n    z",
+        @"Space required between terms: (BodyBlock #((ExpressionStatement () (ArgumentBlockApplication (Invalid) #((Call (Ident z)))))))");
+    test_module!("f:\n ",
+        @r#"(BodyBlock #((TypeSignatureDeclaration ((Ident f) ":" (BodyBlock #(())))) ()))"#);
+    test_module!("f x,\n ",
+        @"Operator must be applied to two operands: (BodyBlock #((ExpressionStatement () (ArgumentBlockApplication (Invalid) #(()))) ()))");
+}
+
+#[test]
+fn block_after_operators_without_an_operand() {
+    test_module!("1,,\n  x",
+        @r#"(BodyBlock #((ExpressionStatement () (ArgumentBlockApplication (OprApp (Number () "1" ()) (Err (#("," ","))) ()) #((Call (Ident x)))))))"#);
+    test_module!("- ,\n  x",
+        @r#"(BodyBlock #((ExpressionStatement () (ArgumentBlockApplication (OprApp () (Err (#("-" ","))) ()) #((Call (Ident x)))))))"#);
+}
+
+#[test]
+fn operator_after_a_prefix() {
+    test_module!("f @a|",
+        @"A function annotation is only allowed in statement context, not in an expression: (BodyBlock #((ExpressionStatement () (Call (App (Ident f) (Invalid))))))");
+    test_module!("@B.",
+        @"Invalid use of syntactic operator in expression: (BodyBlock #((AnnotatedBuiltin B #() (Invalid))))");
+}
+
+#[test]
+fn named_argument_with_an_unusual_value() {
+    test_module!("( e=(",
+        @"Unclosed parenthesis in expression: (BodyBlock #((ExpressionStatement () (Invalid))))");
+    test_module!("s x=! y",
+        @r#"(BodyBlock #((ExpressionStatement () (Call (App (NamedApp (Ident s) x (OprApp () (Ok "!") ())) (Call (Ident y)))))))"#);
+    test_module!(" x=+ ,",
+        @"Operator must be applied to two operands: (BodyBlock #((BodyBlock #((ExpressionStatement () (Invalid))))))");
+    test_module!("m x=r@i f",
+        @"Space required between terms: (BodyBlock #((ExpressionStatement () (Call (NamedApp (Ident m) x (Invalid))))))");
+    test_module!("f (a b=(c d=e)) x",
+        @"(BodyBlock #((ExpressionStatement () (Call (App (App (Ident f) (Group (Call (NamedApp (Ident a) b (Group (Call (NamedApp (Ident c) d (Call (Ident e))))))))) (Call (Ident x)))))))");
+}
+
+#[test]
+fn splice_with_brackets_or_text() {
+    test_module!("'`)`",
+        @"Unmatched delimiter: (BodyBlock #((ExpressionStatement () (TextLiteral #((Splice (Invalid)))))))");
+    test_module!("'`(1 + 2)`'",
+        @r#"(BodyBlock #((ExpressionStatement () (TextLiteral #((Splice (Group (OprApp (Number () "1" ()) (Ok "+") (Number () "2" ())))))))))"#);
+    test_module!("'`f \"a\"` b' + 1",
+        @r#"(BodyBlock #((ExpressionStatement () (OprApp (TextLiteral #((Splice (Call (App (Ident f) (TextLiteral #((Section "a")))))) (Section " b"))) (Ok "+") (Number () "1" ())))))"#);
+    test_module!("'`a # b` c'",
+        @r#"Unexpected token: (BodyBlock #((ExpressionStatement () (TextLiteral #((Splice (Call (App (App (Ident a) (Invalid)) (Call (Ident b))))) (Section " c"))))))"#);
+    test_module!("'`\"' ",
+        @"Space required between terms: (BodyBlock #((ExpressionStatement () (Invalid))))");
+}
+
+#[test]
+fn text_cut_off_by_the_end_of_the_line() {
+    test_module!("'`\n",
+        @"Space required between terms: (BodyBlock #((ExpressionStatement () (Invalid)) ()))");
+    test_module!("'`a\nx",
+        @"Space required between terms: (BodyBlock #((ExpressionStatement () (Invalid)) (ExpressionStatement () (Call (Ident x)))))");
+    test_module!("'`'`\n",
+        @"(BodyBlock #((ExpressionStatement () (TextLiteral #((Splice (TextLiteral #()))))) ()))");
+    test_module!("'\\\nx",
+        @"(BodyBlock #((ExpressionStatement () (TextLiteral #((Escape 4294967295)))) (ExpressionStatement () (Call (Ident x)))))");
+    test_module!("'''\n    a\\\n    b",
+        @r#"(BodyBlock #((ExpressionStatement () (TextLiteral #((Section "a") (Escape 4294967295) (Newline) (Section "b"))))))"#);
+}
+
+#[test]
+fn private_after_documentation() {
+    test_module!("##\nprivate r=",
+        @"(BodyBlock #((Function ((#()) #(())) #() () private (Ident r) #() () ())))");
+    test_module!("##\nprivate private f x=1",
+        @r#"The "private" keyword cannot be applied to this type of symbol: (BodyBlock #((ExpressionStatement ((#()) #(())) (App (Invalid) (App (Invalid) (Call (NamedApp (Ident f) x (Number () "1" ()))))))))"#);
+    test_module!("##\nprivate private f x = 1",
+        @r#"The "private" keyword cannot be applied to this type of symbol: (BodyBlock #((Documentation (#())) (App (Invalid) (Function () #() () private (Ident f) #((() (Ident x) () ())) () (Number () "1" ())))))"#);
+}
+
+/// See Note [A Panic Must Not Reach The JVM] in the JNI binding.
+#[test]
+fn unparsed_text() {
+    for code in ["", "main =\n    f x:\n        y\n", "é\r\n\t😀"] {
+        let tree = enso_parser::unparsed(code);
+        assert_eq!(tree.code(), code);
+        let error = enso_parser_debug::test::first_error(&tree).unwrap();
+        let s_expr = enso_parser_debug::to_s_expr(&tree, code);
+        assert_eq!(
+            format!("{error}: {s_expr}"),
+            "BUG: An internal error occurred parsing this expression: (BodyBlock #((Invalid)))"
+        );
+    }
 }

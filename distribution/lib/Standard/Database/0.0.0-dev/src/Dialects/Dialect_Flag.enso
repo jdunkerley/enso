@@ -41,6 +41,13 @@ type Dialect_Flag
     ## ---
        private: true
        ---
+       Specifies if a `FULL JOIN` takes conditions that are not equalities, as a
+       range is. If `False`, such a join is built from a `Left` join and the
+       right rows without a match.
+    Supports_Range_Full_Join
+    ## ---
+       private: true
+       ---
        Specifies if the backend supports case-sensitive column names. If `False`,
        the backend will match column names in a case insensitive way, so that
        "Foo" and "foo" will refer to the same column.

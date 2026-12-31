@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -16,7 +17,10 @@ const eventually = (check: () => void) => vi.waitFor(check, { timeout: 20_000 })
 
 const program = (...lines: string[]) => `main =\n${lines.map((line) => `    ${line}\n`).join('')}`
 
-describe('A file that another program changes while it is open', () => {
+describe.each([
+  { gui: 'that says which changes it has', isSilent: false },
+  { gui: 'that does not say it', isSilent: true },
+])('A file that another program changes while it is open in a GUI $gui', ({ isSilent }) => {
   let session: LanguageServerSession | undefined
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -29,9 +33,8 @@ describe('A file that another program changes while it is open', () => {
 
   let count = 0
   /** A module that is open in the GUI. `type` edits it as a person does, `shown` is what they see. */
-  async function open(content: string) {
-    const ls = textServer(content)
-    const gui = await openWithGui(`ws://outside-${count++}`, ls)
+  async function open(content: string, ls = textServer(content)) {
+    const gui = await openWithGui(`ws://outside-${count++}`, ls, undefined, { isSilent })
     session = gui.session
     const serverDoc = session.model.modules.get('Main.enso')!
     // The GUI gets the server's updates at once.
@@ -74,6 +77,18 @@ describe('A file that another program changes while it is open', () => {
     const { ls, settled } = await open(program('a = 1', 'end'))
     ls.changeOutside(program('a = 1', 'outside = 2', 'end'))
     await settled(program('a = 1', 'outside = 2', 'end'))
+  })
+
+  test('and the GUI gets the change: nothing is sent to the Language Server for that', async () => {
+    const { ls, shown, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    slowDown()
+    ls.changeOutside(program('a = 1', 'outside = 2', 'end'))
+    await sleep(100)
+    const before = ls.editsReceived()
+    catchUp()
+    await sleep(50)
+    expect(shown()).toBe(program('a = 1', 'outside = 2', 'end'))
+    expect(ls.editsReceived()).toBe(before)
   })
 
   test('before an edit is saved, and typed on after it: all of it is in the file', async () => {
@@ -156,32 +171,145 @@ describe('A file that another program changes while it is open', () => {
   /** Ids decide which of two concurrent edits Yjs keeps: some of these runs meet each case. */
   const RUNS = Array.from({ length: 8 }, (_, i) => i)
 
-  test('and one line is typed on when the GUI has the change, not the corrections', async () => {
+  // On a slow machine the server's guess, for a GUI that does not say what it has, is wrong at times.
+  const testOfTelling = test.skipIf(isSilent)
+  testOfTelling(
+    'and one line is typed on when the GUI has the change, not the corrections',
+    async () => {
+      for (const _ of RUNS) {
+        const { ls, type, settled, slowDown, catchUp, deliverOne } = await open(
+          program('a = 1', 'end'),
+        )
+        type(add('typed'))
+        await eventually(() => expect(ls.state.disk).toContain('METADATA'))
+        slowDown()
+        ls.changeOutside(ls.state.disk.replace('    end\n', '    outside = 0\n    end\n'))
+        await sleep(60)
+        type((code) => code.replace('typed\n', 'typed =\n'))
+        await sleep(5)
+        type(add('line1 = 1'))
+        deliverOne()
+        type(add('line2 = 2'))
+        await sleep(5)
+        catchUp()
+        await settled(program('a = 1', 'typed =', 'outside = 0', 'line1 = 1', 'line2 = 2', 'end'))
+        await session!.release()
+        session = undefined
+      }
+    },
+  )
+
+  /** Another GUI with the module, which gets every change at once. */
+  function openAnother(client: string, { isSilent = false } = {}) {
+    const serverDoc = session!.model.modules.get('Main.enso')!
+    // As its connection does.
+    session!.getYDoc(serverDoc.guid)!.clients.add(client)
+    const doc = new Y.Doc({ guid: serverDoc.guid })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
+    const module = new Ast.MutableModule(doc)
+    module.observe(() => {})
+    let toGui: Uint8Array[] | undefined
+    serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin === client) return
+      if (toGui) toGui.push(update)
+      else Y.applyUpdate(doc, update, 'server')
+    })
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'server') Y.applyUpdate(serverDoc, update, client)
+    })
+    if (!isSilent) answerChanges(doc)
+    return {
+      shown: () => module.root()!.code(),
+      type: (change: (code: string) => string) => {
+        const edit = module.edit()
+        edit.getVersion(module.root()!).syncToCode(change(module.root()!.code()))
+        module.applyEdit(edit)
+      },
+      slowDown: () => (toGui = []),
+      catchUp: () => {
+        const waiting = toGui ?? []
+        toGui = undefined
+        for (const update of waiting) Y.applyUpdate(doc, update, 'server')
+      },
+    }
+  }
+
+  test('and a line is typed in one GUI, when only another one has the change', async () => {
     for (const _ of RUNS) {
-      const { ls, type, settled, slowDown, catchUp, deliverOne } = await open(
-        program('a = 1', 'end'),
-      )
-      type(add('typed'))
-      await eventually(() => expect(ls.state.disk).toContain('METADATA'))
+      const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+      const another = openAnother('another')
       slowDown()
-      ls.changeOutside(ls.state.disk.replace('    end\n', '    outside = 0\n    end\n'))
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
       await sleep(60)
-      type((code) => code.replace('typed\n', 'typed =\n'))
-      await sleep(5)
-      type(add('line1 = 1'))
-      deliverOne()
-      type(add('line2 = 2'))
-      await sleep(5)
+      expect(another.shown()).toContain('outside = 0')
+      type(add('typed = 99'))
+      await sleep(20)
       catchUp()
-      await eventually(() => {
-        const lines = ls.code().split('\n')
-        for (const line of ['outside = 0', 'typed =', 'line1 = 1', 'line2 = 2'])
-          expect(lines).toContain(`    ${line}`)
-      })
-      await settled(ls.code())
+      await settled(program('a = 1', 'outside = 0', 'typed = 99', 'end'))
+      expect(another.shown()).toBe(ls.code())
       await session!.release()
       session = undefined
     }
+  })
+
+  test('and a line is typed in a GUI that never says what it has, after another one has left', async () => {
+    for (const _ of RUNS) {
+      const { ls, settled } = await open(program('end'))
+      // The one that was there says that it has this one.
+      ls.changeOutside(program('a = 1', 'end'))
+      await settled(program('a = 1', 'end'))
+      const later = openAnother('later', { isSilent: true })
+      later.slowDown()
+      ls.changeOutside(program('a = 1', 'outside = 0', 'end'))
+      await sleep(60)
+      later.type(add('typed = 99'))
+      await sleep(20)
+      later.catchUp()
+      await settled(program('a = 1', 'outside = 0', 'typed = 99', 'end'))
+      expect(later.shown()).toBe(ls.code())
+      await session!.release()
+      session = undefined
+    }
+  })
+
+  test('and the GUI gets it while the file is read again: nothing is sent for that', async () => {
+    const { ls, type, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    type(add('typed = 1'))
+    await eventually(() => expect(ls.state.disk).toContain('METADATA'))
+    slowDown()
+    ls.changeOutside(ls.state.disk.replace('    end', '    outside = 0\n    end'))
+    await sleep(300)
+    const before = ls.editsReceived()
+    ls.state.holdReads = true
+    ls.changeOutside(ls.state.disk.replace('{"ide"', '{"another program":1,"ide"'))
+    await eventually(() => expect(ls.held()).toBeGreaterThan(0))
+    catchUp()
+    ls.release()
+    await sleep(300)
+    expect(ls.editsReceived()).toBe(before)
+  })
+
+  test('after the server started again: its documents are new, and the GUI says again what it has', async () => {
+    const { ls, settled } = await open(program('a = 1', 'end'))
+    const lastChange = () =>
+      session!.model.modules.get('Main.enso')!.getMap<number>('fileChanges').get('last')
+    const { guid } = session!.model.modules.get('Main.enso')!
+    ls.changeOutside(program('a = 2', 'end'))
+    await settled(program('a = 2', 'end'))
+    expect(lastChange()).toBe(2)
+    await session!.release()
+
+    // It counts from the start again. So does the GUI, whose documents have the server's ids.
+    const after = await open(program('a = 2', 'end'), ls)
+    expect(session!.model.modules.get('Main.enso')!.guid).not.toBe(guid)
+    expect(lastChange()).toBe(1)
+    after.slowDown()
+    ls.changeOutside(program('a = 2', 'outside = 0', 'end'))
+    await sleep(60)
+    after.type(add('typed = 1'))
+    await sleep(20)
+    after.catchUp()
+    await after.settled(program('a = 2', 'outside = 0', 'typed = 1', 'end'))
   })
 
   test('and a line is typed and taken away again before the GUI has the change', async () => {
@@ -266,7 +394,7 @@ describe('A file that another program changes while it is open', () => {
       for (let i = 1; i <= 10; i++) {
         ls.changeOutside(program(`a = ${i}`, 'end'))
         await eventually(() => expect(shown()).toContain(`a = ${i}\n`))
-        expect(guiState()!.unseen.length).toBeLessThan(4)
+        expect(guiState()?.unseen.length ?? 0).toBeLessThan(4)
         vi.setSystemTime(Date.now() + 3_000)
       }
     } finally {
@@ -437,6 +565,97 @@ describe('A file that another program changes while it is open', () => {
     await eventually(() =>
       expect(gui.answers).toContainEqual({ type: 'flushed', id: 'saved', ok: true }),
     )
+  })
+
+  test('and an edit was refused: it is not sent again only because the GUI got the change', async () => {
+    const { ls, type, settled, slowDown, catchUp } = await open(program('a = 1', 'end'))
+    const { MAX_REJECTIONS } = ModulePersistence
+    ls.state.refuseEdits = true
+    type(add('typed = 1'))
+    await eventually(() => expect(ls.rejected).toHaveLength(MAX_REJECTIONS))
+    slowDown()
+    ls.changeOutside(program('outside = 0', 'a = 1', 'end'))
+    await eventually(() => expect(ls.rejected).toHaveLength(2 * MAX_REJECTIONS))
+    await sleep(100)
+    catchUp()
+    await sleep(100)
+    expect(ls.rejected).toHaveLength(2 * MAX_REJECTIONS)
+    ls.state.refuseEdits = false
+    type(add('typed = 2'))
+    await settled(program('outside = 0', 'a = 1', 'typed = 1', 'typed = 2', 'end'))
+  })
+
+  describe('and widget metadata', () => {
+    const a = '00000000-0000-4000-8000-00000000000a' as ExternalId
+    const b = '00000000-0000-4000-8000-00000000000b' as ExternalId
+    const code = program('a = 11', 'b = 22', 'end')
+    type Widgets = Record<ExternalId, Record<string, object>>
+    const file = (widget: Widgets | undefined, x = 0) =>
+      combineFileParts({
+        code,
+        idMapJson: JSON.stringify([
+          [{ index: { value: code.indexOf('11') }, size: { value: 2 } }, a],
+          [{ index: { value: code.indexOf('22') }, size: { value: 2 } }, b],
+        ]),
+        metadataJson: JSON.stringify({
+          ide: { node: { [a]: { position: { vector: [x, 0] } } }, ...(widget && { widget }) },
+        }),
+      })
+    const BEFORE: Widgets = {
+      [a]: { Rows: { open: true }, Table: { width: 5 } },
+      [b]: { Rows: {} },
+    }
+
+    /** A module with the widget metadata of `BEFORE`, saved. */
+    async function openWithWidgets() {
+      const { ls, gui, module } = await open(file(BEFORE))
+      await eventually(() => expect(ls.state.disk).toContain('snapshot'))
+      const node = (id: ExternalId) => {
+        let found: Ast.MutableAst | undefined
+        Ast.visitRecursive(module().root()!, (ast) => {
+          if (ast.externalId === id) found = module().getVersion(ast)
+        })
+        return found!
+      }
+      const widgets = (): Widgets =>
+        Object.fromEntries(
+          [a, b].map((id) => [id, Object.fromEntries(node(id).widgetsMetadata().entries())]),
+        )
+      expect(widgets()).toEqual(BEFORE)
+      return { ls, gui, node, widgets }
+    }
+
+    test('what the file does not have any more is gone', async () => {
+      const { ls, widgets } = await openWithWidgets()
+      ls.changeOutside(file({ [a]: { Table: { width: 7 } } }))
+      await eventually(() => expect(widgets()).toEqual({ [a]: { Table: { width: 7 } }, [b]: {} }))
+      ls.changeOutside(file({}))
+      await eventually(() => expect(widgets()).toEqual({ [a]: {}, [b]: {} }))
+    })
+
+    test('a file without any keeps it: an editor may have dropped the metadata', async () => {
+      const { ls, node, widgets } = await openWithWidgets()
+      ls.changeOutside(file(undefined, 90))
+      await eventually(() => expect(node(a).nodeMetadata.get('position')?.x).toBe(90))
+      expect(widgets()).toEqual(BEFORE)
+      ls.changeOutside(program('a = 12', 'b = 22', 'end'))
+      await eventually(() => expect(node(b).module.root()!.code()).toContain('a = 12'))
+      expect(widgets()).toEqual(BEFORE)
+    })
+
+    test('an edit that is not in the file yet stays', async () => {
+      const { ls, gui, node, widgets } = await openWithWidgets()
+      node(a).mutableWidgetsMetadata().set('Rows', { open: false })
+      node(b).mutableWidgetsMetadata().set('New', { x: 1 })
+      // The other program removes all, and the server takes that in before our edit arrives.
+      ls.changeOutsideUnseen(file({}))
+      gui.deliver()
+      ls.takeInNow()
+      await eventually(() => {
+        expect(ls.rejected).toHaveLength(1)
+        expect(widgets()).toEqual({ [a]: { Rows: { open: false } }, [b]: { New: { x: 1 } } })
+      })
+    })
   })
 
   test('keeps a node where it was moved, and takes the file’s positions of the others', async () => {

@@ -10,7 +10,7 @@ test('disposing a provider destroys it, and the providers of its subdocs', () =>
   // provider and its doc alive: every rebuilt project store leaked the previous one's docs (#593).
   const doc = new Y.Doc()
   const awareness = new Awareness(doc)
-  const attached = attachProvider('ws://127.0.0.1:9', 'index', {}, doc, awareness)
+  const attached = attachProvider('ws://127.0.0.1:9', 'index', { ls: '', data: '' }, doc, awareness)
   const subdoc = new Y.Doc()
   doc.getMap('modules').set('Main', subdoc)
   subdoc.load()

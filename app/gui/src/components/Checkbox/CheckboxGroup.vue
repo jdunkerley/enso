@@ -21,7 +21,6 @@ const props = withDefaults(
     defaultValue?: readonly string[] | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     isInvalid?: boolean | undefined
@@ -86,7 +85,6 @@ provideCheckboxGroup({
       :form="field.form"
       :label="label"
       :description="description"
-      :contextualHelp="contextualHelp"
       :isRequired="isRequired"
       :fullWidth="fullWidth"
       :isInvalid="field.isInvalid.value"

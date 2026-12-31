@@ -23,7 +23,7 @@ function makeDeps(overrides: Partial<McpNodeCreationDeps> = {}) {
   const root = module.root()
   assert(root instanceof Ast.BodyBlock)
   const method = Ast.findModuleMethod(root, 'main')?.statement
-  assert(method != null)
+  assert(method instanceof Ast.MutableFunctionDef)
   const deps: McpNodeCreationDeps = {
     editModule: <T>(f: (edit: Ast.MutableModule) => Result<T>) => {
       const edit = module.edit()
@@ -59,7 +59,7 @@ function positionOf(module: Ast.Module, name: string) {
   const root = module.root()
   assert(root instanceof Ast.BodyBlock)
   const method = Ast.findModuleMethod(root, 'main')?.statement
-  assert(method != null)
+  assert(method instanceof Ast.MutableFunctionDef)
   for (const statement of method.bodyAsBlock().statements()) {
     if (statement instanceof Ast.Assignment && statement.pattern.code() === name) {
       return statement.expression.nodeMetadata.get('position')
@@ -84,8 +84,9 @@ test('the nodes are added in order, before the output, with their names kept', (
   const root = module.root()
   assert(root instanceof Ast.BodyBlock)
   const method = Ast.findModuleMethod(root, 'main')!.statement
+  assert(method instanceof Ast.MutableFunctionDef)
   const ids = [...method.bodyAsBlock().statements()]
-    .filter((s): s is Ast.Assignment => s instanceof Ast.Assignment)
+    .filter((s): s is Ast.MutableAssignment => s instanceof Ast.MutableAssignment)
     .filter((s) => ['c', 'd'].includes(s.pattern.code()))
     .map((s) => asNodeId(s.expression.externalId))
   expect(created.value.map((n) => n.id)).toEqual(ids)

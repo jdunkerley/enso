@@ -6,6 +6,16 @@
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
   writes the function and opens it as a frame.][1145]
+- [A list longer than 1,000 items can be scrolled to its end and sorted as a
+  whole in the table visualization. Before, it showed only the rows up to a
+  limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
+  JSON objects, and a large sorted table scrolls without being sorted again for
+  each page.][1202]
+- [Settings are shorter to read: each setting's explanation is now behind an (i)
+  beside its name, which opens on hover, keyboard focus or click. Warnings and
+  costs stay in view, searching Settings also finds the words of an explanation
+  and shows it, and the Mapbox explanation is no longer drawn inside the empty
+  token field.][1157]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
@@ -586,6 +596,10 @@
 
 #### Enso Standard Library
 
+- [A week starts on Sunday by default everywhere, as in Excel: also for
+  `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
+  which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
+  for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [Selecting a node shows the arguments you most often change: `format` on
@@ -688,8 +702,12 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1201]: https://github.com/jdunkerley/enso/pull/1201
+[1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1145]: https://github.com/jdunkerley/enso/pull/1145
+[1126]: https://github.com/jdunkerley/enso/pull/1126
+[1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005

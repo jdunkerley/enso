@@ -239,8 +239,10 @@ spec_with suite_builder name create_new_date parse_date pending=Nothing =
             d1.end_of Date_Period.Quarter . should_equal (Date.new 2022 9 30)
             d1.start_of Date_Period.Month . should_equal (Date.new 2022 9 1)
             d1.end_of Date_Period.Month . should_equal (Date.new 2022 9 30)
-            d1.start_of (Date_Period.Week) . should_equal (Date.new 2022 9 12)
-            d1.end_of (Date_Period.Week) . should_equal (Date.new 2022 9 18)
+            d1.start_of (Date_Period.Week) . should_equal (Date.new 2022 9 11)
+            d1.end_of (Date_Period.Week) . should_equal (Date.new 2022 9 17)
+            d1.start_of (Date_Period.Week first_day=Day_Of_Week.Monday) . should_equal (Date.new 2022 9 12)
+            d1.end_of (Date_Period.Week first_day=Day_Of_Week.Monday) . should_equal (Date.new 2022 9 18)
             d1.start_of (Date_Period.Week first_day=Day_Of_Week.Sunday) . should_equal (Date.new 2022 9 11)
             d1.end_of (Date_Period.Week first_day=Day_Of_Week.Sunday) . should_equal (Date.new 2022 9 17)
             d1.start_of (Date_Period.Week first_day=Day_Of_Week.Saturday) . should_equal (Date.new 2022 9 10)
@@ -257,8 +259,10 @@ spec_with suite_builder name create_new_date parse_date pending=Nothing =
             d3.end_of Date_Period.Year . should_equal (Date.new 2020 12 31)
             d3.start_of Date_Period.Month . should_equal (Date.new 2020 2 1)
             d3.end_of Date_Period.Month . should_equal (Date.new 2020 2 29)
-            d3.start_of (Date_Period.Week) . should_equal (Date.new 2020 2 17)
-            d3.end_of (Date_Period.Week) . should_equal (Date.new 2020 2 23)
+            d3.start_of (Date_Period.Week) . should_equal (Date.new 2020 2 16)
+            d3.end_of (Date_Period.Week) . should_equal (Date.new 2020 2 22)
+            d3.start_of (Date_Period.Week first_day=Day_Of_Week.Monday) . should_equal (Date.new 2020 2 17)
+            d3.end_of (Date_Period.Week first_day=Day_Of_Week.Monday) . should_equal (Date.new 2020 2 23)
             d3.start_of (Date_Period.Week first_day=Day_Of_Week.Sunday) . should_equal (Date.new 2020 2 16)
             d3.end_of (Date_Period.Week first_day=Day_Of_Week.Sunday) . should_equal (Date.new 2020 2 22)
 
@@ -522,6 +526,9 @@ spec_with suite_builder name create_new_date parse_date pending=Nothing =
             d1.date_part Date_Period.Quarter . should_equal 4
             d1.date_part Date_Period.Month . should_equal 12
             d1.date_part Date_Period.Week . should_equal 52
+            # An ISO week starts on Monday, not on Sunday as `Date_Period.Week` does.
+            (create_new_date 2022 9 11).date_part Date_Period.Week . should_equal 36
+            (create_new_date 2022 9 12).date_part Date_Period.Week . should_equal 37
             d1.date_part Date_Period.Day . should_equal 30
 
             Test.expect_panic_with (d1.date_part Time_Period.Hour) Type_Error

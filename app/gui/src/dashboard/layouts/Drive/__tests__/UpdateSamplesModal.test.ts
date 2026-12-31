@@ -9,20 +9,20 @@ import {
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { createModalsStore } from '$/providers/modals'
 import { flushPromises } from '@vue/test-utils'
+import { Path } from 'enso-common/src/services/Backend'
 import { describe, expect, test } from 'vitest'
 import { h } from 'vue'
 
 usePrimitiveTestEnvironment()
 
-const sample = (name: string, route: SampleEntry['route']): SampleEntry =>
-  ({
-    name,
-    path: `C:/projects/Samples/${name}`,
-    state: 'updateAvailable',
-    route,
-    copyName: route === 'copy' ? `${name}_edited_2026_11_06` : null,
-    ignoredChanges: [],
-  }) as SampleEntry
+const sample = (name: string, route: SampleEntry['route']): SampleEntry => ({
+  name,
+  path: Path(`C:/projects/Samples/${name}`),
+  state: 'updateAvailable',
+  route,
+  copyName: route === 'copy' ? `${name}_edited_2026_11_06` : null,
+  ignoredChanges: [],
+})
 
 /** The text of `element`, with its white space collapsed. */
 const textOf = (element: Element | null | undefined) =>

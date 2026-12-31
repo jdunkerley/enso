@@ -6,15 +6,17 @@ import project.Data.Ordering.Ordering
 import project.Data.Text.Text
 import project.Data.Vector.No_Wrap
 import project.Data.Vector.Vector
-import project.Error.Error
+import project.Errors.Common.Ignored_Nothing_Values
 import project.Errors.Common.Incomparable_Values
 import project.Errors.Common.Missing_Argument
 import project.Errors.Empty_Error.Empty_Error
 import project.Errors.Illegal_Argument.Illegal_Argument
+import project.Errors.Problem_Behavior.Problem_Behavior
 import project.Meta
 import project.Panic.Panic
 from project.Data.Boolean import Boolean, False, True
 from project.Data.Range.Extensions import all
+from project.Error import all
 from project.Errors.Common import Unsupported_Argument_Types
 from project.Metadata import Choice, Widget
 from project.Nothing import all
@@ -252,9 +254,10 @@ type Statistic
        ## Arguments
         - `data`: Vector like object which has a `to_array` method.
         - `statistics`: Set of statistics to calculate.
-    running : Vector -> Statistic -> Vector Any
-    running data statistic:Statistic=..Sum =
-        Statistic.running_bulk data [statistic] . map .first
+        - `column`: The name of the column that has the data, for the warnings.
+    running : Vector -> Statistic -> Text | Nothing -> Vector Any
+    running data statistic:Statistic=..Sum (column : Text | Nothing = Nothing) =
+        Statistic.running_bulk data [statistic] column . map .first
 
     ## ---
        private: true
@@ -264,10 +267,11 @@ type Statistic
        ## Arguments
         - `data`: Vector like object which has a `to_array` method.
         - `statistics`: Set of statistics to calculate.
-    running_bulk : Vector -> Vector Statistic -> Vector Any
-    running_bulk data statistics=[Statistic.Count, Statistic.Sum] =
+        - `column`: The name of the column that has the data, for the warnings.
+    running_bulk : Vector -> Vector Statistic -> Text | Nothing -> Vector Any
+    running_bulk data statistics=[Statistic.Count, Statistic.Sum] (column : Text | Nothing = Nothing) =
         resolved_stats = statistics.map (r-> r:Statistic)
-        check_running_support resolved_stats <|
+        with_ignored_nothing_warning data resolved_stats column <| check_running_support resolved_stats <|
             moment_order = resolved_stats.map on_problems=No_Wrap.Value .order
             has_min_max = resolved_stats.any (s-> s == Statistic.Minimum || s == Statistic.Maximum)
             has_product = resolved_stats.any (s-> s == Statistic.Product)
@@ -360,6 +364,22 @@ check_running_support statistics ~action =
     if statistics.any is_unsupported then Error.throw (Illegal_Argument.Error ("Unsupported Statistics ( " + (statistics.filter is_unsupported . to_text) + ") for running calculations.")) else
         action
 
+
+## ---
+   private: true
+   ---
+   Attaches a warning with the positions of the Nothing values, which running
+   statistics ignore, to the result of `action`. As in `Table.running`, there is
+   none for a count.
+with_ignored_nothing_warning : Vector -> Vector Statistic -> Text | Nothing -> Any -> Any
+with_ignored_nothing_warning data statistics column ~action =
+    result = action
+    result.if_not_error <| if statistics.all (== Statistic.Count) then result else
+        rows = Vector.build builder->
+            data.each_with_index i-> value->
+                if value.is_nothing then builder.append i
+        if rows.is_empty then result else
+            Problem_Behavior.Report_Warning.attach_problems_after result [Ignored_Nothing_Values.Warning column rows]
 
 ## ---
    private: true

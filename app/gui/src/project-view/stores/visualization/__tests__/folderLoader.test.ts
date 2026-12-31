@@ -1,3 +1,4 @@
+import type { Result } from 'enso-common/src/utilities/data/result'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ErrorCode, LsRpcError, RemoteRpcError } from 'ydoc-shared/languageServer'
@@ -26,7 +27,7 @@ function fileNotFound() {
   )
 }
 
-function setup(options: { quietIfMissing?: boolean; watchResult?: ReturnType<typeof Ok> } = {}) {
+function setup(options: { quietIfMissing?: boolean; watchResult?: Result<void> } = {}) {
   let callback: Callback | undefined
   const unsubscribe = vi.fn()
   const ls = {

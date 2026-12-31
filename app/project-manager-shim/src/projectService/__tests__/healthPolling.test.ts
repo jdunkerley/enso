@@ -8,10 +8,13 @@ import * as fsPromises from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner, type StartupClock } from '../ensoRunner.js'
 import { Path } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { HEALTH_POLLING_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 /* Note [Start-Up Tests Read The Schedule]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

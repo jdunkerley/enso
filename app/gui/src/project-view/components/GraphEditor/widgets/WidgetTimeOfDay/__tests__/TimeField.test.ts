@@ -2,6 +2,7 @@
 import userEvent from '@testing-library/user-event'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, test } from 'vitest'
+import type { ComponentProps } from 'vue-component-type-helpers'
 import TimeField from '../TimeField.vue'
 
 type Exposed = {
@@ -12,7 +13,7 @@ type Exposed = {
 let mounted: VueWrapper | undefined
 afterEach(() => mounted?.unmount())
 
-async function mountField(props: Record<string, unknown>) {
+async function mountField(props: ComponentProps<typeof TimeField>) {
   mounted = mount(TimeField, { props, attachTo: document.body })
   await flushPromises()
   const exposed = mounted.vm as unknown as Exposed

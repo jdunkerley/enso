@@ -99,7 +99,7 @@ type Interval
              example_inclusive = Interval.new 0 0 Interval_Type.Inclusive
        ```
     new : Number -> Number -> Interval_Type -> Interval
-    new start end interval_type=Interval_Type.End_Exclusive = case interval_type of
+    new start end (interval_type : Interval_Type = ..End_Exclusive) = case interval_type of
         Interval_Type.Inclusive -> Interval.Between (Bound.Inclusive start) (Bound.Inclusive end)
         Interval_Type.Start_Exclusive -> Interval.Between (Bound.Exclusive start) (Bound.Inclusive end)
         Interval_Type.End_Exclusive -> Interval.Between (Bound.Inclusive start) (Bound.Exclusive end)
@@ -128,9 +128,9 @@ type Interval
        ### Checking if the interval 0.1 to 1 contains 0.33.
 
        ```
-             import Standard.Base.Data.Interval
+             import Standard.Base.Data.Interval.Interval
 
-             example_contains = (Interval.new 0.1 1 include_end=True) . contains 0.33
+             example_contains = (Interval.new 0.1 1 ..Inclusive) . contains 0.33
        ```
     contains : Number -> Boolean
     contains self that = if self.start.n > self.end.n then False else
@@ -152,9 +152,9 @@ type Interval
        ### Check if the interval from 0 to 0 is empty.
 
        ```
-             import Standard.Base.Data.Interval
+             import Standard.Base.Data.Interval.Interval
 
-             example_is_empty = Interval.new 0 0 include_start=False . is_empty
+             example_is_empty = Interval.new 0 0 ..Exclusive . is_empty
        ```
     is_empty : Boolean
     is_empty self = case self.start of

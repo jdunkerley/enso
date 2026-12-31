@@ -32,8 +32,6 @@ This server:
 
 - `ydoc-shared/` — types and the AST module shared with clients.
 - `ydoc-channel/` — thin Yjs transport wrapper used by both sides.
-- `ydoc-inspect/` — dev proxy that dumps all traffic; use it when debugging sync
-  bugs.
 
 ## Source layout
 
@@ -52,8 +50,6 @@ This server:
   engine doesn't parse).
 - `src/nodeHost.ts`, `src/remoteChannelServer.ts`, `src/nodeByteBuffer.ts` — the
   Node host (see "Node host" below).
-- `src/inspect.ts` — developer instrumentation; gated by env vars and used by
-  `ydoc-inspect`.
 
 ## Running
 
@@ -68,7 +64,6 @@ This server:
   host is created once).
 - A hand-started `enso --server` serves no ydoc: start a `NodeYdocHost` beside
   it.
-- Standalone: `pnpm run dev:inspect` runs the server through `ydoc-inspect`.
 
 ## Gotchas
 
@@ -101,9 +96,12 @@ This server:
   `MAX_REJECTIONS` times in a row stays here and in the GUI, and is sent again
   when something changes. An edit that the GUI made before the change reached it
   is concurrent with it, and Yjs keeps only one of two concurrent edits of a
-  block: such an edit is found and merged as text (Note [Edits Made Before The
-  GUI Got A Change]; #1079 is open for edits that are concurrent for any other
-  reason). The merge (`mergeOutsideChange`) is the same as
+  block: such an edit is merged as text (Note [Edits Made Before The GUI Got A
+  Change]). The GUI says which changes it has, in the module's own document:
+  Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`.
+  For a client that does not (`answerChanges`), and once a second client was
+  connected (`WSSharedDoc.clients`), the server guesses, and may garble a line
+  that is typed on just then. The merge (`mergeOutsideChange`) is the same as
   `OutsideChange.scala`'s, and both are tested with the cases in
   `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
   change them together.
@@ -111,14 +109,16 @@ This server:
   `file/read` from its buffer**, as `__tests__/textServer.ts` does; the one in
   `languageServerSession.test.ts` does neither, which hid #1101. A stand-in for
   the GUI must observe its module (`module.observe`), as the module store does:
-  only then it repairs a tree that a merge broke, and sends the repair.
-  `__tests__/guiFuzz.test.ts` has a person and another program change one file
-  at random, with a simulated clock: a few fixed seeds, or with
-  `ENSO_FUZZ_RUNS=150` many, and a table of what went wrong. Run many after a
-  change to `GuiState`. `__tests__/realEngine.test.ts` runs a real engine and
-  this server, changes files outside and compares them with what both sides
-  typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE` names a built
-  engine package: run it after a change to the sync or to `CollaborativeBuffer`.
+  only then it repairs a tree that a merge broke, and sends the repair. It must
+  also `answerChanges`. `__tests__/guiFuzz.test.ts` has a person and another
+  program change one file at random, with a simulated clock: a few fixed seeds,
+  or with `ENSO_FUZZ_RUNS=150` many, and a table of what went wrong. Run many
+  after a change to `GuiState`: every run is to end with the right text, but for
+  the profile of a GUI that does not answer. `__tests__/realEngine.test.ts` runs
+  a real engine and this server, changes files outside and compares them with
+  what both sides typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE`
+  names a built engine package: run it after a change to the sync or to
+  `CollaborativeBuffer`.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**
@@ -174,8 +174,18 @@ GraalJS's `new Uint8Array(new ArrayBuffer(byteBuffer))`).
   server of #614, now gone): `http` and `https` only, canonical hosts only
   (dotted-quad IPv4, `[::1]`, no `xn--`), and anything it does not recognise is
   refused. `origin.test.ts` holds it to `URL`'s answers over the #628 review's
-  adversarial cases. Not covered: other local processes, which can omit `Origin`
-  (#615).
+  adversarial cases. Other local processes can omit `Origin`: the token below is
+  for them.
+- **Every socket sends the open's token** (#615, Note [The ydoc Listener Wants A
+  Token] in `src/handshake.ts`): the Origin check does not stop a client that
+  sends no `Origin`. The listen request's `token` is required, and a listener
+  given an empty one lets nobody in. A socket without it as `token=` gets `403`,
+  before its document is looked at. The shim makes it per open (not the engine's
+  channel token), answers it to `project/open` as `languageServerYdocToken`, and
+  the GUI passes it in the provider's params, which the module subdocs share.
+  The Playwright mock refuses a socket without it too. It does not stop a
+  program of the same user, nor whoever can call the app's `/api/`, which
+  answers the token.
 - **A socket for a document its session does not hold is refused before the
   upgrade** (#601, Note [An Unknown Document Is Refused Before The Upgrade] in
   `src/handshake.ts`): `404` for a module doc the `ls=` session does not hold

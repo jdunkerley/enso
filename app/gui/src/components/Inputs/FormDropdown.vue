@@ -22,7 +22,6 @@ const props = defineProps<{
   defaultValue?: T | undefined
   label?: string | undefined
   description?: string | undefined
-  contextualHelp?: string | undefined
   isDisabled?: boolean | undefined
   isRequired?: boolean | undefined
   readOnly?: boolean | undefined
@@ -60,7 +59,6 @@ const selectedIndex = computed({
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :variants="fieldVariants"

@@ -112,7 +112,10 @@ saved in its metadata (`displaced`). Five things to keep:
   the user that changes the layout (a height, a frame's size). When two clients
   move a node at once and this one undoes, the node's position is gone from the
   metadata; it stays where it was, and the user's next layout edit saves the
-  place (`$/providers/openedProjects/graph/lastPlaces.ts`).
+  place (`$/providers/openedProjects/graph/lastPlaces.ts`). A line that leaves a
+  function frame gets a place in the method; when the dedent is undone it is
+  back at its place in the frame, which this client remembers until the line is
+  moved (`framePlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
@@ -152,6 +155,15 @@ described above, `derivedPushes` the other. What differs between the two goes in
   saved of the size (`PlacesNode.savedSize`) is used at once.
 - A method saved with drawn places has no marks. Its homes are found once all is
   measured, kept in memory, and written by the first edit of the layout.
+- The sizes of open and pushed nodes are saved in `cachedAppearance`
+  (`useNodeAppearanceCache`, from `graph.sizesToCache`), off the undo stack,
+  once all is measured, the method has run or the user has edited the layout
+  (`graph.canSaveSizes`), and the sizes have stayed the same for 1 s. The first
+  picture uses them, node by node, until each is measured. The saved view and
+  the first fit wait for `graph.areSizesKnown`, for 2.5 s at most
+  (`stores/persisted.ts`).
+- What only selecting a node adds to its width is not laid out
+  (`useSizesWithoutSelection`), nor saved.
 - Tests: `homes*.test.ts` on the store (`homesHarness.ts`),
   `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
   in `homesSequences.test.ts`; run it after a change of the store's side.

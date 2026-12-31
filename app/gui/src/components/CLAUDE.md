@@ -147,6 +147,13 @@ example, and "Rulings from #79" in the decision record for where it differs.
 - **The control carries the ARIA state**: `aria-invalid`, and
   `aria-describedby`/`aria-errormessage` pointing at the field's error (the ids
   come from `useField`).
+- **`help` is an explanation behind an (i)** (#1119), beside the label of
+  `Field`, `Switch`, `Input`, `Password` and `ComboBox`; `description` stays in
+  view. A button is labelable, so a field with `help` uses a `<label for>`
+  beside the (i) instead of a `<label>` around the control. The text is also in
+  a hidden element that `aria-describedby` names, shown when a search is after
+  it (`Form/helpSearch.ts`). `ContextualHelp` opens on mouse hover, keyboard
+  focus and press, stays open once pressed, and never takes the focus.
 - **Native where it can be.** Checkboxes, radios, switches and the `Selector`
   are native inputs hidden in a `<label>`; lists, the combo box, dates and the
   one-time code are Reka.

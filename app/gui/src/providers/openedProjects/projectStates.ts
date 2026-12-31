@@ -191,6 +191,7 @@ export function useProjectStates() {
     const store = await scope.run(() => {
       const rpcUrl = runDetails.value.jsonAddress
       const ydocUrl = runDetails.value.ydocAddress
+      const ydocToken = runDetails.value.ydocToken
       assert(rpcUrl != null, text.getText('noJSONEndpointError'))
       assert(ydocUrl != null, "Could not get the address of the project's ydoc endpoint")
       return createProjectStore(
@@ -200,6 +201,7 @@ export function useProjectStates() {
           engine: {
             rpcUrl,
             ydocUrl,
+            ydocToken,
           },
         },
         projectNames,

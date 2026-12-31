@@ -277,13 +277,20 @@ Vite production builds need `NODE_OPTIONS=--max-old-space-size=6144` (already
 set in the `build` script). If you invoke Vite directly, re-export it or the
 Rollup chunker OOMs when sourcemaps are on.
 
-## Gotcha: two tsconfigs are type-checked, and `tsconfig.node.json`'s `include` is a closed list
+## Gotcha: three tsconfigs are type-checked, and `tsconfig.node.json`'s `include` is a closed list
 
-The `typecheck` script (what CI's `ci:typecheck` runs) checks **both**
-`tsconfig.app.json` (the Vue app, `src/`) and `tsconfig.node.json` (node-side
-code: `integration-test/`, `playwright.config.ts`, the Vite configs) — see #141.
-Before that fix, `tsconfig.node.json` was never checked in CI and had quietly
-accumulated ~20 errors.
+The `typecheck` script (what CI's `ci:typecheck` runs) checks
+`tsconfig.app.json` (the Vue app, `src/`, without its tests),
+`tsconfig.node.json` (node-side code: `integration-test/`,
+`playwright.config.ts`, the Vite configs — see #141; before that fix it was
+never checked in CI and had quietly accumulated ~20 errors) and
+`tsconfig.app.tests.json` (the app with its unit tests).
+
+**Not all unit tests are type-checked yet** (#1026): `tsconfig.app.tests.json`
+excludes the tests that still have errors. Remove an exclusion once its tests
+have none; never add one. A new folder is checked from the start.
+(`tsconfig.app.vitest.json` is the editor's view of all the tests; nothing runs
+it.)
 
 `tsconfig.node.json` is a **composite** project (inherited from `tsconfig.json`
 via `extends`), so TypeScript requires every file the checker reaches —

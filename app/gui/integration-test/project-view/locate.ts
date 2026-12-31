@@ -254,6 +254,11 @@ export const tableVisualization = visualizationLocator('.TableVisualization')
 export const scatterplotVisualization = visualizationLocator('.ScatterplotVisualization')
 export const warningsVisualization = visualizationLocator('.WarningsVisualization')
 
+/** The plot area of a scatter plot, and its selection rectangle: d3 draws both, with no roles. */
+export const scatterplotArea = (page: Page) => scatterplotVisualization(page).locator('.background')
+export const scatterplotSelection = (page: Page) =>
+  scatterplotVisualization(page).locator('.selection')
+
 /** Type label on the visualisation */
 export function visualisationNodeType(page: Page) {
   return page.getByTestId('visualisationNodeType')

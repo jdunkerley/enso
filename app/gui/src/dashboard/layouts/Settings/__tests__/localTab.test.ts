@@ -12,6 +12,7 @@ import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { EmailAddress, Path, UserId, type User } from 'enso-common/src/services/Backend'
+import type { VersioningStatus } from 'enso-common/src/services/ProjectManager/types'
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { z } from 'zod'
@@ -29,15 +30,15 @@ const DEFAULT_DOWNLOADS = Path('/downloads')
 const versioning = vi.hoisted(() => ({
   status: {
     git: true,
-    repoRoot: null as string | null,
+    repoRoot: null as Path | null,
     enabled: false,
     optedOut: false,
     changed: false,
     blocked: null,
     lastVersion: null,
   },
-  versioningStatus: vi.fn<(path: string) => Promise<unknown>>(),
-  initVersioning: vi.fn<(path: string) => Promise<{ repoRoot: string }>>(),
+  versioningStatus: vi.fn<(path: string) => Promise<VersioningStatus>>(),
+  initVersioning: vi.fn<(path: string) => Promise<{ repoRoot: Path }>>(),
   enableVersioning: vi.fn<(path: string) => Promise<void>>(),
   disableVersioning: vi.fn<(path: string) => Promise<void>>(),
   resetPrompts: vi.fn(),
@@ -326,8 +327,8 @@ describe('the Versions section', () => {
       .mockReset()
       .mockImplementation(() => Promise.resolve({ ...versioning.status }))
     versioning.initVersioning.mockReset().mockImplementation(() => {
-      versioning.status = { ...versioning.status, repoRoot: '/projects', enabled: true }
-      return Promise.resolve({ repoRoot: '/projects' })
+      versioning.status = { ...versioning.status, repoRoot: DEFAULT_ROOT, enabled: true }
+      return Promise.resolve({ repoRoot: DEFAULT_ROOT })
     })
     versioning.enableVersioning.mockReset().mockImplementation(() => {
       versioning.status = { ...versioning.status, enabled: true, optedOut: false }
@@ -353,7 +354,7 @@ describe('the Versions section', () => {
   })
 
   test('Stop turns versions off, and Use turns them on again', async () => {
-    versioning.status = { ...versioning.status, repoRoot: '/projects', enabled: true }
+    versioning.status = { ...versioning.status, repoRoot: DEFAULT_ROOT, enabled: true }
     await openLocalTab()
     const user = userEvent.setup()
     await vi.waitFor(() => button('Stop keeping versions'))
@@ -369,7 +370,7 @@ describe('the Versions section', () => {
   })
 
   test('an existing repository that is not used offers Use', async () => {
-    versioning.status = { ...versioning.status, repoRoot: '/home' }
+    versioning.status = { ...versioning.status, repoRoot: Path('/home') }
     await openLocalTab()
     await vi.waitFor(() =>
       expect(versionsSection()).toContain(
@@ -388,7 +389,7 @@ describe('the Versions section', () => {
   })
 
   test('while the status is read it says so', async () => {
-    let answer!: (value: unknown) => void
+    let answer!: (value: VersioningStatus) => void
     versioning.versioningStatus.mockReset().mockReturnValueOnce(new Promise((r) => (answer = r)))
     await openLocalTab()
     await vi.waitFor(() => expect(versionsSection()).toContain('Reading the versions status'))
@@ -412,6 +413,53 @@ describe('the Versions section', () => {
     await vi.waitFor(() => button('Ask again'))
     await userEvent.setup().click(button('Ask again'))
     expect(versioning.resetPrompts).toHaveBeenCalledOnce()
+  })
+
+  /** What the page shows: its text without the help behind an (i). */
+  const onScreen = () => {
+    const page = required(document.querySelector('main')).cloneNode(true) as HTMLElement
+    for (const hidden of page.querySelectorAll('[hidden]')) hidden.remove()
+    return page.textContent
+  }
+
+  test('keeps warnings and state on the page, and the explanations behind an (i)', async () => {
+    vi.stubGlobal('api', { ...window.api, secrets: {}, updater: {} })
+    await openLocalTab()
+    await vi.waitFor(() => expect(onScreen()).toContain(getText('secretsNone')))
+    for (const stays of [
+      'preStartEngineSettingMemory',
+      'logSqlQueriesSettingWarning',
+      'engineLogsSettingsNextStart',
+      'includePrereleasesSettingWarning',
+    ] as const) {
+      expect(onScreen()).toContain(getText(stays))
+    }
+    for (const [hidden, subject] of [
+      ['preStartEngineSettingDescription', 'preStartEngineSetting'],
+      ['logSqlQueriesSettingDescription', 'logSqlQueriesSetting'],
+      ['logPerformanceTimingsSettingDescription', 'logPerformanceTimingsSetting'],
+      ['secretsSettingsSectionHelp', 'secretsSettingsSection'],
+      ['includePrereleasesSettingDescription', 'includePrereleasesSetting'],
+      ['mapboxTokenSettingsInputDescription', 'mapboxTokenSettingsInput'],
+    ] as const) {
+      expect(onScreen()).not.toContain(getText(hidden))
+      expect(document.body.textContent).toContain(getText(hidden))
+      const about = getText('aboutSetting', getText(subject))
+      expect(document.querySelector(`button[aria-label="${about}"]`), about).not.toBeNull()
+    }
+  })
+
+  test('the settings search finds a setting by the words of its explanation', () => {
+    const matches = (query: string, entry: Parameters<typeof doesSettingsEntryMatch>[0]) =>
+      doesSettingsEntryMatch(entry, settingsQueryMatcher(query), getText)
+    const mapbox = {
+      nameId: 'mapboxTokenSettingsInput',
+      descriptionId: 'mapboxTokenSettingsInputDescription',
+    } as const
+    expect(matches('nowhere else', { type: 'form', inputs: [mapbox] })).toBe(true)
+    const logs = { type: 'custom', descriptionIds: ['logSqlQueriesSettingDescription'] } as const
+    expect(matches('JDBC', logs)).toBe(true)
+    expect(matches('operators', logs)).toBe(false)
   })
 
   test('the settings search finds the section by "git" and "repository"', () => {

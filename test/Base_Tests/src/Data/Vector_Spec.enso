@@ -755,6 +755,16 @@ type_spec suite_builder name alter = suite_builder.group name group_builder->
         small_vec.sort (on = _.b) . should_equal small_expected
         small_vec.sort (on = .b) . should_equal small_expected
 
+    group_builder.specify "should order projected keys of different kinds as a plain sort does" <|
+        keyed = alter [[3], ["b"], [Nothing], [True], [1], ["a"]]
+        expected = [[1], [3], ["a"], ["b"], [True], [Nothing]]
+        keyed.sort on=(_.first) . should_equal expected
+        keyed.sort Sort_Direction.Descending on=(_.first) . should_equal expected.reverse
+        keyed.sort on=(_.first) on_problems=..Report_Error . should_fail_with Incomparable_Values
+        warned = keyed.sort on=(_.first) on_problems=..Report_Warning
+        warned . should_equal expected
+        Warning.get_all warned . is_empty . should_be_false
+
     group_builder.specify "should be able to use a custom compare function" <|
         small_vec = alter [2, 7, -3, 383, -392, 28, -90]
         small_expected = [383, 28, 7, 2, -3, -90, -392]
@@ -769,6 +779,10 @@ type_spec suite_builder name alter = suite_builder.group name group_builder->
         small_vec = alter [T.Value 1 8, T.Value 1 3, T.Value -20 0, T.Value -1 1, T.Value -1 10, T.Value 4 0]
         small_expected = alter [T.Value -1 10, T.Value 1 8, T.Value 1 3, T.Value -1 1, T.Value -20 0, T.Value 4 0]
         small_vec.sort (on = _.b) (by = l -> r -> Ordering.compare r l) . should_equal small_expected
+
+    group_builder.specify "should accept an autoscoped sort direction" <|
+        alter [3, 1, 2] . sort ..Descending . should_equal [3, 2, 1]
+        alter [3, 1, 2] . sort order=..Ascending . should_equal [1, 2, 3]
 
     group_builder.specify "should be able to sort in descending order" <|
         small_vec = alter [2, 7, -3, 383, -392, 28, -90]

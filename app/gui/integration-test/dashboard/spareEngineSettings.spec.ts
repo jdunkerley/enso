@@ -30,7 +30,8 @@ test('the Engine section has the switch, on, and a change is sent', async ({
     TEXT.engineLogsSettingsSection,
     TEXT.mapsSettingsSection,
   ])
-  const toggle = settingsPanel(page).getByLabel(TEXT.preStartEngineSetting)
+  // By role: the name of the (i) beside it, "About Pre-start the engine", holds the label too.
+  const toggle = settingsPanel(page).getByRole('switch', { name: TEXT.preStartEngineSetting })
   await expect(toggle).toBeChecked()
   await screenshot(page, 'engine-section')
   // The input is visually hidden; its label is what a user presses.

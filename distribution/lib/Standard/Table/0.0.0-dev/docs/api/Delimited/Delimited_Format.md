@@ -13,7 +13,7 @@
     - with_comments self comment_character:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - with_headers self -> Standard.Base.Any.Any
     - with_line_endings self line_endings:(Standard.Base.Data.Text.Line_Ending_Style.Line_Ending_Style|Standard.Base.System.File_Format.Infer)= -> Standard.Base.Any.Any
-    - with_parsing self value_formatter:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - with_parsing self value_formatter:Standard.Table.Data_Formatter.Data_Formatter= -> Standard.Base.Any.Any
     - with_quotes self quote:Standard.Base.Any.Any= quote_escape:Standard.Base.Any.Any= always_quote:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - without_comments self -> Standard.Base.Any.Any
     - without_headers self -> Standard.Base.Any.Any

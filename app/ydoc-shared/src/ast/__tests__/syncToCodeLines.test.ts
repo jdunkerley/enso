@@ -536,6 +536,7 @@ describe('Edits of one line by two clients at once', () => {
     module.syncToCode(method(before))
     const line = nodeLines(module.root())[1]!
     const id = line.expression.externalId
+    module.getVersion(line.expression).setNodeMetadata({ position: { x: 5, y: 6 } })
     const client = (code: string, clientID: number) => {
       const doc = new Y.Doc()
       Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
@@ -549,9 +550,15 @@ describe('Edits of one line by two clients at once', () => {
     const root = new MutableModule(docA).root()!
     // Printing checks that the parent of every tree is the tree it is in.
     root.code()
-    return nodeLines(root)
-      .slice(1, -1)
-      .map((line) => `${line.expression.externalId === id ? before : 'new'} => ${label(line)}`)
+    expectUniqueSavedIds(new MutableModule(docA))
+    const lines = nodeLines(root).slice(1, -1)
+    // The place goes with the node.
+    for (const { expression } of lines)
+      if (expression.externalId === id)
+        expect(expression.nodeMetadata.get('position')).toEqual({ x: 5, y: 6 })
+    return lines.map(
+      (line) => `${line.expression.externalId === id ? before : 'new'} => ${label(line)}`,
+    )
   }
 
   test('one puts it in parentheses, the other gives it a name', () => {
@@ -559,6 +566,17 @@ describe('Edits of one line by two clients at once', () => {
     // The first client gave the id to the parentheses, which are not in the merged tree.
     expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'b')).toEqual(['new => x = foo 1'])
   })
+
+  test('one deletes its argument, the other gives it a name and edits it', () => {
+    expect(merged('foo 1', 'foo', 'x = foo 2', 'b')).toHaveLength(1)
+    expect(merged('foo 1', 'foo', 'x = (foo 2)', 'b')).toHaveLength(1)
+    expect(merged('x = foo 1', 'x = foo', 'foo 2', 'b')).toHaveLength(1)
+  })
+
+  test('one puts it into another line, the other gives it a name: it keeps its place', () =>
+    expect(merged('foo 1', 'x = bar (foo 1)', 'named = foo 1', 'b')).toEqual([
+      'foo 1 => named = foo 1',
+    ]))
 
   test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
     expect(merged('foo 1', 'foo 2', 'x = foo 1', higher)).toEqual(['foo 1 => x = foo 2']),

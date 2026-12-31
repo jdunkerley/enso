@@ -1,0 +1,326 @@
+private
+
+from Standard.Base import all
+
+import project.Internal.View_Json
+import project.Internal.View_Source.View_Source
+from project.Internal.View_Json import View_Column, View_Link, missing_cell
+import project.Viz_Cell.Viz_Cell
+
+polyglot java import org.enso.base.cache.RecentValues
+
+## The `Viz_Table` source of a list (a vector or an array): a grid with a
+   row-number column. A list longer than a page is paged and sorted here.
+   - `list`: the list, with its warnings.
+   - `version`: its version (Note [A Long List Is Known By Its Version]), taken
+     only of a long list.
+list_source (list : Vector) ~version -> View_Source =
+    # Clearing copies most lists, also one without a warning.
+    items = if Warning.get_all list . is_empty then list else Warning.clear list
+    index = View_Link.Value "at {{#index}}"
+    View_Source.Value (_list_view items version Nothing index) (_list_page items version Nothing)
+
+## The `Viz_Table` source of a Dictionary, a Hashset or a JS_Object: as that of
+   the list of its entries, with columns of its own and no row numbers.
+   - `entries`: `[key, value]` pairs, or the keys of a Hashset.
+   - `version`: the version of the value they are of.
+entries_source (entries : Vector) ~version (layout : List_Layout) -> View_Source =
+    View_Source.Value (_list_view entries version layout Nothing) (_list_page entries version layout)
+
+## A `key` column whose cells open the entry, and a `value` column.
+dictionary_layout -> List_Layout =
+    List_Layout.Entries [View_Column.Value "key" (View_Link.Value "at {{#key}}" "value"), View_Column.Value "value"]
+
+hashset_layout -> List_Layout = List_Layout.Values (View_Column.Value "key")
+
+js_object_layout -> List_Layout = List_Layout.Entries [View_Column.Value "key", View_Column.Value "value"]
+
+## The view of a list. One of up to a page is sent whole; a longer one sends
+   its first `max_rows` rows (a page at least), and the IDE asks for the others.
+   - `own_layout`: the layout when the kind of value has one, else it depends on
+     the items.
+private _list_view (list : Vector) ~version (own_layout : List_Layout | Nothing) (index : View_Link | Nothing) (max_rows : Integer) -> Text = Warning.clear <|
+    length = list.length
+    whole = length <= View_Json.server_page_rows
+    shown = if whole then length else length.min (max_rows.max View_Json.server_page_rows)
+    long_version = if whole then Nothing else version
+    layout = if own_layout.is_nothing.not then own_layout else if whole then List_Layout.of list else _known_layout list long_version
+    View_Json.grid_json layout.columns_json (layout.cells_json list (0.up_to shown)) length index long_version server=whole.not
+
+## The rows from `start` in the order of `columns`. The index is each item's
+   place in the list, so that `at` finds it however the rows are sorted.
+private _list_page (list : Vector) ~version (own_layout : List_Layout | Nothing) (start : Integer) columns directions filter_columns filter_conditions -> Text = Warning.clear <|
+    page_version = version
+    layout = if own_layout.is_nothing.not then own_layout else _known_layout list page_version
+    order = if columns.is_nothing then 0.up_to list.length else _known_order list page_version layout columns directions
+    shown = if filter_columns.is_nothing then order else
+        (0.up_to filter_columns.length).fold order places-> i->
+            passes = (filter_conditions.at i : Filter_Condition).to_predicate
+            text_of = layout.filter_key list (filter_columns.at i)
+            places.filter (place-> passes (text_of place)) . to_vector
+    length = shown.length
+    positions = start.up_to (length.min start+View_Json.server_page_rows)
+    # In the order of the list the places are a range, each its own.
+    rows = if shown.is_a Vector then shown.slice positions.start positions.end else positions
+    View_Json.rows_page_json length rows.to_vector.to_json (layout.cells_json list rows) page_version
+
+#  Note [A Long List Is Known By Its Version]
+#  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#  The IDE asks for every page with a call of its own, which gets the node's
+#  value and nothing else. Sorting a million numbers takes seconds, so the
+#  order is kept from one page to the next, and the layout too, as finding it
+#  can mean a look at every item. A list has no name to look them up by; its
+#  version (`ListVersion`) is made from its length and the identity of its
+#  object, which a node's value keeps until the node is computed again.
+#
+#  Only the last few orders and layouts are kept, never the list: it can be
+#  large, and is of no use once its node has another value. Two views of one
+#  list that sort it differently have an order each.
+#
+#  The IDE compares the version of a page with that of the view it belongs to,
+#  as the node may have another value by the time the page is made.
+
+private _known_layout (list : Vector) (version : Text) -> List_Layout =
+    found = RecentValues.LIST_LAYOUTS.get version
+    if found.is_nothing.not then found else
+        layout = List_Layout.of list
+        RecentValues.LIST_LAYOUTS.put version layout.to_keep
+        layout
+
+## The places of the items in the order of `columns`, each ascending unless its
+   direction is -1.
+private _known_order (list : Vector) (version : Text) (layout : List_Layout) (columns : Vector Integer) (directions : Vector Integer) -> Vector Integer =
+    key = version + " " + columns.to_text + directions.to_text
+    found = RecentValues.LIST_ORDERS.get key
+    if found.is_nothing.not then found else
+        # Sorting is stable: by the last column first.
+        order = (0.up_to columns.length).reverse.fold (0.up_to list.length) places-> i->
+            column = columns.at i
+            key_of = if column == place_column then (place-> place) else layout.key list column
+            _sorted places key_of (if directions.at i == -1 then Sort_Direction.Descending else Sort_Direction.Ascending)
+        RecentValues.LIST_ORDERS.put key order
+        order
+
+## The IDE's number for the column of the items' places.
+place_column = -1
+
+## The `places` by their `key`; `Nothing` first, or last when descending, as in
+   a table.
+private _sorted places (key : Integer -> Any) (direction : Sort_Direction) -> Vector Integer =
+    without = places.filter (i-> (key i).is_nothing)
+    present = if without.is_empty then places.to_vector else places.filter (i-> (key i).is_nothing.not)
+    # `sort` fails when some keys cannot be compared: each kind is then sorted
+    # by itself.
+    sorted = _sorted_alike present key direction . catch Any _->
+        groups = 0.up_to kind_count . map kind-> _sorted_kind (present.filter (i-> _kind (key i) == kind)) key direction
+        if direction == Sort_Direction.Ascending then groups.flatten else groups.reverse.flatten
+    if without.is_empty then sorted else
+        if direction == Sort_Direction.Ascending then without + sorted else sorted + without
+
+## The `places` by keys that can all be compared, else an error. By default
+   `sort` puts values with comparators of their own after the others, also when
+   descending.
+private _sorted_alike (places : Vector Integer) (key : Integer -> Any) (direction : Sort_Direction) -> Vector Integer =
+    places.sort direction on=key on_problems=..Report_Error
+
+## The `places` of one kind; by the text of their cells when they cannot be
+   compared (objects, or lists of different things).
+private _sorted_kind (places : Vector Integer) (key : Integer -> Any) (direction : Sort_Direction) -> Vector Integer =
+    _sorted_alike places key direction . catch Any _->
+        texts = places.map i-> Pair.new (Viz_Cell.render_value (key i)).to_text i
+        texts.sort direction on=(.first) . map .second
+
+kind_count = 9
+
+## Values of one kind can be compared, those of the last perhaps. The kinds are
+   in the order they are sorted in.
+private _kind key -> Integer = case key of
+    number : Number -> if number.is_nan then 1 else 0
+    _ : Text -> 2
+    _ : Boolean -> 3
+    _ : Date -> 4
+    _ : Date_Time -> 5
+    _ : Time_Of_Day -> 6
+    _ : Duration -> 7
+    _ -> 8
+
+## How many records are read for the names of their fields when a list is
+   opened: reading one can cost ~10 µs. A field that only a later record has
+   gets no column.
+max_records_read = 10000
+
+## How the items of a list are shown.
+type List_Layout
+    ## One column.
+    Values (column : View_Column = View_Column.Value "Value" number_format=False)
+
+    ## The `[key, value]` pairs of a value: a column for each, the key as text.
+    Entries (columns : Vector View_Column)
+
+    ## A list of lists: a column per place, at most `max_columns`.
+    Matrix (column_count : Integer)
+
+    ## A list of records: a column per field.
+       - `read`: the first of them, as far as they were read already.
+    Records (names : Vector Text) (read : Vector)
+
+    ## The layout without the items it was made from.
+    to_keep self -> List_Layout = case self of
+        List_Layout.Records names _ -> List_Layout.Records names []
+        _ -> self
+
+    ## The first page decides, except that a list of lists is one to its end.
+    of (list : Vector) -> List_Layout =
+        first_rows = 0.up_to (list.length.min View_Json.server_page_rows)
+        if first_rows.all (i-> Nothing == _item list i) then List_Layout.Values else
+            column_count = _matrix_width list 0 0 . catch Any _-> Nothing
+            if column_count.is_nothing.not then List_Layout.Matrix column_count else
+                # Reading a record is most of the work: once for the names and the cells.
+                read = first_rows.map i-> _fields (_item list i)
+                all_records = first_rows.all i-> (read.at i).is_nothing.not || (_item list i).is_nothing
+                if all_records.not then List_Layout.Values else
+                    List_Layout.Records (_record_names list read 0 Hashset.empty []) read
+
+    columns_json self -> Vector Text = case self of
+        List_Layout.Values column -> [column.to_json_text]
+        List_Layout.Entries columns -> columns.map .to_json_text
+        List_Layout.Matrix n -> (0.up_to n).map c-> (View_Column.Value c.to_text).to_json_text
+        List_Layout.Records names _ -> names.map n-> (View_Column.Value n number_format=False).to_json_text
+
+    ## The cells of the items at the places `rows`: a JSON array per column.
+    cells_json self (list : Vector) rows -> Vector Text = case self of
+        List_Layout.Values _ -> [_cells rows (i-> Viz_Cell.render_value (_item list i))]
+        List_Layout.Entries _ ->
+            entries = rows.map (i-> list.at i) . to_vector
+            [_cells entries (e-> e.at 0 . to_text), _cells entries (e-> Viz_Cell.render_value (_item e 1))]
+        List_Layout.Matrix n -> (0.up_to n).map c-> _cells rows (i-> _matrix_cell (_item list i) c)
+        List_Layout.Records names read ->
+            # Read once for all the columns.
+            items = rows.map i-> _item list i
+            records = rows.map i->
+                record = if i < read.length then read.at i else _fields (_item list i)
+                if record.is_nothing then Nothing else record.cells names
+            (0.up_to names.length).map c->
+                _cells (0.up_to items.length) (r-> _record_cell (items.at r) (records.at r) c)
+
+    ## What a filter on column number `column` looks at. The IDE offers one only
+       for the keys that are links, which it shows as text.
+    filter_key self (list : Vector) (column : Integer) -> (Integer -> Any) = case self of
+        List_Layout.Entries _ -> if column == 0 then (i-> list.at i . at 0 . to_text) else self.key list column
+        _ -> self.key list column
+
+    ## What the place of an item is sorted by in column number `column`:
+       `Nothing` for a cell its item lacks.
+    key self (list : Vector) (column : Integer) -> (Integer -> Any) = case self of
+        List_Layout.Entries _ ->
+            # Read once each: a JS_Object makes its values anew.
+            keys = (0.up_to list.length).map i-> _item (list.at i) column
+            i-> keys.at i
+        # Asked for many times: an item is looked at for an error only when
+        # there is one.
+        List_Layout.Values _ -> if (0.up_to list.length).any (i-> (list.at i).is_error) then (i-> _item list i) else (i-> list.at i)
+        List_Layout.Matrix _ -> i->
+            row = _item list i
+            if row.is_nothing || (column >= row.length) then Nothing else _item row column
+        List_Layout.Records names _ ->
+            # Read once each: sorting asks for a key many times.
+            values = (0.up_to list.length).map i->
+                item = _item list i
+                record = _fields item
+                if record.is_nothing then (if column == 0 then item else Nothing) else
+                    name = names.at column
+                    # Most records have just the columns' fields, in their order.
+                    in_place = record.names.length > column && (record.names.at column == name)
+                    place = if in_place then column else record.names.index_of name
+                    if place.is_nothing then Nothing else record.value_at place
+            i-> values.at i
+
+private _cells rows (cell : Integer -> Any) -> Text = rows.map cell . to_vector . to_json
+
+## An item of a list; the text of the error when it is one, which would
+   otherwise take the place of the whole view.
+private _item items (i : Integer) = items.at i . catch Any e-> e.to_display_text
+
+## The width of the widest item from place `i`, at least `width`; `Nothing` when
+   one is no list, an error when one is an error.
+private _matrix_width (list : Vector) (i : Integer) (width : Integer) -> Integer | Nothing =
+    if i == list.length then width.min View_Json.max_columns else case list.at i of
+        Nothing -> @Tail_Call _matrix_width list i+1 width
+        row : Vector -> @Tail_Call _matrix_width list i+1 (width.max row.length)
+        row : Array -> @Tail_Call _matrix_width list i+1 (width.max row.length)
+        _ -> Nothing
+
+## The cell of a matrix row, or `missing_cell` for a `Nothing` row or a row
+   too short to have it.
+private _matrix_cell row (column : Integer) = if row.is_nothing || (column >= row.length) then missing_cell else
+    Viz_Cell.render_value (_item row column)
+
+## The fields of a record: their names in order, each once, and their values,
+   read when they are needed.
+type Record_Fields
+    Value (names : Vector Text) (value_at : Integer -> Any)
+
+    ## The cell in the column of each number, or `missing_cell`. Most records have
+       just the columns' fields, in their order.
+    cells self (columns : Vector Text) -> (Integer -> Any) =
+        if self.names == columns then (column-> Viz_Cell.render_value (self.value_at column)) else
+            places = Dictionary.from_vector (self.names.map_with_index i-> name-> [name, i])
+            column->
+                place = places.get (columns.at column)
+                if place.is_nothing then missing_cell else Viz_Cell.render_value (self.value_at place)
+
+## An item as a record: a Dictionary's entries, a record's `Viz_Cell` pairs, or
+   the fields of an atom's `to_js_object`. `Nothing` for any other item (dates
+   and times included).
+private _fields item -> Record_Fields | Nothing = case item of
+    Nothing -> Nothing
+    _ : Number -> Nothing
+    _ : Text -> Nothing
+    _ : Boolean -> Nothing
+    _ : Date -> Nothing
+    _ : Time_Of_Day -> Nothing
+    _ : Date_Time -> Nothing
+    _ : Duration -> Nothing
+    _ : Period -> Nothing
+    _ : Dictionary ->
+        keys = item.keys
+        names = keys.map .to_text
+        if keys.all (_.is_a Text) then Record_Fields.Value names (i-> item.get (keys.at i)) else
+            # Of several keys that read the same (`1` and `"1"`) the last counts.
+            places = Dictionary.from_vector (names.map_with_index i-> name-> [name, i]) error_on_duplicates=False
+            last_places = places.values
+            Record_Fields.Value places.keys (i-> item.get (keys.at (last_places.at i)))
+    _ ->
+        pairs = (Viz_Cell.from item).pairs
+        if pairs.is_nothing.not then Record_Fields.Value (pairs.map .first) (i-> pairs.at i . second) else
+            js_object = item.to_js_object
+            if js_object.is_a JS_Object . not then Nothing else
+                names = js_object.field_names
+                if names.sort == ["constructor", "type"] then Nothing else
+                    Record_Fields.Value names (i-> js_object.get (names.at i))
+
+## The cell of an item in the column of a field, or `missing_cell`. An item
+   that is no record (only a late one can be) is shown whole in the first
+   column.
+   - `cells`: the item's `Record_Fields.cells`, or `Nothing`.
+private _record_cell item cells (column : Integer) =
+    if cells.is_nothing.not then cells column else
+        if item.is_nothing || column != 0 then missing_cell else Viz_Cell.render_value item
+
+## The columns of a list of records: each record's fields in the order the
+   IDE has always shown them (`JSON.parse` puts integer-like names first, in
+   ascending order), a name not seen before appended.
+   - `read`: the first records, as `List_Layout.Records` has them.
+   - `seen`, `names`: the names of the items before place `i`.
+private _record_names (list : Vector) (read : Vector) (i : Integer) (seen : Hashset) (names : Vector Text) -> Vector Text =
+    if i == list.length || (i == max_records_read) then names else
+        record = if i < read.length then read.at i else _fields (_item list i)
+        new = if record.is_nothing then [] else record.names.filter (n-> seen.contains n . not)
+        if new.is_empty then @Tail_Call _record_names list read i+1 seen names else
+            @Tail_Call _record_names list read i+1 (new.fold seen (_.insert _)) names+(_browser_order new)
+
+private _browser_order (names : Vector Text) -> Vector Text =
+    is_index n = n.match "0|[1-9][0-9]{0,8}"
+    if names.any is_index . not then names else
+        indices = names.filter is_index . sort on=(n-> Integer.parse n)
+        indices + (names.filter (n-> (is_index n).not))

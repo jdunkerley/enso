@@ -11,10 +11,13 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { EnsoRunner } from '../ensoRunner.js'
 import { Path } from '../types.js'
 import { fakeLauncherCommand } from './fakeLauncher.js'
 import { PORT_IN_USE_PORT } from './testPorts.js'
+
+allowForRealIo()
 
 /** Far beyond the time a loaded machine needs to start a Node process. */
 const STARTUP_TIMEOUT_MS = 30_000

@@ -37,7 +37,23 @@ class Endpoint(handler: Handler)
     * @param msg the message to send.
     */
   def sendToClient(msg: Api.Response): Unit =
-    client.sendBinary(ApiSerde.serialize(msg))
+    sendToClient(prepare(msg))
+
+  /** Serializes a response, to send it later. For a sender that holds a lock:
+    * a large visualization result takes long to serialize.
+    *
+    * @param msg the message to send
+    * @return the message as it will be sent, once
+    */
+  def prepare(msg: Api.Response): Endpoint.PreparedResponse =
+    new Endpoint.PreparedResponse(ApiSerde.serialize(msg))
+
+  /** Sends a prepared response to the connected client.
+    *
+    * @param prepared the response
+    */
+  def sendToClient(prepared: Endpoint.PreparedResponse): Unit =
+    client.sendBinary(prepared.bytes)
 
   /** Sends a notification to the runtime.
     *
@@ -67,4 +83,12 @@ class Endpoint(handler: Handler)
   override def sendPong(data: ByteBuffer): Unit = {}
 
   override def sendClose(): Unit = {}
+}
+
+object Endpoint {
+
+  /** A serialized response. */
+  final class PreparedResponse private[Endpoint] (
+    private[Endpoint] val bytes: ByteBuffer
+  )
 }

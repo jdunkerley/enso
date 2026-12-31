@@ -42,6 +42,27 @@
     "merged": "main =\n    a = 1\n    x = 7\n    y = 8\n    b = 2\n    c = 3\n    c"
   },
   {
+    "name": "a line added above one that the file changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    y = 8\n    b = 2\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    y = 8\n    b = 20\n    c = 3\n    c"
+  },
+  {
+    "name": "a line added below one that the file changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 2\n    y = 8\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    b = 20\n    y = 8\n    c = 3\n    c"
+  },
+  {
+    "name": "a line that the file added above one that our side changed",
+    "base": "main =\n    a = 1\n    b = 2\n    c = 3\n    c",
+    "file": "main =\n    a = 1\n    x = 7\n    b = 2\n    c = 3\n    c",
+    "ours": "main =\n    a = 1\n    b = 20\n    c = 3\n    c",
+    "merged": "main =\n    a = 1\n    x = 7\n    b = 20\n    c = 3\n    c"
+  },
+  {
     "name": "both add lines at the end",
     "base": "main = 1",
     "file": "main = 1\n\nf = 2",

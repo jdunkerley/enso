@@ -8,7 +8,7 @@
  * ArrowLeft/ArrowRight and Tab move between them, Backspace clears), and the chevron button opens
  * a calendar grid navigated with the arrow keys, Enter selecting a day and Escape closing it. Dates
  * are written in ISO order, 24-hour, with English placeholders; the calendar speaks
- * the user's locale. The `x`
+ * the user's locale, but its weeks start on Sunday in every one, as in the libraries. The `x`
  * button clears the value (not shown when `isRequired`, unless `noResetButton` says otherwise).
  */
 import Button from '$/components/Button/Button.vue'
@@ -61,7 +61,6 @@ const props = withDefaults(
     maxValue?: DateValue | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     isInvalid?: boolean | undefined
@@ -119,7 +118,6 @@ function segmentClass(part: SegmentPart, text: string) {
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isRequired="isRequired"
     :isInvalid="invalid"
     :fullWidth="true"
@@ -130,6 +128,7 @@ function segmentClass(part: SegmentPart, text: string) {
     <DatePickerRoot
       v-model="value"
       :hourCycle="24"
+      :weekStartsOn="0"
       v-bind="{
         ...(granularity != null ? { granularity } : {}),
         ...(minValue != null ? { minValue } : {}),

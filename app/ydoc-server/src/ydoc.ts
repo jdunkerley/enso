@@ -12,7 +12,6 @@ import * as encoding from 'lib0/encoding'
 import { ObservableV2 } from 'lib0/observable'
 import type { YjsChannelServer } from 'ydoc-channel'
 import { YjsBinaryChannel, type JavaByteBuffer, type JavaByteBufferClass } from './YjsBinaryChannel'
-import type { InspectManager } from './inspect'
 import { LanguageServerSession } from './languageServerSession'
 
 const pingTimeout = 30000
@@ -37,6 +36,8 @@ export class WSSharedDoc {
    */
   conns: Map<ConnectionId, Set<number>>
   awareness: Awareness
+  /** Every client that was ever connected (see {@link clientOf}). */
+  readonly clients = new Set<unknown>()
 
   /** Create a {@link WSSharedDoc}. */
   constructor(gc = true) {
@@ -67,6 +68,11 @@ export class WSSharedDoc {
       },
     )
     this.doc.on('update', (update, origin) => this.updateHandler(update, origin))
+  }
+
+  /** Which client made an update with this origin: the same one after it connected again. */
+  clientOf(origin: unknown): unknown {
+    return origin instanceof YjsConnection ? origin.client : origin
   }
 
   /** Send a message to all connected clients, except any client whose connection is passed as `exclude`. */
@@ -109,7 +115,6 @@ export function setupGatewayClient(
   binaryChannelServer: YjsChannelServer<JavaByteBuffer>,
   visControlChannelServer: YjsChannelServer<string>,
   visDataChannelServer: YjsChannelServer<JavaByteBuffer>,
-  inspectManager?: InspectManager | null,
 ): void {
   console.log(
     `Setting up Gateway Client: docName=${docName}, lsUrl=${lsUrl ?? 'none'}, dataUrl=${dataUrl ?? 'none'}`,
@@ -129,7 +134,6 @@ export function setupGatewayClient(
     visDataChannelServer,
     byteBuffer,
   )
-  inspectManager?.registerSession(lsSession.docs)
   const wsDoc = getSessionDoc(lsSession, docName)
   if (!wsDoc) {
     ws.close()
@@ -156,15 +160,13 @@ export function setupGatewayClient(
     if (!dataSocket.channel.releasedByAll) lsSession.channelLost()
   })
 
-  const connection = new YjsConnection(ws, wsDoc)
+  // Each GUI has a data channel of its own, which it asks for again when it connects again.
+  const connection = new YjsConnection(ws, wsDoc, dataUrl ?? undefined)
   connection.once('close', async () => {
     try {
       stopWatchingData?.()
       dataSocket?.release()
       await lsSession.release()
-      if (LanguageServerSession.sessions.size === 0) {
-        inspectManager?.unregisterSession()
-      }
     } catch (error) {
       console.error('Session release failed.\n', error)
     }
@@ -228,11 +230,15 @@ export interface YjsSocket {
 export class YjsConnection extends ObservableV2<{ close(): void }> {
   ws: YjsSocket
   wsDoc: WSSharedDoc
+  /** The client at the other end: its name, or this connection if it did not give any. */
+  readonly client: unknown
   /** Create new connection between specified websocket and document */
-  constructor(ws: YjsSocket, wsDoc: WSSharedDoc) {
+  constructor(ws: YjsSocket, wsDoc: WSSharedDoc, client?: string) {
     super()
     this.ws = ws
     this.wsDoc = wsDoc
+    this.client = client ?? this
+    wsDoc.clients.add(this.client)
     const isLoaded = wsDoc.conns.size > 0
     wsDoc.conns.set(this, new Set())
     ws.on('message', (message: ArrayBuffer | Buffer) =>
