@@ -295,27 +295,6 @@ describe('A line given a name, or its name deleted', () => {
     ])
   })
 
-  test('keeps it when its expression is edited, too', () => {
-    expect(byDiff('foo 1', 'x = foo 2')).toEqual(['foo 1 => x = foo 2'])
-    expect(byDiff('x = foo 1', 'foo 2')).toEqual(['x = foo 1 => foo 2'])
-    expect(byEdits('foo 1', 'x = foo 2', ['foo 1', 'x = foo 2'])).toEqual(['new => x = foo 2'])
-    expect(byDiff('foo 1\n    bar 2', 'x = foo 2\n    bar 2')).toEqual([
-      'foo 1 => x = foo 2',
-      'bar 2 => bar 2',
-    ])
-  })
-
-  test('does not when little is left of the line, or it is a copy of another', () => {
-    expect(byDiff('foo 1', 'x = bar + foo')).toEqual(['new => x = bar + foo'])
-    expect(byDiff('x = foo a\n    foo 1 a', 'x = foo a\n    x = foo a')).toEqual([
-      'x = foo a => x = foo a',
-      'new => x = foo a',
-    ])
-  })
-
-  test('does not when the line has the name of another one', () =>
-    expect(byDiff('x = foo 1\n    bar 2', 'x = bar 3')).toEqual(['x = foo 1 => x = bar 3']))
-
   test('its expression moved to a line of another name', () =>
     expect(
       byEdits('foo 1\n    x = bar 2', 'foo 3\n    x = foo 1', ['1', '3'], ['bar 2', 'foo 1']),
@@ -524,11 +503,6 @@ test('A line that was put into another one does not bring its position back as a
   edit.getVersion(foo!.expression).mutableNodeMetadata().set('position', { x: 5, y: 6 })
   // It is an argument of a line that has a name: neither old line is this one.
   edit.syncToCode(method('x = bar (foo 1)'))
-  expect(nodeLines(edit.root()).map((it) => it.expression.nodeMetadata.get('position'))).toEqual([
-    undefined,
-    undefined,
-    undefined,
-  ])
   edit.syncToCode(method('x = bar 3\n    foo 1'))
   expect(nodeLines(edit.root()).map(label)).toContain('foo 1')
   for (const line of nodeLines(edit.root()))
@@ -574,6 +548,7 @@ describe('Edits of one line by two clients at once', () => {
     module.syncToCode(method(before))
     const line = nodeLines(module.root())[1]!
     const id = line.expression.externalId
+    module.getVersion(line.expression).setNodeMetadata({ position: { x: 5, y: 6 } })
     const client = (code: string, clientID: number) => {
       const doc = new Y.Doc()
       Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
@@ -587,9 +562,15 @@ describe('Edits of one line by two clients at once', () => {
     const root = new MutableModule(docA).root()!
     // Printing checks that the parent of every tree is the tree it is in.
     root.code()
-    return nodeLines(root)
-      .slice(1, -1)
-      .map((line) => `${line.expression.externalId === id ? before : 'new'} => ${label(line)}`)
+    expectUniqueSavedIds(new MutableModule(docA))
+    const lines = nodeLines(root).slice(1, -1)
+    // The place goes with the node.
+    for (const { expression } of lines)
+      if (expression.externalId === id)
+        expect(expression.nodeMetadata.get('position')).toEqual({ x: 5, y: 6 })
+    return lines.map(
+      (line) => `${line.expression.externalId === id ? before : 'new'} => ${label(line)}`,
+    )
   }
 
   test('one puts it in parentheses, the other gives it a name', () => {
@@ -597,6 +578,17 @@ describe('Edits of one line by two clients at once', () => {
     // The first client gave the id to the parentheses, which are not in the merged tree.
     expect(merged('foo 1', '(foo 1)', 'x = foo 1', 'b')).toEqual(['new => x = foo 1'])
   })
+
+  test('one deletes its argument, the other gives it a name and edits it', () => {
+    expect(merged('foo 1', 'foo', 'x = foo 2', 'b')).toHaveLength(1)
+    expect(merged('foo 1', 'foo', 'x = (foo 2)', 'b')).toHaveLength(1)
+    expect(merged('x = foo 1', 'x = foo', 'foo 2', 'b')).toHaveLength(1)
+  })
+
+  test('one puts it into another line, the other gives it a name: it keeps its place', () =>
+    expect(merged('foo 1', 'x = bar (foo 1)', 'named = foo 1', 'b')).toEqual([
+      'foo 1 => named = foo 1',
+    ]))
 
   test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
     expect(merged('foo 1', 'foo 2', 'x = foo 1', higher)).toEqual(['foo 1 => x = foo 2']),

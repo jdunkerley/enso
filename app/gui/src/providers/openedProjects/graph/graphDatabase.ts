@@ -876,7 +876,7 @@ export class GraphDb {
         ...(frameHost != null ? NO_FRAME_FIELDS : frameFieldsOfMetadata(nodeMeta)),
         framePosition:
           frameHost != null ?
-            bodyPositionFromMetadata(this.framePlaces.positionOf(nodeId, pos))
+            bodyPositionFromMetadata(this.framePlaces.positionIn(frameHost, nodeId, pos))
           : undefined,
       }
       this.nodeIdToNode.set(nodeId, {
@@ -899,7 +899,8 @@ export class GraphDb {
       } = newNode
       const node = resumeReactivity(oldNode)
       if (oldNode.type !== type) node.type = type
-      if (oldNode.frameHost !== newFrameHost) {
+      const oldFrameHost = oldNode.frameHost
+      if (oldFrameHost !== newFrameHost) {
         node.frameHost = newFrameHost
         this.placesUnderDrafts.delete(nodeId)
         // The line was re-indented into or out of a lambda, keeping its id. Its saved position is
@@ -909,13 +910,16 @@ export class GraphDb {
         // line that entered one is stacked by its frame. Nothing is written for it here.
         const pos = rootExpr.nodeMetadata.get('position')
         if (newFrameHost == null) {
+          if (oldFrameHost != null) this.framePlaces.left(nodeId, oldFrameHost)
           const place = scenePositionFromMetadata(pos)
           node.position = place ?? Vec2.Infinity
           node.home = place && pos
           node.framePosition = undefined
         } else {
           node.home = undefined
-          node.framePosition = bodyPositionFromMetadata(this.framePlaces.positionOf(nodeId, pos))
+          node.framePosition = bodyPositionFromMetadata(
+            this.framePlaces.positionIn(newFrameHost, nodeId, pos),
+          )
           this.lastPlaces.forget(nodeId)
         }
       }
@@ -1098,6 +1102,7 @@ export class GraphDb {
   updateMetadata(astId: Ast.AstId, changes: NodeMetadata, byOwnUndo = false) {
     const nodeId = asNodeId(this.idToExternal(astId))
     if (nodeId == null) return
+    if (changes.has('position')) this.framePlaces.changed(nodeId, changes.get('position'))
     // Also for a node that is not in the graph now (another method is shown).
     const backTo =
       changes.has('position') && !changes.get('position') ?

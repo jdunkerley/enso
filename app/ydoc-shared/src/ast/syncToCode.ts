@@ -101,8 +101,6 @@ interface Correspondence {
    * {@link linesBeforeSync}.
    */
   keptLines: Map<AstId, Line>
-  /** The expressions of all old lines. */
-  oldLineExpressions: Set<AstId>
 }
 
 /** The range without the line breaks, and the spaces between them, that the text in it ends in. */
@@ -487,17 +485,13 @@ function calculateCorrespondence(
     const expressionNow = toSync.get(oldLine.expression.id)
     if (expressionNow != null && !isWithin(expressionNow, newLine)) continue
     toSync.set(oldLine.id, newLine)
-    newToOld.set(newLine.id, oldLine.id)
   }
 
   // Line matching without a name: a line that binds nothing has only its place and its code to be
-  // known by, its own code (see `ownCode`). So has one that was given a name, or lost it, in the
-  // edit that changed its expression. An unmatched one is the old line it was edited from:
-  // - one of the two at least has no name, and they are in the same block (see `blockBefore`);
+  // known by, its own code (see `ownCode`). An unmatched one is the old line it was edited from:
+  // - both are lines without a name, in the same block (see `blockBefore`);
   // - the new line has the start of what the edit kept of the old one: where a line was split, the
   //   first part is the line; where it went into the body of a new function, the function is not;
-  // - if one has a name and the other has none, their expressions start with one word, and most of the
-  //   code is kept;
   // - it has code of no other line. Two lines merged into one, or what a diff keeps of a deleted
   //   line and of the edited one next to it, could be either. That holds for a line that is matched
   //   too: it can be matched to a copy of it elsewhere;
@@ -510,7 +504,7 @@ function calculateCorrespondence(
    * expression went to another line, or the new line's expression came from one: the identity goes
    * with the expression, except from an assignment that is kept, which keeps it itself.
    */
-  const keepsIdentity = (oldLine: Line, newLine: Line) => {
+  const keepsIdentity = (oldLine: ExpressionStatement, newLine: ExpressionStatement) => {
     const expressionNow = toSync.get(oldLine.expression.id)
     if (expressionNow != null && statementOf(expressionNow)?.id !== newLine.id) return false
     const expressionBefore = newToOld.get(newLine.expression.id)
@@ -530,7 +524,7 @@ function calculateCorrespondence(
   /** Where each kept character of the new code comes from. */
   const sourceOf = new Map<number, OldStatement>()
   const newBlockSpans = newBlocks.map(({ id }) => newSpans.get(id)!)
-  if (newLines.some(({ id }) => !newToOld.has(id))) {
+  if (newLines.some((line) => line instanceof ExpressionStatement)) {
     const oldBlockSpans = oldBlocks.map(({ id }) => oldSpans().get(id)!)
     for (const block of oldBlocks)
       for (const statement of block.statements()) {
@@ -543,19 +537,13 @@ function calculateCorrespondence(
   const oldLinesGone = oldStatements.filter(({ kept }) => kept.length === 0)
   const holdsAnyOf = (code: SourceRange[], positions: number[]) =>
     positions.some((position) => code.some(({ from, to }) => from <= position && position < to))
-  /** Whether `keptSize` characters are more than half of the old line, or of the new one. */
-  const isMostlyKept = (old: OldStatement, newCode: SourceRange[], keptSize: number) => {
-    const size = (code: string, ranges: SourceRange[]) =>
-      ranges.reduce((sum, { from, to }) => sum + code.slice(from, to).replace(/\s/g, '').length, 0)
-    return keptSize * 2 > Math.min(size(codeBefore, old.code), size(codeAfter, newCode))
-  }
   /**
    * Whether the code that `newLine` kept of `old`, `keptSize` characters, may be there by chance.
    * The edits may be those of a diff, which keeps any characters that two texts have in common.
    */
   const isDoubtful = (
     old: OldStatement,
-    newLine: Line,
+    newLine: ExpressionStatement,
     newCode: SourceRange[],
     keptSize: number,
   ): boolean => {
@@ -584,12 +572,14 @@ function calculateCorrespondence(
     )
     if (gone.length === 0) return false
     if (gone.some(({ statement }) => isAlike(statement))) return true
-    return !isMostlyKept(old, newCode, keptSize)
+    const size = (code: string, ranges: SourceRange[]) =>
+      ranges.reduce((sum, { from, to }) => sum + code.slice(from, to).replace(/\s/g, '').length, 0)
+    return keptSize * 2 <= Math.min(size(codeBefore, old.code), size(codeAfter, newCode))
   }
   // The lines in the body of a line come before it: one that is matched is not a line that was put
   // in the body.
   for (const newLine of newLines.reverse()) {
-    if (newToOld.has(newLine.id)) continue
+    if (!(newLine instanceof ExpressionStatement)) continue
     const block = newLine.parent()
     const oldBlock = block && blockBefore(block)
     if (oldBlock == null) continue
@@ -606,21 +596,11 @@ function calculateCorrespondence(
     const [source] = sources
     if (source == null || sources.size !== 1) continue
     const oldLine = source.statement
-    if (!isLine(oldLine)) continue
-    // Of another name it is another line.
-    if (oldLine instanceof Assignment && newLine instanceof Assignment) continue
+    if (!(oldLine instanceof ExpressionStatement)) continue
     if (toSync.has(oldLine.id) || oldLine.parentId !== oldBlock) continue
     if (!holdsAnyOf(code, source.kept.slice(0, 1))) continue
     if (!keepsIdentity(oldLine, newLine)) continue
     if (isDoubtful(source, newLine, code, keptSize)) continue
-    // With a name typed or deleted as well, not much more may be new; nor is it a copy of a line.
-    if (
-      oldLine.typeName !== newLine.typeName &&
-      (firstWord(oldLine) !== firstWord(newLine) ||
-        !isMostlyKept(source, code, keptSize) ||
-        oldStatements.some(({ statement }) => statement.code() === newLine.code()))
-    )
-      continue
     newToOld.set(newLine.id, oldLine.id)
     const { expression: oldExpression } = oldLine
     const { expression: newExpression } = newLine
@@ -636,11 +616,7 @@ function calculateCorrespondence(
     // new one gets another parent, and so must the block's line: were the statement kept, another
     // client that gives the same expression a name at the same time would change the line alone,
     // and the merged expression could be left with a parent that is not in the tree.
-    if (
-      oldLine.typeName === newLine.typeName &&
-      newToOld.get(newExpression.id) === oldExpression.id
-    )
-      toSync.set(oldLine.id, newLine)
+    if (newToOld.get(newExpression.id) === oldExpression.id) toSync.set(oldLine.id, newLine)
     else keptLines.set(newLine.id, oldLine)
   }
 
@@ -654,9 +630,25 @@ function calculateCorrespondence(
     // equal lines a statement may be matched to one and its expression to another. The statement is
     // dropped then: loaded from a file, it has its expression's id, which goes with the expression.
     if (keepsIdentity(astBefore, astAfter)) keptLines.set(idBefore, astBefore)
-    else toSync.delete(idBefore)
+    else {
+      toSync.delete(idBefore)
+      newLines.push(astAfter)
+    }
   }
-  return { toSync, keptLines, oldLineExpressions }
+  // The expression of an old line may have been put into another line (`foo 1` into `bar (foo 1)`)
+  // by an earlier edit, and it still has the node state it had. Taken out again as a line that is
+  // none of the old ones, it is a new node, and so a new expression: with the old one, the node
+  // would start on the place of another. Nothing is taken from the old one, which is still the
+  // line's for a client that edits the state before.
+  const keptAfter = new Set([...keptLines.keys()].map((id) => toSync.get(id)?.id ?? id))
+  for (const { id, expression } of newLines) {
+    const before = newToOld.get(expression.id)
+    if (keptAfter.has(id) || before == null || toSync.get(before)?.id !== expression.id) continue
+    if (oldLineExpressions.has(before)) continue
+    if (Object.keys(nodeStateOf(ast.module.get(before).nodeMetadata)).length > 0)
+      toSync.delete(before)
+  }
+  return { toSync, keptLines }
 }
 
 /** Update `ast` according to changes to its corresponding source code. */
@@ -684,7 +676,7 @@ export function applyTextEditsToAst(
 function syncTree(
   target: MutableAst,
   newContent: Ast,
-  { toSync, keptLines, oldLineExpressions }: Correspondence,
+  { toSync, keptLines }: Correspondence,
   edit: MutableModule,
   metadataSource: Module,
 ) {
@@ -721,9 +713,7 @@ function syncTree(
     line: MutableAssignment | MutableExpressionStatement
     before: LineBefore
   }[] = []
-  const oldExpressionsLeft: AstId[] = []
   visitRecursive(newRoot, (ast) => {
-    if (oldLineExpressions.has(ast.id)) oldExpressionsLeft.push(ast.id)
     const syncFieldsFrom = toSync.get(ast.id)
     const editAst = edit.getVersion(ast)
     if (syncFieldsFrom) syncFields(editAst, syncFieldsFrom, childSplicerFor(ast.id))
@@ -756,14 +746,6 @@ function syncTree(
       // when a later edit makes a line of the expression.
       syncNodeMetadata(outgoing.mutableNodeMetadata(), {})
     }
-  }
-  // The same goes for the expression of a line that is not kept, now in another line (`foo 1` in
-  // `bar (foo 1)`): the node it was is gone. It keeps its id, as no line has that.
-  for (const id of oldExpressionsLeft) {
-    const expression = edit.get(id)
-    const line = expression.parent()
-    if (line != null && isLine(line) && line.expression.id === id) continue
-    syncNodeMetadata(expression.mutableNodeMetadata(), {})
   }
   // A statement without a name has its expression's id once it is loaded from a file, as the two
   // have one span. With documentation the spans differ, and the saved ids would hold that id twice.

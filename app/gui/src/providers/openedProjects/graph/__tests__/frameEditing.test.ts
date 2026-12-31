@@ -1642,23 +1642,79 @@ test('undoing a dedent brings a line of a frame back to its place there', async 
   expect(node().framePosition).toEqual(new Vec2(250, 120))
 })
 
-test('a dedented line that was moved since is stacked by the frame it comes back to', async () => {
-  const ctx = await liveFrame((mod, id) =>
-    mod
-      .get(id('roundExpr'))
-      .mutableNodeMetadata()
-      .set('position', { x: 250, y: 120, inFrame: true }),
+test.each([false, true])(
+  'a dedented line that was moved since (and back: %s) is stacked by the frame it comes back to',
+  async (back) => {
+    const ctx = await liveFrame((mod, id) =>
+      mod
+        .get(id('roundExpr'))
+        .mutableNodeMetadata()
+        .set('position', { x: 250, y: 120, inFrame: true }),
+    )
+    const { round, node } = await dedentRound(ctx)
+    const start = node().position
+    ctx.store.setNodePositions([[round, new Vec2(900, 700)]])
+    await nextTick()
+    // Moved back, too: where it was put is where it was left last.
+    if (back) {
+      ctx.store.setNodePositions([[round, start]])
+      await nextTick()
+    }
+    // Typed in again, not undone.
+    ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(MOVE))
+    await nextTick()
+    await nextTick()
+    expect(node().frameHost).toBe(ctx.nodeId('host'))
+    expect(node().framePosition).toBeUndefined()
+    expect(ctx.metadataOf('roundExpr').get('position')?.inFrame).toBeUndefined()
+  },
+)
+
+test('a dedented line that comes into another frame is stacked by it', async () => {
+  const code = MOVE.replace(
+    '    result\n',
+    '    other = prices.map i->\n        i + 1\n    result\n',
   )
-  const { round, node } = await dedentRound(ctx)
-  ctx.store.setNodePositions([[round, new Vec2(900, 700)]])
+  const ctx = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+      other: `prices.map i->
+        i + 1`,
+      roundExpr: 'gross.round',
+    }),
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      mod.get(id('other')).mutableNodeMetadata().set('frame', { open: true })
+      mod
+        .get(id('roundExpr'))
+        .mutableNodeMetadata()
+        .set('position', { x: 250, y: 120, inFrame: true })
+    },
+    true,
+  )
   await nextTick()
-  // Typed in again, not undone.
-  ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(MOVE))
+  const round = ctx.nodeId('roundExpr')
+  const node = () => ctx.store.db.nodeIdToNode.get(round)!
+  const typeIn = async (text: string) => {
+    ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(text))
+    await nextTick()
+  }
+  await typeIn(code.replace('        gross.round', '    gross.round'))
+  expect(node().frameHost).toBeUndefined()
+  ctx.store.updateNodeRect(round, new Rect(Vec2.Infinity, new Vec2(160, 32)))
   await nextTick()
   await nextTick()
-  expect(node().frameHost).toBe(ctx.nodeId('host'))
+  await typeIn(
+    code
+      .replace('        gross.round\n', '')
+      .replace('        i + 1\n', '        gross.round\n        i + 1\n'),
+  )
+  expect(node().frameHost).toBe(ctx.nodeId('other'))
   expect(node().framePosition).toBeUndefined()
-  expect(ctx.metadataOf('roundExpr').get('position')).toMatchObject({ x: 900, y: 700 })
 })
 
 test.each([{ open: true }, { open: false }])(
