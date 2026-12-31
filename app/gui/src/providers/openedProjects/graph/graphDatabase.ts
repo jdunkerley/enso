@@ -51,7 +51,6 @@ import {
   reactive,
   ref,
   shallowReactive,
-  watch,
   type DeepReadonly,
   type Ref,
   type WatchStopHandle,
@@ -83,6 +82,8 @@ export class GraphDb {
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
   readonly lastPlaces = new LastPlaces()
+  /** The places of the nodes that are drawn at a draft: see {@link setDrafts}. */
+  private readonly placesUnderDrafts = shallowReactive(new Map<NodeId, Vec2>())
   private readonly idToExternalMap = reactive(new Map<Ast.AstId, ExternalId>())
   private readonly idFromExternalMap = reactive(new Map<ExternalId, Ast.AstId>())
   private readonly bindings = new ReactiveDb<AstId, BindingInfo>()
@@ -148,40 +149,8 @@ export class GraphDb {
    * none because a part of the call is not in the module (`stale`). A node inside a frame hosts
    * none.
    */
-  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (id, entry) => {
-    void this.frameRereadCount.get(id)
-    return entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME
-  })
-
-  /**
-   * How many times the frame of each node has been asked to be read again. Nothing tells a computed
-   * that the ids an edit removed came back as others: a whole body line replaced in the code editor
-   * leaves the node's frame empty for good without a re-read (`functionFrame.spec.ts`, "replacing a
-   * whole line of the lambda in one edit works"). A reader that finds the frame stale asks for it
-   * from the watcher below, never from the computed itself.
-   */
-  private readonly frameRereadCount = shallowReactive(new Map<NodeId, number>())
-  private readonly frameRereadsLeft = new Map<NodeId, number>()
-  private readonly staleFrameWatcher = watch(
-    () => {
-      const stale: NodeId[] = []
-      for (const id of this.nodeIdToNode.keys())
-        if (this.nodeFrameReads.lookup(id)?.stale) stale.push(id)
-      return stale
-    },
-    (stale) => {
-      const staleSet = new Set(stale)
-      for (const id of [...this.frameRereadsLeft.keys()])
-        if (!staleSet.has(id)) this.frameRereadsLeft.delete(id)
-      for (const id of stale) {
-        // Each node has its own few tries: one that stays stale is given up on, the others go on.
-        const left = this.frameRereadsLeft.get(id) ?? FRAME_REREADS
-        if (left <= 0) continue
-        this.frameRereadsLeft.set(id, left - 1)
-        setTimeout(() => this.frameRereadCount.set(id, (this.frameRereadCount.get(id) ?? 0) + 1), 0)
-      }
-    },
-    { immediate: true },
+  private nodeFrameReads = new ReactiveMapping(this.nodeIdToNode, (_id, entry) =>
+    entry.frameHost == null ? checkedFunctionFrameOf(entry.innerExpr) : NO_FRAME,
   )
 
   /** The function frame of the node, open or closed. */
@@ -191,8 +160,8 @@ export class GraphDb {
 
   /**
    * Whether the node's frame could not be read because a part of its call is not in the module (an
-   * edit is half done, or the re-reads ran out): there is no frame to tell it from a node that
-   * holds none, and nothing may be concluded from the absence.
+   * edit is half done): there is no frame to tell it from a node that holds none, and nothing may be
+   * concluded from the absence.
    */
   isNodeFrameStale(id: NodeId): boolean {
     return this.nodeFrameReads.lookup(id)?.stale ?? false
@@ -840,6 +809,7 @@ export class GraphDb {
         // Still in the code: its line is in a function now, whose frame is closed.
         if (this.lastPlaces.lost(nodeId) && holdsExternalId(functionAst_, nodeId))
           this.lastPlaces.forget(nodeId)
+        this.placesUnderDrafts.delete(nodeId)
         info.stop()
         this.nodeIdToNode.delete(nodeId)
         this.nodeSources.delete(nodeId)
@@ -920,6 +890,7 @@ export class GraphDb {
       if (oldNode.type !== type) node.type = type
       if (oldNode.frameHost !== newFrameHost) {
         node.frameHost = newFrameHost
+        this.placesUnderDrafts.delete(nodeId)
         // The line was re-indented into or out of a lambda, keeping its id. Its saved position is
         // read again for its new block, as for a node new to the database (the frame closed): a
         // position saved for the other kind of block is none, so a line that left its frame waits
@@ -1062,6 +1033,37 @@ export class GraphDb {
   }
 
   /**
+   * Draw these nodes of the method, and no others, at drafts of their places: a drag. `position` is
+   * where a node is drawn, for whatever reads it: its edges, its frame, the snap lines. This is the
+   * only place that sets it to a draft. What lays the graph out reads {@link placeOf} instead.
+   */
+  setDrafts(drafts: ReadonlyMap<NodeId, Vec2>) {
+    for (const [id, place] of [...this.placesUnderDrafts]) {
+      if (drafts.has(id)) continue
+      this.placesUnderDrafts.delete(id)
+      const node = this.nodeIdToNode.get(id)
+      if (node) this.setPlace(id, node, place)
+    }
+    for (const [id, draft] of drafts) {
+      const node = this.nodeIdToNode.get(id)
+      if (!node || node.frameHost != null) continue
+      if (!this.placesUnderDrafts.has(id)) this.placesUnderDrafts.set(id, node.position)
+      if (!node.position.equals(draft)) node.position = draft
+    }
+  }
+
+  /** The node's place in the scene: where it is drawn, unless that is a draft. */
+  placeOf(id: NodeId): Vec2 | undefined {
+    return this.placesUnderDrafts.get(id) ?? this.nodeIdToNode.get(id)?.position
+  }
+
+  private setPlace(id: NodeId, node: Node, place: Vec2) {
+    if (this.placeOf(id)?.equals(place)) return
+    if (this.placesUnderDrafts.has(id)) this.placesUnderDrafts.set(id, place)
+    else node.position = place
+  }
+
+  /**
    * Apply the provided metadata updates. `byOwnUndo`: they are made by an undo or a redo of this
    * client.
    */
@@ -1088,7 +1090,7 @@ export class GraphDb {
         const newPosVec = scenePositionFromMetadata(newPos)
         if (newPos && newPosVec) this.lastPlaces.arrived(nodeId, newPos)
         const place = newPosVec ?? scenePositionFromMetadata(backTo)
-        if (place && !place.equals(node.position)) node.position = place
+        if (place) this.setPlace(nodeId, node, place)
       }
       // The height is saved in the position: with no position (an undo of the first resize of a line
       // in a frame, which saved both), there is no saved height either. A node of the method that
@@ -1380,8 +1382,6 @@ const NO_FRAME_FIELDS = {
   frameLegacyCall: undefined,
 } satisfies ReturnType<typeof frameFieldsOfMetadata>
 
-/** How many times in a row the frame of a node is read again after finding its AST not whole. */
-const FRAME_REREADS = 20
 const NO_FRAME = { frame: undefined, stale: false } as const
 
 /** Source code data of the specific node. */

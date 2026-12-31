@@ -294,7 +294,7 @@ export interface EventPosition {
   delta: Vec2
 }
 
-type PointerEventType = 'start' | 'move' | 'stop' | 'cancel'
+export type PointerEventType = 'start' | 'move' | 'stop' | 'cancel'
 
 /**
  * A mask of all available pointer buttons. The values are compatible with DOM's `PointerEvent.buttons` value. The mask values
