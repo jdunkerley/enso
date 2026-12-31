@@ -60,10 +60,10 @@ test('Escape leaves the call as it was', async () => {
   expect(wrapper.emitted('update:call')).toBeUndefined()
 })
 
-test('a call beyond the count (a count cut short by a failure) is shown as selected, and can be left', async () => {
+test('a call beyond the count (a count cut short by a failure) is said not to have run, and can be left', async () => {
   const wrapper = stepper(5, 2)
-  // The selection is what the label says, not the nearest call there is.
-  expect(wrapper.text()).toContain('call 5 of 2')
+  // The selection is what the label says, not the nearest call there is: that it did not run.
+  expect(wrapper.text()).toContain('call 5 not run')
   // There is no next call; the previous one is a change of the selection (to the last counted).
   expect(next(wrapper).attributes('disabled')).toBeDefined()
   expect(previous(wrapper).attributes('disabled')).toBeUndefined()

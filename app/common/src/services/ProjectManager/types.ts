@@ -151,6 +151,8 @@ export interface OpenProject {
   readonly projectId: UUID
   readonly languageServerJsonAddress: IpWithSocket
   readonly languageServerYdocAddress?: IpWithSocket
+  /** What a client of the ydoc server sends as `token=`. */
+  readonly languageServerYdocToken?: string
   readonly projectName: ProjectName
   readonly projectNormalizedName: string
   readonly projectNamespace: string

@@ -3,21 +3,30 @@
  * backend, absent without; it opens the secret dialog, and a created secret's `secret://` path is
  * shown in a toast with a Copy action. And its Update All button, shown in the `Samples` folder.
  */
+import type { useUpdateAllButton } from '#/layouts/Drive/samples'
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { useModals } from '$/providers/modals'
 import { useText } from '$/providers/text'
+import AssetQuery from '$/utils/AssetQuery'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { computed, h, ref } from 'vue'
+import { computed, h, ref, type ComputedRef, type Ref } from 'vue'
 import DriveBarToolbar from '../DriveBarToolbar.vue'
+
+type UpdateAllButton = ReturnType<typeof useUpdateAllButton>
+/** The button's state as refs the tests can set; the same names, so a change there shows here. */
+type FakeUpdateAll = {
+  [Key in keyof UpdateAllButton]: UpdateAllButton[Key] extends ComputedRef<infer Value> ? Ref<Value>
+  : UpdateAllButton[Key]
+}
 
 const fake = vi.hoisted(() => ({
   createSecret: vi.fn(),
   show: vi.fn(),
   hasBackend: true,
-  updateAll: null,
+  updateAll: null as FakeUpdateAll | null,
 }))
 
 vi.mock('$/providers/backends', async () => {
@@ -81,7 +90,10 @@ afterEach(() => {
 
 async function mountToolbar() {
   await mountWithProviders(() =>
-    h('div', [h(DriveBarToolbar, { query: {}, setQuery: () => {} }), h(ModalHost)]),
+    h('div', [
+      h(DriveBarToolbar, { query: AssetQuery.fromString(''), setQuery: () => {} }),
+      h(ModalHost),
+    ]),
   )
   await flushPromises()
 }

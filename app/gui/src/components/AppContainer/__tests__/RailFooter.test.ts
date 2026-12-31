@@ -116,7 +116,7 @@ describe('RailFooter', () => {
   })
 
   test('without a configured site there is no Documentation button or action', async () => {
-    ;($config as { DOCS_URL?: string }).DOCS_URL = undefined
+    ;($config as { DOCS_URL?: string | undefined }).DOCS_URL = undefined
     await mountFooter()
     expect(document.querySelectorAll('button')).toHaveLength(2)
     expect(actionNames()).not.toContain(getText('documentationShortcut'))
@@ -202,8 +202,8 @@ describe('RailFooter', () => {
     expect(controls).not.toContain(getText('upgrade'))
     expect(controls).not.toContain(getText('invite'))
     expect(document.body.textContent).not.toContain(getText('trialProgressLabel'))
-    expect(actionNames()).not.toContain(getText('upgradePlanShortcut'))
-    expect(actionNames()).not.toContain(getText('signOutShortcut'))
+    expect(actionNames()).not.toContain('Upgrade Plan')
+    expect(actionNames()).not.toContain('Logout')
   })
 
   test('the actions are global while the footer is mounted', async () => {

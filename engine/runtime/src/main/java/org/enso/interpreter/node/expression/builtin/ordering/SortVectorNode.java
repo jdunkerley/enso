@@ -215,18 +215,24 @@ public abstract class SortVectorNode extends Node {
     List<Object> resultVec = new ArrayList<>();
     try {
       for (var group : groups) {
+        // Without `by`, the values of a group with the default comparator have the built-in order,
+        // which also places values of different kinds. That holds for the elements themselves and
+        // for what `on` projects them to.
+        var builtinOrder =
+            interop.isNull(byFunc) && isPrimitiveGroup(group)
+                ? createDefaultComparator(
+                    frame,
+                    lessThanNode,
+                    equalsNode,
+                    typeOfNode,
+                    toTextNode,
+                    ascending,
+                    problemBehaviorNum,
+                    interop)
+                : null;
         SortComparator javaComparator;
-        if (interop.isNull(byFunc) && interop.isNull(onFunc) && isPrimitiveGroup(group)) {
-          javaComparator =
-              new DefaultSortComparator(
-                  frame,
-                  lessThanNode,
-                  equalsNode,
-                  typeOfNode,
-                  toTextNode,
-                  ascending > 0,
-                  problemBehavior,
-                  interop);
+        if (builtinOrder != null && interop.isNull(onFunc)) {
+          javaComparator = builtinOrder;
         } else {
           Object compareFunc = interop.isNull(byFunc) ? group.compareFunc : byFunc;
           javaComparator =
@@ -245,7 +251,8 @@ public abstract class SortVectorNode extends Node {
                   greater,
                   interop,
                   typesLib,
-                  methodResolverNode);
+                  methodResolverNode,
+                  builtinOrder);
         }
         group.elems.sort(javaComparator);
         if (javaComparator.hasWarnings()) {
@@ -817,6 +824,9 @@ public abstract class SortVectorNode extends Node {
     private final Atom equal;
     private final Atom greater;
 
+    /** Orders the values `on` gives, in place of {@link #compareFunc}; {@code null} if unused. */
+    private final DefaultSortComparator builtinOrder;
+
     private GenericSortComparator(
         boolean ascending,
         Object compareFunc,
@@ -832,8 +842,10 @@ public abstract class SortVectorNode extends Node {
         Atom greater,
         InteropLibrary interop,
         TypesLibrary typesLibrary,
-        MethodResolverNode methodResolverNode) {
+        MethodResolverNode methodResolverNode,
+        DefaultSortComparator builtinOrder) {
       super(toTextNode, problemBehavior, interop);
+      this.builtinOrder = builtinOrder;
       assert compareFunc != null;
       assert comparator != null;
       this.comparator = comparator;
@@ -868,6 +880,9 @@ public abstract class SortVectorNode extends Node {
         xConverted = x;
         yConverted = y;
       }
+      if (builtinOrder != null) {
+        return builtinOrder.compare(withoutWarnings(xConverted), withoutWarnings(yConverted));
+      }
       Object[] args;
       var preappliedSelfArg = compareFunc.getPreappliedSelfArgument();
       if (preappliedSelfArg != null) {
@@ -901,6 +916,29 @@ public abstract class SortVectorNode extends Node {
         // could have been transitively called), so we just bailout.
         throw new CompareException(x, y);
       }
+    }
+
+    private Object withoutWarnings(Object value) {
+      if (!warnLib.hasWarnings(value)) {
+        return value;
+      }
+      try {
+        return warnLib.removeWarnings(value);
+      } catch (UnsupportedMessageException e) {
+        throw CompilerDirectives.shouldNotReachHere(e);
+      }
+    }
+
+    @Override
+    public Set<String> getEncounteredWarnings() {
+      return builtinOrder != null
+          ? builtinOrder.getEncounteredWarnings()
+          : super.getEncounteredWarnings();
+    }
+
+    @Override
+    public boolean hasWarnings() {
+      return builtinOrder != null ? builtinOrder.hasWarnings() : super.hasWarnings();
     }
 
     /**

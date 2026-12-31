@@ -1,5 +1,6 @@
 from Standard.Base import all
 
+from Standard.Table import Table
 from Standard.Visualization.SQL_Viz import SQL_Viz
 from Standard.Visualization.Viz_Cell import Viz_Cell
 
@@ -53,6 +54,25 @@ add_specs suite_builder =
             Viz_Cell.render_value (Hashset.from_vector [1]) . should_equal "{1}"
             Viz_Cell.render_value (Dictionary.from_vector [["a", 1]]) 1 . should_equal "{… 1 items}"
             Viz_Cell.render_value (Hashset.from_vector [1]) 1 . should_equal "{… 1 items}"
+
+        group_builder.specify "renders a table, a column and a row by what is in them" <|
+            table = Table.new [["x", [1, 2]], ["y", [3, 4]]]
+            Viz_Cell.render_value table . should_equal "Table{2 rows x [x, y]}"
+            Viz_Cell.render_value (table.at "x") . should_equal "Column{x: [1, 2]}"
+            Viz_Cell.render_value table.rows.first . should_equal "Row{x, y}"
+            wide = Table.new (["a", "b", "c", "d", "e", "f"].map name-> [name, [1]])
+            Viz_Cell.render_value wide . should_equal "Table{1 rows x [a, b, c, d, e, … 1 more]}"
+            Viz_Cell.render_value wide.rows.first . should_equal "Row{a, b, c, d, e, … 1 more}"
+
+        group_builder.specify "renders a nested table, column or row by its size" <|
+            table = Table.new [["x", [1, 2]], ["y", [3, 4]]]
+            Viz_Cell.render_value table 1 . should_equal "Table{2 rows x 2 columns}"
+            Viz_Cell.render_value (table.at "x") 1 . should_equal "Column{x: 2 rows}"
+            Viz_Cell.render_value table.rows.first 1 . should_equal "Row{2 columns}"
+            Viz_Cell.render_value [table.rows.first] . should_equal "[Row{2 columns}]"
+
+        group_builder.specify "renders a function as such" <|
+            Viz_Cell.render_value (x-> x) . should_start_with "[Function "
 
         group_builder.specify "has no record pairs for an ordinary value" <|
             (Viz_Cell.from (Thing.Value 1)).pairs . should_equal Nothing

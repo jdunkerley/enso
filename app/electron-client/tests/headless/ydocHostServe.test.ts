@@ -9,6 +9,7 @@ const request = (port: number): YdocListenRequest => ({
   host: '127.0.0.1',
   port,
   languageServer: { host: '127.0.0.1', port: port + 1, token: 'a'.repeat(64) },
+  token: 'b'.repeat(64),
 })
 
 /** A host whose `listen` takes `listenMs`, recording when each call starts and ends. */

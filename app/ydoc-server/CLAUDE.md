@@ -174,8 +174,18 @@ GraalJS's `new Uint8Array(new ArrayBuffer(byteBuffer))`).
   server of #614, now gone): `http` and `https` only, canonical hosts only
   (dotted-quad IPv4, `[::1]`, no `xn--`), and anything it does not recognise is
   refused. `origin.test.ts` holds it to `URL`'s answers over the #628 review's
-  adversarial cases. Not covered: other local processes, which can omit `Origin`
-  (#615).
+  adversarial cases. Other local processes can omit `Origin`: the token below is
+  for them.
+- **Every socket sends the open's token** (#615, Note [The ydoc Listener Wants A
+  Token] in `src/handshake.ts`): the Origin check does not stop a client that
+  sends no `Origin`. The listen request's `token` is required, and a listener
+  given an empty one lets nobody in. A socket without it as `token=` gets `403`,
+  before its document is looked at. The shim makes it per open (not the engine's
+  channel token), answers it to `project/open` as `languageServerYdocToken`, and
+  the GUI passes it in the provider's params, which the module subdocs share.
+  The Playwright mock refuses a socket without it too. It does not stop a
+  program of the same user, nor whoever can call the app's `/api/`, which
+  answers the token.
 - **A socket for a document its session does not hold is refused before the
   upgrade** (#601, Note [An Unknown Document Is Refused Before The Upgrade] in
   `src/handshake.ts`): `404` for a module doc the `ls=` session does not hold

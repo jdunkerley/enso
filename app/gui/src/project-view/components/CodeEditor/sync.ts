@@ -3,7 +3,7 @@ import { changeSetToTextEdits } from '@/util/codemirror/text'
 import { useToast } from '@/util/toast'
 import {
   Annotation,
-  type ChangeSet,
+  ChangeSet,
   type EditorSelection,
   type Extension,
   type Text,
@@ -20,7 +20,7 @@ const synchronizedModule = Annotation.define<true>()
 
 /** @returns A CodeMirror Extension that synchronizes the editor state with the AST of an Enso module. */
 export function useEnsoSourceSync(
-  moduleStore: Ref<Pick<ModuleStore, 'source' | 'ast' | 'edit' | 'onBeforeEdit'>>,
+  moduleStore: Ref<Pick<ModuleStore, 'source' | 'ast' | 'edit'>>,
   editorView: EditorView,
 ) {
   let pendingChanges:
@@ -104,17 +104,28 @@ export function useEnsoSourceSync(
     }
   }
 
-  function beforeSourceChange({ origin }: { origin: Origin | undefined }) {
-    if (pendingChanges && origin !== 'local:userAction:CodeEditor') commitPendingChanges()
-  }
-
+  /**
+   * Show a change of the module in the editor. Text typed and not yet applied to the module stays
+   * pending, and each of the two is moved past the other.
+   *
+   * It must not be applied first: the module reports another's change only from inside the
+   * transaction that makes it, and an edit made there joins it, so the editor would be sent its own
+   * text back as part of the change.
+   */
   function observeSourceChange(textEdits: readonly SourceRangeEdit[], origin: Origin | undefined) {
-    if (origin !== 'local:userAction:CodeEditor') {
-      editorView.dispatch({
-        changes: textEdits,
-        annotations: synchronizedModule.of(true),
-      })
+    if (origin === 'local:userAction:CodeEditor') return
+    let changes: ChangeSet | readonly SourceRangeEdit[] = textEdits
+    if (pendingChanges) {
+      const { changes: typed, selectionBefore, textBefore } = pendingChanges
+      const incoming = ChangeSet.of(textEdits, textBefore.length)
+      pendingChanges = {
+        changes: typed.map(incoming),
+        selectionBefore: selectionBefore.map(incoming),
+        textBefore: incoming.apply(textBefore),
+      }
+      changes = incoming.map(typed, true)
     }
+    editorView.dispatch({ changes, annotations: synchronizedModule.of(true) })
   }
 
   /**
@@ -126,10 +137,8 @@ export function useEnsoSourceSync(
     watch(
       moduleStore,
       (module, _oldValue, onCleanup) => {
-        const beforeEditHandler = module.onBeforeEdit(beforeSourceChange)
         module.source.observe(observeSourceChange)
         cleanup = () => {
-          beforeEditHandler?.unregister()
           module.source.unobserve(observeSourceChange)
           cleanup = undefined
         }

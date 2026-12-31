@@ -6,7 +6,13 @@ import { useModals } from '$/providers/modals'
 import { useToasts } from '$/providers/toasts'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import { flushPromises } from '@vue/test-utils'
-import { AssetType, DirectoryId, ProjectId, type AnyAsset } from 'enso-common/src/services/Backend'
+import {
+  AssetType,
+  DirectoryId,
+  Path,
+  ProjectId,
+  type AnyAsset,
+} from 'enso-common/src/services/Backend'
 import type {
   SamplesStatus,
   SamplesUpdateResult,
@@ -41,40 +47,40 @@ vi.mock('$/providers/openedProjects', () => ({
 const SAMPLES = 'C:/projects/Samples'
 const SALES: SampleEntry = {
   name: 'Sales_Overview',
-  path: `${SAMPLES}/Sales_Overview`,
+  path: Path(`${SAMPLES}/Sales_Overview`),
   state: 'updateAvailable',
   route: 'copy',
   copyName: 'Sales_Overview_edited_2026_11_06',
   ignoredChanges: [],
-} as SampleEntry
+}
 const ORDERS: SampleEntry = {
   name: 'Orders_And_Customers',
-  path: `${SAMPLES}/Orders_And_Customers`,
+  path: Path(`${SAMPLES}/Orders_And_Customers`),
   state: 'updateAvailable',
   route: 'version',
   copyName: null,
   ignoredChanges: [],
-} as SampleEntry
+}
 const TEXT_CLEANING: SampleEntry = {
   name: 'Text_Cleaning',
-  path: `${SAMPLES}/Text_Cleaning`,
+  path: Path(`${SAMPLES}/Text_Cleaning`),
   state: 'edited',
   route: 'copy',
   copyName: 'Text_Cleaning_edited_2026_11_06',
   ignoredChanges: [],
-} as SampleEntry
+}
 const GETTING_STARTED: SampleEntry = {
   name: 'Getting_Started',
-  path: `${SAMPLES}/Getting_Started`,
+  path: Path(`${SAMPLES}/Getting_Started`),
   state: 'current',
   route: null,
   copyName: null,
   ignoredChanges: [],
-} as SampleEntry
-const STATUS = {
-  directory: SAMPLES,
+}
+const STATUS: SamplesStatus = {
+  directory: Path(SAMPLES),
   samples: [SALES, ORDERS, TEXT_CLEANING, GETTING_STARTED],
-} as SamplesStatus
+}
 
 function project(path: string, state = 'closed'): AnyAsset {
   return {

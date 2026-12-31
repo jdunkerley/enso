@@ -396,11 +396,11 @@ describe('McpSettingsSection', () => {
     })
 
     test.each([
-      [{ state: 'notInstalled' }, () => getText('mcpClaudeDesktopNotInstalled')],
-      [{ state: 'outOfDate' }, () => getText('mcpClaudeDesktopOutOfDate')],
+      [{ state: 'notInstalled' }, (): string => getText('mcpClaudeDesktopNotInstalled')],
+      [{ state: 'outOfDate' }, (): string => getText('mcpClaudeDesktopOutOfDate')],
       [
         { state: 'unreadable', reason: 'The file changed: not valid JSON.' },
-        () => 'The file changed: not valid JSON.',
+        (): string => 'The file changed: not valid JSON.',
       ],
     ] as const)(
       'a set-up that did not end set up (%o) shows that state, not Done',
