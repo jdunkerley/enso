@@ -590,6 +590,9 @@
 
 #### Enso Standard Library
 
+- [Dividing `Decimal` values no longer fails when the result has no exact
+  decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
+  in `Decimal` columns.][1174]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [Selecting a node shows the arguments you most often change: `format` on
@@ -692,6 +695,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1174]: https://github.com/jdunkerley/enso/pull/1174
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126
