@@ -26,18 +26,22 @@ const visualizationMetadata = z
   .passthrough()
 
 const cachedSide = z.number().int().positive().max(MAX_CACHED_SIDE)
-// A malformed size drops only itself.
-const cachedSize = z
-  .object({ width: cachedSide, height: cachedSide })
-  .optional()
-  .catch(() => undefined)
+/** A size in a cached appearance, as the file holds it. */
+export const cachedSize = z.object({ width: cachedSide, height: cachedSide })
 
-const cachedAppearance = z.object({
-  color: z.string().max(64).optional(),
-  icon: z.string().max(64).optional(),
-  bareSize: cachedSize,
-  openSize: cachedSize,
-})
+/** A malformed part of a cache drops only itself. */
+function cached<T extends z.ZodTypeAny>(part: T) {
+  return part.optional().catch(() => undefined)
+}
+
+const cachedAppearance = z
+  .object({
+    color: cached(z.string().max(64)),
+    icon: cached(z.string().max(64)),
+    bareSize: cached(cachedSize),
+    openSize: cached(cachedSize),
+  })
+  .transform((parts) => (Object.values(parts).some((part) => part != null) ? parts : undefined))
 
 const displaced = z.object({
   home: vector,

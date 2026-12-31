@@ -160,6 +160,50 @@ test.each([
   })
 })
 
+test.each([
+  [{ color: 42, icon: 'table' }, { icon: 'table' }],
+  [{ color: '#4a7fb0', icon: 'x'.repeat(65) }, { color: '#4a7fb0' }],
+  [{ color: 42 }, {}],
+])('of a cached appearance only the malformed parts are dropped: %j', (parts, kept) => {
+  const bareSize = { width: 160, height: 32 }
+  const ide = parseIde({
+    node: {
+      [NODE_A]: { position: { vector: [1, 2] }, cachedAppearance: { ...parts, bareSize } },
+    },
+  })
+  expect(ide.node[NODE_A]?.cachedAppearance).toEqual({ ...kept, bareSize })
+})
+
+test('a cached size in the document that is not in whole pixels is replaced by that of the file', () => {
+  const file = (width: number) =>
+    parseIde({
+      node: {
+        [NODE_A]: {
+          position: { vector: [1, 2] },
+          cachedAppearance: { bareSize: { width, height: 32 } },
+        },
+      },
+    }).node[NODE_A]!
+  const expr = expression()
+  expr.setNodeMetadata({ cachedAppearance: { bareSize: { width: 160.4, height: 32 } } })
+  applyNodeMetadataFromFile(expr.mutableNodeMetadata(), file(160))
+  expect(expr.nodeMetadata.get('cachedAppearance')).toEqual({
+    bareSize: { width: 160, height: 32 },
+  })
+})
+
+test.each([0.1, 20000.6, NaN, Infinity])(
+  'a cached size that the file could not hold is not written: %d',
+  (width) => {
+    const expr = expression()
+    expr.setNodeMetadata({
+      position: { x: 1, y: 2 },
+      cachedAppearance: { icon: 'table', bareSize: { width, height: 32 } },
+    })
+    expect(nodeMetadataToFile(expr.nodeMetadata)?.cachedAppearance).toEqual({ icon: 'table' })
+  },
+)
+
 test('loading an unchanged cache does not rewrite it', () => {
   const entry = parseIde({
     node: {
