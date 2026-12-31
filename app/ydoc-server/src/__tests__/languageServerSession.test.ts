@@ -2,51 +2,19 @@ import type { Result } from 'enso-common/src/utilities/data/result'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { YjsChannel as Channel, type YjsChannel, type YjsChannelServer } from 'ydoc-channel'
+import type { YjsChannel, YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
 import { combineFileParts, splitFileContents } from 'ydoc-shared/ensoFile'
 import { computeTextChecksum } from 'ydoc-shared/languageServer'
 import type { Path } from 'ydoc-shared/languageServerTypes'
 import { createModuleFlusher } from 'ydoc-shared/moduleFlusher'
-import {
-  encodeControlMessage,
-  moduleState,
-  parseControlMessage,
-  YDOC_CONTROL_CHANNEL,
-  type ModuleState,
-} from 'ydoc-shared/ydocControl'
+import { moduleState } from 'ydoc-shared/ydocControl'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
 import { LanguageServerSession, ModulePersistence } from '../languageServerSession'
 import { deserializeIdMap, serializeIdMap } from '../serialization'
 import type { JavaByteBufferClass } from '../YjsBinaryChannel'
-
-// Polyfill DOM event types that are missing from some Node.js versions.
-if (typeof globalThis.CloseEvent === 'undefined') {
-  ;(globalThis as any).CloseEvent = class CloseEvent extends Event {}
-}
-if (typeof globalThis.MessageEvent === 'undefined') {
-  ;(globalThis as any).MessageEvent = class MessageEvent extends Event {
-    data: any
-    constructor(type: string, options?: any) {
-      super(type, options)
-      this.data = options?.data
-    }
-  }
-}
-if (typeof globalThis.ErrorEvent === 'undefined') {
-  ;(globalThis as any).ErrorEvent = class ErrorEvent extends Event {
-    error: any
-    message: string
-    constructor(type: string, options?: any) {
-      super(type, options)
-      this.error = options?.error
-      this.message = options?.message || ''
-    }
-  }
-}
-
-const PROJECT_ROOT = '00000000-0000-0000-0000-0000000000aa'
+import { applyTextEdit, noChannels, openWithGui, PROJECT_ROOT, sleep } from './sessionTestKit'
 
 /**
  * Stands in for the Language Server's JSON-RPC channel callbacks (`YdocJsonRpcServer.ServerCallbacks`):
@@ -77,8 +45,6 @@ function fakeLanguageServer() {
   }
   return { server, requests, connections: () => connections }
 }
-
-const noChannels: YjsChannelServer<any> = { onConnect: () => {} }
 
 describe('LanguageServerSession', () => {
   let session: LanguageServerSession | undefined
@@ -202,7 +168,7 @@ const MAIN = 'main = 1\n'
 
 /**
  * A Language Server with the modules `src/<name>` (each `content`, by default `MAIN`), that records edits and saves, and
- * lets a test hold edits or `file/info` back, or fail an edit or a save.
+ * lets a test hold edits, reads or saves back, or fail an edit or a save.
  */
 function fakeLanguageServerWithModules(
   names: readonly string[] = ['Main.enso'],
@@ -210,9 +176,7 @@ function fakeLanguageServerWithModules(
 ) {
   const saves: { path: string; currentVersion: string }[] = []
   const edits: { path: string; newVersion: string; execute: boolean }[] = []
-  const fileInfos: string[] = []
   const state = {
-    modifiedTime: '2026-10-16T10:00:00Z',
     holdEdits: false,
     holdReads: false,
     /**
@@ -222,9 +186,13 @@ function fakeLanguageServerWithModules(
     disk: content,
     /** The Language Server's text of the module, which it saves. */
     buffer: content,
-    holdFileInfo: false,
+    /** Saves are never answered while set. */
+    holdSaves: false,
     failNextSave: false,
-    failNextEdit: false,
+    /** Every save finds that the file was changed. */
+    isDiskChanged: false,
+    /** How many of the next edits are rejected, as made to another version. */
+    failNextEdits: 0,
   }
   let releaseEdits: (() => void)[] = []
   let heldReads: (() => void)[] = []
@@ -267,22 +235,6 @@ function fakeLanguageServerWithModules(
                 },
               }),
             )
-          case 'file/info':
-            fileInfos.push(where)
-            if (state.holdFileInfo) return
-            return queueMicrotask(() =>
-              reply({
-                result: {
-                  attributes: {
-                    creationTime: state.modifiedTime,
-                    lastAccessTime: state.modifiedTime,
-                    lastModifiedTime: state.modifiedTime,
-                    kind: { type: 'File', name: path.segments.at(-1), path },
-                    byteSize: content.length,
-                  },
-                },
-              }),
-            )
           case 'file/read': {
             const answer = () => reply({ result: { contents: state.disk } })
             if (state.holdReads) heldReads.push(answer)
@@ -295,8 +247,8 @@ function fakeLanguageServerWithModules(
               newVersion: message.params.edit.newVersion,
               execute: message.params.execute,
             })
-            if (state.failNextEdit) {
-              state.failNextEdit = false
+            if (state.failNextEdits > 0) {
+              state.failNextEdits -= 1
               return queueMicrotask(() =>
                 reply({ error: { code: 3003, message: 'invalid version' } }),
               )
@@ -310,6 +262,11 @@ function fakeLanguageServerWithModules(
           }
           case 'text/save': {
             saves.push({ path: where, currentVersion: message.params.currentVersion })
+            if (state.holdSaves) return
+            if (state.isDiskChanged)
+              return queueMicrotask(() =>
+                reply({ error: { code: 3005, message: 'File modified on disk' } }),
+              )
             if (state.failNextSave) {
               state.failNextSave = false
               return queueMicrotask(() => reply({ error: { code: 1000, message: 'disk full' } }))
@@ -337,7 +294,6 @@ function fakeLanguageServerWithModules(
     server,
     saves,
     edits,
-    fileInfos,
     state,
     release,
     releaseReads,
@@ -345,72 +301,6 @@ function fakeLanguageServerWithModules(
     notify,
   }
 }
-
-function applyTextEdit(
-  text: string,
-  range: { start: LsPosition; end: LsPosition },
-  replacement: string,
-) {
-  const lineStarts = [0, ...Array.from(text.matchAll(/\n/g), ({ index }) => index + 1)]
-  const offset = ({ line, character }: LsPosition) => lineStarts[line]! + character
-  return text.slice(0, offset(range.start)) + replacement + text.slice(offset(range.end))
-}
-interface LsPosition {
-  line: number
-  character: number
-}
-
-/**
- * A GUI: a copy of each module doc (with the same guid, as a subdoc has), whose updates the test
- * delivers when it chooses.
- */
-async function openWithGui(
-  url: string,
-  ls: ReturnType<typeof fakeLanguageServerWithModules>,
-  names: readonly string[] = ['Main.enso'],
-) {
-  const session = LanguageServerSession.get(
-    url,
-    ls.server,
-    noChannels,
-    noChannels,
-    {} as JavaByteBufferClass,
-  )
-  const undelivered: [Y.Doc, Uint8Array][] = []
-  const guiDocs = new Map<string, Y.Doc>()
-  for (const name of names) {
-    await vi.waitFor(() => expect(session.model.modules.get(name)).toBeDefined())
-    const serverDoc = session.model.modules.get(name)!
-    await vi.waitFor(() => expect(new Ast.MutableModule(serverDoc).root()).toBeDefined())
-    const guiDoc = new Y.Doc({ guid: serverDoc.guid })
-    Y.applyUpdate(guiDoc, Y.encodeStateAsUpdate(serverDoc))
-    guiDoc.on('update', (update: Uint8Array) => undelivered.push([serverDoc, update]))
-    guiDocs.set(name, guiDoc)
-  }
-  const deliver = () => {
-    for (const [serverDoc, update] of undelivered.splice(0)) Y.applyUpdate(serverDoc, update, 'gui')
-  }
-  // Made on the first request: two subscribers on one local doc would both consume a message
-  // (the wire-contract test brings its own).
-  let control: Channel<string> | undefined
-  const answers: unknown[] = []
-  const flushModules = (id: string, modules: Record<string, ModuleState>) => {
-    if (control == null) {
-      control = new Channel<string>(session.indexDoc.doc, YDOC_CONTROL_CHANNEL)
-      control.subscribe((raw) => answers.push(parseControlMessage(raw)))
-    }
-    control.send(encodeControlMessage({ type: 'flush', id, modules }))
-  }
-  const flush = (id: string) =>
-    flushModules(
-      id,
-      Object.fromEntries(Array.from(guiDocs.values(), (doc) => [doc.guid, moduleState(doc)])),
-    )
-  const guiDoc = guiDocs.get(names[0]!)!
-  return { session, guiDoc, guiDocs, deliver, flush, flushModules, answers }
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe('Edits made at the same time', () => {
   let session: LanguageServerSession | undefined
@@ -463,7 +353,6 @@ describe('Edits made at the same time', () => {
   ])(
     'by one person, as the file changes on disk ($file, and $typed typed)',
     async ({ file, typed }) => {
-      const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
       const gui = await openWithGui(`ws://file-changed-${file.length}`, ls)
       session = gui.session
@@ -479,7 +368,8 @@ describe('Edits made at the same time', () => {
       ls.state.buffer = ls.state.disk
       ls.releaseReads()
       expect((await reloaded).ok).toBe(true)
-      expect(repaired).toHaveBeenCalled()
+      // Both changed the same line: both versions are there, and nothing had to be repaired.
+      await vi.waitFor(() => expect(savedCode(ls)).toBe(method(`${file}\n    ${typed}`)))
 
       const serverDoc = session.model.modules.get('Main.enso')!
       Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
@@ -489,7 +379,7 @@ describe('Edits made at the same time', () => {
     },
   )
 
-  test('by one person, as an edit that was refused is taken back', async () => {
+  test('by one person, after an edit that was refused: both are kept', async () => {
     const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
@@ -497,15 +387,18 @@ describe('Edits made at the same time', () => {
     session = gui.session
     const module = new Ast.MutableModule(gui.guiDoc)
     // The session opens the file again, which has the text from before; the next edit arrives first.
-    ls.state.failNextEdit = true
+    ls.state.failNextEdits = 1
     module.syncToCode(method(EXTRACTED))
     gui.deliver()
-    module.syncToCode(method('b = bar 2\n    x = foo b'))
+    const both = method('b = bar 2\n    x = foo b')
+    module.syncToCode(both)
     gui.deliver()
-    await vi.waitFor(() => expect(repaired).toHaveBeenCalled())
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(both))
+    expect(repaired).not.toHaveBeenCalled()
 
     const serverDoc = session.model.modules.get('Main.enso')!
     Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    expect(module.root()!.code()).toBe(both)
     module.syncToCode(method('later = 2'))
     gui.deliver()
     await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
@@ -585,11 +478,10 @@ describe('Edits made at the same time', () => {
     const path = { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } as Path
     const module = session.tryGetExistingModuleModel(path)!
     await vi.waitFor(async () => expect((await module.reload()).ok).toBe(true))
-    // The file has been read; its modification time is never answered.
-    const infos = ls.fileInfos.length
-    ls.state.holdFileInfo = true
+    // Never answered.
+    ls.state.holdReads = true
     void module.reload()
-    await vi.waitFor(() => expect(ls.fileInfos.length).toBeGreaterThan(infos))
+    await vi.waitFor(() => expect(ls.heldReads()).toBe(1))
     ModulePersistence.FLUSH_DEADLINE_MS = 300
     let ticks = 0
     const timer = setInterval(() => ticks++, 10)
@@ -603,11 +495,11 @@ describe('Edits made at the same time', () => {
     expect(ticks).toBeGreaterThan(3)
   })
 
-  test('the end of a session writes nothing: the Language Server could put it over a newer file', async () => {
+  test('the end of a session writes the edits that are not written yet', async () => {
     const { ls } = await withFailingUpdate('ws://not-applied-end')
     await session!.release()
     session = undefined
-    expect(ls.edits).toEqual([])
+    expect(savedCode(ls)).toBe(method('x = 2'))
 
     const waiting = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
     const gui = await openWithGui('ws://waiting-end', waiting)
@@ -622,7 +514,22 @@ describe('Edits made at the same time', () => {
     waiting.state.holdEdits = false
     waiting.release()
     await released
-    expect(waiting.edits).toHaveLength(1)
+    expect(savedCode(waiting)).toBe(method('x = 3'))
+  })
+
+  test('the end of a session does not wait for ever for an edit that is not answered', async () => {
+    ModulePersistence.DISPOSE_DEADLINE_MS = 50
+    try {
+      const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+      const gui = await openWithGui('ws://unanswered-end', ls)
+      ls.state.holdEdits = true
+      new Ast.MutableModule(gui.guiDoc).syncToCode(method('x = 2'))
+      gui.deliver()
+      await vi.waitFor(() => expect(ls.edits).toHaveLength(1))
+      await gui.session.release()
+    } finally {
+      ModulePersistence.DISPOSE_DEADLINE_MS = 3_000
+    }
   })
 
   test('a reload that fails does not keep the later ones waiting', async () => {
@@ -738,11 +645,11 @@ describe('flush', () => {
     expect(ls.saves).toHaveLength(1)
   })
 
-  test('declines when the file changed on disk, and saves nothing', async () => {
+  test('declines when the file goes on being changed on disk', async () => {
     const ls = fakeLanguageServerWithModules()
     const gui = await openWithGui('ws://flush-declines', ls)
     flushSession = gui.session
-    ls.state.modifiedTime = '2026-10-16T11:00:00Z'
+    ls.state.isDiskChanged = true
     gui.flush('two')
     await vi.waitFor(() =>
       expect(gui.answers).toEqual([
@@ -750,26 +657,11 @@ describe('flush', () => {
           type: 'flushed',
           id: 'two',
           ok: false,
-          error: expect.stringContaining('changed on disk'),
+          error: expect.stringContaining('modified on disk'),
         },
       ]),
     )
-    expect(ls.saves).toEqual([])
-  })
-
-  test('a `text/autoSave` refreshes the recorded disk time, so a later flush saves', async () => {
-    const ls = fakeLanguageServerWithModules()
-    const gui = await openWithGui('ws://flush-after-autosave', ls)
-    flushSession = gui.session
-    await vi.waitFor(() => expect(ls.fileInfos).toHaveLength(1))
-    ls.state.modifiedTime = '2026-10-16T11:00:00Z'
-    ls.notify('text/autoSave', { path: { rootId: PROJECT_ROOT, segments: ['src', 'Main.enso'] } })
-    await vi.waitFor(() => expect(ls.fileInfos).toHaveLength(2))
-    gui.flush('autosaved')
-    await vi.waitFor(() =>
-      expect(gui.answers).toEqual([{ type: 'flushed', id: 'autosaved', ok: true }]),
-    )
-    expect(ls.saves).toHaveLength(1)
+    expect(ls.saves).toHaveLength(2)
   })
 
   test('a failed save is reported, and retried once after the auto-save delay', async () => {
@@ -821,10 +713,7 @@ describe('flush', () => {
       const ls = fakeLanguageServerWithModules()
       const gui = await openWithGui('ws://flush-slow-ls', ls)
       flushSession = gui.session
-      // The open's own `file/info` has been answered: only the flush's is held.
-      await vi.waitFor(() => expect(ls.fileInfos).toHaveLength(1))
-      await sleep(10)
-      ls.state.holdFileInfo = true
+      ls.state.holdSaves = true
       const started = Date.now()
       gui.flush('slow')
       await vi.waitFor(() =>
@@ -833,23 +722,41 @@ describe('flush', () => {
             type: 'flushed',
             id: 'slow',
             ok: false,
-            error: expect.stringContaining('did not describe src/Main.enso in time'),
+            error: expect.stringContaining('did not save src/Main.enso in time'),
           },
         ]),
       )
       expect(Date.now() - started).toBeLessThan(600)
-      expect(ls.saves).toEqual([])
     } finally {
       ModulePersistence.FLUSH_DEADLINE_MS = 4_000
     }
   })
 
-  test('an edit the Language Server rejected fails the flush, though the reload resyncs', async () => {
+  test('an edit the Language Server rejected is sent again, and is in the version saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules()
+    const gui = await openWithGui('ws://flush-rejected-edit', ls)
+    flushSession = gui.session
+    new Ast.MutableModule(gui.guiDoc).syncToCode('main = 4\n')
+    ls.state.failNextEdits = 1
+    gui.flush('sent-again')
+    gui.deliver()
+    await vi.waitFor(() =>
+      expect(gui.answers).toEqual([{ type: 'flushed', id: 'sent-again', ok: true }]),
+    )
+    expect(splitFileContents(ls.state.buffer).code).toBe('main = 4\n')
+    expect(ls.saves).toEqual([
+      { path: 'src/Main.enso', currentVersion: ls.edits.at(-1)!.newVersion },
+    ])
+  })
+
+  test('an edit the Language Server goes on rejecting fails the flush', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     const ls = fakeLanguageServerWithModules()
     const gui = await openWithGui('ws://flush-dropped-edit', ls)
     flushSession = gui.session
     new Ast.MutableModule(gui.guiDoc).syncToCode('main = 4\n')
-    ls.state.failNextEdit = true
+    ls.state.failNextEdits = Infinity
     gui.flush('dropped')
     gui.deliver()
     await vi.waitFor(() =>
@@ -858,11 +765,13 @@ describe('flush', () => {
           type: 'flushed',
           id: 'dropped',
           ok: false,
-          error: expect.stringContaining('could not be applied'),
+          error: expect.stringContaining('could not be written'),
         },
       ]),
     )
     expect(ls.saves).toEqual([])
+    // The flush has it sent again, once more as often.
+    expect(ls.edits).toHaveLength(2 * ModulePersistence.MAX_REJECTIONS)
   })
 
   test('saves every module named', async () => {
@@ -914,10 +823,10 @@ describe('flush', () => {
       expect(ls.saves).toEqual([
         { path: 'src/Main.enso', currentVersion: ls.edits.at(-1)!.newVersion },
       ])
-      ls.state.modifiedTime = '2026-10-16T12:00:00Z'
+      ls.state.isDiskChanged = true
       expect(await flusher.flush()).toEqual({
         kind: 'declined',
-        reason: expect.stringContaining('changed on disk'),
+        reason: expect.stringContaining('modified on disk'),
       })
     } finally {
       flusher.close()

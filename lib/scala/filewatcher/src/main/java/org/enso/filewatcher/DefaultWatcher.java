@@ -46,15 +46,7 @@ final class DefaultWatcher implements Watcher {
     }
     LOGGER.debug("Starting watcher for root directory {}", root.toAbsolutePath());
     try {
-      Files.walkFileTree(
-          root,
-          new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-              registerWatchService(dir);
-              return FileVisitResult.CONTINUE;
-            }
-          });
+      registerTree(root);
     } catch (IOException e) {
       LOGGER.error("Failed to start file watch service in root directory " + root, e);
       exceptionCallback.accept(new Watcher.WatcherError(e));
@@ -116,21 +108,23 @@ final class DefaultWatcher implements Watcher {
    * @param dir The directory where the event occurred. This directory must have already been
    *     registered by the watchservice.
    */
-  private void dispatchEvent(WatchEvent<?> event, Path dir) {
+  void dispatchEvent(WatchEvent<?> event, Path dir) {
+    if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
+      dispatchOverflow(dir);
+      return;
+    }
     var eventPath = (Path) event.context();
     var absolutePath = dir.resolve(eventPath);
     var isDir = Files.isDirectory(absolutePath);
-    var isRepeated = event.count() > 1;
     var eventType = deduceType(event);
     LOGGER.trace(
-        "Dispatching event: kind={}, path={}, isDir={}, isRepeated={}",
+        "Dispatching event: kind={}, path={}, isDir={}, count={}",
         event.kind(),
         absolutePath,
         isDir,
-        isRepeated);
-    if (isRepeated) {
-      return;
-    }
+        event.count());
+    // An event with a count above one does not repeat an earlier one: it stands for several changes
+    // in a row, none of which was reported. Emptying a file and then writing it can cause one.
     if (eventType == Watcher.EventType.CREATE && isDir) {
       registerWatchService(absolutePath);
     } else if (eventType == Watcher.EventType.DELETE && isDir) {
@@ -142,6 +136,30 @@ final class DefaultWatcher implements Watcher {
     }
   }
 
+  /** Such an event names no path: some events of the directory were lost. */
+  private void dispatchOverflow(Path dir) {
+    LOGGER.warn("Some events of the directory {} were lost.", dir);
+    try {
+      // Among them may be the creation of a directory.
+      registerTree(dir);
+    } catch (IOException e) {
+      LOGGER.warn("Failed to watch the directories in {}", dir, e);
+    }
+    eventCallback.accept(new Watcher.WatcherEvent(dir, EventType.OVERFLOW));
+  }
+
+  private void registerTree(Path top) throws IOException {
+    Files.walkFileTree(
+        top,
+        new SimpleFileVisitor<>() {
+          @Override
+          public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+            registerWatchService(dir);
+            return FileVisitResult.CONTINUE;
+          }
+        });
+  }
+
   private Watcher.EventType deduceType(WatchEvent<?> event) {
     var kindName = event.kind().name();
     if (kindName.equals(StandardWatchEventKinds.ENTRY_CREATE.name())) {
@@ -150,12 +168,6 @@ final class DefaultWatcher implements Watcher {
       return EventType.MODIFY;
     } else if (kindName.equals(StandardWatchEventKinds.ENTRY_DELETE.name())) {
       return EventType.DELETE;
-    } else if (kindName.equals(StandardWatchEventKinds.OVERFLOW.name())) {
-      LOGGER.warn(
-          "Received overflow event for path: {}. This may indicate that some events were lost.",
-          event.context());
-      exceptionCallback(new RuntimeException("Overflow " + event.context()));
-      return null;
     } else {
       LOGGER.warn("Received unknown event type: {} for path: {}.", event.kind(), event.context());
       exceptionCallback(new IllegalArgumentException("Unknown event type: " + event.kind()));
