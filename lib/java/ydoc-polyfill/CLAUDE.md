@@ -41,6 +41,10 @@ functions) have no production caller left beyond EPB.
   Helidon's 1 MiB per frame.
 - `HttpRouting` goes to `routing(...)`: `addRouting(...)` beside the WebSocket
   routing throws when the server is built.
+- **The server's sockets are NIO channels** (since 4.5), which close on any read
+  or write by an interrupted thread. A socket thread that has waited for the JS
+  executor drops a pending interrupt before it goes on (`dropPendingInterrupt`),
+  as `get` does not notice one when the answer is already there.
 
 ## Parser functions
 
