@@ -18,7 +18,7 @@ const { getText } = useText()
     variant="info"
     placement="bottom-start"
     :label="getText('aboutSetting', subject)"
-    class="shrink-0"
+    class="shrink-0 opacity-60 focus-within:opacity-100 hover:opacity-100"
   >
     <Text elementType="p">{{ text }}</Text>
   </ContextualHelp>
