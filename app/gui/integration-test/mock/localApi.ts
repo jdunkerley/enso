@@ -45,15 +45,11 @@ import {
   type VersioningMockContext,
 } from './localVersioning'
 import {
-  clearMockExecutionContexts,
-  clearPreprocessorOverrides,
   mockDataHandler,
   mockLSHandler,
   mockYdocProvider,
   pendingVisualizationRequests,
   replaceMockServerSession,
-  resetMockYdocServer,
-  restoreMockCallSamples,
   updateVisualizationData,
 } from './lsHandler'
 import { HISTORY_ROUTES } from './versioning/historyRoutes'
@@ -139,16 +135,6 @@ export interface MockLocalApi extends Awaited<ReturnType<typeof mockLocalApi>> {
 
 /** Add route handlers for the mock API to a page. */
 export async function mockLocalApi(page: Page) {
-  // Drop any preprocessor overrides set by an earlier test in the same
-  // worker. Widget configurations are intentionally *not* reset here because
-  // some test describes rely on their own `beforeEach` hook to
-  // `clearMockWidgetConfigurations()` before the fixture runs; resetting to
-  // the initial set here would undo that.
-  clearPreprocessorOverrides()
-  clearMockExecutionContexts()
-  restoreMockCallSamples()
-  resetMockYdocServer()
-
   const fileSystem = new Map<string, FileSystemEntryWithData>()
   const openProjects = new Map<UUID, ProjectState>()
   /** The Recent list, newest first, as the shim's `recent.json` keeps it. */
