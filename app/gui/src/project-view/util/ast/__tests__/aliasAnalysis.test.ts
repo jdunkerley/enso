@@ -287,6 +287,20 @@ test(
     u = »5,a« + »6,b«`),
 )
 
+test(
+  'A default of a backslash lambda does not see its own parameter',
+  runTestCase(`main =
+    «1,x» = 1
+    z = \\(«3,x» = »1,x«) -> »3,x«`),
+)
+
+test(
+  'A default of a function does not see its own parameter',
+  runTestCase(`main =
+    «1,x» = 1
+    «2,helper» («3,x» = »1,x«) = »3,x«`),
+)
+
 test('Plain symbol usage', runTestCase('»1,x«'))
 
 test(

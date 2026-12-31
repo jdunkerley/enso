@@ -68,3 +68,33 @@ test("A function's parameter is not visible in the default of an earlier one", (
   expect(nameResolvesTo(inDefault, outer!, bindingsOf('step'))).toBe(true)
   expect(nameResolvesTo(inBody!, outer!, bindingsOf('step'))).toBe(false)
 })
+
+/**
+ * Whether an outer `step`, written at the `at`th `step` of the code (the binding it is first) and in
+ * the body (at `other`), still means the outer one.
+ */
+function outerStepMeant(line: string, at: number) {
+  const { identifiers, bindingsOf } = mainOf(`main =\n    step = 1\n    ${line}`)
+  const [outer] = bindingsOf('step')
+  const [inBody] = identifiers('other')
+  const meant = (place: Ast.Ast) => nameResolvesTo(place, outer!, bindingsOf('step'))
+  return { inDefault: meant(identifiers('step')[at]!), inBody: meant(inBody!) }
+}
+
+test.each([
+  ['a function’s own default', 'helper (step = step) = step.foo other\n    helper', 2],
+  ['a backslash lambda’s own default', 'f = \\(step = step) -> step.foo other', 2],
+  ['an earlier default of a backslash lambda', 'f = \\(n = step) (step = 0) -> n.foo other', 1],
+  ['the own default of a typed parameter', 'f = \\(step:Integer = step) -> step.foo other', 2],
+])('%s does not see the parameter, and the body does', (_, line, at) => {
+  expect(outerStepMeant(line, at)).toEqual({ inDefault: true, inBody: false })
+})
+
+test.each([
+  ['an operator lambda', 'f = step -> step.foo other'],
+  ['a `case` arm', 'f = case 1 of\n        step -> step.foo other'],
+  ['a function’s bare parameter', 'helper step = step.foo other\n    helper'],
+  ['a backslash lambda’s bare parameter', 'f = \\step -> step.foo other'],
+])('the parameter of %s hides the outer value in its body', (_, line) => {
+  expect(outerStepMeant(line, 0).inBody).toBe(false)
+})

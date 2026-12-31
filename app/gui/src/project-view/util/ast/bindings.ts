@@ -122,7 +122,7 @@ const LAMBDA_OPERATOR = '->'
 /**
  * Where a binding's name is visible: the whole of `ast`, or only the children of `ast` in `arm`: for
  * a binding in a `case` arm, the arm's pattern and expression (the AST gives an arm no node of its
- * own); for a function's argument, everything from it on.
+ * own); for a parameter of a function or backslash lambda, everything after it but its own default.
  */
 export interface BindingScope {
   ast: Ast.Ast
@@ -132,8 +132,8 @@ export interface BindingScope {
 /**
  * Where a binding's name is visible (see {@link BindingScope}): the block of the assignment it is
  * (in) the pattern of, the lambda it is (in) the parameter of, the function it is an argument of
- * (from that argument on: not in the defaults of the ones before it), the block a function it names
- * is defined in, or the `case` arm whose pattern it is in. A binding
+ * (for a function or a backslash lambda, after the parameter: not in its own default nor in those
+ * before it), the block a function it names is defined in, or the `case` arm whose pattern it is in. A binding
  * the pattern of a block's line is visible in the whole block, before its line too. Undefined for a
  * binding in none of these.
  */
@@ -148,10 +148,22 @@ export function bindingScope(binding: Ast.Ast): BindingScope | undefined {
       const opr = parent.operator
       if (opr.ok && opr.value.code() === LAMBDA_OPERATOR) return { ast: parent }
     }
-    if (parent instanceof Ast.Generic) return { ast: parent, arm: caseArmOf(parent, child) }
+    if (parent instanceof Ast.Generic) {
+      const arm =
+        isBackslashLambda(parent) ?
+          childrenFrom(parent, child, lambdaDefaultOf(parent, child))
+        : caseArmOf(parent, child)
+      return { ast: parent, arm }
+    }
     // A function's name is a binding of the block it is defined in; its arguments, of the function.
     if (parent instanceof Ast.FunctionDef) {
-      if (parent.name.id !== child.id) return { ast: parent, arm: childrenFrom(parent, child) }
+      if (parent.name.id !== child.id) {
+        const definition = parent.argumentDefinitions.find(
+          ({ pattern }) => pattern.node.id === child.id,
+        )
+        const ownDefault = definition?.defaultValue?.expression.node.id
+        return { ast: parent, arm: childrenFrom(parent, child, ownDefault) }
+      }
       const block = parent.parent()
       return block && { ast: block }
     }
@@ -159,10 +171,32 @@ export function bindingScope(binding: Ast.Ast): BindingScope | undefined {
   return undefined
 }
 
-/** The child nodes of `parent` from `child` on. */
-function childrenFrom(parent: Ast.Ast, child: Ast.Ast): Set<Ast.AstId> {
+/** The child nodes of `parent` from `child` on, without `except`. */
+function childrenFrom(parent: Ast.Ast, child: Ast.Ast, except?: Ast.AstId): Set<Ast.AstId> {
   const nodes = [...parent.children()].flatMap((part) => (Ast.isToken(part) ? [] : [part.id]))
-  return new Set(nodes.slice(nodes.indexOf(child.id)))
+  return new Set(nodes.slice(nodes.indexOf(child.id)).filter((id) => id !== except))
+}
+
+/** A `\x -> …` lambda, which has no AST class of its own. */
+function isBackslashLambda(ast: Ast.Ast): boolean {
+  const first = ast.children().next().value
+  return first != null && Ast.isToken(first) && first.code() === '\\'
+}
+
+/**
+ * The default of the parameter `pattern` of a backslash lambda, read off its tokens:
+ * `pattern [: type] [= default]`.
+ */
+function lambdaDefaultOf(lambda: Ast.Ast, pattern: Ast.Ast): Ast.AstId | undefined {
+  const parts = [...lambda.children()]
+  const tokenAt = (index: number) => {
+    const part = parts[index]
+    return part != null && Ast.isToken(part) ? part.code() : undefined
+  }
+  let index = parts.findIndex((part) => !Ast.isToken(part) && part.id === pattern.id) + 1
+  if (tokenAt(index) === ':') index += 2
+  const value = parts[index + 1]
+  return tokenAt(index) === '=' && value != null && !Ast.isToken(value) ? value.id : undefined
 }
 
 /**
