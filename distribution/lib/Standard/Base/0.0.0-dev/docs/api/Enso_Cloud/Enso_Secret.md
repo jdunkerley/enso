@@ -32,6 +32,7 @@
     - update_value self new_value:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
 - type Enso_Secret_Error
     - Access_Denied
+    - Damaged_Key
     - Locked
     - Not_Found resolved_path:Standard.Base.Any.Any
     - Wrong_Key

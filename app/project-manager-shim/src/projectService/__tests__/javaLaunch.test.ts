@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import {
   aotCreateArguments,
   javaCommand,
@@ -10,6 +11,8 @@ import {
   resolveJavaEngine,
   type JavaEngine,
 } from '../javaLaunch.js'
+
+allowForRealIo()
 
 const JAVA = process.platform === 'win32' ? 'java.exe' : 'java'
 const FIXED = [

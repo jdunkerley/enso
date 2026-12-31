@@ -121,6 +121,17 @@ const SECRETS_BLOCKED_BY_PROJECTS = {
   reset: 'Close open projects to reset your secrets.',
 } as const
 
+/**
+ * Whether `error` is main refusing `secrets.reset` because the keychain holds another key now; it
+ * mirrors `RESET_BLOCKED_BY_CHANGED_KEY` in `app/electron-client/src/secretsKey.ts`.
+ */
+export function isSecretsKeyChanged(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.endsWith('The key in your keychain has changed, so nothing was reset.')
+  )
+}
+
 /** Whether `error` is main refusing `secrets[action]` because a project is running. */
 export function isSecretsBlockedByProjects(
   error: unknown,

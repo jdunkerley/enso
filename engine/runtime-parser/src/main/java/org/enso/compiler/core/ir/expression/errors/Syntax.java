@@ -109,6 +109,12 @@ public final class Syntax extends SyntaxErrorGen {
             "A parameter label in a function type must be a variable name, such as `item` or"
                 + " `_item`, not a name that starts with an upper-case letter");
 
+    /** {@code ~(x : Any) -> Any}: the ascription is not all there is between the brackets. */
+    public static final InvalidParameterLabel NOT_A_NAME =
+        new InvalidParameterLabel(
+            "A labelled parameter of a function type is written `(name : Type)`, with nothing"
+                + " around it");
+
     /** {@code Integer -> (x : Integer)}. */
     public static final InvalidParameterLabel NOT_A_PARAMETER =
         new InvalidParameterLabel("Only the parameters of a function type can be labelled");

@@ -68,6 +68,7 @@ final class LocalSecretStore {
           .withObjectIndenter(new DefaultIndenter("  ", "\n"))
           .withArrayIndenter(new DefaultIndenter("  ", "\n"));
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final Pattern KEY_TEXT = Pattern.compile("([A-Za-z0-9_-]*)={0,2}");
 
   private final Path file;
   private final Supplier<byte[]> keySource;
@@ -172,10 +173,31 @@ final class LocalSecretStore {
         });
   }
 
-  static byte[] decodeKey(String base64url) {
+  /* Note [What Counts As A Key]
+   * ===========================
+   * The app and the engine read the same keychain item and ENSO_SECRETS_KEY, and each decides
+   * whether the text is a key: one rule for both, or one calls damaged what the other uses. Around
+   * the key there may be whitespace (as JavaScript knows it, a byte order mark and a non-breaking
+   * space included) and control characters up to U+0020. The key is base64url with up to two `=`,
+   * and 32 bytes. The app's `decodeKey` follows the same rule, and
+   * test/fixtures/local-secrets/key-texts.json holds both to it. */
+  static byte[] decodeKey(String text) {
+    int start = 0;
+    int end = text.length();
+    while (start < end && isAroundKey(text.charAt(start))) {
+      start++;
+    }
+    while (end > start && isAroundKey(text.charAt(end - 1))) {
+      end--;
+    }
+    var matcher = KEY_TEXT.matcher(text.substring(start, end));
+    if (!matcher.matches()) {
+      throw new IllegalArgumentException("The secrets key is not valid base64url.");
+    }
     byte[] bytes;
     try {
-      bytes = Base64.getUrlDecoder().decode(base64url.trim());
+      // Without the padding: the decoder takes only the exact number of `=`.
+      bytes = Base64.getUrlDecoder().decode(matcher.group(1));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException("The secrets key is not valid base64url.");
     }
@@ -183,6 +205,20 @@ final class LocalSecretStore {
       throw new IllegalArgumentException("The secrets key must be 32 bytes.");
     }
     return bytes;
+  }
+
+  private static boolean isAroundKey(char c) {
+    // Control characters and the space, then the other characters of JavaScript's `\s`.
+    return c <= ' '
+        || c == 0x00a0
+        || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202f
+        || c == 0x205f
+        || c == 0x3000
+        || c == 0xfeff;
   }
 
   static String encodeKey(byte[] key) {

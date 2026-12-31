@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import type { EngineLogChannel } from '../../engineLogs/channel.js'
 import { EngineLogHub } from '../../engineLogs/hub.js'
 import {
@@ -18,6 +19,8 @@ import {
   type EventStreamRequest,
   type EventStreamResponse,
 } from '../engineLogs.js'
+
+allowForRealIo()
 
 class FakeRequest extends EventEmitter implements EventStreamRequest {
   destroyed = false

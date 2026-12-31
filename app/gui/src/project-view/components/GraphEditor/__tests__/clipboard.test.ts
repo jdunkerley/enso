@@ -1,6 +1,7 @@
 import type { Node, NodeId } from '$/providers/openedProjects/graph'
 import testCases from '@/components/GraphEditor/__tests__/clipboardTestCases.json' with { type: 'json' }
 import {
+  clipboardNodeData,
   copiedNodeMetadata,
   isSpreadsheetTsv,
   nodesFromClipboardContent,
@@ -12,7 +13,7 @@ import { Vec2 } from '@/util/data/vec2'
 import { Blob } from 'node:buffer'
 import { expect, test } from 'vitest'
 import { assertDefined } from 'ydoc-shared/util/assert'
-import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
+import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
 
 class MockClipboardItem {
   readonly types: ReadonlyArray<string>
@@ -151,4 +152,22 @@ test('a copied line of a function frame carries where it is drawn, not its place
     { x: 300, y: 400 },
     { x: 350, y: 480 },
   ])
+})
+
+test('a copy does not carry where the user put the node among others, nor does a paste', async () => {
+  const position = {
+    x: 0,
+    y: 202,
+    h: 60,
+    home: true as const,
+    contacts: [{ id: 'p' as ExternalId, gap: 10 }],
+    earlier: { x: 0, y: 52 },
+  }
+  expect(copiedNodeMetadata({ position })).toEqual({ position: { x: 0, y: 202, h: 60 } })
+  expect(position.contacts).toHaveLength(1)
+  // What another version of the IDE put on the clipboard.
+  const displaced = { home: { x: 0, y: 52 }, at: { x: 0, y: 202 }, by: [] }
+  const written = clipboardNodeData([{ expression: 'a', metadata: { position, displaced } }])
+  const pasted = await nodesFromClipboardContent([clipboardItemFromTypes(written)])
+  expect(pasted).toEqual([{ expression: 'a', metadata: { position: { x: 0, y: 202, h: 60 } } }])
 })
