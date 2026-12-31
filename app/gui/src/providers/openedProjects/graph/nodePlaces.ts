@@ -34,8 +34,13 @@ export interface PlacesNode {
   home: SavedPosition | undefined
   /** Where an old layout pushed it from. */
   displaced: DeepReadonly<NodeDisplacementMetadata> | undefined
-  /** Its measured size with nothing open on it, without what only selecting it adds. */
+  /**
+   * Its measured size with nothing open on it, without what only selecting it adds. With its arguments
+   * in rows: its first line, as wide as the whole node on one line.
+   */
   bare: Vec2 | undefined
+  /** Its measured size while its arguments are in rows: what is open on it hangs below that. */
+  rows?: Vec2 | undefined
   vis: Opt<VisualizationMetadata>
   /** The extent of its open function frame (`frames.frameExtent`), without the drafts of a drag. */
   frame: Vec2 | undefined
@@ -43,6 +48,10 @@ export interface PlacesNode {
   draftFrame?: Vec2 | undefined
   /** Whether all that its size depends on is measured. */
   isMeasured: boolean
+  /** Whether its arguments are in rows, also when it is not measured. */
+  inRows?: boolean
+  /** Whether the user is changing its rows: a smaller size counts at once. */
+  isChanging?: boolean
   /** The sizes saved when it was last measured. Read only while it is not. */
   cached?: CachedSizes | undefined
   /** Never pushed: an input node. */
@@ -58,6 +67,10 @@ export interface PlacesNode {
 export interface PlacesChange {
   vis?: Opt<VisualizationMetadata>
   frame?: Vec2 | undefined
+  /** Its size in rows; `undefined`: on one line. */
+  rows?: Vec2 | undefined
+  /** It is going to have another size, which is not known yet. */
+  resizes?: boolean
   /** Its new left edge, as drawn: the left handle of a visualization. It is not moved by hand. */
   left?: number | undefined
 }
@@ -89,45 +102,56 @@ function sizeOf(
   bare: Point | undefined,
   vis: Opt<VisualizationMetadata>,
   frame: Vec2 | undefined,
+  rows?: Vec2 | undefined,
 ): Size {
   if (!bare) return UNMEASURED
-  const box = nodeBox(Vec2.Zero, Vec2.FromXY(bare), vis, frame)
+  // (A frame hangs from one line: a node has no rows with it.)
+  const box = nodeBox(Vec2.Zero, rows && !frame ? rows : Vec2.FromXY(bare), vis, frame)
   return {
     bare,
     size: { x: box.right - box.left, y: box.bottom - box.top },
-    open: vis?.visible === true || frame != null,
+    open: vis?.visible === true || frame != null || rows != null,
   }
 }
 
 /** The size as it was saved, for a node that is not measured; `undefined` when it does not say. */
-function savedSizeOf({ bare: measured, cached, vis, frame }: PlacesNode): Size | undefined {
+function savedSizeOf({ bare: measured, cached, vis, frame, inRows }: PlacesNode): Size | undefined {
   if (!cached?.bareSize) return undefined
   const bare = measured ?? pointOfSize(cached.bareSize)
   // The size of a visualization is in its own metadata, which another client may have changed since.
-  if (!frame) return sizeOf(bare, vis, undefined)
+  if (!frame && !inRows) return sizeOf(bare, vis, undefined)
   return cached.openSize && { bare, size: pointOfSize(cached.openSize), open: true }
 }
 const pointOfSize = ({ width, height }: CachedSize): Point => ({ x: width, y: height })
 
 /**
  * In whole pixels. A size that the file format does not accept is left out. The open size is saved with
- * a frame only: what follows from the bare size and the metadata is worked out ({@link savedSizeOf}).
+ * a frame or rows only: what follows from the bare size and the metadata is worked out
+ * ({@link savedSizeOf}).
  */
-function sizesToSave({ bare, size }: Size, hasFrame: boolean): CachedSizes {
+function sizesToSave({ bare, size }: Size, withOpenSize: boolean): CachedSizes {
   const cachedSize = ({ x, y }: Point) => ({ width: Math.round(x), height: Math.round(y) })
-  const sizes = { bareSize: cachedSize(bare), ...(hasFrame ? { openSize: cachedSize(size) } : {}) }
+  const sizes = {
+    bareSize: cachedSize(bare),
+    ...(withOpenSize ? { openSize: cachedSize(size) } : {}),
+  }
   return sanitizeCachedAppearance(sizes) ?? {}
 }
 
 /** Whether the change leaves the node's size as it is. */
-function isSameChange({ vis, frame }: PlacesNode, change: PlacesChange): boolean {
-  const [newVis, newFrame] = [
+function isSameChange({ vis, frame, rows }: PlacesNode, change: PlacesChange): boolean {
+  if (change.resizes) return false
+  const [newVis, newFrame, newRows] = [
     'vis' in change ? change.vis : vis,
     'frame' in change ? change.frame : frame,
+    'rows' in change ? change.rows : rows,
   ]
+  const isSameSize = (a: Vec2 | undefined, b: Vec2 | undefined) => a?.x === b?.x && a?.y === b?.y
   const sizeOf = (vis: Opt<VisualizationMetadata>) => (vis?.visible ? [vis.width, vis.height] : '')
   return (
-    `${sizeOf(vis)}` === `${sizeOf(newVis)}` && frame?.x === newFrame?.x && frame?.y === newFrame?.y
+    `${sizeOf(vis)}` === `${sizeOf(newVis)}` &&
+    isSameSize(frame, newFrame) &&
+    isSameSize(rows, newRows)
   )
 }
 
@@ -140,6 +164,11 @@ const larger = (a: Point, b: Point = a) => ({ x: Math.max(a.x, b.x), y: Math.max
 export function useNodePlaces(
   nodesNow: () => Iterable<PlacesNode>,
   draw: (places: ReadonlyMap<NodeId, Vec2>) => void,
+  /**
+   * Whether nodes may still get the sizes they were saved with, as the engine answers, though all were
+   * measured first at `measuredAt`.
+   */
+  isArriving: (measuredAt: number) => boolean = () => false,
 ) {
   const input = computed(() => [...nodesNow()])
 
@@ -162,7 +191,7 @@ export function useNodePlaces(
     const now = Date.now()
     let next = Infinity
     for (const node of input.value) {
-      const { id, bare, vis, frame, isMeasured, savedSize } = node
+      const { id, bare, vis, frame, rows, isMeasured, isChanging, savedSize } = node
       const last = used.get(id)
       // Not measured (any more, when it was away): as it was last.
       if (!isMeasured && last?.savedSize === savedSize && isKnown(last)) continue
@@ -173,10 +202,11 @@ export function useNodePlaces(
       }
       const old = isMeasured && last?.isCached ? undefined : last
       const isSaved = old?.savedSize === savedSize
-      const size = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame)
+      const size = sizeOf(bare ?? (old && isKnown(old) ? old.bare : undefined), vis, frame, rows)
       const largest = { bare: larger(size.bare, old?.bare), size: larger(size.size, old?.size) }
       const isSmaller = !isSame(largest.bare, size.bare) || !isSame(largest.size, size.size)
-      const shrinkAt = isSaved && isSmaller ? (old.shrinkAt ?? now + SHRINK_SETTLE_MS) : undefined
+      const shrinkAt =
+        isSaved && isSmaller && !isChanging ? (old.shrinkAt ?? now + SHRINK_SETTLE_MS) : undefined
       const waits = shrinkAt != null && now < shrinkAt
       if (waits) next = Math.min(next, shrinkAt)
       used.set(id, {
@@ -201,6 +231,8 @@ export function useNodePlaces(
         open: ReadonlySet<string>
         sizes: string
         isComplete: boolean
+        /** When all were measured first. */
+        measuredAt: number
         places: ReadonlyMap<string, NodePlace>
       }
     | undefined
@@ -212,7 +244,8 @@ export function useNodePlaces(
    * The homes of the unmarked nodes. They are kept while the same is saved of these, and the same is
    * open. When sizes change, they are found again only as long as the graph looks as it was saved, so
    * that they fit the sizes it is then left with; once something has been pushed since, finding them
-   * again would make it jump back.
+   * again would make it jump back. While nodes arrive (`isArriving`) nothing has been: they grow into
+   * the sizes they were saved with.
    */
   function solve(nodes: readonly PlacesNode[]): ReadonlyMap<string, NodePlace> {
     const unmarked = nodes.filter(isUnmarked)
@@ -222,18 +255,23 @@ export function useNodePlaces(
     )
     const old = solution
     // (A node that is deleted takes nothing with it.)
+    const isSameSaved =
+      old != null && unmarked.every((node) => old.saved.get(node.id) === savedOf(node))
+    const measuredAt = isSameSaved && old.isComplete ? old.measuredAt : Date.now()
     const isKept =
-      old != null &&
+      isSameSaved &&
       (old.isComplete || !isComplete) &&
-      unmarked.every((node) => old.saved.get(node.id) === savedOf(node)) &&
       nodes.every(({ id, home }) => !home || used.get(id)!.open === old.open.has(id))
-    if (isKept && (old.sizes === sizes || !looksAsSaved(nodes, old.places))) return old.places
+    const isFor = () =>
+      old!.sizes === sizes || (!isArriving(measuredAt) && !looksAsSaved(nodes, old!.places))
+    if (isKept && isFor()) return old.places
     const places = solveSavedPicture(nodes.map(savedNode))
     solution = {
       saved: new Map(unmarked.map((node) => [node.id, savedOf(node)])),
       open: new Set(nodes.filter(({ id }) => used.get(id)!.open).map(({ id }) => id)),
       sizes,
       isComplete,
+      measuredAt,
       places,
     }
     return places
@@ -293,16 +331,15 @@ export function useNodePlaces(
   const sizes = shallowRef<ReadonlyMap<NodeId, CachedSizes>>()
 
   function sizesOf(nodes: readonly PlacedNode[], places: ReadonlyMap<string, Point>) {
-    const withFrame = new Set(
-      input.value.filter(({ frame }) => frame).map(({ id }) => id as string),
-    )
+    const hasOpenSize = ({ frame, rows }: PlacesNode) => frame != null || rows != null
+    const withOpenSize = new Set(input.value.filter(hasOpenSize).map(({ id }) => id as string))
     return new Map(
       nodes.map((node): [NodeId, CachedSizes] => {
         const isPushed = !isSamePlace(places.get(node.id), node.home)
         return [
           node.id as NodeId,
           node.open || isPushed ?
-            sizesToSave(used.get(node.id as NodeId)!, withFrame.has(node.id))
+            sizesToSave(used.get(node.id as NodeId)!, withOpenSize.has(node.id))
           : {},
         ]
       }),
@@ -316,7 +353,7 @@ export function useNodePlaces(
   const areSizesKnown = computed(() => {
     const placed = input.value.filter(({ home }) => home)
     return (
-      !placed.some(({ vis, frame }) => vis?.visible || frame) ||
+      !placed.some(({ vis, frame, inRows }) => vis?.visible || frame || inRows) ||
       placed.every((node) => node.isMeasured || savedSizeOf(node) != null)
     )
   })
@@ -361,11 +398,12 @@ export function useNodePlaces(
       if (removed?.has(id)) return []
       const change = changed?.get(id)
       if (!change) return [node]
-      const { vis, frame } = nodes.get(id)!
+      const { vis, frame, rows } = nodes.get(id)!
       const now = sizeOf(
         isKnown(node) ? node.bare : undefined,
         'vis' in change ? change.vis : vis,
         'frame' in change ? change.frame : frame,
+        'rows' in change ? change.rows : rows,
       )
       const by = change.left != null ? change.left - drawn.get(id)!.x : 0
       if (by === 0) return [{ ...node, ...now }]

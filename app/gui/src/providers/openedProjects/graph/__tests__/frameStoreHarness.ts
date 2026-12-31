@@ -35,6 +35,21 @@ const pointer: MethodPointer = {
 }
 
 /**
+ * Today's file, yesterday's layout: pushes are saved, as they were before a saved position was a
+ * node's home. The app does not use it any more; it goes with step 10 of
+ * `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. Its tests have twins in
+ * `homes*.test.ts`.
+ */
+export const SAVED_PUSHES = { savesHomes: false }
+
+/** The saved position without its mark as a home (`home: true`), to compare the place. */
+export function withoutMark<T extends { home?: unknown }>(position: T | undefined) {
+  if (!position) return undefined
+  const { home: _, ...place } = position
+  return place
+}
+
+/**
  * A real graph store over `code`, with the project and module stores faked: the edits run directly
  * on the parsed module. A test helper for store functions that need an open function frame.
  */

@@ -181,17 +181,18 @@ function applyMockOpenFrames(mod: Ast.MutableModule) {
 
 /**
  * What the project's metadata holds for the nodes of the mock project, as `binding`: where a node
- * is, whether its arguments are in rows, the height the user gave it, and which of its nested calls
- * (by their code) are open. As with {@link setMockOpenFrames}, it is set once the code is read.
+ * is, whether its arguments are in rows, the height the user gave it, which of its nested calls
+ * (by their code) are open, and the sizes it had. As with {@link setMockOpenFrames}, it is set once the code is read.
  */
 let mockNodeStates: MockNodeState[] = []
 export interface MockNodeState {
   binding: string
   /** For a line of a function frame, its place in the frame, marked as one. */
-  position?: { x: number; y: number; inFrame?: true }
+  position?: { x: number; y: number; inFrame?: true; home?: true }
   argumentRows?: boolean
   height?: number
   openCalls?: string[]
+  sizes?: Pick<Ast.CachedAppearance, 'bareSize' | 'openSize'>
 }
 
 /** Give the nodes of the mock project this saved state when it loads, until restored. */
@@ -208,11 +209,12 @@ function applyMockNodeStates(mod: Ast.MutableModule) {
     const state = ast instanceof Ast.Assignment ? byBinding.get(ast.pattern.code()) : undefined
     if (state && ast instanceof Ast.Assignment) lines.push([ast.expression.id, state])
   })
-  for (const [id, { position, argumentRows, height, openCalls }] of lines) {
+  for (const [id, { position, argumentRows, height, openCalls, sizes }] of lines) {
     const expression = mod.get(id)
     const metadata = expression.mutableNodeMetadata()
     if (position) metadata.set('position', { ...position, ...(height ? { h: height } : {}) })
     if (argumentRows) metadata.set('argumentRows', true)
+    if (sizes) metadata.set('cachedAppearance', sizes)
     Ast.visitRecursive(expression, (ast) => {
       if (openCalls?.includes(ast.code()) && ast instanceof Ast.App)
         mod.get(ast.id).setWidgetMetadata('ArgumentRows', { open: true })

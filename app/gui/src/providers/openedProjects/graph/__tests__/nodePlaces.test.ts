@@ -16,6 +16,9 @@ const ROW = new Vec2(100, 32)
 const VIS = { identifier: null, visible: true, width: 200, height: 150 }
 const id = (name: string) => name as NodeId
 
+let arriving = false
+afterEach(() => void (arriving = false))
+
 function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
   const nodes = shallowReactive(
     new Map(
@@ -41,7 +44,13 @@ function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
   })
   const scope = effectScope()
   onTestFinished(() => scope.stop())
-  const layout = scope.run(() => useNodePlaces(() => nodes.values(), draw))!
+  const layout = scope.run(() =>
+    useNodePlaces(
+      () => nodes.values(),
+      draw,
+      () => arriving,
+    ),
+  )!
   const update = async (name: string, change: Partial<PlacesNode>) => {
     nodes.set(id(name), { ...nodes.get(id(name))!, ...change })
     await nextTick()
@@ -204,6 +213,19 @@ test('a line added, or an old node deleted, while something has grown: nothing j
   expect(y('b')).toBe(220)
   const homes = edit({ moved: new Map([[id('typed'), new Vec2(910, 0)]]) })
   expect(homes.get(id('b'))).toMatchObject({ home: { x: 0, y: 70 } })
+})
+
+test('a graph that grows into the sizes it was saved with, as the engine answers, stays as it was', async () => {
+  arriving = true
+  const { update, y } = setup({ ...OLD[0]!, vis: undefined, frame: new Vec2(200, 60) }, OLD[1]!)
+  for (const height of [90, 120, 182, 200]) {
+    await update('a', { frame: new Vec2(200, height) })
+    expect(y('b')).toBe(214)
+  }
+  // What grows after that pushes, and keeps the gap that was saved.
+  arriving = false
+  await update('a', { frame: new Vec2(200, 300) })
+  expect(y('b')).toBe(314)
 })
 
 test('two clients that measured in another order write homes that draw what each shows', async () => {

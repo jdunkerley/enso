@@ -1297,7 +1297,11 @@ test('a resized line re-indented out of a frame keeps its height when the normal
   const node = store.db.nodeIdToNode.get(gross)!
   expect(node.position.equals(Vec2.Infinity)).toBe(false)
   // Only the place is not carried across blocks: the height stays.
-  expect(metadataOf('grossExpr').get('position')).toEqual({ ...node.position.xy(), h: 70 })
+  expect(metadataOf('grossExpr').get('position')).toEqual({
+    ...node.position.xy(),
+    h: 70,
+    home: true,
+  })
   expect(node.height).toBe(70)
 })
 
@@ -1645,9 +1649,9 @@ test('a place in a frame survives saving and opening again, and still means noth
   const gross = ctx.nodeId('grossExpr')
   ctx.store.setNodePositions([[gross, ctx.origin().add(new Vec2(250, 120))]])
   await nextTick()
-  // The file form of the host (a node of the method) is as it always was.
+  // The host, a node of the method, is at home.
   expect(JSON.stringify(nodeMetadataToFile(ctx.metadataOf('host'))?.position)).toBe(
-    '{"vector":[100,-50]}',
+    '{"vector":[100,-50],"home":true}',
   )
   expect(nodeMetadataToFile(ctx.metadataOf('grossExpr'))?.position).toEqual({
     vector: [250, -120],

@@ -73,6 +73,9 @@ export function setupHomes(
   // As the app's (`module.ts`): a change with no origin is the user's too.
   undo.trackedOrigins.add(null)
   const bodySize = { a: ROW, c: ROW }
+  /** What `b` measures while its arguments are in rows. */
+  const rowsSize = { b: new Vec2(200, 120) }
+  for (const name of ['b', 'n'] as const) store.nodeShowsArguments.add(nodeId(name))
   for (const name of HOMES_NODES) store.nodeBareSizes.set(nodeId(name), ROW)
   for (const host of ['a', 'c'] as const)
     store.setFrameInputPlace(nodeId(host), 0, { x: 40, width: 48 })
@@ -94,6 +97,12 @@ export function setupHomes(
       const body = nodeId(`${host}Body`)
       if (isOpen(host)) store.nodeBareSizes.set(body, bodySize[host])
       else store.nodeBareSizes.delete(body)
+    }
+    // (It is only there to be measured while it is in the graph.)
+    const [b, inRows] = [nodeId('b'), store.drawsInRows(nodeId('b'))]
+    if (store.db.isNodeId(b) && (inRows || store.nodeMeasuredInRows.get(b))) {
+      store.nodeMeasuredInRows.set(b, inRows)
+      store.nodeBareSizes.set(b, inRows ? rowsSize.b : ROW)
     }
   }
   const settle = async (measured = true) => {
@@ -124,7 +133,10 @@ export function setupHomes(
         const [frameSize, vis] = [data?.get('frameSize'), data?.get('visualization')]
         return [
           name,
-          JSON.stringify({ position, displaced, open: frame?.open ?? false, frameSize, vis }),
+          JSON.stringify({
+            ...{ position, displaced, open: frame?.open ?? false, frameSize, vis },
+            rows: data?.get('argumentRows') === true,
+          }),
         ]
       }),
     )
@@ -134,14 +146,15 @@ export function setupHomes(
       const { vis, frame } = node(name)!
       const position = metadata(name)!.get('position')!
       const extent = frame?.open ? store.frameExtent(nodeId(name)) : undefined
-      const box = nodeBox(Vec2.Zero, ROW, vis, extent)
+      const rows = store.drawsInRows(nodeId(name)) && name === 'b' ? rowsSize.b : undefined
+      const box = nodeBox(Vec2.Zero, rows ?? ROW, vis, extent)
       return {
         id: nodeId(name) as string,
         home: { x: position.x, y: position.y },
         contacts: position.contacts,
         bare: ROW,
         size: { x: box.right, y: box.bottom },
-        open: vis?.visible === true || extent != null,
+        open: vis?.visible === true || extent != null || rows != null,
       }
     })
     const { places } = derivePushes(nodes)
@@ -167,6 +180,7 @@ export function setupHomes(
     module,
     undo,
     bodySize,
+    rowsSize,
     strayWrites,
     node,
     metadata,
@@ -183,6 +197,8 @@ export function setupHomes(
       step(() => store.setNodeFrame(nodeId(host), { open, call: 1 }), measured),
     show: (name: HomesNode, visible: boolean, height = 200) =>
       step(() => store.setNodeVisualization(nodeId(name), { visible, height })),
+    rows: (open: boolean, measured = true) =>
+      step(() => store.setArgumentRows([nodeId('b')], open), measured),
     move: (moves: Partial<Record<HomesNode, Vec2>>) =>
       step(() =>
         store.setNodePositions(

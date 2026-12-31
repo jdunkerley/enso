@@ -295,9 +295,9 @@ took 200 ms in this one.
 
 The function needs sizes, and they are known only after drawing. So the last
 bare size of each open or pushed node is saved with `cachedAppearance`, and the
-open size of a node with a function frame: derived data, off the undo stack,
-read only until the node is measured. The size of a visualization follows from
-the bare size and its own metadata.
+open size of a node with a function frame, or with its arguments in rows:
+derived data, off the undo stack, read only until the node is measured. The size
+of a visualization follows from the bare size and its own metadata.
 
 The saved view and the first fit wait until every node has a size, measured or
 cached. They do not wait when nothing is open, since then nothing is pushed, nor
@@ -362,6 +362,10 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   homes for its real size, while a frame that has grown since keeps what it
   pushed: solving again would take the saved places for the grown size, and the
   nodes would jump back under it.
+- While nodes arrive, growth is not a change since: rows and widgets fill in as
+  the engine answers, into the sizes they were saved with. So until the method
+  has run, and 5 seconds have passed since all was measured first, or until the
+  user edits the method, it is solved again for every change of size.
 - So two clients that measured in another order can hold different homes. Each
   writes homes that draw what it shows, and the first to write decides.
 - The first layout edit writes the solved values of all unmarked nodes, marked,
@@ -447,8 +451,10 @@ size (#879, #1029) needs the same care.
 3. **The switch:** the meaning of `position`, the derivation in the store, the
    solver, the old code removed. Closes #1003 and #1000.
 4. **The height set by hand** is saved and part of the open size. Closes #1029.
-5. **Argument rows (#879)** give their box as an open size. The "Making room"
-   part of that design is then to be shortened.
+5. **Argument rows (#879)** give their box as an open size. Their bare size is
+   the first line, as wide as the node was on one line, here or when it was
+   saved. (Done with the switch: the "Making room" part of that design no longer
+   holds.)
 
 #1020 is not merged. Its random test and store cases go into step 3.
 

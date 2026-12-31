@@ -179,7 +179,18 @@ test(
       for (let i = 0; i < 14; i++) {
         const host = pick<HomesHost>(['a', 'c'])
         const action = pick([
-          ...['toggle', 'toggle', 'move', 'move', 'show', 'resize', 'line', 'grow', 'pause'],
+          ...[
+            'toggle',
+            'toggle',
+            'move',
+            'move',
+            'show',
+            'rows',
+            'resize',
+            'line',
+            'grow',
+            'pause',
+          ],
           ...['undo', 'undo', 'undo', 'redo', 'redo'],
         ])
         log.push(`${action} ${host}`)
@@ -196,6 +207,7 @@ test(
             [name]: new Vec2(Math.round(x) + int(-far, far), Math.round(y) + int(-far, far)),
           })
         } else if (action === 'show') await ctx.show('b', ctx.node('b')!.vis?.visible !== true)
+        else if (action === 'rows') await ctx.rows(!store.isInRows(nodeId('b')), random() < 0.7)
         else if (action === 'resize' && isOpen(host)) {
           const { width, height } = store.openFrames.get(nodeId(host))!.layout.rect
           const size = { width: width + int(-100, 200), height: height + int(-100, 200) }
@@ -209,6 +221,7 @@ test(
           await ctx.step(() => store.setNodePositions([[line, to]]))
         } else if (action === 'grow') {
           ctx.bodySize[host] = new Vec2(pick([160, 520]), pick([32, 200, 400]))
+          ctx.rowsSize.b = new Vec2(pick([200, 520]), pick([88, 240]))
           await settle()
         } else if (action === 'pause') await check()
         if (

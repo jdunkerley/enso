@@ -2,7 +2,10 @@
  * @file A saved position that an undo removes: two clients wrote it at the same moment, one undoes,
  * and `Y.UndoManager` deletes its own value without restoring the one before it.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  setupFrameStore,
+  withoutMark,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
@@ -91,7 +94,7 @@ function twoClients(winner: 'here' | 'there' = 'here', unplaced: readonly Name[]
     here,
     module,
     host: nodeId('d'),
-    saved: (name: Name) => mod.tryGet(id(name))?.nodeMetadata.get('position'),
+    saved: (name: Name) => withoutMark(mod.tryGet(id(name))?.nodeMetadata.get('position')),
     node: (name: Name) => store.db.nodeIdToNode.get(nodeId(name)),
     moveHere: (name: Name, x: number, y: number) =>
       store.setNodePositions([[nodeId(name), new Vec2(x, y)]]),

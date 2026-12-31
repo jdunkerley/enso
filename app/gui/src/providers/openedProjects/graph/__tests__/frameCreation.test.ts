@@ -634,13 +634,13 @@ test('nodes created on the graph still go right of a taken place, and where the 
   creation.createNodes([{ placement: { type: 'source', node: prices }, expression: 'prices.sum' }])
   await nextTick()
   const hostRect = store.nodeRects.get(result)!
-  expect(positionOf(created[0]!)).toEqual({ x: hostRect.right + 40, y: 50 })
+  expect(positionOf(created[0]!)).toEqual({ x: hostRect.right + 40, y: 50, home: true })
   // A place given by the pointer is taken as it is, even on a node.
   creation.createNodes([
     { placement: { type: 'fixed', position: new Vec2(110, -20) }, expression: 'prices.length' },
   ])
   await nextTick()
-  expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20 })
+  expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20, home: true })
 })
 
 test('undoing a node made from the returned line takes the line’s name and the returned name back, and the graph follows', async () => {
