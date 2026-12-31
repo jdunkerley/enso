@@ -294,17 +294,32 @@ took 200 ms in this one.
 ## The first picture
 
 The function needs sizes, and they are known only after drawing. So the last
-bare size and open size of each open or pushed node are saved with
-`cachedAppearance`: derived data, off the undo stack, read only until the node
-is measured. The saved view and the first fit wait until every node has a size,
-measured or cached. With no cache, nodes can jump once when the sizes arrive. A
-client writes a size only when its **own** value has changed since it last
+bare size of each open or pushed node is saved with `cachedAppearance`, and the
+open size of a node with a function frame: derived data, off the undo stack,
+read only until the node is measured. The size of a visualization follows from
+the bare size and its own metadata.
+
+The saved view and the first fit wait until every node has a size, measured or
+cached. They do not wait when nothing is open, since then nothing is pushed, nor
+longer than 2.5 seconds, nor once the user moves the view: that one stays. With
+no cache, nodes can jump once when the sizes arrive.
+
+A client writes a size only when its **own** value has changed since it last
 computed it, as it does for the cached colour; so two clients that measure
-differently do not write in turn. Sizes are written once they have stayed the
-same for a second: nodes grow while their widgets fill in, and a project that is
-only opened must not change its file. None are written of a method that is still
-saved with places. A size goes when the node is neither open nor pushed. A
-frame's size is computed without its host's place (today `layoutOf` takes both).
+differently do not write in turn. A project that is only opened must not change
+its file, and its nodes grow while their widgets fill in and the engine answers.
+So sizes are written once the method has run, or the user has edited the layout,
+and once they have stayed the same for a second. The width that a node has only
+while it is selected does not count, for the layout either. None are written of
+a method that is still saved with places.
+
+A size goes when the node is neither open nor pushed. When the project is closed
+within that second, the last sizes are not written. A size can then stay on a
+closed node until it is open or pushed again. It does no harm: it is only read
+before the node is measured, and is its size on one line.
+
+A frame's size is computed without its host's place (today `layoutOf` takes
+both).
 
 ## Files
 

@@ -208,7 +208,7 @@ export interface CachedAppearance {
    * `savesHomes` only, which is off (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`).
    */
   bareSize?: CachedSize
-  /** The size of the node with what is open on it: its visualization, its function frame. */
+  /** The size of a node with its function frame open, and its visualization, if that is open too. */
   openSize?: CachedSize
 }
 
