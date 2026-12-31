@@ -45,6 +45,9 @@ object FileEvent {
   }
 }
 
+/** The file watcher lost events: any file may have changed. */
+case object FilesMayHaveChanged
+
 /** Type of a file event. */
 object FileEventKinds extends Enumeration {
 
@@ -64,6 +67,8 @@ object FileEventKinds extends Enumeration {
       case EventType.CREATE => Added
       case EventType.MODIFY => Modified
       case EventType.DELETE => Removed
+      // Not sent to clients (see `FilesMayHaveChanged`).
+      case EventType.OVERFLOW => Modified
     }
 
   implicit val genderDecoder: Decoder[FileEventKind] =

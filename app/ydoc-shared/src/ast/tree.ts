@@ -109,6 +109,21 @@ export function parentId(ast: Ast): AstId | undefined {
   return ast.fields.get('parent')
 }
 
+/** The largest gap that a contact can have: what a pushed node keeps from the one that pushes it. */
+export const MAX_CONTACT_GAP = 32
+
+/** Where the user put a node relative to another one: it can only make that one push it less. */
+export interface NodeContact {
+  /** The node that would push. */
+  readonly id: ExternalId
+  /** From 0 to {@link MAX_CONTACT_GAP}: that node keeps no larger gap. `null`: it does not push. */
+  readonly gap: number | null
+}
+
+/**
+ * Where the user put a node. All of it is one value, so that undo and other clients never combine
+ * the place of one move with the contacts of another.
+ */
 export interface NodePositionMetadata {
   x: number
   y: number
@@ -120,31 +135,58 @@ export interface NodePositionMetadata {
    * position for it.
    */
   inFrame?: true
+  /**
+   * The place is the node's home: where the user put it, not where it is drawn when others push it
+   * (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`). Nothing writes this,
+   * `contacts` or `earlier` yet.
+   */
+  home?: true
+  /** What was open around the node when it was put here. */
+  contacts?: readonly NodeContact[]
+  /** The home it had before it was settled where it was drawn, to go back to. */
+  earlier?: { readonly x: number; readonly y: number }
 }
-/** A position with an absent height and frame marker left out, not written as keys. */
+
+/** A position whose absent parts may be given as `undefined`. */
+type LoosePosition = {
+  readonly [K in keyof NodePositionMetadata]: NodePositionMetadata[K] | undefined
+} & { readonly x: number; readonly y: number }
+
+/** A position with its absent parts (and a height of 0, and no contacts) left out, not written as keys. */
 export function normalizePosition(
-  position:
-    | NodePositionMetadata
-    | (Omit<NodePositionMetadata, 'h' | 'inFrame'> & {
-        h?: number | undefined
-        inFrame?: true | undefined
-      }),
+  position: Readonly<NodePositionMetadata> | LoosePosition,
 ): NodePositionMetadata {
-  const { x, y, h, inFrame } = position
+  const { x, y, h, inFrame, home, contacts, earlier } = position
   return {
     x,
     y,
     ...(h ? { h } : {}),
     ...(inFrame ? { inFrame } : {}),
+    ...(home ? { home } : {}),
+    ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
+    ...(earlier ? { earlier: { x: earlier.x, y: earlier.y } } : {}),
   }
 }
 
-/** Whether two saved positions are the same: place, height and frame marker. */
+/** Whether two saved positions are the same in every part. */
 export function positionEquals(
   a: DeepReadonly<NodePositionMetadata> | undefined,
   b: DeepReadonly<NodePositionMetadata> | undefined,
 ): boolean {
-  return a?.x === b?.x && a?.y === b?.y && a?.h === b?.h && a?.inFrame === b?.inFrame
+  return (
+    a?.x === b?.x &&
+    a?.y === b?.y &&
+    a?.h === b?.h &&
+    a?.inFrame === b?.inFrame &&
+    a?.home === b?.home &&
+    a?.earlier?.x === b?.earlier?.x &&
+    a?.earlier?.y === b?.earlier?.y &&
+    contactsEqual(a?.contacts, b?.contacts)
+  )
+}
+
+function contactsEqual(a: readonly NodeContact[] = [], b: readonly NodeContact[] = []): boolean {
+  return a.length === b.length && a.every(({ id, gap }, i) => id === b[i]!.id && gap === b[i]!.gap)
 }
 /** @internal */
 export interface MetadataFields {
@@ -160,7 +202,24 @@ export interface CachedAppearance {
   color?: string
   /** An icon name. */
   icon?: string
+  /**
+   * The size of the node with nothing open on it, in whole scene px, for the layout of the graph
+   * until the node is measured. Nothing writes this or `openSize` yet
+   * (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`).
+   */
+  bareSize?: CachedSize
+  /** The size of the node with what is open on it: its visualization, its function frame. */
+  openSize?: CachedSize
 }
+
+export interface CachedSize {
+  readonly width: number
+  readonly height: number
+}
+
+/** The largest width or height a {@link CachedSize} is read with: a larger one is malformed. */
+export const MAX_CACHED_SIDE = 20000
+
 /**
  * Where a node was before a neighbour's size change pushed it, and what is pushing it. See
  * `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
@@ -195,6 +254,8 @@ export interface NodeMetadataFields {
    * frame is the larger of this and the size that fits its content. Undoable, like the open flag.
    */
   frameSize?: { width: number; height: number } | undefined
+  /** The node's arguments are drawn one per row. Absent: on one line. Not `displayMode`. */
+  argumentRows?: true | undefined
 }
 
 const nodeMetadataKeys = allKeys<NodeMetadataFields>({
@@ -207,6 +268,7 @@ const nodeMetadataKeys = allKeys<NodeMetadataFields>({
   frame: null,
   frameCall: null,
   frameSize: null,
+  argumentRows: null,
 })
 export type NodeMetadata = FixedMapView<NodeMetadataFields & MetadataFields>
 export type MutableNodeMetadata = FixedMap<NodeMetadataFields & MetadataFields>

@@ -27,6 +27,7 @@ const props = defineProps<{
   conditionalPorts: Set<Ast.AstId>
   showDetails: boolean
   expanded: boolean
+  argumentRows: boolean
 }>()
 
 const { module, graph } = useCurrentProject()
@@ -86,6 +87,7 @@ export const ICON_WIDTH = 16
     :conditionalPorts="conditionalPorts"
     :showDetails="showDetails"
     :expanded="expanded"
+    :argumentRows="argumentRows"
     :updateCallback="handleWidgetUpdates"
     @currentEditChanged="onCurrentEditChange"
   />

@@ -45,7 +45,9 @@ and links the required Graal/Truffle background reading.
 - **DSL `@Specialization`** — Read generated code before guessing. Subtle bugs
   hide in specialization-ordering and guard interactions.
 - **Safepoints.** Every iteration of a TCO loop and every non-inlined method
-  call should poll safepoints. See `runtime/ThreadManager.java`.
+  call should poll safepoints. See `runtime/ThreadManager.java`. A thread that
+  waits inside the context must let them pass, or it can hang the thread it
+  waits for (Note [Closing Lets Safepoints Pass] in `ThreadExecutors`).
 - **No `System.out.println`.** Use `TruffleLogger` in language code; the
   embedder configures sinks.
 - **Service lookup covers installed libraries, not only loaded ones.**
@@ -83,6 +85,11 @@ and links the required Graal/Truffle background reading.
 - **A library's bindings cache is read once per context**, by
   `TruffleCompilerContext.libraryBindings`, which import resolution and module
   loading share; see Note [One Bindings Cache Read Per Library].
+- **A cached module's `BindingsMap` is read once.** Other metadata of IR loaded
+  from a cache is deserialised again by every `MetadataStorage.get`; that one
+  entry is kept once read (`keepOnceRead`), because each new map converts all
+  its symbols again. See Note [A Cached Module's Bindings Map Is Read Once] in
+  `TruffleCompilerContext`.
 - **Some library failures are remembered, and only an import's are reported.**
   `DefaultPackageRepository` keeps a failed download, and a library the edition
   does not define (unless the project prefers local libraries), until

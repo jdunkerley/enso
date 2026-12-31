@@ -1,8 +1,11 @@
 import * as json from 'lib0/json'
+import { MAX_CACHED_SIDE, MAX_CONTACT_GAP } from 'ydoc-shared/ast'
 import { z } from 'zod'
 
 type Vector = z.infer<typeof vector>
 const vector = z.tuple([z.number(), z.number()])
+/** Whole, finite numbers: JSON can hold `1e309`, which is read as infinite. */
+const wholeVector = z.tuple([z.number().int(), z.number().int()])
 
 const visualizationProject = z.discriminatedUnion('project', [
   z.object({ project: z.literal('Builtin') }),
@@ -22,10 +25,23 @@ const visualizationMetadata = z
   })
   .passthrough()
 
-const cachedAppearance = z.object({
-  color: z.string().max(64).optional(),
-  icon: z.string().max(64).optional(),
-})
+const cachedSide = z.number().int().positive().max(MAX_CACHED_SIDE)
+/** A size in a cached appearance, as the file holds it. */
+export const cachedSize = z.object({ width: cachedSide, height: cachedSide })
+
+/** A malformed part of a cache drops only itself. */
+function cached<T extends z.ZodTypeAny>(part: T) {
+  return part.optional().catch(() => undefined)
+}
+
+const cachedAppearance = z
+  .object({
+    color: cached(z.string().max(64)),
+    icon: cached(z.string().max(64)),
+    bareSize: cached(cachedSize),
+    openSize: cached(cachedSize),
+  })
+  .transform((parts) => (Object.values(parts).some((part) => part != null) ? parts : undefined))
 
 const displaced = z.object({
   home: vector,
@@ -40,6 +56,11 @@ const displaced = z.object({
   under: z.array(z.string().uuid()).optional(),
 })
 
+const contact = z.object({
+  id: z.string().uuid(),
+  gap: z.number().int().min(0).max(MAX_CONTACT_GAP).nullable(),
+})
+
 export type NodeMetadata = z.infer<typeof nodeMetadata>
 const nodeMetadata = z
   .object({
@@ -52,6 +73,23 @@ const nodeMetadata = z
           .literal(true)
           .optional()
           .catch(() => undefined),
+        // The parts of a home (see `NodePositionMetadata`). A malformed one drops only itself, and
+        // of the contacts only the malformed ones are dropped.
+        home: z
+          .literal(true)
+          .optional()
+          .catch(() => undefined),
+        contacts: z
+          .array(z.unknown())
+          .transform((contacts) =>
+            contacts.flatMap((item) => {
+              const parsed = contact.safeParse(item)
+              return parsed.success ? [parsed.data] : []
+            }),
+          )
+          .optional()
+          .catch(() => undefined),
+        earlier: wholeVector.optional().catch(() => undefined),
       })
       .catch((ctx) => {
         printError(ctx)
@@ -78,6 +116,10 @@ const nodeMetadata = z
     frameSize: z
       // A scene-safe range: a size outside it is dropped, not laid out (it would push every neighbour).
       .object({ width: z.number().positive().max(20000), height: z.number().positive().max(20000) })
+      .optional()
+      .catch(() => undefined),
+    argumentRows: z
+      .literal(true)
       .optional()
       .catch(() => undefined),
   })

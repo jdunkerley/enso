@@ -4,10 +4,13 @@ import type * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import { LocalMetadata } from '../../localMetadata/index.js'
 import * as packageYaml from '../../localMetadata/packageYaml.js'
 import { handleFilesystemCommand } from '../filesystem.js'
+
+allowForRealIo()
 
 vi.mock('../../localMetadata/packageYaml.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../localMetadata/packageYaml.js')>()

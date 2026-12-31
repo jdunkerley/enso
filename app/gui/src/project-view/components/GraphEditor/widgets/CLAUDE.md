@@ -522,3 +522,23 @@ A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by
   makes it a node of its own. The drag and the edit are in `../popOut/` - see
   `../popOut/CLAUDE.md`. Inputs that handle `pointerdown` themselves (number,
   text, slider) do not start a pop out.
+
+## Arguments in rows
+
+A call in rows (see `project-view/CLAUDE.md`, "Arguments in rows") draws its
+head on the first line and each argument as a row: the name, then `.value`.
+
+- An argument's value is always in a `.value` wrapper (`WidgetArgumentName`), on
+  one line too. A selector for what follows a name goes through it
+  (`.name + .value > …`).
+- The arrow (`WidgetFunction/ArgumentRowsToggle.vue`) follows the ＋ on one line
+  and shows while the node is the only selected one (`showDetails`); that of a
+  nested call in a row always shows. In rows both always show: the arrow on the
+  call's own line, the ＋ on the last line.
+- The row's name is drawn by the first argument name inside the row
+  (`awaitsName`); a call inside the value draws its own.
+- A widget with a drop-down or a dialog anchors it with `useRowAnchor`, or it
+  opens under the name.
+- What a widget draws beside the value (a query note, a kind's button) must fit
+  the row's height of 24 px, or grow the row downwards: `entryY` is the first
+  line's middle.

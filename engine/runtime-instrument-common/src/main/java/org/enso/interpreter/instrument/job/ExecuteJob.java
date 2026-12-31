@@ -148,11 +148,15 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
     this.jobId = id;
   }
 
+  /**
+   * The same frames, not only the same items: a function that was left and entered again is shown
+   * in another frame, with a cache of its own, and a run in the old frame leaves that cache empty.
+   */
   @Override
   public boolean equalsTo(UniqueJob<?> that) {
     if (that instanceof ExecuteJob e) {
       return e.contextId.equals(contextId)
-          && e.stack.map(InstrumentFrame::item).equals(stack.map(InstrumentFrame::item))
+          && e.stack.equals(stack)
           && e.executionEnvironment.equals(executionEnvironment);
     }
     return false;

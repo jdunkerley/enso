@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import {
   findGit,
@@ -11,6 +12,8 @@ import {
   runGit,
 } from '../git.js'
 import { withTempRepo, writeFiles } from './testRepo.js'
+
+allowForRealIo()
 
 vi.mock('../../childProcess/runCommand.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../childProcess/runCommand.js')>()
@@ -125,7 +128,13 @@ describe('runGit', () => {
     await runGit('somewhere', ['status'], { env: { GIT_INDEX_FILE: 'idx' }, input: 'in' })
     const [command, args, options] = vi.mocked(runCommand).mock.calls[0]!
     expect(command).toEqual(expect.any(String))
-    expect(args).toEqual(['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false', 'status'])
+    const always = ['-c', 'core.quotepath=false', '-c', 'submodule.recurse=false']
+    // Another index is written whole, so that no shared file of the repository's is deleted.
+    const whole = ['-c', 'core.splitIndex=false', '-c', 'splitIndex.sharedIndexExpire=never']
+    expect(args).toEqual([...always, ...whole, 'status'])
+    vi.mocked(runCommand).mockResolvedValueOnce({ stdout: '', stderr: '' })
+    await runGit('somewhere', ['status'])
+    expect(vi.mocked(runCommand).mock.calls[1]![1]).toEqual([...always, 'status'])
     expect(options?.cwd).toBe('somewhere')
     expect(options?.input).toBe('in')
     expect(options?.env?.GIT_TERMINAL_PROMPT).toBe('0')

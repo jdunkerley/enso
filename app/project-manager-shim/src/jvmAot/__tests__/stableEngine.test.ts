@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import {
   readyStableEngine,
   runningExecutableIn,
@@ -11,6 +12,8 @@ import {
   type StableEngineHooks,
   type StableEngineOptions,
 } from '../stableEngine.js'
+
+allowForRealIo()
 
 let base: string
 let options: StableEngineOptions

@@ -10,6 +10,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.enso.common.CachePreferences;
@@ -27,6 +29,16 @@ final class RuntimeCacheImpl extends RuntimeCache
 
   private final Map<UUID, Reference<Object>> cache = new HashMap<>();
   private final Map<UUID, Reference<Object>> expressions = new HashMap<>();
+
+  /** Counts the invalidations; each gets the next number. */
+  private final AtomicLong invalidations = new AtomicLong();
+
+  /** The number of the last invalidation of each key, whether or not it had a cached value. */
+  private final Map<UUID, Long> invalidatedAt = new ConcurrentHashMap<>();
+
+  /** The number of the last invalidation of all keys. */
+  private volatile long allInvalidatedAt = 0;
+
   private final Map<UUID, TypeInfo> types = new HashMap<>();
   private final Map<UUID, ExecutionService.FunctionCallInfo> calls = new HashMap<>();
   private CachePreferences preferences = CachePreferences.empty();
@@ -101,8 +113,19 @@ final class RuntimeCacheImpl extends RuntimeCache
     return res;
   }
 
+  @Override
+  public long invalidations() {
+    return invalidations.get();
+  }
+
+  @Override
+  public boolean isInvalidatedSince(UUID key, long since) {
+    return allInvalidatedAt > since || invalidatedAt.getOrDefault(key, 0L) > since;
+  }
+
   /** Remove the value from the cache. */
   public Object remove(UUID key) {
+    invalidatedAt.put(key, invalidations.incrementAndGet());
     var ref = cache.remove(key);
     return ref == null ? null : ref.get();
   }
@@ -128,6 +151,7 @@ final class RuntimeCacheImpl extends RuntimeCache
 
   /** Clear the cached values. */
   public void clear() {
+    allInvalidatedAt = invalidations.incrementAndGet();
     cache.clear();
   }
 
@@ -140,7 +164,7 @@ final class RuntimeCacheImpl extends RuntimeCache
   public Set<UUID> clear(CachePreferences.Kind kind) {
     var keys = preferences.get(kind);
     for (var key : keys) {
-      cache.remove(key);
+      remove(key);
     }
     return keys;
   }

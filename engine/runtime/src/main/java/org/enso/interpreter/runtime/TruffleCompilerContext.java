@@ -1083,6 +1083,18 @@ final class TruffleCompilerContext implements CompilerContext {
     throw new CompilationAbortedException();
   }
 
+  /* Note [A Cached Module's Bindings Map Is Read Once]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The metadata of IR loaded from a cache is deserialised again by every `MetadataStorage.get`.
+   * For a module's `BindingsMap` that is expensive: the new map converts all its imports and
+   * exported symbols to concrete modules when it is first used, and a module is asked for its
+   * bindings by each phase (import and export resolution, stubs, code generation) and by each
+   * lookup of a name it exports. A run of a small project converted the maps of 213 modules 1,944
+   * times (#1060).
+   *
+   * So wherever a module gets its IR, that one entry is marked to be kept once read, and all
+   * readers share one map, as they do for a module compiled from source.
+   */
   private final class ModuleUpdater implements Updater, AutoCloseable {
     private final Module module;
     private BindingsMap[] map;
@@ -1141,6 +1153,10 @@ final class TruffleCompilerContext implements CompilerContext {
         module.bindings = map[0];
       }
       if (ir != null) {
+        if (ir[0] != null) {
+          // See Note [A Cached Module's Bindings Map Is Read Once]
+          ir[0].passData().keepOnceRead(BindingAnalysis$.MODULE$);
+        }
         module.module.unsafeSetIr(ir[0]);
       }
       if (idMap != null) {

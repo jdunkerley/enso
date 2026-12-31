@@ -1,3 +1,4 @@
+import { waitForAnimationsToSettle } from 'integration-test/accessibility'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
   clearMockExecutionContexts,
@@ -1118,6 +1119,12 @@ test.describe('Function frames: layout', () => {
     await toggleVisualizationButton(result).click()
     const visualization = anyVisualization(result)
     await expect(visualization).toBeVisible()
+    // Selected by the click, the node has its arrow, and is wider for it.
+    await expect(result.getByTestId('toggle-argument-rows')).toBeVisible()
+    await waitForAnimationsToSettle(page)
+    await expect
+      .poll(async () => Math.round((await box(visualization)).width - (await box(result)).width))
+      .toBe(0)
     const narrow = await box(visualization)
     // The handle's part inside the visualization (the rest is clipped by it).
     const grab = { x: narrow.x + narrow.width - 2, y: narrow.y + narrow.height / 2 }
@@ -2159,6 +2166,24 @@ test.describe('Function frames: the host edge', () => {
     })
   }
 
+  /** Make the next function frame fail to render, once: a mixin of the app's, set from here. */
+  const failNextFrame = (page: Page) =>
+    page.evaluate(() => {
+      const app = (document.querySelector('[data-v-app]') as any).__vue_app__
+      let failed = false
+      app.mixin({
+        beforeCreate() {
+          if (failed || this.$options.__name !== 'GraphFrame') return
+          failed = true
+          this.$.render = () => {
+            throw new Error('A function frame failed to render (test).')
+          }
+        },
+      })
+      // A component's options are merged with the mixins once, and a frame was open before.
+      app._context.optionsCache = new WeakMap()
+    })
+
   test('"Try again" after a render error in a frame brings back the graph and the open frame', async ({
     editorPage,
     page,
@@ -2176,7 +2201,7 @@ test.describe('Function frames: the host edge', () => {
       0,
     )
     // The frame fails to render once: the tab's error boundary shows instead of the graph.
-    await page.evaluate(() => ((window as any)._mockFrameRenderError = true))
+    await failNextFrame(page)
     await frameToggle(editorPage.locateNodes('result')).click()
     await expect(frame(page)).toHaveCount(0)
     await frameToggle(editorPage.locateNodes('result')).click()

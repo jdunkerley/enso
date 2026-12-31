@@ -31,6 +31,7 @@ import org.enso.interpreter.runtime.data.vector.ArrayLikeAtNodeGen;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeLengthNodeGen;
 import org.enso.interpreter.runtime.error.PanicException;
+import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.library.dispatch.TypesLibrary;
 import org.enso.interpreter.runtime.state.State;
 
@@ -119,6 +120,7 @@ public final class WithWarnings extends EnsoObject {
   private static boolean isAcceptableValue(Object value) {
     assert value != null;
     assert !(value instanceof WithWarnings) : "Trying to double wrap WithWarnings " + value;
+    assert !(value instanceof PanicSentinel) : "Warnings would hide a panic: " + value;
     boolean goodValue =
         value instanceof TruffleObject
             || value instanceof Long
@@ -169,8 +171,8 @@ public final class WithWarnings extends EnsoObject {
     if (warningsLibrary != null && warningsLibrary.hasWarnings(value)) {
       try {
         var valueWarnings = warningsLibrary.getWarnings(value, shouldWrap);
-        var allWarns =
-            mapInsertAllNode.executeInsertAll(null, warnings, valueWarnings, maxWarnings);
+        var room = maxWarnings - interop.getHashSize(warnings);
+        var allWarns = mapInsertAllNode.executeInsertAll(null, warnings, valueWarnings, room);
         allWarnsArray = Warning.fromMapToArray(allWarns, interop);
       } catch (UnsupportedMessageException e) {
         throw EnsoContext.get(warningsLibrary).raiseAssertionPanic(warningsLibrary, null, e);

@@ -215,6 +215,80 @@ describe('popOutCode', () => {
       Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
     )
   })
+  const TEXT = 'Standard.Base.Data.Text.Text'
+  const hasDelimited = (t: string, n: string) => t === DELIMITED_FORMAT && n === 'Delimited'
+  test.each([
+    `(${TEXT} | ${DELIMITED_FORMAT})`,
+    `${TEXT} | (Standard.Base.Data.Numbers.Integer | ${DELIMITED_FORMAT})`,
+    `Standard.Base.Data.Vector.Vector (${TEXT} | Standard.Base.Any.Any) | ${DELIMITED_FORMAT}`,
+    `((item : ${TEXT}) -> (${TEXT} | ${TEXT})) | ${DELIMITED_FORMAT}`,
+  ])('a member of the union %s is found', (union) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, union, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test('a union inside brackets of an applied type is not the type expected', () => {
+    const e = Ast.parseExpression('..Delimited')!
+    const vector = `Standard.Base.Data.Vector.Vector (${TEXT} | ${DELIMITED_FORMAT})`
+    expect(popOutCode(e, vector, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+  })
+  const OTHER = 'Standard.Base.Data.Numbers.Integer'
+  const bothHaveDelimited = (t: string, n: string) =>
+    (t === DELIMITED_FORMAT || t === OTHER) && n === 'Delimited'
+  test.each([
+    `(${TEXT} -> Standard.Base.Any.Any | ${OTHER}) | ${DELIMITED_FORMAT}`,
+    `(${TEXT} -> ${OTHER} | ${TEXT}) | ${DELIMITED_FORMAT}`,
+    `${DELIMITED_FORMAT} | (${TEXT} -> ${TEXT} | ${OTHER})`,
+  ])('a `|` inside a function type of %s makes no member', (union) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, union, noInfo, bothHaveDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test('a function type is not the type expected', () => {
+    const e = Ast.parseExpression('..Delimited')!
+    const fn = `${TEXT} -> Standard.Base.Boolean.Boolean | ${DELIMITED_FORMAT}`
+    expect(popOutCode(e, fn, noInfo, bothHaveDelimited, printType)).toEqual(Err('..Delimited'))
+  })
+  const VECTOR = 'Standard.Base.Data.Vector.Vector'
+  test.each([
+    `${VECTOR} ${TEXT}`,
+    `${VECTOR} ${DELIMITED_FORMAT}`,
+    `${VECTOR} ${TEXT} | Standard.Base.Nothing.Nothing`,
+  ])('the type argument of %s is not the type expected', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+  })
+  test.each([
+    `${DELIMITED_FORMAT} ${TEXT}`,
+    `${DELIMITED_FORMAT} (${TEXT} | ${VECTOR} ${TEXT})`,
+    `${VECTOR} ${TEXT} | ${DELIMITED_FORMAT} ${TEXT}`,
+  ])('the type applied in %s is the type expected', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test.each([
+    `${DELIMITED_FORMAT} & ${TEXT}`,
+    `${TEXT} & ${DELIMITED_FORMAT}`,
+    `(${DELIMITED_FORMAT} & ${TEXT}) | ${VECTOR}`,
+    `${VECTOR} ${TEXT} & (${TEXT} & ${DELIMITED_FORMAT})`,
+    `(${TEXT} -> ${TEXT}) & ${DELIMITED_FORMAT} ${TEXT}`,
+  ])('the type of the intersection %s with the constructor is used', (type) => {
+    const e = Ast.parseExpression('..Delimited')!
+    expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(
+      Ok({ code: 'Delimited_Format.Delimited', types: [DELIMITED_FORMAT] }),
+    )
+  })
+  test.each([`${TEXT} & ${VECTOR}`, `(${TEXT} -> ${TEXT} & ${DELIMITED_FORMAT}) | ${VECTOR}`])(
+    'no type of %s is confirmed to have the constructor',
+    (type) => {
+      const e = Ast.parseExpression('..Delimited')!
+      expect(popOutCode(e, type, noInfo, hasDelimited, printType)).toEqual(Err('..Delimited'))
+    },
+  )
   test('neither a resolution nor a specific type: Err', () => {
     const e = Ast.parseExpression("..Delimited ','")!
     expect(popOutCode(e, 'Any', noInfo, has, printType)).toEqual(Err('..Delimited'))

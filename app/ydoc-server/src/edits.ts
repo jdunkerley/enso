@@ -113,15 +113,45 @@ export function applyDocumentUpdates(
   return { newCode, newIdMap, newPersistedIdMap, newMetadata }
 }
 
-/** Copy a cached appearance, omitting absent fields so they are not written as keys. */
+/**
+ * Copy a cached appearance, omitting absent fields so they are not written as keys. Sizes are rounded
+ * to whole pixels, and one that the file format does not accept is left out.
+ */
 function copyCachedAppearance(
-  cached: { readonly color?: string | undefined; readonly icon?: string | undefined } | undefined,
+  cached:
+    { readonly [K in keyof Ast.CachedAppearance]: Ast.CachedAppearance[K] | undefined } | undefined,
 ): Ast.CachedAppearance | undefined {
-  if (cached?.color == null && cached?.icon == null) return undefined
+  if (!cached) return undefined
+  const { color, icon } = cached
+  const bareSize = wholePixels(cached.bareSize)
+  const openSize = wholePixels(cached.openSize)
+  if (color == null && icon == null && !bareSize && !openSize) return undefined
   return {
-    ...(cached.color != null ? { color: cached.color } : {}),
-    ...(cached.icon != null ? { icon: cached.icon } : {}),
+    ...(color != null ? { color } : {}),
+    ...(icon != null ? { icon } : {}),
+    ...(bareSize ? { bareSize } : {}),
+    ...(openSize ? { openSize } : {}),
   }
+}
+
+function wholePixels(size: Ast.CachedSize | undefined): Ast.CachedSize | undefined {
+  if (!size) return undefined
+  const rounded = { width: Math.round(size.width), height: Math.round(size.height) }
+  return fileFormat.cachedSize.safeParse(rounded).success ? rounded : undefined
+}
+
+function isSameAppearance(
+  a: Ast.CachedAppearance | undefined,
+  b: Ast.CachedAppearance | undefined,
+): boolean {
+  const isSameSize = (a: Ast.CachedSize | undefined, b: Ast.CachedSize | undefined) =>
+    a?.width === b?.width && a?.height === b?.height
+  return (
+    a?.color === b?.color &&
+    a?.icon === b?.icon &&
+    isSameSize(a?.bareSize, b?.bareSize) &&
+    isSameSize(a?.openSize, b?.openSize)
+  )
 }
 
 type FileDisplaced = NonNullable<fileFormat.NodeMetadata['displaced']>
@@ -148,6 +178,41 @@ function displacedFromFile(d: FileDisplaced | undefined): Ast.NodeDisplacementMe
   }
 }
 
+type FilePosition = fileFormat.NodeMetadata['position']
+
+/** Parts that are absent have no key, so that a file without them keeps its bytes. */
+function positionToFile(position: Ast.DeepReadonly<Ast.NodePositionMetadata>): FilePosition {
+  const { x, y, inFrame, home, contacts, earlier } = position
+  return {
+    vector: [Math.round(x), Math.round(-y)],
+    ...(inFrame ? { inFrame } : {}),
+    ...(home ? { home } : {}),
+    ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
+    ...(earlier ? { earlier: [Math.round(earlier.x), Math.round(-earlier.y)] } : {}),
+  }
+}
+
+function positionFromFile(position: FilePosition): Ast.NodePositionMetadata {
+  const { vector, inFrame, home, contacts, earlier } = position
+  return Ast.normalizePosition({
+    x: vector[0],
+    y: -vector[1],
+    inFrame,
+    home,
+    contacts: contacts?.map(({ id, gap }) => ({ id: id as ExternalId, gap })),
+    earlier: earlier && { x: earlier[0], y: -earlier[1] },
+  })
+}
+
+/** Whether the file has the node where the document has it: the file holds whole pixels. */
+function isSamePlace(inDocument: Ast.NodePositionMetadata, inFile: Ast.NodePositionMetadata) {
+  return (
+    Math.round(inDocument.x) === inFile.x &&
+    Math.round(inDocument.y) === inFile.y &&
+    inDocument.inFrame === inFile.inFrame
+  )
+}
+
 /**
  * The file representation of a node's metadata, or `undefined` if the node has nothing to save.
  * Only nodes with a position (or a visualization, which implies one) are saved.
@@ -161,11 +226,7 @@ export function nodeMetadataToFile(
   if (!pos) return undefined
   // Key order is part of the file format: new keys go last so existing files keep their bytes.
   return {
-    position: {
-      vector: [Math.round(pos.x), Math.round(-pos.y)],
-      // Only a place in a frame has the key: a node of a method keeps its bytes.
-      ...(pos.inFrame ? { inFrame: true as const } : {}),
-    },
+    position: positionToFile(pos),
     visualization: vis && translateVisualizationToFile(vis),
     colorOverride: metadata.get('colorOverride'),
     displayMode: metadata.get('displayMode'),
@@ -174,6 +235,7 @@ export function nodeMetadataToFile(
     frame: copyFrame(metadata.get('frame')),
     frameCall: metadata.get('frameCall'),
     frameSize: copyFrameSize(metadata.get('frameSize')),
+    argumentRows: metadata.get('argumentRows'),
   }
 }
 
@@ -183,13 +245,10 @@ export function applyNodeMetadataFromFile(
   meta: fileFormat.NodeMetadata,
 ) {
   const oldPos = metadata.get('position')
-  const newPos = {
-    x: meta.position.vector[0],
-    y: -meta.position.vector[1],
-    ...(meta.position.inFrame ? { inFrame: true as const } : {}),
-  }
-  if (oldPos?.x !== newPos.x || oldPos?.y !== newPos.y || oldPos?.inFrame !== newPos.inFrame)
-    metadata.set('position', newPos)
+  const newPos = positionFromFile(meta.position)
+  // The file has no height: one that the document has is no difference, and stays with the place.
+  if (oldPos?.h && isSamePlace(oldPos, newPos)) newPos.h = oldPos.h
+  if (!Ast.positionEquals(oldPos, newPos)) metadata.set('position', newPos)
   const oldVis = metadata.get('visualization')
   const newVis = meta.visualization && translateVisualizationFromFile(meta.visualization)
   if (!visMetadataEquals(newVis, oldVis)) metadata.set('visualization', newVis)
@@ -199,10 +258,10 @@ export function applyNodeMetadataFromFile(
   const oldDisplayMode = metadata.get('displayMode')
   const newDisplayMode = meta.displayMode
   if (oldDisplayMode !== newDisplayMode) metadata.set('displayMode', newDisplayMode)
+  // The document's own value: a size in it that is not in whole pixels is replaced.
   const oldCached = metadata.get('cachedAppearance')
   const newCached = copyCachedAppearance(meta.cachedAppearance)
-  if (oldCached?.color !== newCached?.color || oldCached?.icon !== newCached?.icon)
-    metadata.set('cachedAppearance', newCached)
+  if (!isSameAppearance(oldCached, newCached)) metadata.set('cachedAppearance', newCached)
   const oldDisplaced = metadata.get('displaced')
   const newDisplaced = displacedFromFile(meta.displaced)
   if (JSON.stringify(oldDisplaced ?? null) !== JSON.stringify(newDisplaced ?? null))
@@ -216,6 +275,8 @@ export function applyNodeMetadataFromFile(
   const newSize = copyFrameSize(meta.frameSize)
   if (oldSize?.width !== newSize?.width || oldSize?.height !== newSize?.height)
     metadata.set('frameSize', newSize)
+  if (metadata.get('argumentRows') !== meta.argumentRows)
+    metadata.set('argumentRows', meta.argumentRows)
 }
 
 function copyFrameSize(
@@ -337,6 +398,7 @@ export function applyDiffAsTextEdits(
   lineOffset: number,
   oldString: string,
   newString: string,
+  columnOffset = 0,
 ): TextEdit[] {
   const changes =
     oldString.length + newString.length > MAX_SIZE_FOR_NORMAL_DIFF ?
@@ -344,7 +406,7 @@ export function applyDiffAsTextEdits(
     : diff(oldString, newString)
   let newIndex = 0
   let lineNum = lineOffset
-  let lineStartIdx = 0
+  let lineStartIdx = -columnOffset
   const edits = []
   for (const [op, text] of changes) {
     if (op === 1) {

@@ -8,7 +8,13 @@ import { YjsChannel, type YjsChannelServer } from 'ydoc-channel'
 import * as Ast from 'ydoc-shared/ast'
 import { astCount } from 'ydoc-shared/ast'
 import { combineFileParts, splitFileContents, type EnsoFileParts } from 'ydoc-shared/ensoFile'
-import { LanguageServer, LsRpcError, computeTextChecksum } from 'ydoc-shared/languageServer'
+import {
+  ErrorCode,
+  LanguageServer,
+  LsRpcError,
+  RemoteRpcError,
+  computeTextChecksum,
+} from 'ydoc-shared/languageServer'
 import type {
   Checksum,
   FileEdit,
@@ -45,6 +51,7 @@ import {
   prettyPrintDiff,
 } from './edits'
 import * as fileFormat from './fileFormat'
+import { GuiState, mergeOutsideChange } from './outsideChange'
 import { deserializeIdMap, idMapToArray, serializeIdMap } from './serialization'
 import { createVisualizationBridge, type VisualizationBridge } from './visualizationBridge'
 import { WSSharedDoc } from './ydoc'
@@ -205,11 +212,6 @@ export class LanguageServerSession {
       if (!result.ok) this.restartClient()
     }
     this.ls.on('text/fileModifiedOnDisk', fileModified)
-    // The Language Server wrote a module: remember its time, so that a flush does not take the
-    // write for an outside change.
-    this.ls.on('text/autoSave', ({ path }) => {
-      void this.tryGetExistingModuleModel(path)?.recordDiskTime()
-    })
     this.ls.on('text/didChange', (event) => {
       for (const edit of event.edits) {
         fileModified(edit)
@@ -409,6 +411,21 @@ export class LanguageServerSession {
   }
 }
 
+/** Change `module`, which has a root, to have the text `code`. */
+function syncToMergedCode(module: Ast.MutableModule, code: string) {
+  const edit = module.edit()
+  edit.getVersion(module.root()!).syncToCode(code)
+  const root = edit.root()
+  if (root instanceof Ast.BodyBlock) Ast.repair(root, edit)
+  module.applyEdit(edit)
+}
+
+/** The code of an error that the Language Server answered a request with. */
+function errorCode(error: unknown): number | undefined {
+  const cause = error instanceof LsRpcError ? error.cause : undefined
+  return cause instanceof RemoteRpcError ? cause.code : undefined
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** `promise`'s value, or `undefined` if it has not settled by `deadline` (a `Date.now()` time). */
@@ -462,7 +479,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   doc: ModuleDoc = new ModuleDoc(new Y.Doc())
   readonly state: LsSyncState = LsSyncState.Closed
   readonly lastAction: Promise<void> = Promise.resolve()
-  updateToApply: Uint8Array | null = null
+  /** The GUI's updates that this copy does not have yet, in their order. */
+  private updatesToApply: Uint8Array[] = []
   syncedCode: string | null = null
   syncedIdMap: string | null = null
   syncedMetaJson: string | null = null
@@ -470,19 +488,38 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   syncedVersion: Checksum | null = null
   syncedMeta: fileFormat.Metadata = fileFormat.tryParseMetadataOrFallback(null)
   queuedAction: LsAction | null = null
-  /** The file's modification time, as of the last write or read this session knows of. */
-  diskTime: string | null = null
+  /** Whether the file may have changed since the last request for its contents. */
+  private isOutdated = false
+  /** How many edits in a row the Language Server rejected. */
+  private rejectedInARow = 0
   /**
-   * How many edits the Language Server rejected. After a rejection the module reloads from disk
-   * and ends up `Synchronized` again, so a flush compares this count instead of watching the state.
+   * Whether the unsent edits wait for something to change before they are sent again: the Language
+   * Server rejected them too often (Note [A Rejected Edit Is Sent Again]).
    */
-  droppedEdits = 0
+  private isSendingPaused = false
   /**
-   * Whether edits are in this copy of the module that could not be turned into an edit of the file.
-   * They are sent with the next one that can; until then, nothing may be reported as saved.
+   * Whether edits are in this copy of the module that the Language Server does not have: they could
+   * not be turned into an edit of the file, or it rejected them. They are sent with the next edit, or
+   * when the file is read again; until then, nothing may be reported as saved.
    */
   hasUnsentEdits = false
+  /**
+   * The last contents that this copy and the Language Server had in common: what the unsent edits
+   * were made to.
+   */
+  private commonContent: string | null = null
+  /**
+   * The module as the GUI has it, while changes of the file are on their way to it (Note [Edits Made
+   * Before The GUI Got A Change]).
+   */
+  private guiState: GuiState | undefined
+  /** When the GUI's next edits may be merged, while it is behind, and the timer that does it. */
+  private nextMergeTime = 0
+  private mergeTimer: ReturnType<typeof setTimeout> | undefined
+  private guiStateTimer: ReturnType<typeof setTimeout> | undefined
   cleanup = (): void => {}
+  /** Changes made here are not passed on to the GUIs any more. */
+  private stopPassingOn = (): void => {}
   private readonly sharedDoc: Y.Doc
 
   /**
@@ -490,10 +527,12 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * reach the Language Server, and the Language Server's requests.
    */
   static FLUSH_DEADLINE_MS = FLUSH_DEADLINE_MS
-  /** How long a flush waits, before refusing, for a `text/autoSave` that may be on its way. */
-  static DISK_RECHECK_MS = 500
   /** After a failed save, when it is tried again (the engine's own auto-save delay). */
   static SAVE_RETRY_MS = 6_000
+  /** How long the end of a session waits for edits that are on their way to the Language Server. */
+  static DISPOSE_DEADLINE_MS = 3_000
+  /** After so many rejections in a row the edits wait until something changes. */
+  static MAX_REJECTIONS = 3
 
   /** Keep the module at `path` in sync between `sharedDoc` (the GUI's) and the Language Server. */
   constructor(ls: LanguageServer, path: Path, sharedDoc: Y.Doc) {
@@ -506,20 +545,30 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     const onLocalUpdate = (update: Uint8Array, origin: unknown) => {
       // The file's changes, and the repair of a tree they were merged into (Note [One Owner For
       // Each Node] in `ydoc-shared/ast/ownership.ts`).
-      if (origin === 'file' || origin === 'treeRepair') Y.applyUpdate(sharedDoc, update, this)
+      if (origin !== 'file' && origin !== 'treeRepair') return
+      this.askGuiState((guiState) => guiState.addChange(update))
+      this.dropGuiStateInTime()
+      Y.applyUpdate(sharedDoc, update, this)
     }
     const onFileModified = this.handleFileModified.bind(this)
     const onFileRemoved = this.handleFileRemoved.bind(this)
     const onTransportClosed = () => this.setState(LsSyncState.Closed)
     this.doc.ydoc.on('update', onLocalUpdate)
     sharedDoc.on('update', onRemoteUpdate)
+    // Note [Edits Made Before The GUI Got A Change]
+    sharedDoc.gcFilter = () => this.guiState == null
     this.ls.retain()
     this.ls.on('text/fileModifiedOnDisk', onFileModified)
     this.ls.on('file/rootRemoved', onFileRemoved)
     this.ls.on('transport/closed', onTransportClosed)
-    this.cleanup = () => {
+    this.stopPassingOn = () => {
       this.doc.ydoc.off('update', onLocalUpdate)
+      clearTimeout(this.guiStateTimer)
+    }
+    this.cleanup = () => {
+      clearTimeout(this.mergeTimer)
       sharedDoc.off('update', onRemoteUpdate)
+      sharedDoc.gcFilter = () => true
       this.ls.off('text/fileModifiedOnDisk', onFileModified)
       this.ls.off('file/rootRemoved', onFileRemoved)
       this.ls.off('transport/closed', onTransportClosed)
@@ -556,23 +605,27 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * Set the current state to the given state while the callback is running, and to
    * {@link LsSyncState.Synchronized} when it is done. When it fails, or throws, the state is again
    * what it was: nothing else would ever leave `state`, and every later try would wait for it.
+   * A state that the callback set itself (it sent an edit) stays.
    */
-  private async withState(
+  private withState(
     state: LsSyncState,
     callback: () => Promise<Result<void>>,
   ): Promise<Result<void>> {
     const previous = this.state
     this.setState(state)
-    let result: Result<void>
-    try {
-      result = await callback()
-    } catch (error) {
-      console.error(error)
-      result = Err(`Unexpected error: ${error}`)
+    const run = async () => {
+      let result: Result<void>
+      try {
+        result = await callback()
+      } catch (error) {
+        console.error(error)
+        result = Err(`Unexpected error: ${error}`)
+      }
+      if (this.state === state) this.setState(result.ok ? LsSyncState.Synchronized : previous)
+      return result
     }
-    if (result.ok) this.setState(LsSyncState.Synchronized)
-    else if (this.state === state) this.setState(previous)
-    return result
+    // The whole of it: who waits for the last action must not go on in the middle of this one.
+    return this.setLastAction(run())
   }
 
   /** Open the file in the Language Server, taking its write capability, and read its contents. */
@@ -600,11 +653,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
           }
           case LsSyncState.Closed: {
             return await this.withState(LsSyncState.Opening, async () => {
-              const promise = this.ls.openTextFile(this.path)
-              this.setLastAction(
-                promise.then((res) => !res.ok && this.setState(LsSyncState.Closed)),
-              )
-              const result = await promise
+              this.isOutdated = false
+              const result = await this.ls.openTextFile(this.path)
               if (!result.ok) return result
               if (!result.value.writeCapability) {
                 this.setState(LsSyncState.CapabilityError)
@@ -612,8 +662,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
                   `Could not acquire write capability for module '${this.path.segments.join('/')}'`,
                 )
               }
-              this.syncFileContents(result.value.content, result.value.currentVersion)
-              await this.recordDiskTime()
+              await this.syncFileContents(result.value.content, result.value.currentVersion)
               return Ok()
             })
           }
@@ -641,51 +690,59 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   /** Queue an update to the shared doc for the Language Server. */
   queueRemoteUpdate(update: Uint8Array, origin: unknown): void {
     if (origin === this) return
-    if (this.updateToApply != null) {
-      this.updateToApply = Y.mergeUpdates([this.updateToApply, update])
-    } else {
-      this.updateToApply = update
-    }
+    this.updatesToApply.push(update)
+    this.isSendingPaused = false
     this.trySyncRemoteUpdates()
   }
 
-  /** Send the queued updates to the Language Server, if it is in sync. */
-  trySyncRemoteUpdates(): void {
-    if (this.updateToApply == null) return
+  /**
+   * Send the queued updates to the Language Server, if it is in sync. While merging them takes long,
+   * some are left to be merged together, unless `isUrgent`.
+   */
+  trySyncRemoteUpdates(isUrgent = false): void {
+    if (this.updatesToApply.length === 0) return
     // apply updates to the ls-representation doc if we are already in sync with the LS.
     if (!this.inState(LsSyncState.Synchronized)) return
-    const update = this.updateToApply
-    this.updateToApply = null
-    let isApplied = false
+    const wait = this.nextMergeTime - Date.now()
+    if (this.guiState != null && wait > 0 && !isUrgent) {
+      this.mergeTimer ??= setTimeout(() => {
+        this.mergeTimer = undefined
+        this.trySyncRemoteUpdates()
+      }, wait)
+      return
+    }
     try {
-      const moduleUpdate = new Ast.MutableModule(this.doc.ydoc).applyUpdate(update, 'remote')
-      isApplied = true
-      if (moduleUpdate || this.hasUnsentEdits) this.writeEdits(moduleUpdate)
+      const moduleUpdate = this.applyWaitingUpdates()
+      if (moduleUpdate || this.hasUnsentEdits) void this.writeEdits(moduleUpdate)
     } catch (error) {
       // Not thrown on: this runs in an `update` event of the shared doc, and Yjs emits no event of
       // a doc again after a listener threw, so no later edit would be saved or passed on.
       this.hasUnsentEdits = true
-      if (!isApplied)
-        this.updateToApply =
-          this.updateToApply ? Y.mergeUpdates([update, this.updateToApply]) : update
       console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
     }
   }
 
-  /** Try once more to send the edits that could not be written. Returns whether they are sent. */
-  private retryUnsentEdits(): boolean {
-    if (!this.hasUnsentEdits || !this.inState(LsSyncState.Synchronized)) return false
-    try {
-      this.writeEdits(undefined)
-    } catch (error) {
-      console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
+  /** Apply the GUI's updates to this copy. Those that cannot be, and the ones after them, stay. */
+  private applyWaitingUpdates(): Ast.ModuleUpdate | undefined {
+    let moduleUpdate: Ast.ModuleUpdate | undefined
+    for (let count = 0; this.updatesToApply.length > 0; count++) {
+      const waiting =
+        this.askGuiState((guiState) => guiState.countMadeTogether(this.updatesToApply)) ??
+        this.updatesToApply.length
+      moduleUpdate = this.applyRemoteUpdates(this.updatesToApply.slice(0, waiting))
+      this.updatesToApply.splice(0, waiting)
+      // `moduleUpdate` describes only the last.
+      if (count > 0) this.hasUnsentEdits = true
     }
-    return !this.hasUnsentEdits
+    return moduleUpdate
   }
 
-  /** Send what `moduleUpdate` changed, and any edits not sent before, to the Language Server. */
-  private writeEdits(moduleUpdate: Ast.ModuleUpdate | undefined) {
-    if (!this.syncedContent) return
+  /**
+   * Send what `moduleUpdate` changed, and any edits not sent before, to the Language Server. The
+   * promise settles when it has answered, and any rejection was dealt with.
+   */
+  private writeEdits(moduleUpdate: Ast.ModuleUpdate | undefined): Promise<unknown> | undefined {
+    if (this.syncedContent == null) return
     const synced = splitFileContents(this.syncedContent)
     const { newCode, newIdMap, newPersistedIdMap, newMetadata } = applyDocumentUpdates(
       this.doc,
@@ -693,8 +750,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       moduleUpdate,
       this.hasUnsentEdits,
     )
-    this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
+    const sent = this.sendLsUpdate(synced, newCode, newIdMap, newPersistedIdMap, newMetadata)
     this.hasUnsentEdits = false
+    return sent
   }
 
   private static encodeCodeSnapshot(code: string): string | undefined {
@@ -724,9 +782,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
   ) {
     if (this.syncedContent == null || this.syncedVersion == null) return
 
-    const newSnapshot = newCode && {
-      snapshot: ModulePersistence.encodeCodeSnapshot(newCode),
-    }
+    // The code can be empty.
+    const newSnapshot =
+      newCode != null ? { snapshot: ModulePersistence.encodeCodeSnapshot(newCode) } : undefined
     if (newMetadata) newMetadata.snapshot = this.syncedMeta.ide.snapshot
     const newMetadataJson =
       newMetadata &&
@@ -746,12 +804,16 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     })
 
     const edits: TextEdit[] = []
-    if (newCode) edits.push(...applyDiffAsTextEdits(0, synced.code, newCode))
+    if (newCode != null) edits.push(...applyDiffAsTextEdits(0, synced.code, newCode))
     if (newIdMap || newMetadata || newSnapshot) {
       const oldMetaContent = this.syncedContent.slice(synced.code.length)
       const metaContent = newContent.slice(code.length)
+      // Where the code ends: that can be in the middle of a line.
       const metaStartLine = (code.match(/\n/g) ?? []).length
-      edits.push(...applyDiffAsTextEdits(metaStartLine, oldMetaContent, metaContent))
+      const metaStartColumn = code.length - (code.lastIndexOf('\n') + 1)
+      edits.push(
+        ...applyDiffAsTextEdits(metaStartLine, oldMetaContent, metaContent, metaStartColumn),
+      )
     }
 
     const newVersion = computeTextChecksum(newContent)
@@ -771,36 +833,185 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     const execute = newCode != null || newIdMap != null
     const edit: FileEdit = { path: this.path, edits, oldVersion: this.syncedVersion, newVersion }
     const apply = this.ls.applyEdit(edit, execute, newIdMap && idMapToArray(newIdMap))
-    const handleError = (error: unknown) => {
-      console.error('Could not apply edit:', error)
-      // Try to recover by reloading the file.
-      // Drop the attempted updates, since applying them have failed.
-      this.droppedEdits += 1
-      this.setState(LsSyncState.WriteError)
-      this.syncedContent = null
-      this.syncedVersion = null
-      this.syncedCode = null
-      this.syncedIdMap = null
-      this.syncedMetaJson = null
-      return this.reload()
-    }
-    const promise = apply.then((result) => {
-      if (!result.ok) return handleError(result.error)
-      this.syncedContent = newContent
-      this.syncedVersion = newVersion
-      if (newMetadata) this.syncedMeta.ide = newMetadata
-      if (newSnapshot) this.syncedMeta.ide.snapshot = newSnapshot.snapshot
-      if (newCode) this.syncedCode = newCode
-      if (newIdMapToPersistJson) this.syncedIdMap = newIdMapToPersistJson
-      if (newMetadataJson) this.syncedMetaJson = newMetadataJson
-      this.setState(LsSyncState.Synchronized)
-    }, handleError)
+    const promise = apply.then(
+      (result) => {
+        if (!result.ok) return this.handleRejectedEdit(result.error.payload)
+        this.rejectedInARow = 0
+        this.syncedContent = newContent
+        this.commonContent = newContent
+        this.syncedVersion = newVersion
+        if (newMetadata) this.syncedMeta.ide = newMetadata
+        if (newSnapshot) this.syncedMeta.ide.snapshot = newSnapshot.snapshot
+        if (newCode != null) this.syncedCode = newCode
+        if (newIdMapToPersistJson) this.syncedIdMap = newIdMapToPersistJson
+        if (newMetadataJson) this.syncedMetaJson = newMetadataJson
+        this.setState(LsSyncState.Synchronized)
+      },
+      (error) => this.handleRejectedEdit(error),
+    )
     this.setLastAction(promise)
     return promise
   }
 
-  private syncFileContents(content: string, version: Checksum) {
+  /* Note [A Rejected Edit Is Sent Again]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The Language Server rejects an edit made to another version of the file than it has. That is
+   * what happens when it took in a change that another program made (`CollaborativeBuffer.scala`,
+   * Note [Taking In An Outside Change]) while the edit was on its way.
+   *
+   * The rejected edit is in this copy of the module, and in the GUI. So the file is read again, and
+   * its contents are merged with that copy (`syncFileContents`): both started from `commonContent`.
+   * The result is sent as an edit of the new version. Without the merge, taking over the contents
+   * of the file would take back what the user typed.
+   *
+   * The file's contents are read from the open file if only the version was wrong, and the file is
+   * closed and opened again after any other error.
+   *
+   * If an edit is rejected over and over (`MAX_REJECTIONS`), the cause is not another version. It
+   * stays in this copy and in the GUI, merged with the file like any other, but it is not sent again
+   * before something changes: the next edit, a change of the file, a flush, the end of the session.
+   * Each of these allows as many rejections again. Until the edit is in the file, a flush refuses.
+   */
+  private async handleRejectedEdit(error: unknown): Promise<Result<void>> {
+    console.error('Could not apply edit:', error)
+    if (this.inState(LsSyncState.Disposed, LsSyncState.Closed)) return Ok()
+    this.hasUnsentEdits = true
+    this.rejectedInARow += 1
+    if (this.rejectedInARow >= ModulePersistence.MAX_REJECTIONS) {
+      console.error(`The last edits to ${this.path.segments.join('/')} are not in the file.`)
+      this.rejectedInARow = 0
+      this.isSendingPaused = true
+    }
+    this.setState(LsSyncState.WriteError)
+    this.syncedContent = null
+    this.syncedVersion = null
+    this.syncedCode = null
+    this.syncedIdMap = null
+    this.syncedMetaJson = null
+    if (errorCode(error) === ErrorCode.INVALID_VERSION) {
+      const reread = await this.withState(LsSyncState.Reloading, () => this.readAgain())
+      if (reread.ok) return reread
+    }
+    return this.readFile()
+  }
+
+  /* Note [Edits Made Before The GUI Got A Change]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A change of the file takes a moment to get to the GUI. An edit that a person makes before that
+   * is concurrent with the change, and of two concurrent edits of one block Yjs keeps only one: the
+   * line just typed was gone from the block, or the lines of the file were (#1079).
+   *
+   * So `guiState` is the module as the GUI has it, from the change on. An edit tells which changes
+   * the GUI had: those that it builds on. If one was missing, what the edit did to the text of
+   * `guiState` is merged with the text here, as with every other outside change, and the tree is
+   * corrected if merging it with Yjs gave another text. A correction is a change that the GUI has to
+   * get, too, so a person who types on needs one after another.
+   *
+   * What the edit that lost had written is deleted in the shared doc, which would forget it before
+   * it even reports the update. While there is a `guiState`, it keeps what is deleted (`gcFilter`).
+   *
+   * A correction syncs the whole module to its new text, some 1 ms for each line. As long as one
+   * took, the next edits wait (`nextMergeTime`), and are merged together.
+   *
+   * The GUI repairs a tree that a change broke, too, and sends the repair. Nobody typed that, and it
+   * is told from an edit by its client id (`clientIds.ts`): it changes `guiState`, not the text here.
+   *
+   * What this cannot do, as the GUI does not say which changes it has:
+   * - a line that is typed on just when a correction of it arrives can be garbled, or be there twice;
+   * - after the connection was lost at that moment, lines can be lost;
+   * - the edits of two GUIs are taken for those of one (#1079).
+   * `guiFuzz.test.ts` measures how often it goes wrong.
+   */
+  private applyRemoteUpdates(updates: readonly Uint8Array[]): Ast.ModuleUpdate | undefined {
+    const start = Date.now()
+    const module = new Ast.MutableModule(this.doc.ydoc)
+    if (this.guiState?.isUpToDate) this.dropGuiState()
+    const edit = this.askGuiState((guiState) => guiState.applyEdits(updates))
+    try {
+      const before = edit && module.root()?.code()
+      const moduleUpdate = module.applyUpdate(Y.mergeUpdates([...updates]), 'remote')
+      const root = module.root()
+      if (edit == null || before == null || root == null) return moduleUpdate
+      const merged = mergeOutsideChange(edit.base, before, edit.edited)
+      if (root.code() === merged) return moduleUpdate
+      this.doc.ydoc.transact(() => syncToMergedCode(module, merged), 'file')
+      this.hasUnsentEdits = true
+      const end = Date.now()
+      this.nextMergeTime = end + (end - start)
+      return moduleUpdate
+    } catch (error) {
+      // The updates stay in the queue, and `guiState` has them already: another time, they would
+      // look like edits that change nothing.
+      this.dropGuiState()
+      throw error
+    }
+  }
+
+  /** What `ask` returns, or `undefined` if the GUI has every change, or cannot be followed. */
+  private askGuiState<T>(ask: (guiState: GuiState) => T): T | undefined {
+    if (this.guiState == null) return undefined
+    try {
+      return ask(this.guiState)
+    } catch (error) {
+      console.warn('Cannot tell what the GUI has of the module:', error)
+      this.dropGuiState()
+    }
+  }
+
+  private dropGuiState() {
+    this.guiState = undefined
+    clearTimeout(this.guiStateTimer)
+  }
+
+  /** `guiState` is a copy of the module, which nobody needs once the GUI has every change. */
+  private dropGuiStateInTime() {
+    clearTimeout(this.guiStateTimer)
+    if (this.guiState == null) return
+    this.guiStateTimer = setTimeout(() => {
+      // Edits that came in time are looked at first.
+      if (this.updatesToApply.length === 0) this.askGuiState((guiState) => guiState.dropExpired())
+      if (this.guiState?.isUpToDate) this.dropGuiState()
+      else this.dropGuiStateInTime()
+    }, this.guiState.msUntilUpToDate + 10)
+  }
+
+  /**
+   * Put the edits that wait for the Language Server into this copy of the module, before the contents
+   * of the file are: merged as text they are all kept, whereas of two concurrent edits of one block
+   * of the tree only one would be.
+   */
+  private takeWaitingEdits() {
+    if (this.updatesToApply.length === 0 || this.commonContent == null) return
+    try {
+      this.applyWaitingUpdates()
+      this.hasUnsentEdits = true
+    } catch (error) {
+      // It stays in the queue: `trySyncRemoteUpdates` tries again, and reports it.
+      console.warn(`Could not apply the last edits to ${this.path.segments.join('/')} yet:`, error)
+    }
+  }
+
+  /**
+   * Take over the contents of the file, as the Language Server has them. Edits that it does not have
+   * are kept, and sent to it (Note [A Rejected Edit Is Sent Again]).
+   */
+  private async syncFileContents(content: string, version: Checksum): Promise<void> {
+    if (content === this.syncedContent) {
+      if (this.hasUnsentEdits && !this.isSendingPaused) await this.trySendUnsentEdits()
+      return
+    }
+    this.takeWaitingEdits()
     const contentsReceived = splitFileContents(content)
+    const common =
+      this.hasUnsentEdits && this.commonContent != null ?
+        splitFileContents(this.commonContent)
+      : undefined
+    let isMerged = false
+    if (
+      this.commonContent != null &&
+      splitFileContents(this.commonContent).code !== contentsReceived.code
+    )
+      this.guiState ??= new GuiState(this.doc.ydoc)
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived
@@ -811,7 +1022,15 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       let parsedSpans
       let parsedIdMap
       const syncModule = new Ast.MutableModule(this.doc.ydoc)
-      if (code !== this.syncedCode) {
+      const editedRoot = common && syncModule.root()
+      let commonMeta: fileFormat.IdeMetadata | undefined
+      if (common && editedRoot) {
+        isMerged = true
+        commonMeta = fileFormat.tryParseMetadataOrFallback(common.metadataJson).ide
+        const ours = editedRoot.code()
+        const merged = mergeOutsideChange(common.code, code, ours)
+        if (merged !== ours) syncToMergedCode(syncModule, merged)
+      } else if (code !== this.syncedCode) {
         const syncRoot = syncModule.root()
         if (syncRoot) {
           const edit = syncModule.edit()
@@ -844,7 +1063,8 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       }
       const astRoot = syncModule.root()
       if (!astRoot) return
-      if ((code !== this.syncedCode || idMapJson !== this.syncedIdMap) && idMapJson) {
+      // The id map belongs to the code of the file. After a merge the nodes keep the ids they have.
+      if (!isMerged && (code !== this.syncedCode || idMapJson !== this.syncedIdMap) && idMapJson) {
         const spans = parsedSpans ?? Ast.printWithSpans(astRoot).info
         if (idMapJson !== this.syncedIdMap && parsedIdMap === undefined) {
           const idMap = deserializeIdMap(idMapJson)
@@ -879,8 +1099,11 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
             externalIdToAst.set(ast.externalId, ast)
         })
         const missing = new Set<string>()
+        // After a merge, only what changed in the file: the rest may be older than our edits.
+        const isNew = (meta: object, old: object | undefined) =>
+          !isMerged || JSON.stringify(meta) !== JSON.stringify(old)
         for (const [id, meta] of nodeMeta) {
-          if (typeof id !== 'string') continue
+          if (typeof id !== 'string' || !isNew(meta, commonMeta?.node[id])) continue
           const ast = externalIdToAst.get(id as ExternalId)
           if (!ast) {
             missing.add(id)
@@ -890,7 +1113,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
           applyNodeMetadataFromFile(metadata, meta)
         }
         for (const [id, meta] of widgetMeta) {
-          if (typeof id !== 'string') continue
+          if (typeof id !== 'string' || !isNew(meta, commonMeta?.widget?.[id])) continue
           const ast = externalIdToAst.get(id as ExternalId)
           if (!ast) {
             missing.add(id)
@@ -906,12 +1129,15 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.syncedCode = code
       this.syncedIdMap = unsyncedIdMap ? null : idMapJson
       this.syncedContent = content
+      this.commonContent = content
       this.syncedVersion = version
       this.syncedMeta = metadata
       this.syncedMetaJson = metadataJson
     }, 'file')
-    if (unsyncedIdMap)
-      this.sendLsUpdate(
+    if (isMerged) {
+      if (!this.isSendingPaused) await this.writeEdits(undefined)
+    } else if (unsyncedIdMap)
+      await this.sendLsUpdate(
         contentsReceived,
         this.syncedCode ?? undefined,
         unsyncedIdMap,
@@ -958,43 +1184,42 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     }
   }
 
-  /** Read the file again from the Language Server. */
-  async reload(): Promise<Result<void>> {
+  /** Read the file again from the Language Server, because it may have changed. */
+  reload(): Promise<Result<void>> {
+    this.isOutdated = true
+    this.isSendingPaused = false
+    return this.readFile()
+  }
+
+  private async readFile(): Promise<Result<void>> {
     return await withContext(
       () => `When reloading module ${this.path}`,
       async () => {
         this.queuedAction = LsAction.Reload
         switch (this.state) {
-          case LsSyncState.Opening:
           case LsSyncState.Disposed:
           case LsSyncState.Closed:
           case LsSyncState.Closing: {
             return Ok()
           }
+          case LsSyncState.Opening:
           case LsSyncState.Reloading: {
             await this.lastAction
-            return Ok()
+            // What is being read may be from before the change that this call is about.
+            return this.isOutdated ? await this.readFile() : Ok()
           }
           case LsSyncState.WritingFile: {
             await this.lastAction
-            if (this.queuedAction === LsAction.Reload) return await this.reload()
+            if (this.queuedAction === LsAction.Reload) return await this.readFile()
             return Ok()
           }
           case LsSyncState.Synchronized: {
-            return this.withState(LsSyncState.Reloading, async () => {
-              const promise = this.ls.readFile(this.path)
-              this.setLastAction(promise)
-              const contents = await promise
-              if (!contents.ok) return contents
-              const checksum = computeTextChecksum(contents.value.contents)
-              this.syncFileContents(contents.value.contents, checksum)
-              await this.recordDiskTime()
-              return Ok()
-            })
+            return this.withState(LsSyncState.Reloading, () => this.readAgain())
           }
           case LsSyncState.CapabilityError:
           case LsSyncState.WriteError: {
             return this.withState(LsSyncState.Reloading, async () => {
+              this.isOutdated = false
               const path = this.path.segments.join('/')
               const reloading = this.ls.closeTextFile(this.path).then(async (closing) => {
                 if (!closing.ok) closing.error.log('Could not close file after write error:')
@@ -1018,11 +1243,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
                 )
               })
 
-              this.setLastAction(reloading)
               const result = await reloading
               if (!result.ok) return result
-              this.syncFileContents(result.value.content, result.value.currentVersion)
-              await this.recordDiskTime()
+              await this.syncFileContents(result.value.content, result.value.currentVersion)
               return Ok()
             })
           }
@@ -1034,17 +1257,14 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     )
   }
 
-  /**
-   * Remember the file's modification time, as it is after a write or a read this session knows.
-   * Never throws: a time it cannot read stays as it was (a later flush then refuses).
-   */
-  async recordDiskTime(): Promise<void> {
-    try {
-      const info = await this.ls.fileInfo(this.path)
-      if (info.ok) this.diskTime = info.value.attributes.lastModifiedTime
-    } catch (error) {
-      console.warn(`Could not read the modification time of ${this.path.segments.join('/')}`, error)
-    }
+  /** Take over the contents that the Language Server has of the open file. */
+  private async readAgain(): Promise<Result<void>> {
+    this.isOutdated = false
+    const contents = await this.ls.readFile(this.path)
+    if (!contents.ok) return contents
+    const checksum = computeTextChecksum(contents.value.contents)
+    await this.syncFileContents(contents.value.contents, checksum)
+    return Ok()
   }
 
   /**
@@ -1052,47 +1272,52 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * set) and the covered edits have reached the Language Server, all before `deadline` (a
    * `Date.now()` time), the Language Server's requests included.
    *
-   * Refuses, writing nothing (so the Language Server's pending auto-save is untouched), when the
-   * edits do not arrive in time, when the module is not in sync, when the Language Server rejected
-   * an edit while the flush waited (the module then reloads from disk, dropping it), or when the
-   * file changed on disk since this session last wrote or read it. A save that fails is reported
-   * and tried once more after {@link SAVE_RETRY_MS}.
+   * Refuses when the edits do not arrive in time, or when the module is not in sync or has edits that
+   * the Language Server does not take. The Language Server writes nothing over a change that another
+   * program made to the file: it merges the change, and the merged contents are saved, once. A save
+   * that fails is reported and tried once more after {@link SAVE_RETRY_MS}.
    */
   async flush(wanted: ModuleState, deadline: number): Promise<Result<void>> {
     const where = this.path.segments.join('/')
-    const dropped = this.droppedEdits
-    const droppedAnEdit = () =>
-      this.droppedEdits !== dropped ?
-        Err(`An edit to ${where} could not be applied by the Language Server, so it was not saved.`)
-      : null
     if (!(await this.waitForCover(wanted, deadline)))
       return Err(`The last edits to ${where} did not arrive.`)
-    let synced = await this.waitForSync(where, deadline)
-    if (this.retryUnsentEdits()) synced = await this.waitForSync(where, deadline)
-    if (!synced.ok) return synced
-    const droppedBefore = droppedAnEdit()
-    if (droppedBefore) return droppedBefore
-    const unchanged = await this.diskUnchanged(where, deadline)
-    if (!unchanged.ok) return unchanged
-    // Edits made during the check reach the Language Server before the version is read, so that the
-    // save names the buffer's current version.
-    const resynced = await this.waitForSync(where, deadline)
-    if (!resynced.ok) return resynced
-    const droppedAfter = droppedAnEdit()
-    if (droppedAfter) return droppedAfter
-    const version = this.syncedVersion
-    if (version == null) return Err(`${where} is not in sync with the Language Server.`)
-    const saved = await beforeDeadline(this.ls.saveTextFile(this.path, version), deadline)
-    // No retry: the save may still be carried out.
-    if (saved == null) return Err(`The Language Server did not save ${where} in time.`)
-    if (!saved.ok) {
+    for (let isSecondTry = false; ; isSecondTry = true) {
+      const sent = await this.sendAllEdits(where, deadline)
+      if (!sent.ok) return sent
+      const version = this.syncedVersion
+      if (version == null) return Err(`${where} is not in sync with the Language Server.`)
+      const saved = await beforeDeadline(this.ls.saveTextFile(this.path, version), deadline)
+      // No retry: the save may still be carried out.
+      if (saved == null) return Err(`The Language Server did not save ${where} in time.`)
+      if (saved.ok) return Ok()
+      const code = errorCode(saved.error.payload)
+      const isOutdated =
+        code === ErrorCode.FILE_MODIFIED_ON_DISK || code === ErrorCode.INVALID_VERSION
+      if (isOutdated && !isSecondTry) {
+        // Answered with the merged contents, once the Language Server has them.
+        await beforeDeadline(this.reload(), deadline)
+        continue
+      }
       this.retrySave(version)
       // `LsRpcError.toString` names the request and the Language Server's own message.
       return Err(`Could not save ${where}: ${saved.error.payload}`)
     }
-    // Bounded too; if it is late, it still lands, and a `text/autoSave` would record the time as well.
-    await beforeDeadline(this.recordDiskTime(), deadline)
-    return Ok()
+  }
+
+  /**
+   * Wait, until `deadline`, for every edit to have reached the Language Server. Those that it has not
+   * taken before are sent once more.
+   */
+  private async sendAllEdits(where: string, deadline: number): Promise<Result<void>> {
+    let synced = await this.waitForSync(where, deadline)
+    if (synced.ok && this.hasUnsentEdits) {
+      this.isSendingPaused = false
+      void this.trySendUnsentEdits()
+      synced = await this.waitForSync(where, deadline)
+    }
+    if (synced.ok && this.hasUnsentEdits)
+      return Err(`The last edits to ${where} could not be written.`)
+    return synced
   }
 
   /** Wait, until `deadline`, for the shared doc to contain everything `wanted` describes. */
@@ -1105,7 +1330,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         resolve(covered)
       }
       // Registered after the constructor's own listener, so the update is already queued for the
-      // Language Server (`updateToApply`) when this sees it.
+      // Language Server (`updatesToApply`) when this sees it.
       const onUpdate = () => {
         if (moduleStateCovers(this.sharedDoc, wanted)) done(true)
       }
@@ -1114,9 +1339,9 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     })
   }
 
-  /** Wait, until `deadline`, for every queued edit to have reached the Language Server. */
+  /** Wait, until `deadline`, for the module to be in sync, with no edit waiting to be sent. */
   private async waitForSync(where: string, deadline: number): Promise<Result<void>> {
-    while (this.updateToApply != null || !this.inState(LsSyncState.Synchronized)) {
+    while (this.updatesToApply.length > 0 || !this.inState(LsSyncState.Synchronized)) {
       if (
         this.inState(
           LsSyncState.Closed,
@@ -1129,38 +1354,13 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
         return Err(`${where} is not in sync with the Language Server.`)
       const left = deadline - Date.now()
       if (left <= 0) return Err(`${where} did not reach the Language Server in time.`)
-      this.trySyncRemoteUpdates()
+      this.trySyncRemoteUpdates(true)
       // Always a timer: the last action may be done while what was started after it is not, and an
       // update that could not be applied waits for no action. Without a pause, trying again would
       // leave nothing else a turn.
       await sleep(Math.min(25, left))
     }
-    if (this.hasUnsentEdits) return Err(`The last edits to ${where} could not be written as text.`)
     return Ok()
-  }
-
-  /**
-   * Whether the file's modification time is still the one this session last saw. A mismatch is
-   * checked again after {@link DISK_RECHECK_MS} (or at the deadline, if sooner), so that a
-   * `text/autoSave` already on its way does not count as an outside change.
-   */
-  private async diskUnchanged(where: string, deadline: number): Promise<Result<void>> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const info = await beforeDeadline(this.ls.fileInfo(this.path), deadline)
-      if (info == null) return Err(`The Language Server did not describe ${where} in time.`)
-      if (
-        info.ok &&
-        this.diskTime != null &&
-        info.value.attributes.lastModifiedTime === this.diskTime
-      )
-        return Ok()
-      if (attempt === 0) {
-        const wait = Math.min(ModulePersistence.DISK_RECHECK_MS, deadline - Date.now())
-        if (wait <= 0) break
-        await sleep(wait)
-      }
-    }
-    return Err(`${where} was changed on disk.`)
   }
 
   /** Try a failed save once more, unless the module has moved on (its own auto-save covers that). */
@@ -1168,31 +1368,51 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
     setTimeout(() => {
       if (this.syncedVersion !== version || !this.inState(LsSyncState.Synchronized)) return
       void this.ls.saveTextFile(this.path, version).then((result) => {
-        if (result.ok) void this.recordDiskTime()
-        else result.error.log(`Could not save ${this.path.segments.join('/')} again`)
+        if (!result.ok) result.error.log(`Could not save ${this.path.segments.join('/')} again`)
       })
     }, ModulePersistence.SAVE_RETRY_MS)
   }
 
   /**
-   * Stop syncing, and close the file in the Language Server. Edits that are not sent by now are not
-   * sent: an edit makes the Language Server save its text as the file is closed, and after a change
-   * of the file on disk it writes over the newer file then. It takes the time of that change for that
-   * of its own last save (`FileEvent` in `CollaborativeBuffer.scala`), so the check before the save
-   * finds nothing changed.
+   * Stop syncing, and close the file in the Language Server, which saves it. Edits that are on their
+   * way are waited for, up to {@link DISPOSE_DEADLINE_MS}: one that the Language Server rejects
+   * meanwhile, for a change of the file, would be lost with this session.
    */
   async dispose(): Promise<void> {
     try {
       this.cleanup()
+      this.isSendingPaused = false
+      const deadline = Date.now() + ModulePersistence.DISPOSE_DEADLINE_MS
+      while (this.isSending() && Date.now() < deadline) await sleep(10)
+      // Not before: edits that waited until now may still have to be merged with a change.
+      this.stopPassingOn()
       const alreadyClosed = this.inState(LsSyncState.Closing, LsSyncState.Closed)
       this.setState(LsSyncState.Disposed)
-      if (alreadyClosed) return Promise.resolve()
+      if (alreadyClosed) return
       const closing = await this.ls.closeTextFile(this.path)
       if (!closing.ok) {
         closing.error.log(`Closing text file ${this.path}`)
       }
     } finally {
       this.ls.release()
+    }
+  }
+
+  /** Whether edits are on their way to the Language Server, after starting any that can go. */
+  private isSending(): boolean {
+    if (this.inState(LsSyncState.Synchronized)) {
+      if (this.updatesToApply.length > 0) this.trySyncRemoteUpdates(true)
+      else if (this.hasUnsentEdits && !this.isSendingPaused) void this.trySendUnsentEdits()
+    }
+    return this.inState(LsSyncState.WritingFile, LsSyncState.Reloading)
+  }
+
+  /** Never throws. The promise is that of {@link writeEdits}. */
+  private trySendUnsentEdits(): Promise<unknown> | undefined {
+    try {
+      return this.writeEdits(undefined)
+    } catch (error) {
+      console.error(`Could not save the last edits to ${this.path.segments.join('/')}:`, error)
     }
   }
 }

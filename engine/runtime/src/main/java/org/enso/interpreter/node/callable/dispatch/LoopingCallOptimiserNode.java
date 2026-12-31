@@ -1,15 +1,12 @@
 package org.enso.interpreter.node.callable.dispatch;
 
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.dsl.Cached;
-import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.FrameSlotKind;
-import com.oracle.truffle.api.frame.MaterializedFrame;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
@@ -48,6 +45,40 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
     return LoopingCallOptimiserNodeGen.create();
   }
 
+  /* Note [Every Tail Call's Warnings Are Kept]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Calling a function that carries warnings puts them on the call's result.
+   * A tail call has no result yet when it leaves its caller, so its
+   * TailCallException carries them (getWarnings) for the loop to put on the
+   * loop's result. Any hop of the loop can carry some, not only the first
+   * one, whose warnings are the `warnings` argument here, so the loop
+   * collects them (TailCallException.mergeWarnings) and appends them once,
+   * at the end.
+   *
+   * One hop can carry the warnings of several calls. In `f x` in tail position
+   * without @Tail_Call, `f` runs right there; when its body ends in a tail
+   * call, that exception leaves through the call of `f` too, which adds the
+   * warnings of `f` (the constructor of TailCallException that takes an
+   * origin). So do a method of a value with a warning, a `case` or an `if` on
+   * one (CaseNode does both), and a builtin with one among its arguments (the
+   * code generated for builtins; `Panic.catch` with a handler that has a
+   * warning): whatever adds warnings to the result of something that can end in
+   * a tail call has to add them to that exception as well.
+   *
+   * An iteration whose tail call carries no warnings, nearly every one, only
+   * reads a field of the exception. Hash maps are merged only when a second
+   * hop carries other warnings than those collected, in the slow path behind
+   * a boundary. At most EnsoContext.getWarningsLimit warnings are collected,
+   * so a loop that adds a warning in each iteration stays bounded. Which ones
+   * survive the limit is not specified: a loop keeps those of the first hops,
+   * while a call that returns to its caller keeps the callee's first.
+   *
+   * The merge makes a new map (HashMapInsertAllNode). HashMapInsertNode would
+   * not do: the map collected first is the warned function's own, and an
+   * insert into it writes to the builder behind it, which another thread that
+   * calls the same function may be writing to as well.
+   */
+
   /**
    * Calls the provided {@code function} using the provided {@code arguments}.
    *
@@ -55,94 +86,31 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
    * @param callerInfo the caller info to pass to the function
    * @param state the state to pass to the function
    * @param arguments the arguments to {@code function}
+   * @param warnings the warnings of the first call, {@code null} if it has none
    * @param loopNode a cached instance of the loop node used by this node
+   * @param appendWarningNode puts the warnings of the calls on the result
    * @return the result of executing {@code function} using {@code arguments}
    */
-  @Specialization(guards = "warnings == null")
+  @Specialization
   public Object cachedDispatch(
       Function function,
       CallerInfo callerInfo,
       State state,
       Object[] arguments,
       EnsoHashMap warnings,
-      @Shared("loopNode") @Cached(value = "createLoopNode()", uncached = "createUncachedLoopNode()")
-          LoopNode loopNode) {
-    return dispatch(function, callerInfo, state, arguments, loopNode);
-  }
-
-  @Specialization(guards = "warnings != null")
-  public Object cachedDispatchWarnings(
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      EnsoHashMap warnings,
-      @Shared("loopNode") @Cached(value = "createLoopNode()", uncached = "createUncachedLoopNode()")
-          LoopNode loopNode,
-      @Shared @Cached AppendWarningNode appendWarningNode) {
-    Object result = dispatch(function, callerInfo, state, arguments, loopNode);
-    return appendWarningNode.executeAppend(null, result, warnings);
-  }
-
-  private Object dispatch(
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      LoopNode loopNode) {
+      @Cached(value = "createLoopNode()", uncached = "createUncachedLoopNode()") LoopNode loopNode,
+      @Cached AppendWarningNode appendWarningNode) {
     RepeatedCallNode repeatedCallNode = (RepeatedCallNode) loopNode.getRepeatingNode();
     VirtualFrame frame = repeatedCallNode.createFrame();
     repeatedCallNode.setNextCall(frame, function, callerInfo, arguments);
     repeatedCallNode.setState(frame, state);
+    repeatedCallNode.setWarnings(frame, warnings);
     loopNode.execute(frame);
-    return repeatedCallNode.getResult(frame);
-  }
-
-  @Specialization(replaces = "cachedDispatch", guards = "warnings == null")
-  @CompilerDirectives.TruffleBoundary
-  public Object uncachedDispatch(
-      MaterializedFrame frame,
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      EnsoHashMap warnings,
-      @Shared("executeCallNode") @Cached ExecuteCallNode executeCallNode) {
-    return loopUntilCompletion(frame, function, callerInfo, state, arguments, executeCallNode);
-  }
-
-  @Specialization(replaces = "cachedDispatchWarnings", guards = "warnings != null")
-  @CompilerDirectives.TruffleBoundary
-  public Object uncachedDispatchWarnings(
-      MaterializedFrame frame,
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      EnsoHashMap warnings,
-      @Shared("executeCallNode") @Cached ExecuteCallNode executeCallNode,
-      @Shared @Cached AppendWarningNode appendWarningNode) {
-    Object result =
-        loopUntilCompletion(frame, function, callerInfo, state, arguments, executeCallNode);
-    return appendWarningNode.executeAppend(null, result, warnings);
-  }
-
-  private Object loopUntilCompletion(
-      MaterializedFrame frame,
-      Function function,
-      CallerInfo callerInfo,
-      State state,
-      Object[] arguments,
-      ExecuteCallNode executeCallNode) {
-    while (true) {
-      try {
-        return executeCallNode.executeCall(frame, function, callerInfo, state, arguments);
-      } catch (TailCallException e) {
-        function = e.getFunction();
-        callerInfo = e.getCallerInfo();
-        arguments = e.getArguments();
-      }
-    }
+    Object result = repeatedCallNode.getResult(frame);
+    EnsoHashMap allWarnings = repeatedCallNode.getWarnings(frame);
+    return allWarnings == null
+        ? result
+        : appendWarningNode.executeAppend(null, result, allWarnings);
   }
 
   /**
@@ -171,6 +139,7 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
     private final int argsSlotIdx;
     private final int stateSlotIdx;
     private final int callerInfoSlotIdx;
+    private final int warningsSlotIdx;
     private final FrameDescriptor descriptor;
     private final boolean uncached;
     @Child private ExecuteCallNode dispatchNode;
@@ -183,6 +152,7 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
       argsSlotIdx = descrBuilder.addSlot(FrameSlotKind.Object, "<TCO Arguments>", null);
       stateSlotIdx = descrBuilder.addSlot(FrameSlotKind.Object, "<TCO State>", null);
       callerInfoSlotIdx = descrBuilder.addSlot(FrameSlotKind.Object, "<TCO Caller Info>", null);
+      warningsSlotIdx = descrBuilder.addSlot(FrameSlotKind.Object, "<TCO Warnings>", null);
       descriptor = descrBuilder.build();
       this.uncached = uncached;
       this.dispatchNode = dispatchNode;
@@ -217,6 +187,15 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
 
     private void setState(VirtualFrame frame, State state) {
       frame.setObject(stateSlotIdx, state);
+    }
+
+    private void setWarnings(VirtualFrame frame, EnsoHashMap warnings) {
+      frame.setObject(warningsSlotIdx, warnings);
+    }
+
+    /** The warnings of the calls made so far, {@code null} if none. */
+    private EnsoHashMap getWarnings(VirtualFrame frame) {
+      return (EnsoHashMap) frame.getObject(warningsSlotIdx);
     }
 
     /**
@@ -291,6 +270,10 @@ public abstract class LoopingCallOptimiserNode extends CallOptimiserNode {
         return false;
       } catch (TailCallException e) {
         setNextCall(frame, e.getFunction(), e.getCallerInfo(), e.getArguments());
+        // Note [Every Tail Call's Warnings Are Kept]
+        if (e.getWarnings() != null) {
+          setWarnings(frame, TailCallException.mergeWarnings(getWarnings(frame), e.getWarnings()));
+        }
         return true;
       }
     }

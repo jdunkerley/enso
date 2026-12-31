@@ -150,12 +150,11 @@ describe('hostKeyFor', () => {
   test('follows the real visualizations and ignores the loading and error views', () => {
     const a = {}
     const b = {}
-    const keyA = hostKeyFor('ready', a, undefined)
+    const keyA = hostKeyFor(true, a, undefined)
     expect(keyA).toBe(visualizationKey(a))
-    expect(hostKeyFor('loading', {}, keyA)).toBe(keyA)
-    expect(hostKeyFor('error', {}, keyA)).toBe(keyA)
-    expect(hostKeyFor('ready', a, keyA)).toBe(keyA)
-    expect(hostKeyFor('ready', b, keyA)).toBe(visualizationKey(b))
-    expect(hostKeyFor('loading', {}, undefined)).toBeUndefined()
+    expect(hostKeyFor(false, {}, keyA)).toBe(keyA)
+    expect(hostKeyFor(true, a, keyA)).toBe(keyA)
+    expect(hostKeyFor(true, b, keyA)).toBe(visualizationKey(b))
+    expect(hostKeyFor(false, {}, undefined)).toBeUndefined()
   })
 })

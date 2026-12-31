@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { createProject } from '../../localMetadata/__tests__/testUtils.js'
 import type { ProjectLifecycleListener } from '../../localMetadata/index.js'
@@ -11,6 +12,8 @@ import { VERSIONING_TIMEOUT_MS, type LocalVersioning } from '../../localVersioni
 import type { EngineLogSink, Runner } from '../ensoRunner.js'
 import { ProjectService } from '../index.js'
 import { Path, UUID } from '../types.js'
+
+allowForRealIo()
 
 // Delete instead of filling the real system trash.
 vi.mock('trash', () => ({
@@ -203,6 +206,18 @@ describe('versioning on close', { timeout: 30_000 }, () => {
     expect(await git(root, 'log', '-1', '--format=%(trailers:key=Enso-Moved-From,valueonly)')).toBe(
       'Old',
     )
+  })
+
+  test('files that wait for the user leave the close quiet', async () => {
+    await versioning.init(root)
+    await createProject(path.join(root, 'A'), 'id-1')
+    await fs.writeFile(path.join(root, 'A', 'x.txt'), 'staged')
+    await git(root, 'add', '--', 'A/x.txt')
+    await fs.writeFile(path.join(root, 'A', 'x.txt'), 'edited since')
+    running = true
+    await service.openProject(UUID('id-1'), Path(root))
+    expect(await service.closeProject(UUID('id-1'), Path(root))).toEqual({})
+    expect(await git(root, 'rev-list', '--all')).toBe('')
   })
 
   /** Resolves once a timer is pending (with fake timers), so the timeout has started. */

@@ -183,6 +183,11 @@ export function createProjectStore(
   const libraryLoadFailures = trackLibraryLoadFailures(lsRpcConnection)
   const visualizationDataRegistry = new VisualizationDataRegistry(projectModel)
   abort.handleDispose(visualizationDataRegistry)
+  // Reactive, so that a preview evaluated before the document has arrived is evaluated once it has.
+  const visualizationsDoc = shallowRef<Y.Doc | null>(null)
+  onScopeDispose(
+    projectModel.observeVisualizationsDoc((visDoc) => (visualizationsDoc.value = visDoc)),
+  )
   const computedValueRegistry = ComputedValueRegistry.WithExecutionContext(
     executionContext,
     projectNames,
@@ -215,14 +220,14 @@ export function createProjectStore(
   }
 
   /**
-   * The data of a visualization. The configuration is keyed here (see {@link keyConfiguration});
-   * a caller that keyed it itself, to know when it changes, says so with `keyed`, and it is not
-   * keyed again.
+   * Keep a visualization attached while there is a configuration, and return its id. The
+   * configuration is keyed here (see {@link keyConfiguration}); a caller that keyed it itself, to
+   * know when it changes, says so with `keyed`, and it is not keyed again.
    */
-  function useVisualizationData(
+  function useVisualizationId(
     unkeyed: WatchSource<Opt<NodeVisualizationConfiguration>>,
-    keyed = false,
-  ): Ref<Result<unknown> | null> {
+    keyed: boolean,
+  ): Ref<Uuid | undefined> {
     const visId = ref<Uuid>()
     // Every visualization of a body expression (a node's, a widget's query, a dataflow error's
     // text) is for the sampled call: none while there is none, a new slot for each call.
@@ -249,11 +254,43 @@ export function createProjectStore(
       { immediate: true, flush: 'post' },
     )
 
+    return visId
+  }
+
+  /**
+   * The answer to a visualization's current configuration, `null` until it comes. (`keyed`: see
+   * {@link useVisualizationId}.)
+   */
+  function useVisualizationData(
+    configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    keyed = false,
+  ): Ref<Result<unknown> | null> {
+    const visId = useVisualizationId(configuration, keyed)
     return computed(() =>
       visId.value == null ?
         null
       : parseVisualizationData(visualizationDataRegistry.getRawData(visId.value)),
     )
+  }
+
+  /**
+   * The latest data of a visualization, to show it: when only the arguments of its preprocessor
+   * change, the data it had stays, `pending`, until the new comes.
+   */
+  function useLatestVisualizationData(
+    configuration: WatchSource<Opt<NodeVisualizationConfiguration>>,
+    keyed = false,
+  ): { data: Ref<Result<unknown> | null>; pending: Ref<boolean> } {
+    const visId = useVisualizationId(configuration, keyed)
+    const latest = computed(() =>
+      visId.value == null ? undefined : visualizationDataRegistry.getLatestData(visId.value),
+    )
+    // Parsed from a value of its own: `pending` changing is no new data.
+    const raw = computed(() => latest.value?.data ?? null)
+    return {
+      data: computed(() => parseVisualizationData(raw.value)),
+      pending: computed(() => latest.value?.pending ?? false),
+    }
   }
 
   /** The visualization that brings the text of the dataflow error an expression has. */
@@ -381,10 +418,10 @@ export function createProjectStore(
     timeoutMs: number | null,
     onTimeout?: () => void,
   ): Promise<Result<string> | null> {
-    const visDoc = projectModel.visualizationsDoc
+    const visDoc = visualizationsDoc.value
     if (!visDoc) {
-      // Subdoc not yet synced. Callers today retry by waiting for UI
-      // interactions, so a single-shot `null` return is sufficient.
+      // Subdoc not yet synced. A caller that evaluates in a computed is run again when it is; the
+      // others retry by waiting for UI interactions.
       console.warn('[executeExpression] vis subdoc not ready; returning null')
       return Promise.resolve(null)
     }
@@ -564,6 +601,7 @@ export function createProjectStore(
     flushModules: moduleFlusher.flush,
     dataConnection: markRaw(dataConnection),
     useVisualizationData,
+    useLatestVisualizationData,
     isRecordingEnabled,
     executionMode,
     recordMode,

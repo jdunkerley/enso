@@ -6,6 +6,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { versioningFor, withTempRepo } from '../../localVersioning/__tests__/testRepo.js'
 import type { LocalVersioning } from '../../localVersioning/index.js'
@@ -13,7 +14,7 @@ import { hashSample, LocalSamples, SampleBusyError, type SamplesManifest } from 
 
 // Every test runs dozens of real git processes, which take seconds on Windows (see
 // `localVersioning.test.ts`, #395).
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 const NOW = new Date(2026, 10, 6, 12)
 const BEFORE = 'Saved before updating the sample'

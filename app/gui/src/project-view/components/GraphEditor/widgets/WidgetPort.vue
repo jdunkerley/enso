@@ -16,6 +16,7 @@ import type { NavigatorComposable } from '@/composables/navigator'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { useGraphSelection } from '@/providers/graphSelection'
 import { injectKeyboard } from '@/providers/keyboard'
+import { injectArgumentRow, injectCallRows } from '@/providers/argumentRow'
 import { injectPortInfo, providePortInfo, type PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { assert } from '@/util/assert'
@@ -100,13 +101,25 @@ const innerWidget = computed(() => {
 
 providePortInfo(proxyRefs({ portId, hasPersistedConnection, isVisualTarget }))
 
+// The line of the open node the port is on, and where the lines are: a port moves without changing
+// its size when a line above it grows.
+const argumentRow = injectArgumentRow(true)
+const row = toRef(() => argumentRow?.row.value)
+const rowsLayout = injectCallRows(true)?.layout
+
 watchEffect(
   (onCleanup) => {
     const externalId = tree.externalId
     if (externalId == null || !graph.db.isNodeId(externalId)) return
     const id = portId.value
     const expectedType = toRef(() => props.input.expectedType)
-    const instance = new PortViewInstance(portRect, expectedType, externalId, props.updateCallback)
+    const instance = new PortViewInstance(
+      portRect,
+      expectedType,
+      externalId,
+      props.updateCallback,
+      row,
+    )
     graph.addPortInstance(id, instance)
     onCleanup(() => graph.removePortInstance(id, instance))
   },
@@ -152,6 +165,7 @@ function relativePortSceneRect(navigator: NavigatorComposable): Rect | undefined
 }
 
 watch(() => [portSize.value, portRoot.value, tree.rootElement, enabled.value], updateRect)
+watch(() => rowsLayout?.measured.value, updateRect, { flush: 'post' })
 onUpdated(() => nextTick(updateRect))
 onMounted(() => nextTick(updateRect))
 useRaf(toRef(tree, 'hasActiveAnimations'), updateRect)
