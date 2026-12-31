@@ -1,0 +1,207 @@
+/** @file A graph whose saved positions are homes (`savesHomes`), with two hosts of frames, for tests. */
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { nodeBox } from '$/providers/openedProjects/graph/nodeBox'
+import { derivePushes } from '@/components/GraphEditor/nodePushes'
+import { assert } from '@/util/assert'
+import type { Ast } from '@/util/ast'
+import { Vec2 } from '@/util/data/vec2'
+import { nextTick } from 'vue'
+import type { NodePositionMetadata } from 'ydoc-shared/ast'
+import { SourceRange } from 'ydoc-shared/util/data/text'
+import type * as Y from 'yjs'
+
+const CODE = `main =
+    prices = [12.5, 8, 20]
+    a = prices.map item->
+        item * 2
+    c = prices.map item->
+        item * 3
+    b = prices.take 5
+    n = prices.take 6
+    m = prices.take 7
+    m
+`
+function rangeOf(text: string): SourceRange {
+  const from = CODE.indexOf(text)
+  assert(from >= 0)
+  return SourceRange.unsafeFromBounds(from, from + text.length)
+}
+const spans = {
+  a: rangeOf('prices.map item->\n        item * 2'),
+  aBody: rangeOf('item * 2'),
+  c: rangeOf('prices.map item->\n        item * 3'),
+  cBody: rangeOf('item * 3'),
+  b: rangeOf('prices.take 5'),
+  n: rangeOf('prices.take 6'),
+  m: rangeOf('prices.take 7'),
+}
+/** `a` and `c` are hosts, with one line each in their functions. The others are plain nodes. */
+export type HomesNode = Exclude<keyof typeof spans, 'aBody' | 'cBody'>
+export const HOMES_NODES = ['a', 'b', 'c', 'n', 'm'] as const satisfies HomesNode[]
+export type HomesHost = 'a' | 'c'
+export const ROW = new Vec2(160, 32)
+
+/** `null`: a node that is not placed yet. */
+export type Positions = Partial<Record<HomesNode, NodePositionMetadata | null>>
+
+/** The nodes not in `positions` are far away. With `savesHomes` false, today's layout. */
+export function setupHomes(
+  positions: Positions,
+  { savesHomes = true, from }: { savesHomes?: boolean; from?: Y.Doc } = {},
+) {
+  const placeOf = (name: HomesNode, index: number) =>
+    name in positions ? positions[name] : { x: 5000 + 1000 * index, y: 0 }
+  const ctx = setupFrameStore(
+    CODE,
+    spans,
+    'a',
+    undefined,
+    (mod, id) => {
+      for (const [i, name] of HOMES_NODES.entries())
+        mod
+          .get(id(name))
+          .mutableNodeMetadata()
+          .set('position', placeOf(name, i) ?? undefined)
+    },
+    true,
+    { savesHomes },
+    from,
+  )
+  const { store, nodeId, module, mod } = ctx
+  assert('doc' in module)
+  const undo = module.undoManager.manager
+  // As the app's (`module.ts`): a change with no origin is the user's too.
+  undo.trackedOrigins.add(null)
+  const bodySize = { a: ROW, c: ROW }
+  for (const name of HOMES_NODES) store.nodeBareSizes.set(nodeId(name), ROW)
+  for (const host of ['a', 'c'] as const)
+    store.setFrameInputPlace(nodeId(host), 0, { x: 40, width: 48 })
+
+  /** Positions written outside the steps of the undo stack. */
+  const strayWrites: unknown[] = []
+  module.doc.on('afterTransaction', ({ origin, changed }: Y.Transaction) => {
+    if (undo.trackedOrigins.has(origin) || origin === undo || origin === 'remote') return
+    for (const keys of changed.values()) if (keys.has('position')) strayWrites.push(origin)
+  })
+
+  const node = (name: keyof typeof spans) => store.db.nodeIdToNode.get(nodeId(name))
+  const ast = (name: keyof typeof spans) => mod.tryGet(store.db.idFromExternal(nodeId(name)))
+  const metadata = (name: keyof typeof spans) => ast(name)?.nodeMetadata
+  const isOpen = (host: HomesHost) => store.openFrames.has(nodeId(host))
+  /** What `GraphNode` does: the lines of an open frame are drawn, and measured. */
+  const measure = () => {
+    for (const host of ['a', 'c'] as const) {
+      const body = nodeId(`${host}Body`)
+      if (isOpen(host)) store.nodeBareSizes.set(body, bodySize[host])
+      else store.nodeBareSizes.delete(body)
+    }
+  }
+  const settle = async (measured = true) => {
+    await nextTick()
+    if (measured) measure()
+    await nextTick()
+    await nextTick()
+  }
+  /** One step of the undo stack. */
+  const step = async (action: () => unknown, measured = true) => {
+    undo.stopCapturing()
+    await action()
+    await settle(measured)
+    undo.stopCapturing()
+  }
+  const drawn = (name: keyof typeof spans) => node(name)!.position
+  const picture = () => Object.fromEntries(HOMES_NODES.map((name) => [name, node(name)?.position]))
+  /** All that is saved of the layout. */
+  const saved = () =>
+    Object.fromEntries(
+      HOMES_NODES.map((name) => {
+        const data = metadata(name)
+        const [position, displaced, frame] = [
+          data?.get('position'),
+          data?.get('displaced'),
+          data?.get('frame'),
+        ]
+        const [frameSize, vis] = [data?.get('frameSize'), data?.get('visualization')]
+        return [
+          name,
+          JSON.stringify({ position, displaced, open: frame?.open ?? false, frameSize, vis }),
+        ]
+      }),
+    )
+  /** The picture that follows from the homes and the sizes, worked out from the metadata. */
+  const expectedPicture = () => {
+    const nodes = HOMES_NODES.map((name) => {
+      const { vis, frame } = node(name)!
+      const position = metadata(name)!.get('position')!
+      const extent = frame?.open ? store.frameExtent(nodeId(name)) : undefined
+      const box = nodeBox(Vec2.Zero, ROW, vis, extent)
+      return {
+        id: nodeId(name) as string,
+        home: { x: position.x, y: position.y },
+        contacts: position.contacts,
+        bare: ROW,
+        size: { x: box.right, y: box.bottom },
+        open: vis?.visible === true || extent != null,
+      }
+    })
+    const { places } = derivePushes(nodes)
+    return Object.fromEntries(
+      HOMES_NODES.map((name) => [name, Vec2.FromXY(places.get(nodeId(name))!)]),
+    )
+  }
+  /** Whether the open frame of `host` lies on the node. */
+  const covers = (host: HomesHost, name: HomesNode) => {
+    const layout = store.openFrames.get(nodeId(host))?.layout
+    const at = node(name)?.position
+    if (!layout || !at || host === name) return false
+    const { rect } = layout
+    return (
+      at.x < rect.right - 1 &&
+      rect.left < at.x + ROW.x - 1 &&
+      at.y < rect.bottom - 1 &&
+      rect.top < at.y + ROW.y - 1
+    )
+  }
+  return {
+    ...ctx,
+    module,
+    undo,
+    bodySize,
+    strayWrites,
+    node,
+    metadata,
+    isOpen,
+    settle,
+    step,
+    drawn,
+    picture,
+    saved,
+    expectedPicture,
+    covers,
+    measure,
+    toggle: (host: HomesHost, open: boolean, measured = true) =>
+      step(() => store.setNodeFrame(nodeId(host), { open, call: 1 }), measured),
+    show: (name: HomesNode, visible: boolean, height = 200) =>
+      step(() => store.setNodeVisualization(nodeId(name), { visible, height })),
+    move: (moves: Partial<Record<HomesNode, Vec2>>) =>
+      step(() =>
+        store.setNodePositions(
+          Object.entries(moves).map(([name, to]) => [nodeId(name as HomesNode), to] as const),
+        ),
+      ),
+    undoStep: async (measured = true) => {
+      undo.undo()
+      await settle(measured)
+    },
+    redoStep: async (measured = true) => {
+      undo.redo()
+      await settle(measured)
+    },
+    /** Another client writes. */
+    remotely: async (name: HomesNode, write: (metadata: Ast.MutableNodeMetadata) => void) => {
+      module.doc.transact(() => write(ast(name)!.mutableNodeMetadata()), 'remote')
+      await settle()
+    },
+  }
+}
+export type HomesCtx = ReturnType<typeof setupHomes>

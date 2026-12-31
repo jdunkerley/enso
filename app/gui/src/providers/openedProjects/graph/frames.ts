@@ -25,6 +25,16 @@ import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
  */
 export type VisualizationOverrides = ReadonlyMap<NodeId, Opt<VisualizationMetadata>>
 
+/** A change of a frame that is not saved yet, to know its size once it is. */
+export interface FrameChange {
+  /** The size the user gives it (`undefined`: automatic). */
+  userSize?: { width: number; height: number } | undefined
+  /** New places of its lines, relative to its content origin. */
+  places?: ReadonlyMap<NodeId, Vec2>
+  /** Lines that go. */
+  removed?: ReadonlySet<NodeId>
+}
+
 /** An open frame: its host, the frame and where its parts are drawn. */
 export interface OpenFrame {
   hostId: NodeId
@@ -172,6 +182,7 @@ export function useFrames(
     overrides?: VisualizationOverrides,
     withVisualization = true,
     at = db.nodeIdToNode.get(hostId)?.position,
+    change: FrameChange = {},
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !at?.isFinite()) return undefined
@@ -185,22 +196,24 @@ export function useFrames(
         : undefined,
       inputCount: frame.inputs.length,
       inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
-      userSize: draftSizes.get(hostId) ?? host.frameSize,
-      body: frame.body.map((line) => {
-        const id = asNodeId(line.externalId)
-        const node = db.nodeIdToNode.get(id)
-        const bare = bareSize(id)
-        return {
-          size: nodeSize(id, overrides),
-          // Argument rows are growth, as a visualization is: the lines below return when they close.
-          bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
-          position: draftPlaces.get(id) ?? node?.framePosition,
-          laneWidth: laneWidth(id),
-          hasMessage: hasMessage(id),
-          messageWidth: messageWidth(id),
-          dragged: isDragged(id),
-        }
-      }),
+      userSize: 'userSize' in change ? change.userSize : (draftSizes.get(hostId) ?? host.frameSize),
+      body: frame.body
+        .filter((line) => !change.removed?.has(asNodeId(line.externalId)))
+        .map((line) => {
+          const id = asNodeId(line.externalId)
+          const node = db.nodeIdToNode.get(id)
+          const bare = bareSize(id)
+          return {
+            size: nodeSize(id, overrides),
+            // Argument rows are growth, as a visualization is: the lines below return when they close.
+            bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
+            position: change.places?.get(id) ?? draftPlaces.get(id) ?? node?.framePosition,
+            laneWidth: laneWidth(id),
+            hasMessage: hasMessage(id),
+            messageWidth: messageWidth(id),
+            dragged: isDragged(id),
+          }
+        }),
     })
   }
 
@@ -331,11 +344,16 @@ export function useFrames(
    * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
    * visualization appear, change or go as any node's. It is measured from the body nodes, with
    * their visualizations; `overrides` say which of these are about to change. It does not depend on
-   * where the host is, or whether it has a place yet.
+   * where the host is, or whether it has a place yet. `change` is what is about to be saved of the
+   * frame besides.
    */
-  function frameExtent(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+  function frameExtent(
+    hostId: NodeId,
+    overrides?: VisualizationOverrides,
+    change?: FrameChange,
+  ): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
-    const layout = frame && layoutOf(hostId, frame, overrides, false, Vec2.Zero)
+    const layout = frame && layoutOf(hostId, frame, overrides, false, Vec2.Zero, change)
     if (!layout) return undefined
     // The host's message hangs below the box and may be wider than it: it is part of the extent.
     const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0

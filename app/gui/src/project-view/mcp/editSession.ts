@@ -109,6 +109,10 @@ export const HISTORY_REVERSED_ERROR =
 export const HISTORY_NOT_REVERSED_ERROR =
   'That put code that can enable output back into the project, and putting the step back failed. Tell the user at once, so that they can check the project before it runs.'
 
+/** The answer to an edit of the layout when the graph was not drawn in time. */
+export const NOT_MEASURED_ERROR =
+  'The components on screen are still being drawn, so they cannot be moved yet, and nothing was changed. Try again.'
+
 /** The dependencies of an {@link EditSession}. */
 export interface EditSessionDeps {
   readonly isLive: () => boolean
@@ -146,6 +150,12 @@ export interface EditSessionDeps {
    * ends before the graph update is not missed. The session settles or cancels every watch.
    */
   readonly watchExecution: () => ExecutionWatch
+  /**
+   * Resolves true once the layout of the graph can be edited, false when `ms` pass first
+   * (`graph.isLayoutReady`: a method saved by an older version has to be measured first). None: it
+   * always can.
+   */
+  readonly layoutReady?: (ms: number) => Promise<boolean>
   /** The clock the deadlines are measured on: `Date.now`. */
   readonly now: () => number
   readonly setTimeout: (f: () => void, ms: number) => unknown
@@ -189,6 +199,12 @@ export interface EditRunOptions<T> {
    * update comes, so waiting would only cost the full wait.
    */
   readonly awaitsGraphUpdate?: boolean
+  /**
+   * Whether the edit can change the layout of the graph (nodes moved, added or removed, something
+   * opened on one): it then waits until that can be done, before the version is saved and the undo
+   * step held, and is refused at the deadline ({@link NOT_MEASURED_ERROR}). False by default.
+   */
+  readonly editsLayout?: boolean
 }
 
 /** What a run answers: the edit's value, and whether the engine's results for it arrived in time. */
@@ -433,6 +449,7 @@ export class EditSession {
         options.noop,
         options.deadline ?? Infinity,
         options.awaitsGraphUpdate ?? true,
+        options.editsLayout ?? false,
         mode,
       ),
     )
@@ -522,11 +539,19 @@ export class EditSession {
     noop: (() => Result<T> | undefined) | undefined,
     deadline: number,
     awaitsGraphUpdate: boolean,
+    editsLayout: boolean,
     mode: RunMode,
   ): Promise<Result<EditOutcome<T>>> {
     let watch: ExecutionWatch | undefined
     let graphWatch: GraphUpdateWatch | undefined
     const remaining = () => deadline - this.deps.now()
+    const layoutRefusal = async () => {
+      if (!editsLayout || !this.deps.layoutReady) return undefined
+      const ready = await this.deps.layoutReady(remaining() - EDIT_MIN_REMAINING_MS)
+      if (!ready) return Err(NOT_MEASURED_ERROR)
+      if (this.disposed) return Err(PROJECT_CLOSED_ERROR)
+      return this.deps.isActive() ? this.refusal(remaining) : Err(NOT_ON_SCREEN_ERROR)
+    }
     try {
       if (this.disposed) return Err(PROJECT_CLOSED_ERROR)
       if (!this.deps.isActive()) return Err(NOT_ON_SCREEN_ERROR)
@@ -538,6 +563,8 @@ export class EditSession {
         // Before the version save and the hold: an edit that changes nothing costs neither.
         const nothing = noop?.()
         if (nothing) return nothing.ok ? Ok({ value: nothing.value, settled: true }) : nothing
+        const notReady = await layoutRefusal()
+        if (notReady) return notReady
         const key = callerKey(caller)
         if (this.release == null || this.stepCaller !== key) {
           this.releaseStep()
@@ -556,6 +583,9 @@ export class EditSession {
           if (!this.deps.isActive()) return Err(NOT_ON_SCREEN_ERROR)
           const refusedAfterSave = this.refusal(remaining)
           if (refusedAfterSave) return refusedAfterSave
+          // Another method may have been opened meanwhile.
+          const notReadyAfterSave = await layoutRefusal()
+          if (notReadyAfterSave) return notReadyAfterSave
           this.release = this.deps.holdUndoStep()
           this.stepCaller = key
           // Read after the hold, whose boundary closed anything before it.

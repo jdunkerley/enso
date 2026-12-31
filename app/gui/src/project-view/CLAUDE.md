@@ -136,6 +136,26 @@ saved in its metadata (`displaced`). Five things to keep:
 
 The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
 
+**The other way, off in the app.** `createGraphStore`'s option `savesHomes`
+keeps the nodes clear without saving a push
+(`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`): a
+saved `position` is the node's home (`home: true`, `Node.home`), and
+`$/providers/openedProjects/graph/nodePlaces.ts` works out `Node.position` from
+the homes and the present sizes, on each client. The option is read once, in
+`graph.ts`, where `layoutRules` is chosen: `savedPushes` is all that is
+described above, `derivedPushes` the other. What differs between the two goes in
+`LayoutRules`, not in a test of the option elsewhere. With it on:
+
+- Only an edit of the user writes a position, and the first automatic placing of
+  a new node. A measurement writes nothing.
+- A smaller size waits 500 ms when only a measurement made it so; whatever is
+  saved of the size (`PlacesNode.savedSize`) is used at once.
+- A method saved with drawn places has no marks. Its homes are found once all is
+  measured, kept in memory, and written by the first edit of the layout.
+- Tests: `homes*.test.ts` on the store (`homesHarness.ts`),
+  `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
+  in `homesSequences.test.ts`; run it after a change of the store's side.
+
 ## Function frames
 
 A lambda written as an argument (`prices.map item-> …`) opens into a frame

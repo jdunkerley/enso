@@ -90,7 +90,7 @@ export async function moveNodes(
       const changed = deps.moduleChanged(() => deps.setNodePositions(moves))
       return Ok({ unchanged: !changed })
     },
-    { deadline: deps.deadline, unchanged: ({ unchanged }) => unchanged },
+    { deadline: deps.deadline, unchanged: ({ unchanged }) => unchanged, editsLayout: true },
   )
   if (!outcome.ok) return errorResult(outcome)
   return settledResult(
@@ -217,7 +217,7 @@ export async function arrangeNodes(
       // a move someone else makes while the session waits is not this call's.
       return Ok({ unchanged: !changed, arranged: changedCount(before, positions(deps)) })
     },
-    { deadline: deps.deadline, unchanged: ({ unchanged }) => unchanged },
+    { deadline: deps.deadline, unchanged: ({ unchanged }) => unchanged, editsLayout: true },
   )
   if (!outcome.ok) return errorResult(outcome)
   return settledResult({ action, arranged: outcome.value.value.arranged }, outcome.value)

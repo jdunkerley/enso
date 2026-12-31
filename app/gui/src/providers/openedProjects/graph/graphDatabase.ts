@@ -1,5 +1,5 @@
 import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
-import { LastPlaces } from '$/providers/openedProjects/graph/lastPlaces'
+import { LastPlaces, type SavedPosition } from '$/providers/openedProjects/graph/lastPlaces'
 import {
   ComputedValueRegistry,
   translateMethodCall,
@@ -83,6 +83,11 @@ export class GraphDb {
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
   readonly lastPlaces = new LastPlaces()
+  /**
+   * Whether the graph store works out where the nodes of the method are drawn from their saved
+   * positions, their homes (`nodePlaces.ts`), and tells it with {@link setPlaces}.
+   */
+  savesHomes = false
   /** The places of the nodes that are drawn at a draft: see {@link setDrafts}. */
   private readonly placesUnderDrafts = shallowReactive(new Map<NodeId, Vec2>())
   private readonly idToExternalMap = reactive(new Map<Ast.AstId, ExternalId>())
@@ -892,6 +897,7 @@ export class GraphDb {
               hostPosition
             : Vec2.Zero
           : (savedPosition ?? Vec2.Infinity),
+        home: frameHost == null && savedPosition ? pos : undefined,
         height: pos?.h,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
@@ -931,9 +937,12 @@ export class GraphDb {
         // line that entered one is stacked by its frame. Nothing is written for it here.
         const pos = rootExpr.nodeMetadata.get('position')
         if (newFrameHost == null) {
-          node.position = scenePositionFromMetadata(pos) ?? Vec2.Infinity
+          const place = scenePositionFromMetadata(pos)
+          node.position = place ?? Vec2.Infinity
+          node.home = place && pos
           node.framePosition = undefined
         } else {
+          node.home = undefined
           node.framePosition = bodyPositionFromMetadata(pos)
           this.lastPlaces.forget(nodeId)
         }
@@ -1090,6 +1099,14 @@ export class GraphDb {
     return this.placesUnderDrafts.get(id) ?? this.nodeIdToNode.get(id)?.position
   }
 
+  /** Draw nodes of the method at these places ({@link savesHomes}). */
+  setPlaces(places: ReadonlyMap<NodeId, Vec2>) {
+    for (const [id, place] of places) {
+      const node = this.nodeIdToNode.get(id)
+      if (node && node.frameHost == null) this.setPlace(id, node, place)
+    }
+  }
+
   private setPlace(id: NodeId, node: Node, place: Vec2) {
     if (this.placeOf(id)?.equals(place)) return
     if (this.placesUnderDrafts.has(id)) this.placesUnderDrafts.set(id, place)
@@ -1123,7 +1140,8 @@ export class GraphDb {
         const newPosVec = scenePositionFromMetadata(newPos)
         if (newPos && newPosVec) this.lastPlaces.arrived(nodeId, newPos)
         const place = newPosVec ?? scenePositionFromMetadata(backTo)
-        if (place) this.setPlace(nodeId, node, place)
+        if (place) node.home = newPosVec ? newPos : backTo
+        if (place && !this.savesHomes) this.setPlace(nodeId, node, place)
       }
       // The height is saved in the position: with no position (an undo of the first resize of a line
       // in a frame, which saved both), there is no saved height either. A node of the method that
@@ -1286,6 +1304,7 @@ export class GraphDb {
     const node: Node = {
       type: 'component',
       position: Vec2.Zero,
+      home: undefined,
       height: undefined,
       vis: undefined,
       prefixes: { enableRecording: undefined },
@@ -1576,6 +1595,11 @@ export interface NodeDataFromMetadata {
    * store from its saved place in the frame ({@link framePosition}) and the frame's position.
    */
   position: Vec2
+  /**
+   * The saved position of a node of the method, whole; `undefined` for one that is not placed, and for
+   * a node in a frame. When it is lost by an undo (`lastPlaces.ts`), the last one.
+   */
+  home: SavedPosition | undefined
   /** The function frame hanging below this node, if it has been opened. */
   frame: { open: boolean; call: number } | undefined
   /**

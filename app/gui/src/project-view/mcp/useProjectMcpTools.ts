@@ -10,6 +10,7 @@ import { useCurrentProject, type CurrentProjectStore } from '$/components/WithCu
 import { registerMcpToolHandlers, type McpToolHandler } from '$/mcp/toolDispatcher'
 import { useLocalVersioning } from '$/providers/localVersioning'
 import type { Ast } from '@/util/ast'
+import { until } from '@vueuse/core'
 import { onActivated, onDeactivated, onScopeDispose, watch } from 'vue'
 import { documentationHandlers } from './documentationHandlers'
 import { editHandlers } from './editHandlers'
@@ -98,6 +99,11 @@ export function useProjectMcpTools(
       localVersioning.saveIfEnabled(currentProject.store.value.assetId, comment),
     watchGraphUpdate: () => watchGraphUpdate(currentProject.graph.value),
     watchExecution: () => watchExecution(currentProject.store.value.executionContext),
+    layoutReady: async (ms) => {
+      const isReady = () => currentProject.graph.value.isLayoutReady
+      if (!isReady()) await until(isReady).toBe(true, Number.isFinite(ms) ? { timeout: ms } : {})
+      return isReady()
+    },
     now: () => Date.now(),
     setTimeout: (f, ms) => setTimeout(f, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

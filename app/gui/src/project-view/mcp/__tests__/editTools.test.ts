@@ -861,3 +861,15 @@ test('edit_node to the code the node already has waits for nothing: the engine c
   await editNode(deps, { node_id: a, expression: '1 + 3' })
   expect(session.affected[1]).toEqual({ changed: [a] })
 })
+
+test('the tools that can be the first edit of the layout wait for the graph to be measured', async () => {
+  const run = vi.fn(async () => Err('not run'))
+  const { deps, db } = makeDeps({ session: { run } as unknown as EditToolDeps['session'] })
+  const a = nodeNamed(db, 'a')
+  await addNodes(deps, { statements: ['c = 1'] })
+  await removeNodes(deps, { node_ids: [a] })
+  await setVisualization(deps, { node_id: a, visible: true })
+  expect(run).toHaveBeenCalledTimes(3)
+  for (const call of run.mock.calls as unknown[][])
+    expect(call[2]).toMatchObject({ editsLayout: true })
+})

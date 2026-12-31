@@ -50,6 +50,9 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
    * directly on the parsed module and the store is not told of module updates.
    */
   live = false,
+  options?: Parameters<typeof createGraphStore>[4],
+  /** With `live`, the document of another client: this one starts from what it holds. */
+  from?: Y.Doc,
 ) {
   const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = parsedAst.module.get(id(hostSpan))
@@ -62,7 +65,8 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   if (frame) host.mutableNodeMetadata().set('frame', frame)
   prepare?.(parsedAst.module, id)
   const scope = effectScope()
-  const module = live ? liveModule(parsedAst.module, scope) : staticModule(parsedAst, code, getSpan)
+  const module =
+    live ? liveModule(parsedAst.module, scope, from) : staticModule(parsedAst, code, getSpan)
   const mod = module.ast
   const ast = live ? (mod.root() as Ast.MutableBodyBlock) : parsedAst
   const executionContext = shallowReactive({
@@ -93,7 +97,13 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
   const store = scope.run(() =>
-    createGraphStore(proj as never, suggestionDb as never, mockProjectNameStore(), module as never),
+    createGraphStore(
+      proj as never,
+      suggestionDb as never,
+      mockProjectNameStore(),
+      module as never,
+      options,
+    ),
   )!
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
@@ -151,9 +161,10 @@ function staticModule(
 }
 
 /** The module store of {@link setupFrameStore} with `live`: see there. */
-function liveModule(parsed: Ast.MutableModule, scope: EffectScope) {
+function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc) {
   const doc = new Y.Doc()
-  new Ast.MutableModule(doc).applyEdit(parsed)
+  if (from) Y.applyUpdate(doc, Y.encodeStateAsUpdate(from))
+  else new Ast.MutableModule(doc).applyEdit(parsed)
   const cleanups: (() => void)[] = []
   const mod = reactiveModule(doc, (f) => cleanups.push(f))
   const source = SourceDocument.Empty(reactive)
