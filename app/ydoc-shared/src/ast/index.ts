@@ -23,16 +23,19 @@ export function subtrees(module: Module, ids: Iterable<AstId>) {
 export function subtreeRoots(module: Module, ids: Set<AstId>): Set<AstId> {
   const roots = new Set<AstId>()
   for (const id of ids) {
-    const astInModule = module.tryGet(id)
-    if (!astInModule) continue
-    let ast = astInModule.parent()
+    if (!module.has(id)) continue
+    // After a merge or an undo, nodes that are not in the tree may name a parent that was deleted,
+    // or name each other.
+    const visited = new Set<AstId>([id])
+    let ast = module.tryGet(module.tryGet(id)?.parentId)
     let hasParentInSet
-    while (ast != null) {
+    while (ast != null && !visited.has(ast.id)) {
       if (ids.has(ast.id)) {
         hasParentInSet = true
         break
       }
-      ast = ast.parent()
+      visited.add(ast.id)
+      ast = module.tryGet(ast.parentId)
     }
     if (!hasParentInSet) roots.add(id)
   }

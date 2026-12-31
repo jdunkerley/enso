@@ -307,7 +307,8 @@ export function createGraphStore(
 
   const fallbackMethodAst = computed(() => {
     const id = lastKnownResolvedMethodAstId.value
-    const ast = id != null ? module.ast?.tryGet(id) : undefined
+    // The module has the nodes of a method that was deleted, or whose making was undone, too.
+    const ast = id != null && module.ast?.isInTree(id) ? module.ast.tryGet(id) : undefined
     if (ast instanceof Ast.FunctionDef) return ast
     return undefined
   })
@@ -1607,7 +1608,7 @@ export function createGraphStore(
 
   /**
    * Whether the edge `lifted` is still the connection it was at the drop: its port is still in the
-   * module (in `edit`'s version when given) with the code it had, and still reads the binding it
+   * tree (in `edit`'s version when given) with the code it had, and still reads the binding it
    * read. A port whose code was changed since (in the code editor, by another client, by undo),
    * that reads another binding of the name, or whose node is gone (deleted, its frame closed, the
    * method left) is not.
@@ -1615,8 +1616,8 @@ export function createGraphStore(
   function liftedEdgeStands(lifted: LiftedEdge, edit?: MutableModule): boolean {
     const { target, source, code } = lifted
     if (!isAstId(target)) return getPortPrimaryInstance(target) != null
-    const port = (edit ?? module.ast)?.tryGet(target)
-    if (port == null || port.code() !== code) return false
+    const ast = edit ?? module.ast
+    if (!ast?.isInTree(target) || ast.get(target).code() !== code) return false
     return db.connections.lookup(source).has(target)
   }
 
