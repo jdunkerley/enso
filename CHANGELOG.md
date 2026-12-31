@@ -590,6 +590,10 @@
 
 #### Enso Standard Library
 
+- [A week starts on Sunday by default everywhere, as in Excel: also for
+  `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
+  which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
+  for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [Selecting a node shows the arguments you most often change: `format` on
@@ -692,6 +696,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1126]: https://github.com/jdunkerley/enso/pull/1126

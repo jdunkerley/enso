@@ -65,6 +65,15 @@ add_date_columns_specs suite_builder setup =
     suite_builder.group prefix+"Date_Column (first_of_week)" group_builder->
         group_builder.specify "first_of_week works" <|
             column = date_table . get . at "Y"
-            column.first_of_week first_day=Day_Of_Week.Sunday . to_vector . should_equal [Date.new 1986 12 28, Date.new 2000 2 27, Date.new 2005 4 24]
+            # 1987-01-04 is a Sunday, so it is the first day of its own week.
+            column.first_of_week first_day=Day_Of_Week.Sunday . to_vector . should_equal [Date.new 1987 1 4, Date.new 2000 2 27, Date.new 2005 4 24]
             column.first_of_week first_day=Day_Of_Week.Monday . to_vector . should_equal [Date.new 1986 12 29, Date.new 2000 2 28, Date.new 2005 4 25]
-            column.first_of_week . to_vector . should_equal [Date.new 1986 12 29, Date.new 2000 2 28, Date.new 2005 4 25]
+            column.first_of_week . to_vector . should_equal [Date.new 1987 1 4, Date.new 2000 2 27, Date.new 2005 4 24]
+
+        group_builder.specify "first_of_week agrees with Date.start_of on every day of the week" <|
+            # Sunday 2022-09-11 to Saturday 2022-09-17.
+            dates = 0.up_to 7 . map i-> Date.new 2022 9 11+i
+            column = build_sorted_table [["X", dates]] . at "X"
+            column.first_of_week . to_vector . should_equal (dates.map d-> d.start_of ..Week)
+            [Day_Of_Week.Sunday, Day_Of_Week.Monday, Day_Of_Week.Wednesday, Day_Of_Week.Saturday].each first_day->
+                column.first_of_week first_day . to_vector . should_equal (dates.map d-> d.start_of (Date_Period.Week first_day))
