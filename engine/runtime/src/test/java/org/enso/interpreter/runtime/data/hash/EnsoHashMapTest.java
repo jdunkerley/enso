@@ -16,7 +16,7 @@ public class EnsoHashMapTest {
     var three = insertNode.execute(null, two, 3, "Tři");
     assertEquals("Three elements: " + three, 3, three.getHashSize());
 
-    var againOne = joinNode.executeInsertAll(null, one, one, 10);
+    var againOne = joinNode.executeInsertAll(null, one, one);
     assertEquals("Still one: " + againOne, 1, againOne.getHashSize());
   }
 }

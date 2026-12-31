@@ -208,6 +208,9 @@ test('Input node', async ({ editorPage }) => {
     // Input node cannot be deleted
     .selectSingleNode(locate.INPUT_NODE_FILTER)
     .press(DELETE_KEY)
+    .do((page) =>
+      expect(page.getByTestId('toast-host')).toContainText("The input node can't be deleted."),
+    )
     .expectNodeCount(1, locate.INPUT_NODE_FILTER)
     .withNode(locate.INPUT_NODE_FILTER, async (node) => {
       await node.locator('.More').click()
@@ -230,6 +233,9 @@ test('Output node', async ({ editorPage }) => {
     // Output node cannot be deleted
     .selectSingleNode(locate.OUTPUT_NODE_FILTER)
     .press(DELETE_KEY)
+    .do((page) =>
+      expect(page.getByTestId('toast-host')).toContainText("The output node can't be deleted."),
+    )
     .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
     .withNode(locate.OUTPUT_NODE_FILTER, async (node) => {
       await node.locator('.More').click()
@@ -237,6 +243,20 @@ test('Output node', async ({ editorPage }) => {
         /(?<=^| )disabled(?=$| )/,
       )
     })
+})
+
+test('Deleting a selection with the output node deletes the rest, and says so', async ({
+  editorPage,
+}) => {
+  await editorPage
+    .call(enterToFunc2)
+    .selectNodes([locate.OUTPUT_NODE_FILTER, 'r'])
+    .press(DELETE_KEY)
+    .expectNodeCount(0, 'r')
+    .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
+    .do((page) =>
+      expect(page.getByTestId('toast-host')).toContainText("The output node can't be deleted."),
+    )
 })
 
 test('Output node is not collapsed', async ({ editorPage }) => {

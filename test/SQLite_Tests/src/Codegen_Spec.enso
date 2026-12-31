@@ -1,11 +1,13 @@
 from Standard.Base import all
 
-from Standard.Table import Value_Type, Blank_Selector, Aggregate_Column
+from Standard.Table import Aggregate_Column, Blank_Selector, Join_Condition, Join_Kind, Table, Value_Type
 from Standard.Table.Errors import Missing_Input_Columns, No_Such_Column
 
 from Standard.Database import all
 from Standard.SQLite import all
+import Standard.Database.Connection.Connection.Connection
 import Standard.Database.Dialects.Dialect
+import Standard.Database.Postgres_Family.Postgres_Dialect
 
 from Standard.Test import all
 
@@ -31,7 +33,47 @@ type Data
         self.connection.close
 
 
+## The Postgres dialect over SQLite, so that the SQL Postgres would be sent can be
+   read, and run, without a Postgres server.
+postgres_dialect_over sqlite =
+    base = sqlite.base_connection
+    Connection.new base.jdbc_connection Postgres_Dialect.postgres base.type_mapping base.entity_naming_properties
+
 add_specs suite_builder =
+
+    suite_builder.group "[Codegen] Full join on Postgres" group_builder->
+        sqlite = Database.connect (SQLite.In_Memory)
+        (Table.new [["X", [1, 10, 20, 1, 2, 1, 1]], ["id", [1, 2, 3, 4, 5, 7, 7]]]).select_into_database_table sqlite "L" temporary=True
+        (Table.new [["lower", [0, 10, 10]], ["upper", [3, 10, 0]], ["Z", ['a', 'b', 'c']]]).select_into_database_table sqlite "R" temporary=True
+        postgres = postgres_dialect_over sqlite
+        left = postgres.query (SQL_Query.Table_Name "L")
+        right = postgres.query (SQL_Query.Table_Name "R")
+
+        group_builder.teardown <|
+            sqlite.close
+
+        group_builder.specify "builds a Full join on a range from a Left join and the unmatched right rows" <|
+            joined = left.join right join_kind=Join_Kind.Full on=(Join_Condition.Between "X" "lower" "upper")
+            sql = joined.to_sql.prepare.first
+            sql.contains "FULL" . should_be_false
+            sql.contains " LEFT JOIN " . should_be_true
+            sql.contains " RIGHT JOIN " . should_be_true
+            sql.contains " UNION ALL " . should_be_true
+
+            result = joined.read . sort ["Z", "id"]
+            result.column_names . should_equal ["X", "id", "lower", "upper", "Z"]
+            rows = result.rows.map .to_vector
+            rows.length . should_equal 8
+            rows.at 0 . should_equal [20, 3, Nothing, Nothing, Nothing]
+            rows.at 1 . should_equal [1, 1, 0, 3, 'a']
+            rows.at 6 . should_equal [10, 2, 10, 10, 'b']
+            rows.at 7 . should_equal [Nothing, Nothing, 10, 0, 'c']
+
+        group_builder.specify "keeps FULL JOIN for equalities" <|
+            joined = left.join right join_kind=Join_Kind.Full on=(Join_Condition.Equals "X" "lower")
+            sql = joined.to_sql.prepare.first
+            sql.contains " FULL OUTER JOIN " . should_be_true
+            sql.contains "UNION" . should_be_false
 
     suite_builder.group "[Codegen] JSON serialization" group_builder->
         data = Data.setup
