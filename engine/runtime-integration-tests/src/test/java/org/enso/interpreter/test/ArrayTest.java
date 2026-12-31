@@ -19,7 +19,7 @@ public class ArrayTest {
   @Test
   public void buildVectorOfLongAndOneWarning() throws Exception {
     var warn = Warning.create(ctx.ensoContext(), Text.create("Problematic"), 0);
-    var ww = WithWarnings.create(17L, 1, false, warn);
+    var ww = WithWarnings.create(ctx.ensoContext(), 17L, false, warn);
     var arr = ArrayLikeHelpers.wrapObjectsWithCheckAt(42, ww, -34);
     var warnLib = WarningsLibrary.getUncached();
 

@@ -3,8 +3,8 @@
  *
  *     ENSO_FUZZ_RUNS=150 corepack pnpm --filter ydoc-server exec vitest run src/__tests__/guiFuzz.test.ts
  *
- * Of many runs, some 2 in 100 fail, for the limits that Note [Edits Made Before The GUI Got A Change]
- * names.
+ * Every run is to end with the right text. Of those with a GUI that does not say which changes it has,
+ * or with two GUIs, some 2 in 100 fail (Note [Edits Made Before The GUI Got A Change]).
  */
 import { describe, expect, test, vi } from 'vitest'
 import { fuzz, type FuzzOptions } from './guiFuzz'
@@ -25,6 +25,9 @@ const PROFILES: Record<string, FuzzOptions> = {
   'session ends at once': { endAtOnce: true },
   'connection lost': { reconnect: true },
   'long module': { methods: 4, linesInMethod: 150 },
+  'server started again': { restart: true, flush: true },
+  'silent GUI': { isSilent: true },
+  'another GUI is open': { isWatched: true },
 }
 
 describe.runIf(RUNS > 0)('A person and another program change a file, at random', () => {
@@ -35,11 +38,16 @@ describe.runIf(RUNS > 0)('A person and another program change a file, at random'
       if (problems.length > 0) failures.push(`  seed ${seed}: ${problems.slice(0, 4).join(', ')}`)
     }
     console.info(`FUZZ ${name}: ${RUNS - failures.length} of ${RUNS}\n${failures.join('\n')}`)
-    expect(failures.length).toBeLessThanOrEqual(Math.ceil(RUNS * 0.08))
+    const isGuessed = options.isSilent || options.isWatched
+    expect(failures.length).toBeLessThanOrEqual(isGuessed ? Math.ceil(RUNS * 0.08) : 0)
   })
 })
 
-/** All but the last two lost lines before `GuiState` followed the GUI's repairs. */
+/**
+ * What once went wrong: the first eight before `GuiState` followed the GUI's repairs, the next one
+ * while a line added above one that the file changed was put below it, the others before the GUI said
+ * which changes it has.
+ */
 const SEEDS: [profile: string, seed: number][] = [
   ['plain', 92],
   ['quick connection', 16],
@@ -49,7 +57,14 @@ const SEEDS: [profile: string, seed: number][] = [
   ['slow server', 54],
   ['edits refused', 53],
   ['session ends at once', 87],
+  ['uneven delays', 132],
+  ['quick connection', 96],
+  ['answers held back', 20],
+  ['slow server', 24],
   ['connection lost', 3],
+  ['connection lost', 102],
+  ['connection lost', 117],
+  ['server started again', 76],
   ['plain', 1],
 ]
 

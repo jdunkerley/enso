@@ -24,6 +24,8 @@ import {
   computed,
   effect,
   effectScope,
+  getCurrentScope,
+  onScopeDispose,
   queuePostFlushCb,
   reactive,
   ReactiveEffect,
@@ -80,6 +82,9 @@ export class LazySyncEffectSet {
   lazyEffect(fn: (onCleanup: OnCleanup) => void): StopEffect {
     return (
       this._scope.run(() => {
+        // Its own scope leaves the list of the common one when it stops. An effect does not: it, and what it
+        // refers to, would be kept as long as the set is.
+        const own = effectScope()
         let cleanup: (() => void) | null = null
         const callCleanup = () => {
           if (cleanup != null) {
@@ -92,12 +97,12 @@ export class LazySyncEffectSet {
           cleanup = fn
         }
 
-        const runner = lazyEffect(
-          () => {
-            callCleanup()
-            fn(onCleanup)
-          },
-          {
+        const run = () => {
+          callCleanup()
+          fn(onCleanup)
+        }
+        const runner = own.run(() =>
+          lazyEffect(run, {
             scheduler: () => {
               if (this._dirtyRunners.size === 0) queuePostFlushCb(this._boundFlush)
               this._dirtyRunners.add(runner)
@@ -106,10 +111,10 @@ export class LazySyncEffectSet {
               this._dirtyRunners.delete(runner)
               callCleanup()
             },
-          },
-        )
+          }),
+        )!
         runner.effect.scheduler?.()
-        return () => runner.effect.stop()
+        return () => own.stop()
       }) ?? nop
     )
   }
@@ -144,10 +149,21 @@ export class LazySyncEffectSet {
  *
  * Calling this function during a component's `setup` captures the component instance's watch context, and provides an
  * API for dynamically creating watchers that will be scheduled as if they'd been created directly by the component.
+ *
+ * They also stop as such: with the scope that `useWatchContext` is called in. Vue would leave one that is created
+ * later to nobody, since no scope is active then; what it reads would keep it, and all it refers to, in memory. One
+ * that is created when the scope has stopped already runs once and watches nothing.
  */
 export function useWatchContext(): { watchEffect: (f: () => void) => WatchStopHandle } {
   const queued = new Set<object>()
   const jobs = reactive(new Array<() => void>())
+  const active = new Set<WatchStopHandle>()
+  let isDisposed = false
+  if (getCurrentScope())
+    onScopeDispose(() => {
+      isDisposed = true
+      for (const stop of active) stop()
+    })
   watch(jobs, () => {
     while (jobs.length > 0) {
       const job = jobs.pop()!
@@ -158,19 +174,27 @@ export function useWatchContext(): { watchEffect: (f: () => void) => WatchStopHa
     }
   })
   function watchEffect(f: () => void) {
-    const runner = effect(f, {
-      scheduler: () => {
-        if (!queued.has(runner)) {
-          jobs.push(runner)
-          queued.add(runner)
-        }
-      },
-      allowRecurse: true,
-    })
-    return () => {
-      runner.effect.stop()
+    // In a scope of its own, and not in that of the caller, which would keep it once it is stopped.
+    const own = effectScope(true)
+    const runner = own.run(() =>
+      effect(f, {
+        scheduler: () => {
+          if (!queued.has(runner)) {
+            jobs.push(runner)
+            queued.add(runner)
+          }
+        },
+        allowRecurse: true,
+      }),
+    )!
+    const stop = () => {
+      own.stop()
       queued.delete(runner)
+      active.delete(stop)
     }
+    if (isDisposed) stop()
+    else active.add(stop)
+    return stop
   }
   return { watchEffect }
 }

@@ -544,6 +544,7 @@ add_specs suite_builder =
             Delimited_Format.Delimited ',' . without_parsing . should_equal (Delimited_Format.Delimited ',' value_formatter=Nothing)
             custom_formatter = Data_Formatter.Value true_values=["A", "B", "C"] false_values=["D", "E", "F"]
             Delimited_Format.Delimited ',' . with_parsing custom_formatter . should_equal (Delimited_Format.Delimited ',' value_formatter=custom_formatter)
+            Delimited_Format.Delimited ',' . with_parsing (..Value true_values=["A", "B", "C"] false_values=["D", "E", "F"]) . should_equal (Delimited_Format.Delimited ',' value_formatter=custom_formatter)
             Delimited_Format.Delimited ',' row_limit=456 . without_parsing . should_equal (Delimited_Format.Delimited ',' value_formatter=Nothing row_limit=456)
 
             Delimited_Format.Delimited ',' . with_comments . should_equal (Delimited_Format.Delimited ',' comment_character='#')

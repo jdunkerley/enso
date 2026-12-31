@@ -316,4 +316,22 @@ public class WarningsTest {
     }
     return map;
   }
+
+  // sort reports 10 warnings at most, but the vector can take others afterwards
+  @Test
+  public void warningsCanBeAddedToASortedVector() {
+    var counts =
+        ctxRule.evalModule(
+            """
+            from Standard.Base import all
+
+            main =
+                mixed = 0.up_to 100 . map (x-> if x % 2 == 0 then x else x.to_text)
+                sorted = mixed.sort on_problems=..Report_Warning
+                more = Warning.attach "more" sorted
+                [Warning.get_all sorted . length, Warning.get_all more . length]
+            """);
+    assertEquals(10, counts.getArrayElement(0).asInt());
+    assertEquals(11, counts.getArrayElement(1).asInt());
+  }
 }
