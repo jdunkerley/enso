@@ -89,7 +89,7 @@ Showing, hiding or resizing a node's visualization moves the nodes in its way
 and puts them back afterwards. The rule is the pure function
 `components/GraphEditor/nodeDisplacement.ts`; the graph store's side is
 `$/providers/openedProjects/graph/displacement.ts`. A pushed node's home is
-saved in its metadata (`displaced`). Four things to keep:
+saved in its metadata (`displaced`). Five things to keep:
 
 - **Change a node's visualization or position through the store's setters**
   (`setNodeVisualization`, `setNodesVisualization`, `setNodePositions` for a
@@ -102,6 +102,10 @@ saved in its metadata (`displaced`). Four things to keep:
   it is given forget its home, moved or not (Tidy up over the whole graph clears
   every home), so a finished drag passes only the nodes that actually moved: a
   click is not a move.
+- **A new layout setter calls `saveLostPlaces` first**, in its edit, once. When
+  two clients move a node at once and this one undoes, the node's position is
+  gone from the metadata; it stays where it was, and the user's next layout edit
+  saves the place (`$/providers/openedProjects/graph/lastPlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
