@@ -1,6 +1,5 @@
 /** @file The number of a node's warnings beside its warning icon, and the way from it to them all. */
-import type { Page } from '@playwright/test'
-import { expect, test } from 'integration-test/base'
+import { expect, test, type Page } from 'integration-test/base'
 import { mockExpressionUpdate } from './expressionUpdates'
 import * as locate from './locate'
 
