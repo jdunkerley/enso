@@ -1,5 +1,6 @@
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
-import { reactive, toRaw } from 'vue'
+import * as map from 'lib0/map'
+import { shallowReactive, toRaw } from 'vue'
 import type {
   ExpressionUpdatePayload,
   MethodCall,
@@ -23,28 +24,40 @@ export interface ExpressionInfo {
   profilingInfo: ProfilingInfo[]
 }
 
+/** The data of a visualization, and the question it answers. */
+interface VisualizationData {
+  readonly data: Result<string>
+  /** What was visualized how, apart from the arguments (see {@link subjectOf}). */
+  readonly subject: string
+  /** The visualization has asked again, with other arguments, and has no answer yet. */
+  readonly pending: boolean
+}
+
 /**
  * Holds the latest available visualization response per visualization id.
  *
  * Reads slots from the vis subdoc. For each `visualizationId`,
  * the registry picks the slot with the largest `createdAt`
- * that has reached a terminal state (`ready` or `failed`), decodes its
+ * that has been answered (`ready` or `failed`), decodes its
  * response bytes as UTF-8 JSON (to keep the existing `getRawData` contract),
  * and exposes it reactively.
  *
- * Stale-but-compatible rendering falls out of this design automatically:
- * while a newer slot is still `pending`, the most recent previously-ready
- * slot remains the registry's answer for that visualization id.
+ * A changed request replaces the slot by a new one, still `pending`, in one transaction (Note [A
+ * Modify Is One Transaction]). Until it is answered:
+ * - {@link getLatestData} still gives the answer to the request before, said to be `pending`, when
+ *   only the arguments changed: a visualization keeps showing its data, and keeps its state (#1099);
+ * - {@link getRawData} gives none: a widget query must tell the answer to its question from the one
+ *   to the question before, also when the two are equal.
  */
 export class VisualizationDataRegistry {
-  private readonly visualizationValues: Map<Uuid, Result<string> | null>
+  private readonly visualizationValues: Map<Uuid, VisualizationData>
   private vis: Visualizations | null = null
   private unobserveVisDoc: (() => void) | null = null
   private unobserveSlots: (() => void) | null = null
 
   /** TODO: Add docs */
   constructor(projectModel: DistributedProject) {
-    this.visualizationValues = reactive(new Map())
+    this.visualizationValues = shallowReactive(new Map())
 
     this.unobserveVisDoc = projectModel.observeVisualizationsDoc((doc) => {
       this.rebindToDoc(doc)
@@ -72,7 +85,7 @@ export class VisualizationDataRegistry {
   }
 
   /**
-   * Walks all slots and picks the most-recent-terminal slot per vis id.
+   * Walks all slots and picks the most recently answered slot per vis id.
    *
    * Skips `inFrame` slots: those are one-shot `executeExpression` requests
    * whose response the caller awaits directly via the slot, with no need to
@@ -87,11 +100,16 @@ export class VisualizationDataRegistry {
     if (!vis) return
 
     const latest = new Map<string, { view: VisualizationSlotView; createdAt: number }>()
+    /** The subjects of the slots without an answer. */
+    const pending = new Map<string, Set<string>>()
     for (const view of vis.entries()) {
-      if (view.status !== 'ready' && view.status !== 'failed') continue
       if (isInFrameRequest(view.request)) continue
       const visIdStr = (view.visualizationId as string | undefined) ?? undefined
       if (!visIdStr) continue
+      if (view.status !== 'ready' && view.status !== 'failed') {
+        map.setIfUndefined(pending, visIdStr, () => new Set<string>()).add(subjectOf(view))
+        continue
+      }
       const createdAt = view.createdAt ?? 0
       const existing = latest.get(visIdStr)
       if (!existing || existing.createdAt < createdAt) {
@@ -104,42 +122,46 @@ export class VisualizationDataRegistry {
       this.commit(visId as Uuid, view)
     }
 
-    // Drop entries for vis ids no longer present in any slot.
-    for (const key of Array.from(toRaw(this.visualizationValues).keys())) {
-      if (!latest.has(key)) this.visualizationValues.delete(key)
+    // Without an answered slot: the data stays while the same is asked with other arguments, and
+    // goes when nothing is asked any more, or something else.
+    for (const [key, current] of Array.from(toRaw(this.visualizationValues))) {
+      if (latest.has(key)) continue
+      if (!pending.get(key)?.has(current.subject)) this.visualizationValues.delete(key)
+      else if (!current.pending) this.visualizationValues.set(key, { ...current, pending: true })
     }
   }
 
   private commit(visId: Uuid, view: VisualizationSlotView) {
     const current = toRaw(this.visualizationValues).get(visId)
-    if (view.status === 'ready') {
-      const bytes = view.response
-      if (bytes == null) return
-      let text: string
-      try {
-        text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-      } catch {
-        this.visualizationValues.set(visId, Err('Failed to decode visualization response as UTF-8'))
-        return
-      }
-      if (!current?.ok || current.value !== text) {
-        this.visualizationValues.set(visId, Ok(text))
-      }
-    } else if (view.status === 'failed') {
-      const message = view.failure?.message ?? 'Visualization evaluation failed'
-      if (current == null || current.ok || current.error.payload !== message) {
-        this.visualizationValues.set(visId, Err(message))
-      }
-    }
+    const data = decodeAnswer(view)
+    if (data == null) return
+    const same = current != null && sameData(current.data, data)
+    const subject = subjectOf(view)
+    if (same && !current.pending && current.subject === subject) return
+    // The same answer is the same object: one who shows it need not show it again.
+    this.visualizationValues.set(visId, {
+      data: same ? current.data : data,
+      subject,
+      pending: false,
+    })
   }
 
   /**
-   * Latest decoded visualization response for the given id, or null if none
-   * has been received (the returned value may be a previously-ready result
-   * from a superseded-but-compatible slot).
+   * Decoded visualization response for the given id, or null if none has been received for what it
+   * asks now.
    */
   getRawData(visualizationId: Uuid): Result<string> | null {
-    return this.visualizationValues.get(visualizationId) ?? null
+    const current = this.visualizationValues.get(visualizationId)
+    return current == null || current.pending ? null : current.data
+  }
+
+  /**
+   * The latest response for the given id, also while it is `pending`: while the visualization has
+   * asked again with other arguments, and the answer has not come.
+   */
+  getLatestData(visualizationId: Uuid): { data: Result<string> | null; pending: boolean } {
+    const current = this.visualizationValues.get(visualizationId)
+    return { data: current?.data ?? null, pending: current?.pending ?? false }
   }
 
   /** Release observers. */
@@ -149,6 +171,29 @@ export class VisualizationDataRegistry {
     this.unobserveVisDoc?.()
     this.unobserveVisDoc = null
   }
+}
+
+/** What a slot visualizes, and with which function: everything it asks but the arguments. */
+function subjectOf(view: VisualizationSlotView): string {
+  const { visualizationModule, expression } = view.request ?? {}
+  return JSON.stringify([view.nodeExternalId, visualizationModule, expression])
+}
+
+/** The answer in a slot; `null` when it has none to read. */
+function decodeAnswer(view: VisualizationSlotView): Result<string> | null {
+  if (view.status === 'failed')
+    return Err(view.failure?.message ?? 'Visualization evaluation failed')
+  const bytes = view.response
+  if (bytes == null) return null
+  try {
+    return Ok(new TextDecoder('utf-8', { fatal: false }).decode(bytes))
+  } catch {
+    return Err('Failed to decode visualization response as UTF-8')
+  }
+}
+
+function sameData(a: Result<string>, b: Result<string>): boolean {
+  return a.ok ? b.ok && a.value === b.value : !b.ok && a.error.payload === b.error.payload
 }
 
 // Re-exports to stabilize the registry's import surface for unit tests.

@@ -126,9 +126,9 @@ object CallSampleParams {
 /** What a module says of a selected lambda, read from its IR and the text
   * the IR was built from in one step: the lambda's own text, and where each
   * expression id in it sits relative to the lambda's start. An entry is
-  * current only while the module says the same (with its binding hosts
-  * still cached): compiling the same text with the same ids again keeps it,
-  * and so do edits above or below the lambda, which move it whole; an edit
+  * current only while the module says the same (and what else it rests on,
+  * SampleBasis, is the same): compiling the same text with the same ids again
+  * keeps it, and so do edits above or below the lambda, which move it whole; an edit
   * of the lambda, or an id map that makes an id name another expression,
   * does not. Code outside the lambda that its result depends on is covered by
   * the host's cache: the engine invalidates the host when it changes (Note
@@ -142,6 +142,45 @@ final case class BodyMapping(
   locations: Map[ExpressionId, (Int, Int)],
   code: Option[String]
 )
+
+/** What a stored sample rests on besides the lambda's own code (BodyMapping):
+  * a sample is served only while all of it is as it was (Note [A Stored Sample
+  * Outlives A Host's Value] in CallSamplesOfRun).
+  *
+  * @param cache the cache of the frame the run showed; entering the function
+  *              again gives another frame, with a cache and a count of its own
+  * @param invalidations how many invalidations that cache had had when the run
+  *                      had made its own
+  * @param environment the name of the execution environment the run was made
+  *                    in; none if some value of it was computed in another
+  * @param hosts the bindings that hold the lambda or depend on it
+  */
+final case class SampleBasis(
+  cache: RuntimeCache,
+  invalidations: Long,
+  environment: Option[String],
+  hosts: Set[ExpressionId]
+) {
+
+  /** Whether a sample made then still holds.
+    *
+    * @param cache the cache of the frame shown now
+    * @param environment the name of the execution environment now
+    * @param hosts the bindings that hold the lambda or depend on it now
+    */
+  def holds(
+    cache: RuntimeCache,
+    environment: String,
+    hosts: Set[ExpressionId]
+  ): Boolean =
+    (cache eq this.cache) &&
+    this.environment.contains(environment) &&
+    hosts == this.hosts &&
+    !cache.runQuery[Boolean](
+      null,
+      now => hosts.exists(now.isInvalidatedSince(_, invalidations))
+    )
+}
 
 /** What the last run that reported a selected lambda found.
   *
@@ -158,6 +197,8 @@ final case class BodyMapping(
   *                      their calls, when the entry was made
   * @param seenLambda for `notFound`: the IR id of the lambda the id named when
   *                   the run looked, if any
+  * @param basis what else the entry rests on; null when unknown, and then the
+  *              entry is not served. Stamped again, as `bodyMapping`
   */
 final case class StoredSample(
   sample: Api.CallSample,
@@ -166,7 +207,8 @@ final case class StoredSample(
   bodyIds: Set[ExpressionId],
   seenLambda: Option[java.util.UUID]    = None,
   var bodyMapping: BodyMapping          = null,
-  ancestorCalls: Map[ExpressionId, Int] = Map()
+  ancestorCalls: Map[ExpressionId, Int] = Map(),
+  var basis: SampleBasis                = null
 ) {
 
   /** Whether this sample answers a selection of the given call. */

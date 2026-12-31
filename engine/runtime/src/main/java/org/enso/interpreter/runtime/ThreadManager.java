@@ -3,6 +3,7 @@ package org.enso.interpreter.runtime;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.ThreadLocalAction;
 import com.oracle.truffle.api.TruffleLanguage.Env;
+import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -311,7 +312,9 @@ public final class ThreadManager extends GuestCodeExecutor {
     var hasBeenInterrupted = Thread.interrupted();
     for (var t : tasks.keySet()) {
       try {
-        t.join();
+        while (!ThreadExecutors.waitFor(t::join, Duration.ofMinutes(1))) {
+          threads.logStillRunning(t);
+        }
       } catch (InterruptedException e) {
         hasBeenInterrupted = true;
       }

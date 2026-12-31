@@ -90,6 +90,10 @@ the long version, and
   `sbt 'runEngineDistribution --run test/…'`.
 - See [Runtime-Guide](https://github.com/jdunkerley/enso/wiki/Runtime-Guide)
   §"Code & Internal Documentation Map" for the map of entry points.
+- Forked test and run JVMs compile Java with C2, as the launchers do (Note
+  [Forked JVMs Compile Java With C2] in `build.sbt`); Truffle still compiles
+  guest code. The benchmarks keep Graal. Projects whose tests do not fork run in
+  sbt's own JVM, on Graal.
 
 ## Gotchas
 

@@ -704,6 +704,7 @@ function resetTypeDefaults() {
  * map via their own `beforeEach`/`afterEach` hooks and must not be stomped on.
  */
 export function clearPreprocessorOverrides() {
+  visualizationAnswers.clear()
   // `updateVisualizationData` writes its data into the widget map too; undo that as well, or the
   // data leaks into later tests in the same worker (a table test's rows showing up in another).
   for (const key of preprocessorOverrides.keys()) {
@@ -1553,6 +1554,54 @@ export function visualizationSlotsOf(nodeExternalId: string): string[] {
   return keys
 }
 
+type VisualizationAnswer = (args: string[]) => unknown
+const visualizationAnswers = new Map<string, VisualizationAnswer>()
+
+/**
+ * Test entry point: answer the requests for `preprocessor` by their arguments, from now until the
+ * test ends. `undefined` leaves a request waiting (it is asked again when another answer is set);
+ * an error that is thrown is the visualization's failure. With `all`, the requests answered before
+ * are answered again too, as when the node is computed again.
+ */
+export function answerVisualization(
+  preprocessor: string,
+  answer: VisualizationAnswer,
+  which: 'waiting' | 'all' = 'waiting',
+) {
+  visualizationAnswers.set(preprocessor, answer)
+  for (const slots of visSlotsMaps)
+    for (const [, slot] of slots.entries()) {
+      const request = slot.get(VIS_SLOT_FIELDS.request) as VisRequestPreprocessor | undefined
+      if (request == null || slotPreprocessorKey(request) !== preprocessor) continue
+      if (which === 'all' || slot.get(VIS_SLOT_FIELDS.status) === 'pending')
+        maybeRespondToSlot(slot)
+    }
+}
+
+/** Test entry point: every visualization with `preprocessor` fails, as when its node does. */
+export function failVisualization(preprocessor: string, message: string) {
+  const fail = () => {
+    throw new Error(message)
+  }
+  answerVisualization(preprocessor, fail, 'all')
+}
+
+/** Answer the slot as {@link answerVisualization} says; whether it says anything of it. */
+function answeredByTest(slot: YMap<unknown>, key: string, request: VisRequestPreprocessor) {
+  const answer = visualizationAnswers.get(key)
+  if (!answer) return false
+  try {
+    const data = answer(slotPositionalArgs(request))
+    if (data !== undefined) writeSlotResponse(slot, encodeJSON(data))
+  } catch (error) {
+    slot.doc?.transact(() => {
+      slot.set(VIS_SLOT_FIELDS.failure, { message: (error as Error).message })
+      slot.set(VIS_SLOT_FIELDS.status, 'failed')
+    })
+  }
+  return true
+}
+
 /** Write response bytes + `status: 'ready'` into `slot`. */
 function writeSlotResponse(slot: YMap<unknown>, bytes: Uint8Array): void {
   const doc = slot.doc
@@ -1631,6 +1680,7 @@ function maybeRespondToSlot(slot: YMap<unknown>): void {
   if (!request) return
   const key = slotPreprocessorKey(request)
   if (!key) return
+  if (answeredByTest(slot, key, request)) return
   // A visualization of an expression in a sampled call's body: evaluated from the stored sample.
   if (mockBodyVisualization && !isOneShotSlot(slot)) {
     const id = slot.get(VIS_SLOT_FIELDS.nodeExternalId) as string | undefined

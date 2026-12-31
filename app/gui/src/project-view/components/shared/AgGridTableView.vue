@@ -19,6 +19,8 @@ export type AgGridTableViewProps<TData, TValue> = {
     ((params: ProcessDataFromClipboardParams<TData>) => string[][] | null) | undefined
   datasource?: IDatasource | boolean | undefined
   isServerSideModel?: boolean
+  /** Stay at the scroll position when `rowData` changes: AG Grid goes to the top by default. */
+  keepScrollOnNewData?: boolean
   gridIdHash?: string | null | undefined
   getContextMenuItems?:
     ((params: GetContextMenuItemsParams) => (MenuItemDef | DefaultMenuItem)[]) | undefined
@@ -798,6 +800,7 @@ const customLocale = {
       :rowModelType="rowModelType"
       :rowData="rowModelType === 'clientSide' ? rowData : null"
       :columnDefs="columnDefs"
+      :suppressScrollOnNewData="keepScrollOnNewData"
       :defaultColDef="effectiveDefaultColDef"
       :copyHeadersToClipboard="true"
       :processCellForClipboard="processCellForClipboard"

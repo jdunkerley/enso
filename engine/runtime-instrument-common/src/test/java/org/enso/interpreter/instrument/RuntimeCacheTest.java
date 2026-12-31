@@ -43,6 +43,27 @@ public class RuntimeCacheTest {
   }
 
   @Test
+  public void invalidationOfAnExpressionWithoutAValueIsCounted() {
+    var cache = new RuntimeCacheImpl();
+    var key = UUID.randomUUID();
+    var other = UUID.randomUUID();
+
+    var before = cache.invalidations();
+    assertFalse(cache.isInvalidatedSince(key, before));
+
+    cache.remove(key);
+    assertTrue(cache.isInvalidatedSince(key, before));
+    assertFalse(cache.isInvalidatedSince(other, before));
+
+    var between = cache.invalidations();
+    assertFalse(cache.isInvalidatedSince(key, between));
+
+    cache.clear();
+    assertTrue(cache.isInvalidatedSince(key, between));
+    assertTrue(cache.isInvalidatedSince(other, between));
+  }
+
+  @Test
   public void cacheTypes() {
     var cache = new RuntimeCacheImpl();
     var key = UUID.randomUUID();

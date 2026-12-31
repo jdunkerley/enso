@@ -2,22 +2,17 @@
  * @file Rare states of a project or its repository that must not stop saving, lose a version or
  * leave a change half made.
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
-import { renameWithRetry } from '../../localMetadata/jsonFile.js'
 import { runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
 vi.setConfig({ testTimeout: 30_000 })
-
-vi.mock('../../localMetadata/jsonFile.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../localMetadata/jsonFile.js')>()
-  return { ...actual, renameWithRetry: vi.fn(actual.renameWithRetry) }
-})
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -204,11 +199,6 @@ describe('a commit made through a temporary index', () => {
     await git(root, 'commit', '-q', '-m', 'by hand', '--', 'B/user.txt')
   }
 
-  async function expectKept(root: string) {
-    expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
-    expect(await tracked(root, 'B')).toContain('B/user.txt')
-  }
-
   test('never undoes a commit made while a save runs', async () => {
     await withRepo(async (root, versioning, a) => {
       await swapped(versioning, a)
@@ -216,25 +206,22 @@ describe('a commit made through a temporary index', () => {
         commits,
         () => byHand(root),
         async () => {
-          await expect(versioning.commit([a], 'swapped')).rejects.toThrow()
+          // Tried again, on top of the commit made by hand.
+          expect(await save(versioning, a, 'swapped')).toBeTruthy()
         },
       )
-      await expectKept(root)
-      expect(await save(versioning, a)).toBeTruthy()
+      expect(await git(root, 'log', '-2', '--format=%s')).toBe('swapped\nby hand')
+      expect(await tracked(root, 'B')).toContain('B/user.txt')
     })
   })
 
-  // A move out holds git's lock on the index, so nothing that takes it can commit meanwhile.
-  test('never undoes a commit made without the index while a move out is recorded', async () => {
+  test('never undoes a commit made while a move out is recorded', async () => {
     await withRepo(async (root, versioning, a) => {
       await save(versioning, a)
       const outside = path.join(path.dirname(root), 'A')
       await fs.rename(a, outside)
-      const commitTree = async () => {
-        const id = await git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'by hand')
-        await git(root, 'update-ref', 'HEAD', id)
-      }
-      await meanwhile(commits, commitTree, async () => {
+      const commitByHand = () => git(root, 'commit', '--allow-empty', '-q', '-m', 'by hand')
+      await meanwhile(commits, commitByHand, async () => {
         expect(await versioning.commitMove(a, outside, 'Moved')).toBeTruthy()
       })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
@@ -278,14 +265,16 @@ describe('a commit made through a temporary index', () => {
       await writeFiles(root, { 'B/staged.txt': 'only staged' })
       await git(root, 'add', '--', 'B/staged.txt')
       const blob = await git(root, 'rev-parse', ':B/staged.txt')
-      // `gc --auto` runs once `objects/17` holds more than one object; `hash-object` fills it.
-      const loose = path.join(path.dirname(root), 'loose')
-      const files = Array.from({ length: 2000 }, (_, i) => path.join(loose, `${i}`))
-      await writeFiles(loose, Object.fromEntries(files.map((_, i) => [`${i}`, `loose ${i}`])))
-      await runCommand('git', ['hash-object', '-w', '--stdin-paths'], {
-        cwd: root,
-        input: files.join('\n'),
-      })
+      // `gc --auto` runs once `objects/17` holds more than one object.
+      const inSeventeen = (content: string) =>
+        createHash('sha1')
+          .update(`blob ${content.length}\0${content}`)
+          .digest('hex')
+          .startsWith('17')
+      const loose = Array.from({ length: 5000 }, (_, i) => `loose ${i}`)
+      for (const content of loose.filter(inSeventeen).slice(0, 2)) {
+        await runCommand('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: content })
+      }
       for (const [key, value] of [
         ['gc.auto', '1'],
         ['gc.autoDetach', 'false'],
@@ -389,10 +378,14 @@ describe('a move out of the repository', () => {
       await save(versioning, a)
       const outside = path.join(path.dirname(root), 'A')
       await fs.rename(a, outside)
-      vi.mocked(renameWithRetry).mockRejectedValueOnce(new Error('held open'))
-      expect(await versioning.commitMove(a, outside, 'Moved')).toMatch(/was recorded.*held open/)
+      const takenMeanwhile = () => fs.writeFile(path.join(root, '.git', 'index.lock'), '')
+      const movesHead = (args: readonly string[]) => args.includes('update-ref')
+      await meanwhile(movesHead, takenMeanwhile, async () => {
+        expect(await versioning.commitMove(a, outside, 'Moved')).toMatch(
+          /was recorded.*index\.lock/s,
+        )
+      })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
-      await expect(fs.access(path.join(root, '.git', 'index.lock'))).rejects.toBeDefined()
     })
   })
 

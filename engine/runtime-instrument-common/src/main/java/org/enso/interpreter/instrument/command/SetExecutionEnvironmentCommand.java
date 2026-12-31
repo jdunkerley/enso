@@ -73,6 +73,16 @@ public class SetExecutionEnvironmentCommand extends AsynchronousCommand {
                                                 ctx.executionService()
                                                     .getContext()
                                                     .setGlobalExecutionEnvironment(env);
+                                                // it is the environment of every context: none may
+                                                // reuse a value computed in the old one
+                                                ctx.contextManager()
+                                                    .getAllContexts()
+                                                    .values()
+                                                    .foreach(
+                                                        frames -> {
+                                                          CacheInvalidation.invalidateAll(frames);
+                                                          return null;
+                                                        });
                                                 return null;
                                               }));
                           CacheInvalidation.invalidateAll(stack);

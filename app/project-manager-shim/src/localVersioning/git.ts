@@ -87,6 +87,18 @@ const ALWAYS_CONFIGURED: readonly string[] = [
   'submodule.recurse=false',
 ]
 
+/**
+ * What a call on another index than the repository's (`GIT_INDEX_FILE`) gets too: it writes that
+ * index whole. A split one would come with a new shared file, and writing it can delete the shared
+ * file the repository's own index is made on (`splitIndex.sharedIndexExpire`).
+ */
+const ON_ANOTHER_INDEX: readonly string[] = [
+  '-c',
+  'core.splitIndex=false',
+  '-c',
+  'splitIndex.sharedIndexExpire=never',
+]
+
 /** The tail of the work queued for each queue key; entries are removed once the queue drains. */
 const queues = new Map<string, Promise<unknown>>()
 
@@ -118,7 +130,8 @@ export async function runGit(
   if (git == null) throw new GitUnavailableError()
   const key = options?.queueKey ?? cwd
   const execute = async () => {
-    const { stdout } = await runCommand(git, [...ALWAYS_CONFIGURED, ...args], {
+    const another = options?.env?.GIT_INDEX_FILE != null ? ON_ANOTHER_INDEX : []
+    const { stdout } = await runCommand(git, [...ALWAYS_CONFIGURED, ...another, ...args], {
       cwd,
       env: {
         ...inheritedEnvironment(),

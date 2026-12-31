@@ -1,13 +1,14 @@
 /** @file Which node each line is after a text edit: identities and node state across `syncToCode`. */
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { LOWEST_EDIT_CLIENT_ID } from '../../clientIds'
 import { assert } from '../../util/assert'
 import { SourceRange, SourceRangeEdit } from '../../util/data/text'
 import { spanMapToIdMap } from '../idMap'
 import { MutableModule } from '../mutableModule'
 import { parseModule, setExternalIds } from '../parse'
 import { printWithSpans } from '../print'
-import { type Ast, Assignment, ExpressionStatement, visitRecursive } from '../tree'
+import { type Ast, App, Assignment, BodyBlock, ExpressionStatement, visitRecursive } from '../tree'
 
 type Line = Assignment | ExpressionStatement
 
@@ -538,7 +539,7 @@ describe('Edits of one line by two clients at once', () => {
     const client = (code: string, clientID: number) => {
       const doc = new Y.Doc()
       Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
-      doc.clientID = clientID
+      doc.clientID = LOWEST_EDIT_CLIENT_ID + clientID
       new MutableModule(doc).syncToCode(method(code))
       return doc
     }
@@ -562,4 +563,324 @@ describe('Edits of one line by two clients at once', () => {
   test.each(['a', 'b'] as const)('one edits it, the other gives it a name; %s wins', (higher) =>
     expect(merged('foo 1', 'foo 2', 'x = foo 1', higher)).toEqual(['foo 1 => x = foo 2']),
   )
+})
+
+// A tree in a tree of its type: neither must get the identity of the other. Another client's change of
+// the one would replace what the other holds.
+describe('Trees of one type in one another keep their identities', () => {
+  /** The trees of a type, outermost first. */
+  function trees(root: Ast | undefined, type: typeof BodyBlock | typeof App) {
+    assert(root != null)
+    const found: Ast[] = []
+    visitRecursive(root, (ast) => {
+      if (ast instanceof type) found.push(ast)
+      return true
+    })
+    return found
+  }
+
+  /** The ids of the module's block, the method's, and those of the functions in it. */
+  const blockIds = (module: MutableModule) => trees(module.root(), BodyBlock).map(({ id }) => id)
+
+  /**
+   * What was typed: texts of the code in their order, and what each is after it. What the two start
+   * or end with alike is not typed: `['foo', '(foo']` is one character.
+   */
+  type Typed = [from: string, to: string][]
+
+  /**
+   * Edit the module's code `before` to be `after`, by the replacements typed, or if there are none by
+   * those that a diff finds.
+   */
+  function change(module: MutableModule, before: string, after: string, typed?: Typed) {
+    let at = 0
+    if (typed)
+      module.applyTextEdits(
+        typed.map(([from, to]) => {
+          const start = before.indexOf(from, at)
+          assert(start >= 0)
+          at = start + from.length
+          const shorter = Math.min(from.length, to.length)
+          let same = 0
+          while (same < shorter && from[same] === to[same]) same++
+          let sameEnd = 0
+          while (sameEnd < shorter - same && from.at(-1 - sameEnd) === to.at(-1 - sameEnd))
+            sameEnd++
+          return SourceRangeEdit.replace(
+            SourceRange.unsafeFromBounds(start + same, at - sameEnd),
+            to.slice(same, to.length - sameEnd),
+          )
+        }),
+      )
+    else module.syncToCode(after)
+    expect(module.root()!.code()).toBe(after)
+  }
+
+  /** The code after two clients made a change each of the same code, by which one wins. */
+  function changedByTwo(
+    before: string,
+    first: (module: MutableModule) => void,
+    second: (module: MutableModule) => void,
+  ) {
+    const base = new Y.Doc()
+    new MutableModule(base).syncToCode(before)
+    const merged = (firstId: number, secondId: number) => {
+      const docs = [first, second].map((change, i) => {
+        const doc = new Y.Doc()
+        Y.applyUpdateV2(doc, Y.encodeStateAsUpdateV2(base))
+        doc.clientID = LOWEST_EDIT_CLIENT_ID + (i === 0 ? firstId : secondId)
+        change(new MutableModule(doc))
+        return doc
+      })
+      Y.applyUpdateV2(docs[0]!, Y.encodeStateAsUpdateV2(docs[1]!))
+      return new MutableModule(docs[0]!).root()!.code()
+    }
+    return { firstWins: merged(2, 1), secondWins: merged(1, 2) }
+  }
+
+  const BODY = 'r = xs.map i->\n        bar 2\n        d\n    foo\n    y = 2'
+
+  describe.each([
+    ['LF', (code: string) => code],
+    ['CRLF', (code: string) => code.replaceAll('\n', '\r\n')],
+  ])('the blocks of a method and of a function in it, %s line endings', (_, lines) => {
+    test.each<{ edit: string; after: string; typed: Typed }>([
+      {
+        edit: 'the last line of the body deleted',
+        after: BODY.replace('\n        d', ''),
+        typed: [['        d\n', '']],
+      },
+      {
+        edit: 'the last line of the body deleted from its end',
+        after: BODY.replace('\n        d', ''),
+        typed: [['\n        d', '']],
+      },
+      {
+        edit: 'the first line of the body deleted',
+        after: BODY.replace('\n        bar 2', ''),
+        typed: [['        bar 2\n', '']],
+      },
+      {
+        edit: 'a line of the body changed',
+        after: BODY.replace('bar 2', 'bar 3'),
+        typed: [['2', '3']],
+      },
+      {
+        edit: 'a line added at the end of the body',
+        after: BODY.replace('d\n', 'd\n        e\n'),
+        typed: [['        d\n', '        d\n        e\n']],
+      },
+      {
+        edit: 'the line after the body indented',
+        after: BODY.replace('    foo', '        foo'),
+        typed: [['    foo', '        foo']],
+      },
+      {
+        edit: 'the lines after the body, more than it has, indented',
+        after: BODY.replace('\n        bar 2', '')
+          .replace('    foo', '        foo')
+          .replace('    y', '        y'),
+        typed: [
+          ['        bar 2\n', ''],
+          ['    foo', '        foo'],
+          ['    y', '        y'],
+        ],
+      },
+      {
+        edit: 'the line after the body deleted',
+        after: BODY.replace('\n    foo', ''),
+        typed: [['    foo\n', '']],
+      },
+      {
+        edit: 'the last lines of the method deleted',
+        after: BODY.replace('\n    foo\n    y = 2', ''),
+        typed: [['    foo\n    y = 2\n', '']],
+      },
+    ])('$edit', ({ after, typed }) => {
+      const code = lines(method(BODY))
+      for (const edits of [undefined, typed.map((edit) => edit.map(lines) as Typed[number])]) {
+        const { module } = parseModule(code)
+        const before = blockIds(module)
+        expect(before).toHaveLength(3)
+        change(module, code, lines(method(after)), edits)
+        expect(blockIds(module)).toEqual(before)
+      }
+    })
+  })
+
+  test('the last line of the body of a function dedented: the method keeps its block', () => {
+    const { module } = parseModule(method(BODY))
+    const [ofModule, ofMethod, ofFunction] = blockIds(module)
+    module.syncToCode(method(BODY.replace('        d', '    d')))
+    const after = blockIds(module)
+    expect(after.slice(0, 2)).toEqual([ofModule, ofMethod])
+    // What the edit kept of the function's block is in two blocks: it is neither.
+    expect(after).not.toContain(ofFunction)
+  })
+
+  test('a function put around the lines of a method: its body is not that of a function in it', () => {
+    // A diff takes the new header, which is like the one below it, for the old one.
+    const wrapped = `r = xs.map i->\n        ${BODY.replaceAll('\n', '\n    ')}`
+    const typed: Typed = [
+      ['    r', '    r = xs.map i->\n        r'],
+      ['        bar', '            bar'],
+      ['        d', '            d'],
+      ['    foo', '        foo'],
+      ['    y', '        y'],
+    ]
+    for (const edits of [undefined, typed]) {
+      const code = method(BODY)
+      const { module } = parseModule(code)
+      const [ofModule, ofMethod, ofFunction] = blockIds(module)
+      change(module, code, method(wrapped), edits)
+      const after = blockIds(module)
+      expect(after).toHaveLength(4)
+      expect(after.slice(0, 2)).toEqual([ofModule, ofMethod])
+      expect(after[2]).not.toBe(ofFunction)
+      if (edits) expect(after[3]).toBe(ofFunction)
+
+      // And taken away again.
+      const wrappedIds = blockIds(module)
+      change(
+        module,
+        method(wrapped),
+        code,
+        edits?.map(([from, to]) => [to, from]),
+      )
+      const again = blockIds(module)
+      expect(again.slice(0, 2)).toEqual([ofModule, ofMethod])
+      if (edits) expect(again[2]).toBe(wrappedIds[3])
+    }
+  })
+
+  test('a function taken away from around all lines of a method: the lines keep their block', () => {
+    const wrapped = 'main =\n    xs.map i->\n        foo\n        bar\n'
+    const code = 'main =\n    foo\n    bar\n'
+    const typed: Typed = [
+      ['    xs.map i->\n        foo', '    foo'],
+      ['        bar', '    bar'],
+    ]
+    for (const edits of [undefined, typed]) {
+      const { module } = parseModule(wrapped)
+      const [ofModule, , ofFunction] = blockIds(module)
+      change(module, wrapped, code, edits)
+      // The method's block had one line, that of the function, which is gone.
+      expect(blockIds(module)).toEqual([ofModule, ofFunction])
+      // A function put around them again is a new line of the block they are in.
+      change(
+        module,
+        code,
+        wrapped,
+        edits?.map(([from, to]) => [to, from]),
+      )
+      expect(blockIds(module).slice(0, 2)).toEqual([ofModule, ofFunction])
+    }
+  })
+
+  test('two clients change the body of one function: the rest of the method stays', () => {
+    const { firstWins, secondWins } = changedByTwo(
+      method(BODY),
+      (module) => module.syncToCode(method(BODY.replace('\n        d', ''))),
+      (module) => module.syncToCode(method(BODY.replace('        d', '        7'))),
+    )
+    for (const code of [firstWins, secondWins])
+      for (const line of ['first = 0', 'r = xs.map i->', 'bar 2', 'foo', 'y = 2', 'last'])
+        expect(code).toContain(line)
+  })
+
+  test('lines indented into a function leave it its block, and the line another client adds', () => {
+    const before = 'r = xs.map i->\n        keep\n    foo\n    bar'
+    const after = 'r = xs.map i->\n        keep\n        foo\n        bar'
+    const edited = after.replace('keep', 'keep 2')
+    const typed: Typed = [
+      ['    foo', '        foo'],
+      ['    bar', '        bar'],
+    ]
+    const cases: [string, Typed | undefined][] = [
+      [after, undefined],
+      [after, typed],
+      [edited, undefined],
+      [edited, [['keep', 'keep 2'], ...typed]],
+    ]
+    for (const [text, edits] of cases) {
+      const { module } = parseModule(method(before))
+      const ids = blockIds(module)
+      change(module, method(before), method(text), edits)
+      expect(blockIds(module)).toEqual(ids)
+      if (text === edited) continue
+      const { secondWins } = changedByTwo(
+        method(before),
+        (module) => change(module, method(before), method(text), edits),
+        (module) => module.syncToCode(method(before.replace('keep', 'keep\n        more'))),
+      )
+      expect(secondWins).toContain('\n        more\n')
+    }
+  })
+
+  test.each<{ before: string; after: string; typed: Typed }>([
+    { before: 'x = foo 1 2 3', after: 'x = foo 2 3', typed: [[' 1', '']] },
+    { before: 'x = foo 1 2 3', after: 'x = foo 1 3', typed: [[' 2', '']] },
+    { before: 'x = foo 1 2 3', after: 'x = foo 1 2', typed: [[' 3', '']] },
+    {
+      before: 'x = foo (bar 1) 2',
+      after: 'x = foo (bar 1 2)',
+      typed: [
+        [')', ''],
+        ['2', '2)'],
+      ],
+    },
+    { before: 'x = foo 1 2', after: 'x = other 1 2', typed: [['foo', 'other']] },
+  ])('calls: $before to $after', ({ before, after, typed }) => {
+    for (const edits of [undefined, typed]) {
+      const { module } = parseModule(method(before))
+      const call = trees(module.root(), App)[0]!.id
+      change(module, method(before), method(after), edits)
+      expect(trees(module.root(), App)[0]!.id).toBe(call)
+    }
+  })
+
+  // The outer call is the one that went: the inner one keeps its identity and its widgets' state.
+  test.each<{ before: string; after: string; typed: Typed }>([
+    {
+      before: 'sink (wrap (foo a))',
+      after: 'sink (foo (a))',
+      typed: [
+        ['wrap (', ''],
+        ['a', '(a'],
+      ],
+    },
+    {
+      before: 'sink (wrap (foo a))',
+      after: 'sink (foo a)',
+      typed: [
+        ['wrap (', ''],
+        [')', ''],
+      ],
+    },
+    {
+      before: 'sink (foo a)',
+      after: 'sink (wrap (foo a))',
+      typed: [['foo a', 'wrap (foo a)']],
+    },
+  ])('a call of two: $before to $after', ({ before, after, typed }) => {
+    const callOf = (module: MutableModule, name: string) =>
+      trees(module.root(), App).find((call) => call.code().startsWith(name))!
+    for (const edits of [undefined, typed]) {
+      const { module } = parseModule(method(before))
+      const foo = callOf(module, 'foo')
+      const sink = callOf(module, 'sink')
+      module.get(foo.id).setWidgetMetadata('widget', { of: 'foo' })
+      change(module, method(before), method(after), edits)
+      expect(callOf(module, 'foo').id).toBe(foo.id)
+      expect(callOf(module, 'foo').widgetMetadata('widget')).toEqual({ of: 'foo' })
+      expect(callOf(module, 'sink').id).toBe(sink.id)
+      if (!before.includes('wrap')) continue
+      const { firstWins, secondWins } = changedByTwo(
+        method(before),
+        (module) => change(module, method(before), method(after), edits),
+        (module) => module.syncToCode(method(before.replace('(foo a)', 'baz'))),
+      )
+      for (const code of [firstWins, secondWins]) expect(code).not.toContain('foo baz')
+    }
+  })
 })

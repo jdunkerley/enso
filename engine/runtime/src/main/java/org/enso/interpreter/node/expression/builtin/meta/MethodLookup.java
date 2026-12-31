@@ -30,7 +30,9 @@ import org.enso.pkg.QualifiedName;
  *
  * What it does not cover: two programs running at once (two execution contexts, each holding the
  * read lock) that both compile the same not-yet-compiled module. Every lazy compilation path above
- * shares that exposure; a fix belongs in `Module.compileScope` itself, not in each caller.
+ * shares that exposure; a fix belongs in `Module.compileScope` itself, not in each caller. Nor does
+ * it cover a program that goes on after its job was aborted: the job has let go of the lock (#996;
+ * Note [An Aborted Job Compiles Nothing] in `ExecutionService`).
  */
 
 /**
