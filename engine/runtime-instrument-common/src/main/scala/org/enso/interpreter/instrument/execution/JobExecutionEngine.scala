@@ -359,8 +359,9 @@ final class JobExecutionEngine(
    * that cancels that job drops, in the same step, the jobs that wait then, so
    * one that waits when the job ends was asked for since. That happens when an
    * aborted job is cancelled late (Note [An Aborted Job Can Be Needed Again]):
-   * a refused push had aborted it and asked for nothing in its place, and an
-   * attach that came to wait for it was never answered.
+   * an attach can have come to wait for it meanwhile, and nothing else need
+   * answer that attach. (A refused push was such a case: it aborted the job and
+   * asked for nothing in its place. It aborts nothing now.)
    *
    * A waiting job carries the stack it was asked for, so it does not run once
    * its context shows other frames, or is gone (`isStillShown`).
