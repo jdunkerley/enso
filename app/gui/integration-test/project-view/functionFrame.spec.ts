@@ -621,8 +621,8 @@ test.describe('Function frames', () => {
     setMockCallSampleTotal(1)
     setMockCallSampleFailed(1)
     await stepper.getByRole('button', { name: 'Previous call' }).click()
-    // The label is the call chosen (2) beside the count, not the nearest call there is.
-    await expect(stepper).toContainText('call 2 of 1')
+    // The label says of the call chosen (2) that it did not run, not the nearest call there is.
+    await expect(stepper).toContainText('call 2 not run')
     // The reason is beside it: the call that was counted failed (the chip is the entry's count).
     await expect(frameFailedChip(frame(page))).toHaveText('1 failed')
     await page.waitForTimeout(500)
