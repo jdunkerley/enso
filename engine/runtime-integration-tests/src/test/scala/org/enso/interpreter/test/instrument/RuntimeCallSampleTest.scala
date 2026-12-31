@@ -2655,10 +2655,10 @@ class RuntimeCallSampleTest
     // Notes [One Run Of A Context At A Time] and [A Live Run Invalidates For
     // Itself] in ExecuteJob: when the first Live run ends, both the second one
     // and the run of the change can start
-    for (
-      change      <- Seq("a selection", "an edit");
+    for {
+      change      <- Seq("a selection", "an edit")
       isLiveFirst <- Seq(true, false)
-    ) {
+    } {
       val order = if (isLiveFirst) "before" else "after"
       it should s"make a Live run asked for during another one, $order $change ($parallelism jobs at once)" in {
         context.close()
@@ -2698,6 +2698,9 @@ class RuntimeCallSampleTest
 
   private val schedulerLogger =
     "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+
+  private val executeJobLogger =
+    "org.enso.interpreter.instrument.job.ExecuteJob"
 
   /** Logs what becomes of the jobs that are to be cancelled late. */
   private val cancellationsLogger = s"$schedulerLogger.ForceJobCancellations"
@@ -2906,7 +2909,7 @@ class RuntimeCallSampleTest
     val isArmed   = new java.util.concurrent.atomic.AtomicBoolean()
     val held      = new java.util.concurrent.CountDownLatch(1)
     val released  = new java.util.concurrent.CountDownLatch(1)
-    onMessageOf("org.enso.interpreter.instrument.job.ExecuteJob") { message =>
+    onMessageOf(executeJobLogger) { message =>
       if (
         message.startsWith("Finished ExecuteJob") &&
         isArmed.compareAndSet(true, false)
@@ -2945,7 +2948,10 @@ class RuntimeCallSampleTest
     val received = duringLiveRun(program, contextId) {
       enter(contextId, program)
       context.send(
-        Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("written")))
+        Api.Request(
+          UUID.randomUUID(),
+          liveRun(contextId, program.id("written"))
+        )
       )
       Thread.sleep(300)
       leave(contextId)
@@ -3005,26 +3011,36 @@ class RuntimeCallSampleTest
     completions(contextId)(received) shouldEqual 2
   }
 
+  // the job is that of `main`. When its turn comes, `main` is not shown, so it
+  // does nothing, but a job that was cancelled would not even get there
   it should "give a job aborted again its whole time" in
   withLateCancellationAfter(6000) {
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
-    val received = duringLiveRun(program, contextId) {
-      awaitLateCancellations(cancelled = 1, spared = 1) {
-        // the time of the first abort is over when the last one comes
-        withLateCancellationHeld("Timeout is reached for job") {
-          (awaitHeld, release) =>
-            queueRun(contextId)
-            enter(contextId, program)
-            leave(contextId)
-            awaitHeld()
-            enter(contextId, program)
-            release()
-        }
+    val skipped   = new java.util.concurrent.atomic.AtomicInteger()
+    onMessageOf(executeJobLogger) { message =>
+      if (message.startsWith("Skipping ExecuteJob")) {
+        val _ = skipped.incrementAndGet()
       }
-    }(completions(contextId)(_) >= 3)
-    // the Live run, the one of `main`, and the one of the second push
-    completions(contextId)(received) shouldEqual 3
+    } {
+      val received = duringLiveRun(program, contextId) {
+        awaitLateCancellations(cancelled = 1, spared = 1) {
+          // the time of the first abort is over when the last one comes
+          withLateCancellationHeld("Timeout is reached for job") {
+            (awaitHeld, release) =>
+              queueRun(contextId)
+              enter(contextId, program)
+              leave(contextId)
+              awaitHeld()
+              enter(contextId, program)
+              release()
+          }
+        }
+      }(completions(contextId)(_) >= 2)
+      // the Live run, and the one of the second push
+      completions(contextId)(received) shouldEqual 2
+      skipped.get shouldEqual 1
+    }
   }
 
   // an explicit push on a stack that is not empty is refused: nothing is asked
