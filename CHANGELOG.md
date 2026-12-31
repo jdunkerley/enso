@@ -2,10 +2,6 @@
 
 #### Enso IDE
 
-- [An argument that takes a function and is not shown until it is set, such as
-  `on` and `by` of `Vector.sort`, can have its function created too: a
-  component's `+` menu of further arguments has "Create function for on", which
-  writes the function and opens it as a frame.][1145]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -20,6 +16,10 @@
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
   from the left, each to its own row.][1064]
+- [An argument that takes a function and is not shown until it is set, such as
+  `on` and `by` of `Vector.sort`, can have its function created too: a
+  component's `+` menu of further arguments has "Create function for on", which
+  writes the function and opens it as a frame.][1145]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
