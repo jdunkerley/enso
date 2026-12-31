@@ -77,25 +77,38 @@ class RuntimeAsyncCommandsTest
       awaitOnText(true, expected: _*)
     }
 
-    def awaitOnText(exact: Boolean, expected: String*): Boolean = {
-      var receivedExpected  = false
-      var iteration         = 0
-      var out: List[String] = Nil
-      val expectedList      = expected.toList
-      monitor.synchronized {
-        while (!receivedExpected && iteration < 50) {
-          out = readOutAsList()
-          receivedExpected =
-            if (exact) out == expectedList
-            else expectedList.forall(out.contains)
-          if (!receivedExpected)
-            monitor.wait(200)
-          iteration += 1
-        }
-        reset()
-        receivedExpected
-      }
+    def awaitOnText(exact: Boolean, expected: String*): Boolean =
+      await(10, exact, expected.toList)
 
+    /** Waits for the program to say that it has started.
+      *
+      * It is compiled first, and perhaps the standard library with it, which
+      * takes long on a loaded machine. That line is the signal; the limit only
+      * ends a test whose program never starts.
+      */
+    def awaitStart(exact: Boolean = true): Boolean =
+      await(120, exact, List("started"))
+
+    private def await(
+      seconds: Long,
+      exact: Boolean,
+      expected: List[String]
+    ): Boolean = {
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+      def received = {
+        val out = readOutAsList()
+        if (exact) out == expected else expected.forall(out.contains)
+      }
+      monitor.synchronized {
+        var left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        while (!received && left > 0) {
+          monitor.wait(left)
+          left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        }
+        val result = received
+        reset()
+        result
+      }
     }
 
     def expectNoOutput(): Boolean = {
@@ -283,7 +296,7 @@ class RuntimeAsyncCommandsTest
     )
 
     // wait for program to start
-    val isProgramStarted = context.out.awaitOnText("started")
+    val isProgramStarted = context.out.awaitStart()
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -401,7 +414,7 @@ class RuntimeAsyncCommandsTest
     )
 
     // wait for program to start and interrupt
-    val isProgramStarted = context.out.awaitOnText("started")
+    val isProgramStarted = context.out.awaitStart()
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -504,7 +517,7 @@ class RuntimeAsyncCommandsTest
     )
 
     // wait for program to start
-    val isProgramStarted = context.out.awaitOnText("started")
+    val isProgramStarted = context.out.awaitStart()
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -589,7 +602,7 @@ class RuntimeAsyncCommandsTest
     )
 
     // wait for program to start
-    val isProgramStarted = context.out.awaitOnText("started")
+    val isProgramStarted = context.out.awaitStart()
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -616,7 +629,7 @@ class RuntimeAsyncCommandsTest
     )
 
     // wait for program to start
-    val isProgramStarted2 = context.out.awaitOnText(exact = true, "started")
+    val isProgramStarted2 = context.out.awaitStart()
     if (!isProgramStarted2) {
       fail("Second program start timed out, when in `live` mode")
     }
@@ -727,7 +740,7 @@ class RuntimeAsyncCommandsTest
     context.send(
       Api.Request(requestId, Api.PushContextRequest(contextId, item1))
     )
-    var isProgramStarted = context.out.awaitOnText("started")
+    var isProgramStarted = context.out.awaitStart()
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -797,7 +810,7 @@ class RuntimeAsyncCommandsTest
         )
       )
     )
-    isProgramStarted = context.out.awaitOnText(false, "started")
+    isProgramStarted = context.out.awaitStart(exact = false)
     if (!isProgramStarted) {
       fail("Program start timed out")
     }
@@ -1187,11 +1200,7 @@ class RuntimeAsyncCommandsTest
       )
     )
     received.clear()
-    // the first compilation can take longer than one wait
-    Iterator
-      .continually(context.out.awaitOnText("started"))
-      .take(10)
-      .contains(true) shouldBe true
+    context.out.awaitStart() shouldBe true
     (contents, model.IdMap(Vector(model.Span(at, at + "1 + 1".length) -> id)))
   }
 

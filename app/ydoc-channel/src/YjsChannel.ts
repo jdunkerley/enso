@@ -342,8 +342,7 @@ export class YjsChannel<
   }
 
   /**
-   * Notifies all subscribed handlers with the received message.
-   * Used by {@link InspectManager} to inject messages. Not part of the public API.
+   * Notifies all subscribed handlers with the received message. Not part of the public API.
    * @internal
    */
   notifyHandlers(message: TMessage): void {
@@ -365,8 +364,7 @@ export class YjsChannel<
   }
 
   /**
-   * Notifies all tap handlers with the message and direction.
-   * Used by {@link InspectManager} to inject messages. Not part of the public API.
+   * Notifies all tap handlers with the message and direction. Not part of the public API.
    * @internal
    */
   notifyTaps(message: TMessage, direction: TapDirection): void {
