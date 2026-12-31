@@ -714,6 +714,10 @@ Jackson). The format, crypto (AES-256-GCM, AAD = name), lock file
   says the keychain item is not a key. `reset(check)` runs `check` under the
   lock, before anything is deleted; Electron refuses there when the key is not
   lost (any more).
+- While `ENSO_SECRETS_KEY` is set (the host's `keyVariable`), a key that does
+  not work is `invalidVariable`, `wrongVariable` or, for an empty variable (the
+  key is the keychain's then), `emptyVariable`, never a state that offers a
+  reset, and the errors name the variable.
 - `rotate(oldKey, newKey)` (Electron main only) decrypts everything before
   writing anything, under one hold of the lock; a wrong old key is `WRONG_KEY`
   with the file untouched.

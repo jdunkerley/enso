@@ -337,6 +337,7 @@ export function useNodeCreation(
         // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
         // returned line is not named, for lines that are not written).
         if (parsed.length === 0) return Err(NOTHING_PARSED)
+        graph.saveLostPlaces(edit)
         // The function as the module has it now, and where its new lines go in it: the graph
         // database's frame may be a tick behind (two creations in one handler), and the target was
         // decided when the gesture started.

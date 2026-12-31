@@ -24,6 +24,7 @@ import { toError } from '@/util/data/error'
 import { computedAsync } from '@vueuse/core'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import type { Result } from 'enso-common/src/utilities/data/result'
+import * as array from 'lib0/array'
 import {
   computed,
   onErrorCaptured,
@@ -79,7 +80,7 @@ export function useVisualizationData({
     computed<NodeVisualizationConfiguration | undefined>(() => {
       if (toValue(selectedVis)) return
       const dataSourceValue = toValue(dataSource)
-      if (dataSourceValue?.type !== 'node') return
+      if (dataSourceValue?.type !== 'node' || dataSourceValue.preview) return
       return {
         visualizationModule: 'Standard.Visualization.Id',
         expression: 'a -> (Id.from a).to_js_object.to_json',
@@ -113,7 +114,7 @@ export function useVisualizationData({
     timeoutMs?: number | null,
   ) => {
     const dataSourceValue = toValue(dataSource)
-    if (dataSourceValue?.type !== 'node') return
+    if (dataSourceValue?.type !== 'node' || dataSourceValue.preview) return
     // No request: the engine refuses it for an expression in a function frame (see `frameExecute`).
     const refused = unavailableInFrame(graph.isFrameBodyNode(dataSourceValue.nodeId as NodeId))
     if (refused) return refused
@@ -193,6 +194,9 @@ export function useVisualizationData({
     () => {
       try {
         const dataSourceValue = toValue(dataSource)
+        // Kept on screen while the code typed next is evaluated.
+        if (dataSourceValue?.type === 'node' && dataSourceValue.preview)
+          return nodeVisualizationData.value ?? undefined
         if (dataSourceValue?.type !== 'expression') return
         if (preprocessorLoading.value) return
         const preprocessor = visPreprocessor.value
@@ -249,6 +253,15 @@ export function useVisualizationData({
     expression: string,
     ...positionalArgumentsExpressions: string[]
   ) {
+    const current = visPreprocessor.value
+    // A visualization says what it needs as it mounts, which is mostly what its data was asked for
+    // with. The same again is not a change: it would evaluate a preview once more.
+    if (
+      current.visualizationModule === visualizationModule &&
+      current.expression === expression &&
+      array.equalFlat(current.positionalArgumentsExpressions, positionalArgumentsExpressions)
+    )
+      return
     visPreprocessor.value = { visualizationModule, expression, positionalArgumentsExpressions }
   }
 

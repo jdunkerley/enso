@@ -69,8 +69,8 @@ export function derivePushes(nodes: readonly PushNode[]): {
   const usable = nodes.filter(isUsable)
   const down = pushAlong('down', usable, () => false)
   // One of two nodes in each other's way moves, not both.
-  const pushedDown = new Set(down.pushes.map((push) => pairKey(push.by, push.of)))
-  const right = pushAlong('right', usable, (by, of) => pushedDown.has(pairKey(of.id, by.id)))
+  const downTo = pushesByTarget(down.pushes)
+  const right = pushAlong('right', usable, (by, of) => downTo.get(by.id)?.has(of.id) ?? false)
   const places = new Map<string, Point>()
   for (const { id, home } of nodes)
     places.set(id, {
@@ -108,11 +108,8 @@ function pushAlong(
     let offset = 0
     if (!node.fixed)
       for (const { node: by, end } of pushers) {
-        if (!isInLine(dir, by, node) || pushDirection(by, node) !== dir) continue
-        const gap = pushGap(dir, by, node)
-        if (gap == null || isExempt(by, node)) continue
-        const need = end + gap - node.home[axis]
-        if (need <= EPS) continue
+        const need = pushNeed(dir, by, end, node)
+        if (need === 0 || isExempt(by, node)) continue
         pushes.push({ by: by.id, of: node.id, dir, need })
         offset = Math.max(offset, need)
       }
@@ -121,6 +118,22 @@ function pushAlong(
       pushers.push({ node, end: node.home[axis] + offset + node.size[axis] })
   }
   return { offsets, pushes }
+}
+
+/** How far `by`, which is drawn to end at `end`, pushes `of` from its home; 0: it does not. */
+function pushNeed(dir: PushDirection, by: PushNode, end: number, of: PushNode): number {
+  if (!isInLine(dir, by, of) || pushDirection(by, of) !== dir) return 0
+  const gap = pushGap(dir, by, of)
+  const need = gap == null ? 0 : end + gap - of.home[ALONG[dir]]
+  return need > EPS ? need : 0
+}
+
+/** How far `by`, drawn at `place`, pushes `of` from its home in this direction. */
+export function pushFrom(dir: PushDirection, by: PushNode, place: Point, of: PushNode): number {
+  const axis = ALONG[dir]
+  const isPusher = by.open || place[axis] > by.home[axis]
+  if (!isPusher || of.fixed || !isUsable(by) || !isUsable(of)) return 0
+  return pushNeed(dir, by, place[axis] + by.size[axis], of)
 }
 
 /** By their homes; of two at the same place the id decides, so that the pushes too come in one order. */
@@ -155,7 +168,7 @@ function usableGap(gap: number | undefined): number {
 }
 
 /** Whether the node has a place and a size. Without them it neither pushes nor is pushed. */
-function isUsable({ home, bare, size }: PushNode): boolean {
+export function isUsable({ home, bare, size }: PushNode): boolean {
   return Number.isFinite(home.x) && Number.isFinite(home.y) && isSize(bare) && isSize(size)
 }
 
@@ -163,6 +176,15 @@ function isSize({ x, y }: Point): boolean {
   return x > 0 && y > 0 && Number.isFinite(x) && Number.isFinite(y)
 }
 
-function pairKey(by: string, of: string): string {
-  return JSON.stringify([by, of])
+/** The directions of the pushes: first by the node that is pushed, then by the one that pushes it. */
+export function pushesByTarget(
+  pushes: readonly Push[],
+): ReadonlyMap<string, ReadonlyMap<string, PushDirection>> {
+  const byTarget = new Map<string, Map<string, PushDirection>>()
+  for (const { by, of, dir } of pushes) {
+    let toTarget = byTarget.get(of)
+    if (!toTarget) byTarget.set(of, (toTarget = new Map()))
+    toTarget.set(by, dir)
+  }
+  return byTarget
 }

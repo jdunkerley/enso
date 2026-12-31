@@ -120,7 +120,12 @@ const currentProject = useCurrentProject()
 // A Ctrl-hover preview and the Component Browser's preview are not registered.
 watch(
   () =>
-    props.show && !props.isPreview && props.dataSource?.type === 'node' ?
+    (
+      props.show &&
+      !props.isPreview &&
+      props.dataSource?.type === 'node' &&
+      !props.dataSource.preview
+    ) ?
       props.dataSource.nodeId
     : undefined,
   (nodeId, _previous, onCleanup) => {

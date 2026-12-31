@@ -89,6 +89,21 @@ public final class MetadataStorage {
   }
 
   /**
+   * Makes {@link #get} return the same metadata object for {@code pass} each time.
+   *
+   * <p>Metadata read from a cache is lazy: every {@code get} deserialises it again, into a new
+   * object. That keeps the memory use low, but costs a lot for metadata that is asked for often.
+   * The metadata is still not read before the first {@code get}.
+   *
+   * @param pass the pass whose metadata to keep once it is read
+   */
+  public void keepOnceRead(ProcessingPass pass) {
+    if (metadata instanceof IrLazyMap<?, ?> lazy) {
+      lazy.keepOnceRead(pass);
+    }
+  }
+
+  /**
    * Creates a shallow copy of `this`. Use when re-assigning metadata from one IR to another.
    *
    * @return a shallow copy of `this`
