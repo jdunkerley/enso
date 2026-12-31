@@ -25,6 +25,18 @@ import type { ExternalId, VisualizationMetadata } from 'ydoc-shared/yjsModel'
  */
 export type VisualizationOverrides = ReadonlyMap<NodeId, Opt<VisualizationMetadata>>
 
+/** A change of a frame that is not saved yet, to know its size once it is. */
+export interface FrameChange {
+  /** The size the user gives it (`undefined`: automatic). */
+  userSize?: { width: number; height: number } | undefined
+  /** New places of its lines, relative to its content origin. */
+  places?: ReadonlyMap<NodeId, Vec2>
+  /** Lines that go. */
+  removed?: ReadonlySet<NodeId>
+  /** Leave out what a drag of the user has not saved yet: the size of the frame, places of lines. */
+  withoutDrafts?: boolean
+}
+
 /** An open frame: its host, the frame and where its parts are drawn. */
 export interface OpenFrame {
   hostId: NodeId
@@ -112,6 +124,12 @@ export function useFrames(
    * saved size meanwhile, so the frame (and what it pushes) follows the pointer.
    */
   const draftSizes = shallowReactive(new Map<NodeId, { width: number; height: number }>())
+  /** Whether the user is resizing the frame, or dragging a line of it. */
+  function hasDrafts(hostId: NodeId, frame: FunctionFrame): boolean {
+    if (draftSizes.has(hostId)) return true
+    if (draftPlaces.size === 0) return false
+    return frame.body.some((line) => draftPlaces.has(asNodeId(line.externalId)))
+  }
   function setDraftSize(hostId: NodeId, size: { width: number; height: number } | undefined) {
     if (size) draftSizes.set(hostId, clampFrameSize(size))
     else draftSizes.delete(hostId)
@@ -172,10 +190,12 @@ export function useFrames(
     overrides?: VisualizationOverrides,
     withVisualization = true,
     at = db.nodeIdToNode.get(hostId)?.position,
+    change: FrameChange = {},
   ): FrameLayout | undefined {
     const host = db.nodeIdToNode.get(hostId)
     if (!host || !at?.isFinite()) return undefined
     const bare = bareSize(hostId) ?? DEFAULT_BODY_NODE_SIZE
+    const draftPlace = (id: NodeId) => (change.withoutDrafts ? undefined : draftPlaces.get(id))
     return layoutFrame({
       hostNode: new Rect(at, bare),
       hostMessage: hasMessage(hostId),
@@ -185,8 +205,14 @@ export function useFrames(
         : undefined,
       inputCount: frame.inputs.length,
       inputPlaces: frame.inputs.map((_, index) => inputPlaces.get(hostId)?.get(index)),
-      userSize: draftSizes.get(hostId) ?? host.frameSize,
-      body: frame.body.map((line) => {
+      userSize:
+        'userSize' in change ? change.userSize
+        : change.withoutDrafts ? host.frameSize
+        : (draftSizes.get(hostId) ?? host.frameSize),
+      body: (change.removed ?
+        frame.body.filter((line) => !change.removed!.has(asNodeId(line.externalId)))
+      : frame.body
+      ).map((line) => {
         const id = asNodeId(line.externalId)
         const node = db.nodeIdToNode.get(id)
         const bare = bareSize(id)
@@ -194,11 +220,11 @@ export function useFrames(
           size: nodeSize(id, overrides),
           // Argument rows are growth, as a visualization is: the lines below return when they close.
           bareSize: bare && node?.argumentRows ? new Vec2(bare.x, BODY_ROW_HEIGHT) : bare,
-          position: draftPlaces.get(id) ?? node?.framePosition,
+          position: change.places?.get(id) ?? draftPlace(id) ?? node?.framePosition,
           laneWidth: laneWidth(id),
           hasMessage: hasMessage(id),
           messageWidth: messageWidth(id),
-          dragged: isDragged(id),
+          dragged: !change.withoutDrafts && isDragged(id),
         }
       }),
     })
@@ -331,11 +357,16 @@ export function useFrames(
    * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
    * visualization appear, change or go as any node's. It is measured from the body nodes, with
    * their visualizations; `overrides` say which of these are about to change. It does not depend on
-   * where the host is, or whether it has a place yet.
+   * where the host is, or whether it has a place yet. `change` is what is about to be saved of the
+   * frame besides.
    */
-  function frameExtent(hostId: NodeId, overrides?: VisualizationOverrides): Vec2 | undefined {
+  function frameExtent(
+    hostId: NodeId,
+    overrides?: VisualizationOverrides,
+    change?: FrameChange,
+  ): Vec2 | undefined {
     const frame = db.getNodeFrame(hostId)
-    const layout = frame && layoutOf(hostId, frame, overrides, false, Vec2.Zero)
+    const layout = frame && layoutOf(hostId, frame, overrides, false, Vec2.Zero, change)
     if (!layout) return undefined
     // The host's message hangs below the box and may be wider than it: it is part of the extent.
     const message = hasMessage(hostId) ? (messageWidth(hostId) ?? 0) : 0
@@ -395,6 +426,7 @@ export function useFrames(
     outputEdges,
     returnTargets,
     frameExtent,
+    hasDrafts,
     frameSize,
     isMeasured,
     setInputPlace,

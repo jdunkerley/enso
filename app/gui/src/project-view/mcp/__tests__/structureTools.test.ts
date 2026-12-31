@@ -482,3 +482,10 @@ test("collapse_nodes waits for the new call node's value; add_function for nothi
   })
   expect(affected[1]).toBeUndefined()
 })
+
+test('collapse_nodes waits for the graph to be measured', async () => {
+  const { deps, db } = makeDeps()
+  await collapseNodesTool(deps, { node_ids: [nodeNamed(db, 'b')] })
+  const run = deps.session.run as ReturnType<typeof fakeSession>['run']
+  expect(run.mock.calls[0]![2]).toMatchObject({ editsLayout: true })
+})

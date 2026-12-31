@@ -78,10 +78,9 @@ export function collapseNodes(
     // The collapsed nodes leave this graph: what they were pushing returns.
     graphStore.editLayout({
       removed: selected,
-      created: [
-        [collapsedCall, position.xy()],
-        [edit.get(outputAstId), outputPosition.xy()],
-      ],
+      leaving: selected,
+      created: [[collapsedCall, position.xy()]],
+      createdElsewhere: [[edit.get(outputAstId), outputPosition.xy()]],
       edit,
     })
     // A node's id is the external id of its root expression: here, the call.

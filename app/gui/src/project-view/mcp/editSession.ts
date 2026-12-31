@@ -45,7 +45,12 @@
  */
 import type { McpCaller } from 'enso-common/src/mcp'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
-import type { AffectedExpressions, ExecutionWatch, GraphUpdateWatch } from './projectEvents'
+import type {
+  AffectedExpressions,
+  ExecutionWatch,
+  GraphUpdateWatch,
+  LayoutWatch,
+} from './projectEvents'
 
 /** How long a caller's undo step stays open without a further edit by that caller. */
 export const EDIT_STEP_IDLE_MS = 10_000
@@ -109,6 +114,12 @@ export const HISTORY_REVERSED_ERROR =
 export const HISTORY_NOT_REVERSED_ERROR =
   'That put code that can enable output back into the project, and putting the step back failed. Tell the user at once, so that they can check the project before it runs.'
 
+/** The longest an edit of the layout waits for the graph to be drawn, whatever its deadline. */
+export const LAYOUT_WAIT_MS = 10_000
+/** The answer to such an edit when the graph was not drawn in time. */
+export const NOT_MEASURED_ERROR =
+  'The components on screen are still being drawn, so they cannot be moved yet, and nothing was changed. Try again.'
+
 /** The dependencies of an {@link EditSession}. */
 export interface EditSessionDeps {
   readonly isLive: () => boolean
@@ -146,6 +157,11 @@ export interface EditSessionDeps {
    * ends before the graph update is not missed. The session settles or cancels every watch.
    */
   readonly watchExecution: () => ExecutionWatch
+  /**
+   * Whether the layout of the graph can be edited (`layoutReadiness`: a method saved by an older
+   * version has to be measured first), and a watch for when it can. None: it always can.
+   */
+  readonly layout?: { isReady: () => boolean; watch: () => LayoutWatch }
   /** The clock the deadlines are measured on: `Date.now`. */
   readonly now: () => number
   readonly setTimeout: (f: () => void, ms: number) => unknown
@@ -189,6 +205,13 @@ export interface EditRunOptions<T> {
    * update comes, so waiting would only cost the full wait.
    */
   readonly awaitsGraphUpdate?: boolean
+  /**
+   * Whether the edit can change the layout of the graph (nodes moved, added or removed, something
+   * opened on one): it then waits until that can be done, before the version is saved and the undo
+   * step held, for at most {@link LAYOUT_WAIT_MS} ({@link NOT_MEASURED_ERROR}). A step that is held already
+   * ends before the wait: the user may do something meanwhile. False by default.
+   */
+  readonly editsLayout?: boolean
 }
 
 /** What a run answers: the edit's value, and whether the engine's results for it arrived in time. */
@@ -229,6 +252,8 @@ export class EditSession {
   private stepCaller: string | undefined
   private idleTimer: unknown
   private inEdit = false
+  /** The wait for the layout that a run is in: it ends with the session. */
+  private layoutWatch: LayoutWatch | undefined
   private disposed = false
   private readonly unsubscribe: () => void
   /**
@@ -433,6 +458,7 @@ export class EditSession {
         options.noop,
         options.deadline ?? Infinity,
         options.awaitsGraphUpdate ?? true,
+        options.editsLayout ?? false,
         mode,
       ),
     )
@@ -462,6 +488,7 @@ export class EditSession {
   /** Releases any held step and stops listening. Safe to call twice. */
   dispose(): void {
     this.disposed = true
+    this.layoutWatch?.cancel()
     this.releaseStep()
     this.unsubscribe()
   }
@@ -514,6 +541,23 @@ export class EditSession {
     return undefined
   }
 
+  /** Waits until the layout can be edited. Returns why the run cannot go on, if it cannot. */
+  private async waitForLayout(remaining: () => number): Promise<Result<never> | undefined> {
+    this.releaseStep()
+    const watch = (this.layoutWatch = this.deps.layout!.watch())
+    try {
+      const ms = Math.min(LAYOUT_WAIT_MS, remaining() - EDIT_MIN_REMAINING_MS)
+      const isReady = await watch.ready(Math.max(0, ms))
+      if (this.disposed) return Err(PROJECT_CLOSED_ERROR)
+      if (!this.deps.isActive()) return Err(NOT_ON_SCREEN_ERROR)
+      if (this.deps.isLive()) return Err(LIVE_EDIT_ERROR)
+      return isReady ? this.refusal(remaining) : Err(NOT_MEASURED_ERROR)
+    } finally {
+      watch.cancel()
+      this.layoutWatch = undefined
+    }
+  }
+
   private async execute<T>(
     caller: McpCaller,
     edit: () => Result<T> | Promise<Result<T>>,
@@ -522,11 +566,13 @@ export class EditSession {
     noop: (() => Result<T> | undefined) | undefined,
     deadline: number,
     awaitsGraphUpdate: boolean,
+    editsLayout: boolean,
     mode: RunMode,
   ): Promise<Result<EditOutcome<T>>> {
     let watch: ExecutionWatch | undefined
     let graphWatch: GraphUpdateWatch | undefined
     const remaining = () => deadline - this.deps.now()
+    const mustWaitForLayout = () => editsLayout && this.deps.layout?.isReady() === false
     try {
       if (this.disposed) return Err(PROJECT_CLOSED_ERROR)
       if (!this.deps.isActive()) return Err(NOT_ON_SCREEN_ERROR)
@@ -538,6 +584,8 @@ export class EditSession {
         // Before the version save and the hold: an edit that changes nothing costs neither.
         const nothing = noop?.()
         if (nothing) return nothing.ok ? Ok({ value: nothing.value, settled: true }) : nothing
+        const notReady = mustWaitForLayout() ? await this.waitForLayout(remaining) : undefined
+        if (notReady) return notReady
         const key = callerKey(caller)
         if (this.release == null || this.stepCaller !== key) {
           this.releaseStep()
@@ -556,6 +604,9 @@ export class EditSession {
           if (!this.deps.isActive()) return Err(NOT_ON_SCREEN_ERROR)
           const refusedAfterSave = this.refusal(remaining)
           if (refusedAfterSave) return refusedAfterSave
+          // Another method may have been opened meanwhile.
+          const refusedAgain = mustWaitForLayout() ? await this.waitForLayout(remaining) : undefined
+          if (refusedAgain) return refusedAgain
           this.release = this.deps.holdUndoStep()
           this.stepCaller = key
           // Read after the hold, whose boundary closed anything before it.

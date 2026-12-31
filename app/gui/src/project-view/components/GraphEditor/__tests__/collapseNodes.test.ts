@@ -37,8 +37,9 @@ function setup(code = CODE) {
       return result
     },
   }
-  const editLayout = vi.fn(({ created }: LayoutEdit) => {
-    for (const [ast, position] of created ?? []) ast.mutableNodeMetadata().set('position', position)
+  const editLayout = vi.fn(({ created, createdElsewhere }: LayoutEdit) => {
+    for (const [ast, position] of [...(created ?? []), ...(createdElsewhere ?? [])])
+      ast.mutableNodeMetadata().set('position', position)
   })
   const deps = {
     module,
