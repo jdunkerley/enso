@@ -82,13 +82,16 @@ This server:
   and a flush try again, and a flush that cannot refuses. The end of a session
   does not: an edit then makes the Language Server save as it closes the file,
   and that save can go over a newer file (see `ModulePersistence.dispose`).
-- **Edits are concurrent with one person too.** `reload()` applies the changed
-  file to the session's own copy of the module, which does not have the GUI's
-  edits that arrive while the file is read. Merging two edits can leave the tree
-  in a state that cannot be printed; `MutableModule.applyUpdate` repairs it
-  (Note [One Owner For Each Node] in `ydoc-shared/src/ast/ownership.ts`), and
-  the repair (origin `'treeRepair'`) goes to the shared doc as the file's
-  changes do.
+- **Edits can be concurrent with one person too.** `reload()` applies the text
+  it reads to the session's own copy of the module, which does not have the
+  GUI's edits that arrive meanwhile. That text differs after another session's
+  edit, and after an edit that the Language Server refused (the file is closed
+  and opened again). A change on disk does not get here until #1101 is fixed:
+  the Language Server answers `file/read` from its own buffer, with the old
+  text. Merging two edits can leave the tree in a state that cannot be printed;
+  `MutableModule.applyUpdate` repairs it (Note [One Owner For Each Node] in
+  `ydoc-shared/src/ast/ownership.ts`), and the repair (origin `'treeRepair'`)
+  goes to the shared doc as the file's changes do.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**

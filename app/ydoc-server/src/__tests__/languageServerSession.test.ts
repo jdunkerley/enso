@@ -181,7 +181,10 @@ function fakeLanguageServerWithModules(
     modifiedTime: '2026-10-16T10:00:00Z',
     holdEdits: false,
     holdReads: false,
-    /** The file, as `file/read` gives it. */
+    /**
+     * The file, as `file/read` gives it. The real Language Server gives the text of its buffer
+     * instead, also after a change on disk (#1101).
+     */
     disk: content,
     /** The Language Server's text of the module, which it saves. */
     buffer: content,
@@ -386,6 +389,28 @@ describe('Edits made at the same time', () => {
       await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
     },
   )
+
+  test('by one person, as an edit that was refused is taken back', async () => {
+    const repaired = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ls = fakeLanguageServerWithModules(['Main.enso'], method(BEFORE))
+    const gui = await openWithGui('ws://refused-edit', ls)
+    session = gui.session
+    const module = new Ast.MutableModule(gui.guiDoc)
+    // The session opens the file again, which has the text from before; the next edit arrives first.
+    ls.state.failNextEdit = true
+    module.syncToCode(method(EXTRACTED))
+    gui.deliver()
+    module.syncToCode(method('b = bar 2\n    x = foo b'))
+    gui.deliver()
+    await vi.waitFor(() => expect(repaired).toHaveBeenCalled())
+
+    const serverDoc = session.model.modules.get('Main.enso')!
+    Y.applyUpdate(gui.guiDoc, Y.encodeStateAsUpdate(serverDoc))
+    module.syncToCode(method('later = 2'))
+    gui.deliver()
+    await vi.waitFor(() => expect(savedCode(ls)).toBe(method('later = 2')))
+  })
 
   /** Open a module in a session, and make the next update it gets from the GUI fail. */
   async function withFailingUpdate(url: string) {
