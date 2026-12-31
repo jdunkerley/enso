@@ -22,8 +22,9 @@ export interface SavedNode extends Omit<PlacedNode, 'home'> {
  *
  * It begins with the homes that nodes were pushed from, and changes as little as it can. While a node is
  * not drawn at its saved place, the first such node from the top is changed: if it is pushed too far, what
- * pushes it gets a smaller gap or none; otherwise its saved place becomes its home. A gap only gets
- * smaller and a home is replaced once, so there is an end, with every node where it was saved.
+ * pushes it gets a smaller gap or none; otherwise its saved place becomes its home. Each change makes a
+ * gap smaller or ends a push, or replaces a home, once: so there is an end, with every node where it was
+ * saved.
  */
 export function solveSavedPicture(saved: readonly SavedNode[]): Map<string, NodePlace> {
   const nodes = saved.map((node) =>
@@ -41,9 +42,13 @@ export function solveSavedPicture(saved: readonly SavedNode[]): Map<string, Node
       const node = solved.get(id)!
       const canBePushedThere = node.home.x <= node.saved.x && node.home.y <= node.saved.y
       const tooFar = pushes.filter((push) => push.of === id && isBeyond(push, node))
-      return canBePushedThere && tooFar.length > 0 ?
-          { ...node, contacts: weakened(node, tooFar, places, solved) }
-        : { ...node, home: node.saved, earlier: node.home }
+      const contacts =
+        canBePushedThere && tooFar.length > 0 ? weakened(node, tooFar, places, solved) : undefined
+      if (contacts) return { ...node, contacts }
+      const { home, saved } = node
+      return home.x === saved.x && home.y === saved.y ?
+          { ...node, contacts: without(node, tooFar) }
+        : { ...node, home: saved, earlier: home }
     }
     const changed = (round < SINGLE_ROUNDS ? wrong.slice(0, 1) : independent(wrong, pushes)).map(
       change,
@@ -91,7 +96,10 @@ function isBeyond({ dir, need }: Push, { home, saved }: Solved): boolean {
   return home[axis] + need - saved[axis] >= 1
 }
 
-/** The node's contacts, with gaps that let it be at its saved place in spite of `pushes`. */
+/**
+ * The node's contacts, with gaps that let it be at its saved place in spite of `pushes`. `undefined`
+ * when none of them gets smaller, which only rounding can bring about, with huge numbers.
+ */
 function weakened(
   node: Solved,
   pushes: readonly Push[],
@@ -99,12 +107,28 @@ function weakened(
   nodes: ReadonlyMap<string, Solved>,
 ) {
   const contacts = new Map((node.contacts ?? []).map(({ id, gap }) => [id, gap]))
+  let isWeaker = false
   for (const { by, dir } of pushes) {
     const axis = dir === 'down' ? 'y' : 'x'
-    const distance = Math.floor(
-      node.saved[axis] - places.get(by)![axis] - nodes.get(by)!.size[axis],
-    )
-    contacts.set(by, distance >= 0 ? distance : null)
+    // The end as `derivePushes` has it: with huge numbers another order of these gives another result.
+    const end = places.get(by)![axis] + nodes.get(by)!.size[axis]
+    const distance = Math.floor(node.saved[axis] - end)
+    const gap = distance >= 0 ? distance : null
+    const old = contacts.get(by)
+    if (gap != null && old != null && gap >= old) continue
+    contacts.set(by, gap)
+    isWeaker = true
   }
-  return Array.from(contacts, ([id, gap]) => ({ id, gap }))
+  return isWeaker ? toContacts(contacts) : undefined
+}
+
+/** The node's contacts, with none of `pushes` in force any more. */
+function without(node: Solved, pushes: readonly Push[]) {
+  const contacts = new Map((node.contacts ?? []).map(({ id, gap }) => [id, gap]))
+  for (const { by } of pushes) contacts.set(by, null)
+  return toContacts(contacts)
+}
+
+function toContacts(gaps: ReadonlyMap<string, number | null>) {
+  return Array.from(gaps, ([id, gap]) => ({ id, gap }))
 }

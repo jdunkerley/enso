@@ -205,6 +205,24 @@ describe('settling', () => {
     expect(graph.tops).toEqual({ a: 350, b: 564, c: 300 })
   })
 
+  test('draws the graph again before a node settles beside one that is pushed further meanwhile', () => {
+    const put = (id: string, x: number, y: number, size: Point): PlacedNode => ({
+      ...node(id, x, y),
+      size,
+      open: true,
+    })
+    const graph = new Graph([
+      node('a', 200, 100),
+      put('b', 200, 50, at(250, 210)),
+      put('c', 300, 0, at(230, 80)),
+      put('d', 200, 400, at(260, 120)),
+    ])
+    const before = graph.tops
+    expect(before.a!).toBeLessThan(before.d!)
+    graph.move({ c: at(260, 70) })
+    expect(graph.tops).toEqual({ a: 424, b: 182, c: 70, d: 488 })
+  })
+
   test('keeps a node on its side of a placed one, left and right as well as up and down', () => {
     const graph = new Graph([node('a', 0, 0), node('n', 200, 0)])
     graph.open('a', at(600, 150))
