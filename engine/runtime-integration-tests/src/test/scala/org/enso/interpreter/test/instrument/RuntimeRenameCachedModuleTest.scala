@@ -130,12 +130,8 @@ class RuntimeRenameCachedModuleTest
     Files.writeString(context.libPath, libCode)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
-    val contextId                                            = UUID.randomUUID()
+    val contextId                                            = createContext()
     val requestId                                            = UUID.randomUUID()
-    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
-    context.receive shouldEqual Some(
-      Api.Response(requestId, Api.CreateContextResponse(contextId))
-    )
     context.send(
       Api.Request(
         requestId,
@@ -146,6 +142,25 @@ class RuntimeRenameCachedModuleTest
       Api.Response(Some(requestId), Api.OpenFileResponse)
     )
     resultType(push(contextId, "Test", "Main", "main")) shouldEqual integer
+    contextId
+  }
+
+  /** Creates an execution context and waits until it is there: the commands
+    * run asynchronously, and a push that overtakes the creation is answered
+    * with `ContextNotExistError` and runs nothing.
+    */
+  private def createContext(): UUID = {
+    val contextId = UUID.randomUUID()
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    // what is left of the commands before it can come first
+    val reply = Iterator
+      .continually(context.receiveWithTimeout(60))
+      .map(_.getOrElse(fail("Timed out waiting for the context")))
+      .find(_.correlationId.contains(requestId))
+    reply shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
     contextId
   }
 
@@ -221,6 +236,8 @@ class RuntimeRenameCachedModuleTest
               Api.Response(None, Api.ExecutionFailed(`contextId`, failure))
             ) =>
           fail(s"The execution failed: $failure")
+        case Some(r @ Api.Response(_, _: Api.Error)) =>
+          fail(s"The request failed: $r")
         case Some(r) => received += r
         case None    => fail("Timed out waiting for the execution to complete")
       }
@@ -274,19 +291,13 @@ class RuntimeRenameCachedModuleTest
     rename(contextId)
 
     // Lib.third has not run yet
-    val other = UUID.randomUUID()
-    context.send(
-      Api.Request(UUID.randomUUID(), Api.CreateContextRequest(other))
-    )
+    val other = createContext()
     push(other, "Foo", "Lib", "third")
   }
 
   it should "keep the functions of a cached module callable from code that has run" in {
     val contextId = openProjectWithCachedLib()
-    val other     = UUID.randomUUID()
-    context.send(
-      Api.Request(UUID.randomUUID(), Api.CreateContextRequest(other))
-    )
+    val other     = createContext()
     push(other, "Test", "Main", "choose_first")
     context.send(
       Api.Request(UUID.randomUUID(), Api.DestroyContextRequest(other))
@@ -294,10 +305,7 @@ class RuntimeRenameCachedModuleTest
     rename(contextId)
 
     // Main.choose has run, but not its branch that calls Lib.other
-    val another = UUID.randomUUID()
-    context.send(
-      Api.Request(UUID.randomUUID(), Api.CreateContextRequest(another))
-    )
+    val another = createContext()
     push(another, "Foo", "Main", "choose_other")
   }
 }
