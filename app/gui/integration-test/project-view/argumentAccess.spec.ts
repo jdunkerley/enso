@@ -84,6 +84,17 @@ test.describe('The ＋ of hidden parameters', () => {
     await expect(page.getByRole('button', { name: 'Add argument' })).toHaveCount(0)
   })
 
+  test('Ctrl+click on the ＋ opens the node code, not its menu', async ({ page, editorPage }) => {
+    const { data } = await nodes(editorPage, page)
+    await data.click({ position: { x: 8, y: 8 } })
+    await expect(actions.addArgumentButtons(data)).toBeVisible()
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
+    await actions.addArgumentButtons(data).click({ modifiers: ['ControlOrMeta'] })
+    await expect(locate.componentBrowserInput(page)).toHaveText('Data.read')
+    await expect(page.locator('.parameterItem')).toHaveCount(0)
+  })
+
   test("a nested call's ＋ is inside its group, and its menu lists only its parameters", async ({
     page,
     editorPage,
