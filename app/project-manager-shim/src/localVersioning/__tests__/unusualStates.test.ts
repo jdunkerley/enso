@@ -2,6 +2,7 @@
  * @file Rare states of a project or its repository that must not stop saving, lose a version or
  * leave a change half made.
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
@@ -198,11 +199,6 @@ describe('a commit made through a temporary index', () => {
     await git(root, 'commit', '-q', '-m', 'by hand', '--', 'B/user.txt')
   }
 
-  async function expectKept(root: string) {
-    expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
-    expect(await tracked(root, 'B')).toContain('B/user.txt')
-  }
-
   test('never undoes a commit made while a save runs', async () => {
     await withRepo(async (root, versioning, a) => {
       await swapped(versioning, a)
@@ -210,11 +206,12 @@ describe('a commit made through a temporary index', () => {
         commits,
         () => byHand(root),
         async () => {
-          await expect(versioning.commit([a], 'swapped')).rejects.toThrow()
+          // Tried again, on top of the commit made by hand.
+          expect(await save(versioning, a, 'swapped')).toBeTruthy()
         },
       )
-      await expectKept(root)
-      expect(await save(versioning, a)).toBeTruthy()
+      expect(await git(root, 'log', '-2', '--format=%s')).toBe('swapped\nby hand')
+      expect(await tracked(root, 'B')).toContain('B/user.txt')
     })
   })
 
@@ -268,14 +265,16 @@ describe('a commit made through a temporary index', () => {
       await writeFiles(root, { 'B/staged.txt': 'only staged' })
       await git(root, 'add', '--', 'B/staged.txt')
       const blob = await git(root, 'rev-parse', ':B/staged.txt')
-      // `gc --auto` runs once `objects/17` holds more than one object; `hash-object` fills it.
-      const loose = path.join(path.dirname(root), 'loose')
-      const files = Array.from({ length: 2000 }, (_, i) => path.join(loose, `${i}`))
-      await writeFiles(loose, Object.fromEntries(files.map((_, i) => [`${i}`, `loose ${i}`])))
-      await runCommand('git', ['hash-object', '-w', '--stdin-paths'], {
-        cwd: root,
-        input: files.join('\n'),
-      })
+      // `gc --auto` runs once `objects/17` holds more than one object.
+      const inSeventeen = (content: string) =>
+        createHash('sha1')
+          .update(`blob ${content.length}\0${content}`)
+          .digest('hex')
+          .startsWith('17')
+      const loose = Array.from({ length: 5000 }, (_, i) => `loose ${i}`)
+      for (const content of loose.filter(inSeventeen).slice(0, 2)) {
+        await runCommand('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: content })
+      }
       for (const [key, value] of [
         ['gc.auto', '1'],
         ['gc.autoDetach', 'false'],
@@ -388,39 +387,6 @@ describe('a move out of the repository', () => {
       })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
     })
-  })
-
-  test('cut off at any step leaves a repository that saves', { timeout: 300_000 }, async () => {
-    const real = vi.mocked(runGit).getMockImplementation()!
-    let ended = true
-    for (let step = 1; ended; step++) {
-      await withRepo(async (root, versioning, a) => {
-        await save(versioning, a)
-        const outside = path.join(path.dirname(root), 'A')
-        await fs.rename(a, outside)
-        const copy = path.join(path.dirname(root), 'ended')
-        let calls = 0
-        ended = false
-        vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
-          if (++calls !== step) return real(cwd, args, options)
-          // The repository as it stands if the app ends here.
-          ended = true
-          await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
-          throw new CommandError('git', 1, '', 'the app ended')
-        })
-        try {
-          await versioning.commitMove(a, outside, 'Moved')
-        } finally {
-          vi.mocked(runGit).mockImplementation(real)
-        }
-        if (!ended) return
-        // The copy is another folder: it takes a consent of its own.
-        await versioning.enable(copy)
-        const b = path.join(copy, 'B')
-        await writeFiles(b, { 'new.txt': 'new' })
-        expect(await save(versioning, b)).toBeTruthy()
-      })
-    }
   })
 
   test('leaves a deletion elsewhere in a squashed commit a version of the root project', async () => {

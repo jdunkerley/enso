@@ -1,5 +1,5 @@
-import { assertDefined } from '../util/assert'
 import {
+  applyTextEdits,
   SourceRange,
   SourceRangeEdit,
   sourceRangeFromKey,
@@ -55,8 +55,7 @@ export class SourceDocument {
       for (const node of nodes) {
         const oldSpan = this.rawState.spans.get(node.id)
         if (!oldSpan || !range.rangeEquals(oldSpan)) this.state.spans.set(node.id, range)
-        if (update.updateRoots.has(node.id) && node.id !== root.id) {
-          assertDefined(oldSpan)
+        if (oldSpan && update.updateRoots.has(node.id) && node.id !== root.id) {
           const oldCode = this.rawState.text.slice(oldSpan.from, oldSpan.to)
           const newCode = printed.code.slice(range.from, range.to)
           const subedits = textChangeToEdits(oldCode, newCode).map((textEdit) =>
@@ -75,10 +74,20 @@ export class SourceDocument {
               printed.code,
             ),
           ]
-        : subtreeTextEdits
+        : this.checkedEdits(subtreeTextEdits, printed.code)
       this.state.text = printed.code
       this.notifyObservers(textEdits, update.origin)
     }
+  }
+
+  /**
+   * The edits of the updated subtrees, if they make the new text of the present one. They do not
+   * where a node came into the tree, or to another place in it, without having changed itself (by an
+   * undo, or by a merge): then the edits are the difference of the texts.
+   */
+  private checkedEdits(edits: SourceRangeEdit[], newText: string): SourceRangeEdit[] {
+    const { text } = this.rawState
+    return applyTextEdits(text, edits) === newText ? edits : textChangeToEdits(text, newText)
   }
 
   /** Get the entire text representation of this module. */

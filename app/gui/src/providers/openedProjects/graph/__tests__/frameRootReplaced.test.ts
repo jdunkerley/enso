@@ -11,9 +11,9 @@ import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins } from 'ydoc-shared/yjsModel'
-import * as Y from 'yjs'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -31,7 +31,7 @@ function setup(expression: string, frame?: { open: boolean; call: number }) {
     true,
   )
   assert('doc' in ctx.module)
-  const undo = new Y.UndoManager([ctx.module.doc.getMap('nodes')])
+  const undo = new NodesUndoManager(ctx.module.doc.getMap('nodes'))
   for (const origin of localUserActionOrigins) undo.addTrackedOrigin(origin)
   /** The node of the line `result = …`, whatever its expression is now. */
   const host = () => {

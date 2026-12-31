@@ -22,6 +22,7 @@ import { vi } from 'vitest'
 import { effectScope, onScopeDispose, reactive, shallowReactive, type EffectScope } from 'vue'
 import { SourceDocument } from 'ydoc-shared/ast/sourceDocument'
 import type { CallSampleEntry, UnavailableReason } from 'ydoc-shared/languageServerTypes'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import type { SourceRange } from 'ydoc-shared/util/data/text'
 import { localUserActionOrigins, type ExternalId, type Origin } from 'ydoc-shared/yjsModel'
 import * as Y from 'yjs'
@@ -156,6 +157,7 @@ function staticModule(
       mod.tryGet(id)?.setWidgetMetadata(key, metadata),
     addMissingImports: vi.fn(),
     addDetectedImports: vi.fn(),
+    /** A test with an undo manager of its own sets it. */
     undoManager: { isUndoingOrRedoing: false, holdStep: () => () => {} },
   }
 }
@@ -179,20 +181,30 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc)
       for (const f of cleanups) f()
     }),
   )
-  // As the app's (`ModuleStore`): the module's `nodes` map, the user's actions.
-  const manager = new Y.UndoManager([doc.getMap('nodes')])
-  for (const origin of localUserActionOrigins) manager.addTrackedOrigin(origin)
+  let manager: NodesUndoManager | undefined
+  /** As the app's (`ModuleStore`): the module's `nodes` map, the user's actions. */
+  function createManager() {
+    const created = new NodesUndoManager(doc.getMap('nodes'))
+    for (const origin of localUserActionOrigins) created.addTrackedOrigin(origin)
+    return created
+  }
   return {
     /** The module's document: the app's undo manager tracks its `nodes` map. */
     doc,
     undoManager: {
-      manager,
-      holdStep: () => holdUndoStep(manager),
-      undo: () => void manager.undo(),
-      redo: () => void manager.redo(),
-      /** A test with an undo manager of its own replaces this. */
+      /** Made when a test first asks for it: a test may have an undo manager of its own. */
+      get manager() {
+        return (manager ??= createManager())
+      },
       get isUndoingOrRedoing() {
-        return manager.undoing || manager.redoing
+        return manager != null && (manager.undoing || manager.redoing)
+      },
+      holdStep: () => (manager ? holdUndoStep(manager) : () => {}),
+      undo() {
+        this.manager.undo()
+      },
+      redo() {
+        this.manager.redo()
       },
     },
     get root() {

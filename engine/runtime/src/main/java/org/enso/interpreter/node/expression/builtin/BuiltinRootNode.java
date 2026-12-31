@@ -13,10 +13,12 @@ import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.profiles.BranchProfile;
 import org.enso.interpreter.EnsoLanguage;
 import org.enso.interpreter.runtime.EnsoContext;
+import org.enso.interpreter.runtime.control.TailCallException;
 import org.enso.interpreter.runtime.data.EnsoMultiValue;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
 import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
+import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.error.DataflowError;
 import org.enso.interpreter.runtime.error.PanicException;
 import org.enso.interpreter.runtime.error.PanicSentinel;
@@ -90,9 +92,23 @@ public abstract class BuiltinRootNode extends RootNode {
       if (this.warnings == null) {
         this.warnings = newWarnings;
       } else {
-        int maxWarnings = EnsoContext.get(insertNode).getWarningsLimit();
-        this.warnings = insertNode.executeInsertAll(frame, this.warnings, newWarnings, maxWarnings);
+        var room =
+            EnsoContext.get(insertNode).getWarningsLimit()
+                - HashMapSizeNode.getUncached().execute(this.warnings);
+        this.warnings = insertNode.executeInsertAll(frame, this.warnings, newWarnings, room);
       }
+    }
+
+    /**
+     * The tail call to go on with when the builtin ends in one, as {@code Panic.catch} does with
+     * that of its handler: there is no result to put the warnings of the arguments on. See Note
+     * [Every Tail Call's Warnings Are Kept] in {@code LoopingCallOptimiserNode}.
+     *
+     * @param tailCall the tail call that left the builtin
+     * @return {@code tailCall}, or one that carries the warnings of the arguments as well
+     */
+    public TailCallException addWarningsTo(TailCallException tailCall) {
+      return hasWarnings() ? new TailCallException(tailCall, this.warnings) : tailCall;
     }
   }
 

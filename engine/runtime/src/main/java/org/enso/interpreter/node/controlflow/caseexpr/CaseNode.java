@@ -13,6 +13,8 @@ import com.oracle.truffle.api.nodes.NodeInfo;
 import com.oracle.truffle.api.profiles.CountingConditionProfile;
 import org.enso.interpreter.node.ExpressionNode;
 import org.enso.interpreter.runtime.EnsoContext;
+import org.enso.interpreter.runtime.control.TailCallException;
+import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
 import org.enso.interpreter.runtime.error.*;
 import org.enso.interpreter.runtime.state.State;
 import org.enso.interpreter.runtime.type.TypesGen;
@@ -86,12 +88,20 @@ public abstract class CaseNode extends ExpressionNode {
       Object object,
       @Shared("warnsLib") @CachedLibrary(limit = "3") WarningsLibrary warnings,
       @Cached AppendWarningNode appendWarningNode) {
+    EnsoHashMap ws;
+    Object plainObject;
     try {
-      var ws = warnings.getWarnings(object, false);
-      Object result = doMatch(frame, warnings.removeWarnings(object), warnings);
-      return appendWarningNode.executeAppend(null, result, ws);
+      ws = warnings.getWarnings(object, false);
+      plainObject = warnings.removeWarnings(object);
     } catch (UnsupportedMessageException e) {
       throw EnsoContext.get(this).raiseAssertionPanic(this, null, e);
+    }
+    try {
+      Object result = doMatch(frame, plainObject, warnings);
+      return appendWarningNode.executeAppend(null, result, ws);
+    } catch (TailCallException e) {
+      // Note [Every Tail Call's Warnings Are Kept] in LoopingCallOptimiserNode
+      throw new TailCallException(e, ws);
     }
   }
 
