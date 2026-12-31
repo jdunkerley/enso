@@ -107,6 +107,10 @@ store, say), then restart Enso. When Enso cannot read the password store at all,
 for example because it is locked, your secrets are not lost: unlock it and
 choose **Try again**. **Reset secrets** is not offered then.
 
+Nor is it offered while the environment variable `ENSO_SECRETS_KEY` (see below)
+is set and the key does not work: the value may only be mistyped. Correct or
+remove the variable and restart Enso.
+
 ### Rotating the key
 
 **Rotate key** re-encrypts every secret with a new key. Once the key is over a

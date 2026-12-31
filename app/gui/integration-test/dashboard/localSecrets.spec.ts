@@ -119,3 +119,22 @@ test.describe('a damaged key', () => {
     await expect(section(page).getByText(TEXT.secretsKeyDamaged)).toHaveCount(0)
   })
 })
+
+test.describe('an ENSO_SECRETS_KEY that does not fit', () => {
+  test.use({
+    setupApi: {
+      local: (api) => {
+        api.secrets.names = ['db-password']
+        api.secrets.variableState = 'wrongVariable'
+      },
+    },
+  })
+
+  test('says to correct the variable, and offers no Reset', async ({ drivePage, page }) => {
+    await drivePage
+    await page.keyboard.press('ControlOrMeta+,')
+    await expect(section(page).getByText(TEXT.secretsKeyVariableWrong)).toBeVisible()
+    await expect(section(page).getByRole('button', { name: TEXT.secretsReset })).toHaveCount(0)
+    await screenshot(page, 'env-wrong')
+  })
+})

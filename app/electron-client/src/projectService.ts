@@ -113,6 +113,7 @@ export function getLocalSecrets(): LocalSecrets {
     getKey: () => getSecretsKeySource().current(),
     isKeyUnavailable: () => getSecretsKeySource().keychainUnavailable,
     isKeyDamaged: () => getSecretsKeySource().keyDamaged,
+    keyVariable: () => getSecretsKeySource().variable,
   })
   return localSecrets
 }
