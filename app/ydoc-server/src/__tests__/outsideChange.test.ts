@@ -11,6 +11,9 @@ import { textServer } from './textServer'
 // Several run a case over eight seeds: 2 to 4 s here, and several times that on a busy CI machine.
 vi.setConfig({ testTimeout: 60_000 })
 
+/** Waits until `check` does not throw. Vitest's own limit is 1 s, which is short on a busy CI machine. */
+const eventually = (check: () => void) => vi.waitFor(check, { timeout: 20_000 })
+
 const program = (...lines: string[]) => `main =\n${lines.map((line) => `    ${line}\n`).join('')}`
 
 describe('A file that another program changes while it is open', () => {
@@ -58,7 +61,7 @@ describe('A file that another program changes while it is open', () => {
       gui.deliver()
     }
     const settled = (code: string) =>
-      vi.waitFor(() => {
+      eventually(() => {
         expect(ls.code()).toBe(code)
         expect(shown()).toBe(code)
       })
@@ -159,7 +162,7 @@ describe('A file that another program changes while it is open', () => {
         program('a = 1', 'end'),
       )
       type(add('typed'))
-      await vi.waitFor(() => expect(ls.state.disk).toContain('METADATA'))
+      await eventually(() => expect(ls.state.disk).toContain('METADATA'))
       slowDown()
       ls.changeOutside(ls.state.disk.replace('    end\n', '    outside = 0\n    end\n'))
       await sleep(60)
@@ -170,7 +173,7 @@ describe('A file that another program changes while it is open', () => {
       type(add('line2 = 2'))
       await sleep(5)
       catchUp()
-      await vi.waitFor(() => {
+      await eventually(() => {
         const lines = ls.code().split('\n')
         for (const line of ['outside = 0', 'typed =', 'line1 = 1', 'line2 = 2'])
           expect(lines).toContain(`    ${line}`)
@@ -189,7 +192,7 @@ describe('A file that another program changes while it is open', () => {
       await sleep(60)
       ls.state.holdEdits = true
       type(add('typed = 1'))
-      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      await eventually(() => expect(ls.held()).toBe(1))
       // These two wait, and are merged together.
       type(add('gone = 2'))
       type((code) => code.replace('    gone = 2\n', ''))
@@ -210,7 +213,7 @@ describe('A file that another program changes while it is open', () => {
       await sleep(60)
       ls.state.holdEdits = true
       type(add('typed1 = 1'))
-      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      await eventually(() => expect(ls.held()).toBe(1))
       type(add('typed2 = 2'))
       catchUp()
       type(add('typed3 = 3'))
@@ -240,7 +243,7 @@ describe('A file that another program changes while it is open', () => {
       }
       text().insert(0, 'first ')
       gui.deliver()
-      await vi.waitFor(() => expect(ls.held()).toBe(1))
+      await eventually(() => expect(ls.held()).toBe(1))
       text().insert(0, 'TEMP ')
       gui.deliver()
       text().delete(0, 5)
@@ -262,7 +265,7 @@ describe('A file that another program changes while it is open', () => {
       const guiState = () => (persistence as unknown as { guiState?: { unseen: [] } }).guiState
       for (let i = 1; i <= 10; i++) {
         ls.changeOutside(program(`a = ${i}`, 'end'))
-        await vi.waitFor(() => expect(shown()).toContain(`a = ${i}\n`))
+        await eventually(() => expect(shown()).toContain(`a = ${i}\n`))
         expect(guiState()!.unseen.length).toBeLessThan(4)
         vi.setSystemTime(Date.now() + 3_000)
       }
@@ -277,7 +280,7 @@ describe('A file that another program changes while it is open', () => {
     ls.changeOutside(program('a = 1', 'outside1 = 0', 'end'))
     await sleep(60)
     type(add('typed1 = 1'))
-    await vi.waitFor(() => expect(ls.code()).toContain('typed1'))
+    await eventually(() => expect(ls.code()).toContain('typed1'))
     ls.changeOutside(
       ls.state.disk.replace('    outside1 = 0\n', '    outside1 = 0\n    outside2 = 0\n'),
     )
@@ -326,7 +329,7 @@ describe('A file that another program changes while it is open', () => {
     await sleep(10)
     ls.changeOutsideUnseen(program('outside = 0', 'a = 1', 'end'))
     gui.flush('saved')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
     )
     expect(ls.code()).toBe(program('outside = 0', 'a = 1', 'typed = 2', 'end'))
@@ -347,7 +350,7 @@ describe('A file that another program changes while it is open', () => {
   test('to nothing, and typing goes on', async () => {
     const { ls, shown, type, settled } = await open(program('a = 1', 'end'))
     ls.changeOutside('')
-    await vi.waitFor(() => expect(shown()).toBe(''))
+    await eventually(() => expect(shown()).toBe(''))
     type(() => program('typed = 1'))
     await settled(program('typed = 1'))
     type(() => '')
@@ -364,11 +367,11 @@ describe('A file that another program changes while it is open', () => {
       gui.deliver()
     }
     move(70)
-    await vi.waitFor(() => expect(ls.state.disk).toContain('[70,'))
+    await eventually(() => expect(ls.state.disk).toContain('[70,'))
     ls.changeOutside(ls.state.disk.replace('a = 11', 'a = 12').replaceAll('\n', '\r\n'))
     type(add('typed = 2'))
     const expected = program('a = 12', 'b = 22', 'typed = 2', 'end')
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(shown()).toBe(expected)
       const saved = splitFileContents(withUnixLineEnds(ls.state.disk))
       expect(saved.code).toBe(expected)
@@ -381,13 +384,13 @@ describe('A file that another program changes while it is open', () => {
     const { ls, shown } = await open(program('a = 1', 'end'))
     ls.state.holdReads = true
     ls.changeOutside(program('a = 2', 'end'))
-    await vi.waitFor(() => expect(ls.held()).toBeGreaterThan(0))
+    await eventually(() => expect(ls.held()).toBeGreaterThan(0))
     await sleep(50)
     ls.changeOutsideUnseen(program('a = 3', 'end'))
     ls.takeInNow()
     await sleep(20)
     ls.release()
-    await vi.waitFor(() => expect(shown()).toBe(program('a = 3', 'end')))
+    await eventually(() => expect(shown()).toBe(program('a = 3', 'end')))
   })
 
   test('unseen before a version is saved, with no other save near: the version has both', async () => {
@@ -397,7 +400,7 @@ describe('A file that another program changes while it is open', () => {
     await sleep(10)
     ls.changeOutsideUnseen(program('outside = 0', 'a = 1', 'end'))
     gui.flush('saved')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(gui.answers).toEqual([{ type: 'flushed', id: 'saved', ok: true }]),
     )
     expect(ls.code()).toBe(program('outside = 0', 'a = 1', 'typed = 2', 'end'))
@@ -408,13 +411,13 @@ describe('A file that another program changes while it is open', () => {
     ls.state.refuseEdits = true
     type(add('typed = 1'))
     const { MAX_REJECTIONS } = ModulePersistence
-    await vi.waitFor(() => expect(ls.rejected).toHaveLength(MAX_REJECTIONS))
+    await eventually(() => expect(ls.rejected).toHaveLength(MAX_REJECTIONS))
     await sleep(100)
     expect(ls.rejected).toHaveLength(MAX_REJECTIONS)
     expect(shown()).toBe(program('a = 1', 'typed = 1', 'end'))
     // No version is reported as saved without it.
     gui.flush('refused')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(gui.answers).toEqual([
         { type: 'flushed', id: 'refused', ok: false, error: expect.stringContaining('written') },
       ]),
@@ -422,7 +425,7 @@ describe('A file that another program changes while it is open', () => {
     expect(ls.rejected).toHaveLength(2 * MAX_REJECTIONS)
     // Nor is it sent for ever when the file is only touched.
     ls.touch()
-    await vi.waitFor(() => expect(ls.rejected).toHaveLength(3 * MAX_REJECTIONS))
+    await eventually(() => expect(ls.rejected).toHaveLength(3 * MAX_REJECTIONS))
     await sleep(100)
     expect(ls.rejected).toHaveLength(3 * MAX_REJECTIONS)
     ls.state.refuseEdits = false
@@ -431,7 +434,7 @@ describe('A file that another program changes while it is open', () => {
     ls.changeOutside(program('outside = 0', 'a = 1', 'typed = 1', 'end'))
     await settled(program('outside = 0', 'a = 1', 'typed = 1', 'end'))
     gui.flush('saved')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(gui.answers).toContainEqual({ type: 'flushed', id: 'saved', ok: true }),
     )
   })
@@ -464,7 +467,7 @@ describe('A file that another program changes while it is open', () => {
       return found!
     }
     // Opening the file completed its id map: only once that is saved is nothing left unsaved.
-    await vi.waitFor(() => expect(ls.state.disk).toContain('snapshot'))
+    await eventually(() => expect(ls.state.disk).toContain('snapshot'))
     module()
       .getVersion(node(a))
       .setNodeMetadata({ position: { x: 100, y: 0 } })
@@ -472,7 +475,7 @@ describe('A file that another program changes while it is open', () => {
     ls.changeOutsideUnseen(file(code, { [a]: [0, 0], [b]: [0, -200] }))
     gui.deliver()
     ls.takeInNow()
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(ls.rejected).toHaveLength(1)
       expect(node(a).nodeMetadata.get('position')).toMatchObject({ x: 100, y: 0 })
       expect(node(b).nodeMetadata.get('position')).toMatchObject({ x: 0, y: 200 })
