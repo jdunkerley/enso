@@ -1,6 +1,7 @@
 import { ObservableV2 } from 'lib0/observable'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ref, watch } from 'vue'
+import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import * as Y from 'yjs'
 import {
   afterGraphUpdate,
@@ -25,7 +26,7 @@ test('user actions, undo and redo are user transactions; the server and derived 
   expect(isUserTransaction('local:userAction:CodeEditor')).toBe(true)
   expect(isUserTransaction('local:userAction:CommentEditor')).toBe(true)
   expect(isUserTransaction(null)).toBe(true)
-  expect(isUserTransaction(new Y.UndoManager(doc.getMap('m')))).toBe(true)
+  expect(isUserTransaction(new NodesUndoManager(doc.getMap('m')))).toBe(true)
   expect(isUserTransaction('local:autoLayout')).toBe(false)
   expect(isUserTransaction('local:derivedMetadata')).toBe(false)
   expect(isUserTransaction('local:autoImport')).toBe(false)
@@ -49,7 +50,7 @@ const syncWatch = (source: () => unknown, callback: () => void) =>
 test('the listener hears a user transaction before it is applied, and an undo', () => {
   const doc = new Y.Doc()
   const map = doc.getMap<number>('m')
-  const undo = new Y.UndoManager(map, { trackedOrigins: new Set(['local:userAction']) })
+  const undo = new NodesUndoManager(map, { trackedOrigins: new Set(['local:userAction']) })
   const seen: (number | undefined)[] = []
   const stop = onUserModuleTransaction(
     () => moduleOver(doc) as never,

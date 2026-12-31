@@ -1,12 +1,14 @@
 import * as random from 'lib0/random'
 import * as Y from 'yjs'
 import { subtreeRoots } from '.'
+import { keepEditsAboveRepairs, transactBelowEdits } from '../clientIds'
 import { assert, assertDefined } from '../util/assert'
 import type { SourceRangeEdit } from '../util/data/text'
-import { defaultLocalOrigin, tryAsOrigin, type Origin } from '../yjsModel'
+import { defaultLocalOrigin, tryAsOrigin, type ExternalId, type Origin } from '../yjsModel'
 import { newExternalId } from './idMap'
+import { repairOwnership } from './ownership'
 import { parseModule } from './parse'
-import { Token, isTokenId, type SyncTokenId } from './token'
+import { Token, isTokenId, type SyncTokenId, type TokenId } from './token'
 import type {
   AstFields,
   AstId,
@@ -26,7 +28,9 @@ import {
   composeFieldData,
   invalidFields,
   materializeMutable,
+  referredIds,
   setAll,
+  syncNodeMetadata,
   visitRecursive,
 } from './tree'
 
@@ -214,8 +218,20 @@ export class MutableModule implements Module {
 
   private attachObserver() {
     if (this.yjsObserver) return
+    let repairedUpdate: UpdateBuilder | undefined
     this.yjsObserver = (events: Y.YEvent<any>[], transaction: Y.Transaction) => {
-      const update = this.observeEvents(events, tryAsOrigin(transaction.origin))
+      const builder =
+        repairedUpdate ?? new UpdateBuilder(this, this.nodes, tryAsOrigin(transaction.origin))
+      this.addEvents(builder, events)
+      if (!repairedUpdate && this.repair(builder)) {
+        // The repair's own transaction is observed next. The observers get one update, of a sound
+        // tree. It has no origin: whoever made the edit does not have the text it led to.
+        builder.origin = undefined
+        repairedUpdate = builder
+        return
+      }
+      repairedUpdate = undefined
+      const update = builder.finish()
       for (const observer of this.updateObservers ?? []) observer(update)
     }
     this.nodes.observeDeep(this.yjsObserver)
@@ -246,20 +262,37 @@ export class MutableModule implements Module {
     return updateBuilder.finish()
   }
 
-  /** TODO: Add docs */
+  /**
+   * Apply an update to the document, and repair the tree if the update was made concurrently with
+   * a change this module has (Note [One Owner For Each Node]).
+   * @returns what changed, the repair included, or `undefined` if nothing did.
+   */
   applyUpdate(update: Uint8Array, origin: Origin): ModuleUpdate | undefined {
-    let summary: ModuleUpdate | undefined
+    const builder = new UpdateBuilder(this, this.nodes, origin)
+    let isChanged = false
     const observer = (events: Y.YEvent<any>[]) => {
-      summary = this.observeEvents(events, origin)
+      isChanged = true
+      this.addEvents(builder, events)
     }
     this.nodes.observeDeep(observer)
-    Y.applyUpdate(this.ydoc, update, origin)
-    this.nodes.unobserveDeep(observer)
-    return summary
+    try {
+      Y.applyUpdate(this.ydoc, update, origin)
+      this.repair(builder)
+    } finally {
+      this.nodes.unobserveDeep(observer)
+    }
+    return isChanged ? builder.finish() : undefined
   }
 
-  private observeEvents(events: Y.YEvent<any>[], origin: Origin | undefined): ModuleUpdate {
-    const updateBuilder = new UpdateBuilder(this, this.nodes, origin)
+  /** Repair the tree if a change of its structure needs it. Returns whether it did. */
+  private repair({ nodesAdded, nodesUpdated, nodesDeleted }: UpdateBuilder): boolean {
+    if (nodesAdded.size + nodesUpdated.size + nodesDeleted.size === 0) return false
+    const repaired = repairOwnership(this)
+    if (repaired > 0) console.warn(`Repaired ${repaired} nodes after concurrent edits.`)
+    return repaired > 0
+  }
+
+  private addEvents(updateBuilder: UpdateBuilder, events: Y.YEvent<any>[]) {
     for (const event of events) {
       if (event.target === this.nodes) {
         // Updates to the node map.
@@ -319,7 +352,6 @@ export class MutableModule implements Module {
         }
       }
     }
-    return updateBuilder.finish()
   }
 
   /** TODO: Add docs */
@@ -368,6 +400,7 @@ export class MutableModule implements Module {
   /** TODO: Add docs */
   constructor(doc: Y.Doc) {
     this.nodes = doc.getMap<YNode>('nodes')
+    keepEditsAboveRepairs(doc)
   }
 
   private rootPointer(): MutableRootPointer | undefined {
@@ -431,15 +464,74 @@ export class MutableModule implements Module {
     return this.copy(ast) as any
   }
 
+  /**
+   * Copy a node of this module, *without copying children*, under ids the caller chooses. The copy
+   * is a new node of the graph: it does not have the original's node state (its position, say).
+   * @internal
+   */
+  copyAs(
+    ast: Ast,
+    ids: { id: AstId; externalId: ExternalId; token: (id: TokenId) => TokenId },
+    parent: AstId,
+  ): MutableAst {
+    const fields = ast.fields.clone() as any
+    this.nodes.set(ids.id, fields)
+    fields.set('id', ids.id)
+    fields.set('parent', parent)
+    for (const [key, value] of [...fields.entries()])
+      if (!(value instanceof Y.AbstractType)) fields.set(key, withTokenIds(value, ids.token))
+    const copy = materializeMutable(this, fields)
+    syncNodeMetadata(copy.mutableNodeMetadata(), {})
+    copy.setExternalId(ids.externalId)
+    return copy
+  }
+
   /** @internal */
   delete(id: AstId) {
     this.nodes.delete(id)
+  }
+
+  /**
+   * The nodes the given one refers to ({@link referredIds}).
+   * @internal
+   */
+  referredIds(id: AstId): AstId[] {
+    const fields = this.nodes.get(id)
+    assertDefined(fields)
+    return referredIds(fields)
+  }
+
+  /**
+   * The node that the given one names as its parent.
+   * @internal
+   */
+  namedParent(id: AstId): AstId | undefined {
+    return this.nodes.get(id)?.get('parent')
+  }
+
+  /**
+   * Make changes that give way to any edit made at the same time.
+   * @internal
+   */
+  transactYielding<T>(f: () => T, origin: Origin): T {
+    return transactBelowEdits(this.ydoc, f, origin)
   }
 
   /** @internal */
   has(id: AstId) {
     return this.nodes.has(id)
   }
+}
+
+/** A copy of a field's value, with other ids for its tokens. */
+function withTokenIds(value: unknown, tokenId: (id: TokenId) => TokenId): unknown {
+  if (Array.isArray(value)) return value.map((item) => withTokenIds(item, tokenId))
+  if (value == null || typeof value !== 'object') return value
+  if ('tokenType_' in value && 'code_' in value && 'id' in value)
+    return { code_: value.code_, tokenType_: value.tokenType_, id: tokenId(value.id as TokenId) }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, withTokenIds(item, tokenId)]),
+  )
 }
 
 type MutableRootPointer = MutableInvalid & { get expression(): MutableAst | undefined }
@@ -475,7 +567,7 @@ class UpdateBuilder {
     changes: Map<string, unknown>
   }[] = []
   readonly widgetMetadataUpdated = new Set<AstId>()
-  readonly origin: Origin | undefined
+  origin: Origin | undefined
 
   private readonly module: Module
   private readonly nodes: YNodes
