@@ -280,7 +280,9 @@ took 200 ms in this one.
   the key: `Y.UndoManager` deletes this client's value and does not restore the
   older one past the other's. (In a small model a position was missing at some
   time in 326 of 1,500 runs.) Such a node is then **drawn at its last known
-  place, which the client keeps in memory**, and the next layout edit writes it.
+  place, which the client keeps in memory**, and the next layout edit of the
+  client that undid writes it. Another client only draws the node there: were
+  its edit to write the place, the redo of the one who undid would do nothing.
   Writing it back at once would be an untracked write of a position: a redo can
   then find its own step without effect, skip it, and redo the one after it as
   well, which is #1003 again. If the project is closed before the next layout

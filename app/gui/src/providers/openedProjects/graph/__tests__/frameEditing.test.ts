@@ -920,7 +920,7 @@ test('undoing the first resize of a line in a frame no one edited drops its heig
   expect(height()).toBe(200)
 })
 
-test('a node of the method whose saved position is removed drops its saved height too', async () => {
+test('a node of the method whose saved position is removed keeps its place and its height', async () => {
   const { store, nodeId, mod } = await liveFrame((mod, id) =>
     mod.get(id('host')).mutableNodeMetadata().set('position', { x: 100, y: 50, h: 120 }),
   )
@@ -929,7 +929,9 @@ test('a node of the method whose saved position is removed drops its saved heigh
   const astId = store.db.idFromExternal(nodeId('host'))!
   mod.transact(() => mod.getVersion(mod.get(astId)).mutableNodeMetadata().delete('position'))
   await nextTick()
-  expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBeUndefined()
+  // An undo can remove it as well, when two clients wrote it at the same moment (`lastPlaces.ts`).
+  expect(store.db.nodeIdToNode.get(nodeId('host'))!.position).toEqual(new Vec2(100, 50))
+  expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBe(120)
 })
 
 // === A line that changes block ===

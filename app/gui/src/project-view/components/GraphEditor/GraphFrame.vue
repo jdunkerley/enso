@@ -55,12 +55,6 @@ const project = useProjectStore()
 const { module } = useCurrentProject()
 const selection = useGraphSelection(true)
 const navigator = injectGraphNavigator(true)
-// Testing hook: an integration test makes the next frame fail to render once, to check that the
-// error boundary's "Try again" brings the graph back.
-if ((window as any)._mockFrameRenderError === true) {
-  ;(window as any)._mockFrameRenderError = false
-  throw new Error('A function frame failed to render (test).')
-}
 
 const layout = computed(() => props.openFrame.layout)
 const origin = computed(() => layout.value.rect.pos)
@@ -86,8 +80,10 @@ const notFound = computed(() => sample.value?.state === 'notFound')
 const failedCalls = computed(() => counts.value?.failedCalls ?? 0)
 // An engine without call sampling never answers: there are no calls to step through.
 const samplingUnsupported = computed(() => project.executionContext.callSamplingUnsupported)
-// An engine that refused the selections, or kept failing to take them, does not report them either.
-const notReportedReason = computed(() => project.executionContext.callSamplesNotReported)
+// An engine that refused this frame's selection, or kept failing to take it, does not report it.
+const notReportedReason = computed(() =>
+  project.executionContext.callsNotReported(props.openFrame.frame.lambdaId),
+)
 const totalCalls = computed(() => {
   const total = counts.value?.totalCalls
   return total != null && total > 0 ? total : undefined

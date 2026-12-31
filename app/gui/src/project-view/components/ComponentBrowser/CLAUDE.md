@@ -20,3 +20,13 @@ The component browser's list: what is shown and in which order.
   the module store.
 - `input.ts` — the browser's input and what accepting an entry inserts,
   including `requiredImports`.
+
+**Every one-shot evaluation makes the engine run the program** (#999): the
+preview of typed code, and a question about a type's default widget. The preview
+(`previewDataSource` in `ComponentBrowser.vue`) therefore evaluates a code once,
+200 ms after the last key, and again only when the method's code changes. While
+an edited node's code is unchanged it shows the node's own value, also while
+that is computed again. What the preview depends on must be values that compare
+equal (strings, ids), never an object made anew for every key, and an evaluation
+must not read what writing its own slot changes (`VisualizationDataRegistry`).
+`componentBrowser.spec.ts` counts the evaluations (`mockSlotLog`).

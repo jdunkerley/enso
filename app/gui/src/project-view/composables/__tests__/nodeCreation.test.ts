@@ -3,7 +3,7 @@ import { insertNodeStatements, useNodeCreation } from '@/composables/nodeCreatio
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { identifier } from 'ydoc-shared/ast'
 
 test.each([
@@ -66,6 +66,7 @@ test('createNodes runs inSameEdit inside the same edit, with the new identifiers
     visibleNodeAreas: [],
     generateLocallyUniqueIdent: (prefix: string) => `${prefix}1`,
     doAfterUpdate: () => {},
+    saveLostPlaces: vi.fn(),
   }
   const { createNodes } = useNodeCreation(
     moduleStore as never,
@@ -86,6 +87,7 @@ test('createNodes runs inSameEdit inside the same edit, with the new identifiers
     (_edit, identifiers) => seen.push([...identifiers]),
   )
   expect(edits).toBe(1)
+  expect(graphStore.saveLostPlaces).toHaveBeenCalledExactlyOnceWith(module)
   expect(seen).toEqual([['end1']])
 })
 
@@ -107,6 +109,7 @@ test('createNodes: namePrefix names the node but is not a rename', () => {
     visibleNodeAreas: [],
     generateLocallyUniqueIdent: (prefix: string) => `${prefix}1`,
     doAfterUpdate: () => {},
+    saveLostPlaces: () => {},
   }
   const { createNodes } = useNodeCreation(
     moduleStore as never,
