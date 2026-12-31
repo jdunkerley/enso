@@ -99,6 +99,29 @@ describe('The table view message', () => {
     expect(created[0]).toMatch(/\.get_row 0$/)
   })
 
+  test('a server view gives the rows sent with it apart from the grid’s own', () => {
+    const message = {
+      kind: 'grid',
+      row_count: 5000,
+      columns: [{ name: 'Value', number_format: false }],
+      index: { action: 'at {{#index}}' },
+      data: [[7, 5]],
+      version_hash: 'v',
+      server: true,
+    }
+    const view = buildTableView(message, { ...context(), isSSRM: true })
+    expect(view.rowData).toBeUndefined()
+    expect(view.firstRows).toEqual([
+      { '#': 0, Value: 7 },
+      { '#': 1, Value: 5 },
+    ])
+    expect(view.rowCount).toBe(5000)
+    expect(buildTableView({ ...message, data: null }, context()).firstRows).toBeUndefined()
+    const whole = buildTableView({ ...message, server: undefined, row_count: 2 }, context())
+    expect(whole.firstRows).toBeUndefined()
+    expect(whole.rowData).toHaveLength(2)
+  })
+
   test('a server page numbers its rows from its index', () => {
     const view = buildTableView(
       {

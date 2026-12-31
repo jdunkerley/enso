@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Network.Email.Email_Send_Response.Send_Response
 
 import project.Internal.Columns_Source.Columns_Source
+import project.Internal.List_Source.List_Source
 import project.Internal.View_Source.View_Source
 import project.Internal.View_Json
 import project.Viz_Column_Kind.Viz_Column_Kind
@@ -215,12 +216,15 @@ Viz_Table.from (that:Any) = Viz_Table.from_view (_-> View_Json.value_view that)
 ## ---
    private: true
    ---
-Viz_Table.from (that:Vector) = Viz_Table.from_view (max_rows-> View_Json.vector_view that max_rows)
+Viz_Table.from (that:Vector) = _list_view that that
 
 ## ---
    private: true
    ---
-Viz_Table.from (that:Array) = Viz_Table.from that.to_vector
+Viz_Table.from (that:Array) = _list_view that.to_vector that
+
+private _list_view (list : Vector) identity -> Viz_Table =
+    Viz_Table.from_source (List_Source.Value (Warning.clear list) (Warning.clear identity))
 
 ## ---
    private: true

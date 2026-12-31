@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [A list longer than 1,000 items can be scrolled to its end and sorted as a
+  whole in the table visualization. Before, it showed only the rows up to a
+  limit, and sorted only those.][1126]
 - [Open a node's arguments into rows: the arrow after a selected node's
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
@@ -685,6 +688,7 @@
   now has a real bar-chart icon rather than falling back to the logo too.
 
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1126]: https://github.com/jdunkerley/enso/pull/1126
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005

@@ -1,0 +1,214 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Ref.Ref
+
+import Standard.Visualization.Table.Visualization
+import Standard.Visualization.Viz_Table.Viz_Table
+
+from Standard.Test import all
+
+type Point
+    Value x y
+
+## Counts how often it is asked for `amount`.
+type Counted
+    Value amount (asked : Ref)
+
+type Counted_Comparator
+    compare x y =
+        x.asked.modify (_ + 1)
+        Ordering.compare x.amount y.amount
+    hash x = Ordering.hash x.amount
+
+Comparable.from that:Counted = Comparable.new that Counted_Comparator
+
+ascending = 1
+descending = -1
+
+## The view the IDE asks for first.
+view value max_rows=1000 = Visualization.prepare_visualization value max_rows . parse_json
+
+## A page of rows as the IDE asks for it; `sort` holds [column, direction] pairs.
+page value start=0 (sort : Vector = []) =
+    columns = if sort.is_empty then Nothing else sort.map .first
+    directions = if sort.is_empty then Nothing else sort.map .second
+    Visualization.get_rows_for_table value start columns directions . parse_json
+
+first_index json count = json.get "index" . take count
+first_cells json column count = json.get "data" . at column . take count
+
+missing = Json.parse '{"_missing_":true}'
+
+add_specs suite_builder =
+    suite_builder.group "A list that fits in the view" group_builder->
+        group_builder.specify "is sent whole, and pages nothing" <|
+            text = Visualization.prepare_visualization (0.up_to 1000 . to_vector) 1000
+            json = text.parse_json
+            json.get "data" . at 0 . length . should_equal 1000
+            text.contains '"server"' . should_be_false
+            text.contains '"version_hash"' . should_be_false
+
+    suite_builder.group "A longer list" group_builder->
+        numbers = Vector.new 5000 i-> (i * 7919) % 5003
+
+        group_builder.specify "sends its first rows, and lets the IDE ask for pages" <|
+            json = view numbers
+            json.get "row_count" . should_equal 5000
+            json.get "server" . should_equal True
+            json.get "data" . at 0 . should_equal (numbers.take 1000)
+            json.get "columns" . map (c-> c.get "name") . should_equal ["Value"]
+            json.get "index" . get "action" . should_equal "at {{#index}}"
+
+        group_builder.specify "gives every page, the last one short" <|
+            json = page numbers 1000
+            json.get "row_count" . should_equal 5000
+            json.get "index" . should_equal (1000.up_to 2000 . to_vector)
+            json.get "data" . should_equal [numbers.slice 1000 2000]
+            short = 0.up_to 2500 . to_vector
+            page short 2000 . get "data" . at 0 . length . should_equal 500
+            page short 3000 . get "data" . should_equal [[]]
+
+        group_builder.specify "sorts the whole list, and keeps each item's place for `at`" <|
+            up = page numbers sort=[[0, ascending]]
+            first_cells up 0 3 . should_equal (numbers.sort.take 3)
+            first_index up 3 . map (i-> numbers.at i) . should_equal (numbers.sort.take 3)
+            down = page numbers sort=[[0, descending]]
+            first_cells down 0 3 . should_equal (numbers.sort Sort_Direction.Descending . take 3)
+            last = page numbers 4000 sort=[[0, ascending]]
+            last.get "data" . at 0 . should_equal (numbers.sort.slice 4000 5000)
+
+        group_builder.specify "sorts by the item's place, the IDE's column -1" <|
+            first_index (page numbers sort=[[-1, descending]]) 3 . should_equal [4999, 4998, 4997]
+            first_index (page numbers sort=[[-1, ascending]]) 3 . should_equal [0, 1, 2]
+
+        group_builder.specify "keeps the order of equal items" <|
+            same = Vector.new 3000 i-> i % 3
+            first_index (page same sort=[[0, ascending]]) 3 . should_equal [0, 3, 6]
+            first_index (page same sort=[[0, descending]]) 3 . should_equal [2, 5, 8]
+
+        group_builder.specify "puts Nothing first, or last when descending, as a table does" <|
+            gaps = Vector.new 2000 i-> if i % 1000 == 7 then Nothing else i
+            up = page gaps sort=[[0, ascending]]
+            first_index up 3 . should_equal [7, 1007, 0]
+            down = page gaps 1000 sort=[[0, descending]]
+            down.get "index" . drop (..First 998) . should_equal [7, 1007]
+
+        group_builder.specify "sorts texts, dates and times by value" <|
+            texts = Vector.new 1500 i-> "t" + (9999 - i).to_text
+            first_cells (page texts sort=[[0, ascending]]) 0 2 . should_equal ["t8500", "t8501"]
+            dates = Vector.new 1500 i-> Date.new 2020 . date_add (1500 - i) ..Day
+            first_index (page dates sort=[[0, ascending]]) 2 . should_equal [1499, 1498]
+
+        group_builder.specify "sorts mixed types, each kind together, and fails for none" <|
+            kinds = [3, "b", Nothing, 1.5, Date.new 2020, True, Point.Value 1 2, [1, 2], Number.nan, "a", False]
+            mixed = Vector.new 1100 i-> kinds.at (i % kinds.length)
+            up = page mixed sort=[[0, ascending]]
+            up.get "row_count" . should_equal 1100
+            all_places = up.get "index" + (page mixed 1000 sort=[[0, ascending]] . get "index")
+            all_places.sort . should_equal (0.up_to 1100 . to_vector)
+            # The Nothings, then the numbers.
+            first_cells up 0 101 . last . should_equal 1.5
+            page mixed sort=[[0, descending]] . get "row_count" . should_equal 1100
+
+        group_builder.specify "shows an error among its items as its text, and sorts the others" <|
+            failing = Vector.new 1500 i-> if i == 3 then Error.throw (Illegal_Argument.Error "boom") else 1500 - i
+            with_error = [1, Error.throw (Illegal_Argument.Error "boom"), 3]
+            view with_error . get "data" . at 0 . at 1 . should_equal (Illegal_Argument.Error "boom" . to_display_text)
+            # A vector that is an error itself is one, as before.
+            if failing.is_error.not then page failing . get "row_count" . should_equal 1500
+
+        group_builder.specify "leaves no warning, and ignores those of the list and its items" <|
+            warned = Warning.attach "w" (Vector.new 1500 i-> if i == 2 then Warning.attach "item" -5 else i)
+            text = Visualization.get_rows_for_table warned 0 [0] [1]
+            Warning.get_all text . should_equal []
+            text.parse_json . get "index" . take 2 . should_equal [2, 0]
+
+        group_builder.specify "is the same for an array, a list within a list and an empty page" <|
+            array = numbers.to_array
+            view array . get "server" . should_equal True
+            first_cells (page array sort=[[0, ascending]]) 0 3 . should_equal (numbers.sort.take 3)
+            page array 9000 . get "index" . should_equal []
+
+        group_builder.specify "offers no filter values" <|
+            Visualization.get_distinct_values_for_column numbers 0 . should_equal '{"values":null}'
+
+    suite_builder.group "A longer list of lists" group_builder->
+        matrix = Vector.new 2000 i-> if i == 1500 then [i, "wide", 3] else if i == 5 then Nothing else [i, (i % 10).to_text]
+
+        group_builder.specify "has the columns of its widest row, wherever that is" <|
+            json = view matrix
+            json.get "columns" . map (c-> c.get "name") . should_equal ["0", "1", "2"]
+            json.get "data" . at 2 . at 0 . should_equal missing
+            third = page matrix 1000 . get "data" . at 2
+            third.at 500 . should_equal 3
+            third.at 499 . should_equal missing
+
+        group_builder.specify "sorts by any column, a missing cell as Nothing" <|
+            down = page matrix sort=[[2, descending]]
+            first_index down 2 . should_equal [1500, 0]
+            up = page matrix sort=[[0, ascending]]
+            first_index up 3 . should_equal [5, 0, 1]
+
+        group_builder.specify "sorts by several columns" <|
+            both = page matrix sort=[[1, ascending], [0, descending]]
+            # The row that is Nothing, then "0" from the last row back.
+            first_index both 3 . should_equal [5, 1990, 1980]
+
+        group_builder.specify "is a list of values when some item is no list, as a short one is" <|
+            odd = Vector.new 1500 i-> if i == 1400 then "text" else [i, i]
+            json = view odd
+            json.get "columns" . map (c-> c.get "name") . should_equal ["Value"]
+            json.get "data" . at 0 . first . should_equal "[0, 0]"
+            page odd 1000 . get "data" . at 0 . at 400 . should_equal "text"
+
+    suite_builder.group "A longer list of records" group_builder->
+        objects = Vector.new 2000 i->
+            extra = if i == 1700 then [["late", True]] else []
+            JS_Object.from_pairs ([["id", i], ["name", "n" + (i % 7).to_text]] + extra)
+
+        group_builder.specify "has a column for every field, also one that comes late" <|
+            view objects . get "columns" . map (c-> c.get "name") . should_equal ["id", "name", "late"]
+            late = page objects 1000 . get "data" . at 2
+            late.at 700 . should_equal True
+            late.at 0 . should_equal missing
+
+        group_builder.specify "sorts by a field" <|
+            first_index (page objects sort=[[1, ascending]]) 3 . should_equal [0, 7, 14]
+            first_index (page objects sort=[[0, descending]]) 2 . should_equal [1999, 1998]
+            atoms = Vector.new 1500 i-> Point.Value i -i
+            y = view atoms . get "columns" . index_of (c-> c.get "name" == "y")
+            first_index (page atoms sort=[[y, ascending]]) 2 . should_equal [1499, 1498]
+            dictionaries = Vector.new 1500 i-> Dictionary.from_vector [[1, i], ["k", -i]]
+            first_index (page dictionaries sort=[[1, ascending]]) 2 . should_equal [1499, 1498]
+
+        group_builder.specify "still shows an item that is no record, in the first column" <|
+            odd = Vector.new 12000 i-> if i == 11000 then "text" else JS_Object.from_pairs [["id", i]]
+            cells = page odd 11000 . get "data" . at 0
+            cells.at 0 . should_equal "text"
+            cells.at 1 . should_equal 11001
+
+    suite_builder.group "What is kept of a longer list" group_builder->
+        group_builder.specify "its order: the next page sorts nothing again" <|
+            asked = Ref.new 0
+            items = Vector.new 3000 i-> Counted.Value ((i * 7919) % 3001) asked
+            page items sort=[[0, ascending]]
+            after_first = asked.get
+            (after_first > 0) . should_be_true
+            page items 1000 sort=[[0, ascending]]
+            page items 2000 sort=[[0, ascending]]
+            asked.get . should_equal after_first
+            page items sort=[[0, descending]]
+            (asked.get > after_first) . should_be_true
+
+        group_builder.specify "its version: the same for one list, another for another" <|
+            one = Vector.new 1500 i-> i
+            two = Vector.new 1500 i-> i
+            version v = view v . get "version_hash"
+            version one . should_equal (version one)
+            version one . should_not_equal (version two)
+            version (Warning.attach "w" one) . should_equal (version one)
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

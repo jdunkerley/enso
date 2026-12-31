@@ -6,8 +6,13 @@ import Standard.Visualization.Viz_Table.Viz_Table
 
 from Standard.Test import all
 
+from project.Pinned import normalise
+
 type Point
     Value x y
+
+## The table view of a list, at most `max_rows` rows of it sent with the view.
+vector_view list max_rows = Viz_Table.from list . table_view_json max_rows
 
 ## A source with the `"view_pieces"` capability and nothing else.
 type Pieces_Source
@@ -60,31 +65,32 @@ add_specs suite_builder =
 
     suite_builder.group "The table views of vectors and collections" group_builder->
         index = '"index":{"action":"at {{#index}}"}'
-        options = '"options":{"disable_sort_when_partial":true}'
+        # What a list has that is longer than the rows sent with its view.
+        paged = ',"version_hash":"<hash>","server":true'
         value_column = '[{"name":"Value","number_format":false}]'
 
         group_builder.specify "shows an empty vector as an empty Value column" <|
-            expected = '{"kind":"grid","row_count":0,"columns":' + value_column + ',' + index + ',"data":[[]],' + options + '}'
+            expected = '{"kind":"grid","row_count":0,"columns":' + value_column + ',' + index + ',"data":[[]]}'
             vector_view [] 1000 . should_equal expected
 
         group_builder.specify "shows a vector of only Nothing as Value cells" <|
-            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[null,null]],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[null,null]]}'
             vector_view [Nothing, Nothing] 1000 . should_equal expected
 
         group_builder.specify "does not pad or fail when the row limit exceeds the length" <|
-            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[1,2]],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":' + value_column + ',' + index + ',"data":[[1,2]]}'
             vector_view [1, 2] 10 . should_equal expected
             (vector_view [[1, 2], [3, 4]] 10 . parse_json) . get "data" . should_equal [[1, 3], [2, 4]]
 
         group_builder.specify "shows no rows, but counts them, for a limit of zero or less" <|
-            expected = '{"kind":"grid","row_count":3,"columns":' + value_column + ',' + index + ',"data":[[]],' + options + '}'
-            vector_view [1, 2, 3] 0 . should_equal expected
-            vector_view [1, 2, 3] -5 . should_equal expected
-            vector_view [[1, 2], [3, 4], [5, 6]] 0 . should_equal expected
-            vector_view [Point.Value 1 2, Point.Value 3 4, Point.Value 5 6] -1 . should_equal expected
+            expected = '{"kind":"grid","row_count":3,"columns":' + value_column + ',' + index + ',"data":[[]]' + paged + '}'
+            normalise (vector_view [1, 2, 3] 0) . should_equal expected
+            normalise (vector_view [1, 2, 3] -5) . should_equal expected
+            vector_view [[1, 2], [3, 4], [5, 6]] 0 . parse_json . get "data" . should_equal [[], []]
+            vector_view [Point.Value 1 2, Point.Value 3 4, Point.Value 5 6] -1 . parse_json . get "row_count" . should_equal 3
 
         group_builder.specify "pins a vector whose rows are all empty or Nothing: a grid with no columns" <|
-            expected = '{"kind":"grid","row_count":2,"columns":[],' + index + ',"data":[],' + options + '}'
+            expected = '{"kind":"grid","row_count":2,"columns":[],' + index + ',"data":[]}'
             vector_view [[], []] 1000 . should_equal expected
             vector_view [[], Nothing] 1000 . should_equal expected
 

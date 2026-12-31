@@ -67,12 +67,7 @@ const gridSchema = z.object({
   data: z.array(z.array(z.unknown())).nullable(),
   version_hash: z.string().optional(),
   server: z.boolean().optional(),
-  options: z
-    .object({
-      status_bar: z.boolean().optional(),
-      disable_sort_when_partial: z.boolean().optional(),
-    })
-    .optional(),
+  options: z.object({ status_bar: z.boolean().optional() }).optional(),
 })
 
 /** The table view message (`Standard.Visualization.Internal.View_Json`). */
@@ -113,7 +108,8 @@ export interface TableView {
   columnDefs: ColDef[]
   /** `undefined`: the server pages the rows. */
   rowData: Record<string, any>[] | undefined
-  isTruncated: boolean
+  /** The first rows of those the server pages, when they came with the view (a long list). */
+  firstRows: Record<string, any>[] | undefined
   /** Per column: whether its numbers group their digits. */
   dataGrouping: Map<string, boolean>
   rowCount: number
@@ -398,21 +394,16 @@ function buildGrid(message: GridMessage, ctx: TableViewContext): TableView {
         ),
     )
   }
-  const rowData = message.data == null ? undefined : createRows(columnDefs, message.data)
-  const rowsSent = message.data?.[0]?.length ?? 0
+  const rows = message.data == null ? undefined : createRows(columnDefs, message.data)
   const dataGrouping = new Map<string, boolean>()
   if (message.index) dataGrouping.set(INDEX_FIELD_NAME, false)
   for (const column of message.columns) {
-    dataGrouping.set(column.name, column.number_format ?? needsGrouping(rowData ?? [], column.name))
+    dataGrouping.set(column.name, column.number_format ?? needsGrouping(rows ?? [], column.name))
   }
   return {
     columnDefs,
-    rowData,
-    isTruncated:
-      message.options?.disable_sort_when_partial === true &&
-      message.data != null &&
-      total != null &&
-      total !== rowsSent,
+    rowData: message.server ? undefined : rows,
+    firstRows: message.server ? rows : undefined,
     dataGrouping,
     rowCount: total ?? 1,
     showRowCount: total != null,
@@ -426,7 +417,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
     return {
       columnDefs: [],
       rowData: [],
-      isTruncated: false,
+      firstRows: undefined,
       dataGrouping: new Map(),
       rowCount: 1,
       showRowCount: false,
@@ -437,7 +428,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
       return {
         columnDefs: [{ field: 'Error', cellStyle: { 'white-space': 'normal' } }],
         rowData: [{ Error: message.error }],
-        isTruncated: false,
+        firstRows: undefined,
         dataGrouping: new Map([['Error', false]]),
         rowCount: 1,
         showRowCount: false,
@@ -446,7 +437,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
       return {
         columnDefs: [toField('Value', { total: undefined }, ctx)],
         rowData: [{ Value: message.value }],
-        isTruncated: false,
+        firstRows: undefined,
         dataGrouping: new Map([['Value', false]]),
         rowCount: 1,
         showRowCount: false,

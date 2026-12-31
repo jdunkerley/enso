@@ -101,13 +101,15 @@ const rowLimit = ref(Number(config.preprocessorArguments[0]) || DEFAULT_ROW_LIMI
 const rowCount = ref(0)
 const filteredRowCount = ref<number | null>(null)
 const showRowCount = ref(true)
-const isTruncated = ref(false)
+/** The first rows of a table the server pages, when they came with the view. */
+const firstRows = shallowRef<Record<string, any>[]>()
 const filterModel = ref<GridFilterModel[]>([])
 const sortModel = ref<SortModel[]>([])
 const hiddenColumns = ref<string[]>([])
 const vizColumnOrder = ref<string[] | null>(null)
 const defaultColDef: Ref<ColDef> = ref({
   editable: false,
+  filter: true,
   sortable: true,
   resizable: true,
   minWidth: 25,
@@ -202,7 +204,7 @@ watchEffect(() => {
 
 const textFormatterSelected = ref<TextFormatOptions>('partial')
 
-const isRowCountSelectorVisible = computed(() => rowCount.value > 1000)
+const isRowCountSelectorVisible = computed(() => rowCount.value > 1000 && !isSSRM.value)
 const dataGroupingMap = shallowRef<Map<string, boolean>>()
 
 const selectableRowLimits = computed(() => {
@@ -453,11 +455,28 @@ interface Response {
   rowCount: number | undefined
 }
 
+/**
+ * The rows asked for, when they came with the view: a long list opens without asking the engine
+ * again, also where it cannot be asked (a function frame's body, the component browser's preview).
+ */
+function knownRows({ startRow, endRow, sortModel, filterModel }: IGetRowsParams) {
+  if (sortModel.length > 0 || Object.keys(filterModel ?? {}).length > 0) return
+  const rows = firstRows.value
+  if (rows && rows.length >= Math.min(endRow, rowCount.value)) return rows.slice(startRow, endRow)
+}
+
 function createInfiniteDatasource(): IDatasource {
   return {
     getRows: async (params: IGetRowsParams) => {
       const server = ssrmServer.value
       if (server) {
+        const known = knownRows(params)
+        if (known) {
+          pageFailure.value = undefined
+          filteredRowCount.value = rowCount.value
+          params.successCallback(known, rowCount.value)
+          return
+        }
         const serverResponse = await server.getData(params)
         const response: Response =
           serverResponse ? serverResponse : { rows: [], success: false, rowCount: 0 }
@@ -465,9 +484,9 @@ function createInfiniteDatasource(): IDatasource {
           params.successCallback(response.rows, response.rowCount)
         } else {
           // The Infinite Row Model has no failed-load visual state to hook into and
-          // `params.failCallback()` is a no-op here, so settle the grid to visibly empty rather
-          // than leaving it spinning forever.
-          params.successCallback([], 0)
+          // `params.failCallback()` is a no-op here, so end the grid before the rows that did not
+          // come (visibly empty when they are the first) rather than leaving it spinning forever.
+          params.successCallback([], params.startRow)
         }
       }
     },
@@ -534,14 +553,10 @@ function refresh() {
   })
   columnDefs.value = view.columnDefs
   if (view.rowData !== undefined) rowData.value = view.rowData
-  isTruncated.value = view.isTruncated
+  firstRows.value = view.firstRows
   dataGroupingMap.value = view.dataGrouping
   rowCount.value = view.rowCount
   showRowCount.value = view.showRowCount
-
-  // If data is truncated, we cannot rely on sorting/filtering so will disable.
-  defaultColDef.value.filter = !isTruncated.value
-  defaultColDef.value.sortable = !isTruncated.value
 }
 
 const colTypeMap = computed(() => viewFlags.value.columnTypes)
@@ -635,11 +650,7 @@ config.setToolbar(
           ></option>
         </select>
         <template v-if="showRowCount">
-          <span
-            v-if="isRowCountSelectorVisible && isTruncated"
-            v-text="` of ${rowCount} rows (Sorting/Filtering disabled).`"
-          ></span>
-          <span v-else-if="isRowCountSelectorVisible" v-text="' rows.'"></span>
+          <span v-if="isRowCountSelectorVisible" v-text="' rows.'"></span>
           <span v-else-if="rowCount === 1" v-text="'1 row.'"></span>
           <span v-else v-text="`${rowCount} rows.`"></span>
         </template>
