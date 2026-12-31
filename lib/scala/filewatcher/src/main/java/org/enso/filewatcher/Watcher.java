@@ -10,7 +10,9 @@ public interface Watcher extends AutoCloseable {
   enum EventType {
     CREATE,
     MODIFY,
-    DELETE
+    DELETE,
+    /** Events of a directory were lost. The path is the directory's. */
+    OVERFLOW
   }
 
   record WatcherEvent(Path path, EventType eventType) {}

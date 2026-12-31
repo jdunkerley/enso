@@ -205,7 +205,7 @@ object TextProtocol {
     */
   case class SaveFailed(fsFailure: FileSystemFailure) extends SaveFileResult
 
-  /** Signals that the file is modified on disk. */
+  /** Signals that the file was changed on disk, so it was not written. */
   case object SaveFailedFileModifiedOnDisk extends SaveFileResult
 
   /** Read the contents of a collaborative buffer.
