@@ -1,19 +1,16 @@
 package org.enso.ydoc.polyfill.web;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import io.helidon.webclient.websocket.WsClient;
 import io.helidon.websocket.WsListener;
 import io.helidon.websocket.WsSession;
-import java.io.UncheckedIOException;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -22,7 +19,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.graalvm.polyglot.HostAccess;
-import org.graalvm.polyglot.Value;
 import org.junit.Test;
 
 public class WebSocketConnectionInterruptedTest {
@@ -44,54 +40,55 @@ public class WebSocketConnectionInterruptedTest {
         ret
         """
             .formatted(port);
-    var res = new Object[1];
-    mockExecutor.execute(
-        () -> {
-          res[0] = ctx.eval("js", server);
-        });
+    // Waits until the server listens, and fails here if creating it throws.
+    var res = onExecutor(mockExecutor, () -> ctx.eval("js", server));
 
     {
-      var cdl = new CountDownLatch(1);
+      var opened = new TimedLock();
       var listener =
           new WsListener() {
             @Override
             public void onOpen(WsSession session) {
-              cdl.countDown();
+              opened.release();
             }
           };
-      // The server starts on the executor, so it may not be listening yet.
-      for (var connected = false; !connected; ) {
-        try {
-          WsClient.builder().build().connect("ws://localhost:" + port, listener);
-          connected = true;
-        } catch (UncheckedIOException notListeningYet) {
-          Thread.sleep(50);
-        }
-      }
-      cdl.await();
+      WsClient.builder().build().connect("ws://localhost:" + port, listener);
+      opened.acquire(1);
     }
     // `onconnect` runs once the server side has opened the socket, which may be just after the
     // client sees it open, so poll.
-    for (var attempt = 0; attempt < 100; attempt++) {
-      var cdl = new CountDownLatch(1);
-      var connected = new String[1];
-      mockExecutor.execute(
-          () -> {
-            assertNotNull("Result set", res[0]);
-            assertTrue(res[0] instanceof Value);
-            var v = (Value) res[0];
-            assertTrue("It is an array", v.hasArrayElements());
-            assertEquals(1, v.getArraySize());
-            connected[0] = v.getArrayElement(0).asString();
-            cdl.countDown();
-          });
-      cdl.await();
-      if (connected[0] != null || attempt == 99) {
-        assertEquals("Successfully connected", connected[0]);
-        break;
+    String connected = null;
+    for (var attempt = 0; connected == null && attempt < 100; attempt++) {
+      if (attempt > 0) {
+        Thread.sleep(50);
       }
-      Thread.sleep(50);
+      connected =
+          onExecutor(
+              mockExecutor,
+              () -> {
+                assertTrue("It is an array", res.hasArrayElements());
+                assertEquals(1, res.getArraySize());
+                return res.getArrayElement(0).asString();
+              });
     }
+    assertEquals("Successfully connected", connected);
+  }
+
+  /**
+   * Runs {@code task} on the executor's thread, which all JS uses, and waits for it. A task that
+   * throws fails the test, and leaves that thread alive.
+   */
+  private static <T> T onExecutor(MockExecutor executor, Callable<T> task) throws Exception {
+    var result = new CompletableFuture<T>();
+    executor.execute(
+        () -> {
+          try {
+            result.complete(task.call());
+          } catch (Throwable t) {
+            result.completeExceptionally(t);
+          }
+        });
+    return result.get(TimedLock.TIMEOUT_SECONDS, TimeUnit.SECONDS);
   }
 
   private static final class MockExecutor implements ScheduledExecutorService, Runnable {

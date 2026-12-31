@@ -111,8 +111,9 @@ result = "not a number".parse_integer.catch _-> 0
   can ask again), and echoes `search` and `revision` after `arguments` when they
   are set. **A widget never reads `cache`**: the old `cache`/`With_JSON_Cache`
   mechanism is gone. The compiler's `ResolverSignatureCheck` enforces the rule
-  on annotations whose resolver is a lambda or a module method (`lintEnso` fails
-  the build); a type's method is not seen by it and is checked only at run time.
+  on annotations whose resolver is a lambda, a module method or a type's static
+  method that says it gives a `Widget` (`lintEnso` fails the build);
+  `Widget.from X` is checked only at run time.
 - **Column pickers.** `Metadata.Column_Kind` (`Numeric`, `Textual`, `Logical`,
   `Date_Only`, `Date_And_Time`, `Time_Only`, `Other`; `of_value` for one value)
   is the broad kind of a column. `Widget_Columns`

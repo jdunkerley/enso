@@ -10,7 +10,7 @@ import { nodeDocumentationText } from '@/util/ast/node'
 import { Vec2 } from '@/util/data/vec2'
 import { useToast } from '@/util/toast'
 import * as iter from 'enso-common/src/utilities/data/iter'
-import { normalizePosition } from 'ydoc-shared/ast'
+import { normalizePosition, type NodePositionMetadata } from 'ydoc-shared/ast'
 
 // MIME type in *vendor tree*; see https://www.rfc-editor.org/rfc/rfc6838#section-3.2
 // The `web ` prefix is required by Chromium:
@@ -35,7 +35,11 @@ export async function nodesFromClipboardContent(
 
 const ensoDecoder: ClipboardDecoder<CopiedNode[]> = {
   mimeType: ENSO_MIME_TYPE,
-  decode: async (blob) => (JSON.parse(await blob.text()) as ClipboardData).nodes,
+  // Cleaned again: another version of the IDE may have written it.
+  decode: async (blob) =>
+    (JSON.parse(await blob.text()) as ClipboardData).nodes.map((node) =>
+      node.metadata ? { ...node, metadata: copiedNodeMetadata(node.metadata) } : node,
+    ),
 }
 const plainTextDecoder: ClipboardDecoder<CopiedNode[]> = {
   mimeType: 'text/plain',
@@ -178,14 +182,18 @@ export function writeClipboard(data: MimeData): Promise<void> {
 // === Serializing nodes ===
 
 /**
- * The metadata a copy of a node gets. Where a node was pushed from belongs to the original: the
- * copy is placed afresh and has no home to return to.
+ * The metadata a copy of a node gets. Where a node was pushed from, and where the user put it among
+ * its neighbours, belong to the original: the copy is placed afresh.
  */
-export function copiedNodeMetadata<T extends { displaced?: unknown }>(
-  metadata: T,
-): Omit<T, 'displaced'> {
+export function copiedNodeMetadata<
+  T extends { displaced?: unknown; position?: NodePositionMetadata | undefined },
+>(metadata: T): Omit<T, 'displaced'> {
   const copy = { ...metadata }
   delete copy.displaced
+  if (copy.position) {
+    const { x, y, h } = copy.position
+    copy.position = normalizePosition({ x, y, h })
+  }
   return copy
 }
 

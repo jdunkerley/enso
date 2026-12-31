@@ -215,8 +215,8 @@ does not restore the older one past the other's (326 of 1,500 runs of a model).
 **Files:** `graphDatabase.ts` and `graph.ts`. No write. The client keeps the
 last known place of each placed node in memory. A node that is still in the
 graph and loses its position through an undo or redo is drawn there, not handed
-to the automatic placement, and the next layout edit writes the place with its
-own changes.
+to the automatic placement, and the next layout edit of the client that undid
+writes the place with its own changes. Other clients do not write it.
 
 It must **not** be written back at once. That is an untracked write of a
 position, and brings #1003 back: the undo manager skips a step without effect
