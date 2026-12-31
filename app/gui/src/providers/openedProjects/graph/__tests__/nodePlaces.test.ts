@@ -6,7 +6,7 @@ import {
   type PlacesNode,
 } from '$/providers/openedProjects/graph/nodePlaces'
 import { Vec2 } from '@/util/data/vec2'
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { effectScope, nextTick, shallowReactive } from 'vue'
 
 beforeEach(() => void vi.useFakeTimers())
@@ -46,7 +46,11 @@ function setup(...given: (Partial<PlacesNode> & { id: NodeId })[]) {
     nodes.set(id(name), { ...nodes.get(id(name))!, ...change })
     await nextTick()
   }
-  return { ...layout, nodes, draw, update, y: (name: string) => places.get(id(name))?.y }
+  const at = {
+    x: (name: string) => places.get(id(name))?.x,
+    y: (name: string) => places.get(id(name))?.y,
+  }
+  return { ...layout, nodes, draw, update, ...at }
 }
 const home = (x: number, y: number) => ({ x, y, home: true as const })
 const COLUMN = [
@@ -283,5 +287,62 @@ test('the left handle moves a pushed node by as much, and keeps its push', () =>
   const homes = edit({ changed: new Map([[id('b'), { vis: { ...VIS, width: 220 }, left: 62 }]]) })
   expect(Object.fromEntries(homes)).toEqual({
     b: { home: { x: -20, y: 70 }, contacts: [], earlier: undefined },
+  })
+})
+
+describe('saved sizes', () => {
+  const FRAME = new Vec2(200, 182)
+  const saved = (height: number) => ({
+    bareSize: { width: 100, height: 32 },
+    openSize: { width: 200, height },
+  })
+  const UNMEASURED = { isMeasured: false, bare: undefined, frame: new Vec2(10, 10) }
+
+  test('a node that was measured keeps that size, not the saved one', async () => {
+    const { update, y } = setup(
+      { ...COLUMN[0]!, bare: new Vec2(100, 52), frame: FRAME },
+      COLUMN[1]!,
+    )
+    // Another visualization is opened before it is measured again.
+    const cached = { bareSize: { width: 100, height: 32 } }
+    await update('a', { ...UNMEASURED, frame: undefined, vis: VIS, savedSize: 'vis', cached })
+    // Its home is 18 px under the row that was measured.
+    expect(y('b')).toBe(52 + 150 + 18)
+  })
+
+  test('changed before it is measured, it still takes the measured size at once', async () => {
+    const { update, y } = setup({ ...COLUMN[0]!, ...UNMEASURED, cached: saved(400) }, COLUMN[1]!)
+    expect(y('b')).toBe(432)
+    await update('a', { frame: new Vec2(200, 300), savedSize: 'resized' })
+    expect(y('b')).toBe(332)
+    await update('a', { bare: ROW, frame: FRAME, isMeasured: true })
+    expect(y('b')).toBe(214)
+  })
+
+  test('its row is measured first: that counts, with the saved size of the frame', () => {
+    const c = { id: id('c'), home: home(130, 0) }
+    // `c` is right of the saved row, and overlaps the measured one: nothing pushes it.
+    const node = { ...COLUMN[0]!, ...UNMEASURED, cached: saved(182) }
+    expect(setup({ ...node }, c).x('c')).toBe(230)
+    expect(setup({ ...node, bare: new Vec2(140, 32) }, c).x('c')).toBe(130)
+  })
+
+  test('the metadata of a visualization counts, not a size saved with it', () => {
+    const cached = saved(900)
+    const { y } = setup(
+      { ...COLUMN[0]!, ...UNMEASURED, frame: undefined, vis: VIS, cached },
+      COLUMN[1]!,
+    )
+    expect(y('b')).toBe(32 + 150 + 32)
+  })
+
+  test('are whole pixels, and one that the file does not accept is left out', () => {
+    const sizes = (bare: Vec2, frame: Vec2) =>
+      setup({ ...COLUMN[0]!, bare, frame }).sizes.value!.get(id('a'))
+    expect(sizes(new Vec2(100.4, 32.6), new Vec2(200.5, 182.2))).toEqual({
+      bareSize: { width: 100, height: 33 },
+      openSize: { width: 201, height: 182 },
+    })
+    expect(sizes(ROW, new Vec2(200, 30000))).toEqual({ bareSize: { width: 100, height: 32 } })
   })
 })
