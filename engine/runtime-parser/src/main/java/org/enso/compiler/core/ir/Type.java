@@ -56,13 +56,14 @@ public interface Type extends Expression {
    * `(~action : Any) -> Any` is not a label either: a suspended parameter is
    * spelled with the `Suspended` type, `(action : Suspended) -> Any`.
    *
-   * Two spellings are rejected at translation, each with its own message: a
-   * label spelled like a type (`(Foo : Any) -> Any`), and a labelled result
-   * (`Integer -> (x : Integer)`). Both are rejected whether or not the name
-   * resolves. On `develop` before labels, `(Integer : Text) -> Integer` and,
-   * with a binding `x` in scope, `Integer -> (x : Integer)` compiled (the name
-   * was looked up as a type and the ascription meant nothing); they are syntax
-   * errors now, on purpose.
+   * Three spellings are rejected at translation, each with its own message: a
+   * label spelled like a type (`(Foo : Any) -> Any`), a labelled parameter with
+   * something around it (`~(x : Any) -> Any`), and a labelled result, however
+   * it is spelled (`Integer -> (x : Integer)`). The first and the last are
+   * rejected whether or not the name resolves. On `develop` before labels,
+   * `(Integer : Text) -> Integer` and, with a binding `x` in scope,
+   * `Integer -> (x : Integer)` compiled (the name was looked up as a type and
+   * the ascription meant nothing); they are syntax errors now, on purpose.
    */
 
   /** A function type, {@code A -> B -> C}. See Note [Named Parameters In Function Types]. */

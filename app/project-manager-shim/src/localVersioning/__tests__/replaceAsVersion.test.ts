@@ -5,12 +5,13 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { runCommand } from '../../childProcess/runCommand.js'
 import { VersionSaveError, type LocalVersioning } from '../index.js'
 import { versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git, dozens of processes per test (see `localVersioning.test.ts`, #395).
-vi.setConfig({ testTimeout: 30_000 })
+allowForRealIo()
 
 const git = (cwd: string, ...args: string[]) =>
   runCommand('git', args, { cwd }).then(({ stdout }) => stdout.trim())

@@ -112,6 +112,8 @@ export function getLocalSecrets(): LocalSecrets {
     filePath: defaultSecretsFilePath(process.env, os.homedir()),
     getKey: () => getSecretsKeySource().current(),
     isKeyUnavailable: () => getSecretsKeySource().keychainUnavailable,
+    isKeyDamaged: () => getSecretsKeySource().keyDamaged,
+    keyVariable: () => getSecretsKeySource().variable,
   })
   return localSecrets
 }

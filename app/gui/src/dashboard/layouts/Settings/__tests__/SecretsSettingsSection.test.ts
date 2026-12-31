@@ -355,6 +355,109 @@ describe('SecretsSettingsSection', () => {
     expect(document.body.textContent).toContain(getText('secretsKeyFromEnvironment'))
   })
 
+  /* Which state offers what. Reset deletes every secret, so only a key that is lost offers it. */
+  test.each([
+    ['ready', ['newSecret', 'secretsCopyKey', 'secretsRotateKey']],
+    ['empty', ['newSecret', 'secretsCopyKey']],
+    ['missing', ['secretsReset']],
+    ['wrong', ['secretsReset']],
+    ['damaged', ['secretsReset']],
+    // The variable may only be mistyped: nothing offers to delete the secrets.
+    ['invalidVariable', []],
+    ['wrongVariable', []],
+    ['emptyVariable', []],
+    ['unavailable', ['tryAgain']],
+  ] as const)('a %s key offers only its own buttons', async (state, offered) => {
+    fake.status = { state, keyCreated: '2026-10-18T14:02:11Z', keyFromEnvironment: false }
+    await mountSection()
+    const all = [
+      'newSecret',
+      'secretsCopyKey',
+      'secretsRotateKey',
+      'secretsReset',
+      'tryAgain',
+    ] as const
+    expect(all.filter((id) => findButton(getText(id)) != null)).toEqual(offered)
+  })
+
+  async function openReset() {
+    const user = userEvent.setup()
+    await user.click(button(getText('secretsReset')))
+    await vi.waitFor(dialog)
+    return user
+  }
+
+  test.each([
+    ['invalidVariable', 'secretsKeyVariableInvalid'],
+    ['wrongVariable', 'secretsKeyVariableWrong'],
+  ] as const)('%s names the variable, and says to correct it', async (state, messageId) => {
+    fake.status = { state, keyFromEnvironment: true }
+    await mountSection()
+    expect(document.body.textContent).toContain(getText(messageId))
+    expect(getText(messageId)).toContain('ENSO_SECRETS_KEY')
+    // Said once, by the message.
+    expect(document.body.textContent).not.toContain(getText('secretsKeyFromEnvironment'))
+  })
+
+  test('an empty variable is said to be empty, and the key to be the keychain one', async () => {
+    fake.status = { state: 'emptyVariable', keyFromEnvironment: false }
+    await mountSection()
+    expect(document.body.textContent).toContain(getText('secretsKeyVariableEmpty'))
+    expect(getText('secretsKeyVariableEmpty')).toContain('set but empty')
+    expect(getText('secretsKeyVariableEmpty')).toContain('keychain')
+  })
+
+  test('a damaged key says so, and its confirmation says to repair it first', async () => {
+    fake.status = { state: 'damaged', keyFromEnvironment: false }
+    await mountSection()
+    expect(document.body.textContent).toContain(getText('secretsKeyDamaged'))
+    const user = await openReset()
+    expect(dialog().textContent).toContain(
+      getText('confirmPrompt', getText('secretsResetDamagedActionText')),
+    )
+    expect(dialog().textContent).toContain(getText('secretsResetDamagedWarning'))
+    expect(dialog().textContent).toContain(getText('thisOperationCannotBeUndone'))
+    expect(fake.reset).not.toHaveBeenCalled()
+    await user.click(button(getText('secretsReset'), dialog()))
+    await flushPromises()
+    expect(fake.reset).toHaveBeenCalledOnce()
+  })
+
+  test.each(['missing', 'wrong'])('a %s key does not speak of a damaged one', async (state) => {
+    fake.status = { state, keyFromEnvironment: false }
+    await mountSection()
+    await openReset()
+    expect(dialog().textContent).toContain(
+      getText('confirmPrompt', getText('secretsResetActionText')),
+    )
+    expect(dialog().textContent).not.toContain(getText('secretsResetDamagedWarning'))
+  })
+
+  test('a reset refused because the key has changed says so and shows the new state', async () => {
+    fake.status = { state: 'damaged', keyFromEnvironment: false }
+    fake.reset.mockImplementation(() => {
+      fake.status = {
+        state: 'ready',
+        keyCreated: '2026-10-18T14:02:11Z',
+        keyFromEnvironment: false,
+      }
+      // As Electron delivers main's rejection to the renderer.
+      return Promise.reject(
+        new Error(
+          "Error invoking remote method 'secrets-reset': Error: The key in your keychain has changed, so nothing was reset.",
+        ),
+      )
+    })
+    await mountSection()
+    const user = await openReset()
+    await user.click(button(getText('secretsReset'), dialog()))
+    await flushPromises()
+    expect(fake.show).toHaveBeenCalledExactlyOnceWith(getText('secretsResetKeyChanged'), {
+      type: 'error',
+    })
+    await vi.waitFor(() => expect(findButton(getText('newSecret'))).toBeDefined())
+  })
+
   describe('rotating the key', () => {
     const YEAR_OLD = '2020-01-01T00:00:00Z'
 

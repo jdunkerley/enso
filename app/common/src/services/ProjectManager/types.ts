@@ -284,7 +284,14 @@ export type LocalSecretsStatus = (
   | { readonly state: 'missing' }
   /** The keychain could not be read: the key may exist, so the secrets must not be reset. */
   | { readonly state: 'unavailable' }
+  /** The keychain's item for the key is not a key: only a reset, or repairing it, helps. */
+  | { readonly state: 'damaged' }
   | { readonly state: 'wrong' }
+  /** The key is no use and `ENSO_SECRETS_KEY` is set: put it right; never reset. */
+  | { readonly state: 'invalidVariable' }
+  | { readonly state: 'wrongVariable' }
+  /** `ENSO_SECRETS_KEY` is set but empty, and the keychain's key, used then, is lost. */
+  | { readonly state: 'emptyVariable' }
 ) & { readonly keyFromEnvironment: boolean }
 
 /**

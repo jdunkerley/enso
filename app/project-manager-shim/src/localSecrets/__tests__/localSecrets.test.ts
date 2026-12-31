@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { allowForRealIo } from '../../__tests__/timeBudget.js'
 import { readValueForTests } from '../crypto.js'
 import {
   decodeKey,
@@ -11,9 +13,12 @@ import {
   LocalSecrets,
   LocalSecretsError,
   SECRET_PATH_PREFIX,
+  type KeyVariable,
   type SecretsErrorKind,
 } from '../index.js'
 import { withLockFile } from '../lockFile.js'
+
+allowForRealIo()
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..')
 const JAVA_FIXTURE = path.join(REPO_ROOT, 'test/fixtures/local-secrets/java-written.json')
@@ -370,7 +375,131 @@ describe('status', () => {
   })
 })
 
+describe('a damaged key', () => {
+  const damaged = () =>
+    new LocalSecrets({ filePath: file, getKey: () => null, isKeyDamaged: () => true })
+  const MESSAGE =
+    'The secrets key in your keychain is damaged. Your saved secrets cannot be read without it. ' +
+    'Repair or restore the key, then restart Enso, or reset your secrets in Settings.'
+
+  test('is its own state, with secrets or without', async () => {
+    expect(await damaged().status()).toEqual({ state: 'damaged' })
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    expect(await damaged().status()).toEqual({ state: 'damaged' })
+    expect((await damaged().list()).map((s) => s.name)).toEqual(['a'])
+  })
+
+  test('gives way to a keychain that cannot be read, and to a file that cannot', async () => {
+    const both = new LocalSecrets({
+      filePath: file,
+      getKey: () => null,
+      isKeyDamaged: () => true,
+      isKeyUnavailable: () => true,
+    })
+    expect(await both.status()).toEqual({ state: 'unavailable' })
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, JSON.stringify({ version: 2, secrets: {} }))
+    // A newer Enso's secrets: nothing here may offer to reset them.
+    await expectKind(damaged().status(), 'NEWER_VERSION')
+  })
+
+  test('refuses writes with why, and leaves the file', async () => {
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    const before = await fs.readFile(file, 'utf8')
+    for (const call of [
+      () => damaged().create('c', 'd'),
+      () => damaged().update('a', 'd'),
+      () => damaged().delete('a'),
+    ]) {
+      await expectKind(call(), 'DAMAGED_KEY')
+      await expect(call()).rejects.toThrow(MESSAGE)
+    }
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+  })
+})
+
+describe('a key that is no use while ENSO_SECRETS_KEY is set', () => {
+  const NOT_A_KEY =
+    'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, which is not a key. ' +
+    'Correct or remove the variable and restart Enso.'
+  const DOES_NOT_FIT =
+    'The secrets key is taken from the ENSO_SECRETS_KEY environment variable, and it does not fit ' +
+    'your saved secrets. Correct or remove the variable and restart Enso.'
+
+  const store = (key: Buffer | null, keyVariable: KeyVariable, isKeyDamaged = false) =>
+    new LocalSecrets({
+      filePath: file,
+      getKey: () => key,
+      keyVariable: () => keyVariable,
+      isKeyDamaged: () => isKeyDamaged,
+    })
+
+  test('a value that is not a key is its own state, with secrets or without', async () => {
+    expect(await store(null, 'invalid').status()).toEqual({ state: 'invalidVariable' })
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    expect(await store(null, 'invalid').status()).toEqual({ state: 'invalidVariable' })
+    await expect(store(null, 'invalid').create('c', 'd')).rejects.toThrow(NOT_A_KEY)
+    await expectKind(store(null, 'invalid').create('c', 'd'), 'LOCKED')
+  })
+
+  test('a key that does not fit is its own state, and says which variable', async () => {
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    const before = await fs.readFile(file, 'utf8')
+    expect(await store(OTHER_KEY, 'key').status()).toEqual({ state: 'wrongVariable' })
+    await expect(store(OTHER_KEY, 'key').create('c', 'd')).rejects.toThrow(DOES_NOT_FIT)
+    await expectKind(store(OTHER_KEY, 'key').update('a', 'd'), 'WRONG_KEY')
+    await expect(readValueForTests(store(OTHER_KEY, 'key'), 'a')).rejects.toThrow(DOES_NOT_FIT)
+    expect(await fs.readFile(file, 'utf8')).toBe(before)
+  })
+
+  /* An empty variable leaves the key to the keychain; a key lost there may be the variable's. */
+  test.each([
+    ['missing', null, false],
+    ['damaged', null, true],
+    ['wrong', OTHER_KEY, false],
+  ] as const)(
+    'an empty one with a %s keychain key has words of its own',
+    async (_, key, damaged) => {
+      await storeFor(FIXTURE_KEY).create('a', 'b')
+      expect(await store(key, 'empty', damaged).status()).toEqual({ state: 'emptyVariable' })
+      await expect(store(key, 'empty', damaged).create('c', 'd')).rejects.toThrow(
+        'ENSO_SECRETS_KEY is set but empty, so Enso uses the key in your keychain, and that key is ' +
+          'missing, damaged or does not fit your saved secrets. To be able to reset your secrets, ' +
+          'remove the empty variable and restart Enso.',
+      )
+    },
+  )
+
+  test('a value that is not a key is said even when the file cannot be read', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, '{ not JSON')
+    expect(await store(null, 'invalid').status()).toEqual({ state: 'invalidVariable' })
+  })
+
+  test('a key that works is ready, whatever the variable holds', async () => {
+    await storeFor(FIXTURE_KEY).create('a', 'b')
+    for (const variable of ['key', 'empty'] as const) {
+      expect(await store(FIXTURE_KEY, variable).status()).toMatchObject({ state: 'ready' })
+    }
+    expect(await store(FIXTURE_KEY, 'empty').status()).toMatchObject({ state: 'ready' })
+  })
+})
+
 describe('reset and fileKeyId', () => {
+  test('a reset looks before it deletes, under the lock, and a refusal keeps the file', async () => {
+    const store = storeFor(FIXTURE_KEY)
+    await store.create('a', 'b')
+    let lockedDuringCheck: boolean | undefined
+    await expect(
+      store.reset(async () => {
+        lockedDuringCheck = (await fs.readdir(path.dirname(file))).includes('secrets.json.lock')
+        throw new Error('not now')
+      }),
+    ).rejects.toThrow('not now')
+    expect(lockedDuringCheck).toBe(true)
+    expect((await store.list()).map((s) => s.name)).toEqual(['a'])
+  })
+
   test('fileKeyId reads the id; reset deletes the file', async () => {
     const store = storeFor(FIXTURE_KEY)
     expect(await store.fileKeyId()).toBeNull()
@@ -379,6 +508,21 @@ describe('reset and fileKeyId', () => {
     await store.reset()
     await expect(fs.access(file)).rejects.toThrow()
     await store.reset()
+  })
+})
+
+/** What the engine's `LocalSecretStore.decodeKey` is tested with too. */
+const KEY_TEXTS: { accepted: string[]; rejected: string[] } = JSON.parse(
+  readFileSync(path.join(REPO_ROOT, 'test/fixtures/local-secrets/key-texts.json'), 'utf8'),
+)
+
+describe('what counts as a key', () => {
+  test.each(KEY_TEXTS.accepted)('%j is one', (text) => {
+    expect(decodeKey(text)).toEqual(FIXTURE_KEY)
+  })
+
+  test.each(KEY_TEXTS.rejected)('%j is not one', (text) => {
+    expect(() => decodeKey(text)).toThrow('The secrets key')
   })
 })
 

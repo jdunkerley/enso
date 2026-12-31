@@ -1158,7 +1158,7 @@ class RuntimeCallSampleTest
     ) shouldEqual Some(Api.UnavailableReason.TailCall())
   }
 
-  it should "drop a tail call's warnings in a caller's loop as without a selection" in {
+  it should "keep a tail call's warnings in a caller's loop as without a selection" in {
     val inner = "item-> @Tail_Call f item"
     val program = new Program(
       s"""    f = Warning.attach "warn" (x-> x * 2)
@@ -3167,9 +3167,7 @@ class RuntimeCallSampleTest
   // === Council round 2 =====================================================
 
   /** A program calling the named lambda `f` from a cached binding and from a
-    * statement that is not a binding. The second call site has no id: with
-    * one, a call in tail position of `main` runs twice, with or without a
-    * selection (seen while writing this test; not of call samples).
+    * statement that is not a binding. The second call site has no id.
     *
     * @param secondLine the statement holding the second call site, where
     *                   `SECOND` stands for `(log "second" [100, 200]).map f`

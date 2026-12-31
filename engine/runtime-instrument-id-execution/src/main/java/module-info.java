@@ -1,4 +1,5 @@
 module org.enso.runtime.instrument.id.execution {
+  requires java.logging;
   requires org.enso.runtime;
   requires org.enso.polyglot.api;
   requires org.graalvm.truffle;
