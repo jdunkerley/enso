@@ -727,6 +727,30 @@ describe('what the user does with git while a version is saved', () => {
   })
 })
 
+describe('an edit made in the same instant as the index was written', () => {
+  // By what git compares, such an edit leaves the file as it was: the same size and time, written
+  // in place. That the index is no later than the file is all that makes git read it again.
+  test.each([0.25, 0.1236, 0.9996])('is saved (at %s of a second)', async (fraction) => {
+    await withRepo(async (root, versioning, a) => {
+      // The one thing a test cannot set.
+      await git(root, 'config', 'core.trustctime', 'false')
+      const file = path.join(a, 'x.txt')
+      const instant = Math.floor(Date.now() / 1000) - 10 + fraction
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      await fs.utimes(file, instant, instant)
+      await git(root, 'commit', '-q', '-m', 'two', '--', 'A/x.txt')
+      await fs.utimes(path.join(root, '.git', 'index'), instant, instant)
+      await writeFiles(a, { 'x.txt': 'six\n' })
+      await fs.utimes(file, instant, instant)
+      // Git itself sees it (without writing the index, which would settle the matter).
+      const status = ['--no-optional-locks', 'status', '--porcelain', '--', 'A/x.txt']
+      expect(await git(root, ...status)).toBe('M A/x.txt')
+      await save(versioning, a)
+      expect(await git(root, 'show', 'HEAD:A/x.txt')).toBe('six')
+    })
+  })
+})
+
 describe('a repository set up in less usual ways', () => {
   test('keeps its split index whole through a save and a move out', async () => {
     await withRepo(async (root, versioning, a) => {
@@ -838,8 +862,9 @@ async function endedAtEveryStep(
   await withRepo(async (root, versioning, a) => {
     const operation = await prepare(root, versioning, a)
     const copies: string[] = []
+    const calls: Promise<unknown>[] = []
     let seen = ''
-    vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+    const copyIfChanged = async () => {
       const now = await fingerprint(root)
       if (now !== seen) {
         seen = now
@@ -847,13 +872,20 @@ async function endedAtEveryStep(
         copies.push(copy)
         await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
       }
-      return real(cwd, args, options)
+    }
+    vi.mocked(runGit).mockImplementation((cwd, args, options) => {
+      const call = copyIfChanged().then(() => real(cwd, args, options))
+      calls.push(call)
+      return call
     })
     try {
       await operation()
     } finally {
       vi.mocked(runGit).mockImplementation(real)
     }
+    // The maintenance after a save makes calls when the save has answered. A copy still being
+    // made then would write over the files of the check below.
+    await Promise.allSettled(calls)
     // As it was, staged, and committed: fewer would mean the states went unseen.
     expect(copies.length).toBeGreaterThan(1)
     for (const copy of copies) {
