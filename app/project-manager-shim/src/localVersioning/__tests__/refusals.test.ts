@@ -188,6 +188,32 @@ describe('a restore that would bring back older ignore rules', () => {
     })
   })
 
+  test.each(['relative', 'absolute'])(
+    'is refused when it rewrites the excludes file that ignores the file (%s path)',
+    async (kind) => {
+      await withRepo(async (root, versioning, a) => {
+        const file = kind === 'relative' ? 'A/private-exclude' : path.join(a, 'private-exclude')
+        await git(root, 'config', 'core.excludesFile', file)
+        await writeFiles(a, { 'private-exclude': '*.log\n' })
+        const first = (await save(versioning, a))!
+        await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+        await save(versioning, a)
+        await expectExposed(root, versioning, a, first, 'secret.csv')
+      })
+    },
+  )
+
+  test('is refused when the excludes file would be saved first and then removed', async () => {
+    await withRepo(async (root, versioning, a) => {
+      await git(root, 'config', 'core.excludesFile', 'A/private-exclude')
+      await writeFiles(a, { 'x.txt': 'two\n' })
+      const first = (await save(versioning, a))!
+      // Neither tracked nor ignored: the save before the restore takes it, the restore removes it.
+      await writeFiles(a, { 'private-exclude': '*.csv\n', 'secret.csv': 'secret' })
+      await expectExposed(root, versioning, a, first, 'secret.csv')
+    })
+  })
+
   test('goes ahead when an excludes file named relative to the repository ignores the file', async () => {
     await withRepo(async (root, versioning, a) => {
       await git(root, 'config', 'core.excludesFile', 'private-exclude')

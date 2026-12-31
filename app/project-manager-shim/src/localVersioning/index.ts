@@ -1364,14 +1364,27 @@ async function exposedByRestoring(
       })
       return new Set(split(output))
     }
-    // Git takes a relative `core.excludesFile` from the top of the work tree, which for this check
-    // is the folder of rules, not the repository. Unset, it exits 1.
+    // The user's own excludes file is read where it is now: a relative one git would look for in
+    // this folder. It answers only if the restore leaves it as it is. Inside the project that is an
+    // ignored file the version does not have: a tracked one, or one the save before the restore
+    // takes, is rewritten or removed. Unset, git exits 1.
     const own = (await run(['config', '--path', 'core.excludesFile']).catch(() => '')).trim()
-    const relativeFile = own !== '' && !path.isAbsolute(own)
-    const stillIgnored = await ignoredBy(
-      candidates,
-      relativeFile ? ['-c', `core.excludesFile=${path.resolve(repoRoot, own)}`] : [],
-    )
+    let ownRules: readonly string[] = []
+    if (own !== '') {
+      const at = path.resolve(repoRoot, own)
+      const kept = new Set(ignored.filter((file) => !inVersion.has(fold(file))).map(fold))
+      const changed = (file: string) =>
+        (relative === '.' ? !file.startsWith('../') : fold(file).startsWith(fold(prefix))) &&
+        !kept.has(fold(file))
+      // As named, and where links lead: the restore may rewrite either.
+      const places = [
+        path.relative(repoRoot, at).split(path.sep).join('/'),
+        await repoRelative(repoRoot, at),
+      ]
+      const read = places.some(changed) ? path.join(rules, 'none') : at
+      ownRules = ['-c', `core.excludesFile=${read}`]
+    }
+    const stillIgnored = await ignoredBy(candidates, ownRules)
     const files = candidates.filter((file) => !stillIgnored.has(file))
     if (files.length === 0) return { files, excludable: false }
     const extra = path.join(rules, 'exclude')
