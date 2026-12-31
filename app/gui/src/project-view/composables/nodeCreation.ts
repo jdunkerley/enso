@@ -397,7 +397,6 @@ export function useNodeCreation(
             graph.newBodyNodePlaces(
               host,
               parsed.map(({ options }) => Vec2.FromXY(options.metadata!.position!)),
-              edit,
             )
           : undefined
         if (host != null && places == null) return Err('The function frame is not open.')
@@ -432,7 +431,7 @@ export function useNodeCreation(
           graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
           return statement
         })
-        graph.editLayout({ created: createdAt, edit })
+        graph.editLayout({ created: createdAt, createdIn: host, edit })
         for (const index of order) statements.push(lines[index]!)
         // What must bind the name the new lines read their source by, once they are written.
         let readsBinding = allReads.length > 0 && !frame ? source?.binding : undefined

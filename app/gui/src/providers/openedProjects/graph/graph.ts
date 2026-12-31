@@ -729,19 +729,19 @@ export function createGraphStore(
   }
 
   /**
-   * The saved places (their `position` metadata) of new lines of a host's frame put at `positions`
-   * (scene coordinates), in the same order; `undefined` when the frame is not open. As for a moved
-   * line, the first place saved in a frame saves those of its other lines too, in `edit`.
+   * The places (as `position` metadata) of new lines of a host's frame put at `positions` (scene
+   * coordinates), in the same order, to be saved with {@link editLayout}; `undefined` when the frame
+   * is not open.
    */
   function newBodyNodePlaces(
     host: NodeId,
     positions: readonly Vec2[],
-    edit: MutableModule,
   ): NodePositionMetadata[] | undefined {
     const origin = frames.openFrames.value.get(host)?.layout.contentOrigin
-    if (!origin) return undefined
-    saveFramePlaces(host, new Map(), edit)
-    return positions.map((position) => framePlace(clampBodyPlace(position.sub(origin)), undefined))
+    return (
+      origin &&
+      positions.map((position) => framePlace(clampBodyPlace(position.sub(origin)), undefined))
+    )
   }
 
   /**
@@ -911,8 +911,14 @@ export function createGraphStore(
     else module.batchEdits(() => editLayoutIn(change))
   }
 
-  /** {@link editLayout} inside a batch that is open already. */
-  function editLayoutIn({ changed, moved, created, removed, edit }: LayoutEdit) {
+  /**
+   * {@link editLayout} inside a batch that is open already. `resizedTo` has the new places of `changed`
+   * nodes, which are not moved by hand: they go on pushing.
+   */
+  function editLayoutIn(
+    { changed, moved, created, createdIn, removed, edit }: LayoutEdit,
+    resizedTo?: ReadonlyMap<NodeId, Vec2>,
+  ) {
     saveLostPlaces(edit, removed)
     // A line of a frame is part of its host's box: the displacement does not see it, and a frame that
     // grows is laid out by `frameRelayout`.
@@ -925,7 +931,10 @@ export function createGraphStore(
       },
       edit,
     )
-    if (moved) writeNodePositions(moved, edit)
+    const places = moved ?? resizedTo
+    if (places) writeNodePositions(places, edit)
+    // As for a moved line, the first place saved in a frame saves those of its other lines too.
+    if (createdIn != null) saveFramePlaces(createdIn, new Map(), edit)
     for (const [ast, position] of created ?? []) ast.mutableNodeMetadata().set('position', position)
   }
 
@@ -1218,6 +1227,7 @@ export function createGraphStore(
   ) {
     module.batchEdits(() => {
       const changes = new Map<NodeId, { vis: VisualizationMetadata | undefined; position?: Vec2 }>()
+      const places = new Map<NodeId, Vec2>()
       for (const [nodeId, update, left] of updates) {
         const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
         if (!metadata) continue
@@ -1228,16 +1238,14 @@ export function createGraphStore(
         )
         const vis = visMetadataEquals(data, VIS_METADATA_DEFAULTS) ? undefined : data
         const place = left != null ? placeWithoutGrowth(nodeId) : undefined
-        changes.set(nodeId, { vis, ...(place ? { position: new Vec2(left!, place.y) } : {}) })
+        const position = place && new Vec2(left!, place.y)
+        if (position) places.set(nodeId, position)
+        changes.set(nodeId, { vis, ...(position ? { position } : {}) })
       }
       // Lay out first: until this edit commits, the node database describes the graph as it was.
-      editLayoutIn({ changed: withHostFrames(changes) })
-      const moved: [NodeId, Vec2][] = []
-      for (const [nodeId, { vis, position }] of changes) {
+      editLayoutIn({ changed: withHostFrames(changes) }, places)
+      for (const [nodeId, { vis }] of changes)
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('visualization', vis)
-        if (position) moved.push([nodeId, position])
-      }
-      writeNodePositions(moved)
     })
   }
 
@@ -2290,6 +2298,8 @@ export interface ConnectedEdge {
 export interface LayoutEdit extends Pick<GraphChange, 'changed' | 'moved' | 'removed'> {
   /** Nodes that exist only in `edit`, with the positions to save: they push nothing yet. */
   created?: Iterable<readonly [Ast.MutableAst, NodePositionMetadata]> | undefined
+  /** The host of the open frame that the new nodes are lines of (see `newBodyNodePlaces`). */
+  createdIn?: NodeId | undefined
   /** The edit that all this is a part of; absent, it is an edit of its own. */
   edit?: MutableModule | undefined
 }

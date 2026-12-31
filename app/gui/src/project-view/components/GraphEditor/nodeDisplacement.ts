@@ -34,6 +34,12 @@ export interface LayoutNode {
   /** Full size, open visualization included, after the change. */
   size: Point
   displaced?: Displaced | undefined
+  /**
+   * The field of a node that the user put somewhere, and that forgets its home with this change. The
+   * node is not worked out from it, but while it is still where the push put it, what it pushes is
+   * judged from its home, as before.
+   */
+  forgotten?: Displaced | undefined
   /** Never moved (input nodes). */
   fixed?: boolean | undefined
 }
@@ -106,6 +112,8 @@ interface State {
   pos: Point
   size: Point
   displaced: Displaced | undefined
+  /** The home that is forgotten with this change, of a node that has not moved from its place. */
+  forgottenHome: Point | undefined
   fixed: boolean
   /** Has a position and a measured size. */
   placed: boolean
@@ -130,6 +138,7 @@ export function relayout(
       pos: { ...n.pos },
       size: n.size,
       displaced: n.displaced,
+      forgottenHome: n.forgotten && near(n.forgotten.at, n.pos) ? n.forgotten.home : undefined,
       fixed: n.fixed ?? false,
       placed,
     })
@@ -139,7 +148,7 @@ export function relayout(
     const s = state.get(id)
     return s?.placed ? boxAt(s.pos, s.size) : undefined
   }
-  const homeBox = (s: State): Box => boxAt(s.displaced?.home ?? s.pos, s.size)
+  const homeBox = (s: State): Box => boxAt(s.displaced?.home ?? s.forgottenHome ?? s.pos, s.size)
 
   /** Nodes that moved back towards home, with the direction to step aside in. */
   const returned = new Map<string, PushDirection>()

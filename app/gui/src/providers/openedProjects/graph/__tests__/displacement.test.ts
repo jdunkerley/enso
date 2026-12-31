@@ -202,6 +202,29 @@ test('a moved pusher and a pushed node given with it leave the others alone (#74
   expect(g.displaced.size).toBe(0)
 })
 
+test('a pushed node given at its place keeps those that it pushes, and lets them go home', () => {
+  const g = graph([
+    { id: 'A', x: 0, y: 0 },
+    { id: 'B', x: 0, y: 100 },
+    { id: 'C', x: 150, y: 100 },
+  ])
+  g.change('A', { vis: SHOWN })
+  g.change('B', { vis: SHOWN })
+  const [x, y] = [g.x('C'), g.y('C')]
+  expect([x, y]).not.toEqual([150, 100])
+  // Align left: both are in line already.
+  g.displacement.layOut({
+    moved: new Map([
+      ['A' as NodeId, new Vec2(0, 0)],
+      ['B' as NodeId, new Vec2(0, g.y('B'))],
+    ]),
+  })
+  expect([g.x('C'), g.y('C')]).toEqual([x, y])
+  g.change('B', { vis: undefined })
+  g.change('A', { vis: undefined })
+  expect([g.x('C'), g.y('C')]).toEqual([150, 100])
+})
+
 test('one edit removes a pusher, moves one node and opens another', () => {
   const g = graph([
     { id: 'A', x: 0, y: 0 },

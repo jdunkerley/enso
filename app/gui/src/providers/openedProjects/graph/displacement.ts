@@ -131,16 +131,15 @@ export function createDisplacement(deps: DisplacementDeps) {
       const vis = update && 'vis' in update ? update.vis : node.vis
       const frame = update && 'frame' in update ? update.frame : node.frame
       const box = measured ? nodeBox(position, update?.bare ?? bare, vis, frame) : undefined
+      const displaced = deps.readDisplaced(node.id, edit) as Displaced | undefined
       nodes.push({
         id: node.id,
         pos: { x: position.x, y: position.y },
         size: box ? { x: box.right - box.left, y: box.bottom - box.top } : { x: 0, y: 0 },
-        // `relayout` copies what it changes and never mutates the field it is given. A moved node
-        // has no home any more: worked out again from it, it could push others on its way (#742).
-        displaced:
-          moved.has(node.id) ? undefined : (
-            (deps.readDisplaced(node.id, edit) as Displaced | undefined)
-          ),
+        // `relayout` copies what it changes and never mutates the field it is given. A moved node is
+        // where the user put it: worked out again from its home, it could push others on its way
+        // (#742).
+        ...(moved.has(node.id) ? { forgotten: displaced } : { displaced }),
         fixed: node.fixed,
       })
     }
