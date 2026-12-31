@@ -31,8 +31,10 @@ it either.
     (`.get 'tags'` then `.at 1` on node `data` is `data.get 'tags' . at 1`); if
     an ancestor has none (`null`), the child has none either.
 - `Geo_Map.process_to_json_text value` — IDE entry for the geo-map widget.
-- `Scatter_Plot.process_to_json_text value` — IDE entry for the scatter-plot
-  widget.
+- `Scatter_Plot.process_to_json_text value bounds limit x_column` — IDE entry
+  for the scatter-plot widget. For a table the message names the column shown as
+  x (`x_column`, `null` for row numbers) and those the user can choose
+  (`x_columns`).
 
 ## Common usage
 

@@ -59,6 +59,8 @@ const bindings = defineKeybinds('scatterplot-visualization', {
  *  },
  *  "focus":{"x":1.7,"y":2.1,"zoom":3.0},
  *  "points":{"labels":"visible" | "invisible"},
+ *  "x_column":"column shown as x" | null (row numbers),
+ *  "x_columns":["column that can be chosen as x", ...],
  *  "data":[
  *     {"x":0.1,"y":0.7,"label":"foo","color":"FF0000","shape":"circle","size":0.2},
  *     ...
@@ -76,6 +78,10 @@ interface Data {
   x_value_type: string
   is_multi_series: boolean
   error_message: string | null
+  /** The table's column shown as x: `null` for row numbers, `undefined` for a value with none. */
+  x_column: string | null | undefined
+  /** The table's columns the user can choose as x. */
+  x_columns: string[]
 }
 
 interface Focus {
@@ -219,6 +225,10 @@ const data = computed<Data>(() => {
     // eslint-disable-next-line camelcase
     error_message,
     isTimeSeries,
+    // eslint-disable-next-line camelcase
+    x_column: rawData.x_column,
+    // eslint-disable-next-line camelcase
+    x_columns: rawData.x_columns ?? [],
   }
 })
 
@@ -246,6 +256,11 @@ const d3Legend = computed(() => d3.select(legendNode.value))
 const bounds = ref<[number | string, number | string, number, number]>()
 const brushExtent = ref<d3.BrushSelection>()
 const limit = ref(DEFAULT_LIMIT)
+/**
+ * The column the user chose for x, if any. It is kept while the data has no such column. Like the
+ * other arguments of the preprocessor it is not saved in the project.
+ */
+const xColumn = ref(Ast.TextLiteral.tryParse(config.preprocessorArguments[2] ?? '')?.rawTextContent)
 const focus = ref<Focus>()
 const shouldAnimate = ref(false)
 const xDomain = ref<number[] | Date[]>([0, 1])
@@ -336,9 +351,7 @@ const yLabelText = computed(() => {
   if (!data.value.is_multi_series) {
     return data.value.axis.y.label
   }
-  if (yAxisSelected.value) {
-    return yAxisSelected.value === 'none' ? null : yAxisSelected.value
-  } else return null
+  return ySelected.value === 'none' ? null : ySelected.value
 })
 const isUsingIndexForX = computed(() => data.value.axis.x.label === 'index')
 
@@ -356,6 +369,7 @@ watchEffect(() => {
     'process_to_json_text',
     boundsExpression?.code() ?? 'Nothing',
     limit.value.toString(),
+    ...(xColumn.value != null ? [Ast.TextLiteral.new(xColumn.value).code()] : []),
   )
 })
 
@@ -671,6 +685,8 @@ function seriesRanges(rows: Point[]): SeriesRange[] {
  * with no selection; `undefined` when there are none to write.
  */
 const filterBounds = computed(() => {
+  // Row numbers are not a column to filter by.
+  if (data.value.x_column === null) return undefined
   const rows = selectedRows.value ?? data.value.data
   if (rows.length === 0) return undefined
   const series = seriesRanges(rows)
@@ -828,6 +844,8 @@ watchPostEffect(() => {
       .attr('x', (d, i) => 100 + i * 120)
       .text((d) => formatLabel(d.label))
       .call((labels) => labels.append('title').text((d) => d.label))
+  } else {
+    d3Legend.value.selectAll('*').remove()
   }
 })
 
@@ -908,32 +926,70 @@ function zoomToSelected(override?: boolean) {
 
 useEvent(document, 'keydown', bindings.handler({ zoomToSelected: () => zoomToSelected() }))
 
-const yAxisSelected = ref('none')
-const makeSeriesLabelOptions = () => {
-  const seriesOptions: { [key: string]: { label: string } } = {}
-  seriesLabels.value.forEach((label, index) => {
-    seriesOptions[label] = {
-      label: label,
-    }
-  })
-  return seriesOptions
-}
+const AUTOMATIC_X = 'auto'
+/** An option's key: a column may be called anything, `auto` included. */
+const columnKey = (column: string) => `column:${column}`
 
-const createTextSelectionButton = (): ToolbarItem => ({
-  type: 'textSelectionMenu',
-  selectedTextOption: yAxisSelected,
-  title: 'Choose Y Axis Label',
-  heading: 'Y Axis Label: ',
-  options: {
-    none: {
-      label: 'No Label',
-    },
-    ...makeSeriesLabelOptions(),
+const xSelected = computed({
+  get: () =>
+    xColumn.value != null && data.value.x_columns.includes(xColumn.value) ?
+      columnKey(xColumn.value)
+    : AUTOMATIC_X,
+  set: (key: string) => {
+    if (key === xSelected.value) return
+    xColumn.value = data.value.x_columns.find((column) => columnKey(column) === key)
+    resetViewOfX()
   },
 })
 
+/** A zoom or a selection is of the column shown as x, and is nothing to another. */
+function resetViewOfX() {
+  shouldAnimate.value = false
+  bounds.value = undefined
+  limit.value = DEFAULT_LIMIT
+  createNewFilterNodeEnabled.value = false
+  endBrushing()
+}
+
+// The column shown also changes by itself, when the chosen one comes or goes.
+watch(() => data.value.x_column, resetViewOfX, { flush: 'post' })
+
+const canChooseX = computed(
+  () =>
+    xSelected.value !== AUTOMATIC_X ||
+    data.value.x_columns.some((column) => column !== data.value.x_column),
+)
+
+const createXSelectionButton = (): ToolbarItem => ({
+  type: 'textSelectionMenu',
+  selectedTextOption: xSelected,
+  title: 'Choose X Axis Column',
+  heading: 'X Axis: ',
+  options: Object.fromEntries([
+    [AUTOMATIC_X, { label: 'Automatic' }],
+    ...data.value.x_columns.map((column) => [columnKey(column), { label: column }]),
+  ]),
+})
+
+const yAxisSelected = ref('none')
+/** The series named on the y axis: none once it is no longer a series. */
+const ySelected = computed({
+  get: () => (seriesLabels.value.includes(yAxisSelected.value) ? yAxisSelected.value : 'none'),
+  set: (label: string) => (yAxisSelected.value = label),
+})
+
+const createYSelectionButton = (): ToolbarItem => ({
+  type: 'textSelectionMenu',
+  selectedTextOption: ySelected,
+  title: 'Choose Y Axis Label',
+  heading: 'Y Axis Label: ',
+  options: Object.fromEntries([
+    ['none', { label: 'No Label' }],
+    ...seriesLabels.value.map((label) => [label, { label }]),
+  ]),
+})
+
 function useScatterplotVizToolbar() {
-  const textSelectionButton = createTextSelectionButton()
   return computed<ToolbarItem[]>(() => [
     {
       icon: 'select',
@@ -963,7 +1019,8 @@ function useScatterplotVizToolbar() {
         } satisfies ToolbarItem,
       ]
     : []),
-    ...(data.value.is_multi_series ? [textSelectionButton] : []),
+    ...(canChooseX.value ? [createXSelectionButton()] : []),
+    ...(data.value.is_multi_series ? [createYSelectionButton()] : []),
     ...plainActionToolbar(vizActions.value, config.createNodes),
   ])
 }

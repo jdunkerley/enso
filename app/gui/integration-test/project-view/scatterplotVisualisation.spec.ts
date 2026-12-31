@@ -497,3 +497,118 @@ test('There is no zoom on date-times of more than one zone', async ({
   await expect(createFromSelection(page)).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Zoom to Selected' })).toBeDisabled()
 })
+
+/** `SCATTER_DATA` for a table with a second number, as sent with `x` chosen by itself. */
+const CHOICE_DATA = { ...SCATTER_DATA, x_column: 'x', x_columns: ['x', 'y', 'other'] }
+
+/** What it sends with the column `other` as x. */
+const OTHER_DATA = {
+  ...CHOICE_DATA,
+  data: [
+    { x: 100, y: 3, row_number: 0 },
+    { x: 200, y: 1, row_number: 1 },
+    { x: 300, y: 2, row_number: 2 },
+  ],
+  axis: { x: { label: 'other' }, y: { label: 'y' } },
+  x_column: 'other',
+}
+
+const xPicker = (page: Page) => page.getByRole('button', { name: 'Choose X Axis Column' })
+
+/** Chooses `option` as x, and waits for the request; returns its arguments. */
+async function chooseX(page: Page, localApi: MockLocalApi, option: string, data: object) {
+  const mark = visualizationRequestMark()
+  await xPicker(page).click()
+  await page.getByRole('button', { name: option, exact: true }).click()
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT)).not.toHaveLength(0)
+  await localApi.updateVisualization(SCATTER_PLOT, data)
+  return visualizationRequestsSince(mark, SCATTER_PLOT).at(-1)!
+}
+
+/** Scenario: the chosen column is asked for, labels the axis, and is what a selection filters. */
+test('Choosing the column of the x axis', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, CHOICE_DATA)
+  await expect(xPicker(page)).toContainText('Automatic')
+
+  // A zoom is of one column's values, and goes with it.
+  await selectRanges(page, SCATTER_DOMAIN, [0.5, 1.5], [0.9, 2.5])
+  await page.getByRole('button', { name: 'Zoom to Selected' }).click()
+  expect(await chooseX(page, localApi, 'other', OTHER_DATA)).toEqual([
+    'Nothing',
+    '15000',
+    "'other'",
+  ])
+  await expect(page.locator('.label-x')).toHaveText('other')
+  await expect(xPicker(page)).toContainText('other')
+  await expect.poll(() => firstTick(page)).toBeGreaterThan(50)
+
+  // Selection is still enabled, and `selectRanges` presses its toggle.
+  await page.getByRole('button', { name: 'Enable Selection' }).click()
+  await selectRanges(page, { x: [80, 320], y: [0.8, 3.2] }, [90, 250], [0.9, 3.1])
+  await createFromSelection(page).click()
+  expect(await filterCode(page)).toMatch(/filter 'other' \(\.\.Between 100 200\)/)
+})
+
+/** Scenario: the choice is kept while the column exists, also when the plot is hidden. */
+test('The chosen x column is kept while the data has it', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, CHOICE_DATA)
+  await chooseX(page, localApi, 'other', OTHER_DATA)
+  await expect(page.locator('.label-x')).toHaveText('other')
+
+  // Without the column, the plot chooses by itself; with it back, the choice holds again.
+  await localApi.updateVisualization(SCATTER_PLOT, { ...CHOICE_DATA, x_columns: ['x', 'y'] })
+  await expect(xPicker(page)).toContainText('Automatic')
+  await localApi.updateVisualization(SCATTER_PLOT, OTHER_DATA)
+  await expect(xPicker(page)).toContainText('other')
+
+  await locate.exitFullscreenButton(page).click()
+  const node = locate.graphNodeByBinding(page, 'aggregated')
+  await node.click({ position: { x: 8, y: 8 } })
+  await locate.toggleVisualizationButton(page).click()
+  await expect(locate.scatterplotVisualization(page)).toBeHidden()
+  await locate.toggleVisualizationButton(page).click()
+  await expect(locate.scatterplotVisualization(page)).toExist()
+  await expect(xPicker(page)).toContainText('other')
+})
+
+/** Scenario: row numbers are not a column, so no filter can be made of a selection of them. */
+test('Row numbers on the x axis', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, {
+    ...SCATTER_DATA,
+    x_column: null,
+    x_columns: ['y'],
+  })
+  await expect(xPicker(page)).toContainText('Automatic')
+  await selectRanges(page, SCATTER_DOMAIN, [0.5, 1.5], [0.9, 2.5])
+  await expect(createFromSelection(page)).toBeDisabled()
+
+  // A column the data does not choose by itself, and the way back.
+  await chooseX(page, localApi, 'y', { ...SCATTER_DATA, x_column: 'y', x_columns: ['y'] })
+  expect(await chooseX(page, localApi, 'Automatic', { ...SCATTER_DATA, x_column: null })).toEqual([
+    'Nothing',
+    '15000',
+  ])
+})
+
+/** Scenario: a column of the y axis chosen as x leaves the series. */
+test('A series chosen as x is no longer a series', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, {
+    ...SERIES_DATA,
+    x_column: 'x',
+    x_columns: ['x', 'a', 'b'],
+  })
+  const yPicker = page.getByRole('button', { name: 'Choose Y Axis Label' })
+  await yPicker.click()
+  await page.getByRole('button', { name: 'a', exact: true }).click()
+  await expect(page.locator('.label-y')).toHaveText('a')
+
+  await chooseX(page, localApi, 'a', { ...SCATTER_DATA, x_column: 'a', x_columns: ['x', 'a', 'b'] })
+  await expect(yPicker).toHaveCount(0)
+  await expect(page.locator('.scatterPoint')).toHaveCount(3)
+  // The legend of the two series goes with them.
+  await expect(page.locator('.ScatterplotVisualization svg > g > circle')).toHaveCount(0)
+})
