@@ -12,9 +12,11 @@ import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
 import com.oracle.truffle.api.profiles.ConditionProfile;
 import java.util.Iterator;
+import java.util.Map;
 import org.enso.interpreter.dsl.Builtin;
 import org.enso.interpreter.node.expression.builtin.meta.EqualsNode;
 import org.enso.interpreter.node.expression.builtin.meta.HashCodeNode;
+import org.enso.interpreter.node.expression.builtin.meta.HashCodeNodeGen;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.builtin.BuiltinObject;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMapBuilder.Entry;
@@ -87,6 +89,36 @@ public final class EnsoHashMap extends BuiltinObject {
       cachedVectorRepresentation = ArrayLikeHelpers.asVectorFromArray(pairs);
     }
     return cachedVectorRepresentation;
+  }
+
+  /**
+   * Makes a map of all entries at once. For Java code: it is much faster than inserting them one by
+   * one with {@link HashMapInsertNode#getUncached()}.
+   *
+   * @param entries the entries, with different keys
+   * @return the map
+   */
+  @TruffleBoundary
+  public static EnsoHashMap of(Map<Long, ?> entries) {
+    var builder = EnsoHashMapBuilder.createWithCapacity(Math.max(11, entries.size() * 2));
+    var hashCodeNode = HashCodeNodeGen.getUncached();
+    var equalsNode = EqualsNode.getUncached();
+    entries.forEach((key, value) -> builder.put(null, key, value, hashCodeNode, equalsNode));
+    return builder.build();
+  }
+
+  /**
+   * @return the values, in no particular order. For Java code: it is much faster than reading them
+   *     through {@link InteropLibrary#getUncached()}.
+   */
+  @TruffleBoundary
+  public Object[] getValues() {
+    var entries = mapBuilder.getEntries(generation, size);
+    var values = new Object[entries.length];
+    for (var i = 0; i < values.length; i++) {
+      values[i] = entries[i].value();
+    }
+    return values;
   }
 
   @Builtin.Method

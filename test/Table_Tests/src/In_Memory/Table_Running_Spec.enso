@@ -553,6 +553,14 @@ add_specs suite_builder =
             w = Problems.expect_warning Ignored_Nothing_Values result
             w.column.should_equal "Ticket Price"
             w.rows.should_equal [2, 3]
+        group_builder.specify "Column.running ignores nothing values and warns as Table.running does" <|
+            column = table.at "Ticket Price"
+            result = column.running Statistic.Sum "Sum"
+            result.should_equal (Column.from_vector "Sum" [100.5, 676.49, 676.49, 676.49, 750.26])
+            w = Problems.expect_only_warning Ignored_Nothing_Values result
+            w . should_equal (Problems.expect_only_warning Ignored_Nothing_Values (table.running Statistic.Sum "Ticket Price"))
+            Problems.assume_no_problems (column.running Statistic.Count)
+            Problems.assume_no_problems ((table.at "Passenger").running Statistic.Count)
     suite_builder.group "NaN handling" group_builder->
         #   | Flight | Passenger | Ticket Price
         #---+--------+-----------+--------------

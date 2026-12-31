@@ -1,6 +1,7 @@
 /** @file The JSON tree used from the keyboard: roving focus, expanding, Enter and the entry menu. */
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
+import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Pattern } from '@/util/ast/match'
 import { flushPromises } from '@vue/test-utils'
@@ -55,7 +56,6 @@ async function mountTree() {
   const { wrapper, setProps } = await mountWithProviders(JSONVisualization, {
     props: { data: TREE },
     global: { stubs: { GridPopupMenu: true } },
-    attachTo: document.body,
   })
   setTreeData = (data) => setProps({ data })
   return wrapper
@@ -70,6 +70,7 @@ function row(wrapper: Tree, key: string): HTMLElement {
     : false,
   )
   if (found == null) throw new Error(`no row ${key}`)
+  assert(found.element instanceof HTMLElement)
   return found.element
 }
 

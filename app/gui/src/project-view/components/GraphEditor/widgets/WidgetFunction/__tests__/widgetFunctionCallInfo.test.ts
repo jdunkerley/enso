@@ -31,6 +31,7 @@ import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { ArgumentApplication, WidgetSearchKey } from '@/util/callTree'
 import type { MethodPointer } from '@/util/methodPointer'
+import type { ProjectId } from 'enso-common/src/services/Backend'
 import type { Opt } from 'enso-common/src/utilities/data/opt'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -137,7 +138,7 @@ test.each`
             }
           }
         },
-      } as GraphDb,
+      } as Partial<GraphDb> as GraphDb,
       {
         useVisualizationData(config) {
           // The node's query is the first; the second is the search query, idle without text.
@@ -146,7 +147,7 @@ test.each`
           return ref(null)
         },
         moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
-        assetId: 'project-id',
+        assetId: 'project-id' as ProjectId,
       },
       projectNames,
       [],
@@ -204,7 +205,7 @@ test('a query with no subject inside a node hangs on the node', () => {
       getExpressionInfo() {},
       getExpressionNodeId: (astId) => (astId === id('call') ? eid('node') : undefined),
       isNodeUsage: () => false,
-    } as GraphDb,
+    } as Partial<GraphDb> as GraphDb,
     {
       useVisualizationData(config) {
         // The node's query is the first; the second is the search query.
@@ -212,7 +213,7 @@ test('a query with no subject inside a node hangs on the node', () => {
         return ref(null)
       },
       moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
-      assetId: 'project-id',
+      assetId: 'project-id' as ProjectId,
     },
     projectNames,
     [],
@@ -254,11 +255,11 @@ function setUpCallInfo(
         getExpressionInfo() {},
         getExpressionNodeId: () => undefined,
         isNodeUsage: () => false,
-      } as GraphDb,
+      } as Partial<GraphDb> as GraphDb,
       {
         useVisualizationData: () => data,
         moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
-        assetId: 'project-id',
+        assetId: 'project-id' as ProjectId,
       },
       projectNames,
       [],
@@ -446,7 +447,7 @@ function setUpResolverQuery(
         getIdentDefiningNode: (ident) => `node:${ident}` as never,
         getExpressionNodeId: () => undefined,
         isNodeUsage: () => false,
-      } as GraphDb,
+      } as Partial<GraphDb> as GraphDb,
       {
         useVisualizationData(config) {
           const index = queries.length
@@ -454,7 +455,7 @@ function setUpResolverQuery(
           return data[index]!
         },
         moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
-        assetId: 'project-id',
+        assetId: 'project-id' as ProjectId,
       },
       projectNames,
       [],

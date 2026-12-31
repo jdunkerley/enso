@@ -35,7 +35,7 @@ const openInNewBrowserTab = vi.fn()
 vi.mock('$/utils/window', () => ({
   openInNewBrowserTab: (url: unknown) => openInNewBrowserTab(url),
 }))
-const download = vi.fn(async () => {})
+const download = vi.fn(async (_options: unknown) => {})
 vi.mock('$/utils/download', () => ({ download: (options: unknown) => download(options) }))
 
 const { getText } = useText()

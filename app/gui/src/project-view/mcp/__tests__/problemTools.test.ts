@@ -14,7 +14,7 @@ import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test } from 'vitest'
 import { nextTick, reactive, ref, watchEffect } from 'vue'
 import type { Diagnostic, ExpressionUpdatePayload } from 'ydoc-shared/languageServerTypes'
-import type { SourceRange } from 'ydoc-shared/util/data/text'
+import { SourceRange } from 'ydoc-shared/util/data/text'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 import { GRAPH_NODE_TEXT_CHARS } from '../graphTools'
 import {
@@ -38,6 +38,8 @@ main =
 
 const METHOD_TEXT = CODE.slice(CODE.indexOf('main ='))
 
+const ROOT_ID = '00000000-0000-0000-0000-000000000000'
+
 const pointer: MethodPointer = {
   module: stdPath('Standard.Base.Main'),
   definedOnType: stdPath('Standard.Base.Main'),
@@ -47,7 +49,7 @@ const pointer: MethodPointer = {
 function rangeOf(text: string, code = CODE): SourceRange {
   const from = code.indexOf(text)
   assert(from >= 0)
-  return { from, to: from + text.length }
+  return SourceRange.fromStartAndLength(from, text.length)
 }
 
 function makeDeps(overrides: Partial<ProblemToolDeps> = {}, code = CODE) {
@@ -369,13 +371,13 @@ test('a diagnostic about another module is left out', async () => {
     {
       kind: 'Error',
       message: 'Elsewhere',
-      path: { rootId: 'r', segments: ['src', 'Other.enso'] },
+      path: { rootId: ROOT_ID, segments: ['src', 'Other.enso'] },
       stack: [],
     },
     {
       kind: 'Error',
       message: 'Here',
-      path: { rootId: 'r', segments: ['src', 'Main.enso'] },
+      path: { rootId: ROOT_ID, segments: ['src', 'Main.enso'] },
       stack: [],
     },
   ]

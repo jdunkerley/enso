@@ -83,9 +83,6 @@ type In_Memory_Viz_Source
     column_values self (name : Text) -> Vector = self.table.at name . to_vector
 
     server_rows_json self (start_number : Integer) sort_col_index_list sort_direction_list filter_col filter_condition -> Text =
-        # Must stay in sync with the IDE's `cacheBlockSize` in AgGridTableView.vue
-        # (app/gui/src/project-view/components/shared/AgGridTableView.vue) — a one-sided change would silently break paging.
-        max_rows=1000
         table = self.table
         col_name = table.make_temp_column_name
         table_with_index = table.add_row_number col_name
@@ -93,8 +90,8 @@ type In_Memory_Viz_Source
         filtered_table = if filter_col.is_nothing then table_with_index_ordered else _apply_filter_to_table table_with_index_ordered 0 filter_col filter_condition True
         sorted_table = if sort_col_index_list.is_nothing then filtered_table else _apply_sort_to_table filtered_table sort_col_index_list sort_direction_list
         columns = sorted_table.columns
-        page_json i = (columns.at i).to_json_data start_number max_rows
-        View_Json.rows_page_json filtered_table.row_count (page_json 0) ((1.up_to columns.length).map page_json)
+        page_json i = (columns.at i).to_json_data start_number View_Json.server_page_rows
+        View_Json.rows_page_json filtered_table.row_count (page_json 0) ((1.up_to columns.length).map page_json) self.version_hash
 
     distinct_values_json self (column_index : Integer) filter_col filter_condition -> Text =
         filtered_table = if filter_col.is_nothing then self.table else _apply_filter_to_table self.table 0 filter_col filter_condition False

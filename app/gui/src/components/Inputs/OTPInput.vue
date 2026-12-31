@@ -25,7 +25,6 @@ const props = withDefaults(
     maxLength: number
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     autoFocus?: boolean | undefined
@@ -94,7 +93,6 @@ function handleComplete(chars: string[]) {
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :fullWidth="true"

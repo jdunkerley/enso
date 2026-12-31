@@ -32,6 +32,10 @@ public class IgnoredNothing extends ColumnAggregatedProblem {
   @Override
   public Value asEnsoValue() {
     return EnsoMeta.makeInstance(
-        "Standard.Table.Errors", "Ignored_Nothing_Values", "Warning", getLocationName(), getRows());
+        "Standard.Base.Errors.Common",
+        "Ignored_Nothing_Values",
+        "Warning",
+        getLocationName(),
+        getRows());
   }
 }

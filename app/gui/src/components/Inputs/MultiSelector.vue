@@ -35,7 +35,6 @@ const props = withDefaults(
     columns?: number | undefined
     defaultValue?: readonly T[] | undefined
     label?: string | undefined
-    contextualHelp?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
     readOnly?: boolean | undefined
@@ -91,7 +90,6 @@ const ariaLabel = computed(() => (attrs['aria-label'] as string | undefined) ?? 
     :name="name"
     :form="field.form"
     :label="label"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :fullWidth="true"

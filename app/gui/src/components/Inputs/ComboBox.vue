@@ -57,7 +57,8 @@ const props = withDefaults(
     defaultValue?: T | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
+    /** An explanation behind an (i) beside the label. */
+    help?: string | undefined
     placeholder?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
@@ -80,6 +81,15 @@ defineSlots<{
 }>()
 
 const slots = useSlots()
+const describedBy = computed(
+  () =>
+    [
+      props.help != null ? field.ids.helpId : null,
+      field.error.value != null ? field.ids.errorId : null,
+    ]
+      .filter((id) => id != null)
+      .join(' ') || undefined,
+)
 const { getText } = useText()
 const input = ref<InstanceType<typeof ComboboxInput>>()
 const isChevronHovered = ref(false)
@@ -155,7 +165,7 @@ const accessibleName = computed(() => props.ariaLabel ?? props.label ?? 'Combo b
     :form="field.form"
     :label="label"
     :description="description"
-    :contextualHelp="contextualHelp"
+    :help="help"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :fullWidth="true"
@@ -197,6 +207,7 @@ const accessibleName = computed(() => props.ariaLabel ?? props.label ?? 'Combo b
             </div>
             <div :class="inputStyles.inputContainer()">
               <ComboboxInput
+                :id="help != null ? field.ids.controlId : undefined"
                 ref="input"
                 :name="name"
                 :placeholder="placeholder"
@@ -205,7 +216,7 @@ const accessibleName = computed(() => props.ariaLabel ?? props.label ?? 'Combo b
                 "
                 :aria-label="accessibleName"
                 :aria-invalid="field.isInvalid.value || undefined"
-                :aria-describedby="field.error.value != null ? field.ids.errorId : undefined"
+                :aria-describedby="describedBy"
                 :class="inputStyles.textArea()"
                 data-testid="input"
               />

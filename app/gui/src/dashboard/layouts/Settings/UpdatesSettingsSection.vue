@@ -18,7 +18,8 @@ const includePrereleases = useIncludePrereleases()
     <Switch
       name="includePrereleases"
       :label="getText('includePrereleasesSetting')"
-      :description="getText('includePrereleasesSettingDescription')"
+      :help="getText('includePrereleasesSettingDescription')"
+      :description="getText('includePrereleasesSettingWarning')"
     />
   </Form>
 </template>

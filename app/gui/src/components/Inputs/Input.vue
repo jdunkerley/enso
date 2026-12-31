@@ -8,8 +8,8 @@
  * and `type="date"` a `Date`, and the input is disabled while the form submits.
  *
  * The `<input>` carries the accessibility state: `aria-invalid`, `aria-describedby` (the
- * description and the error) and `aria-errormessage`. Attributes go on it too; `testId` goes on
- * the field, and the input is `data-testid="input"`.
+ * description, the help and the error) and `aria-errormessage`. Attributes go on it too; `testId`
+ * goes on the field, and the input is `data-testid="input"`.
  */
 import Field from '$/components/Form/Field.vue'
 import type { AnyFormInstance } from '$/components/Form/types'
@@ -32,7 +32,8 @@ const props = withDefaults(
     type?: string | undefined
     label?: string | undefined
     description?: string | undefined
-    contextualHelp?: string | undefined
+    /** An explanation behind an (i) beside the label. */
+    help?: string | undefined
     placeholder?: string | undefined
     icon?: IconName | undefined
     defaultValue?: unknown
@@ -104,6 +105,7 @@ const describedBy = computed(
   () =>
     [
       props.description != null ? field.ids.descriptionId : null,
+      props.help != null ? field.ids.helpId : null,
       field.error.value != null ? field.ids.errorId : null,
     ]
       .filter((id) => id != null)
@@ -116,7 +118,7 @@ const describedBy = computed(
     :name="name"
     :form="field.form"
     :label="label"
-    :contextualHelp="contextualHelp"
+    :help="help"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :isHidden="hidden"
@@ -127,10 +129,9 @@ const describedBy = computed(
     :testId="testId"
     :class="fieldClass"
   >
-    <template v-if="$slots.contextualHelp" #contextualHelp><slot name="contextualHelp" /></template>
     <BasicInput
       ref="basicInput"
-      v-bind="$attrs"
+      v-bind="help != null ? { ...$attrs, id: field.ids.controlId } : $attrs"
       :modelValue="inputValue"
       :type="type"
       :name="name"

@@ -12,6 +12,5 @@ export function matrixView(rows: string[][]) {
     })),
     index: { action: 'at {{#index}}' },
     data: Array.from({ length: columnCount }, (_, j) => rows.map((row) => row[j])),
-    options: { disable_sort_when_partial: true },
   }
 }

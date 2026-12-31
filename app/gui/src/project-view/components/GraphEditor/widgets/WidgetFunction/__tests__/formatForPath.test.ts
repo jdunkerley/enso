@@ -187,6 +187,7 @@ describe('formatTypeForPathUpdate', () => {
         origin: argument(app, 'path').portId,
         value: Ast.TextLiteral.new('/d/S.db'),
       },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBe(SQLITE)
   })
@@ -197,6 +198,7 @@ describe('formatTypeForPathUpdate', () => {
         origin: argument(app, 'path').portId,
         value: Ast.TextLiteral.new('/d/S.db'),
       },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBe(SQLITE)
   })
@@ -212,6 +214,7 @@ describe('formatTypeForPathUpdate', () => {
     assertDefined(literal)
     const update = {
       portUpdate: { origin: literal.id, value: Ast.TextLiteral.new('/d/S.db') },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBe(SQLITE)
   })
@@ -221,13 +224,15 @@ describe('formatTypeForPathUpdate', () => {
     assert(path instanceof ArgumentAst && path.ast instanceof Ast.TextLiteral)
     const edit = path.ast.module.edit()
     edit.getVersion(path.ast).setRawTextContent('/d/S.db')
-    expect(formatTypeForPathUpdate(app, { edit })).toBe(SQLITE)
+    expect(formatTypeForPathUpdate(app, { edit, directInteraction: false })).toBe(SQLITE)
   })
   test('an edit that leaves the path as it was adds nothing', () => {
     const app = dataRead("Data.read '/d/S.db'")
     const path = argument(app, 'path')
     assert(path instanceof ArgumentAst)
-    expect(formatTypeForPathUpdate(app, { edit: path.ast.module.edit() })).toBeUndefined()
+    expect(
+      formatTypeForPathUpdate(app, { edit: path.ast.module.edit(), directInteraction: false }),
+    ).toBeUndefined()
   })
   test('an explicit format other than Auto_Detect adds nothing from the path', () => {
     const app = dataRead("Data.read '/d/notes.txt' ..Delimited")
@@ -236,6 +241,7 @@ describe('formatTypeForPathUpdate', () => {
         origin: argument(app, 'path').portId,
         value: Ast.TextLiteral.new('/d/S.db'),
       },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBeUndefined()
   })
@@ -246,6 +252,7 @@ describe('formatTypeForPathUpdate', () => {
         origin: argument(app, 'path').portId,
         value: Ast.TextLiteral.new('/d/S.db'),
       },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBe(SQLITE)
   })
@@ -256,6 +263,7 @@ describe('formatTypeForPathUpdate', () => {
         origin: argument(app, 'on_problems').portId,
         value: '..Report_Error',
       },
+      directInteraction: false,
     }
     expect(formatTypeForPathUpdate(app, update)).toBeUndefined()
   })

@@ -130,7 +130,18 @@ where
         if self.lhs_item.as_ref().is_some_and(|item| item.expects_rhs())
             && rhs != Some(Spacing::Unspaced)
         {
-            self.multiple_operator_error(token, rhs);
+            match self.lhs_item {
+                Some(MaybeOperator::Operator(Operator { arity: Arity::Binary { .. }, .. })) => {
+                    self.multiple_operator_error(token, rhs)
+                }
+                // After a prefix (a unary operator, an annotation), this is its operand.
+                _ => {
+                    self.emit(MaybeOperator::Operand);
+                    self.inner.push_maybe_named_operand(OperandMaybeNamed::Unnamed(
+                        ApplyOperator::token(token).finish(),
+                    ));
+                }
+            }
             return;
         }
         let missing = match (lhs, rhs) {
@@ -161,12 +172,16 @@ where
         match &mut self.lhs_item {
             Some(MaybeOperator::Operator(Operator {
                 arity: Arity::Binary { tokens, missing, .. },
+                right_precedence,
                 ..
             })) => {
                 tokens.push(token);
                 if rhs.is_none() {
                     match missing {
-                        None => *missing = Some(BinaryOperand::Right),
+                        None => {
+                            *missing = Some(BinaryOperand::Right);
+                            *right_precedence = None;
+                        }
                         Some(BinaryOperand::Left) => {
                             let operand = OperandMaybeNamed::Unnamed(apply_binary_operator(
                                 mem::take(tokens),

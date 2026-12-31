@@ -29,6 +29,18 @@ tab.
   context's `user` is always the local user). Nothing may reach for Enso Cloud:
   the session has no tokens.
 
+## Explanations
+
+What a setting is for goes behind an (i) beside its label (#1119); what it
+costs, risks or needs stays in view. A field's or `Switch`'s `help` draws the
+(i) and keeps the text in a hidden element that the control's `aria-describedby`
+names; its `description` is the visible line. A section entry that draws `help`
+lists its text keys in `descriptionIds` (a form's input has `descriptionId`), so
+that the search finds them, and a section explained as a whole (Secrets) has
+`helpId`. `SettingsPage.vue` provides `provideHelpSearch`
+(`$/components/Form/helpSearch`): an explanation the search matched, and whose
+setting's name it did not, shows in place.
+
 ## Local directories
 
 The Local tab writes the root and download directories through
@@ -55,8 +67,8 @@ it (trimmed, blank clears). It is sent nowhere except Mapbox. Test:
 ## Engine
 
 The Local tab's Engine section (`EngineSettingsSection.vue`) has one switch,
-"Pre-start the engine" (on by default; its description gives the spare's cost as
-about 0.8 GB of memory while no project is open, the settled working set
+"Pre-start the engine" (on by default; its visible line gives the spare's cost
+as about 0.8 GB of memory while no project is open, the settled working set
 measured in #659), kept in `spareEngineSettingsStore`
 (`$/providers/spareEngineSettings`, `localStorage` key
 `enso-spare-engine-settings`). `useSpareEngineSync` (wired in `App.vue`) sends
@@ -99,7 +111,8 @@ the button; `ConfirmDeleteModal` is styled as destructive), then
 block then shows the state main returns; only `setUp` also gets the "Done" toast
 (any other state means nothing was written, and the block says why). The block
 always says Claude Desktop needs Node.js and that its Add custom connector
-screen cannot work. Tests: `__tests__/McpSettingsSection.test.ts` and
+screen cannot work (the reasons, and how to do the manual route, are behind an
+(i)). Tests: `__tests__/McpSettingsSection.test.ts` and
 `integration-test/dashboard/mcpSettings.spec.ts`.
 
 ## Engine logs
@@ -129,6 +142,6 @@ scopes) and names it; a conflict a reset brings back is shown in red.
 `__tests__/`: the shell (`SettingsPage.test.ts`), the Local tab
 (`localTab.test.ts`) and the Keyboard shortcuts tab with its capture modal. The
 Playwright specs are `integration-test/dashboard/` `localModeSettings.spec.ts`,
-`localDirectories.spec.ts`, `localVersioningSettings.spec.ts` and
-`spareEngineSettings.spec.ts`, and the settings check of
-`accessibility.spec.ts`.
+`localDirectories.spec.ts`, `localVersioningSettings.spec.ts`,
+`spareEngineSettings.spec.ts` and `settingsHelp.spec.ts`, and the settings check
+of `accessibility.spec.ts`.

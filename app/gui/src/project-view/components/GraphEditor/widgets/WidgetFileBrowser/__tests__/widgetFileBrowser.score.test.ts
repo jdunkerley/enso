@@ -1,6 +1,7 @@
 /** @file Which inputs the file browser widget takes: a browse configuration, or an annotation's options on a declared browsable type; never a declared type alone. */
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
-import { Score, WidgetInput, type WidgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
+import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
 import { widgetDefinition as fileBrowserWidget } from '@/components/GraphEditor/widgets/WidgetFileBrowser.vue'
 import { UnderKindPickerKey } from '@/components/GraphEditor/widgets/WidgetSelection.vue'
 import { Ast } from '@/util/ast'
@@ -9,7 +10,10 @@ import { describe, expect, test } from 'vitest'
 import { typeDefaultConfig } from '../../__tests__/typeDefaultFixture'
 
 function score(input: WidgetInput): Score {
-  return fileBrowserWidget.score({ input } as WidgetProps<WidgetInput>, {} as GraphDb)
+  return fileBrowserWidget.score(
+    { input } as Parameters<typeof fileBrowserWidget.score>[0],
+    {} as GraphDb,
+  )
 }
 
 const placeholder = (extra: Partial<WidgetInput> = {}): WidgetInput => ({
@@ -47,7 +51,7 @@ describe('the file browser widget scores', () => {
   const options = {
     kind: 'Single_Choice',
     values: [{ value: "'a'", label: 'A', parameters: [] }],
-  } as const
+  } satisfies WidgetConfiguration
 
   test("an annotation's options on a declared File Perfect: the browse items join them", () => {
     expect(score(placeholder({ ...typedArgument(fileUnion), dynamicConfig: options }))).toBe(

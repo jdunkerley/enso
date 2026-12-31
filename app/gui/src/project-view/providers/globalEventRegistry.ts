@@ -2,11 +2,25 @@ import { isEditableElement, isFieldKey, isTextControl, isTextControlShortcut } f
 import type { WindowEventTarget } from '@/composables/events'
 import { createContextStore } from '@/providers'
 
+/** A {@link WindowEventTarget} whose listeners may also be added for the capture phase. */
+export interface RegistryEventTarget extends WindowEventTarget {
+  addEventListener: <K extends keyof WindowEventMap>(
+    event: K,
+    callback: (e: WindowEventMap[K]) => void,
+    options?: { capture?: boolean },
+  ) => void
+  removeEventListener: <K extends keyof WindowEventMap>(
+    event: K,
+    callback: (e: WindowEventMap[K]) => void,
+    options?: { capture?: boolean },
+  ) => void
+}
+
 export interface GlobalEventRegistry {
   /** The main registry for global event handlers. */
-  globalEventRegistry: WindowEventTarget
+  globalEventRegistry: RegistryEventTarget
   /** Maintains event handlers to be run before the handlers set in {@link globalEventRegistry}. */
-  globalEventRegistryPre: WindowEventTarget
+  globalEventRegistryPre: RegistryEventTarget
 }
 
 /**

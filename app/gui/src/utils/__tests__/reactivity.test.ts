@@ -1,7 +1,15 @@
 import { LazySyncEffectSet, syncSet, useWatchContext } from '$/utils/reactivity'
 import { fc, test } from '@fast-check/vitest'
 import { describe, expect, vi } from 'vitest'
-import { nextTick, reactive, ref, watchEffect, type WatchStopHandle } from 'vue'
+import {
+  effectScope,
+  nextTick,
+  reactive,
+  ref,
+  watchEffect,
+  type Ref,
+  type WatchStopHandle,
+} from 'vue'
 
 test('LazySyncEffectSet', async () => {
   const lazySet = new LazySyncEffectSet()
@@ -176,5 +184,44 @@ describe('Stopping WatchEffect prevents already scheduled effects:', () => {
   // We check if we're consistent with Vue API.
   test('original from Vue', async () => {
     await testProper(watchEffect)
+  })
+})
+
+describe('the watchers of a watch context', () => {
+  /** Whether anything is subscribed to the ref. (Vue has no public way to ask.) */
+  const isWatched = (source: Ref<unknown>) => (source as any).dep.subs != null
+
+  test('stop with the scope that the context was made in, also those made later', async () => {
+    const [early, late, stopped] = [ref(0), ref(0), ref(0)]
+    const scope = effectScope()
+    const { watchEffect } = scope.run(() => {
+      const context = useWatchContext()
+      context.watchEffect(() => void early.value)
+      return context
+    })!
+    // As from a watcher's handler: no scope is active then.
+    watchEffect(() => void late.value)
+    watchEffect(() => void stopped.value)()
+    expect([early, late, stopped].map(isWatched)).toEqual([true, true, false])
+    // One that is waiting to run when the scope is stopped, too.
+    late.value = 1
+    scope.stop()
+    expect([early, late].map(isWatched)).toEqual([false, false])
+    await nextTick()
+    expect([early, late].map(isWatched)).toEqual([false, false])
+  })
+
+  test('that are made once the scope is stopped run once, and watch nothing', async () => {
+    const scope = effectScope()
+    const { watchEffect } = scope.run(() => useWatchContext())!
+    scope.stop()
+    const source = ref(0)
+    const f = vi.fn(() => void source.value)
+    watchEffect(f)()
+    watchEffect(f)
+    source.value = 1
+    await nextTick()
+    expect(isWatched(source)).toBe(false)
+    expect(f).toHaveBeenCalledTimes(2)
   })
 })

@@ -326,7 +326,8 @@ public class IfThenElseTest {
     var no = check.execute(f, y, n);
 
     assertEquals("Yes", yes.asString());
-    assertWarning("MaybeGood", yes);
+    // the oldest first: "Good" was made before "Maybe", and "Bad" before "Maybe not"
+    assertWarning("GoodMaybe", yes);
     assertEquals("No", no.asString());
     assertWarning("BadMaybe not", no);
   }

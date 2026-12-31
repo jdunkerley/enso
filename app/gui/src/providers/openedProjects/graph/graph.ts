@@ -1910,13 +1910,25 @@ export function createGraphStore(
           const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
           // A saved height stays (a line re-indented out of a frame keeps it): only the place is
           // not carried across blocks.
-          const height = metadata?.get('position')?.h
+          const saved = metadata?.get('position')
+          const height = saved?.h
           metadata?.set('position', height != null ? { ...position, h: height } : position)
+          if (saved?.inFrame) db.framePlaces.replace(nodeId, saved, position)
         }
       }, 'local:autoLayout')
       layoutRules.edited()
     }),
   )
+
+  // A line that an undo brought back into its frame has its place there again (`framePlaces.ts`).
+  watch(db.framePlaces.toSave, (places) => {
+    if (places.size === 0) return
+    module.batchEdits(() => {
+      for (const [id, place] of places)
+        module.mutableNodeMetadata(db.idFromExternal(id))?.set('position', { ...place })
+    }, 'local:autoLayout')
+    places.clear()
+  })
 
   function unregisterNodeRect(id: NodeId) {
     nodeRects.delete(id)
