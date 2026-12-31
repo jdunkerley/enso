@@ -1205,12 +1205,18 @@ export function createGraphStore(
 
   /**
    * Save nodes' computed appearance in their metadata. This is derived data, so it is written off
-   * the undo stack.
+   * the undo stack. A saved size that an appearance does not have stays.
    */
   function setNodeCachedAppearances(appearances: ReadonlyMap<NodeId, CachedAppearance>) {
     module.batchEdits(() => {
       for (const [nodeId, appearance] of appearances) {
-        module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('cachedAppearance', appearance)
+        const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
+        const { bareSize, openSize } = metadata?.get('cachedAppearance') ?? {}
+        metadata?.set('cachedAppearance', {
+          ...(bareSize ? { bareSize } : {}),
+          ...(openSize ? { openSize } : {}),
+          ...appearance,
+        })
       }
     }, 'local:derivedMetadata')
   }
@@ -2231,6 +2237,7 @@ export function createGraphStore(
     setNodesDragged,
     frameBodyValuesHidden,
     frameSize: (hostId: NodeId) => frames.frameSize(hostId),
+    frameExtent: (hostId: NodeId) => frames.frameExtent(hostId),
     openFrames: frames.openFrames,
     frameSourceRects: frames.sourceRects,
     frameHostPortSources: frames.hostPortSources,

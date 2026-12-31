@@ -299,6 +299,15 @@ test('the write entry point of every widget edit goes to the port, for a body no
   expect(ast.code()).toBe(before)
 })
 
+test('a new cached appearance keeps the saved sizes', () => {
+  const { store, nodeId, mod } = setup()
+  const metadata = mod.get(store.db.idFromExternal(nodeId('rate'))!).mutableNodeMetadata()
+  const bareSize = { width: 160, height: 32 }
+  metadata.set('cachedAppearance', { color: '#4a7fb0', icon: 'table', bareSize })
+  store.setNodeCachedAppearances(new Map([[nodeId('rate'), { icon: 'x' }]]))
+  expect(metadata.get('cachedAppearance')).toEqual({ icon: 'x', bareSize })
+})
+
 test('a body node gets a cached appearance and can be the edited node', () => {
   const ctx = setup()
   const appearance = { icon: 'x' } as never

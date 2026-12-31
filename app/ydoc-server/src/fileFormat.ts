@@ -1,5 +1,5 @@
 import * as json from 'lib0/json'
-import { MAX_CONTACT_GAP } from 'ydoc-shared/ast'
+import { MAX_CACHED_SIDE, MAX_CONTACT_GAP } from 'ydoc-shared/ast'
 import { z } from 'zod'
 
 type Vector = z.infer<typeof vector>
@@ -25,10 +25,23 @@ const visualizationMetadata = z
   })
   .passthrough()
 
-const cachedAppearance = z.object({
-  color: z.string().max(64).optional(),
-  icon: z.string().max(64).optional(),
-})
+const cachedSide = z.number().int().positive().max(MAX_CACHED_SIDE)
+/** A size in a cached appearance, as the file holds it. */
+export const cachedSize = z.object({ width: cachedSide, height: cachedSide })
+
+/** A malformed part of a cache drops only itself. */
+function cached<T extends z.ZodTypeAny>(part: T) {
+  return part.optional().catch(() => undefined)
+}
+
+const cachedAppearance = z
+  .object({
+    color: cached(z.string().max(64)),
+    icon: cached(z.string().max(64)),
+    bareSize: cached(cachedSize),
+    openSize: cached(cachedSize),
+  })
+  .transform((parts) => (Object.values(parts).some((part) => part != null) ? parts : undefined))
 
 const displaced = z.object({
   home: vector,

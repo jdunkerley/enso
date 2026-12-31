@@ -6,18 +6,12 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
 import { CommandError, runCommand } from '../../childProcess/runCommand.js'
-import { renameWithRetry } from '../../localMetadata/jsonFile.js'
 import { runGit } from '../git.js'
 import type { LocalVersioning } from '../index.js'
 import { ignoresCaseIn, versioningFor, withTempRepo, writeFiles } from './testRepo.js'
 
 // Real git processes, as in `localVersioning.test.ts`.
 vi.setConfig({ testTimeout: 30_000 })
-
-vi.mock('../../localMetadata/jsonFile.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../localMetadata/jsonFile.js')>()
-  return { ...actual, renameWithRetry: vi.fn(actual.renameWithRetry) }
-})
 
 vi.mock('../git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git.js')>()
@@ -224,17 +218,13 @@ describe('a commit made through a temporary index', () => {
     })
   })
 
-  // A move out holds git's lock on the index, so nothing that takes it can commit meanwhile.
-  test('never undoes a commit made without the index while a move out is recorded', async () => {
+  test('never undoes a commit made while a move out is recorded', async () => {
     await withRepo(async (root, versioning, a) => {
       await save(versioning, a)
       const outside = path.join(path.dirname(root), 'A')
       await fs.rename(a, outside)
-      const commitTree = async () => {
-        const id = await git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'by hand')
-        await git(root, 'update-ref', 'HEAD', id)
-      }
-      await meanwhile(commits, commitTree, async () => {
+      const commitByHand = () => git(root, 'commit', '--allow-empty', '-q', '-m', 'by hand')
+      await meanwhile(commits, commitByHand, async () => {
         expect(await versioning.commitMove(a, outside, 'Moved')).toBeTruthy()
       })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('by hand')
@@ -389,11 +379,48 @@ describe('a move out of the repository', () => {
       await save(versioning, a)
       const outside = path.join(path.dirname(root), 'A')
       await fs.rename(a, outside)
-      vi.mocked(renameWithRetry).mockRejectedValueOnce(new Error('held open'))
-      expect(await versioning.commitMove(a, outside, 'Moved')).toMatch(/was recorded.*held open/)
+      const takenMeanwhile = () => fs.writeFile(path.join(root, '.git', 'index.lock'), '')
+      const movesHead = (args: readonly string[]) => args.includes('update-ref')
+      await meanwhile(movesHead, takenMeanwhile, async () => {
+        expect(await versioning.commitMove(a, outside, 'Moved')).toMatch(
+          /was recorded.*index\.lock/s,
+        )
+      })
       expect(await git(root, 'log', '-1', '--format=%s')).toBe('Moved A out of the repository')
-      await expect(fs.access(path.join(root, '.git', 'index.lock'))).rejects.toBeDefined()
     })
+  })
+
+  test('cut off at any step leaves a repository that saves', { timeout: 300_000 }, async () => {
+    const real = vi.mocked(runGit).getMockImplementation()!
+    let ended = true
+    for (let step = 1; ended; step++) {
+      await withRepo(async (root, versioning, a) => {
+        await save(versioning, a)
+        const outside = path.join(path.dirname(root), 'A')
+        await fs.rename(a, outside)
+        const copy = path.join(path.dirname(root), 'ended')
+        let calls = 0
+        ended = false
+        vi.mocked(runGit).mockImplementation(async (cwd, args, options) => {
+          if (++calls !== step) return real(cwd, args, options)
+          // The repository as it stands if the app ends here.
+          ended = true
+          await fs.cp(root, copy, { recursive: true, preserveTimestamps: true })
+          throw new CommandError('git', 1, '', 'the app ended')
+        })
+        try {
+          await versioning.commitMove(a, outside, 'Moved')
+        } finally {
+          vi.mocked(runGit).mockImplementation(real)
+        }
+        if (!ended) return
+        // The copy is another folder: it takes a consent of its own.
+        await versioning.enable(copy)
+        const b = path.join(copy, 'B')
+        await writeFiles(b, { 'new.txt': 'new' })
+        expect(await save(versioning, b)).toBeTruthy()
+      })
+    }
   })
 
   test('leaves a deletion elsewhere in a squashed commit a version of the root project', async () => {

@@ -202,7 +202,24 @@ export interface CachedAppearance {
   color?: string
   /** An icon name. */
   icon?: string
+  /**
+   * The size of the node with nothing open on it, in whole scene px, for the layout of the graph
+   * until the node is measured. Nothing writes this or `openSize` yet
+   * (`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`).
+   */
+  bareSize?: CachedSize
+  /** The size of the node with what is open on it: its visualization, its function frame. */
+  openSize?: CachedSize
 }
+
+export interface CachedSize {
+  readonly width: number
+  readonly height: number
+}
+
+/** The largest width or height a {@link CachedSize} is read with: a larger one is malformed. */
+export const MAX_CACHED_SIDE = 20000
+
 /**
  * Where a node was before a neighbour's size change pushed it, and what is pushing it. See
  * `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
