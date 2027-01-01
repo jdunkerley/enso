@@ -60,10 +60,6 @@
   Connections can be made between the components of a frame, from its
   parameters, and from components outside it; a value from inside a frame cannot
   be connected to a component outside it.][997]
-- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
-  which column of numbers, dates or times it plots along the bottom.][1224]
-- [In a narrow visualization, the toolbar buttons and pickers that do not fit
-  are in a menu at its end, rather than cut off.][1244]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
@@ -119,11 +115,15 @@
   of that call's other arguments, and a call inside another call's argument is
   outlined with its own ＋. Every argument now shows its name, even when its
   value is given by position][850]
+- [In a narrow visualization, the toolbar buttons and pickers that do not fit
+  are in a menu at its end, rather than cut off.][1244]
 - [The JSON and tree view can be used from the keyboard: Tab enters it, the
   arrow keys move between entries and open or close branches, Enter adds a
   component for the entry (Shift+Enter for every entry beside it), and the
   context-menu key or Shift+F10 opens the entry's menu, which the arrow keys and
   Escape drive too.][822]
+- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [The SQL Query view colours keywords, strings, numbers and comments.][840]
 - [The Component Browser's AI prompt and AI nodes are removed, with the local
   `claude` agent behind them. AI agents work with the IDE through its MCP server
@@ -768,8 +768,6 @@
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
-[1224]: https://github.com/jdunkerley/enso/pull/1224
-[1244]: https://github.com/jdunkerley/enso/pull/1244
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941
@@ -788,7 +786,9 @@
 [891]: https://github.com/jdunkerley/enso/pull/891
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
+[1244]: https://github.com/jdunkerley/enso/pull/1244
 [840]: https://github.com/jdunkerley/enso/pull/840
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [841]: https://github.com/jdunkerley/enso/pull/841
 [844]: https://github.com/jdunkerley/enso/pull/844
 [850]: https://github.com/jdunkerley/enso/pull/850
