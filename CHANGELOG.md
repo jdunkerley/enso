@@ -646,6 +646,8 @@
 
 #### Enso Standard Library
 
+- [`REGEXP` works in your own SQL on a SQLite database][1314]:
+  `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -809,6 +811,7 @@
   now has a real bar-chart icon rather than falling back to the logo too.
 
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307

@@ -22,8 +22,8 @@ Each subdir mirrors a standard-library module name.
   and the Apache POI libraries.
 - `yxdb/` — `Standard.YXDB`. `YXDBReader` (`org.enso.yxdb`) and the `yxdb-java`
   library.
-- `sqlite/` — `Standard.SQLite`. Packaging only: the `sqlite-jdbc` driver and
-  its native library.
+- `sqlite/` — `Standard.SQLite`. Enso's own functions for SQL
+  (`org.enso.sqlite`), and the `sqlite-jdbc` driver with its native library.
 - `aws/`, `google/`, `microsoft/`, `snowflake/`, `tableau/`, `duckdb/`, `saas/`
   — SDK integrations.
 - `image/` — OpenCV-backed image helpers (pair with `lib/java/opencv-wrapper`).
