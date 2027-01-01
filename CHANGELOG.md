@@ -647,11 +647,11 @@
 #### Enso Standard Library
 
 - [A table in memory has `limit`, as a database table does, so a workflow with
-  it runs on both.][NNNN]
+  it runs on both.][1322]
 - [`add_group_number ..Equal_Count` makes the number of groups you ask for in
   memory too, their sizes differing by at most one, the larger first, as
   databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
-  groups of 3. Existing workflows can get other group numbers.][NNNN]
+  groups of 3. Existing workflows can get other group numbers.][1322]
 - [`REGEXP` works in your own SQL on a SQLite database][1314]:
   `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
@@ -817,7 +817,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1322]: https://github.com/jdunkerley/enso/pull/1322
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
