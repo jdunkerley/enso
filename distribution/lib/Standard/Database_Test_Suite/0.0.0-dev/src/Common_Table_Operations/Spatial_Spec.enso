@@ -186,7 +186,7 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
 
         group_builder.specify "geometry columns go into another table, and through a union" <|
             places = boxes.select_columns ["g"]
-            copied = places.select_into_database_table setup.default_connection.get primary_key=[] temporary=True
+            copied = places.select_into_database_table setup.default_connection.get "spatial_copied" primary_key=[] temporary=True
             copied.at "g" . value_type . should_equal Value_Type.Geometry
             values (copied.st_to_wkt "g" "x") "x" . should_equal [box]
             (places.union places) . at "g" . value_type . should_equal Value_Type.Geometry
