@@ -8,6 +8,7 @@ import project.DuckDB_In_Memory_Spec
 import project.DuckDB_Parquet_Spec
 import project.DuckDB_Spatial_Spec
 import project.DuckDB_Spec
+import project.DuckDB_Version_Spec
 import project.DuckDB_Widgets_Spec
 
 main filter=Nothing =
@@ -18,6 +19,7 @@ main filter=Nothing =
         DuckDB_Parquet_Spec.add_specs suite_builder
         DuckDB_Spatial_Spec.add_specs suite_builder
         DuckDB_Spec.add_specs suite_builder
+        DuckDB_Version_Spec.add_specs suite_builder
         DuckDB_Widgets_Spec.add_specs suite_builder
 
     suite.run_with_filter filter
