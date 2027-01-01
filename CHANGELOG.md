@@ -33,6 +33,8 @@
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [A type name that does not fit in a visualization's toolbar is no longer cut
+  short: it is hidden, and shown when the pointer is over its place.][1225]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -728,6 +730,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
+[1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { Score, defineWidget, widgetProps } from '$/providers/openedProjects/widgetRegistry'
@@ -30,6 +31,12 @@ function create() {
       directInteraction: true,
     }),
   )
+}
+
+function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  return create()
 }
 </script>
 
@@ -68,8 +75,8 @@ export const widgetDefinition = defineWidget(
     type="button"
     data-testid="frame-create"
     aria-label="Create the function"
-    @pointerdown.stop
-    @click.stop="create"
+    @pointerdown="keepPressUnlessNodeClick"
+    @click="onClick"
   >
     <!-- Drawn, not a "+" glyph: a glyph sits where its font's metrics put it, off-centre in some. -->
     <svg class="plus" viewBox="0 0 10 10" aria-hidden="true">
