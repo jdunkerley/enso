@@ -1267,7 +1267,7 @@ type Decimal
 
        ```
              Decimal.new "123456789.87654" . format format="#,###.##"
-             # => 123,456,789.88"
+             # => "123,456,789.88"
        ```
     @format make_number_format_selector
     format : Text -> Locale -> Text

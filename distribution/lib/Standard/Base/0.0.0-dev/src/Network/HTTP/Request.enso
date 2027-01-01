@@ -189,8 +189,9 @@ type Request
 
        ```
              import Standard.Base.Network.HTTP.Request.Request
+             import Standard.Base.Network.URI.URI
 
-             example_with_header = Request.delete.with_header "Foo" "bar"
+             example_with_header = Request.delete (URI.parse "http://example.com") . with_header "Foo" "bar"
        ```
     with_header : Text -> Text -> Request
     with_header self key val =
@@ -218,8 +219,9 @@ type Request
 
        ```
              import Standard.Base.Network.HTTP.Request.Request
+             import Standard.Base.Network.URI.URI
 
-             example_with_headers = Request.delete.with_headers []
+             example_with_headers = Request.delete (URI.parse "http://example.com") . with_headers []
        ```
     with_headers : Vector Header -> Request
     with_headers self new_headers =

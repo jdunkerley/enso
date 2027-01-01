@@ -33,6 +33,7 @@ export {
   memberSegment,
   type ApiPathEntry,
 } from 'enso-common/src/docsSite/apiPath'
+export * as Ast from 'ydoc-shared/ast'
 export { ensoMarkdownParser } from 'ydoc-shared/ast/ensoMarkdown'
 export { prerenderMarkdown } from 'ydoc-shared/ast/prerenderMarkdown'
 export type {

@@ -1,15 +1,24 @@
 // @vitest-environment node
 import { expect, test } from 'vitest'
 import type { CatalogueEntry } from './catalogue'
+import type { ExampleException } from './exampleExceptions'
 import {
   compare,
   compileErrors,
   END_MARKER,
+  exampleModule,
+  findings,
   generateProject,
+  libraryExamples,
+  PANIC_MARKER,
   parseOutput,
-  resultExamples,
+  publicTypeNames,
+  sideEffects,
+  splitExample,
   START_MARKER,
+  VALUE_MARKER,
   type Example,
+  type Printed,
 } from './examples'
 import { buildModel } from './model'
 
@@ -26,28 +35,28 @@ const DOC = [
   '# → 2020-12-30',
   '```',
   '',
-  '### No result stated',
+  '### A comparison',
   '```',
-  'date = Date.new 2020 12 23',
+  '(Date.new 2020 12 23).add_days 1 == Date.new 2020 12 24',
   '```',
+  'Returns a Table',
   '',
-  '### A bare expression',
-  '```',
-  '(Date.new 2020 12 23).add_days 1',
-  '# → 2020-12-24',
-  '```',
+  '    | a | b |',
+  '    |---|---|',
+  '    | 1 | _Nothing_ |',
 ].join('\n')
 
-function modelOf(documentation: string, module = DATE) {
+function modelOf(documentation: string, library = 'Standard.Base') {
   const entries = [
-    { type: 'module', module: 'Standard.Base.Main', reexports: [] },
+    { type: 'module', module: `${library}.Main`, reexports: [] },
+    { type: 'type', module: DATE, name: 'Date', params: [], documentation: '', reexports: [] },
     {
       type: 'method',
-      module,
+      module: DATE,
       name: 'add_days',
       arguments: [],
-      selfType: `${module}.Date`,
-      returnType: `${module}.Date`,
+      selfType: `${DATE}.Date`,
+      returnType: `${DATE}.Date`,
       isStatic: false,
       documentation,
       annotations: [],
@@ -56,12 +65,12 @@ function modelOf(documentation: string, module = DATE) {
   ] as CatalogueEntry[]
   return buildModel([
     {
-      name: 'Standard.Base',
+      name: library,
       dir: '',
       groups: [],
       catalogue: {
         format: 1,
-        library: 'Standard.Base',
+        library,
         version: '0.0.0-dev',
         engineVersion: '0.0.0-dev',
         sourceHash: 'test',
@@ -71,78 +80,219 @@ function modelOf(documentation: string, module = DATE) {
   ])
 }
 
-const example = (expected: string): Example => ({
-  page: 'Date.add_days',
-  library: 'Standard.Base',
-  module: DATE,
-  n: 1,
-  statements: ['date = Date.new 2020 12 23'],
-  value: 'date',
-  expected,
+const examples = () => libraryExamples(modelOf(DOC))
+
+test('every example of a function of the checked libraries, numbered and with its table', () => {
+  expect(examples().map((e) => [e.id, e.n, e.table])).toEqual([
+    [`${DATE}.Date.add_days 1`, 1, undefined],
+    [
+      `${DATE}.Date.add_days 2`,
+      2,
+      [
+        ['a', 'b'],
+        ['1', '_Nothing_'],
+      ],
+    ],
+  ])
+  expect(libraryExamples(modelOf(DOC, 'Standard.Other'))).toEqual([])
 })
 
-test('the examples that state a result, numbered as the style check numbers them', () => {
-  const { examples, unstated } = resultExamples(modelOf(DOC))
-  expect(unstated).toEqual(['Date.add_days example 2'])
-  expect(examples.map((e) => [e.n, e.statements, e.value, e.expected])).toEqual([
-    [1, ['date = Date.new 2020 12 23', 'later = date.add_days 7'], 'later', '2020-12-30'],
-    [3, ['(Date.new 2020 12 23).add_days 1'], undefined, '2020-12-24'],
+test('an example is taken apart statement by statement', () => {
+  const parts = splitExample(
+    [
+      '     import Standard.Examples',
+      '     Number.from (that:Complex) = that.re',
+      '     double x = x * 2',
+      '     a = double 1',
+      '     # → 2',
+      '     double a == 4',
+      '     [1].map x->',
+      '         x % 2 == 0',
+      '     # => [False]',
+    ].join('\n'),
+  )
+  expect(parts.imports).toEqual(['import Standard.Examples'])
+  expect(parts.definitions).toEqual(['Number.from (that:Complex) = that.re', ''])
+  expect(parts.body).toEqual([
+    'double x = x * 2',
+    'a = double 1',
+    'docs_value_1 = double a == 4',
+    'docs_value_2 =',
+    '    [1].map x->',
+    '        x % 2 == 0',
+  ])
+  expect(parts.value).toBe('docs_value_2')
+  expect(parts.claims).toEqual([
+    { name: 'a', kind: 'result', text: '2' },
+    { name: 'docs_value_1', kind: 'comparison', text: 'double a == 4' },
+    { name: 'docs_value_2', kind: 'result', text: '[False]' },
   ])
 })
 
-test('only the given modules are checked', () => {
-  expect(resultExamples(modelOf(DOC, 'Standard.Base.Data.Other')).examples).toEqual([])
+test('a name given to an indented block is a value, and a function is not', () => {
+  expect(splitExample('total =\n    a = 1\n    a + 1').value).toBe('total')
+  expect(splitExample('double x =\n    x * 2').value).toBeUndefined()
 })
 
-test('the project returns each example’s last binding and maps lines to examples', () => {
-  const project = generateProject(resultExamples(modelOf(DOC)).examples)
-  expect(project.main).toContain(
-    'docs_example_0 =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    later\n',
+test('a module imports what pasting the example would, and returns its value and claims', () => {
+  const model = modelOf(DOC)
+  const [example] = libraryExamples(model)
+  const module = exampleModule(example!, publicTypeNames(model))
+  expect(module).toContain(`import ${DATE}.Date\n`)
+  expect(module).toContain(
+    'run_example =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    [later, later]\n',
   )
-  expect(project.main).toContain('docs_example_1 =\n    (Date.new 2020 12 23).add_days 1\n')
-  expect(project.main).toContain('    docs_check_run 1 docs_example_1')
-  const lines = project.main.split('\n')
-  expect(lines[project.lines[1]!.from - 1]).toBe('docs_example_1 =')
 })
 
-test('output between markers, with escaped newlines restored', () => {
+test('the project compiles every example and runs those asked for', () => {
+  const all = new Map(examples().entries())
+  const { files } = generateProject(all, [1])
+  expect([...files.keys()]).toEqual(['Docs_Example_0.enso', 'Docs_Example_1.enso', 'Main.enso'])
+  expect(files.get('Main.enso')).toContain('import project.Docs_Example_0\n')
+  expect(files.get('Main.enso')).toContain(
+    'main =\n    docs_check_run 1 True Docs_Example_1.run_example\n',
+  )
+})
+
+test('output between markers: the forms of each value, or a panic', () => {
   const stdout = [
     'a warning',
     `${START_MARKER} 0`,
-    '2020-12-30',
-    `${END_MARKER}`,
+    VALUE_MARKER,
+    'first\\nsecond \\\\ third',
+    VALUE_MARKER,
+    'True',
+    END_MARKER,
     `${START_MARKER} 1`,
-    'first\\nsecond',
-    `${END_MARKER}`,
+    `${PANIC_MARKER} boom`,
+    END_MARKER,
+    `${START_MARKER} 2`,
   ].join('\r\n')
   expect(parseOutput(stdout)).toEqual(
-    new Map([
-      [0, ['2020-12-30']],
-      [1, ['first\nsecond']],
+    new Map<number, Printed>([
+      [0, { values: [['first\nsecond \\ third'], ['True']], ended: true }],
+      [1, { values: [], panic: 'boom', ended: true }],
+      [2, { values: [], ended: false }],
     ]),
   )
 })
 
-test('compile errors are attributed to the example they are in', () => {
-  const project = generateProject(resultExamples(modelOf(DOC)).examples)
-  const line = project.lines[1]!.from + 1
-  const output = `C:\\tmp\\Docs_Examples\\src\\Main.enso:${line}:5: error: The name \`x\` could not be found.`
-  expect(compileErrors(output, project)).toEqual(new Map([[1, 'The name `x` could not be found.']]))
+test('compile errors are attributed to the module they are in', () => {
+  const output = [
+    '/tmp/Docs_Examples/src/Docs_Example_7.enso:3:5: error: The name `x` could not be found.',
+    'C:\\tmp\\src\\Docs_Example_9.enso:[8:1-9:29]: error: Redefining atoms.',
+  ].join('\n')
+  expect(compileErrors(output)).toEqual(
+    new Map([
+      [7, 'The name `x` could not be found.'],
+      [9, 'Redefining atoms.'],
+    ]),
+  )
 })
 
-test('comparison', () => {
-  expect(compare(example('11M 8D'), ['(Period.Value P11M8D)', '11M 8D'])).toEqual({
+const example = (parts: Partial<Example>): Example => ({
+  id: 'M.f 1',
+  library: 'Standard.Base',
+  n: 1,
+  code: '',
+  table: undefined,
+  imports: [],
+  definitions: [],
+  body: [],
+  value: 'x',
+  claims: [],
+  ...parts,
+})
+
+const printed = (...values: string[][]): Printed => ({ values, ended: true })
+
+const stating = (text: string) => example({ claims: [{ name: 'x', kind: 'result', text }] })
+
+test('a stated result matches any form of the value, and any way of writing a number', () => {
+  expect(compare(stating('11M 8D'), printed(['x'], ['(P)', '11M 8D']))).toEqual({ kind: 'match' })
+  expect(compare(stating('123456789.5'), printed(['x'], ['1.234567895E8']))).toEqual({
     kind: 'match',
   })
-  expect(compare(example('Period.Value P11M8D'), ['(Period.Value P11M8D)', '11M 8D'])).toEqual({
-    kind: 'mismatch',
-    got: ['(Period.Value P11M8D)', '11M 8D'],
+  expect(compare(stating('Decimal.new "30.60"'), printed(['x'], ['30.6']))).toEqual({
+    kind: 'match',
   })
-  expect(compare(example('e.g. 2026-11-15'), ['2026-12-05'])).toEqual({ kind: 'illustrative' })
-  expect(compare(example('e.g. 2026-11-15'), ['Error: bad'])).toEqual({
+  expect(compare(stating('13'), printed(['x'], ['-13']))).toEqual({
+    kind: 'differs',
+    message: 'states "13", gives "-13"',
+  })
+})
+
+test('a comparison has to be true, and a table as stated', () => {
+  const claim = example({ claims: [{ name: 'x', kind: 'comparison', text: 'a == b' }] })
+  expect(compare(claim, printed(['True'], ['True']))).toEqual({ kind: 'match' })
+  expect(compare(claim, printed(['False'], ['False']))).toEqual({
+    kind: 'differs',
+    message: '`a == b` is False',
+  })
+  const table = example({
+    table: [
+      ['a', 'b'],
+      ['1', '_Nothing_'],
+      ['true', '""'],
+    ],
+  })
+  expect(compare(table, printed(['TABLE a\tb\n1\tNothing\nTrue\t']))).toEqual({ kind: 'match' })
+  expect(compare(table, printed(['TABLE a\n1'])).kind).toBe('differs')
+})
+
+test('a panic, an unstated error and an example that never ended fail', () => {
+  expect(compare(example({}), { values: [], panic: 'boom', ended: true })).toEqual({
     kind: 'failed',
-    reason: 'Error: bad',
+    message: 'boom',
   })
-  expect(compare(example('1'), ['Panic: x'])).toEqual({ kind: 'failed', reason: 'Panic: x' })
-  expect(compare(example('1'), undefined).kind).toBe('failed')
+  expect(compare(example({}), printed(['Error: bad', 'Bad']))).toEqual({
+    kind: 'failed',
+    message: 'Error: bad',
+  })
+  expect(compare(stating('Bad'), printed(['Error: bad', 'Bad'], ['Error: bad', 'Bad']))).toEqual({
+    kind: 'match',
+  })
+  expect(compare(stating('e.g. 1'), printed(['Error: bad'], ['Error: bad'])).kind).toBe('failed')
+  expect(compare(example({}), { values: [], ended: false }).kind).toBe('failed')
+  expect(compare(example({}), undefined).kind).toBe('failed')
+})
+
+const entry = (parts: Partial<ExampleException>): ExampleException => ({
+  example: 'M.f 1',
+  reason: 'because',
+  ...parts,
+})
+
+const failed = { kind: 'failed', message: 'The name `table` could not be found.' } as const
+const match = { kind: 'match' } as const
+
+test('a failure needs an entry, and an entry has to be needed', () => {
+  const messages = (...args: Parameters<typeof findings>) => findings(...args).map((f) => f.message)
+  const ran = (outcome: typeof failed | typeof match) => [{ example: example({}), outcome }]
+  expect(messages(ran(failed), [])).toEqual([failed.message])
+  expect(messages(ran(failed), [entry({ fails: 'name `table`' })])).toEqual([])
+  expect(messages(ran(failed), [entry({ fails: 'other' })])[0]).toContain('not as its entry says')
+  expect(messages(ran(match), [entry({ fails: 'x' })])).toEqual([
+    'no longer fails: remove its entry',
+  ])
+  expect(messages(ran(match), [entry({ differs: true })])).toEqual([
+    'now gives what it states: remove its entry',
+  ])
+  expect(messages([], [entry({ differs: true })])[0]).toContain('no such example')
+  expect(messages([], [entry({ differs: true })], false)).toEqual([])
+  expect(messages(ran(match), [entry({})])).toContain(
+    'its entry needs exactly one of notRun, fails and differs',
+  )
+})
+
+test('an example that reaches outside is not run, and needs an entry that says so', () => {
+  const writing = example({ body: ['x = table.write file # Data.fetch'] })
+  expect(sideEffects(writing)).toEqual(['files'])
+  const result = [{ example: writing, outcome: undefined }]
+  expect(findings(result, [])[0]?.message).toContain('reaches outside the process (files)')
+  expect(findings(result, [entry({ notRun: 'files' })])).toEqual([])
+  expect(findings(result, [entry({ notRun: 'network' })])[0]?.message).toContain('no longer fits')
+  expect(
+    findings([{ example: example({}), outcome: match }], [entry({ notRun: 'files' })])[0]?.message,
+  ).toContain('no longer needed')
 })
