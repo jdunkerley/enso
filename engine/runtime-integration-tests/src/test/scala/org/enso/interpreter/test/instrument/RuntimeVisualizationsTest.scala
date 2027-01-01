@@ -52,9 +52,13 @@ class RuntimeVisualizationsTest
     private val interruptedLatch                          = new CountDownLatch(1)
 
     /** Holds the next `ExecutionComplete`, or the next response `at`
-      * accepts.
+      * accepts. A gate holds once: its latches stay counted down.
       */
     def arm(at: Api.Response => Boolean = isExecutionComplete): Unit = {
+      require(
+        reachedLatch.getCount > 0,
+        "This gate has held a response already"
+      )
       holdAt = at
       armed  = true
     }
@@ -6867,26 +6871,27 @@ class RuntimeVisualizationsTest
     )
     receiveUntilQuiet(context, 5)
 
-    context.executionGate.arm()
-    context.send(
-      Api.Request(
-        UUID.randomUUID(),
-        Api.RecomputeContextRequest(contextId, None, None, Seq())
-      )
-    )
-    context.executionGate.awaitReached() shouldBe true
     val visualizationId = UUID.randomUUID()
-    val popped =
-      try {
-        attachOneshot(
-          context,
-          contextId,
-          visualizationId,
-          context.Main.idFooZ,
-          isSix
+    var popped          = List.empty[Api.Response]
+    // the recompute's run is held and then finds its frame gone, which leaves
+    // the answer to the run that the pop asks for
+    holdingTheNextRunAtItsStart {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(contextId, None, None, Seq())
         )
-        sendAndAwaitResponse(context, Api.PopContextRequest(contextId))
-      } finally context.executionGate.release()
+      )
+    } {
+      attachOneshot(
+        context,
+        contextId,
+        visualizationId,
+        context.Main.idFooZ,
+        isSix
+      )
+      popped = sendAndAwaitResponse(context, Api.PopContextRequest(contextId))
+    }
 
     val responses = popped ++ receiveUntilQuiet(context, 5)
     oneShotAnswers(responses, visualizationId) shouldEqual Seq(

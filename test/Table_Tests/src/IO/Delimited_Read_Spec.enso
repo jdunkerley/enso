@@ -446,7 +446,7 @@ add_specs suite_builder =
             path.read (Delimited_Format.Delimited "," headers=False . with_quotes quote='abc') pb . should_fail_with Illegal_Argument
             path.read (Delimited_Format.Delimited "," headers=False . with_quotes quote='🚧') pb . should_fail_with Illegal_Argument
             path.read (Delimited_Format.Delimited "," headers=False . with_quotes quote_escape='//') pb . should_fail_with Illegal_Argument
-            path.read (..Delimited 'a\u{301}' headers=False) pb . should_fail_with Illegal_Argument
+            path.read (..Delimited '|"' headers=False) pb . should_fail_with Illegal_Argument
 
         group_builder.specify "should correctly guess column types" <|
             t = (enso_project.data / "data_small.csv") . read (..Delimited "," headers=True)

@@ -36,7 +36,7 @@ type Random
        ```
              import Standard.Base.Random.Random
 
-             rng = Random.oew_generator 42
+             rng = Random.new_generator 42
              i = rng.integer 0 10
        ```
     new_generator : Integer | Nothing -> Random_Generator

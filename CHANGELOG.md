@@ -36,6 +36,9 @@
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [Choosing another option in a dropdown keeps the arguments the new option also
+  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
+  value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - ["Write All" and a component's "Write" now write what the graph shows, also
@@ -121,11 +124,15 @@
   of that call's other arguments, and a call inside another call's argument is
   outlined with its own ＋. Every argument now shows its name, even when its
   value is given by position][850]
+- [In a narrow visualization, the toolbar buttons and pickers that do not fit
+  are in a menu at its end, rather than cut off.][1244]
 - [The JSON and tree view can be used from the keyboard: Tab enters it, the
   arrow keys move between entries and open or close branches, Enter adds a
   component for the entry (Shift+Enter for every entry beside it), and the
   context-menu key or Shift+F10 opens the entry's menu, which the arrow keys and
   Escape drive too.][822]
+- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [The SQL Query view colours keywords, strings, numbers and comments.][840]
 - [The Component Browser's AI prompt and AI nodes are removed, with the local
   `claude` agent behind them. AI agents work with the IDE through its MCP server
@@ -665,6 +672,8 @@
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
   values have no common type, such as numbers and text, to text and warn, as
   `union` does, instead of making a `Mixed` column.][1212]
+- [Delimited files can be read and written with a delimiter longer than one
+  character][1249], such as `..Delimited "||"`.
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -781,6 +790,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
+[1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
@@ -796,6 +806,7 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
+[1222]: https://github.com/jdunkerley/enso/pull/1222
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
@@ -819,7 +830,9 @@
 [891]: https://github.com/jdunkerley/enso/pull/891
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
+[1244]: https://github.com/jdunkerley/enso/pull/1244
 [840]: https://github.com/jdunkerley/enso/pull/840
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [841]: https://github.com/jdunkerley/enso/pull/841
 [844]: https://github.com/jdunkerley/enso/pull/844
 [850]: https://github.com/jdunkerley/enso/pull/850

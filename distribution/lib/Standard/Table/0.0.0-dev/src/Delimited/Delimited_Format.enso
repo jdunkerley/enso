@@ -44,8 +44,11 @@ type Delimited_Format
          error is raised.
 
        ## Arguments
-        - `delimiter`: The delimiter character to split the file into columns. An
-          `Illegal_Argument` error is returned if this is an empty string.
+        - `delimiter`: The text that splits each line into columns, of one or
+          more characters, such as `,` or `||`. Writing with an empty string is
+          an `Illegal_Argument` error. So is, for a delimiter longer than one
+          character, one holding the quote, the quote escape or the comment
+          character or a line end.
         - `encoding`: The encoding to use when reading the file.
         - `skip_rows`: The number of rows to skip from the top of the file.
         - `row_limit`: The maximum number of rows to read from the file. This
