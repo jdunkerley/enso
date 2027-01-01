@@ -49,6 +49,7 @@
 - make_runtime_error_op arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - redshift -> Standard.Base.Any.Any
 - redshift_dialect_name -> Standard.Base.Any.Any
+- regex_match -> Standard.Base.Any.Any
 - sinh -> Standard.Base.Any.Any
 - supported_replace_params -> Standard.Base.Any.Any
 - tanh -> Standard.Base.Any.Any

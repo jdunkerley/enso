@@ -57,6 +57,43 @@ add_specs suite_builder =
             table.row_count . should_equal 12
             table.at "payload" . to_vector . should_equal json_connection.expected
 
+    suite_builder.group "[DuckDB] Mode" group_builder->
+        connection = Database.connect DuckDB.In_Memory
+        group_builder.teardown connection.close
+
+        group_builder.specify "should give the smallest of equally common values, each time" <|
+            # Large enough for several threads; each of the 1,000 values occurs 1,000 times.
+            connection.execute_update "CREATE TABLE big AS SELECT (range * 7919 + 320) % 1000 AS x FROM range(1000000)"
+            0.up_to 5 . each _->
+                connection.query "big" . aggregate [] [..Mode "x" "m"] . at "m" . to_vector . should_equal [0]
+
+        group_builder.specify "should give the most common value, of each type" <|
+            mode values = connection.query (..Raw_SQL "SELECT * FROM (VALUES "+values+") t(x)") . aggregate [] [..Mode "x" "m"] . at "m" . to_vector . first
+            mode "(3), (5), (5), (2), (NULL), (NULL), (NULL)" . should_equal 5
+            mode "('b'), ('a'), ('b')" . should_equal "b"
+            mode "(DATE '2024-02-29'), (DATE '2024-02-29'), (DATE '2024-01-01')" . should_equal (Date.new 2024 2 29)
+            mode "('NaN'::DOUBLE), ('NaN'::DOUBLE), (4), (5)" . is_nan . should_be_true
+            mode "(NULL::INTEGER)" . should_equal Nothing
+
+    suite_builder.group "[DuckDB] parse" group_builder->
+        texts values = Table.new [["X", values]] . select_into_database_table (Database.connect DuckDB.In_Memory) "texts" primary_key=[] . at "X"
+
+        group_builder.specify "should read what the in-memory table reads" <|
+            check type values = Test.with_clue type.to_display_text+" " <|
+                texts values . parse type . to_vector . should_equal (Column.from_vector "X" values . parse type . to_vector)
+            check Value_Type.Integer ["12", "-7", "+5", "007", "1,234", "12,345,678", " 8 ", Nothing]
+            check Value_Type.Float ["12", "-7.5", "1,234.25", ".5", "Infinity", Nothing]
+            check Value_Type.Boolean ["True", "true", "FALSE", Nothing]
+            check Value_Type.Date ["2024-02-29", "1999-12-31", Nothing]
+
+        group_builder.specify "should not read what the in-memory table does not read" <|
+            check type values = values.each value-> Test.with_clue type.to_display_text+" "+value.pretty+" " <|
+                texts [value] . parse type . to_vector . should_fail_with SQL_Error
+            check Value_Type.Integer ["1.5", "0x1F", "1e3", "12,34", "1_000", "", "x"]
+            check Value_Type.Float ["0x1F", "1_000", "x"]
+            check Value_Type.Boolean ["t", "yes", "1", "tRue", "0"]
+            check Value_Type.Date ["2024-2-9", "2024-02-29 10:00", "2023-02-29", "today"]
+
     suite_builder.group "DuckDB_Parquet" group_builder->
         connect = Database.connect DuckDB.In_Memory
 

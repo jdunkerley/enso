@@ -16,6 +16,7 @@ import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.Traversal_Helpers
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 from project.Errors import Aggregation_Requires_Order
 
@@ -147,18 +148,20 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
     if normalized_group_by.is_empty && columns.is_empty then Missing_Argument.throw "columns" "Provide a value for either the `group_by` or `columns` arguments." else
         ## This is a fix for #10321 - if the source query contains an ORDER BY,
            we need to push it into a subquery to not interfere with aggregations.
-        base_table = if table.context.orders.not_empty then table.as_subquery else table
+        ordered_table = if table.context.orders.not_empty then table.as_subquery else table
 
-        validated = Aggregate_Column_Helper.prepare_aggregate_columns (base_table:Table).column_naming_helper normalized_group_by columns base_table error_on_missing_columns=error_on_missing_columns
+        validated = Aggregate_Column_Helper.prepare_aggregate_columns (ordered_table:Table).column_naming_helper normalized_group_by columns ordered_table error_on_missing_columns=error_on_missing_columns
 
-        key_columns = validated.key_columns
-        key_problems = key_columns.flat_map internal_column->
-            column = base_table.make_column internal_column
+        key_problems = (_key_columns validated.valid_columns).flat_map internal_column->
+            column = ordered_table.make_column internal_column
             case column.value_type.is_floating_point of
                 True -> [Floating_Point_Equality.Error column.name]
                 False -> []
-        on_problems.attach_problems_before validated.problems+key_problems <|
-            resolved_aggregates = validated.valid_columns
+        on_problems.attach_problems_before validated.problems+key_problems.distinct <|
+            with_plain_keys = _with_plain_keys ordered_table validated.valid_columns
+            base_table = with_plain_keys.first
+            resolved_aggregates = with_plain_keys.second
+            key_columns = _key_columns resolved_aggregates
             problem_builder = Problem_Builder.new
             result = build_aggregates base_table key_columns resolved_aggregates problem_builder
             new_ctx = result.first
@@ -178,6 +181,53 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
                         result = base_table.updated_context_and_columns new_ctx new_columns subquery=True
                         if validated.old_style.not then result else
                             Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
+
+## The columns to group by: the very ones that are selected, as an expression
+   resolved twice need not be equal to itself.
+private _key_columns (aggregates : Vector (Pair Text Aggregate_Column)) -> Vector =
+    aggregates.flat_map pair-> case pair.second of
+        Aggregate_Column.Group_By column _ -> [column:Internal_Column]
+        _ -> []
+
+## Gives the table and the aggregates back, such that each key is a column of
+   the table and has no constant in it.
+
+   A constant of a key is sent once for the selected column and once for the
+   `GROUP BY`, as two parameters, which a database does not know to be the same.
+   So what is computed is computed in a subquery, in columns with names of their
+   own, and grouped by name. The names of the result are in `aggregates`.
+private _with_plain_keys table:DB_Table (aggregates : Vector (Pair Text Aggregate_Column)) -> Pair =
+    table_columns = table.internal_columns
+    is_same a b = a.name == b.name && a.expression == b.expression
+    is_of_table column = table_columns.any (is_same column)
+    is_plain column = is_of_table column && (_has_constant column.expression . not)
+    if _key_columns aggregates . all is_plain then Pair.new table aggregates else
+        inputs = Vector.build builder->
+            remember column =
+                builder.append (column:Internal_Column)
+                column
+            aggregates.each pair-> map_column_inputs remember pair.second
+        renamer = (table:Table).column_naming_helper.create_unique_name_strategy
+        renamer.mark_used (table_columns.map .name)
+        computed = inputs.filter (c-> is_of_table c . not) . distinct on=.expression
+        helpers = computed.map c-> c.rename (renamer.make_unique "__enso_computed")
+        setup = table.context.as_subquery table.name [table_columns + helpers]
+        wrapped = DB_Table.new table.name table.connection setup.new_columns.first (SQL_IR_Source.for_subquery setup.subquery)
+        remap any_column =
+            column = any_column:Internal_Column
+            used = if is_of_table column then column else helpers.find (h-> h.expression == column.expression)
+            setup.remap_column used
+        remap_order column = wrapped.make_column (remap column)
+        Pair.new wrapped <| aggregates.map pair->
+            Pair.new pair.first (map_column_inputs remap pair.second remap_order)
+
+private _has_constant expression -> Boolean =
+    constants = Traversal_Helpers.traverse_and_accumulate _constant_of expression
+    constants.not_empty
+
+private _constant_of node = case node of
+    SQL_IR_Expression.Constant _ -> [node]
+    _ -> Nothing
 
 ## ---
    private: true
@@ -296,11 +346,12 @@ type Aggregate_With_Helper_Expressions
 ## ---
    private: true
    ---
-   Applies a mapping to column inputs of the aggregate.
-map_column_inputs f:Function aggregate_column:Aggregate_Column -> Aggregate_Column =
+   Applies a mapping to column inputs of the aggregate, and `order_f` to those
+   it is ordered by.
+map_column_inputs f:Function aggregate_column:Aggregate_Column order_f:Function=f -> Aggregate_Column =
     update_order_by order_by = if order_by.is_nothing then Nothing else
         order_by.map x-> case x of
-            Internal_Order_By_Column_Reference.Value c direction -> Internal_Order_By_Column_Reference.Value (f c) direction
+            Internal_Order_By_Column_Reference.Value c direction -> Internal_Order_By_Column_Reference.Value (order_f c) direction
 
     case aggregate_column of
         Aggregate_Column.Group_By c as -> Aggregate_Column.Group_By (f c) as
@@ -326,6 +377,11 @@ map_column_inputs f:Function aggregate_column:Aggregate_Column -> Aggregate_Colu
         Aggregate_Column.Minimum c as -> Aggregate_Column.Minimum (f c) as
         Aggregate_Column.Shortest c as -> Aggregate_Column.Shortest (f c) as
         Aggregate_Column.Longest c as -> Aggregate_Column.Longest (f c) as
+        Aggregate_Column.SQL function c as -> Aggregate_Column.SQL function ((c:Vector).map f) as
+        Aggregate_Column.ST_Union c as -> Aggregate_Column.ST_Union (f c) as
+        Aggregate_Column.ST_Intersection c as -> Aggregate_Column.ST_Intersection (f c) as
+        Aggregate_Column.ST_Extent c as -> Aggregate_Column.ST_Extent (f c) as
+        Aggregate_Column.Array_Agg c as ignore_nothing order_by -> Aggregate_Column.Array_Agg (f c) as ignore_nothing (update_order_by order_by)
 
 ## ---
    private: true

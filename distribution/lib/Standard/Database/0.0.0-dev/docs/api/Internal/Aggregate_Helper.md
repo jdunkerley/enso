@@ -9,5 +9,5 @@
 - is_non_empty_selector v:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_aggregate_column table:Standard.Base.Any.Any aggregate:Standard.Base.Any.Any as:Standard.Base.Any.Any dialect:Standard.Base.Any.Any infer_return_type:(Standard.Base.Data.Text.Text -> Standard.Base.Data.Vector.Vector -> Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression -> Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference) problem_builder:Standard.Base.Any.Any -> Standard.Database.Internal.IR.Internal_Column.Internal_Column
 - make_infer_return_type connection:Standard.Base.Any.Any context:Standard.Base.Any.Any -> Standard.Base.Any.Any
-- map_column_inputs f:Standard.Base.Function.Function aggregate_column:Standard.Table.Aggregate_Column.Aggregate_Column -> Standard.Table.Aggregate_Column.Aggregate_Column
+- map_column_inputs f:Standard.Base.Function.Function aggregate_column:Standard.Table.Aggregate_Column.Aggregate_Column order_f:Standard.Base.Function.Function= -> Standard.Table.Aggregate_Column.Aggregate_Column
 - throw_ordering_required op_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
