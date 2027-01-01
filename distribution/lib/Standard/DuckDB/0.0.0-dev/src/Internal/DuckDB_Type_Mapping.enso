@@ -114,12 +114,13 @@ type DuckDB_Type_Mapping
         Types.TIME_WITH_TIMEZONE -> Value_Type.Time
         Types.TIMESTAMP_WITH_TIMEZONE -> Value_Type.Date_Time True
         Types.TIMESTAMP -> Value_Type.Date_Time False
-        ## The driver says BLOB for a geometry without a coordinate system (1.5), and
+        ## The driver says BLOB for a geometry without a coordinate system, and
            OTHER for one that has one, such as `GEOMETRY('EPSG:4326')`.
         Types.BLOB -> if sql_type.name == "GEOMETRY" then Value_Type.Geometry else
             Value_Type.Binary Nothing False
         Types.BIT -> Value_Type.Binary Nothing False
-        _ -> if json_as_text.not || sql_type.name!="JSON" then _labelled_geometry_type sql_type else
+        # The type of an untyped NULL, which was INTEGER before DuckDB 2.0. The driver gives the quotes.
+        _ -> if sql_type.name == '"NULL"' then Value_Type.Null else if json_as_text.not || sql_type.name!="JSON" then _labelled_geometry_type sql_type else
             result = Value_Type.Char size=Nothing variable_length=True
             Warning.attach (Inexact_Type_Coercion.Warning (Value_Type.Unsupported_Data_Type sql_type.name sql_type) result) result
 
