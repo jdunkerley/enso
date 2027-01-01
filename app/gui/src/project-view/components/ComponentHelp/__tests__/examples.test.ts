@@ -1,4 +1,8 @@
-import { exampleCodeText, exampleToNodes } from '@/components/ComponentHelp/examples'
+import {
+  dedentFencedCode,
+  exampleCodeText,
+  exampleToNodes,
+} from '@/components/ComponentHelp/examples'
 import { expect, test } from 'vitest'
 
 const EXAMPLE = [
@@ -34,4 +38,14 @@ test('an example that does not parse, or is empty, gives no nodes', () => {
 
 test('the copied text has no blank lines around the code', () => {
   expect(exampleCodeText(`\n${EXAMPLE}\n\n`)).toBe(EXAMPLE)
+})
+
+test('code is shown and copied without the indentation its source gave it', () => {
+  const lines = (...all: string[]) => all.join('\n')
+  const doc = lines('```', '      f x =', '          x', '```', '', '    | a |')
+  expect(dedentFencedCode(doc)).toBe(lines('```', 'f x =', '    x', '```', '', '    | a |'))
+  expect(dedentFencedCode(lines('- one:', '', '  ```', '      x = 1', '  ```'))).toBe(
+    lines('- one:', '', '  ```', '  x = 1', '  ```'),
+  )
+  expect(exampleCodeText(lines('    x = 1', '    x + 1'))).toBe(lines('x = 1', 'x + 1'))
 })

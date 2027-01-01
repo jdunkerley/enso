@@ -292,6 +292,18 @@ test('a result names the type and any form of the value, or any way of writing a
   )
 })
 
+test('a text is the same value in either quotes, where it needs no escapes', () => {
+  // an actual backslash and n, as a printed vector of texts holds
+  const lines = String.raw`'b\nc'`
+  const pair = printed(['Vector', '[a, bc]', '[a, bc]', `['a', ${lines}]`])
+  for (const a of ['"a"', "'a'"])
+    expect(compare(stating('Vector', `[${a}, ${lines}]`), pair)).toEqual({ kind: 'match' })
+  expect(compare(stating('Vector', '["a", "b"]'), pair).kind).toBe('differs')
+  expect(compare(stating('Text', '"a"'), printed(['Text', '"a"', 'a', "'a'"]))).toEqual({
+    kind: 'match',
+  })
+})
+
 test('a value that differs from run to run is compared by its type', () => {
   const today = example({
     result: { kind: 'value', type: 'Date', varies: true, value: ['2020-12-23'] },

@@ -221,14 +221,16 @@ How it works:
   ````
 
   - `Returns a Date`, `Returns an Integer`, …: the public type name and its
-    article. A `Text` value is written as code writes it (`'Hello'`), a table as
-    a Markdown table (at most about ten rows; shorten the input, not the result;
-    a `|` in a cell is `\|`). `Returns Nothing` stands alone.
+    article. A `Text` value is written as code writes it (`"Hello"`; single
+    quotes only where it needs their escapes, `'a b'`; the check takes either),
+    a table as a Markdown table (at most about ten rows; shorten the input, not
+    the result; a `|` in a cell is `\|`). `Returns Nothing` stands alone.
   - `Returns a Date, such as`: a value that differs from run to run (today,
     random, a path). It is run and only its type is compared.
   - `Returns an error`: then its message or its type's name. A thrown panic
     matches too.
-  - `Prints …` or `Writes …`: nothing to return; one line saying what it does.
+  - `Prints …` or `Writes …`: nothing to return; one line saying what it does,
+    with what is printed in backticks (``Prints `helloworld`.``).
   - The value may be left out where it tells a reader nothing (an image) or
     cannot be known (an example that reaches the network).
 
@@ -241,9 +243,9 @@ How it works:
 
 - An example with no code at all (only a comment) fails.
 - **Comparison:** the type must be the value's, and the stated value must equal
-  the value's `to_text`, `to_display_text` or `pretty` (a `Text` in quotes).
-  Numbers are compared as numbers, tables row by row, cells without their
-  quotes. An error value or a panic nothing states is a failure.
+  the value's `to_text`, `to_display_text` or `pretty` (a `Text` in either
+  quotes). Numbers are compared as numbers, tables row by row, cells without
+  their quotes. An error value or a panic nothing states is a failure.
 - The JVM runs in UTC with US English, so a result does not depend on the
   machine. No `-ea`: the examples are not tests of the engine.
 

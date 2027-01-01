@@ -8,7 +8,7 @@ import { parse } from 'yaml'
 import type { ExampleException, SideEffect } from './exampleExceptions'
 import { Ast, splitSections } from './gui'
 import { isFunctionPage, type Page, type SiteModel } from './model'
-import { resultViolation, statedResult, type Stated } from './results'
+import { doubleQuoted, resultViolation, statedResult, type Stated } from './results'
 import { fencedCode } from './style'
 
 /** The libraries whose types an example of any library can name: those of a new project. */
@@ -428,11 +428,13 @@ function asNumber(text: string): string | undefined {
 /** Whether a value that prints as `forms` is the one stated as `expected`. */
 function gives(forms: readonly string[], expected: string): boolean {
   const number = asNumber(expected)
+  // either spelling of a text, also of one inside a vector or an atom
+  const written = doubleQuoted(expected)
   // 'a "quoted" text' states a text, which prints in double quotes.
   const quoted = /^'(.*)'$/s.exec(expected)?.[1]
   return forms.some(
     (form) =>
-      form === expected ||
+      doubleQuoted(form) === written ||
       (number != null && asNumber(form) === number) ||
       (quoted != null && form === `"${quoted}"`),
   )

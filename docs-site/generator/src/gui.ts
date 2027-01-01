@@ -11,7 +11,7 @@ export {
   type DocumentationData,
 } from '$/providers/openedProjects/suggestionDatabase/documentation'
 export type { GroupInfo } from '$/providers/openedProjects/suggestionDatabase/groupInfo'
-export { exampleToNodes } from '@/components/ComponentHelp/examples'
+export { dedentFencedCode, exampleToNodes } from '@/components/ComponentHelp/examples'
 export { extractMetadata, type DocumentationMetadata } from '@/components/ComponentHelp/metadata'
 export {
   KNOWN_SECTIONS,

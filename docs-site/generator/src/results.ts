@@ -15,6 +15,19 @@ export type Stated =
 const RETURNS = /^Returns (?:(Nothing)|(?:a|an) (\w+)(, such as)?)$/
 const ACTION = /^(Prints|Writes) /
 
+/**
+ * A value with its texts written as code writes them, in double quotes: a single-quoted one keeps
+ * its quotes only where it needs its escapes (`'a\nb'`). So either spelling states the same value.
+ */
+export function doubleQuoted(value: string): string {
+  return value.replace(/'((?:[^'\\]|\\.)*)'/g, (literal, body: string) => {
+    const escapes = body.match(/\\./g) ?? []
+    if (escapes.some((escape) => !['\\\\', "\\'", '\\"'].includes(escape))) return literal
+    const text = body.replace(/\\(.)/g, '$1')
+    return /["\n\r\t]/.test(text) ? literal : `"${text}"`
+  })
+}
+
 /** A result written as a comment, which a pasted example would carry with it. */
 const RESULT_COMMENT = /#\s*(?:→|=>)/
 

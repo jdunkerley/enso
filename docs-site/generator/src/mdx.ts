@@ -5,7 +5,7 @@
  * page, so a doc comment that defeats this fails the build, not the deploy.
  */
 import type { SyntaxNode } from '@lezer/common'
-import { ensoMarkdownParser } from './gui'
+import { dedentFencedCode, ensoMarkdownParser } from './gui'
 import { QUALIFIED_NAME, simpleName } from './typeText'
 
 export interface MdxOptions {
@@ -140,7 +140,8 @@ function emit(node: SyntaxNode, source: string, options: MdxOptions): string {
 }
 
 /** Convert doc-comment Markdown (prerendered or standard) to MDX. */
-export function markdownToMdx(markdown: string, options: MdxOptions = {}): string {
+export function markdownToMdx(source: string, options: MdxOptions = {}): string {
+  const markdown = dedentFencedCode(source)
   const blocks: string[] = []
   // whether the block before said what an example returns
   let returns = false
