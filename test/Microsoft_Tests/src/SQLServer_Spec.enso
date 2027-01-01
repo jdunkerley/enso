@@ -219,6 +219,15 @@ add_specs suite_builder =
                     flagged = t.set (expr "[a] > [b]") "c" . sort "o"
                     flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
 
+                group_builder.specify "should give missing values to the user's own SQL function, and check its result" <|
+                    source = Table.new [["Id", [1, 2, 3]], ["X", [10, Nothing, Nothing]], ["Y", [7, 8, Nothing]]]
+                    table = source.select_into_database_table connection (Name_Generator.random_name "own-function") primary_key=Nothing temporary=True
+                    filled = table.set (..SQL "COALESCE" [table.at "X", table.at "Y"]) "filled" . sort "Id"
+                    filled.at "filled" . to_vector . should_equal [10, 8, Nothing]
+                    # A missing result compares as missing, not as `False`.
+                    compared = filled.set (filled.at "filled" > 9) "compared"
+                    compared.at "compared" . to_vector . should_equal [True, False, Nothing]
+
                 group_builder.specify "should not sort by the key to number groups that need no order" <|
                     grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"
                     grouped.to_sql.prepare.first . split ")" . last . should_not_contain "ORDER BY"
