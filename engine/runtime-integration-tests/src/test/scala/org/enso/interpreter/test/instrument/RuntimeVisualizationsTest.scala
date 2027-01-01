@@ -1429,26 +1429,18 @@ class RuntimeVisualizationsTest
         )
       )
     )
-    val modifyVisualizationResponses = context.receiveN(2)
+    // The attach may still hold the compilation lock. The modification is then
+    // evaluated by a run, which may send the value as it was once more first.
+    val modifyVisualizationResponses = receiveUntil(context) { response =>
+      visualizationUpdates(Seq(response), visualizationId).contains("7")
+    }
     modifyVisualizationResponses should contain(
       Api.Response(requestId, Api.VisualizationModified())
     )
-    val Some(dataAfterModification) =
-      modifyVisualizationResponses.collectFirst {
-        case Api.Response(
-              None,
-              Api.VisualizationUpdate(
-                Api.VisualizationContext(
-                  `visualizationId`,
-                  `contextId`,
-                  `expectedExpressionId`
-                ),
-                data
-              )
-            ) =>
-          data
-      }
-    dataAfterModification.sameElements("7".getBytes) shouldBe true
+    visualizationUpdates(
+      modifyVisualizationResponses,
+      visualizationId
+    ).dropWhile(_ == "6") shouldEqual Seq("7")
   }
 
   it should "not emit visualization update when visualization is detached" in withContext() {
@@ -1864,11 +1856,12 @@ class RuntimeVisualizationsTest
       Api.Response(requestId, Api.VisualizationDetached())
     )
     // The modified visualization sends an update only if it is evaluated
-    // before the detach takes effect. If it does, it is the modified one.
+    // before the detach takes effect. If it does, it is the modified one; a run
+    // that evaluates it may send the value as it was once more first.
     visualizationUpdates(
       modifyVisualizationResponses,
       visualizationId
-    ).filterNot(_ == "7") shouldBe empty
+    ).dropWhile(_ == "6").filterNot(_ == "7") shouldBe empty
 
     // The detach came last, so the visualization is gone (Note [Visualization
     // Requests Take Effect In The Order They Arrived] in
