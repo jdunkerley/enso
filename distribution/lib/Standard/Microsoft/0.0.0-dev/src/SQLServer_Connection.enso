@@ -54,9 +54,9 @@ type SQLServer_Connection
     create url properties make_new data_link_setup =
         jdbc_connection = JDBC_Connection.create url properties
 
-        jdbc_entity_naming_properties = Entity_Naming_Properties.from_jdbc_connection jdbc_connection is_case_sensitive=True
+        jdbc_entity_naming_properties = Entity_Naming_Properties.from_jdbc_connection jdbc_connection is_case_sensitive=False
         ## jdbc reports table name length limit as 128, but it actually seems to be 116 for temp tables so we override it
-        limited = Encoding_Limited_Naming_Properties.Instance Encoding.utf_8 limit=116 is_case_sensitive=True
+        limited = Encoding_Limited_Naming_Properties.Instance Encoding.utf_8 limit=116 is_case_sensitive=False
         modified_entity_naming_properties = Entity_Naming_Properties.Value for_table_names=limited for_column_names=jdbc_entity_naming_properties.for_column_names for_generated_column_names=jdbc_entity_naming_properties.for_generated_column_names
         SQLServer_Connection.Value (Connection.new jdbc_connection SQLServer_Connection.get_dialect SQLServer_Type_Mapping modified_entity_naming_properties data_link_setup) make_new
 
