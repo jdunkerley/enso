@@ -7,7 +7,7 @@ import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Debug
 
-from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto
+from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto, Join_Condition
 from Standard.Table.Errors import Invalid_Column_Names, Invalid_Value_Type, Duplicate_Output_Column_Names, Loss_Of_Decimal_Precision, No_Such_Column, Row_Count_Mismatch, Invalid_Format
 
 import Standard.Visualization
@@ -1185,6 +1185,12 @@ add_specs suite_builder =
             r = t.join db_table
             r.should_fail_with Illegal_Argument
             r.catch.message . should_contain "materialize"
+
+        group_builder.specify "refuses a join on a function of the database" <|
+            t = Table.new [["X", [1, 2, 3]]]
+            r = t.join t on=(Join_Condition.Custom_SQL "x" "X" "X")
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "function of the database"
 
     suite_builder.group "Column names from values" group_builder->
         group_builder.specify "cross_tab writes them as Enso writes the values" <|
