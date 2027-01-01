@@ -64,9 +64,9 @@ import project.Internal.Base_Generator
 import project.Internal.Common.Database_Join_Helper
 import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
-import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
 import project.Internal.Common.Row_Number_Helpers
+import project.Internal.Common.Window_Helpers
 import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
@@ -239,9 +239,11 @@ type DB_Table_Implementation
                         False ->
                             Error.throw (Integrity_Error.Error "DB_Column "+filter_column.name)
                         True ->
-                            new_filters = this_table.context.where_filters + [(filter_column:DB_Column).expression]
-                            new_ctx = this_table.context.set_where_filters new_filters
-                            this_table.updated_context new_ctx
+                            expression = (filter_column:DB_Column).expression
+                            if Window_Helpers.has_window expression then Window_Helpers.filter_by_window this_table filter_column else
+                                new_filters = this_table.context.where_filters + [expression]
+                                new_ctx = this_table.context.set_where_filters new_filters
+                                this_table.updated_context new_ctx
 
                     filter_condition = Filter_Condition.resolve_auto_scoped filter
                     case filter_condition of
@@ -446,7 +448,7 @@ type DB_Table_Implementation
                 new_col = Internal_Column.from renamed
                 new_cols = if index.is_nothing then this_table.internal_columns + [new_col] else
                     Vector.new this_table.column_count i-> if i == index then new_col else this_table.internal_columns.at i
-                this_table.updated_columns new_cols
+                Window_Helpers.wrap_windows (this_table.updated_columns new_cols)
 
             problem_builder.report_unique_name_strategy unique
             problem_builder.attach_problems_after on_problems new_table
@@ -534,9 +536,11 @@ type DB_Table_Implementation
 
     last_row (this_table : Table & DB_Table) =
         if this_table.internal_columns.is_empty then Error.throw (Illegal_Argument.Error "Cannot create a table with no columns.") else
-            sql = this_table.to_sql
-            column_types = this_table.internal_columns.map .sql_type_reference
-            table = this_table.connection.base_connection.read_statement sql column_types last_row_only=True
+            by_order = Window_Helpers.last_row_by_order this_table
+            table = if Nothing != by_order then by_order else
+                sql = this_table.to_sql
+                column_types = this_table.internal_columns.map .sql_type_reference
+                this_table.connection.base_connection.read_statement sql column_types last_row_only=True
             table.rows.first
 
     sort (this_table : Table & DB_Table) (columns : Vector Sort_Column | Sort_Column) text_ordering:Text_Ordering error_on_missing_columns:Boolean on_problems:Problem_Behavior =
@@ -566,8 +570,7 @@ type DB_Table_Implementation
                 problem_builder.attach_problems_before on_problems new_table
 
     duplicates (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex) | Text | Integer | Regex) case_sensitivity:Case_Sensitivity on_problems:Problem_Behavior =
-        _ = [this_table, columns, case_sensitivity, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "duplicates")
+        Window_Helpers.duplicates this_table columns case_sensitivity on_problems
 
     join (this_table : Table & DB_Table) (right : Table) join_kind:Join_Kind (on : Join_Condition | Text | Vector (Join_Condition | Text)) (right_prefix : Text) on_problems:Problem_Behavior =
         Feature.Join.if_supported_else_throw this_table.connection.dialect "join" <|
@@ -857,14 +860,16 @@ type DB_Table_Implementation
             Error.throw (Illegal_Argument.Error "DB_Table contains more than 100,000 rows. Use `read` to materialize first.")
 
     fill_nothing (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type) | Text | Integer | Regex | By_Type) (default : DB_Column | Column_Ref | Expression | Previous_Value | Any) =
-        resolved_default = (this_table:Table_Ref).resolve default
-        transformer col = col.fill_nothing resolved_default
-        Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+        if Previous_Value == default then Window_Helpers.fill_previous_table this_table columns empty=False else
+            resolved_default = (this_table:Table_Ref).resolve default
+            transformer col = col.fill_nothing resolved_default
+            Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
 
     fill_empty (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type) | Text | Integer | Regex | By_Type) (default : DB_Column | Column_Ref | Expression | Previous_Value | Any) =
-        resolved_default = (this_table:Table_Ref).resolve default
-        transformer col = col.fill_empty resolved_default
-        Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+        if Previous_Value == default then Window_Helpers.fill_previous_table this_table columns empty=True else
+            resolved_default = (this_table:Table_Ref).resolve default
+            transformer col = col.fill_empty resolved_default
+            Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
 
     text_replace (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type) | Text | Integer | Regex | By_Type) (term : Text | Column | Column_Ref | Expression | Regex) (new_text : Text | Column | Column_Ref | Expression) case_sensitivity:Case_Sensitivity only_first:Boolean =
         table_ref = Table_Ref.from this_table
@@ -879,29 +884,14 @@ type DB_Table_Implementation
             Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
 
     running (this_table : Table & DB_Table) statistic:Statistic (of : Text | Integer) as:Text set_mode:Set_Mode (group_by : Vector (Text | Integer | Regex) | Text | Integer | Regex) (order_by : Vector (Text | Sort_Column) | Text) on_problems:Problem_Behavior =
-        _ = [this_table, statistic, of, as, set_mode, group_by, order_by, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "running")
+        Window_Helpers.running_table this_table statistic of as set_mode group_by order_by on_problems
 
     offset (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type)) n:Integer fill_with:Fill_With (group_by : Vector | Text | Integer | Regex) (order_by : Vector | Text) set_mode:Set_Mode on_problems:Problem_Behavior =
-        Feature.Offset.if_supported_else_throw this_table.connection.dialect "offset" <|
-            problem_builder = Problem_Builder.new error_on_missing_columns=True
-            grouping_columns = _resolve_grouping_columns this_table.columns_helper group_by problem_builder
-            ordering = Table_Helpers.resolve_order_by this_table.columns order_by problem_builder
-            resolved_columns = this_table.columns_helper.select_columns_helper columns Case_Sensitivity.Default True problem_builder
-            problem_builder.attach_problems_before on_problems <| if columns.is_empty then this_table else
-                order_descriptors = _resolve_order_descriptors this_table ordering "offset"
-                grouping_expressions = (grouping_columns.map (Internal_Column.from _)).map .expression
-                
-                offset_expr c -> SQL_IR_Expression =
-                    Offset_Helpers.make_offset n (Internal_Column.from c) order_descriptors grouping_expressions fill_with
-                new_column_name c:Column -> Text =
-                    if set_mode==Set_Mode.Add then this_table.column_naming_helper.function_name "offset" [c, n, fill_with] else c.name
-                
-                new_columns = resolved_columns.map c->(Internal_Column.Value (new_column_name c) (c:DB_Column).sql_type_reference (offset_expr c))
+        Window_Helpers.offset_table this_table columns n fill_with group_by order_by set_mode on_problems
 
-                updated_table = new_columns.fold this_table t-> col->
-                    t.set (this_table.make_column col)
-                (updated_table:DB_Table).as_ordered_subquery
+    reverse (this_table : Table & DB_Table) = Window_Helpers.reverse this_table
+
+    slice (this_table : Table & DB_Table) start end = Window_Helpers.slice this_table start end
 
     generate_rows (this_table : Table & DB_Table) over:Generate_Rows_Range as:Text on_problems:Problem_Behavior =
         _ = [this_table, over, as, on_problems]

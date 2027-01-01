@@ -1,0 +1,428 @@
+## ---
+   private: true
+   ---
+   The operations that look at other rows: running totals, filling from the
+   previous value, offsets, duplicates, and the ones that only need an order of
+   rows. The in-memory table is the reference for what each means.
+
+   A column operation makes a window expression on the column's own rows, which
+   may stand only where a value is selected. So `set`, `filter` and making a
+   table of a column first wrap the table in a subquery (`wrap_windows`). A
+   window inside another one needs a query level of its own, which the SQL
+   generator gets from `lower_nested`.
+private
+
+from Standard.Base import all
+import Standard.Base.Errors.Common.Floating_Point_Equality
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+from Standard.Base.Data.Statistics import check_running_support
+
+from Standard.Table import Column, Fill_With, Previous_Value, Set_Mode, Table, Value_Type
+import Standard.Table.Bits.Bits
+import Standard.Table.Internal.Add_Row_Number
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
+import Standard.Table.Internal.Table_Helpers
+import Standard.Table.Internal.Value_Type_Checks
+from Standard.Table.Errors import all
+
+import project.DB_Column.DB_Column
+import project.DB_Table.DB_Table
+import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Dialects.Feature.Feature
+import project.Internal.Common.Offset_Helpers
+import project.Internal.Common.Ordering_Helpers
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Operation_Metadata
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+from project.Errors import Integrity_Error, Unsupported_Database_Operation
+
+## ---
+   private: true
+   ---
+   `call OVER (…)`. With `running`, the frame is the rows up to this one: without
+   it, tied rows would share a value.
+window (call : SQL_IR_Expression) (partition : Vector SQL_IR_Expression) (orders : Vector Order_Descriptor) (running : Boolean = True) -> SQL_IR_Expression =
+    metadata = Operation_Metadata.Window_Metadata.Value partition.length running
+    SQL_IR_Expression.Operation "WINDOW" [call]+partition+orders metadata
+
+## ---
+   private: true
+   ---
+is_window (expression : Any) -> Boolean = case expression of
+    SQL_IR_Expression.Operation kind _ _ ->
+        kind == "WINDOW" || kind == "ROW_NUMBER" || kind == "ROW_NUMBER_IN_GROUP" || kind.starts_with "GROUP_NUMBER" || kind.starts_with "LEAD" || kind.starts_with "LAG"
+    _ -> False
+
+_children (expression : Any) -> Vector = case expression of
+    SQL_IR_Expression.Operation _ arguments _ -> arguments
+    SQL_IR_Expression.List values -> values
+    SQL_IR_Expression.Let _ _ bindee body -> [bindee, body]
+    SQL_IR_Expression.Let_Ref _ _ standalone -> [standalone]
+    order : Order_Descriptor -> [order.expression]
+    _ -> []
+
+## ---
+   private: true
+   ---
+has_window (expression : Any) -> Boolean =
+    is_window expression || (_children expression . any has_window)
+
+## The windows inside another window that themselves hold none.
+_inner_windows (expression : Any) (inside : Boolean) -> Vector =
+    if is_window expression then
+        below = _children expression . flat_map (_inner_windows _ True)
+        if below.is_empty && inside then [expression] else below
+    else _children expression . flat_map (_inner_windows _ inside)
+
+_column_references (expression : Any) -> Vector = case expression of
+    SQL_IR_Expression.Column _ _ -> [expression]
+    _ -> _children expression . flat_map _column_references
+
+_rewrite (expression : Any) (replace : Any -> Any) -> Any =
+    replacement = replace expression
+    if Nothing != replacement then replacement else case expression of
+        SQL_IR_Expression.Operation kind arguments metadata ->
+            SQL_IR_Expression.Operation kind (arguments.map (_rewrite _ replace)) metadata
+        SQL_IR_Expression.List values -> SQL_IR_Expression.List (values.map (_rewrite _ replace))
+        SQL_IR_Expression.Let name binder bindee body ->
+            SQL_IR_Expression.Let name binder (_rewrite bindee replace) (_rewrite body replace)
+        SQL_IR_Expression.Let_Ref name binder standalone ->
+            SQL_IR_Expression.Let_Ref name binder (_rewrite standalone replace)
+        Order_Descriptor.Value inner direction nulls_order collation ->
+            Order_Descriptor.Value (_rewrite inner replace) direction nulls_order collation
+        _ -> expression
+
+## ---
+   private: true
+   ---
+   For the SQL generator: no database takes a window inside a window, so the
+   inner ones are selected by a subquery, and the query around it reads them.
+   A window also sees every row that a `LIMIT` beside it would leave out, so a
+   limit goes into the subquery as well. Returns the columns and the context to
+   generate.
+lower_nested (columns : Vector) (context : SQL_IR_Source) (depth : Integer = 0) -> Pair =
+    inner = columns.flat_map pair-> _inner_windows pair.second False
+    limited = Nothing != context.limit && columns.any (pair-> has_window pair.second)
+    if inner.is_empty && limited.not then Pair.new columns context else
+        helpers = inner.distinct
+        expressions = columns.map .second
+        references = (expressions + context.orders).flat_map _column_references . distinct
+        alias = "enso_window_" + depth.to_text
+        selected_references = references.map_with_index i-> reference-> ["enso_c" + i.to_text, reference]
+        selected_helpers = helpers.map_with_index i-> helper-> ["enso_w" + i.to_text, helper]
+        ## The limit picks its rows by the ordering.
+        inner_context = if limited then context else context.set_orders []
+        from_part = SQL_IR_From_Part.Sub_Query selected_references+selected_helpers inner_context alias
+
+        replace expression =
+            helper = helpers.index_of expression
+            if Nothing != helper then SQL_IR_Expression.Column alias "enso_w"+helper.to_text else
+                case expression of
+                    SQL_IR_Expression.Column _ _ ->
+                        SQL_IR_Expression.Column alias "enso_c"+(references.index_of expression).to_text
+                    _ -> Nothing
+        outer_columns = columns.map pair-> Pair.new pair.first (_rewrite pair.second replace)
+        outer_orders = context.orders.map (_rewrite _ replace)
+        outer_context = SQL_IR_Source.for_subquery from_part . set_orders outer_orders
+        @Tail_Call lower_nested outer_columns outer_context depth+1
+
+## ---
+   private: true
+   ---
+   The table itself, or, if a column of it is a window, the table wrapped so that
+   what comes after can filter, group or window over that column.
+wrap_windows table =
+    if table.internal_columns.any (c-> has_window c.expression) . not then table else
+        table.as_ordered_subquery
+
+_supported (connection : Any) (operation : Text) ~action =
+    Feature.Window_Operations.if_supported_else_throw connection.dialect operation action
+
+## The order of the rows a column comes from: its sort, else its primary key.
+_column_order (column : DB_Column) (operation : Text) -> Vector Order_Descriptor =
+    table = DB_Table.new column.name column.connection [Internal_Column.from column] column.context
+    Ordering_Helpers.require_ordering table operation <|
+        table.default_ordering
+
+## The order a table operation windows by: the one asked for, with the table's
+   sort after it for ties, else the table's sort or primary key.
+_table_order table (ordering : Vector) (operation : Text) -> Vector Order_Descriptor =
+    Ordering_Helpers.require_ordering table operation ordering=ordering <|
+        dialect = table.connection.dialect
+        given = ordering.map element->
+            dialect.prepare_order_descriptor element.column:Internal_Column element.associated_selector.direction text_ordering=Nothing
+        if given.is_empty then table.default_ordering else
+            given + table.context.orders.filter (order-> given.any (g-> g.expression == order.expression) . not)
+
+_group_expressions table group_by (problem_builder : Problem_Builder) -> Vector =
+    columns = table.columns_helper.select_columns_helper group_by Case_Sensitivity.Default True problem_builder
+    columns.each column->
+        if column.value_type.is_floating_point then
+            problem_builder.report_other_warning (Floating_Point_Equality.Error column.name)
+    columns.map c-> (Internal_Column.from c).expression
+
+_column_like (source : DB_Column) (name : Text) (expression : SQL_IR_Expression) -> DB_Column =
+    DB_Column.new name source.connection source.sql_type_reference expression source.context
+
+_integer_column (source : DB_Column) (name : Text) (expression : SQL_IR_Expression) -> DB_Column =
+    mapping = source.connection.type_mapping
+    infer expression = SQL_Type_Reference.new source.connection source.context expression
+    type_reference = mapping.infer_return_type infer "ROW_NUMBER" [] expression
+    DB_Column.new name source.connection type_reference expression source.context
+
+_call (function : Text) (arguments : Vector) -> SQL_IR_Expression =
+    SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function]+arguments
+
+_if (condition : SQL_IR_Expression) (then_expression : SQL_IR_Expression) (else_expression : SQL_IR_Expression) -> SQL_IR_Expression =
+    SQL_IR_Expression.Operation "IIF" [condition, then_expression, else_expression]
+
+_operation (kind : Text) (arguments : Vector) -> SQL_IR_Expression =
+    SQL_IR_Expression.Operation kind arguments
+
+_literal (value : Integer | Text) -> SQL_IR_Expression = SQL_IR_Expression.Literal value.to_text
+
+## ==== Running totals ====
+
+## Memory skips NaN as it skips Nothing; a database would add it up.
+_without_nan (column : DB_Column) -> SQL_IR_Expression =
+    separate_nan = column.value_type.is_floating_point && column.connection.dialect.flagged Dialect_Flag.Supports_Separate_NaN
+    if separate_nan.not then column.expression else
+        _if (_operation "IS_NAN" [column.expression]) (_literal "NULL") column.expression
+
+_running (of : DB_Column) statistic:Statistic (name : Text) (partition : Vector) (orders : Vector Order_Descriptor) -> DB_Column =
+    count_rows = window (_call "ROW_NUMBER" []) partition orders False
+    if statistic == Statistic.Count then _integer_column of name count_rows else
+        Value_Type_Checks.is_numeric of <|
+            unsupported = Error.throw (Unsupported_Database_Operation.Error "running "+statistic.to_text)
+            ## Integers are summed as floats, so that a long sum cannot
+               overflow. Decimals stay decimals.
+            as_number = if of.value_type.is_decimal then of else of.cast Value_Type.Float
+            over source function = window (_call function [_without_nan source]) partition orders
+            aggregate function = _column_like as_number name (over as_number function)
+            spread operation sample =
+                Feature.Window_Variance.if_supported_else_throw of.connection.dialect "running "+statistic.to_text <|
+                    floats = of.cast Value_Type.Float
+                    values = _without_nan floats
+                    result = window (_operation operation [values]) partition orders
+                    ## Of one value, memory's sample variance is NaN; SQL's is empty.
+                    nan_for_one = sample && of.connection.dialect.flagged Dialect_Flag.Supports_Separate_NaN
+                    expression = if nan_for_one.not then result else
+                        single = _operation "==" [window (_call "COUNT" [values]) partition orders, _literal 1]
+                        _if single (SQL_IR_Expression.Constant Number.nan) result
+                    _column_like floats name expression
+            case statistic of
+                Statistic.Sum -> aggregate "SUM"
+                Statistic.Mean -> aggregate "AVG"
+                Statistic.Minimum -> _column_like of name (over of "MIN")
+                Statistic.Maximum -> _column_like of name (over of "MAX")
+                Statistic.Variance population ->
+                    spread (if population then "RUNNING_VAR_POP" else "RUNNING_VAR_SAMP") population.not
+                Statistic.Standard_Deviation population ->
+                    spread (if population then "RUNNING_STDDEV_POP" else "RUNNING_STDDEV_SAMP") population.not
+                _ -> unsupported
+
+## ---
+   private: true
+   ---
+running_column (column : DB_Column) statistic:Statistic (name : Text) =
+    _supported column.connection "running" <|
+        check_running_support [statistic] <|
+            _running column statistic name [] (_column_order column "running")
+
+## ---
+   private: true
+   ---
+running_table table statistic:Statistic (of : Text | Integer) (as : Text) (set_mode : Set_Mode) group_by order_by (on_problems : Problem_Behavior) =
+    _supported table.connection "running" <|
+        check_running_support [statistic] <|
+            of_column = table.at of
+            of_column.if_not_error <|
+                new_name = if as.is_empty.not then as else
+                    if set_mode == Set_Mode.Update then of_column.name else "Running " + statistic.to_text + " of " + of_column.name
+                problem_builder = Problem_Builder.new error_on_missing_columns=True
+                partition = _group_expressions table group_by problem_builder
+                ordering = Table_Helpers.resolve_order_by table.columns order_by problem_builder
+                problem_builder.attach_problems_before on_problems <|
+                    orders = _table_order table ordering "running"
+                    result = _running of_column statistic new_name partition orders
+                    result.if_not_error <|
+                        _put_columns table [Internal_Column.from result] set_mode
+
+## Adds or replaces several window columns at once: `set` would wrap the table
+   after the first, and the others would no longer belong to it.
+_put_columns table (new_columns : Vector Internal_Column) (set_mode : Set_Mode) =
+    result = new_columns.fold table.internal_columns columns-> new_column->
+        index = columns.index_of (c-> c.name == new_column.name)
+        case set_mode of
+            Set_Mode.Add ->
+                if Nothing != index then Error.throw (Existing_Column.Error new_column.name) else columns + [new_column]
+            Set_Mode.Update ->
+                if Nothing == index then Error.throw (Missing_Column.Error new_column.name) else _replace_at columns index new_column
+            _ -> if Nothing == index then columns + [new_column] else _replace_at columns index new_column
+    wrap_windows (table.updated_columns result)
+
+_replace_at (columns : Vector) (index : Integer) (value : Internal_Column) -> Vector =
+    Vector.new columns.length i-> if i == index then value else columns.at i
+
+## ==== Filling from the previous value ====
+
+_fill_previous (column : DB_Column) (orders : Vector Order_Descriptor) (empty : Boolean) -> DB_Column =
+    value = column.expression
+    counted = if empty then _if (_operation "IS_EMPTY" [value]) (_literal "NULL") value else value
+    ## The rows up to the next value to fill from are one group, numbered by how
+       many values there were before. `IGNORE NULLS` is not in every database.
+    group = window (_call "COUNT" [counted]) [] orders
+    first = window (_call "first_value" [value]) [group] orders
+    ## Before the first value there is nothing to fill from.
+    expression = _if (_operation "==" [group, _literal 0]) value first
+    _column_like column column.name expression
+
+## ---
+   private: true
+   ---
+fill_previous_column (column : DB_Column) (empty : Boolean) =
+    _supported column.connection "Previous_Value" <|
+        checked = if empty then Value_Type_Checks.is_text column True else True
+        checked.if_not_error <|
+            _fill_previous column (_column_order column "Previous_Value") empty
+
+## ---
+   private: true
+   ---
+fill_previous_table (table : DB_Table) selected (empty : Boolean) =
+    _supported table.connection "Previous_Value" <|
+        orders = _table_order table [] "Previous_Value"
+        resolved = table.columns_helper.select_columns selected Case_Sensitivity.Default reorder=False error_on_missing_columns=True on_problems=Problem_Behavior.Report_Warning
+        filled = resolved.map table.columns_helper.make_column . map column->
+            checked = if empty then Value_Type_Checks.is_text column True else True
+            checked.if_not_error <| Internal_Column.from (_fill_previous column orders empty)
+        filled.if_not_error <|
+            _put_columns table filled Set_Mode.Update
+
+## ==== Offsets ====
+
+_offset_expression (column : DB_Column) (n : Integer) (partition : Vector) (orders : Vector Order_Descriptor) (fill_with : Fill_With) -> SQL_IR_Expression =
+    case fill_with of
+        Fill_With.Wrap_Around ->
+            _supported column.connection "offset with Fill_With.Wrap_Around" <|
+                size = window (_call "COUNT" [_literal "*"]) partition [] False
+                position = window (_call "ROW_NUMBER" []) partition orders False
+                ## `n` modulo the size of the group, and never negative.
+                remainder = _operation "%" [_literal "("+n.to_text+")", size]
+                modulo = _operation "%" [_operation "ADD_NUMBER" [remainder, size], size]
+                ## `LEAD` of PostgreSQL takes no `bigint`.
+                shift = (_integer_column column "shift" modulo . cast (Value_Type.Integer Bits.Bits_32)).expression
+                ahead = window (_call "LEAD" [column.expression, shift]) partition orders False
+                behind = window (_call "LAG" [column.expression, _operation "-" [size, shift]]) partition orders False
+                within = _operation "<=" [_operation "ADD_NUMBER" [position, shift], size]
+                _if within ahead behind
+        _ -> Offset_Helpers.make_offset n (Internal_Column.from column) orders partition fill_with
+
+## ---
+   private: true
+   ---
+offset_column (column : DB_Column) (n : Integer) (fill_with : Fill_With) =
+    _supported column.connection "offset" <|
+        orders = _column_order column "offset"
+        name = column.connection.base_connection.column_naming_helper.function_name "offset" [column, n, fill_with]
+        _column_like column name (_offset_expression column n [] orders fill_with)
+
+## ---
+   private: true
+   ---
+offset_table table columns (n : Integer) (fill_with : Fill_With) group_by order_by (set_mode : Set_Mode) (on_problems : Problem_Behavior) =
+    Feature.Offset.if_supported_else_throw table.connection.dialect "offset" <|
+        problem_builder = Problem_Builder.new error_on_missing_columns=True
+        partition = _group_expressions table group_by problem_builder
+        ordering = Table_Helpers.resolve_order_by table.columns order_by problem_builder
+        resolved = table.columns_helper.select_columns_helper columns Case_Sensitivity.Default True problem_builder
+        problem_builder.attach_problems_before on_problems <| if columns.is_empty then table else
+            orders = _table_order table ordering "offset"
+            new_columns = resolved.map column->
+                name = if set_mode == Set_Mode.Add then table.column_naming_helper.function_name "offset" [column, n, fill_with] else column.name
+                Internal_Column.Value name (column:DB_Column).sql_type_reference (_offset_expression column n partition orders fill_with)
+            _put_columns table new_columns set_mode
+
+## ==== Filtering ====
+
+## ---
+   private: true
+   ---
+   A database takes no window in `WHERE`, so the values are first selected by a
+   subquery.
+filter_by_window table (column : DB_Column) =
+    name = table.make_temp_column_name
+    wrapped = _put_columns table [Internal_Column.from (column.rename name)] Set_Mode.Add
+    condition = wrapped.internal_columns.last.expression
+    filtered = wrapped.updated_context (wrapped.context.add_where_filters [condition])
+    filtered.updated_columns (filtered.internal_columns.drop (..Last 1))
+
+## ==== Duplicates ====
+
+## ---
+   private: true
+   ---
+duplicate_count (column : DB_Column) =
+    _supported column.connection "duplicate_count" <|
+        orders = _column_order column "duplicate_count"
+        number = window (_call "ROW_NUMBER" []) [column.expression] orders False
+        name = column.connection.base_connection.column_naming_helper.function_name "duplicate_count" [column]
+        _integer_column column name (_operation "-" [number, _literal 1])
+
+## ---
+   private: true
+   ---
+duplicates table columns (case_sensitivity : Case_Sensitivity) (on_problems : Problem_Behavior) =
+    _supported table.connection "duplicates" <|
+        key_columns = table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=True error_on_missing_columns=True on_problems=on_problems . catch No_Output_Columns _->
+            Error.throw No_Input_Columns_Selected
+        key_columns.if_not_error <|
+            problem_builder = Problem_Builder.new
+            keys = key_columns.map column->
+                if column.value_type.is_floating_point then
+                    problem_builder.report_other_warning (Floating_Point_Equality.Error column.name)
+                expression = (Internal_Column.from column).expression
+                if case_sensitivity == Case_Sensitivity.Default || case_sensitivity == Case_Sensitivity.Sensitive then expression else
+                    if column.value_type.is_text then _operation "FOLD_CASE" [expression] else expression
+            count = window (_call "COUNT" [_literal "*"]) keys [] False
+            name = table.make_temp_column_name
+            first_key = key_columns.first
+            number = _integer_column first_key name count
+            counted = _put_columns table [Internal_Column.from number] Set_Mode.Add
+            result = counted.filter name (Filter_Condition.Greater than=1) . remove_columns name
+            problem_builder.attach_problems_before on_problems result
+
+## ==== The order of rows ====
+
+## ---
+   private: true
+   ---
+reverse table =
+    _supported table.connection "reverse" <|
+        Ordering_Helpers.require_ordering table "reverse" <|
+            ## A limit picks its rows by the order, so it stays inside.
+            base = if Nothing == table.context.limit then table else table.as_ordered_subquery
+            reversed = base.default_ordering.map .reverse
+            base.updated_context (base.context.set_orders reversed)
+
+## ---
+   private: true
+   ---
+slice table (start : Integer) (end : Integer) =
+    _supported table.connection "slice" <|
+        first = start.max 0
+        table.take (first.up_to (end.max first))
+
+## ---
+   private: true
+   ---
+   The last row read as one row, where the rows have an order to turn around;
+   `Nothing` where the whole table has to be read to find it.
+last_row_by_order table =
+    supported = table.connection.dialect.is_feature_supported Feature.Window_Operations
+    if supported.not || Nothing == table.default_ordering then Nothing else
+        reverse table . take 1 . read

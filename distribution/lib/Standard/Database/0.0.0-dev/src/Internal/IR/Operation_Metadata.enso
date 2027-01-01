@@ -19,3 +19,14 @@ type Date_Period_Metadata
        private: true
        ---
     Value (period : Date_Period | Time_Period) (input_value_type : Value_Type)
+
+## ---
+   private: true
+   ---
+   For `WINDOW`, whose arguments are the function, the `partition_count`
+   expressions to partition by and then the orders.
+type Window_Metadata
+    ## ---
+       private: true
+       ---
+    Value partition_count:Integer running:Boolean
