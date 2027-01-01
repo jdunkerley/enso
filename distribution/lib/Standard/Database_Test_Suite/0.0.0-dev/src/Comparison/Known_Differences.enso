@@ -17,26 +17,26 @@ type Known_Differences
     ## Every known difference between memory and the databases of this repository.
     all -> Vector Known_Difference = Vector.build list->
         types = "The database has types of its own: it keeps a decimal where memory makes a whole number, or the other way round."
-        list.append (Known_Difference.Value "round([f])" ["DuckDB", "SQLite"] types "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "round([f])" ["DuckDB", "SQLite", "SQL Server"] types "result: Integer" "result: Float")
         list.append (Known_Difference.Value "f rounded half to even" ["DuckDB"] types "result: Integer" "result: Float")
-        list.append (Known_Difference.Value "truncate([f])" ["DuckDB", "PostgreSQL", "SQLite"] types "result: Integer" "result: Float")
-        list.append (Known_Difference.Value "ceil([f])" ["DuckDB", "PostgreSQL", "SQLite"] types "result: Integer" "result: Float")
-        list.append (Known_Difference.Value "floor([f])" ["DuckDB", "PostgreSQL", "SQLite"] types "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "truncate([f])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] types "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "ceil([f])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] types "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "floor([f])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] types "result: Integer" "result: Float")
         list.append (Known_Difference.Value "sum" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
         list.append (Known_Difference.Value "product" ["DuckDB"] types "Product h: Integer" "Product h: Float")
         list.append (Known_Difference.Value "sum without groups" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
         list.append (Known_Difference.Value "sum of no rows" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
         list.append (Known_Difference.Value "filter the groups" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
-        list.append (Known_Difference.Value "[i] ^ 2" ["SQLite", "SQL Server"] types "result: Float" "result: Integer")
+        list.append (Known_Difference.Value "[i] ^ 2" ["SQLite"] types "result: Float" "result: Integer")
         list.append (Known_Difference.Value "round([i], -1)" ["SQLite"] types "result: Integer" "result: Float")
         list.append (Known_Difference.Value "round([i], -1)" ["PostgreSQL"] types "result: Integer" "result: Decimal")
-        list.append (Known_Difference.Value "signum([f])" ["PostgreSQL"] types "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "signum([f])" ["PostgreSQL", "SQL Server"] types "result: Integer" "result: Float")
 
         nan = "The database has no NaN (SQL Server no infinity either): it is stored as an empty value."
-        list.append (Known_Difference.Value "sqrt([f])" ["SQLite"] nan "2 | NaN; 8 | NaN" "2 | Nothing; 8 | Nothing")
-        list.append (Known_Difference.Value "ln([f])" ["SQLite"] nan "2 | NaN; 4 | -Infinity; 8 | NaN" "2 | Nothing; 4 | Nothing; 8 | Nothing")
-        list.append (Known_Difference.Value "log10([g])" ["SQLite"] nan "3 | NaN" "3 | Nothing")
-        list.append (Known_Difference.Value "asin([g])" ["SQLite"] nan "1 | NaN; 4 | NaN; 5 | NaN; 7 | NaN" "1 | Nothing; 4 | Nothing; 5 | Nothing; 7 | Nothing")
+        list.append (Known_Difference.Value "sqrt([f])" ["SQLite", "SQL Server"] nan "2 | NaN; 8 | NaN" "2 | Nothing; 8 | Nothing")
+        list.append (Known_Difference.Value "ln([f])" ["SQLite", "SQL Server"] nan "2 | NaN; 4 | -Infinity; 8 | NaN" "2 | Nothing; 4 | Nothing; 8 | Nothing")
+        list.append (Known_Difference.Value "log10([g])" ["SQLite", "SQL Server"] nan "3 | NaN" "3 | Nothing")
+        list.append (Known_Difference.Value "asin([g])" ["SQLite", "SQL Server"] nan "1 | NaN; 4 | NaN; 5 | NaN; 7 | NaN" "1 | Nothing; 4 | Nothing; 5 | Nothing; 7 | Nothing")
         list.append (Known_Difference.Value "[f] + 1" ["SQLite"] nan "2 | NaN" "2 | Nothing")
         list.append (Known_Difference.Value "[f] * 0" ["SQLite", "SQL Server"] nan "2 | NaN; 3 | NaN; 4 | NaN" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "[f] > 1" ["SQLite"] nan "2 | False" "2 | Nothing")
@@ -50,11 +50,15 @@ type Known_Differences
         list.append (Known_Difference.Value "f sorted" ["SQLite"] nan "2 | NaN" "2 | Nothing")
         list.append (Known_Difference.Value "f sorted, largest first" ["SQLite"] nan "2 | NaN" "2 | Nothing")
         list.append (Known_Difference.Value "sum, minimum and maximum of f" ["SQLite"] nan "NaN | -Infinity | NaN" "Nothing | -Infinity | Infinity")
-        list.append (Known_Difference.Value "signum([f])" ["SQL Server"] nan "result: Integer" "result: Float")
+        list.append (Known_Difference.Value "exp([i])" ["SQL Server"] nan "7 | Infinity" "7 | Nothing")
         list.append (Known_Difference.Value "[f] + 1" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "[f] > 1" ["SQL Server"] nan "2 | False; 3 | True; 4 | False" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "[f] <= 1" ["SQL Server"] nan "2 | False; 3 | False; 4 | True" "2 | Nothing; 3 | Nothing; 4 | Nothing")
+        list.append (Known_Difference.Value "is_infinite([f])" ["SQL Server"] nan "2 | False; 3 | True; 4 | True" "2 | Nothing; 3 | Nothing; 4 | Nothing")
+        list.append (Known_Difference.Value "is_finite([f])" ["SQL Server"] nan "2 | False; 3 | False; 4 | False" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "[f] is nothing" ["SQL Server"] nan "2 | False; 3 | False; 4 | False" "2 | True; 3 | True; 4 | True")
+        list.append (Known_Difference.Value "min([f], 1)" ["SQL Server"] nan "2 | NaN; 4 | -Infinity" "2 | 1; 4 | 1")
+        list.append (Known_Difference.Value "max([f], 1)" ["SQL Server"] nan "2 | NaN; 3 | Infinity" "2 | 1; 3 | 1")
         list.append (Known_Difference.Value "fill_nothing([f], 0.0)" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | 0; 3 | 0; 4 | 0")
         list.append (Known_Difference.Value "f sorted" ["SQL Server"] nan "4 | -Infinity; 3 | Infinity; 2 | NaN" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "f sorted, largest first" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | Nothing; 3 | Nothing; 4 | Nothing")
@@ -87,84 +91,50 @@ type Known_Differences
 
         pow = "bug: a power of whole numbers is a whole number, which is cut off or overflows."
         list.append (Known_Difference.Value "[i] ^ [j]" ["SQLite"] pow "result: Float; 3 | 0.25; 7 | 1E+42" "result: Integer; 3 | 0; 7 | 9223372036854775807")
-        list.append (Known_Difference.Value "[i] ^ [j]" ["SQL Server"] pow "a result" "error: SQL_Error")
 
         pg_round = "bug: a half is rounded to the even number, not away from zero."
         list.append (Known_Difference.Value "round([f])" ["PostgreSQL"] pg_round "result: Integer; 1 | 1; 2 | -3; 3 | 3" "result: Float; 1 | 0; 2 | -2; 3 | 2")
 
-        ms_sql = "bug: the SQL is not valid in SQL Server."
-        list.append (Known_Difference.Value "round([f])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "ln([f])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "log10([g])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "[t] + [u]" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "[t] + '-' + [u]" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "text_length([t])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "trim([t])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "trim at the start" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "trim a letter" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "replace a text, ignoring case" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "replace the first, ignoring case" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "char_length([t])" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "t is one of another column" ["SQL Server"] ms_sql "a result" "error: SQL_Error")
-
-        ms_regex = "bug: a pattern gives an internal error."
-        list.append (Known_Difference.Value "replace a pattern" ["SQL Server"] ms_regex "a result" "panic: No_Such_Method")
-        list.append (Known_Difference.Value "replace by a group of the pattern" ["SQL Server"] ms_regex "a result" "panic: No_Such_Method")
-
         float_eq = "bug: a warning about comparing decimals, which the user did not do."
         list.append (Known_Difference.Value "round([f], 1)" ["DuckDB", "PostgreSQL"] float_eq "warnings: none" "warnings: Floating_Point_Equality")
-        list.append (Known_Difference.Value "f rounded half to even" ["PostgreSQL", "SQLite"] float_eq "result: Integer; warnings: none" "result: Float; warnings: Floating_Point_Equality")
+        list.append (Known_Difference.Value "f rounded half to even" ["PostgreSQL", "SQLite", "SQL Server"] float_eq "result: Integer; warnings: none" "result: Float; warnings: Floating_Point_Equality")
 
         mem_min = "bug: in memory, the minimum or maximum of two columns of whole numbers is empty if one of them is."
-        list.append (Known_Difference.Value "min([i], [j])" ["DuckDB", "PostgreSQL"] mem_min "5 | Nothing; 6 | Nothing" "5 | 3; 6 | 2")
-        list.append (Known_Difference.Value "max([i], [j])" ["DuckDB", "PostgreSQL"] mem_min "5 | Nothing; 6 | Nothing" "5 | 3; 6 | 2")
+        list.append (Known_Difference.Value "min([i], [j])" ["DuckDB", "PostgreSQL", "SQL Server"] mem_min "5 | Nothing; 6 | Nothing" "5 | 3; 6 | 2")
+        list.append (Known_Difference.Value "max([i], [j])" ["DuckDB", "PostgreSQL", "SQL Server"] mem_min "5 | Nothing; 6 | Nothing" "5 | 3; 6 | 2")
 
         null_min = "The minimum or maximum is empty if one of the values is."
         list.append (Known_Difference.Value "min([t], [u])" ["SQLite"] null_min "4 | 'x'" "4 | Nothing")
         list.append (Known_Difference.Value "max([t], [u])" ["SQLite"] null_min "4 | 'x'" "4 | Nothing")
 
-        ms_null_min = "bug: the minimum or maximum is empty if one of the values is, other than documented."
-        list.append (Known_Difference.Value "min([f], 1)" ["SQL Server"] ms_null_min "2 | NaN; 3 | 1; 4 | -Infinity; 5 | 1" "2 | Nothing; 3 | Nothing; 4 | Nothing; 5 | Nothing")
-        list.append (Known_Difference.Value "max([f], 1)" ["SQL Server"] ms_null_min "2 | NaN; 3 | Infinity; 4 | 1; 5 | 1" "2 | Nothing; 3 | Nothing; 4 | Nothing; 5 | Nothing")
-        list.append (Known_Difference.Value "min([t], [u])" ["SQL Server"] ms_null_min "4 | 'x'; 8 | 'x😀y'; 16 | 'ÉTÉ'" "4 | Nothing; 8 | '😀'; 16 | 'é'")
-        list.append (Known_Difference.Value "max([t], [u])" ["SQL Server"] ms_null_min "2 | 'apple'; 4 | 'x'; 8 | '😀'; 16 | 'é'" "2 | 'APPLE'; 4 | Nothing; 8 | 'x😀y'; 16 | 'ÉTÉ'")
-        list.append (Known_Difference.Value "min([d], [e])" ["SQL Server"] ms_null_min "4 | 2000-02-29; 6 | 2024-01-01" "4 | Nothing; 6 | Nothing")
-
         letters = "A database counts an accent of its own as a character, memory as a part of the letter before it."
-        list.append (Known_Difference.Value "text_length([t])" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 4" "7 | 5")
-        list.append (Known_Difference.Value "text_right([t], 2)" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'fe\u0301'" "7 | 'e\u0301'")
-        list.append (Known_Difference.Value "pad_left([t], 6, '.')" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | '..cafe\u0301'" "7 | '.cafe\u0301'")
+        list.append (Known_Difference.Value "text_length([t])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | 4" "7 | 5")
+        list.append (Known_Difference.Value "text_right([t], 2)" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | 'fe\u0301'" "7 | 'e\u0301'")
+        list.append (Known_Difference.Value "pad_left([t], 6, '.')" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | '..cafe\u0301'" "7 | '.cafe\u0301'")
         list.append (Known_Difference.Value "text_left([t], [n])" ["SQLite"] letters "7 | 'cafe\u0301'" "7 | 'cafe'")
         list.append (Known_Difference.Value "text_right([t], [n])" ["SQLite"] letters "7 | 'cafe\u0301'" "7 | 'afe\u0301'")
-        list.append (Known_Difference.Value "reverse([t])" ["PostgreSQL"] letters "7 | 'e\u0301fac'" "7 | '\u0301efac'")
+        list.append (Known_Difference.Value "reverse([t])" ["PostgreSQL", "SQL Server"] letters "7 | 'e\u0301fac'" "7 | '\u0301efac'")
 
         normal = "A database does not take a letter with an accent for the same as the letter and the accent after one another."
-        list.append (Known_Difference.Value "replace by a column" ["DuckDB", "PostgreSQL"] normal "7 | 'caf!'" "7 | 'cafe\u0301'")
+        list.append (Known_Difference.Value "replace by a column" ["DuckDB", "PostgreSQL", "SQL Server"] normal "7 | 'caf!'" "7 | 'cafe\u0301'")
         list.append (Known_Difference.Value "contains([t], [u])" ["DuckDB", "PostgreSQL", "SQLite"] normal "7 | True" "7 | False")
         list.append (Known_Difference.Value "ends_with([t], [u])" ["DuckDB"] normal "7 | True" "7 | False")
 
-        halves = "SQL Server counts an emoji as two characters, and cuts it in half."
-        list.append (Known_Difference.Value "text_left([t], 2)" ["SQL Server"] halves "8 | 'x😀'" "8 | 'x�'")
-        list.append (Known_Difference.Value "text_right([t], 2)" ["SQL Server"] halves "7 | 'fe\u0301'; 8 | '😀y'" "7 | 'e\u0301'; 8 | '�y'")
-        list.append (Known_Difference.Value "text_left([t], [n])" ["SQL Server"] halves "7 | 'cafe\u0301'; 8 | 'x😀'" "7 | 'cafe'; 8 | 'x�'")
-        list.append (Known_Difference.Value "text_right([t], [n])" ["SQL Server"] halves "7 | 'cafe\u0301'; 8 | '😀y'" "7 | 'afe\u0301'; 8 | '�y'")
-        list.append (Known_Difference.Value "two characters from the second" ["SQL Server"] halves "8 | '😀y'" "8 | '😀'")
-        list.append (Known_Difference.Value "reverse([t])" ["SQL Server"] halves "7 | 'e\u0301fac'; 8 | 'y😀x'" "7 | '\u0301efac'; 8 | 'y��'")
-        list.append (Known_Difference.Value "pad_left([t], 6, '.')" ["SQL Server"] halves "7 | '..cafe\u0301'; 8 | '...x😀y'" "7 | '.cafe\u0301'; 8 | '..x😀y'")
-
         empty_n = "bug: the first or last characters are an empty text, not nothing, if their number is empty."
-        list.append (Known_Difference.Value "text_left([t], [n])" ["DuckDB", "PostgreSQL"] empty_n "5 | Nothing; 7 | 'cafe\u0301'" "5 | ''; 7 | 'cafe'")
-        list.append (Known_Difference.Value "text_right([t], [n])" ["DuckDB", "PostgreSQL"] empty_n "5 | Nothing; 7 | 'cafe\u0301'" "5 | ''; 7 | 'afe\u0301'")
+        list.append (Known_Difference.Value "text_left([t], [n])" ["DuckDB", "PostgreSQL", "SQL Server"] empty_n "5 | Nothing; 7 | 'cafe\u0301'" "5 | ''; 7 | 'cafe'")
+        list.append (Known_Difference.Value "text_right([t], [n])" ["DuckDB", "PostgreSQL", "SQL Server"] empty_n "5 | Nothing; 7 | 'cafe\u0301'" "5 | ''; 7 | 'afe\u0301'")
 
         group_ref = "bug: a reference to a group of the pattern is taken as text."
         list.append (Known_Difference.Value "replace by a group of the pattern" ["DuckDB", "PostgreSQL"] group_ref "1 | 'paple'; 6 | 'cfaé'; 7 | 'cfae\u0301'; 10 | '_ab'; 11 | '*ab'; 12 | '[]a'; 13 | '\\ab'; 17 | 'strßae'" "1 | '$2$1ple'; 6 | 'c$2$1é'; 7 | 'c$2$1e\u0301'; 10 | '$2$1b'; 11 | '$2$1b'; 12 | '[$2$1'; 13 | '$2$1b'; 17 | 'str$2$1e'")
 
-        pg_collation = "PostgreSQL compares and sorts texts by the rules of a language."
+        pg_collation = "The database compares and sorts texts by the rules of a language."
         list.append (Known_Difference.Value "min([t], [u])" ["PostgreSQL"] pg_collation "2 | 'APPLE'; 5 | '  two words '; 8 | 'x😀y'; 16 | 'ÉTÉ'" "2 | 'apple'; 5 | 'two'; 8 | '😀'; 16 | 'é'")
         list.append (Known_Difference.Value "max([t], [u])" ["PostgreSQL"] pg_collation "2 | 'apple'; 5 | 'two'; 8 | '😀'; 16 | 'é'" "2 | 'APPLE'; 5 | '  two words '; 8 | 'x😀y'; 16 | 'ÉTÉ'")
         list.append (Known_Difference.Value "[t] < [u]" ["PostgreSQL"] pg_collation "2 | True; 5 | True; 8 | True; 16 | True" "2 | False; 5 | False; 8 | False; 16 | False")
         list.append (Known_Difference.Value "sort texts" ["PostgreSQL"] pg_collation "order: 4, 3, 5, 14, 9, 2, 16, 12, 11, 13, 10, 1, 6, 7, 15, 17, 8" "order: 4, 3, 14, 9, 12, 11, 13, 10, 1, 2, 7, 6, 16, 15, 17, 5, 8")
         list.append (Known_Difference.Value "sort texts, ignoring case" ["PostgreSQL"] pg_collation "order: 4, 3, 5, 14, 9, 12, 11, 13, 10, 1, 2, 6, 7, 16, 15, 17, 8" "order: 4, 3, 14, 9, 12, 11, 13, 10, 1, 2, 7, 6, 16, 15, 17, 5, 8")
+        list.append (Known_Difference.Value "min([t], [u])" ["SQL Server"] pg_collation "8 | 'x😀y'; 16 | 'ÉTÉ'" "8 | '😀'; 16 | 'é'")
+        list.append (Known_Difference.Value "max([t], [u])" ["SQL Server"] pg_collation "2 | 'apple'; 8 | '😀'; 16 | 'é'" "2 | 'APPLE'; 8 | 'x😀y'; 16 | 'ÉTÉ'")
 
         accents = "Two texts that look the same are not equal to a database, so it does not keep their order."
         list.append (Known_Difference.Value "sort texts" ["DuckDB", "SQLite"] accents "order: 4, 3, 5, 14, 9, 2, 16, 12, 11, 13, 10, 1, 6, 7, 15, 17, 8" "order: 4, 3, 5, 14, 9, 2, 12, 11, 13, 10, 1, 7, 6, 15, 17, 8, 16")
@@ -174,13 +144,13 @@ type Known_Differences
         list.append (Known_Difference.Value "[t] like 'a%'" ["SQLite", "SQL Server"] like_case "2 | False" "2 | True")
         list.append (Known_Difference.Value "filter a text, like" ["SQLite", "SQL Server"] like_case "" "2 | 'APPLE' | 'apple' | 2")
 
-        ms_case = "bug: texts are compared ignoring case."
-        list.append (Known_Difference.Value "replace a text" ["SQL Server"] ms_case "2 | 'APPLE'" "2 | 'A%%LE'")
-        list.append (Known_Difference.Value "replace by a column" ["SQL Server"] ms_case "2 | 'APPLE'; 8 | 'x!y'; 16 | 'ÉTÉ'; 17 | 'straße'" "2 | '!'; 8 | 'x😀y'; 16 | '!T!'; 17 | 'stra!e'")
-        list.append (Known_Difference.Value "last_index_of([t], 'p')" ["SQL Server"] ms_case "2 | -1" "2 | 2")
+        ms_case = "SQL Server compares texts by the rules of the database, which ignore case here."
+        list.append (Known_Difference.Value "trim a letter" ["SQL Server"] ms_case "2 | 'APPLE'" "2 | 'PPLE'")
         list.append (Known_Difference.Value "[t] == [u]" ["SQL Server"] ms_case "2 | False" "2 | True")
         list.append (Known_Difference.Value "[t] == 'APPLE'" ["SQL Server"] ms_case "1 | False" "1 | True")
         list.append (Known_Difference.Value "[t] < [u]" ["SQL Server"] ms_case "2 | True; 8 | True; 16 | True" "2 | False; 8 | False; 16 | False")
+        list.append (Known_Difference.Value "t is one of some" ["SQL Server"] ms_case "2 | False" "2 | True")
+        list.append (Known_Difference.Value "t is one of another column" ["SQL Server"] ms_case "2 | False" "2 | True")
         list.append (Known_Difference.Value "filter a text, equal" ["SQL Server"] ms_case "" "2 | 'APPLE' | 'apple' | 2")
         list.append (Known_Difference.Value "filter a text, contains" ["SQL Server"] ms_case "" "2 | 'APPLE' | 'apple' | 2")
         list.append (Known_Difference.Value "filter a text, does not contain" ["SQL Server"] ms_case "2 | 'APPLE' | 'apple' | 2" "")
@@ -214,9 +184,6 @@ type Known_Differences
         list.append (Known_Difference.Value "years between" ["DuckDB"] boundaries "2 | 0" "2 | 1")
         list.append (Known_Difference.Value "weeks between" ["DuckDB"] boundaries "5 | 23; 7 | 0" "5 | 24; 7 | -1")
         list.append (Known_Difference.Value "quarters between" ["DuckDB"] boundaries "2 | 3; 5 | 1" "2 | 4; 5 | 2")
-        list.append (Known_Difference.Value "years between" ["SQL Server"] boundaries "2 | 0; 3 | 0; 5 | 0; 7 | 0" "2 | 1; 3 | 1; 5 | 1; 7 | -1")
-        list.append (Known_Difference.Value "hours between" ["SQL Server"] boundaries "2 | 0; 5 | 0" "2 | 1; 5 | 1")
-        list.append (Known_Difference.Value "days between moments" ["SQL Server"] boundaries "2 | 0; 5 | 0" "2 | 1; 5 | 1")
 
         unique_order = "The numbers of groups follow no order."
         list.append (Known_Difference.Value "add_group_number, equal rows" ["DuckDB", "PostgreSQL"] unique_order "4 | Nothing | 1 | 1 | 1 | 'zzz' | 2; 7 | 'c' | 2 | Nothing | Nothing | Nothing | 3; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 3; 9 | Nothing | 1 | 4 | 3 | 'w' | 2" "4 | Nothing | 1 | 1 | 1 | 'zzz' | 3; 7 | 'c' | 2 | Nothing | Nothing | Nothing | 2; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 2; 9 | Nothing | 1 | 4 | 3 | 'w' | 3")
@@ -238,28 +205,24 @@ type Known_Differences
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
 
         not_yet = "Not built for this database."
-        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a text, ignoring case", "replace by a column", "replace a pattern", "replace by a group of the pattern", "reverse([t])", "last_index_of([t], 'p')", "matches one of two patterns", "matches a pattern", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
         list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["filter, one of", "filter, none of", "filter, one of another type"] ["SQL Server"] not_yet)
 
         overflow = "A result that is too large stops the query."
         list.append (Known_Difference.Value "[i] * 4" ["DuckDB", "PostgreSQL", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "a large sum" ["SQLite", "SQL Server"] overflow "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "exp([i])" ["PostgreSQL", "SQL Server"] overflow "a result" "error: SQL_Error")
+        list.append (Known_Difference.Value "exp([i])" ["PostgreSQL"] overflow "a result" "error: SQL_Error")
 
         overflow_cut = "bug: a result that is too large becomes the largest whole number."
         list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_cut "5 | Nothing; warnings: Arithmetic_Overflow" "5 | 9223372036854775807; warnings: none")
 
         domain = "A number that has no result stops the query."
-        list.append (Known_Difference.Value "asin([g])" ["DuckDB", "PostgreSQL", "SQL Server"] domain "a result" "error: SQL_Error")
-        list.append (Known_Difference.Value "sqrt([f])" ["SQL Server"] domain "a result" "error: SQL_Error")
+        list.append (Known_Difference.Value "asin([g])" ["DuckDB", "PostgreSQL"] domain "a result" "error: SQL_Error")
 
-        ms_scale = "SQL Server keeps 38 digits of a product, and cuts decimal places to have room for larger numbers."
+        ms_scale = "SQL Server keeps 38 digits of a result, and cuts decimal places to have room for larger numbers."
         list.append (Known_Difference.Value "[x] * [y]" ["SQL Server"] ms_scale "1 | 2.46913578" "1 | 2.469136")
-
-        ms_quotient = "bug: decimals are cut to whole numbers before they are divided."
-        list.append (Known_Difference.Value "[x] / [y]" ["SQL Server"] ms_quotient "a result" "error: SQL_Error")
+        list.append (Known_Difference.Value "[x] / [y]" ["SQL Server"] ms_scale "1 | 0.617283945" "1 | 0.617283")
 
         duck_decimal = "bug: a decimal is cut to three decimal places before it is divided."
         list.append (Known_Difference.Value "[x] / [y]" ["DuckDB"] duck_decimal "a result" "error: SQL_Error")
@@ -277,20 +240,16 @@ type Known_Differences
         list.append (Known_Difference.Value "add_group_number, equal sums" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] equal_sum "4 | Nothing | 1 | 1 | 1 | 'zzz' | 0; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 1" "4 | Nothing | 1 | 1 | 1 | 'zzz' | 1; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 2")
 
         code_units = "`char_length` counts an emoji as one character, memory as two."
-        list.append (Known_Difference.Value "char_length([t])" ["DuckDB", "PostgreSQL", "SQLite"] code_units "8 | 4" "8 | 3")
+        list.append (Known_Difference.Value "char_length([t])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] code_units "8 | 4" "8 | 3")
 
         converts = "The database turns the text into a number before it compares."
-        list.append (Known_Difference.Value "filter, one of another type" ["DuckDB", "SQLite"] converts "" "3 | 2 | -2 | 2.5 | -0.5 | Nothing | True; 6 | 2 | Nothing | 1.25 | Nothing | Nothing | False")
+        list.append (Known_Difference.Value "filter, one of another type" ["DuckDB", "SQLite", "SQL Server"] converts "" "3 | 2 | -2 | 2.5 | -0.5 | Nothing | True; 6 | 2 | Nothing | 1.25 | Nothing | Nothing | False")
 
         other_type = "The database does not compare a number with a text."
         list.append (Known_Difference.Value "filter, one of another type" ["PostgreSQL"] other_type "a result" "error: SQL_Error")
 
         brackets = "bug: what is done with the result of `index_of` is done with a part of it."
         list.append (Known_Difference.Value "index_of([t], 'p') * 2" ["DuckDB", "PostgreSQL", "SQLite"] brackets "1 | 2" "1 | 0")
-        list.append (Known_Difference.Value "index_of([t], 'p') * 2" ["SQL Server"] brackets "1 | 2; 2 | -2" "1 | 0; 2 | 0")
-
-        ms_index = "bug: a text is looked for ignoring case, and an emoji or an empty text is never found."
-        list.append (Known_Difference.Value "index_of([t], [u])" ["SQL Server"] ms_index "2 | -1; 3 | 0; 7 | -1; 8 | 1; 16 | -1; 17 | -1" "2 | 0; 3 | -1; 7 | 3; 8 | -1; 16 | 0; 17 | 4")
 
         ascii = "bug: only the letters A to Z change."
         list.append (Known_Difference.Value "upper([t])" ["SQLite"] ascii "6 | 'CAFÉ'; 17 | 'STRASSE'" "6 | 'CAFé'; 17 | 'STRAßE'")
