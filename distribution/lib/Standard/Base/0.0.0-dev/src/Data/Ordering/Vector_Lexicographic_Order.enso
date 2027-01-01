@@ -38,7 +38,7 @@ from project.Data.Boolean import False, True
      of `vector2` than this is specifies the ordering between the vectors. If the
      first element is equal, the tails of both vectors are compared according to
      the same algorithm.
-compare : Vector -> Vector -> (Any -> Any -> Ordering) -> Ordering
+compare : Vector -> Vector -> ((left : Any) -> (right : Any) -> Ordering) -> Ordering
 compare vector1 vector2 (element_comparator = Ordering.compare _ _) =
     is_index_contained_in_both ix = ix<vector1.length && ix<vector2.length
     go ix = case is_index_contained_in_both ix of

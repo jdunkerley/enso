@@ -3,13 +3,11 @@ package org.enso.common;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import org.graalvm.polyglot.Context;
-import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.HostAccess;
 import org.graalvm.polyglot.io.MessageTransport;
 
@@ -51,7 +49,6 @@ public final class ContextFactory {
   private boolean enableAutoParallelism;
   private String executionEnvironment;
   private String checkForWarnings;
-  private String pythonResourceDir;
   private int warningsLimit = 100;
   private java.util.Map<String, String> options = new HashMap<>();
   private String runtimerServerKey;
@@ -174,17 +171,6 @@ public final class ContextFactory {
     return this;
   }
 
-  /**
-   * Path to the Python resources directory. The directory must exist and must contain subdirectory
-   * {@code python-home}.
-   *
-   * <p>See {@link Engine#copyResources(Path, String...)}.
-   */
-  public ContextFactory pythonResourceDir(String resourceDir) {
-    this.pythonResourceDir = resourceDir;
-    return this;
-  }
-
   public ContextFactory enableDebugServer(boolean b) {
     this.enableDebugServer = b;
     return this;
@@ -226,8 +212,14 @@ public final class ContextFactory {
     if (runtimerServerKey != null) {
       options.put(runtimerServerKey, "true");
     }
-    if (pythonResourceDir != null) {
-      System.setProperty("polyglot.engine.resourcePath.python", pythonResourceDir);
+    // Truffle reads the property once in a process, for the first context. So each context sets it,
+    // also one that runs no Python: when the warm-up of a spare engine did not, a project opened
+    // there could not call Python.
+    var pythonHome = PythonHomeFinder.findPythonHome();
+    if (pythonHome != null) {
+      System.setProperty(
+          "polyglot.engine.resourcePath.python",
+          pythonHome.getParent().toAbsolutePath().toString());
     }
     options.putIfAbsent(MIN_NORMAL_LOAD_OPTION, MIN_NORMAL_LOAD);
     var builder =

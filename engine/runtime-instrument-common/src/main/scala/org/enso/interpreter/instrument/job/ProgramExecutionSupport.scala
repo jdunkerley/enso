@@ -6,6 +6,7 @@ import com.oracle.truffle.api.exception.AbstractTruffleException
 import com.oracle.truffle.api.source.SourceSection
 import org.enso.interpreter.instrument.{
   Endpoint,
+  ExpressionExecutionState,
   InstrumentFrame,
   MethodCallsCache,
   RuntimeCache,
@@ -70,6 +71,7 @@ object ProgramExecutionSupport {
     executionFrame: ExecutionFrame,
     callStack: List[LocalCallFrame],
     env: Option[ExecutionEnvironment],
+    expressionExecutionState: ExpressionExecutionState#Run,
     callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
@@ -187,6 +189,12 @@ object ProgramExecutionSupport {
           .await()
       }
 
+    // Note [A Run Writes Nothing That Changed Since It Started] in
+    // CallSampleGuard: here, as no edit is compiled before the program starts
+    callSamples.guardCache.apply(
+      executionFrame.cache.asInstanceOf[RuntimeCache.Mutable]
+    )
+
     val pendingResult = executionFrame match {
       case ExecutionFrame(
             ExecutionItem.Method(module, cons, function),
@@ -206,7 +214,7 @@ object ProgramExecutionSupport {
           syncState,
           callStack.headOption.map(_.expressionId).orNull,
           env.orNull,
-          ctx.state.expressionExecutionState,
+          expressionExecutionState,
           ctx.progressTimingCollector,
           callablesCallback,
           onComputedValueCallback,
@@ -237,7 +245,7 @@ object ProgramExecutionSupport {
           syncState,
           callStack.headOption.map(_.expressionId).orNull,
           env.orNull,
-          ctx.state.expressionExecutionState,
+          expressionExecutionState,
           ctx.progressTimingCollector,
           callablesCallback,
           onComputedValueCallback,
@@ -322,7 +330,14 @@ object ProgramExecutionSupport {
               item.cache,
               item.syncState
             )
-          executeProgram(contextId, executionFrame, tail, env, callSamples)
+          executeProgram(
+            contextId,
+            executionFrame,
+            tail,
+            env,
+            expressionExecutionState,
+            callSamples
+          )
         }
     }
   }
@@ -415,6 +430,7 @@ object ProgramExecutionSupport {
       }
 
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
+    val expressionExecutionState      = ctx.state.expressionExecutionState.startRun()
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
@@ -430,7 +446,14 @@ object ProgramExecutionSupport {
         )
       _ <-
         Try(
-          executeProgram(contextId, stackItem, localCalls, env, callSamples)
+          executeProgram(
+            contextId,
+            stackItem,
+            localCalls,
+            env,
+            expressionExecutionState,
+            callSamples
+          )
         ).toEither.left
           .map { error =>
             interrupted = isInterruption(error)
@@ -489,7 +512,8 @@ object ProgramExecutionSupport {
         None
       case _ =>
         val message = error.getClass.getSimpleName
-        logger.trace(
+        // unexpected, and the client is told no more than the class
+        logger.warn(
           "Execution of function {} failed ({}).",
           itemName,
           reason,
@@ -591,7 +615,6 @@ object ProgramExecutionSupport {
       )
 
       syncState.setExpressionSync(expressionId)
-      ctx.state.expressionExecutionState.setExpressionExecuted(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
@@ -646,7 +669,6 @@ object ProgramExecutionSupport {
       }
 
       syncState.setExpressionSync(expressionId)
-      ctx.state.expressionExecutionState.setExpressionExecuted(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }

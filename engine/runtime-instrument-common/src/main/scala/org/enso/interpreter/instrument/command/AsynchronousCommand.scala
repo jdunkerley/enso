@@ -14,6 +14,18 @@ abstract class AsynchronousCommand(maybeRequestId: Option[RequestId])
 
   override type Result[T] = Future[T]
 
+  /** Whether the command starts only once the synchronous commands that arrived
+    * before it, such as edits, are done (Note [A Run With Effects Follows The
+    * Edits Before It] in CommandExecutionEngine).
+    */
+  def followsEdits: Boolean = false
+
+  /** Whether the command starts only once the edits that arrived before it are
+    * noted (Note [An Attach Follows The Edits Before It] in
+    * CommandExecutionEngine).
+    */
+  def countsOnEdits: Boolean = false
+
   final override def execute(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext

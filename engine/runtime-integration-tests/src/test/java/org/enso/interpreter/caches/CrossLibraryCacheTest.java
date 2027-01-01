@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Consumer;
@@ -361,6 +362,74 @@ public class CrossLibraryCacheTest {
       }
     }
     Files.write(meta, out.toByteArray());
+  }
+
+  /**
+   * `from ... export ...` finds its names in the module it exports from (#1275), whether that one
+   * comes from source, from its IR cache or from its library's bindings cache.
+   */
+  @Test
+  public void namesExportedFromAModuleAreFoundWhereverItIsLoadedFrom() throws IOException {
+    for (var compiled : List.of("", "Beta", "Alpha", "Beta Alpha")) {
+      var root = createTree(Map.of());
+      writeFromExports(root, "Beta", "project.Impl", "project.Dir", 1);
+      writeFromExports(root, "Alpha", ns + ".Beta", ns + ".Beta", 0);
+      if (compiled.contains("Beta")) {
+        compile(root.resolve("Beta"));
+      }
+      if (compiled.contains("Alpha")) {
+        compile(root.resolve("Alpha"));
+      }
+      var main = root.resolve("Proj").resolve("src").resolve("Main.enso");
+      Files.writeString(
+          main, "from %s.Alpha import all\nmain = Box.Value.first answer Leaf.ten\n".formatted(ns));
+      assertEquals("compiled: " + compiled, 1L, run(root, ctx -> {}));
+      assertEquals("again, compiled: " + compiled, 1L, run(root, ctx -> {}));
+      Files.writeString(main, Files.readString(main) + "other = 0\n");
+      assertEquals("edited, compiled: " + compiled, 1L, run(root, ctx -> {}));
+
+      writeFromExports(root, "Beta", "project.Impl", "project.Dir", 2);
+      assertEquals("Beta edited, compiled: " + compiled, 2L, run(root, ctx -> {}));
+      deleteIrCaches();
+      tmp.delete();
+      tmp.create();
+    }
+  }
+
+  /**
+   * Alpha, from its bindings cache, exports a module of Beta, which is not: what that module
+   * exports in turn has to be compiled before it.
+   */
+  @Test
+  public void aModuleExportedByACachedLibraryComesAfterWhatItExports() throws IOException {
+    var root = createTree(Map.of());
+    writeLibrary(
+        root, "Beta", Map.of("Api", "export project.Impl.answer\n", "Impl", "answer = 1\n"));
+    writeLibrary(root, "Alpha", Map.of("Main", "export " + ns + ".Beta.Api\n"));
+    compile(root.resolve("Alpha"));
+    var main = root.resolve("Proj").resolve("src").resolve("Main.enso");
+    Files.writeString(main, "from %s.Alpha import all\nmain = Api.answer\n".formatted(ns));
+    assertEquals(1L, run(root, ctx -> {}));
+    assertEquals("again", 1L, run(root, ctx -> {}));
+  }
+
+  private void writeFromExports(Path root, String library, String from, String dir, int answer)
+      throws IOException {
+    var main = "from %s export answer, Box\nfrom %s export Leaf\n".formatted(from, dir);
+    writeLibrary(
+        root,
+        library,
+        answer == 0
+            ? Map.of("Main", main)
+            : Map.of(
+                "Main",
+                main,
+                "Impl",
+                "answer = %d\ntype Box\n    Value\n    first self a b = a\n".formatted(answer)));
+    if (answer != 0) {
+      var leaf = Files.createDirectories(root.resolve(library).resolve("src").resolve("Dir"));
+      Files.writeString(leaf.resolve("Leaf.enso"), "ten = 10\n");
+    }
   }
 
   /** (c) Nothing changed: every module is loaded from its cache. */

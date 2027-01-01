@@ -7,10 +7,12 @@ import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Runtime.Context
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
 
 polyglot java import java.lang.System as Java_System
 polyglot java import org.enso.base_test_helpers.FileSystemHelper
+polyglot java import org.enso.base_test_helpers.GuestInterrupt
 
 from Standard.Test import all
 import Standard.Test.Test_Environment
@@ -30,6 +32,26 @@ File.should_equal self other = Frame_Hider.hide <|
 set_writable file writable =
     path = file.absolute.path
     FileSystemHelper.setWritable path writable
+
+private with_empty_dir parent name callback =
+    dir = parent / name
+    dir.delete_if_exists recursive=True
+    dir.create_directory . should_succeed
+    Panic.with_finalizer (dir.delete recursive=True) (callback dir)
+
+## The names of the files in a directory with what is in them.
+private contents_of dir =
+    dir.list . map (f-> [f.name, f.read_text]) . sort on=.first
+
+## Writes to `file`; the engine interrupts that half-way. `expect_start=False`:
+   it ends before anything is written, as the file exists.
+private write_interrupted file behavior expect_start=True =
+    was_interrupted = GuestInterrupt.endsInterrupted _->
+        (file : Writable_File).write behavior output_stream->
+            output_stream.write_bytes "foo".utf_8
+            GuestInterrupt.interrupt
+            output_stream.write_bytes "bar".utf_8
+    was_interrupted.should_equal expect_start
 
 add_specs suite_builder =
     sample_file = enso_project.data / "sample.txt"
@@ -798,14 +820,12 @@ add_specs suite_builder =
                     output_stream.write_bytes "bar".utf_8
                 Test.fail "Control flow should never get here, because the panic should have been propagated and handled."
             result2.should_equal "baz"
-            if f.exists.not then
-                Test.fail "Since we were writing to the original destination, the partially written file should have been preserved even upon failure."
-            f.read_text . should_equal "foo"
+            if f.exists then
+                Test.fail "The partially written file should have been cleaned up."
             if bak_file.exists then
                 Test.fail "If the operation failed, we shouldn't have even created the backup."
             if new_file.exists then
                 Test.fail "The temporary file should have been cleaned up."
-            f.delete
 
             "OLD".write f on_existing_file=Existing_File_Behavior.Overwrite
             result3 = (f : Writable_File).write Existing_File_Behavior.Backup output_stream->
@@ -825,14 +845,63 @@ add_specs suite_builder =
                 Error.throw (Illegal_State.Error "HMM...")
             result4.should_fail_with Illegal_State
             result4.catch.message . should_equal "HMM..."
-            if f.exists.not then
-                Test.fail "Since we were writing to the original destination, the partially written file should have been preserved even upon failure."
-            f.read_text . should_equal "foo"
+            if f.exists then
+                Test.fail "The partially written file should have been cleaned up."
             if bak_file.exists then
                 Test.fail "If the operation failed, we shouldn't have even created the backup."
             if new_file.exists then
                 Test.fail "The temporary file should have been cleaned up."
-            f.delete
+
+        group_builder.specify "should leave no new file when its write is interrupted" <|
+            with_empty_dir transient "interrupted-new" dir->
+                [Existing_File_Behavior.Backup, Existing_File_Behavior.Error].each behavior->
+                    write_interrupted dir/"work.txt" behavior
+                    contents_of dir . should_equal []
+
+        group_builder.specify "should leave everything as it was when the write of an existing file is interrupted" <|
+            with_empty_dir transient "interrupted" dir->
+                f = dir / "work.txt"
+                "OLDER".write f
+                "OLD".write f
+                # Something a crash has left behind stays, and is not in the way.
+                "CRASHED".write dir/"work.txt.new"
+                before = [["work.txt", "OLD"], ["work.txt.bak", "OLDER"], ["work.txt.new", "CRASHED"]]
+                contents_of dir . should_equal before
+                write_interrupted f Existing_File_Behavior.Backup
+                write_interrupted f Existing_File_Behavior.Error expect_start=False
+                contents_of dir . should_equal before
+
+                "NEW".write f . should_equal f
+                contents_of dir . should_equal [["work.txt", "NEW"], ["work.txt.bak", "OLD"], ["work.txt.new", "CRASHED"]]
+
+        group_builder.specify "should keep the part that was there when an append is interrupted" <|
+            with_empty_dir transient "interrupted-append" dir->
+                f = dir / "work.txt"
+                "OLD".write f
+                write_interrupted f Existing_File_Behavior.Append
+                f.read_text . starts_with "OLD" . should_be_true
+
+        group_builder.specify "should leave no half-written file when a write that must not replace fails" <|
+            with_empty_dir transient "failed" dir->
+                f = dir / "work.txt"
+                r = (f : Writable_File).write Existing_File_Behavior.Error output_stream->
+                    output_stream.write_bytes "foo".utf_8
+                    Error.throw (Illegal_State.Error "HMM...")
+                r.should_fail_with Illegal_State
+                f.exists.should_be_false
+
+        group_builder.specify "should not take an error of the writer for an existing file" <|
+            with_empty_dir transient "other-exists" dir->
+                f = dir / "work.txt"
+                "OLD".write f
+                attempts = Ref.new 0
+                r = (f : Writable_File).write Existing_File_Behavior.Backup _->
+                    attempts.modify (_+1)
+                    Error.throw (File_Error.Already_Exists dir)
+                r.should_fail_with File_Error
+                r.catch.should_be_a File_Error.Already_Exists
+                attempts.get.should_equal 1
+                contents_of dir . should_equal [["work.txt", "OLD"]]
 
         group_builder.specify "should respect file access permissions and fail with an error if denied, in all modes" <|
             f = transient / "permissions3.txt"

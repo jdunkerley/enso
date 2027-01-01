@@ -15,19 +15,15 @@ import {
   isComputedValueFrame,
   isTypeDefault,
 } from '$/providers/openedProjects/widgetRegistry/typeDefaults'
+import { assert } from '@/util/assert'
 import { flushPromises } from '@vue/test-utils'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { computed, effectScope, reactive, watch } from 'vue'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
-const make = (
-  ...args: ConstructorParameters<typeof TypeDefaults> extends (
-    [infer H, infer Q, infer F, infer _P, infer C]
-  ) ?
-    [H, Q, F?, C?]
-  : never
-) => {
+type Args = ConstructorParameters<typeof TypeDefaults>
+const make = (...args: [Args[0], Args[1], (Args[2] | undefined)?, Args[4]?]) => {
   const defaults = new TypeDefaults(
     args[0],
     args[1],
@@ -308,8 +304,8 @@ test('the caller frame is chosen when computed and not avoided', () => {
 
 test('a frame the query failed in is not asked again while another exists', async () => {
   const query = vi.fn<Query>().mockResolvedValue(null)
-  const pick = vi.fn((preferred: ExternalId, avoid: ReadonlySet<ExternalId>) =>
-    [preferred, frameB].find((frame) => !avoid.has(frame)),
+  const pick = vi.fn((preferred: ExternalId | undefined, avoid: ReadonlySet<ExternalId>) =>
+    [preferred, frameB].find((frame) => frame != null && !avoid.has(frame)),
   )
   const defaults = make(() => true, query, pick)
   defaults.lookup(DATE, frameA)
@@ -508,7 +504,8 @@ test('two types asked at once settle independently', async () => {
 
 test('choosing the frame does not make the lookup depend on what the frame pick reads', async () => {
   const computedFrames = reactive(new Set<ExternalId>([frameA]))
-  const pick = (preferred: ExternalId) => (computedFrames.has(preferred) ? preferred : undefined)
+  const pick = (preferred: ExternalId | undefined) =>
+    preferred != null && computedFrames.has(preferred) ? preferred : undefined
   const query = vi.fn<Query>(() => new Promise(() => {})) // never answers
   const defaults = make(() => true, query, pick)
   const scope = effectScope()
@@ -545,8 +542,8 @@ test('a frame that answers another type is no longer avoided', async () => {
   const query = vi.fn<Query>(answerFor({ [TEXT]: { widget: { constructor: 'Text_Input' } } }))
   // Date fails in A (no result yet), then would be asked in B instead.
   query.mockResolvedValueOnce(null)
-  const pick = vi.fn((preferred: ExternalId, avoid: ReadonlySet<ExternalId>) =>
-    [preferred, frameB].find((frame) => !avoid.has(frame)),
+  const pick = vi.fn((preferred: ExternalId | undefined, avoid: ReadonlySet<ExternalId>) =>
+    [preferred, frameB].find((frame) => frame != null && !avoid.has(frame)),
   )
   const defaults = make(() => true, query, pick)
   defaults.lookup(DATE, frameA)
@@ -569,8 +566,8 @@ test('the type name is written as an escaped text literal', async () => {
   const expression = Ast.parseExpression(RESOLVE_TYPE_EXPRESSION("My.Type'Name"))!
   const { args } = Ast.analyzeAppLike(expression)
   const name = args.at(-1)
-  expect(name).toBeInstanceOf(Ast.TextLiteral)
-  expect((name as Ast.TextLiteral).rawTextContent).toBe("My.Type'Name")
+  assert(name instanceof Ast.TextLiteral)
+  expect(name.rawTextContent).toBe("My.Type'Name")
   expect(RESOLVE_TYPE_EXPRESSION(DATE)).toBe(
     `Standard.Base.Meta.call_module_method 'Standard.Base.Metadata.Widget_Query' 'resolve_type' [] '${DATE}'`,
   )
