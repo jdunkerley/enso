@@ -505,7 +505,9 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
         pair wrapped_literal []
     SQL_IR_Expression.Operation op_kind arguments metadata ->
         op = dialect.dialect_operations.operations_dict.get op_kind (Error.throw <| Unsupported_Database_Operation.Error op_kind)
-        materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind
+        ## A window function reads values of other rows, so each argument has to
+           say for itself where it is `NULL`.
+        materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind || _is_window_function op_kind
         # The conditions of a `CASE` are at the even positions, before its fallback.
         is_case_condition i = op_kind == "CASE" && i % 2 == 0 && i != arguments.length-1
         is_branch i = (op_kind == "IIF" && i > 0) || (op_kind == "CASE" && is_case_condition i . not)

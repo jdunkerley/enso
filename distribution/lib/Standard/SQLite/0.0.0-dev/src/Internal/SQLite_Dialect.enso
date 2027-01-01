@@ -886,8 +886,8 @@ make_runtime_error_op arguments =
    An ordered table therefore numbers the rows of each group with
    `ROW_NUMBER() OVER (PARTITION BY keys ORDER BY ordering)` and keeps those
    numbered 1, one level above, as Redshift does
-   (`Database_Distinct_Helper.first_row_of_each_group`, which SQL Server uses
-   too). As for `DISTINCT ON` (Note
+   (`Database_Distinct_Helper.first_row_of_each_group`, which SQL Server and
+   Redshift use too). As for `DISTINCT ON` (Note
    [DISTINCT ON Needs Its Ordering At Its Own Level] in `Postgres_Dialect`),
    the subquery exposes each ordering expression that is not one of its
    columns as a helper column, and keeps its own `ORDER BY` only if it has a

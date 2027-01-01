@@ -1,7 +1,8 @@
 from Standard.Base import all
 import Standard.Base.Enso_Cloud.Data_Link.Data_Link
+import Standard.Base.Runtime.Context
 
-from Standard.Table import Table, Value_Type, Aggregate_Column, Bits
+from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
 from Standard.Table.Errors import Inexact_Type_Coercion
 
 import Standard.Database.Dialects.Feature.Feature
@@ -180,6 +181,46 @@ add_specs suite_builder =
                 group_builder.specify "should offset a value into a row where it is missing" <|
                     descending = (rows Nothing).sort [..Name "o" ..Descending]
                     descending.offset ["k"] -1 set_mode=..Update . at "k" . to_vector . should_equal [Nothing, "a", "a", Nothing]
+
+            suite_builder.group "[SQLServer] Keys, limits and dry runs" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                keyed _ =
+                    source = Table.new [["k", [3, 1, 4, 2]], ["v", [30, 10, 40, 20]]]
+                    source.select_into_database_table connection (Name_Generator.random_name "keyed") primary_key=["k"] temporary=True
+
+                group_builder.specify "should offset a missing comparison as missing, not as False" <|
+                    source = Table.new [["o", [1, 2, 3]], ["a", [1, Nothing, 3]], ["b", [0, 0, 5]]]
+                    t = source.select_into_database_table connection (Name_Generator.random_name "flags") primary_key=Nothing temporary=True
+                    flagged = t.set (expr "[a] > [b]") "c" . sort "o"
+                    flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
+
+                group_builder.specify "should not sort by the key to number groups that need no order" <|
+                    grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"
+                    grouped.to_sql.prepare.first . split ")" . last . should_not_contain "ORDER BY"
+
+                group_builder.specify "should pick the rows of a limit by the ordering that numbers them" <|
+                    limited = (keyed Nothing).limit 3
+                    # The limited subquery is ordered, not only the numbering in it.
+                    sql = limited.add_row_number.to_sql.prepare.first
+                    sql.should_contain "ASC) AS "
+                    limited.take (..Last 2) . at "v" . to_vector . should_equal [20, 30]
+
+                group_builder.specify "should create a dry run table of the same name again" <|
+                    name = Name_Generator.random_name "dry-bounded"
+                    structure = [Column_Description.Value "t" (Value_Type.Char 10)]
+                    Context.Output.with_disabled <|
+                        first = connection.create_table name structure temporary=True
+                        second = connection.create_table name structure temporary=True
+                        second.name . should_equal first.name
+                        second.row_count . should_equal 0
+
+                group_builder.specify "should name the column whose text is too long for a key" <|
+                    source = Table.new [["k", ["a" * 451]]]
+                    result = source.select_into_database_table connection (Name_Generator.random_name "long-key") primary_key=["k"] temporary=True
+                    result.should_fail_with SQL_Error
+                    result.catch.to_display_text . should_contain "column 'k'"
 
             suite_builder.group "[SQLServer] JSON Support" group_builder->
                 json_connection = JSON_Table_Data.setup connection_builder

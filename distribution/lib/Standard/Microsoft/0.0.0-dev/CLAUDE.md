@@ -39,7 +39,7 @@ rounding, regex and `is_in` operations are only partly translated.
 
 A temporary table gets a name starting with `#`, so use the returned table's
 `name`, not the one asked for. A text column of a primary key is limited to 450
-characters (by default the first column is the key).
+characters (`create_table` keys on the first column by default).
 
 ## Layout
 

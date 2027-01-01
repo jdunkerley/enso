@@ -46,7 +46,8 @@ subquery_keeping_orderings connection context alias columns orderings =
         existing.if_nothing <|
             Internal_Column.Value (renamer.make_unique "__enso_order") SQL_Type_Reference.null ordering.expression
     helper_columns = ordering_columns.filter c-> columns.contains c . not
-    inner_context = if context.limit.is_nothing then context.set_orders [] else context
+    # A limit picks its rows by the ordering, also where that is only the primary key.
+    inner_context = context.set_orders (if context.limit.is_nothing then [] else orderings)
     setup = inner_context.as_subquery alias [columns, helper_columns]
     outer_orderings = orderings.zip ordering_columns ordering-> column->
         Order_Descriptor.Value (setup.remap_column column).expression ordering.direction ordering.nulls_order ordering.collation

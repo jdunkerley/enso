@@ -243,9 +243,14 @@ type DB_Table
 
        A database guarantees an order of rows only by the `ORDER BY` of the
        outermost query, so the ordering does not stay in the subquery.
-    private as_ordered_subquery self =
-        orderings = self.default_ordering
-        if Nothing == orderings then self.as_subquery else
+
+       ## Arguments
+        - `by_key`: whether a table that was not sorted is ordered by its primary
+          key, which takes a query to find. An operation that needs no order of
+          its own passes `False`.
+    private as_ordered_subquery self by_key:Boolean=True =
+        orderings = if by_key then self.default_ordering else self.context.orders
+        if Nothing == orderings || orderings.is_empty then self.as_subquery else
             wrapped = Ordering_Helpers.subquery_keeping_orderings self.connection self.context self.name self.internal_columns orderings
             setup = wrapped.first
             new_context = SQL_IR_Source.for_subquery setup.subquery . set_orders wrapped.second
