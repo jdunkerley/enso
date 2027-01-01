@@ -833,10 +833,11 @@ to write); what an engine does not send is inferred. `canWrite: false` is no
 promise that nothing was written (a Java or Python write is not seen): no text
 may say or imply it. A line inside a function says nothing of writing: the
 engine knows that of the whole component only. A `stopped` call sample is read
-as a sampled one. A run that only reaches a component still stopped also ends
-with `wasStopped`: only the end of a Stop asked for here sets what the stopped
-run could write, and such a run makes nothing ask again (`finishedRuns` counts
-the others), or it would loop.
+as a sampled one. "Run" or "Write" on a stopped component computes it and what
+it needs, and ends without `wasStopped` although others stay stopped. A run that
+only reaches a component still stopped ends with `wasStopped`: only the end of a
+Stop asked for here sets what the stopped run could write, and such a run makes
+nothing ask again (`finishedRuns` counts the others), or it would loop.
 
 A stopped node's visualization keeps the data it had, dimmed, with "From before
 the Stop" (`useVisualizationData` holds the last data per visualization and

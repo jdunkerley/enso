@@ -62,7 +62,7 @@ test('a stopped component says so, and Run computes it', async ({ editorPage, pa
   await expect(message).toHaveText(/^Stopped\s*Run$/)
   const recomputes = () => mockRequestLog.filter((m) => m === 'executionContext/recompute').length
   const before = recomputes()
-  await message.getByRole('button', { name: 'Run the stopped components' }).click()
+  await message.getByRole('button', { name: 'Run this component and what it needs' }).click()
   await expect.poll(recomputes).toBe(before + 1)
 
   // An update of it ends its being stopped.

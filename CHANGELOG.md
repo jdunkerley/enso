@@ -4,11 +4,12 @@
 
 - [Write All turns into Stop while something runs, and shows Stopping… until the
   run has really ended. Components that did not finish are hatched and marked
-  Stopped, with Run (or Write) to start them again; finished ones keep their
-  values, and a stopped component's visualization keeps what it showed, marked
-  as from before the Stop. A stopped write to a local file or in a database
-  transaction is undone where that is possible; other writes can be left partly
-  done. A component's Write menu entry becomes Stop everything meanwhile.][NNNN]
+  Stopped, with Run (or Write) to start one again with what it needs; finished
+  ones keep their values, and a stopped component's visualization keeps what it
+  showed, marked as from before the Stop. A stopped write to a local file or in
+  a database transaction is undone where that is possible; other writes can be
+  left partly done. A component's Write menu entry becomes Stop everything
+  meanwhile.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and

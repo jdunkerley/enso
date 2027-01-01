@@ -145,6 +145,27 @@ describe('whether the stopped run could write', () => {
   })
 })
 
+test('a Stop during a run of one component leaves what is said of the ones stopped before', () => {
+  const { runs } = model()
+  ready(runs)
+  runs.preparing({ writes: true })(true)
+  runs.engineStarted(true)
+  runs.stop()
+  runs.engineEnded({ wasStopped: true })
+  // "Run" on one of them: the others stay stopped, as the Write All left them.
+  runs.preparing({ writes: false, ofOne: true })(true)
+  runs.engineStarted(false)
+  runs.stop()
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.stoppedRunWrote).toBe(true)
+  // A Stop of a run of everything says it anew.
+  runs.preparing({ writes: false })(true)
+  runs.engineStarted(false)
+  runs.stop()
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.stoppedRunWrote).toBe(false)
+})
+
 test('a run that finishes is counted, one that a Stop ends is not', () => {
   const { runs } = model()
   runs.engineStarted(false)

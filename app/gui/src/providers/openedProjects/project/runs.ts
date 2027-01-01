@@ -33,6 +33,9 @@ export function createRunModel(
   /** Whether a run with outputs was asked for, and the engine has not started it. */
   let liveAsked = false
   let runWrites = false
+  /** Whether the run asked for, and the run under way, are of one component and what it needs. */
+  let oneAsked = false
+  let runOfOne = false
   const stoppedRunWrote = ref(false)
   const finishedRuns = ref(0)
 
@@ -50,15 +53,16 @@ export function createRunModel(
     /** How many runs have ended without a Stop: what a Stop left unanswered can be asked again. */
     finishedRuns,
     /**
-     * A run is about to be asked for; `writes`: with outputs. Returns what to call once it was
-     * asked for, or given up.
+     * A run is about to be asked for; `writes`: with outputs; `ofOne`: of one component and what it
+     * needs. Returns what to call once it was asked for, or given up.
      */
-    preparing({ writes }: { writes: boolean }) {
+    preparing({ writes, ofOne = false }: { writes: boolean; ofOne?: boolean }) {
       const counted = engineReports
       if (counted) preparingRuns.value++
       return (asked: boolean) => {
         if (counted) preparingRuns.value--
         if (asked && writes) liveAsked = true
+        if (asked) oneAsked = ofOne
       }
     },
     /**
@@ -67,6 +71,10 @@ export function createRunModel(
      */
     engineStarted(writes?: boolean) {
       engineReports = true
+      if (!engineRunning.value) {
+        runOfOne = oneAsked
+        oneAsked = false
+      }
       engineRunning.value = true
       // An engine that does not say is taken to write when asked to, or when the project is live.
       runWrites = writes ?? (liveAsked || writesByDefault())
@@ -84,7 +92,8 @@ export function createRunModel(
       stopping.value = false
       if (!wasStopped) finishedRuns.value++
       else if (stopAsked) {
-        stoppedRunWrote.value = runWrites
+        // A run of one leaves the other stopped components as they were.
+        stoppedRunWrote.value = runWrites || (runOfOne && stoppedRunWrote.value)
         liveAsked = false
       }
       runWrites = false
@@ -103,6 +112,7 @@ export function createRunModel(
       engineRunning.value = false
       stopping.value = false
       liveAsked = false
+      oneAsked = false
     },
   })
 }

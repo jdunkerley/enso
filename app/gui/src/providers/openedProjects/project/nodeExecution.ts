@@ -63,7 +63,7 @@ export function createNodeExecution(
   async function recomputeOnce(id: ExternalId, environment: ExecutionEnvironment) {
     recomputationInProgress.add(id)
     const ended = () => recomputationInProgress.delete(id)
-    if (!(await startRun(environment))) return ended()
+    if (!(await startRun(environment, { ofOne: true }))) return ended()
     // We don’t need to pass `invalidatedIds` when providing per-expression configs.
     const invalidatedIds = undefined
     projectStore.executionContext.recompute(invalidatedIds, undefined, [
@@ -76,9 +76,12 @@ export function createNodeExecution(
    * Tell the run model of a run that is asked for; `false` if it must not be made: the code the
    * user sees has not arrived, or the user pressed Stop while it was on its way.
    */
-  async function startRun(environment: ExecutionEnvironment | undefined): Promise<boolean> {
+  async function startRun(
+    environment: ExecutionEnvironment | undefined,
+    { ofOne = false } = {},
+  ): Promise<boolean> {
     const stops = runs.stops
-    const asked = runs.preparing({ writes: environment === 'Live' })
+    const asked = runs.preparing({ writes: environment === 'Live', ofOne })
     const go = (await canRun(environment)) && runs.stops === stops
     asked(go)
     return go
