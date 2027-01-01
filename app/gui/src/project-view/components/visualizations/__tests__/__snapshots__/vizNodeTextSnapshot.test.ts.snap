@@ -58,7 +58,7 @@ exports[`Table toolbar: create components > date notEqual 1`] = `
 
 exports[`Table toolbar: create components > everything at once 1`] = `
 [
-  "operator1 . filter 'a' (..Less 10) . filter 'b' (..Is_In ['x', 'y']) . sort [(..Name 'a' ..Descending )] . remove_columns ['d'] . reorder_columns ['b', 'a']",
+  "operator1 . filter 'a' (..Less 10) . filter 'b' (..Is_In ['x', 'y']) . remove_columns ['d'] . sort [(..Name 'a' ..Descending )] . reorder_columns ['b', 'a']",
 ]
 `;
 

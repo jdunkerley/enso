@@ -96,9 +96,19 @@ describe('The table toolbar, from the value actions', () => {
   const REMOVE = "remove_columns ['d']"
   const REORDER = "reorder_columns ['b', 'a']"
 
-  test('it makes one chain: the filters, then sort, remove and reorder', () => {
+  test('it makes one chain: the filters, then remove, sort and reorder', () => {
     expect(created(TABLE_ACTIONS, EVERYTHING)).toEqual([
-      `operator1 . ${FILTERS} . ${SORT} . ${REMOVE} . ${REORDER}`,
+      `operator1 . ${FILTERS} . ${REMOVE} . ${SORT} . ${REORDER}`,
+    ])
+  })
+
+  test('the removal comes after a sort that reads a removed column, and stays one call', () => {
+    const state: State = {
+      sorts: [{ columnName: 'd', sortDirection: 'asc', sortIndex: 0 }],
+      hidden: ['c', 'd'],
+    }
+    expect(created(TABLE_ACTIONS, state)).toEqual([
+      "operator1.sort [(..Name 'd' ..Ascending )] . remove_columns ['c', 'd']",
     ])
   })
 
@@ -119,11 +129,11 @@ describe('The table toolbar, from the value actions', () => {
         TABLE_ACTIONS.filter((action) => action.id !== missing),
         EVERYTHING,
       )
-    expect(without('filter')).toEqual([`operator1.${SORT} . ${REMOVE} . ${REORDER}`])
+    expect(without('filter')).toEqual([`operator1.${REMOVE} . ${SORT} . ${REORDER}`])
     expect(without('sort')).toEqual([`operator1 . ${FILTERS} . ${REMOVE} . ${REORDER}`])
     // Nothing is removed, so the order names every column.
     expect(without('remove_columns')).toEqual([`operator1 . ${FILTERS} . ${SORT} . ${REORDER}`])
-    expect(without('reorder_columns')).toEqual([`operator1 . ${FILTERS} . ${SORT} . ${REMOVE}`])
+    expect(without('reorder_columns')).toEqual([`operator1 . ${FILTERS} . ${REMOVE} . ${SORT}`])
   })
 
   test('nothing to apply makes no node', () => {
