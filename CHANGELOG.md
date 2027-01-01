@@ -70,9 +70,6 @@
 - [The slider of a number argument with a minimum and a maximum, such as the
   month of `Date.new`, shows its filled part clearly, also on a selected
   node.][967]
-- [A component with more than one warning now shows how many beside its warning
-  icon, up to `100+`. Click the number to see them all in the Warnings
-  visualization; one undo gives back the visualization you had.][1217]
 - [An argument that takes a value or a list of them, such as
   `Text | Vector Text`, offers the list as a kind of its own. Switching from a
   text to the list wraps the text in a list, and switching back keeps a single
@@ -83,6 +80,9 @@
   the kind icons sit on the text's baseline, the whole-number icon is redrawn to
   read at small sizes, and a `regex '…'` value is outlined as one value
   again.][950]
+- [A component with more than one warning now shows how many beside its warning
+  icon, up to `100+`. Click the number to see them all in the Warnings
+  visualization; one undo gives back the visualization you had.][1217]
 - [A component placed from the component browser shows its arguments' widgets
   (pickers, dropdowns) as soon as it appears, instead of showing the bare
   argument names for a moment first.][952]
@@ -762,12 +762,12 @@
 [1272]: https://github.com/jdunkerley/enso/pull/1272
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
-[1217]: https://github.com/jdunkerley/enso/pull/1217
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1217]: https://github.com/jdunkerley/enso/pull/1217
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941
