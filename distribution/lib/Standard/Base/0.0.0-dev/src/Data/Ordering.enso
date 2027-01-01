@@ -136,6 +136,11 @@ type Comparable
                  a = 7 * 28
                  a > 147
        ```
+
+       Returns a Boolean
+
+             True
+
     > self that:Comparable -> Boolean ! Incomparable_Values =
         assert_same_comparators self that comparator->
             case comparator.compare self.value that.value of
@@ -163,6 +168,10 @@ type Comparable
                  a = 6 * 21
                  a >= 147
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 
@@ -204,6 +213,11 @@ type Comparable
                  a = 7 * 21
                  a < 147
        ```
+
+       Returns a Boolean
+
+             False
+
     < self that:Comparable -> Boolean ! Incomparable_Values =
         assert_same_comparators self that comparator->
             case comparator.compare self.value that.value of
@@ -231,8 +245,12 @@ type Comparable
 
              example_less_eq =
                  a = 7 * 21
-                 a < 147
+                 a <= 147
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -290,6 +308,11 @@ type Ordering
        ```
              example_to_sign = Ordering.Equal.to_sign
        ```
+
+       Returns an Integer
+
+             0
+
     to_sign : Integer
     to_sign self = case self of
         Ordering.Less -> -1

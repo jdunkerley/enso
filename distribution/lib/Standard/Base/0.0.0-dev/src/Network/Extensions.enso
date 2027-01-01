@@ -26,6 +26,11 @@ from project.System.File_Format import Auto_Detect, File_Format
    ```
          example_parse = "http://example.com".to_uri
    ```
+
+   Returns an URI
+
+         http://example.com
+
 Text.to_uri : URI ! Syntax_Error
 Text.to_uri self = URI.parse self
 

@@ -36,6 +36,10 @@ type Span
                  Span.Value range text
        ```
 
+       Returns a Span
+
+             Span "Hel" [0, 3)
+
        ## Remarks
 
        ### What is a Character?
@@ -110,8 +114,13 @@ type Span
 
        ```
              text = 'ae\u{301}fz'
-             (Span.Value (1.up_to 3) text).to_utf_16_span == (Utf_16_Span.Value (1.up_to 4) text)
+             (Span.Value (1.up_to 3) text).to_utf_16_span
        ```
+
+       Returns an Utf_16_Span
+
+             Utf_16_Span "éf" [1, 4)
+
     to_utf_16_span : Utf_16_Span
     to_utf_16_span self =
         Utf_16_Span.Value (range_to_char_indices self.parent self.range) self.parent
@@ -152,6 +161,11 @@ type Utf_16_Span
                  text = 'a\u{301}bc'
                  Utf_16_Span.Value (0.up_to 3) text
        ```
+
+       Returns an Utf_16_Span
+
+             Utf_16_Span "áb" [0, 3)
+
     Value (range : Range) (parent : Text)
 
     ## ---
@@ -214,11 +228,14 @@ type Utf_16_Span
 
        ```
              text = 'a\u{301}e\u{302}o\u{303}'
-             span = Utf_16_Span.Value (1.up_to 5) text # The span contains the units [\u{301}, e, \u{302}, o].
-             extended = span.to_grapheme_span
-             extended == Span.Value (0.up_to 3) text # The span is extended to the whole string since it contained code units from every grapheme cluster.
-             extended.to_utf_16_span == Utf_16_Span.Value (0.up_to 6) text
+             span = Utf_16_Span.Value (1.up_to 5) text
+             span.to_grapheme_span
        ```
+
+       Returns a Span
+
+             Span "áêõ" [0, 3)
+
     to_grapheme_span : Span
     to_grapheme_span self = if (self.start < 0) || (self.end > Text_Utils.char_length self.parent) then Error.throw (Illegal_State.Error "Utf_16_Span indices are out of range of the associated text.") else
         if self.end < self.start then Error.throw (Illegal_State.Error "Utf_16_Span invariant violation: start <= end") else

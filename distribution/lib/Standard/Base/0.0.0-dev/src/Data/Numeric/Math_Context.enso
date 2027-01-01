@@ -6,25 +6,54 @@ polyglot java import java.math.MathContext
 ## Specifies infinite precision in a `Math_Context`.
 
    ## Examples
-   ### Specify infinite precision in constructing a Decimal.
+   ### Divide with the default precision.
 
    ```
          d1 = Decimal.new "1"
          d3 = Decimal.new "3"
-         d4 = Decimal.new "4"
-
          d1.divide d3
-         # => 0.3333333333333333333333333333333333
-
-         d1.divide d3 (Math_Context.new 12)
-         # => 0.333333333333
-
-         d1.divide d3 (Math_Context.new Unlimited)
-         # => Arithmetic_Error.Error 'Non-terminating decimal expansion; no exact representable decimal result.'
-
-         d1.divide d4 (Math_Context.new Unlimited)
-         # => 0.25
    ```
+
+   Returns a Decimal
+
+         0.3333333333333333333333333333333333
+
+   ### Divide with a precision of 12 digits.
+
+   ```
+         d1 = Decimal.new "1"
+         d3 = Decimal.new "3"
+         d1.divide d3 (Math_Context.new 12)
+   ```
+
+   Returns a Decimal
+
+         0.333333333333
+
+   ### Dividing exactly fails when the result has no end.
+
+   ```
+         d1 = Decimal.new "1"
+         d3 = Decimal.new "3"
+         d1.divide d3 (Math_Context.new Unlimited)
+   ```
+
+   Returns an error
+
+         Arithmetic error: Non-terminating decimal expansion; no exact representable decimal result. Please use `.divide` with an explicit `Math_Context` to limit the numeric precision..
+
+   ### Divide exactly when the result ends.
+
+   ```
+         d1 = Decimal.new "1"
+         d4 = Decimal.new "4"
+         d1.divide d4 (Math_Context.new Unlimited)
+   ```
+
+   Returns a Decimal
+
+         0.25
+
 type Unlimited
 
 ## A wrapper around the Java

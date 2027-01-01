@@ -219,6 +219,9 @@ type Bench
              example_measure =
                  Bench.measure "foo" warmup_iters=2 measurement_iters=1 Examples.get_boolean
        ```
+
+       Prints the timings of the benchmark.
+
     private measure (label:Text) (warmup_conf:Phase_Conf) (measure_conf:Phase_Conf) ~act -> Nothing =
         dry_run = Environment.get "ENSO_BENCHMARK_TEST_DRY_RUN" "False" == "True"
         case dry_run of

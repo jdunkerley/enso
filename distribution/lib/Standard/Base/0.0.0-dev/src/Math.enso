@@ -11,8 +11,14 @@ import project.Data.Numbers.Number
    ### Calculating the area of a circle.
 
    ```
-         circle_area r = 2 * Math.pi * r^2
+         circle_area r = Math.pi * r^2
+         circle_area 1
    ```
+
+   Returns a Float
+
+         3.141592653589793
+
 pi : Float
 pi = 3.1415926535897932385
 
@@ -27,6 +33,11 @@ pi = 3.1415926535897932385
    ```
          3.log Math.e
    ```
+
+   Returns a Float
+
+         1.0986122886681098
+
 e : Float
 e = 2.718281828459045235360
 
