@@ -65,6 +65,15 @@ test('Expanding a branch loads its first page, and Show more the next', async ({
   await expect(vis.locator('.TreeRow.more')).toHaveCount(0)
 })
 
+/** The code has a component for each step to the entry: `get 'items'`, then `at` of it. */
+async function expectItemNodes(page: Page, index: number) {
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
+    .toMatch(new RegExp(`(\\w+) = aggregated\\.get 'items'\\s+\\w+ = \\1\\.at ${index}\\b`))
+}
+
 test('Double-click on an entry creates a node for it', async ({ editorPage, page }) => {
   await editorPage
   const vis = await openTree(page)
@@ -74,12 +83,8 @@ test('Double-click on an entry creates a node for it', async ({ editorPage, page
     .locator('.TreeRow.entry .content')
     .filter({ hasText: /^3: 3$/ })
     .dblclick()
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
-  await page.keyboard.press('ControlOrMeta+`')
-  await expect(page.locator('.CodeEditor')).toBeVisible()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
-    .toContain("aggregated.get 'items' . at 3")
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 2)
+  await expectItemNodes(page, 3)
 })
 
 test('An entry with no expression creates nothing', async ({ editorPage, page }) => {
@@ -92,12 +97,12 @@ test('An entry with no expression creates nothing', async ({ editorPage, page })
     .filter({ hasText: /^visualizedExpr:/ })
     .dblclick()
   // A node would be created asynchronously, so a count taken right away proves nothing. A valid
-  // entry afterwards shows the first double-click was handled: exactly one node, not two.
+  // entry afterwards shows the first double-click was handled: only its two nodes.
   await vis
     .locator('.TreeRow.entry .content')
     .filter({ hasText: /^3: 3$/ })
     .dblclick()
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 2)
 })
 
 test('Shift+double-click creates a node for each entry beside it that has an expression', async ({
@@ -191,12 +196,8 @@ test('Right-click on an entry offers Get Value, which makes the double-click nod
   await scrollIntoViewSettled(content)
   await content.click({ button: 'right' })
   await page.getByTestId('gridPopupMenu').getByText('Get Value', { exact: true }).click()
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
-  await page.keyboard.press('ControlOrMeta+`')
-  await expect(page.locator('.CodeEditor')).toBeVisible()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
-    .toContain("aggregated.get 'items' . at 3")
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 2)
+  await expectItemNodes(page, 3)
 })
 
 test('Get All Loaded Values Here makes a node for each entry beside the clicked one', async ({
@@ -267,14 +268,10 @@ test('Right opens a branch and steps into it, and Enter makes a node for the ent
   await expect(entry(vis, '0: 0')).toBeFocused()
   const nodeCount = await locate.graphNode(page).count()
   await page.keyboard.press('Enter')
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 2)
   // Enter belongs to the tree: the graph's own Enter (the component browser) did not also act.
   await expect(page.locator('.ComponentBrowser')).toHaveCount(0)
-  await page.keyboard.press('ControlOrMeta+`')
-  await expect(page.locator('.CodeEditor')).toBeVisible()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
-    .toContain("aggregated.get 'items' . at 0")
+  await expectItemNodes(page, 0)
 })
 
 test('Shift+F10 opens the entry menu, Escape closes it and returns the focus to the entry', async ({
