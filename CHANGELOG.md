@@ -750,6 +750,10 @@
   tests as the built-in ones. The suite is not in the IDE installer; for now it
   can be used only from a source build of the repository, and publishing it for
   libraries outside the repository is tracked in #502.][492]
+- [SQL Server tables can aggregate with `Median`, `Percentile`, `Mode`, `First`,
+  `Last`, `Shortest`, `Longest`, `Count_Distinct` of several columns and, on SQL
+  Server 2025 or Azure SQL, `Product`. `Concatenate` joins the values in the
+  order of the table.][NNNN]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
 - [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
@@ -1008,6 +1012,7 @@
 [464]: https://github.com/jdunkerley/enso/pull/464
 [468]: https://github.com/jdunkerley/enso/pull/468
 [481]: https://github.com/jdunkerley/enso/pull/481
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
 [1311]: https://github.com/jdunkerley/enso/pull/1311

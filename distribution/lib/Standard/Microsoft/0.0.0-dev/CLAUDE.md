@@ -45,6 +45,15 @@ A table in SQL Server does not support `text_cleanse`, as it has no regex, so
 - `length`, `left`, `right`, `mid` and `reverse` count code points, as
   PostgreSQL does, not graphemes. Upper-casing leaves `ß` as it is.
 
+## SQL Server aggregates
+
+`First` and `Last` need an `order_by`. `Product` needs SQL Server 2025 or Azure
+SQL (the connection probes for it). `Shortest` and `Longest` count code points.
+"The first row", which decides ties and the order of `Concatenate`, is by the
+table's sort or else its primary key; a table with neither has no such order.
+T-SQL has no aggregate for most of these, so `src/Internal/SQLServer_Aggregates`
+numbers the rows of each group in a subquery.
+
 A temporary table gets a name starting with `#`, so use the returned table's
 `name`, not the one asked for. A text column of a primary key is limited to 450
 characters (`create_table` keys on the first column by default).
