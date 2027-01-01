@@ -809,7 +809,9 @@ type Column
        ## Examples
        ### Create a column of the value 42
 
-         column.const 42
+       ```
+             column.const 42
+       ```
     const self value:Any -> Column & Any =
         self.to_table.make_constant_column value
 
@@ -899,7 +901,7 @@ type Column
        ```
             date_times = Column.from_vector "foo" [Date_Time.new 2020 10 24 1 2 3, Date_Time.new 2020 10 24 1 2 3]
             dates = Column.from_vector "foo" [Date.new 2020 10 24, Date.new 2020 10 24]
-            col.truncate == dates
+            date_times.truncate == dates
        ```
 
        ## Remarks
@@ -1264,9 +1266,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_length
        ```
@@ -1284,9 +1286,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_left 5
        ```
@@ -1304,9 +1306,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_right 5
        ```
@@ -1325,9 +1327,9 @@ type Column
        the string, starting at `start`.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_mid 5
        ```
@@ -1767,7 +1769,7 @@ type Column
        ```
              import Standard.Examples
 
-             example_contains = Examples.text_column_1.parse Date
+             example_contains = Examples.text_column_1.parse ..Date
        ```
 
        ### Parse dates in a column in the format `dd/MM/yyyy`
@@ -1775,7 +1777,7 @@ type Column
        ```
              import Standard.Examples
 
-             example_contains = Examples.text_column_1.parse Date 'dd/MM/yyyy'
+             example_contains = Examples.text_column_1.parse ..Date 'dd/MM/yyyy'
        ```
 
        ### Parse a Yes/No column into a boolean column.
@@ -1783,7 +1785,7 @@ type Column
        ```
              import Standard.Examples
 
-             example_contains = Examples.text_column_1.parse Boolean 'Yes|No'
+             example_contains = Examples.text_column_1.parse ..Boolean 'Yes|No'
        ```
 
        ## Errors

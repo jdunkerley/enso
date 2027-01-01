@@ -18,8 +18,6 @@ type Maybe
        ### Construct a some value.
 
        ```
-             import Standard.Base.Data.Maybe
-
              example_some = Maybe.Some "yes!"
        ```
     Some value
@@ -41,8 +39,6 @@ type Maybe
        ### Apply a function over a Some value to get 4.
 
        ```
-             import Standard.Base.Data.Maybe
-
              example_maybe = Maybe.Some 2 . maybe 0 *2
        ```
     maybe : Any -> (Any -> Any) -> Any
@@ -60,8 +56,6 @@ type Maybe
        ### Check if `None` is `Some`.
 
        ```
-             import Standard.Base.Data.Maybe
-
              example_is_some = Maybe.Some "yes!" . is_some
        ```
     is_some : Boolean

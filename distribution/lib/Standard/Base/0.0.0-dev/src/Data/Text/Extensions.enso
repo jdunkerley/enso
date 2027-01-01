@@ -644,15 +644,15 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    ```
          # The ß symbol matches the letter `S` twice in case-insensitive mode, because it folds to `ss`.
-         'ß'.replace 'S' 'A' case_sensitivity=Case_Sensitivity.Insensitive . should_equal 'AA'
+         'ß'.replace 'S' 'A' case_sensitivity=Case_Sensitivity.Insensitive == 'AA'
          # The 'ﬃ' ligature is a single grapheme cluster, so even if just a part of it is matched, the whole grapheme is replaced.
-         'aﬃb'.replace 'i' 'X' case_sensitivity=Case_Sensitivity.Insensitive . should_equal 'aXb'
+         'aﬃb'.replace 'i' 'X' case_sensitivity=Case_Sensitivity.Insensitive == 'aXb'
    ```
 
    ### Regexp replace.
 
    ```
-         '<a href="url">content</a>'.replace '<a href="(.*?)">(.*?)</a>'.to_regex '$2 is at $1'== 'content is at url'
+         '<a href="url">content</a>'.replace '<a href="(.*?)">(.*?)</a>'.to_regex '$2 is at $1' == 'content is at url'
    ```
 
    ## Errors
@@ -1296,15 +1296,14 @@ Text.repeat self count:Integer=1 =
          "Hello World!".take (..After " ") == "World!"
          "Hello World!".take (..After_Last "o") == "rld!"
          "Hello World!".take (..While c->c!=" ") == "Hello"
-         "Hello World!".take (..Range 3 5) == "lo"
-         "Hello World!".take (..Range 5 Nothing) == " World!"
-         "Hello World!".take (..Range 5 12) == " World!"
-         "Hello World!".take (..Range 6 12 2) == "Wrd"
+         "Hello World!".take (3.up_to 5) == "lo"
+         "Hello World!".take (5.up_to 12) == " World!"
+         "Hello World!".take (6.up_to 12 . with_step 2) == "Wrd"
          "Hello World!".take (..Every 2 first=6) == "Wrd"
          "Hello World!".take (..Every 3) == "Hl Wl"
          "Hello World!".take (..By_Index 0) == "H"
          "Hello World!".take (..By_Index [1, 0, 0, 6, 0]) == "eHHWH"
-         "Hello World!".take (..By_Index [Range 0 3, 6, Range 6 12 2]) == "HelWWrd"
+         "Hello World!".take (..By_Index [0.up_to 3, 6, 6.up_to 12 . with_step 2]) == "HelWWrd"
          "Hello World!".take (..Sample 3 seed=42) == "l d"
    ```
 Text.take : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
@@ -1347,15 +1346,14 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
          "Hello World!".drop (..After " ") == "Hello "
          "Hello World!".drop (..After_Last "o") == "Hello Wo"
          "Hello World!".drop (..While c->c!=" ") == " World!"
-         "Hello World!".drop (..Range 3 5) == "Hel World!"
-         "Hello World!".drop (..Range 5 Nothing) == "Hello"
-         "Hello World!".drop (..Range 5 12) == "Hello"
-         "Hello World!".drop (..Range 6 12 2) == "Hello ol!"
+         "Hello World!".drop (3.up_to 5) == "Hel World!"
+         "Hello World!".drop (5.up_to 12) == "Hello"
+         "Hello World!".drop (6.up_to 12 . with_step 2) == "Hello ol!"
          "Hello World!".drop (..Every 2 first=6) == "Hello ol!"
          "Hello World!".drop (..Every 3) == "elo ord!"
          "Hello World!".drop (..By_Index 0) == "ello World!"
          "Hello World!".drop (..By_Index [1, 0, 0, 6, 0]) == "llo orld!"
-         "Hello World!".drop (..By_Index [Range 0 3, 6, Range 6 12 2]) == "lo ol!"
+         "Hello World!".drop (..By_Index [0.up_to 3, 6, 6.up_to 12 . with_step 2]) == "lo ol!"
          "Hello World!".drop (..Sample 3 seed=42) == "HeloWorl!"
    ```
 Text.drop : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
@@ -1401,7 +1399,7 @@ Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
    ```
          from Standard.Base import all
 
-         example_case_with_locale = "i".to_case Upper (Locale.new "tr") == "İ"
+         example_case_with_locale = "i".to_case ..Upper (Locale.new "tr") == "İ"
    ```
 
    ## Remarks
@@ -1556,9 +1554,11 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
    ### Finding location of a substring.
 
    ```
+         import Standard.Base.Data.Text.Span.Span
+
          "Hello World!".locate "J" == Nothing
-         "Hello World!".locate "o" == Span (Range 4 5) "Hello World!"
-         "Hello World!".locate "o" mode=Matching_Mode.Last == Span (Range 7 8) "Hello World!"
+         "Hello World!".locate "o" == Span.Value (4.up_to 5) "Hello World!"
+         "Hello World!".locate "o" mode=Matching_Mode.Last == Span.Value (7.up_to 8) "Hello World!"
    ```
 
    ### Match length differences in case-insensitive matching.
@@ -1567,8 +1567,8 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
          term = "straße"
          text = "MONUMENTENSTRASSE 42"
          match = text . locate term case_sensitivity=Case_Sensitivity.Insensitive
-         term.length . should_equal 6
-         match.length . should_equal 7
+         term.length == 6
+         match.length == 7
    ```
 
    ### Extending matches to full grapheme clusters.
@@ -1577,11 +1577,11 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
          ligatures = "ﬃﬄ"
          ligatures.length == 2
          term_1 = "IFF"
-         match_1 = ligatures . locate term_1 case_sensitivity=Case_Sensitive.Insensitive
+         match_1 = ligatures . locate term_1 case_sensitivity=Case_Sensitivity.Insensitive
          term_1.length == 3
          match_1.length == 2
          term_2 = "ffiffl"
-         match_2 = ligatures . locate term_2 case_sensitivity=Case_Sensitive.Insensitive
+         match_2 = ligatures . locate term_2 case_sensitivity=Case_Sensitivity.Insensitive
          term_2.length == 6
          match_2.length == 2
          # After being extended to full grapheme clusters, both terms "IFF" and "ffiffl" match the same span of grapheme clusters.
@@ -1671,7 +1671,7 @@ Text.locate self term:Text="" mode:Matching_Mode=..First case_sensitivity:Case_S
    ```
          term = "strasse"
          text = "MONUMENTENSTRASSE ist eine große Straße."
-         match = text . locate_all term case_sensitivity=Case_Sensitive.Insensitive
+         match = text . locate_all term case_sensitivity=Case_Sensitivity.Insensitive
          term.length == 7
          match . map .length == [7, 6]
    ```
@@ -1681,9 +1681,9 @@ Text.locate self term:Text="" mode:Matching_Mode=..First case_sensitivity:Case_S
    ```
          ligatures = "ﬃﬄFFIFF"
          ligatures.length == 7
-         match_1 = ligatures . locate_all "IFF" case_sensitivity=Case_Sensitive.Insensitive
+         match_1 = ligatures . locate_all "IFF" case_sensitivity=Case_Sensitivity.Insensitive
          match_1 . map .length == [2, 3]
-         match_2 = ligatures . locate_all "ffiff" case_sensitivity=Case_Sensitive.Insensitive
+         match_2 = ligatures . locate_all "ffiff" case_sensitivity=Case_Sensitivity.Insensitive
          match_2 . map .length == [2, 5]
    ```
 
@@ -1850,7 +1850,7 @@ Text.parse_float self locale=Locale.default = Float.parse self locale
    ### Parse the text "20220216" into an integer number.
 
    ```
-        "20220216".parse
+        "20220216".parse_integer
    ```
 Text.parse_integer self (radix:Integer = 10) -> Integer ! Number_Parse_Error = Integer.parse self radix
 
@@ -1897,7 +1897,7 @@ Text.parse_json self = Json.parse self
 
    ```
          import Standard.Base.Data.Text.Extensions
-         from Standard.Base.Errors.Common import Time_Error
+         import Standard.Base.Errors.Time_Error.Time_Error
 
          example_parse_err = "my birthday".parse_date . catch Time_Error _->
              Date.new 2000 1 1
@@ -1915,11 +1915,11 @@ Text.parse_json self = Json.parse self
 
    ```
          import Standard.Base.Data.Text.Extensions
-         from Standard.Base.Errors.Common import Time_Error
+         import Standard.Base.Errors.Time_Error.Time_Error
 
          example_parse_err =
              date = "1999-1-1".parse_date "yyyy-MM-dd"
-             date.catch Time_Error (_->Date.new 2000 1 1)
+             date.catch Time_Error (_ -> Date.new 2000 1 1)
    ```
 
    ## Remarks
@@ -2018,6 +2018,7 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
 
    ```
          import Standard.Base.Data.Text.Extensions
+         import Standard.Base.Errors.Time_Error.Time_Error
 
          example_parse = "2020-10-01".parse_date_time . catch Time_Error (_->Date_Time.now)
    ```
@@ -2124,7 +2125,7 @@ Text.parse_date_time self format:Date_Time_Formatter=Date_Time_Formatter.default
 
    ```
          import Standard.Base.Data.Text.Extensions
-         from Standard.Base.Errors.Common import Time_Error
+         import Standard.Base.Errors.Time_Error.Time_Error
 
          example_parse = "half twelve".parse_time_of_day . catch Time_Error _->
              Time_Of_Day.new
@@ -2287,7 +2288,7 @@ Text.to_decimal self (scale : Integer | Nothing = Nothing) -> Decimal =
 
    ```
          "Hello World!".substring 3 2 == "lo"
-         "Hello World!".substring 5 Nothing == " World!"
+         "Hello World!".substring 5 == " World!"
          "Hello World!".substring 5 7 == " World!"
          "Hello World!".substring -7 3 == " Wo"
    ```

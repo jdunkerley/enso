@@ -211,9 +211,7 @@ type Dictionary key value
        ### Remove key "A" from a dictionary
 
        ```
-             import Standard.Examples
-
-             Examples.dictionary.remove "A"
+             Dictionary.from_vector [["A", 1], ["B", 2]] . remove "A"
        ```
     @key key_widget
     remove : Any -> Dictionary ! No_Such_Key
@@ -236,9 +234,7 @@ type Dictionary key value
        ### Looks up the value for the key "A" in a dictionary.
 
        ```
-             import Standard.Examples
-
-             example_at = Examples.dictionary.at "A"
+             example_at = Dictionary.from_vector [["A", 1], ["B", 2]] . at "A"
        ```
     @key key_widget
     at : Any -> Any ! No_Such_Key
