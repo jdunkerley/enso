@@ -324,7 +324,19 @@ type Known_Differences
         group_const = "bug: grouping by a column that is computed with a constant gives invalid SQL."
         list.append (Known_Difference.Value "groups of a computed column" ["DuckDB", "PostgreSQL", "SQL Server"] group_const "a result" "error: SQL_Error")
 
-        wrap = "Not built for databases."
-        list.append_vector_range (Known_Difference.refused ["the second row of each", "offset, around"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] wrap)
+        no_warning = "Memory warns of the empty values it leaves out; a database is not asked to count them."
+        running_cases = ["running sum", "running sum of floats in groups", "running mean, in another order", "running minimum", "running maximum in groups", "a running column"]
+        running_cases.each name->
+            list.append (Known_Difference.Value name ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+
+        spread_cases = ["running variance", "running standard deviation in groups"]
+        spread_cases.each name->
+            list.append (Known_Difference.Value name ["DuckDB", "PostgreSQL", "SQL Server"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+        list.append (Known_Difference.Value "running sample standard deviation" ["DuckDB", "PostgreSQL"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+
+        no_nan = "SQL Server has no NaN, which memory has for the sample variance of one value."
+        one_value = "1 | 'a' | 1 | 3 | 1.5 | 'x' | "
+        list.append (Known_Difference.Value "running sample variance" ["SQL Server"] no_nan (one_value+"NaN") (one_value+"Nothing"))
+        list.append (Known_Difference.Value "running sample standard deviation" ["SQL Server"] no_nan (one_value+"NaN; warnings: Ignored_Nothing_Values") (one_value+"Nothing; warnings: none"))
 
         list.append (Known_Difference.claimed "Text_Cleanse" ["SQLite"])

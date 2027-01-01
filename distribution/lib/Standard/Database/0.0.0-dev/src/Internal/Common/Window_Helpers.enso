@@ -17,8 +17,7 @@ import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Base.Data.Statistics import check_running_support
 
-from Standard.Table import Column, Fill_With, Previous_Value, Set_Mode, Table, Value_Type
-import Standard.Table.Bits.Bits
+from Standard.Table import Bits, Column, Fill_With, Previous_Value, Set_Mode, Table, Value_Type
 import Standard.Table.Internal.Add_Row_Number
 import Standard.Table.Internal.Problem_Builder.Problem_Builder
 import Standard.Table.Internal.Table_Helpers
@@ -38,7 +37,8 @@ import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
-from project.Errors import Integrity_Error, Unsupported_Database_Operation
+from project.Errors import Unsupported_Database_Operation
+from project.Internal.Common.Database_Distinct_Helper import make_distinct_expression
 
 ## ---
    private: true
@@ -143,7 +143,7 @@ _supported (connection : Any) (operation : Text) ~action =
     Feature.Window_Operations.if_supported_else_throw connection.dialect operation action
 
 ## The order of the rows a column comes from: its sort, else its primary key.
-_column_order (column : DB_Column) (operation : Text) -> Vector Order_Descriptor =
+_column_order column (operation : Text) -> Vector Order_Descriptor =
     table = DB_Table.new column.name column.connection [Internal_Column.from column] column.context
     Ordering_Helpers.require_ordering table operation <|
         table.default_ordering
@@ -165,17 +165,17 @@ _group_expressions table group_by (problem_builder : Problem_Builder) -> Vector 
             problem_builder.report_other_warning (Floating_Point_Equality.Error column.name)
     columns.map c-> (Internal_Column.from c).expression
 
-_column_like (source : DB_Column) (name : Text) (expression : SQL_IR_Expression) -> DB_Column =
+_column_like source (name : Text) (expression : SQL_IR_Expression) =
     DB_Column.new name source.connection source.sql_type_reference expression source.context
 
-_integer_column (source : DB_Column) (name : Text) (expression : SQL_IR_Expression) -> DB_Column =
+_integer_column source (name : Text) (expression : SQL_IR_Expression) =
     mapping = source.connection.type_mapping
     infer expression = SQL_Type_Reference.new source.connection source.context expression
     type_reference = mapping.infer_return_type infer "ROW_NUMBER" [] expression
     DB_Column.new name source.connection type_reference expression source.context
 
 _call (function : Text) (arguments : Vector) -> SQL_IR_Expression =
-    SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function]+arguments
+    SQL_IR_Expression.Operation "WINDOW_CALL" [SQL_IR_Expression.Literal function]+arguments
 
 _if (condition : SQL_IR_Expression) (then_expression : SQL_IR_Expression) (else_expression : SQL_IR_Expression) -> SQL_IR_Expression =
     SQL_IR_Expression.Operation "IIF" [condition, then_expression, else_expression]
@@ -188,34 +188,50 @@ _literal (value : Integer | Text) -> SQL_IR_Expression = SQL_IR_Expression.Liter
 ## ==== Running totals ====
 
 ## Memory skips NaN as it skips Nothing; a database would add it up.
-_without_nan (column : DB_Column) -> SQL_IR_Expression =
+_without_nan column -> SQL_IR_Expression =
     separate_nan = column.value_type.is_floating_point && column.connection.dialect.flagged Dialect_Flag.Supports_Separate_NaN
     if separate_nan.not then column.expression else
         _if (_operation "IS_NAN" [column.expression]) (_literal "NULL") column.expression
 
-_running (of : DB_Column) statistic:Statistic (name : Text) (partition : Vector) (orders : Vector Order_Descriptor) -> DB_Column =
-    count_rows = window (_call "ROW_NUMBER" []) partition orders False
-    if statistic == Statistic.Count then _integer_column of name count_rows else
-        Value_Type_Checks.is_numeric of <|
+_running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vector Order_Descriptor) (of_column : Boolean) =
+    has_nan = of.connection.dialect.flagged Dialect_Flag.Supports_Separate_NaN
+    ## How many values there are up to this row.
+    counted source = window (_call "COUNT" [_without_nan source]) partition orders
+    if statistic == Statistic.Count then
+        ## A table numbers its rows; a column counts its values.
+        number = if of_column then counted of else window (_call "ROW_NUMBER" []) partition orders False
+        _integer_column of name number
+    else
+        checked = Value_Type_Checks.is_numeric of
+        checked.if_not_error <|
             ## Integers are summed as floats, so that a long sum cannot
                overflow. Decimals stay decimals.
             as_number = if of.value_type.is_decimal then of else of.cast Value_Type.Float
             over source function = window (_call function [_without_nan source]) partition orders
-            aggregate function = _column_like as_number name (over as_number function)
+            nan = SQL_IR_Expression.Constant Number.nan
+            ## Before its first value, a column in memory has a sum of 0, and a
+               mean and a variance of NaN; a table has nothing.
+            nan_before_first source expression =
+                if (of_column && has_nan) . not then expression else
+                    _if (_operation "==" [counted source, _literal 0]) nan expression
             spread operation sample =
                 Feature.Window_Variance.if_supported_else_throw of.connection.dialect "running "+statistic.to_text <|
                     floats = of.cast Value_Type.Float
-                    values = _without_nan floats
-                    result = window (_operation operation [values]) partition orders
+                    result = window (_operation operation [_without_nan floats]) partition orders
                     ## Of one value, memory's sample variance is NaN; SQL's is empty.
-                    nan_for_one = sample && of.connection.dialect.flagged Dialect_Flag.Supports_Separate_NaN
-                    expression = if nan_for_one.not then result else
-                        single = _operation "==" [window (_call "COUNT" [values]) partition orders, _literal 1]
-                        _if single (SQL_IR_Expression.Constant Number.nan) result
-                    _column_like floats name expression
+                    of_one = if (sample && has_nan) . not then result else
+                        _if (_operation "==" [counted floats, _literal 1]) nan result
+                    _column_like floats name (nan_before_first floats of_one)
             case statistic of
-                Statistic.Sum -> aggregate "SUM"
-                Statistic.Mean -> aggregate "AVG"
+                Statistic.Sum ->
+                    total = over as_number "SUM"
+                    if of_column.not then _column_like as_number name total else
+                        sum = _column_like as_number name (_operation "FILL_NULL" [total, _literal 0])
+                        ## A column in memory sums integers to integers.
+                        if of.value_type.is_integer.not then sum else
+                            sum.cast Value_Type.Integer on_problems=Problem_Behavior.Ignore
+                Statistic.Mean ->
+                    _column_like as_number name (nan_before_first as_number (over as_number "AVG"))
                 Statistic.Minimum -> _column_like of name (over of "MIN")
                 Statistic.Maximum -> _column_like of name (over of "MAX")
                 Statistic.Variance population ->
@@ -227,10 +243,10 @@ _running (of : DB_Column) statistic:Statistic (name : Text) (partition : Vector)
 ## ---
    private: true
    ---
-running_column (column : DB_Column) statistic:Statistic (name : Text) =
+running_column column statistic:Statistic (name : Text) =
     _supported column.connection "running" <|
         check_running_support [statistic] <|
-            _running column statistic name [] (_column_order column "running")
+            _running column statistic name [] (_column_order column "running") True
 
 ## ---
    private: true
@@ -247,7 +263,7 @@ running_table table statistic:Statistic (of : Text | Integer) (as : Text) (set_m
                 ordering = Table_Helpers.resolve_order_by table.columns order_by problem_builder
                 problem_builder.attach_problems_before on_problems <|
                     orders = _table_order table ordering "running"
-                    result = _running of_column statistic new_name partition orders
+                    result = _running of_column statistic new_name partition orders False
                     result.if_not_error <|
                         _put_columns table [Internal_Column.from result] set_mode
 
@@ -269,7 +285,7 @@ _replace_at (columns : Vector) (index : Integer) (value : Internal_Column) -> Ve
 
 ## ==== Filling from the previous value ====
 
-_fill_previous (column : DB_Column) (orders : Vector Order_Descriptor) (empty : Boolean) -> DB_Column =
+_fill_previous column (orders : Vector Order_Descriptor) (empty : Boolean) =
     value = column.expression
     counted = if empty then _if (_operation "IS_EMPTY" [value]) (_literal "NULL") value else value
     ## The rows up to the next value to fill from are one group, numbered by how
@@ -283,28 +299,28 @@ _fill_previous (column : DB_Column) (orders : Vector Order_Descriptor) (empty : 
 ## ---
    private: true
    ---
-fill_previous_column (column : DB_Column) (empty : Boolean) =
+fill_previous_column column (empty : Boolean) =
     _supported column.connection "Previous_Value" <|
-        checked = if empty then Value_Type_Checks.is_text column True else True
+        checked = if empty then Value_Type_Checks.is_text column else Nothing
         checked.if_not_error <|
             _fill_previous column (_column_order column "Previous_Value") empty
 
 ## ---
    private: true
    ---
-fill_previous_table (table : DB_Table) selected (empty : Boolean) =
+fill_previous_table table selected (empty : Boolean) =
     _supported table.connection "Previous_Value" <|
         orders = _table_order table [] "Previous_Value"
         resolved = table.columns_helper.select_columns selected Case_Sensitivity.Default reorder=False error_on_missing_columns=True on_problems=Problem_Behavior.Report_Warning
         filled = resolved.map table.columns_helper.make_column . map column->
-            checked = if empty then Value_Type_Checks.is_text column True else True
+            checked = if empty then Value_Type_Checks.is_text column else Nothing
             checked.if_not_error <| Internal_Column.from (_fill_previous column orders empty)
         filled.if_not_error <|
             _put_columns table filled Set_Mode.Update
 
 ## ==== Offsets ====
 
-_offset_expression (column : DB_Column) (n : Integer) (partition : Vector) (orders : Vector Order_Descriptor) (fill_with : Fill_With) -> SQL_IR_Expression =
+_offset_expression column (n : Integer) (partition : Vector) (orders : Vector Order_Descriptor) (fill_with : Fill_With) -> SQL_IR_Expression =
     case fill_with of
         Fill_With.Wrap_Around ->
             _supported column.connection "offset with Fill_With.Wrap_Around" <|
@@ -313,10 +329,13 @@ _offset_expression (column : DB_Column) (n : Integer) (partition : Vector) (orde
                 ## `n` modulo the size of the group, and never negative.
                 remainder = _operation "%" [_literal "("+n.to_text+")", size]
                 modulo = _operation "%" [_operation "ADD_NUMBER" [remainder, size], size]
-                ## `LEAD` of PostgreSQL takes no `bigint`.
-                shift = (_integer_column column "shift" modulo . cast (Value_Type.Integer Bits.Bits_32)).expression
+                ## `LEAD` and `LAG` of PostgreSQL take no `bigint` offset.
+                as_offset expression =
+                    number = _integer_column column "shift" expression
+                    number.cast (Value_Type.Integer Bits.Bits_32) on_problems=Problem_Behavior.Ignore . expression
+                shift = as_offset modulo
                 ahead = window (_call "LEAD" [column.expression, shift]) partition orders False
-                behind = window (_call "LAG" [column.expression, _operation "-" [size, shift]]) partition orders False
+                behind = window (_call "LAG" [column.expression, as_offset (_operation "-" [size, shift])]) partition orders False
                 within = _operation "<=" [_operation "ADD_NUMBER" [position, shift], size]
                 _if within ahead behind
         _ -> Offset_Helpers.make_offset n (Internal_Column.from column) orders partition fill_with
@@ -324,7 +343,7 @@ _offset_expression (column : DB_Column) (n : Integer) (partition : Vector) (orde
 ## ---
    private: true
    ---
-offset_column (column : DB_Column) (n : Integer) (fill_with : Fill_With) =
+offset_column column (n : Integer) (fill_with : Fill_With) =
     _supported column.connection "offset" <|
         orders = _column_order column "offset"
         name = column.connection.base_connection.column_naming_helper.function_name "offset" [column, n, fill_with]
@@ -353,7 +372,7 @@ offset_table table columns (n : Integer) (fill_with : Fill_With) group_by order_
    ---
    A database takes no window in `WHERE`, so the values are first selected by a
    subquery.
-filter_by_window table (column : DB_Column) =
+filter_by_window table column =
     name = table.make_temp_column_name
     wrapped = _put_columns table [Internal_Column.from (column.rename name)] Set_Mode.Add
     condition = wrapped.internal_columns.last.expression
@@ -365,12 +384,15 @@ filter_by_window table (column : DB_Column) =
 ## ---
    private: true
    ---
-duplicate_count (column : DB_Column) =
+duplicate_count column =
     _supported column.connection "duplicate_count" <|
         orders = _column_order column "duplicate_count"
-        number = window (_call "ROW_NUMBER" []) [column.expression] orders False
+        key = make_distinct_expression Case_Sensitivity.Sensitive Problem_Builder.new (Internal_Column.from column) column.value_type
+        number = window (_call "ROW_NUMBER" []) [key] orders False
         name = column.connection.base_connection.column_naming_helper.function_name "duplicate_count" [column]
-        _integer_column column name (_operation "-" [number, _literal 1])
+        ## An empty value has no count in memory.
+        empty = _operation "IS_NULL" [column.expression]
+        _integer_column column name (_if empty (_literal "NULL") (_operation "-" [number, _literal 1]))
 
 ## ---
    private: true
@@ -381,12 +403,11 @@ duplicates table columns (case_sensitivity : Case_Sensitivity) (on_problems : Pr
             Error.throw No_Input_Columns_Selected
         key_columns.if_not_error <|
             problem_builder = Problem_Builder.new
+            ## Memory tells values apart by their case, also where the database
+               by itself does not.
+            sensitivity = if case_sensitivity == Case_Sensitivity.Default then Case_Sensitivity.Sensitive else case_sensitivity
             keys = key_columns.map column->
-                if column.value_type.is_floating_point then
-                    problem_builder.report_other_warning (Floating_Point_Equality.Error column.name)
-                expression = (Internal_Column.from column).expression
-                if case_sensitivity == Case_Sensitivity.Default || case_sensitivity == Case_Sensitivity.Sensitive then expression else
-                    if column.value_type.is_text then _operation "FOLD_CASE" [expression] else expression
+                make_distinct_expression sensitivity problem_builder (Internal_Column.from column) column.value_type
             count = window (_call "COUNT" [_literal "*"]) keys [] False
             name = table.make_temp_column_name
             first_key = key_columns.first
@@ -413,8 +434,10 @@ reverse table =
    ---
 slice table (start : Integer) (end : Integer) =
     _supported table.connection "slice" <|
-        first = start.max 0
-        table.take (first.up_to (end.max first))
+        Ordering_Helpers.require_ordering table "slice" <|
+            first = start.max 0
+            ## `take` of a range refuses one that starts after the last row.
+            table.take (..First (end.max first)) . drop (..First first)
 
 ## ---
    private: true

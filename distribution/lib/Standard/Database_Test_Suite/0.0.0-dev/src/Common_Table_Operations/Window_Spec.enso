@@ -1,9 +1,9 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Common.Index_Out_Of_Bounds
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
-from Standard.Table.Errors import Floating_Point_Equality
 
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
@@ -43,8 +43,9 @@ private add_window_specs suite_builder setup =
     both columns=data =
         Pair.new (setup.table_builder columns . sort "ix") (Table.new columns . sort "ix")
 
+    has_nan = setup.flagged Dialect_Flag.Supports_Separate_NaN
     same (pair : Pair) operation =
-        expect_same (operation pair.first) (operation pair.second)
+        expect_same (operation pair.first) (operation pair.second) has_nan
 
     suite_builder.group prefix+"running totals" group_builder->
         pair = both
@@ -58,7 +59,14 @@ private add_window_specs suite_builder setup =
                 same pair (t-> t.running statistic "v" order_by=[..Name "ix" ..Descending])
 
             group_builder.specify "of a column: "+statistic.to_text <|
-                same pair (t-> t.set (t.at "v" . running statistic) "r")
+                ## A column in memory has NaN where there is no value yet, which
+                   not every database has.
+                ## Without NaN, the rows are taken from the first value on.
+                from_first t = if has_nan then t else t.filter "ix" (..Greater than=1)
+                with_running t =
+                    rows = from_first t
+                    rows.set (rows.at "v" . running statistic) "r"
+                same pair with_running
 
         spreads = [Statistic.Variance False, Statistic.Variance True, Statistic.Standard_Deviation False, Statistic.Standard_Deviation True]
         spreads.each statistic->
@@ -98,7 +106,10 @@ private add_window_specs suite_builder setup =
 
         group_builder.specify "of the first rows of a table" <|
             same pair (t-> t.take 4 . running ..Sum "v" as="r")
-            same pair (t-> t.take 4 . set (t.take 4 . at "v" . duplicate_count) "r")
+            numbered t =
+                first = t.take 4
+                first.set (first.at "v" . duplicate_count) "r"
+            same pair numbered
             same pair (t-> t.take 4 . reverse)
 
     suite_builder.group prefix+"filling from the previous value" group_builder->
@@ -180,7 +191,7 @@ private add_window_specs suite_builder setup =
 
         group_builder.specify "reverse of a table sorted by values with nothings" <|
             same pair (t-> t.sort "v" . reverse . select_columns "v")
-            same pair (t-> t.sort [..Name "t" ..Descending] . reverse . select_columns "t")
+            same pair (t-> t.sort [..Name "f" ..Descending] . reverse . select_columns "f")
 
         group_builder.specify "reverse of a column" <|
             pair.first.at "v" . reverse_rows . to_vector . should_equal (pair.second.at "v" . reverse_rows . to_vector)
@@ -199,12 +210,14 @@ private add_window_specs suite_builder setup =
                 unsorted.reverse . should_fail_with Illegal_Argument
                 unsorted.slice 1 3 . should_fail_with Illegal_Argument
 
-private expect_same actual expected =
+private expect_same actual expected has_nan =
     read = actual.read
     read.column_names . should_equal expected.column_names
-    read.columns.map (c-> c.to_vector.map comparable) . should_equal (expected.columns.map c-> c.to_vector.map comparable)
+    values table = table.columns.map c-> c.to_vector.map (comparable _ has_nan)
+    values read . should_equal (values expected)
 
-## Sums of floats differ in their last digits, and NaN equals nothing.
-private comparable value = case value of
-    number : Float -> if number.is_nan then "NaN" else number.round 6
+## Sums of floats differ in their last digits, and NaN equals nothing. A
+   database without NaN has nothing where memory has it.
+private comparable value has_nan = case value of
+    number : Float -> if number.is_nan then (if has_nan then "NaN" else Nothing) else number.round 6
     _ -> value

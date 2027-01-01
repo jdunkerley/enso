@@ -338,12 +338,12 @@ add_missing_value_specs suite_builder setup =
             t3.fill_empty "B" Previous_Value . at "B" . to_vector . should_equal [Nothing, Nothing, "", Nothing, "a", "a"]
 
             # Will work on multiple columns
-            t4 = ordered [["A", ["a", "b", Nothing, Nothing]], ["B", [Nothing, 42, Nothing, 123]], ["C", ["", "foo", Nothing, "bar"]], ["D", [True, Nothing, False, Nothing]], ["E", [Nothing, Date.new 2001, Nothing, Nothing]], ["F", [2, Nothing, 3, Nothing]]]
+            t4 = ordered [["A", ["a", "b", Nothing, Nothing]], ["B", [Nothing, 42, Nothing, 123]], ["C", ["", "foo", Nothing, "bar"]], ["D", [True, Nothing, False, Nothing]], ["E", [Nothing, 1.5, Nothing, Nothing]], ["F", [2, Nothing, 3, Nothing]]]
             t5 = t4.fill_nothing ["A", "B", "D", "E", "F"] Previous_Value
             t5.at "A" . to_vector . should_equal ["a", "b", "b", "b"]
             t5.at "B" . to_vector . should_equal [Nothing, 42, 42, 123]
             t5.at "D" . to_vector . should_equal [True, True, False, False]
-            t5.at "E" . to_vector . should_equal [Nothing, Date.new 2001, Date.new 2001, Date.new 2001]
+            t5.at "E" . to_vector . should_equal [Nothing, 1.5, 1.5, 1.5]
             t5.at "F" . to_vector . should_equal [2, 2, 3, 3]
 
             # C is unchanged

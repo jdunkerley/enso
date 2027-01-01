@@ -198,7 +198,6 @@ type SQL_Generator
         lowered = if columns.is_nothing then Pair.new columns ctx else Window_Helpers.lower_nested columns ctx
         self.generate_lowered_select_sql dialect lowered.first lowered.second
 
-    private generate_lowered_select_sql : Dialect -> Vector (Pair Text SQL_IR_Expression) -> SQL_IR_Source -> SQL_Builder
     private generate_lowered_select_sql self dialect columns ctx =
         gen_exprs exprs = exprs.map (expr-> dialect.generate_expression self expr for_select=False)
         gen_group_exprs exprs = exprs.map (expr-> dialect.generate_expression self expr for_select=True)
@@ -527,7 +526,7 @@ base_dialect_operations =
     contains = [["IS_IN", make_is_in], ["IS_IN_COLUMN", make_is_in_column]]
     types = [simple_cast]
     windows = [["ROW_NUMBER", make_row_number], ["ROW_NUMBER_IN_GROUP", make_row_number_in_group], ["GROUP_NUMBER", make_group_number], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], ["GROUP_NUMBER_EQUAL_SUM", make_group_number_equal_sum], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDDEV_POP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDDEV_SAMP"]]
-    leadlag = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["WINDOW", make_window], ["RUNNING_VAR_POP", make_function "VAR_POP"], ["RUNNING_VAR_SAMP", make_function "VAR_SAMP"], ["RUNNING_STDDEV_POP", make_function "STDDEV_POP"], ["RUNNING_STDDEV_SAMP", make_function "STDDEV_SAMP"]]
+    leadlag = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["WINDOW", make_window], ["WINDOW_CALL", make_custom_sql], ["RUNNING_VAR_POP", make_function "VAR_POP"], ["RUNNING_VAR_SAMP", make_function "VAR_SAMP"], ["RUNNING_STDDEV_POP", make_function "STDDEV_POP"], ["RUNNING_STDDEV_SAMP", make_function "STDDEV_SAMP"]]
     trig = [["SIN", make_function "SIN"], ["ASIN", make_function "ASIN"], ["COS", make_function "COS"], ["ACOS", make_function "ACOS"], ["TAN", make_function "TAN"], ["ATAN", make_function "ATAN"], ["SINH", make_function "SINH"], ["COSH", make_function "COSH"], ["TANH", make_function "TANH"]]
     base_dict = Dictionary.from_vector (arith + logic + compare + functions + agg + counts + text + nulls + contains + types + windows + leadlag + trig)
     Dialect_Operations.Value base_dict

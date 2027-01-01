@@ -8,7 +8,7 @@
 
 from Standard.Base import all
 
-from Standard.Table import expr
+from Standard.Table import expr, Previous_Value
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
@@ -21,9 +21,17 @@ from project.Comparison.Standard_Data import all
    ---
 all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
-    tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
+    tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, running_totals, running_spreads, previous_values, duplicate_rows, ordered_rows, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
     columns + tables + aggregates + combining
+
+## ---
+   private: true
+   ---
+   The rows sorted by `id`, with the column that `compute` makes of them.
+private with_column table compute =
+    sorted = table.sort "id"
+    sorted.set (compute sorted) as="result"
 
 arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
     cases.formula "[i] + [j]"
@@ -298,6 +306,48 @@ offsets = Case_Group.build "offsets" groups Feature.Offset cases->
     cases.table "offset in groups" (t-> t.offset "i" -1 group_by=["g"] order_by="id")
     cases.table "offset, the closest value" (t-> t.offset "i" -1 ..Closest_Value order_by="id")
     cases.table "offset, around" (t-> t.offset "i" -1 ..Wrap_Around order_by="id")
+
+running_totals = Case_Group.build "running totals" groups Feature.Window_Operations cases->
+    sorted t = t.sort "id"
+    cases.table "running count" (t-> sorted t . running ..Count "t") ordered=True
+    cases.table "running sum" (t-> sorted t . running ..Sum "i") ordered=True
+    cases.table "running sum of floats in groups" (t-> sorted t . running ..Sum "f" group_by="g") ordered=True
+    cases.table "running mean, in another order" (t-> sorted t . running ..Mean "i" order_by=[..Name "id" ..Descending]) ordered=True
+    cases.table "running minimum" (t-> sorted t . running ..Minimum "i" set_mode=..Update) ordered=True
+    cases.table "running maximum in groups" (t-> sorted t . running ..Maximum "f" as="m" group_by=["g", "h"]) ordered=True
+    cases.table "a running column" (t-> with_column t (s-> s.at "i" . running ..Sum)) ordered=True
+    cases.table "a filter by a running column" (t-> t.sort "id" . filter (t.sort "id" . at "h" . running ..Sum) (..Greater than=6)) ordered=True
+    cases.table "a running sum of a running sum" (t-> sorted t . running ..Sum "h" as="r" . running ..Sum "r" as="rr") ordered=True
+    cases.table "a running sum of the first rows" (t-> sorted t . take 4 . running ..Sum "h") ordered=True
+
+running_spreads = Case_Group.build "running variance" groups Feature.Window_Variance cases->
+    cases.table "running sample variance" (t-> t.sort "id" . running (..Variance False) "h") ordered=True
+    cases.table "running variance" (t-> t.sort "id" . running (..Variance True) "f") ordered=True
+    cases.table "running sample standard deviation" (t-> t.sort "id" . running (..Standard_Deviation False) "f") ordered=True
+    cases.table "running standard deviation in groups" (t-> t.sort "id" . running (..Standard_Deviation True) "i" group_by="g") ordered=True
+
+previous_values = Case_Group.build "filling from the previous value" groups Feature.Window_Operations cases->
+    cases.table "fill nothings from the previous value" (t-> t.sort "id" . fill_nothing ["g", "i", "f"] Previous_Value) ordered=True
+    cases.table "fill empty texts from the previous value" (t-> t.sort "id" . fill_empty ["t"] Previous_Value) ordered=True
+    cases.table "a column filled from the previous value" (t-> with_column t (s-> s.at "i" . fill_nothing Previous_Value)) ordered=True
+
+duplicate_rows = Case_Group.build "duplicates" groups Feature.Window_Operations cases->
+    cases.table "duplicates of one column" (t-> t.sort "id" . duplicates ["g"]) ordered=True
+    cases.table "duplicates of two columns" (t-> t.sort "id" . duplicates ["g", "h"]) ordered=True
+    cases.table "duplicates, ignoring case" (t-> t.sort "id" . duplicates ["t"] case_sensitivity=..Insensitive) ordered=True
+    cases.table "duplicate_count" (t-> with_column t (s-> s.at "g" . duplicate_count)) ordered=True
+
+ordered_rows = Case_Group.build "the order of rows" groups Feature.Window_Operations cases->
+    cases.table "slice" (t-> t.sort "id" . slice 2 5) ordered=True
+    cases.table "slice beyond the end" (t-> t.sort "id" . slice 8 100) ordered=True
+    cases.table "reverse" (t-> t.sort "id" . reverse) ordered=True
+    cases.table "reverse the first rows" (t-> t.sort "id" . take 3 . reverse) ordered=True
+    cases.table "reverse_rows" (t-> t.sort "id" . at "i" . reverse_rows . to_table) ordered=True
+    cases.table "the last row" (t-> t.sort "id" . last_row . to_vector)
+    cases.table "the last value of a column" (t-> t.sort ["g", "id"] . at "id" . last)
+    cases.table "an offset of a column" (t-> with_column t (s-> s.at "i" . offset -1)) ordered=True
+    cases.table "an offset of a column, around" (t-> with_column t (s-> s.at "i" . offset 3 ..Wrap_Around)) ordered=True
+    cases.table "offset around, in groups" (t-> t.sort "id" . offset "i" 2 ..Wrap_Around group_by="g") ordered=True
 
 samples = Case_Group.build "parts of a table" groups Feature.Sample cases->
     cases.table "take the first" (t-> t.sort "id" . take 3) ordered=True
