@@ -612,7 +612,7 @@
   Saturday is 7. Before, Monday was 1 and Sunday was 7, so a workflow that uses
   these numbers gives other results, without an error. For the old numbers use
   `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
-  a table expression.][NNNN]
+  a table expression.][1234]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -724,7 +724,7 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
