@@ -6,9 +6,11 @@
 import {
   HOMES_NODES,
   ROW,
+  savedPictureOf,
   setupHomes,
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { OLD_ROWS, OLD_ROWS_MOVED } from '$/providers/openedProjects/graph/__tests__/oldMethods'
 import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
@@ -142,30 +144,23 @@ test('a node that would come back onto another stays, when the rows close', asyn
 })
 
 test('opening rows is the first edit of a method saved with places', async () => {
-  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
-  await today.rows(true)
-  await vi.advanceTimersByTimeAsync(700)
-  expect(position(today, 'n')!.y).toBe(152)
-  const ctx = setupHomes({}, { from: today.module.doc })
+  const old = await setup({}, { old: OLD_ROWS })
+  const ctx = setupHomes({}, { from: old.module.doc })
   onTestFinished(() => ctx.scope.stop())
   await ctx.settle()
   await vi.advanceTimersByTimeAsync(700)
-  expect(ctx.picture()).toEqual(today.picture())
+  expect(ctx.picture()).toEqual(savedPictureOf(OLD_ROWS))
   await ctx.rows(false)
   for (const name of HOMES_NODES) expect(ctx.metadata(name)!.get('position')!.home, name).toBe(true)
   expect(ctx.undo.undoStack).toHaveLength(1)
   expect(ctx.drawn('n').y).toBe(70)
   await ctx.undoStep()
-  expect(ctx.picture()).toEqual(today.picture())
+  expect(ctx.picture()).toEqual(savedPictureOf(OLD_ROWS))
 })
 
 test('rows of an old method that fill in as the engine answers move nothing; later growth does', async () => {
-  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
-  await today.rows(true)
-  await vi.advanceTimersByTimeAsync(700)
-  // Nearer than what is open keeps by itself: the rows are 120 px high.
-  await today.move({ n: new Vec2(0, 130) })
-  const ctx = setupHomes({}, { from: today.module.doc })
+  const old = await setup({}, { old: OLD_ROWS_MOVED })
+  const ctx = setupHomes({}, { from: old.module.doc })
   onTestFinished(() => ctx.scope.stop())
   const grow = async (height: number) => {
     ctx.rowsSize.b = new Vec2(200, height)
@@ -185,16 +180,12 @@ test('rows of an old method that fill in as the engine answers move nothing; lat
   ctx.endRun()
   await grow(148)
   expect(ctx.drawn('n').y).toBe(158)
-  expect(ctx.saved()).toEqual(today.saved())
+  expect(ctx.saved()).toEqual(old.saved())
 })
 
 test('nor do they when the method has run before they are filled in', async () => {
-  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
-  await today.rows(true)
-  await vi.advanceTimersByTimeAsync(700)
-  // Nearer than what is open keeps by itself: the rows are 120 px high.
-  await today.move({ n: new Vec2(0, 130) })
-  const ctx = setupHomes({}, { from: today.module.doc })
+  const old = await setup({}, { old: OLD_ROWS_MOVED })
+  const ctx = setupHomes({}, { from: old.module.doc })
   onTestFinished(() => ctx.scope.stop())
   ctx.endRun()
   // The project is in a tab that is not shown: its nodes are drawn later.
@@ -208,10 +199,8 @@ test('nor do they when the method has run before they are filled in', async () =
 })
 
 test('what the user writes into a node of an old method makes room at once', async () => {
-  const today = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
-  await today.rows(true)
-  await vi.advanceTimersByTimeAsync(700)
-  const ctx = setupHomes({}, { from: today.module.doc })
+  const old = await setup({}, { old: OLD_ROWS })
+  const ctx = setupHomes({}, { from: old.module.doc })
   onTestFinished(() => ctx.scope.stop())
   await ctx.settle()
   expect(ctx.drawn('n').y).toBe(152)

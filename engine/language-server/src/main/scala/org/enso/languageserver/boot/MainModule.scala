@@ -55,7 +55,7 @@ import org.enso.librarymanager.local.DefaultLocalLibraryProvider
 import org.enso.librarymanager.published.PublishedLibraryCache
 import org.enso.lockmanager.server.LockManagerService
 import org.enso.logger.masking.Masking
-import org.enso.common.{ContextFactory, PythonHomeFinder, RuntimeOptions}
+import org.enso.common.{ContextFactory, RuntimeOptions}
 import org.enso.filewatcher.WatcherFactory
 import org.enso.languageserver.boot.resource.TruffleContextInitialization
 import org.enso.logging.utils.akka.AkkaConverter
@@ -321,12 +321,6 @@ class MainModule(serverConfig: LanguageServerConfig, logLevel: Level) {
     Runtime.getRuntime.availableProcessors().toString
   )
 
-  private val pythonHome = PythonHomeFinder.findPythonHome() match {
-    case path if path != null =>
-      path.getParent.toFile.getCanonicalPath
-    case _ => null
-  }
-
   private val builder = ContextFactory
     .create()
     .projectRoot(serverConfig.contentRootPath)
@@ -337,7 +331,6 @@ class MainModule(serverConfig: LanguageServerConfig, logLevel: Level) {
     .err(stdErr)
     .in(stdIn)
     .options(extraOptions)
-    .pythonResourceDir(pythonHome)
     .disableLinting(true)
     .enableRuntimeServerInfoKey(RuntimeServerInfo.ENABLE_OPTION)
     .messageTransport((uri: URI, peerEndpoint: MessageEndpoint) => {
