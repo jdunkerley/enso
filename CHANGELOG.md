@@ -662,7 +662,7 @@
   London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
   no network: the spatial extension is downloaded when it is first needed.
   `..GeoJSON` writes one collection, and with `feature_collection=False` one
-  feature on each line.][NNNN]
+  feature on each line.][1308]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -807,7 +807,7 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231
