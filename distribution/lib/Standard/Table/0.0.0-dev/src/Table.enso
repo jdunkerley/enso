@@ -1691,10 +1691,13 @@ type Table
        However, this can be overridden by providing a `Data_Formatter`.
 
        ### In Database Support
-       In the Database backends, the default formatting settings of the
-       particular database are used. Custom formats are not currently supported.
-       The target type must be specified explicitly, the `Auto` option is not
-       currently support there.
+       In a database the type has to be given, and a format cannot be. Numbers
+       are read as `1,234.5`, whatever the other values look like, and a
+       currency symbol is not read.
+       One more query for all columns counts the values that are not of the
+       type, and gives the smallest and the largest as examples. It reads the
+       whole table; set `on_problems` to `..Ignore` to leave it out. In Snowflake
+       and Redshift such a value fails the query with an `SQL_Error` instead.
 
        ### Default Number Parsing
        If the type is set to a number, the default parser will attempt to find
@@ -1876,7 +1879,6 @@ type Table
         - If the target type cannot fit some of the values (for example due to
           too small range), a `Conversion_Failure` may be reported according to
           the `on_problems` rules.
-        - The Database backends may fail with `SQL_Error` instead.
 
        ## Remarks
 
@@ -1913,6 +1915,13 @@ type Table
        The `parse` method should be used to convert text values into other types.
        Due to this, a Mixed column containing values `[2, "3"]` will actually be
        converted into `[2, Nothing]` when casting to Integer type.
+
+       ### In a database
+       If the new type cannot hold every value, one more query for all columns
+       counts the values that do not fit, and gives the smallest and the
+       largest as examples. It reads the whole table; set `on_problems` to
+       `..Ignore` to leave it out. In Snowflake and Redshift such a value fails
+       the query with an `SQL_Error` instead.
     @columns (Widget.Column_Names regex=True by_type=True)
     cast self (columns : Table_Selector = Missing_Argument.throw "columns") (value_type:Value_Type = Missing_Argument.throw "value_type") error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning -> Table & Any ! Illegal_Argument | Inexact_Type_Coercion | Conversion_Failure = _profile_time_execution "Table.cast" <|
         columns.act_if_any self error_on_missing_columns selected->

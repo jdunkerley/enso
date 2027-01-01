@@ -1897,6 +1897,14 @@ type Column
          not in Auto mode) can be placed before or after the sign and number.
        - If using brackets, the currency symbol must be placed after the opening
          bracket.
+
+       ### In a database
+       The type has to be given, and a format cannot be. Numbers are read as
+       `1,234.5`, whatever the other values look like, and a currency symbol is
+       not read. One more query counts the values that are not of the type, and
+       gives the smallest and the largest as examples. It reads the whole
+       table; set `on_problems` to `..Ignore` to leave it out. In Snowflake and
+       Redshift such a value fails the query with an `SQL_Error` instead.
     @type Widget_Helpers.parse_type_selector
     @format Widget_Helpers.make_format_chooser_for_parse
     parse self (type : Value_Type | Auto = Auto) (format : Text | Data_Formatter = "") on_problems:Problem_Behavior=..Report_Warning -> Column & Any =
@@ -2029,8 +2037,7 @@ type Column
          converted individually.
        If the target type cannot fit some of the values (for example due to too
        small range), a `Conversion_Failure` may be reported according to the
-       `on_problems` rules. The Database backends may fail with `SQL_Error`
-       instead.
+       `on_problems` rules.
 
        ## Arguments
         - `value_type`: The `Value_Type` to cast the column to.
@@ -2048,6 +2055,13 @@ type Column
        The `parse` method should be used to convert text values into other types.
        Due to this, a Mixed column containing values `[2, "3"]` will actually be
        converted into `[2, Nothing]` when casting to Integer type.
+
+       ### In a database
+       If the new type cannot hold every value, one more query counts the
+       values that do not fit, and gives the smallest and the largest as
+       examples. It reads the whole table; set `on_problems` to `..Ignore` to
+       leave it out. In Snowflake and Redshift such a value fails the query
+       with an `SQL_Error` instead.
     cast self value_type:Value_Type on_problems:Problem_Behavior=..Report_Warning -> Column & Any ! Illegal_Argument | Inexact_Type_Coercion | Conversion_Failure =
         self.implementation.cast self value_type on_problems
 

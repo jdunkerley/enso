@@ -62,6 +62,9 @@ type Known_Differences
         list.append (Known_Difference.Value "fill_nothing([f], 0.0)" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | 0; 3 | 0; 4 | 0")
         list.append (Known_Difference.Value "f sorted" ["SQL Server"] nan "4 | -Infinity; 3 | Infinity; 2 | NaN" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "f sorted, largest first" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | Nothing; 3 | Nothing; 4 | Nothing")
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["SQLite"] nan "1 | NaN; 2 | NaN" "1 | Nothing; 2 | Nothing")
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["SQL Server"] nan "1 | NaN; 2 | NaN; 3 | Infinity; 4 | -Infinity; 5 | Infinity" "1 | Nothing; 2 | Nothing; 3 | Nothing; 4 | Nothing; 5 | Nothing")
+        list.append (Known_Difference.Value "NaN and infinity to an integer" ["SQL Server"] nan "warnings: Conversion_Failure" "warnings: none")
         list.append (Known_Difference.Value "f filtered, greater" ["SQL Server"] nan "3 | Infinity" "")
         list.append (Known_Difference.Value "sum, minimum and maximum of f" ["SQL Server"] nan "NaN | -Infinity | NaN" "-0.5 | -2 | 1.5")
 
@@ -176,8 +179,9 @@ type Known_Differences
         clock_bug = "bug: when the clocks go back, a moment in the first of the two equal hours is taken for the one in the second."
         list.append (Known_Difference.Value "add seconds, in a change of clocks" ["DuckDB"] clock_bug "3 | 2024-10-27 00:31:30.0" "3 | 2024-10-27 01:31:30.0")
 
-        ms_midnight = "bug: midnight is that of UTC, not of the time zone of the computer."
+        ms_midnight = "bug: midnight, or the time in a text, is that of UTC, not of the time zone of the computer."
         list.append (Known_Difference.Value "a date with midnight, in summer time" ["SQL Server"] ms_midnight "2 | 1969-07-19 23:00:00.0" "2 | 1969-07-20 00:00:00.0")
+        list.append (Known_Difference.Value "a text with a moment in summer time" ["SQL Server"] ms_midnight "1 | 2024-07-01 09:00:00.0; 2 | 2024-06-30 23:00:00.0" "1 | 2024-07-01 10:00:00.0; 2 | 2024-07-01 00:00:00.0")
 
         boundaries = "bug: it counts the ends of periods that are crossed, not the whole periods."
         list.append (Known_Difference.Value "months between" ["DuckDB"] boundaries "1 | 0; 2 | 11" "1 | 1; 2 | 12")
@@ -203,6 +207,10 @@ type Known_Differences
 
         cut = "The text is not cut: the database has no texts of a limited length. It warns of that."
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
+        list.append (Known_Difference.Value "an integer to a shorter text" ["DuckDB", "SQLite"] cut "4 | '90'; 5 | '46'; warnings: Conversion_Failure" "4 | '9007199254740993'; 5 | '4611686018427387904'; warnings: Inexact_Type_Coercion")
+
+        one_size = "All whole numbers have 64 bits. The database warns of that."
+        list.append (Known_Difference.Value "an integer too large for 32 bits" ["SQLite"] one_size "4 | Nothing; 5 | Nothing; warnings: Conversion_Failure" "4 | 9007199254740993; 5 | 4611686018427387904; warnings: Inexact_Type_Coercion")
 
         not_yet = "Not built for this database."
         list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
@@ -232,9 +240,6 @@ type Known_Differences
 
         missing_first = "bug: `Column.sort` puts empty values first, although it says last."
         list.append (Known_Difference.Value "a column sorted" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] missing_first "order: 1, 3, 3, 4, 5, 5, 8, Nothing, Nothing, Nothing" "order: Nothing, Nothing, Nothing, 1, 3, 3, 4, 5, 5, 8")
-
-        rounds = "bug: a decimal is rounded to a whole number, where memory cuts it off."
-        list.append (Known_Difference.Value "a float to an integer" ["DuckDB", "PostgreSQL"] rounds "1 | -7" "1 | -8")
 
         equal_sum = "The rows are split into equal sums in another way."
         list.append (Known_Difference.Value "add_group_number, equal sums" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] equal_sum "4 | Nothing | 1 | 1 | 1 | 'zzz' | 0; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 1" "4 | Nothing | 1 | 1 | 1 | 'zzz' | 1; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 2")
@@ -268,11 +273,8 @@ type Known_Differences
         first_ci = "bug: a text with capitals is not found if only the first is replaced, ignoring case."
         list.append (Known_Difference.Value "replace the first, ignoring case" ["SQLite"] first_ci "1 | 'a_ple'; 2 | 'A_PLE'" "1 | 'apple'; 2 | 'APPLE'")
 
-        bad_zero = "bug: a text that is no whole number becomes 0, or what stands before the point."
-        list.append (Known_Difference.Value "text that is no integer" ["SQLite"] bad_zero "2 | Nothing; 3 | Nothing; warnings: Invalid_Format" "2 | 0; 3 | 3; warnings: none")
-
-        bad_stops = "A text that is no number stops the query."
-        list.append (Known_Difference.Value "text that is no integer" ["DuckDB", "PostgreSQL", "SQL Server"] bad_stops "a result" "error: SQL_Error")
+        shared_signs = "bug: memory reads the second column by the minus sign that it found in the first, and then no number in brackets."
+        list.append (Known_Difference.Value "texts of two columns" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] shared_signs "1 | 12 | '1.5' | Nothing | 'NaN' | 'True'; 2 | 5 | '+.5' | Nothing | 'nan' | 'true'; 8 | -1234 | '-0.25' | Nothing | '2' | 'FALSE'" "1 | 12 | '1.5' | -5 | 'NaN' | 'True'; 2 | 5 | '+.5' | -1234 | 'nan' | 'true'; 8 | -1234 | '-0.25' | -12 | '2' | 'FALSE'")
 
         negative = "bug: a negative length gives the character before the start."
         list.append (Known_Difference.Value "two characters from the second to the last" ["DuckDB", "SQLite"] negative "1 | ''; 2 | ''; 5 | ''; 6 | ''; 7 | ''; 8 | ''; 9 | ''; 10 | ''; 11 | ''; 12 | ''; 13 | ''; 14 | ''; 15 | ''; 16 | ''; 17 | ''" "1 | 'a'; 2 | 'A'; 5 | ' '; 6 | 'c'; 7 | 'c'; 8 | 'x'; 9 | '1'; 10 | 'a'; 11 | 'a'; 12 | '['; 13 | 'a'; 14 | '$'; 15 | 'i'; 16 | 'É'; 17 | 's'")

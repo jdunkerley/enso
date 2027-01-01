@@ -66,7 +66,7 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
     target_value_type = mapping.sql_type_to_value_type target_type
     is_safe = dialect.flagged Dialect_Flag.Supports_Safe_Conversions
     is_too_long = is_safe && _can_be_too_long source_value_type target_value_type
-    if is_too_long then _shorten column target_value_type (plain_cast column (mapping.value_type_to_sql Value_Type.Char ..Ignore)) (plain_cast _ target_type) else
+    if is_too_long then _shorten column target_value_type (plain_cast column (mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore)) (plain_cast _ target_type) else
         if is_safe.not || _can_fail source_value_type target_value_type . not then Conversion.Value (plain_cast column target_type) Nothing (_-> _-> Nothing) else
             metadata = Safe_Cast_Metadata.Value source_value_type target_value_type
             type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
@@ -74,7 +74,7 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
             was_bad = SQL_IR_Expression.Operation "AND" [_not (_is_null column.expression), _is_null converted]
             make_problem count examples =
                 if source_value_type.is_text then Invalid_Format.Error column.name target_value_type count examples else
-                    problem = if source_value_type.is_floating_point then Conversion_Failure.Error else Conversion_Failure.Out_Of_Range
+                    problem = if source_value_type.is_floating_point || source_value_type == Value_Type.Mixed then Conversion_Failure.Error else Conversion_Failure.Out_Of_Range
                     problem target_value_type column.name count examples
             Conversion.Value (Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted) (_only_where was_bad column.expression) make_problem
 
@@ -143,14 +143,13 @@ private _date_pattern =
     "[0-9]{4}-(" + days_31 + "|" + days_30 + "|" + days_28 + ")|(" + leap_year + ")-02-29"
 
 private _can_fail source:Value_Type target:Value_Type -> Boolean =
-    if source.is_text then target.is_numeric || target.is_boolean || target.is_date_or_time else
+    # SQLite has columns with texts among the numbers.
+    if source.is_text || source == Value_Type.Mixed then target.is_numeric || target.is_boolean || target.is_date_or_time else
         if source.is_numeric.not then False else
             case target of
                 Value_Type.Decimal precision _ -> precision.is_nothing.not
-                # Only a decimal of any size can be too large for a double.
-                Value_Type.Float _ -> case source of
-                    Value_Type.Decimal precision _ -> precision.is_nothing
-                    _ -> False
+                # Only a decimal of more than 308 digits cannot be one: that is not worth reading the table.
+                Value_Type.Float _ -> False
                 Value_Type.Byte -> source != Value_Type.Byte
                 Value_Type.Integer bits -> case source of
                     Value_Type.Byte -> False
@@ -164,7 +163,7 @@ private _can_be_too_long source:Value_Type target:Value_Type -> Boolean = case t
 
 ## A value whose text is too long is cut off, and not `Nothing`.
 private _shorten column:Internal_Column target:Value_Type as_text:Internal_Column cast_to_target -> Conversion =
-    is_longer = SQL_IR_Expression.Operation ">" [SQL_IR_Expression.Operation "LENGTH" [as_text.expression], SQL_IR_Expression.Literal target.size.to_text]
+    is_longer = SQL_IR_Expression.Operation ">" [SQL_IR_Expression.Operation "LENGTH" [as_text.expression], SQL_IR_Expression.Literal target.size.integer.to_text]
     Conversion.Value (cast_to_target as_text) (_only_where is_longer as_text.expression) <|
         count-> examples-> Conversion_Failure.Text_Too_Long target column.name count examples
 
@@ -173,4 +172,4 @@ private _is_null expression = SQL_IR_Expression.Operation "IS_NULL" [expression]
 private _not expression = SQL_IR_Expression.Operation "NOT" [expression]
 
 private _only_where condition expression =
-    SQL_IR_Expression.Operation "CASE" [condition, expression, SQL_IR_Expression.Constant Nothing]
+    SQL_IR_Expression.Operation "CASE" [condition, expression, SQL_IR_Expression.Literal "NULL"]

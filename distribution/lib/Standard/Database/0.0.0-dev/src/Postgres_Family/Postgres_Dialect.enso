@@ -1171,20 +1171,19 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     cast number = SQL_Builder.code "CAST(" ++ number ++ " AS " ++ type_name ++ ")"
     only_where condition result = SQL_Builder.code "CASE WHEN " ++ condition ++ " THEN " ++ result ++ " END"
 
-    cast_number number source = case target of
+    cast_number number is_whole = case target of
         Value_Type.Integer bits ->
-            # A double cannot hold the largest number, but the one after it.
             limit = 2^(bits.to_integer - 1)
-            whole = if source.is_integer then number else SQL_Builder.code "TRUNC(" ++ number ++ ")"
-            only_where (whole ++ (" >= -"+limit.to_text+" AND ") ++ whole ++ (" < "+limit.to_text)) (cast whole)
+            if is_whole then only_where (number ++ (" BETWEEN -"+limit.to_text+" AND "+(limit-1).to_text)) (cast number) else
+                whole = SQL_Builder.code "TRUNC(" ++ number ++ ")"
+                # A double cannot hold the largest number, but the one after it.
+                only_where (whole ++ (" >= -"+limit.to_text+" AND ") ++ whole ++ (" < "+limit.to_text)) (cast whole)
         Value_Type.Decimal precision scale -> if precision.is_nothing then cast number else
             places = scale.if_nothing 0
             too_large = "1" + ("0".repeat precision-places)
             only_where (SQL_Builder.code "ABS(ROUND(CAST(" ++ number ++ (" AS NUMERIC), "+places.to_text+")) < "+too_large)) (cast number)
-        _ -> if source.is_decimal.not then cast number else
-            only_where (SQL_Builder.code "ABS(" ++ number ++ ") < 1.7976931348623157e308 OR " ++ number ++ " = 'NaN'") (cast number)
 
-    if metadata.source.is_text.not then cast_number value metadata.source else
+    if metadata.source.is_text.not then cast_number value metadata.source.is_integer else
         matches = value ++ (" ~ '"+(Conversion_Helpers.text_pattern target)+"'")
         # `(5)` is -5.
         digits = SQL_Builder.code "TRANSLATE(" ++ value ++ ", '(,)', '-')"
@@ -1200,4 +1199,4 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
             Value_Type.Float _ -> only_where (matches ++ " AND " ++ is_short) (cast digits)
             _ ->
                 number = SQL_Builder.code "CAST(" ++ digits ++ " AS NUMERIC)"
-                only_where (matches ++ " AND " ++ is_short) (cast_number number (Value_Type.Decimal Nothing Nothing))
+                only_where (matches ++ " AND " ++ is_short) (cast_number number True)

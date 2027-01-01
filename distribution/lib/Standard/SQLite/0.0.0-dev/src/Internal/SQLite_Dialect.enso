@@ -24,6 +24,7 @@ import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Common.Row_Number_Helpers
 import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
+import Standard.Database.Internal.IR.Operation_Metadata.Safe_Cast_Metadata
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
 import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -909,4 +910,8 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
         Value_Type.Boolean -> "enso_to_boolean"
         Value_Type.Integer _ -> "enso_to_integer"
         _ -> "enso_to_float"
-    SQL_Builder.code function_name+"(" ++ arguments.first ++ ")"
+    value = arguments.first
+    converted = SQL_Builder.code function_name+"(" ++ value ++ ")"
+    # `cast` reads no text, and these functions no binary data.
+    if metadata.source.is_text then converted else
+        SQL_Builder.code "CASE WHEN typeof(" ++ value ++ ") IN ('integer', 'real') THEN " ++ converted ++ " END"
