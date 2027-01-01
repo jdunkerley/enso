@@ -1,17 +1,23 @@
 import type { Node } from '$/providers/openedProjects/graph'
+import { isWrittenNothing } from '$/providers/openedProjects/graph/methodResult'
 import type { ToValue } from '$/utils/reactivity'
 import { toggledAction } from '@/providers/action'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { computed, toValue } from 'vue'
 
-/** Why some of `nodes` cannot be deleted, if any cannot: only components can be. */
+/**
+ * Why some of `nodes` will not be deleted, if any will not: input nodes cannot be, and an output
+ * node that is a written `Nothing` is what deleting one leaves.
+ */
 export function undeletableMessage(nodes: Iterable<Node>): string | undefined {
-  const types = Array.from(nodes, (node) => node.type).filter((type) => type !== 'component')
-  const inputs = types.filter((type) => type === 'input').length
-  if (types.length === 0) return undefined
-  if (inputs === 0) return "The output node can't be deleted."
-  if (inputs < types.length) return "Input and output nodes can't be deleted."
-  return inputs === 1 ? "The input node can't be deleted." : "Input nodes can't be deleted."
+  const selected = [...nodes]
+  const inputs = selected.filter((node) => node.type === 'input').length
+  const reasons: string[] = []
+  if (inputs === 1) reasons.push("The input node can't be deleted.")
+  if (inputs > 1) reasons.push("Input nodes can't be deleted.")
+  if (selected.some((node) => node.type === 'output' && isWrittenNothing(node.innerExpr)))
+    reasons.push('There is nothing to delete: the function already returns Nothing.')
+  return reasons.length > 0 ? reasons.join(' ') : undefined
 }
 
 /**
@@ -43,6 +49,10 @@ export function selectionActionHandlers(
   const atLeastOneComponent = computed(() =>
     iter.some(toValue(selectedNodes), (node) => node.type === 'component'),
   )
+  // Input nodes are the function's arguments, which deleting does not change.
+  const atLeastOneDeletable = computed(() =>
+    iter.some(toValue(selectedNodes), (node) => node.type !== 'input'),
+  )
   function action(action: keyof typeof actions): () => void {
     return () => (toValue(isPanelFocused) ? actions[action](toValue(selectedNodesArray)) : false)
   }
@@ -59,7 +69,7 @@ export function selectionActionHandlers(
       action: action('copyNodesToClipboard'),
     },
     'components.deleteSelected': {
-      enabled: atLeastOneComponent,
+      enabled: atLeastOneDeletable,
       description: computed(() =>
         singleNodeSelected.value ? 'Delete Component' : 'Delete Selected Components',
       ),

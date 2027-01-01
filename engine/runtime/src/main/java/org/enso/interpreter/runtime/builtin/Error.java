@@ -154,8 +154,8 @@ public final class Error {
     return noSuchMethod.newInstance(target, symbol);
   }
 
-  public Atom makeNoSuchFieldError(Atom atom, Text name) {
-    return noSuchField.newInstance(atom, name);
+  public Atom makeNoSuchFieldError(Object value, Text name) {
+    return noSuchField.newInstance(value, name);
   }
 
   public Atom makeNoSuchConversion(Object target, Object that, UnresolvedConversion conversion) {
