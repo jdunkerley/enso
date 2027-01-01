@@ -131,3 +131,49 @@ test('createNodes: namePrefix names the node but is not a rename', () => {
   // The reference to the existing `end` is left alone.
   expect(root.code()).toContain('end1 = end.add_days 1')
 })
+
+test('createNodes adds the imports that came with the nodes before it looks for others, in one edit', () => {
+  const module = Ast.MutableModule.Transient()
+  const func = Ast.FunctionDef.new(identifier('main')!, [], Ast.BodyBlock.new([], module), {
+    edit: module,
+  })
+  const calls: unknown[] = []
+  const moduleStore = {
+    edit: (f: (edit: Ast.MutableModule) => ReturnType<typeof Ok>) => {
+      calls.push('edit')
+      f(module)
+    },
+    addMissingImports: () => [],
+    addMissingImportLines: (_: unknown, lines: Iterable<string>) => {
+      calls.push([...lines])
+      return new Set(['Taken'])
+    },
+    addDetectedImports: () => void calls.push('detected'),
+  }
+  const graphStore = {
+    currentMethod: { ast: Ok(func) },
+    nodeRects: new Map(),
+    visibleNodeAreas: [],
+    generateLocallyUniqueIdent: (prefix: string) => `${prefix}1`,
+    doAfterUpdate: () => {},
+    editLayout: () => {},
+  }
+  const onImportsLeftOut = vi.fn()
+  const { createNodes } = useNodeCreation(
+    moduleStore as never,
+    graphStore as unknown as GraphStore,
+    {} as never,
+    null,
+    () => {},
+    undefined,
+    onImportsLeftOut,
+  )
+  const node = (expression: string) => ({
+    placement: { type: 'fixed' as const, position: Vec2.Zero },
+    expression,
+    imports: ['import A.B', 'import A.C'],
+  })
+  createNodes([node('B.x'), node('C.y')])
+  expect(calls).toEqual(['edit', ['import A.B', 'import A.C'], 'detected', 'detected'])
+  expect(onImportsLeftOut).toHaveBeenCalledExactlyOnceWith(new Set(['Taken']))
+})

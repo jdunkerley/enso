@@ -69,17 +69,23 @@ export interface NodeCreationOptions<Placement extends PlacementStrategy = Place
   documentation?: string | undefined
   metadata?: Ast.NodeMetadataFields | undefined
   requiredImports?: RequiredImport[] | undefined
+  /** Import lines that came with the node's code (a pasted example): added where the module lacks them. */
+  imports?: readonly string[] | undefined
 }
 
 /** TODO: Add docs */
 export function useNodeCreation(
-  moduleStore: ToValue<Pick<ModuleStore, 'edit' | 'addMissingImports' | 'addDetectedImports'>>,
+  moduleStore: ToValue<
+    Pick<ModuleStore, 'edit' | 'addMissingImports' | 'addMissingImportLines' | 'addDetectedImports'>
+  >,
   graphStore: ToValue<GraphStore>,
   viewport: ToValue<GraphNavigator['viewport']>,
   sceneMousePos: ToValue<GraphNavigator['sceneMousePos']>,
   onCreated: (nodes: Set<NodeId>) => void,
   /** The nodes could not be written where they were asked for (see `frameBodyAsBlock`). */
   onRefused?: (reason: string) => void,
+  /** The nodes were created, but these names of their {@link NodeCreationOptions.imports} are taken. */
+  onImportsLeftOut?: (names: ReadonlySet<string>) => void,
 ) {
   function tryMouse() {
     const pos = toValue(sceneMousePos)
@@ -326,6 +332,7 @@ export function useNodeCreation(
     const created = new Set<NodeId>()
     const createdIdentifiers = new Set<Identifier>()
     const identifiersRenameMap = new Map<Identifier, Identifier>()
+    let importsLeftOut: ReadonlySet<string> = new Set()
     const result = attempt(() =>
       toValue(moduleStore).edit((edit) => {
         const statements = new Array<Ast.Owned<Ast.MutableStatement>>()
@@ -338,6 +345,10 @@ export function useNodeCreation(
         // Nothing to create: the block is left as it is (a frame's lambda is not rewritten, its
         // returned line is not named, for lines that are not written).
         if (parsed.length === 0) return Err(NOTHING_PARSED)
+        // Before the imports that the code is found to need: these say which they are.
+        const imports = new Set(parsed.flatMap(({ options }) => options.imports ?? []))
+        if (imports.size > 0)
+          importsLeftOut = toValue(moduleStore).addMissingImportLines(edit, imports)
         // The function as the module has it now, and where its new lines go in it: the graph
         // database's frame may be a tick behind (two creations in one handler), and the target was
         // decided when the gesture started.
@@ -467,6 +478,7 @@ export function useNodeCreation(
       if (result.error.payload !== NOTHING_PARSED) onRefused?.(`${result.error.payload}`)
       return new Set()
     }
+    if (importsLeftOut.size > 0) onImportsLeftOut?.(importsLeftOut)
     graph.doAfterUpdate(() => onCreated(created))
   }
 

@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [Examples in the help panel that need an import can be copied too. Pasting one
+  into the graph adds the imports the project does not have yet, and one undo
+  takes back both.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and

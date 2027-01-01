@@ -1,6 +1,12 @@
 import { exampleToNodes, RESULT_LINE } from '@/components/ComponentHelp/examples'
 import { syntaxTree } from '@codemirror/language'
-import { type EditorState, type Extension, type Range, StateField } from '@codemirror/state'
+import {
+  type EditorState,
+  type Extension,
+  type Range,
+  StateEffect,
+  StateField,
+} from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
 
 /** The fenced code blocks under a `## Examples` heading (until the next `##`): where each starts and ends, and its code. */
@@ -48,10 +54,17 @@ class CopyWidget extends WidgetType {
   }
 }
 
-function decorations(state: EditorState, onCopy: (code: string) => void): DecorationSet {
+/** Which examples can be copied has changed: what `canCopy` of {@link exampleDecoratorExt} reads has. */
+export const copyableExamplesChanged = StateEffect.define<null>()
+
+function decorations(
+  state: EditorState,
+  onCopy: (code: string) => void,
+  canCopy: (code: string) => boolean,
+): DecorationSet {
   const ranges: Range<Decoration>[] = []
   for (const block of exampleBlocks(state)) {
-    if (exampleToNodes(block.code)) {
+    if (canCopy(block.code)) {
       ranges.push(
         Decoration.widget({ widget: new CopyWidget(block.code, onCopy), side: 1 }).range(
           block.from,
@@ -69,13 +82,23 @@ function decorations(state: EditorState, onCopy: (code: string) => void): Decora
   return Decoration.set(ranges, true)
 }
 
-/** Copy buttons on the examples, and the muted style of their `# → value` lines. */
-export function exampleDecoratorExt(onCopy: (code: string) => void): Extension {
+/**
+ * Copy buttons on the examples that `canCopy` (by default, those that are nodes), and the muted style of
+ * their `# → value` lines.
+ */
+export function exampleDecoratorExt(
+  onCopy: (code: string) => void,
+  canCopy: (code: string) => boolean = (code) => exampleToNodes(code) != null,
+): Extension {
   return StateField.define<DecorationSet>({
-    create: (state) => decorations(state, onCopy),
+    create: (state) => decorations(state, onCopy, canCopy),
     update: (prev, tr) =>
-      tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) ?
-        decorations(tr.state, onCopy)
+      (
+        tr.docChanged ||
+        syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
+        tr.effects.some((effect) => effect.is(copyableExamplesChanged))
+      ) ?
+        decorations(tr.state, onCopy, canCopy)
       : prev,
     provide: (f) => EditorView.decorations.from(f),
   })

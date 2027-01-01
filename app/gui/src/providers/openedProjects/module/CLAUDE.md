@@ -11,6 +11,13 @@ import logic (`imports.ts`).
   library declares, else nothing (logged).
 - `importedLibraries` is the set of libraries the module's imports name; the
   component browser ranks their entries first while searching.
+- `addWrittenImports` (`writtenImports.ts`, `module.addMissingImportLines`) adds
+  import lines that come with pasted code, of any form (`as`, `import all`,
+  several names). It compares entities, not paths:
+  `from Standard.Base import all` covers the path a type is defined at. A name
+  that means something else in the module is left out and returned (the paste
+  shows a toast). `canAddImport` says whether all that a line names is known and
+  public.
 - `missingImports` is the unresolved-name detector: the capitalised names a
   piece of code uses that no import covers, looked up among the suggestion
   database's types and then among the types the installed libraries declare

@@ -303,6 +303,10 @@ const { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt } = pro
   },
   // Called only when a creation is refused, after setup: `toasts` is defined below.
   (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
+  (names) =>
+    toasts.userActionFailed.show(
+      `Not imported, because this project uses the name for something else: ${[...names].join(', ')}`,
+    ),
 )
 
 // Dragging an argument off a node pops it out into a node of its own, in the node's block.

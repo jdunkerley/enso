@@ -36,3 +36,49 @@ test('an example that does not parse, or is empty, gives no nodes', () => {
 test('the text drops the result line', () => {
   expect(exampleCodeText(EXAMPLE)).toBe(EXAMPLE.split('\n').slice(0, 3).join('\n'))
 })
+
+test('import lines are no nodes; each node carries them all', () => {
+  const imports = ['import Standard.Examples', 'from Standard.Image import Image, Matrix']
+  const code = [...imports, '', 'path = Examples.scratch_file', 'path.exists', '# → False'].join(
+    '\n',
+  )
+  const nodes = exampleToNodes(code)!
+  expect(nodes.map(({ expression }) => expression)).toEqual([
+    'Examples.scratch_file',
+    'path.exists',
+  ])
+  for (const node of nodes) expect(node.imports).toEqual(imports)
+  expect(nodes[0]!.metadata!.position).toEqual({ x: 0, y: 0 })
+  // A text editor gets the example with its imports.
+  expect(exampleCodeText(code)).toBe(code.replace('\n# → False', ''))
+  expect(exampleToNodes(EXAMPLE)![0]).not.toHaveProperty('imports')
+})
+
+test('imports alone are no example to copy', () => {
+  expect(exampleToNodes('import Standard.Examples')).toBeUndefined()
+})
+
+test('the indentation that a doc comment gives an example is not part of it', () => {
+  const code = [
+    '     import Standard.Examples',
+    '',
+    '     path = Examples.scratch_file',
+    '     [1, 2].map x->',
+    '         x + 1',
+    '     # → [2, 3]',
+    '',
+  ].join('\n')
+  expect(exampleCodeText(code)).toBe(
+    [
+      'import Standard.Examples',
+      '',
+      'path = Examples.scratch_file',
+      '[1, 2].map x->',
+      '    x + 1',
+    ].join('\n'),
+  )
+  expect(exampleToNodes(code)!.map(({ expression }) => expression)).toEqual([
+    'Examples.scratch_file',
+    '[1, 2].map x->\n    x + 1',
+  ])
+})

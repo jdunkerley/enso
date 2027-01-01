@@ -46,8 +46,8 @@ export function resultExamples(
     fencedCode(text).forEach((code, i) => {
       const results = code.split('\n').filter((line) => RESULT_LINE.test(line))
       const nodes = exampleToNodes(code)
-      // An example that does not parse is the style check's to report.
-      if (!nodes) return
+      // An example that does not parse, or has an import, is the style check's to report.
+      if (!nodes || nodes.some((node) => node.imports)) return
       if (!results.length) {
         unstated.push(`${page.title} example ${i + 1}`)
         return

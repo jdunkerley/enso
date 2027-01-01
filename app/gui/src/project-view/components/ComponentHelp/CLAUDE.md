@@ -35,8 +35,12 @@ component, or of the entry highlighted in the component browser. F1
   `docs-site/generator/src/gui.ts`. `panelText` drops a `## Arguments` the
   signature already shows and splits off `## Remarks` (a collapsed `<details>`).
 - `examples.ts` — an example's Copy button turns its code into clipboard nodes.
-  It is kept free of graph-editor value imports so the docs-site generator can
-  import it (the planned style check).
+  Its import lines are no nodes: each node carries them (`CopiedNode.imports`),
+  and pasting adds those the project lacks, in the same edit. An example has no
+  button when it does not parse, or when `canAddImport`
+  (`$/providers/openedProjects/module/writtenImports.ts`) does not know one of
+  its imports or finds it private. It is kept free of graph-editor value imports
+  so the docs-site generator can import it (the planned style check).
 - `DocsSiteLink.vue` — "View on docs site ↗", only for entries with a page
   (`suggestionDocumentationUrl`: the `Standard.*` libraries; not the user's code
   or conversions).

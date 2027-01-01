@@ -10,4 +10,6 @@ export interface CopiedNode {
   binding?: string
   documentation?: string | undefined
   metadata?: NodeMetadataFields
+  /** The import lines its code needs: pasting adds those that the project lacks. */
+  imports?: string[]
 }
