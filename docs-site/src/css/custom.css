@@ -36,6 +36,8 @@
   background-color: var(--ifm-color-emphasis-100) !important;
   color: var(--ifm-font-color-base) !important;
 }
+/* Prism colours each line and token inline. */
+.enso-result pre.prism-code .token-line,
 .enso-result pre.prism-code span {
   color: inherit !important;
 }
