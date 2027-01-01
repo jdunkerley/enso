@@ -26,7 +26,8 @@ type Span
        ### Creating a span over the first three characters of the text "hello!".
 
        ```
-             import Standard.Base.Data.Text.Span
+             from Standard.Base import all
+             from Standard.Base.Data.Text.Span import Span
 
              example_span =
                  text = "Hello!"
@@ -132,11 +133,12 @@ type Utf_16_Span
        ### Creating a span over the first three code units of the text 'a\u{301}bc'.
 
        ```
-             import Standard.Base.Data.Text.Span
+             from Standard.Base import all
+             from Standard.Base.Data.Text.Span import Utf_16_Span
 
              example_span =
                  text = 'a\u{301}bc'
-                 Utf_16_Span.Value (Range 0 3) text
+                 Utf_16_Span.Value (0.up_to 3) text
        ```
     Value (range : Range) (parent : Text)
 

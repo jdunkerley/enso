@@ -574,19 +574,33 @@ case object GlobalNames extends IRPass {
     target match {
       case BindingsMap.ResolvedType(moduleRef, tp)
           if moduleRef.getName.item == tp.name =>
-        val defined = moduleRef
+        val ownBindings = moduleRef
           .unsafeAsModule()
           .getIr
           .unsafeGetMetadata[BindingAnalysis.Metadata](
             BindingAnalysis,
             "Imported module without bindings analysis results"
           )
-          .definedEntities
-        // A method of `Any` is a method of every type.
-        def isMethodOfType(entity: BindingsMap.DefinedEntity) = entity match {
-          case method: BindingsMap.ExtensionMethod =>
-            method.methodName == member &&
-            (method.tpName == tp.name || method.tpName == "Any")
+        val defined = ownBindings.definedEntities
+        // A method's type is recorded as it was written, maybe under another
+        // name, so it is looked up where the method is declared. Only another
+        // type rules the method out: where the name cannot be looked up, the
+        // call is let through rather than refused. A method of `Any` is a method
+        // of every type.
+        def isMethodOfType(
+          entity: BindingsMap.DefinedEntity,
+          declaredIn: => BindingsMap
+        ) = entity match {
+          case method: BindingsMap.ExtensionMethod
+              if method.methodName == member =>
+            Option(declaredIn).flatMap(
+              _.resolveQualifiedName(List(method.tpName)).toOption
+            ) match {
+              case Some(List(BindingsMap.ResolvedType(owner, written))) =>
+                written.name == "Any" ||
+                (written.name == tp.name && owner.getName == moduleRef.getName)
+              case _ => true
+            }
           case _ => false
         }
         // An extension method of a third module that is imported here, whether
@@ -594,15 +608,18 @@ case object GlobalNames extends IRPass {
         def isImportedMethodOfType =
           bindings.resolvedImports.exists(_.targets.exists {
             _.findExportedSymbolsFor(member).exists {
-              case BindingsMap.ResolvedExtensionMethod(_, method) =>
-                isMethodOfType(method)
+              case BindingsMap.ResolvedExtensionMethod(declaring, method) =>
+                isMethodOfType(
+                  method,
+                  declaring.unsafeAsModule().getBindingsMap()
+                )
               case _ => false
             }
           })
         def isMember =
           tp.members.exists(_.name == member) ||
-          defined.exists(isMethodOfType) ||
-          bindings.definedEntities.exists(isMethodOfType) ||
+          defined.exists(isMethodOfType(_, ownBindings)) ||
+          bindings.definedEntities.exists(isMethodOfType(_, bindings)) ||
           isImportedMethodOfType
         def sibling = defined.collectFirst {
           case t: BindingsMap.Type if t.name == member =>

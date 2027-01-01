@@ -102,6 +102,29 @@ public class SameNamedTypeTest {
   }
 
   @Test
+  public void anExtensionMethodWrittenOnAnAliasOfTheTypeIsCalled() throws IOException {
+    assertResult("import project.Mod.Mod as Bar\n\nBar.Other = \"ext\"", "Bar.Other", "ext");
+  }
+
+  @Test
+  public void anExtensionMethodOfAThirdModuleWrittenOnAnAliasIsCalled() throws IOException {
+    assertResult(
+        TYPE + "\nimport project.Ext",
+        "Mod.Other",
+        "ext",
+        module("Ext", "import project.Mod.Mod as Bar\n\nBar.Other = \"ext\"\n"));
+  }
+
+  @Test
+  public void anExtensionMethodOfAnotherTypeKnownByTheSameNameIsNoMember() throws IOException {
+    assertCompileError(
+        TYPE + "\nimport project.Ext",
+        "Mod.Other",
+        "`Mod` is the type here, and `Other` is not part of it.",
+        module("Ext", "import project.Plain.Beside as Mod\n\nMod.Other = \"beside\"\n"));
+  }
+
+  @Test
   public void aMethodOfAnyImportedFromAThirdModuleIsNoSibling() throws IOException {
     assertResult(
         TYPE + "\nimport project.Ext",
