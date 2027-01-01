@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Data.Json.Invalid_JSON
 import Standard.Base.Data.Read.Many_Files_List.Many_Files_List
 import Standard.Base.Data.Time.Errors.Date_Time_Format_Parse_Error
+import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Common.Additional_Warnings
 import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Common.Incomparable_Values
@@ -161,7 +162,8 @@ type Table
        ```
     @header (Widget.Vector_Editor item_editor=Widget.Text_Input item_default='"Column"')
     from_rows header:Vector rows:Vector -> Table & In_Memory_Table & Any =
-        columns = header.map_with_index i-> name-> [name, rows.map (_.at i)]
+        # The error of a row is wrapped once, with the row's index.
+        columns = header.map_with_index on_problems=No_Wrap.Value i-> name-> [name, rows.map (_.at i)]
         Table.new columns
 
     ## ---

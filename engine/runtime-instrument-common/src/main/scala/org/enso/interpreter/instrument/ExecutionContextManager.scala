@@ -153,13 +153,66 @@ class ExecutionContextManager {
     * @param contextId the identifier of the execution context
     * @param oneshotExpression the oneshot visualization
     */
-  def setOneshotExpression(
+  def addOneshotExpression(
     contextId: ContextId,
     oneshotExpression: OneshotExpression
-  ): Unit =
+  ): Boolean =
     synchronized {
-      val state = contexts(contextId)
-      state.visualizations.setOneshotExpression(oneshotExpression)
+      contexts
+        .get(contextId)
+        .map(_.visualizations.addOneshotExpression(oneshotExpression))
+        .isDefined
+    }
+
+  /** The one-shot expressions that a run of `stack` has to answer.
+    *
+    * @param id the context id.
+    * @param stack the frames the run runs.
+    * @return those waiting in the context, none if it shows other frames.
+    */
+  def waitingOneshotExpressions(
+    id: ContextId,
+    stack: List[InstrumentFrame]
+  ): List[OneshotExpression] =
+    synchronized {
+      if (isShown(id, stack))
+        contexts(id).visualizations.waitingOneshotExpressions
+      else Nil
+    }
+
+  /** Takes the one-shot expressions of a context whose stack is empty, which
+    * the caller then answers.
+    *
+    * @param id the context id.
+    * @return them, none if the stack is not empty or the context does not exist.
+    */
+  def takeOneshotExpressionsOfEmptyStack(
+    id: ContextId
+  ): List[OneshotExpression] =
+    synchronized {
+      contexts
+        .get(id)
+        .filter(_.stack.isEmpty)
+        .map(_.visualizations.takeAllOneshotExpressions())
+        .getOrElse(Nil)
+    }
+
+  /** Takes the one-shot expressions of a context asked for before a request,
+    * which the caller then answers.
+    *
+    * @param id the context id.
+    * @param requestOrder the number of that request.
+    * @return them, none if the context does not exist.
+    */
+  def takeOneshotExpressionsAskedBefore(
+    id: ContextId,
+    requestOrder: Long
+  ): List[OneshotExpression] =
+    synchronized {
+      contexts
+        .get(id)
+        .map(_.visualizations.takeOneshotExpressionsAskedBefore(requestOrder))
+        .getOrElse(Nil)
     }
 
   /** Upserts a visualization for the specified context.

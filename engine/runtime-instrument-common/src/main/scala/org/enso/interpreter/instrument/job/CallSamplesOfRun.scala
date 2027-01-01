@@ -171,11 +171,21 @@ final private[job] class CallSamplesOfRun(
 
   private var sent = false
 
-  /** Wraps the run's cache (Note [A Superseded Run Writes No Cache] in
-    * CallSampleGuard).
+  /** The guarded cache of each frame, made when the run starts to use it. */
+  private val guarded =
+    new java.util.IdentityHashMap[RuntimeCache.Mutable, RuntimeCache.Mutable]()
+
+  /** Wraps the run's cache (Note [A Superseded Run Writes No Cache] and Note
+    * [A Run Writes Nothing That Changed Since It Started] in CallSampleGuard).
     */
   val guardCache: UnaryOperator[RuntimeCache.Mutable] =
-    cache => snapshot.guard.guard(cache, snapshot.run)
+    cache =>
+      guarded.synchronized {
+        guarded.computeIfAbsent(
+          cache,
+          snapshot.guard.guard(_, snapshot.run)
+        )
+      }
 
   /** The calls of the run's selections of some lambdas. */
   private def ancestorCallsOf(ancestors: Set[UUID]): Map[UUID, Int] =
@@ -1208,9 +1218,14 @@ private[job] object CallSamplesOfRun {
    * (#1049). An attach of any other deferred visualization did the same.
    *
    * While an edit that is to be executed is pending, its run is still to be
-   * asked for: that happens when its compilation is done, and the compilation
+   * asked for: that happens at the end of its compilation, and the compilation
    * has yet to take the edit. The visualization is registered by then, so that
-   * run evaluates it, and the attach asks for none. Whatever aborts that
+   * run evaluates it, and the attach asks for none. An attach that comes before
+   * the edit is pending has come before it altogether (Note [An Attach Follows
+   * The Edits Before It] in CommandExecutionEngine). One that comes when the
+   * compilation has taken the edit does ask for a run. That one waits for the
+   * compilation, which asks for the run of the edit before it lets any run
+   * start: the two are equal, and one is made. Whatever aborts that
    * compilation (a later edit) or its run (also a step, or a change of the
    * frames) asks for another run. An edit that leaves the program as it is
    * brings none (Note [A Comment Runs Nothing] in EditFileCmd) and does not
