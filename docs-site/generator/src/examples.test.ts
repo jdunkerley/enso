@@ -19,6 +19,7 @@ import {
   sideEffects,
   splitExample,
   START_MARKER,
+  unexplainedFailure,
   VALUE_MARKER,
   type Example,
   type Printed,
@@ -402,4 +403,33 @@ test('an example that reaches outside is not run, and needs an entry that says s
   expect(
     findings([{ example: example({}), outcome: match }], [entry({ notRun: 'files' })])[0]?.message,
   ).toContain('no longer needed')
+})
+
+test('a `#` in a text hides no call that reaches outside', () => {
+  const effects = (line: string) => sideEffects(example({ body: [line] }))
+  expect(effects('x = (data.replace "#" "").write file')).toEqual(['files'])
+  expect(effects("x = (data.replace 'it\\'s #1' '').write file")).toEqual(['files'])
+  expect(effects("primed' = data # then: primed'.write file")).toEqual([])
+  expect(effects('x = "a" # data.write file')).toEqual([])
+})
+
+test('a column shows the first row past the hundredth that is not True, and a table is needed', () => {
+  const main = generateProject(new Map(examples().entries()), [0]).files.get('Main.enso')!
+  expect(main).toContain('values.drop (..First 100) . filter (x-> x != True) . take 1')
+  expect(main).toContain('docs_check_column value.to_vector')
+  expect(
+    compare(stating('Table', '| a |', '|---|', '| 1 |'), printed(['Nothing', 'Nothing'])),
+  ).toEqual(differing('states a Table, gives a Nothing: "Nothing"'))
+})
+
+test('a run that stopped with nothing to show for it is not believed', () => {
+  const ran = new Map<number, Printed>([[0, printed(['1'])]])
+  const cut = new Map<number, Printed>([[0, { values: [], ended: false }]])
+  expect(unexplainedFailure(0, ran, [])).toBeUndefined()
+  // a run that compiled nothing: the engine failed before it got there
+  expect(unexplainedFailure(1, new Map(), [])).toContain('status 1')
+  expect(unexplainedFailure(null, ran, [])).toContain('a signal')
+  // explained by an example, or to be run again
+  expect(unexplainedFailure(1, cut, [])).toBeUndefined()
+  expect(unexplainedFailure(1, ran, [1])).toBeUndefined()
 })
