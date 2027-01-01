@@ -759,7 +759,8 @@ type DuckDB_Connection
             _ : In_Memory_Table -> Error.throw (Illegal_Argument.Error "Load the table into DuckDB first using `bulk_load`.")
             db_table : DB_Table -> if Connection.check_on_connection self db_table then db_table else
                 Error.throw (Illegal_Argument.Error "Cannot write a DB_Table from a different connection. Load the table into this connection first.")
-            _ -> query.to_db_table
+            _ -> self.query query
+        Error.return_if_error table
 
         ## Write the file
         write_action file->
@@ -807,7 +808,8 @@ type DuckDB_Connection
             _ : In_Memory_Table -> Error.throw (Illegal_Argument.Error "Load the table into DuckDB first using `bulk_load`.")
             db_table : DB_Table -> if Connection.check_on_connection self db_table then db_table else
                 Error.throw (Illegal_Argument.Error "Cannot write a DB_Table from a different connection. Load the table into this connection first.")
-            _ -> query.to_db_table
+            _ -> self.query query
+        Error.return_if_error table
 
         ## Write the file
         write_action file->
