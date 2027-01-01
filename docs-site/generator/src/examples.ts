@@ -1,6 +1,6 @@
 /**
- * @file The example check: every example of a public function of every library that has a catalogue
- * is compiled on a built engine, and the self-contained ones are run and compared with what they state. This
+ * @file The example check: every example of a function, public or private, of every library is
+ * compiled on a built engine, and the self-contained ones are run and compared with what they state. This
  * module is the pure part: it takes the examples apart, writes the Enso project that holds them and
  * reads that project's output; `checkExamples.ts` runs the engine.
  */
@@ -168,6 +168,52 @@ function pageExamples(page: Page): Example[] {
   }))
 }
 
+/**
+ * The examples of the private functions of a source file, which no catalogue carries: those of a doc
+ * comment marked `private: true`, or of a private module. Named `<module>.<name> (private) <n>`.
+ */
+export function privateExamples(library: string, module: string, source: string): Example[] {
+  const lines = source.replaceAll('\r', '').split('\n')
+  const indentOf = (line: string) => line.length - line.trimStart().length
+  const privateModule =
+    lines.find((line) => line.trim() && !line.startsWith('#'))?.trim() === 'private'
+  const counts = new Map<string, number>()
+  const examples: Example[] = []
+  for (let i = 0; i < lines.length;) {
+    const first = lines[i++]!
+    if (!first.trimStart().startsWith('##')) continue
+    const block: string[] = []
+    while (i < lines.length && (!lines[i]!.trim() || indentOf(lines[i]!) > indentOf(first)))
+      block.push(lines[i++]!)
+    if (!privateModule && !block.some((line) => line.trim() === 'private: true')) continue
+    const declaration = lines.slice(i).find((line) => line.trim() && !/^\s*@/.test(line))
+    const name = /^\s*(?:type\s+|private\s+)?(\S+)/.exec(declaration ?? '')?.[1] ?? 'module'
+    let heading = ''
+    let code: string[] | undefined
+    for (const line of block) {
+      const text = line.trim()
+      if (text.startsWith('```')) {
+        if (code && heading === 'Examples') {
+          const n = (counts.get(name) ?? 0) + 1
+          counts.set(name, n)
+          const written = code.join('\n')
+          examples.push({
+            id: `${module}.${name} (private) ${n}`,
+            library,
+            n,
+            code: written,
+            table: undefined,
+            ...splitExample(written),
+          })
+        }
+        code = code ? undefined : []
+      } else if (code) code.push(line)
+      else if (/^## [A-Z]/.test(text)) heading = text.slice(3).trim()
+    }
+  }
+  return examples
+}
+
 /** Every example of a public function, of every library that has a catalogue. */
 export function libraryExamples(model: SiteModel): Example[] {
   return model.pages.flatMap((page) => (isFunctionPage(page) ? pageExamples(page) : []))
@@ -182,7 +228,8 @@ const SIDE_EFFECTS: Record<SideEffect, RegExp> = {
     /\bData\.(fetch|fetch_many|post|download)\b|\.fetch\b|\bHTTP\.(new|fetch)\b|(?<!Request)\.post\b|\.send\b|\bExamples\.(get_geo|get_response|geo_data|xls|csv_2500)|\bsigned_post\b/,
   files:
     /\.write\b|\bwrite_|\bData\.write\b|(?<!Request)\.delete\b|\bdelete_|\bmove_to\b|\bcopy_to\b|\bcreate_directory\b|\bwith_output_stream\b/,
-  process: /\breadln\b|\bRuntime\.exit\b|\bsleep\b|\bProcess\.(run|new_builder)\b/,
+  process:
+    /\breadln\b|\b(Runtime|System)\.exit\b|\bsleep\b|\bProcess\.(run|new_builder)\b|\badd_to_class_path\b/,
   database: /\b(Database|Generic_JDBC_Connection)\.connect\b|\bEnso_(Secret|User|File)\b/,
 }
 
@@ -278,15 +325,24 @@ export function declaredPublicTypes(packageYaml: string): string[] {
   return config['public-types'] ?? []
 }
 
+/** The names `export project.….Name` lines of a library's `Main.enso` give to `import all`. */
+export function exportedNames(mainSource: string): Set<string> {
+  return new Set(
+    [...mainSource.matchAll(/^export\s+project\.(?:\w+\.)*(\w+)\s*$/gm)].map((match) => match[1]!),
+  )
+}
+
 /**
  * The import pasting adds for each type an example of `library` can name: those of a new project's
  * libraries and of its own where only one module has the name, and the rest of what its
- * `package.yaml` declares, which the IDE knows before the library is imported.
+ * `package.yaml` declares, which the IDE knows before the library is imported. A name in `imported`
+ * is in the module already, so pasting adds nothing for it.
  */
 export function publicTypeNames(
   model: SiteModel,
   library: string,
   declared: readonly string[] = [],
+  imported: ReadonlySet<string> = new Set(),
 ): Map<string, string> {
   const libraries = [...CORE_LIBRARIES, library]
   const paths = new Map<string, string[]>()
@@ -295,12 +351,14 @@ export function publicTypeNames(
     const name = path.slice(path.lastIndexOf('.') + 1)
     paths.set(name, [...(paths.get(name) ?? []), path])
   }
-  return new Map([
+  const lines = new Map([
     ...declared.map((name) => [name, `from ${library} import ${name}`] as const),
     ...[...paths].flatMap(([name, [path, ...others]]) =>
       others.length ? [] : [[name, `import ${path}`] as const],
     ),
   ])
+  for (const name of imported) lines.delete(name)
+  return lines
 }
 
 const indent = (line: string) => (line ? '    ' + line : '')

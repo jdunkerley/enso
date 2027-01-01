@@ -123,14 +123,11 @@ type Clue
         add_clue x = case clue of
             _ : Text -> clue + x
             _ : Function -> clue x
-        prev_clue = State.get Clue
+        prev_clue = State.get Clue if_missing=Nothing
         next_clue = case prev_clue of
             Clue.Value prev_add_clue -> (x -> prev_add_clue (add_clue x))
             _                        -> add_clue
 
-        # Set the new clue
-        State.put Clue (Clue.Value next_clue)
-
-        # Run the behaviour, and restore the previous clue afterwards, even if the behaviour panics
-        Panic.with_finalizer (State.put Clue prev_clue) <|
-            behavior
+        # A state of its own: it works outside a spec run too, and the previous clue is back after
+        # the behaviour, even if that panics.
+        State.run Clue (Clue.Value next_clue) behavior

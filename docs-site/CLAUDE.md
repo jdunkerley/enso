@@ -153,9 +153,15 @@ redirect another way.
 `check-examples -- --dist <dist>` (`<dist>` is the engine package, the directory
 with `bin/` and `lib/`, e.g.
 `built-distribution/enso-engine-0.0.0-dev-windows-amd64/enso-0.0.0-dev`) takes
-every example of every public function of `Standard.Base` and `Standard.Table`
-(`CHECKED_LIBRARIES` in `examples.ts`), compiles all of them, runs the
-self-contained ones and compares what they give with what they state (#801).
+every example of every function of every standard library, compiles all of them,
+runs the self-contained ones and compares what they give with what they state
+(#801). There is no list of libraries, so a new one is checked as it is.
+
+- **Public functions** come from the libraries' catalogues.
+- **Private functions** (a doc comment marked `private: true`, or a private
+  module) are in no catalogue and are read from the sources in the distribution;
+  their names end in `(private) <n>`.
+- Examples on a type's or a module's own doc comment are not checked.
 
 **When it fails**, each line names the example
 (`<module>.<page title> <its number on the page>`) and what is wrong, followed
@@ -188,11 +194,15 @@ renumbers it, and the check says which entries to move.
 How it works:
 
 - **Extraction** (`examples.ts`) reads the doc comments from the distribution's
-  catalogues, splits each example into its top-level statements with the IDE's
-  parser, and makes **one module per example**, so that one example's imports
-  cannot cover for another's: `from Standard.Base import all` (and
-  `Standard.Table` where it is used), the imports pasting the example would add
-  (public types it names), its own `import` lines, and its body as a method.
+  catalogues (and the private ones from the sources), splits each example into
+  its top-level statements with the IDE's parser, and makes **one module per
+  example**, so that one example's imports cannot cover for another's:
+  `from Standard.Base import all` (and `Standard.Table` or `Standard.Database`
+  where it is used), the imports pasting the example would add (public types it
+  names, of those libraries and of its own), its own `import` lines, and its
+  body as a method. Anything else an example needs it must import itself: an
+  extension method's library (`from Standard.Test import all`), as pasting adds
+  nothing for it.
 - **One engine launch** compiles every module and runs the ones to run. An
   example that does not compile, or that ends the run, is reported and left out,
   and the rest run again (today two launches).
@@ -201,20 +211,23 @@ How it works:
   columns, every row); and the Markdown table that follows the code, if the
   example's value is a table or column. Without any of these it only has to run,
   and must not end in a dataflow error or a panic.
-- **Comparison:** the stated text must equal the value's `to_text` or
-  `to_display_text` (a `Text` in double quotes; an error as `Error: …` or its
-  type's name). Numbers are compared as numbers, and table cells without their
-  quotes. A result starting with `e.g.` is illustrative and not compared.
+- An example with no code at all (only a comment) fails.
+- **Comparison:** the stated text must equal the value's `to_text`,
+  `to_display_text` or `pretty` (a `Text` in double or single quotes; an error
+  as `Error: …` or its type's name). Numbers are compared as numbers, and table
+  cells without their quotes. A result starting with `e.g.` is illustrative and
+  not compared.
 - The JVM runs in UTC with US English, so a result does not depend on the
   machine. No `-ea`: the examples are not tests of the engine.
 
-**Cost:** 1108 examples in 30 to 55 s pinned to four cores of a fast machine
-(`taskset -c 0-3`, 88 CPU-seconds). A CI runner's cores are slower.
+**Compiled is not checked:** compiling finds syntax errors, missing imports and
+unknown names, not a misspelt method or constructor. An example that is only
+compiled (`notRun`, or `fails` on a name the reader has) is to be read against
+the source when it changes.
 
-The other libraries (about 140 examples in `Image`, `XML`, `Test`,
-`Generic_JDBC`, `Fixed_Width`, `Database`, `AWS` and `Geo`) are not checked yet:
-add them to `CHECKED_LIBRARIES`, have `exampleModule` import the example's own
-library, and fix or list what fails.
+**Cost:** 1370 examples in about 30 s on 32 cores, and about two minutes pinned
+to four cores of a loaded machine (`taskset -c 0-3`). The 1108 of Base and Table
+alone took 23 s on a CI runner.
 
 ## The golden page
 

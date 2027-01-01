@@ -1185,7 +1185,7 @@ type Array
        ### Print each element in the array to standard output.
 
        ```
-             [1, 2, 3, 4, 5].to_array . each_with_index (ix->elem-> IO.println Pair ix elem)
+             [1, 2, 3, 4, 5].to_array . each_with_index (ix->elem-> IO.println (Pair.new ix elem))
        ```
     each_with_index : ((index : Integer) -> (item : Any) -> Any) -> Nothing
     each_with_index self f = Array_Like_Helpers.each_with_index self f

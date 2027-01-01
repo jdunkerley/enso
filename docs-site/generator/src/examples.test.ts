@@ -5,13 +5,16 @@ import type { ExampleException } from './exampleExceptions'
 import {
   compare,
   compileErrors,
+  declaredPublicTypes,
   END_MARKER,
   exampleModule,
+  exportedNames,
   findings,
   generateProject,
   libraryExamples,
   PANIC_MARKER,
   parseOutput,
+  privateExamples,
   publicTypeNames,
   sideEffects,
   splitExample,
@@ -82,7 +85,7 @@ function modelOf(documentation: string, library = 'Standard.Base') {
 
 const examples = () => libraryExamples(modelOf(DOC))
 
-test('every example of a function of the checked libraries, numbered and with its table', () => {
+test('every example of a function, numbered and with its table', () => {
   expect(examples().map((e) => [e.id, e.n, e.table])).toEqual([
     [`${DATE}.Date.add_days 1`, 1, undefined],
     [
@@ -94,7 +97,10 @@ test('every example of a function of the checked libraries, numbered and with it
       ],
     ],
   ])
-  expect(libraryExamples(modelOf(DOC, 'Standard.Other'))).toEqual([])
+})
+
+test('a new library is checked without being listed anywhere', () => {
+  expect(libraryExamples(modelOf(DOC, 'Standard.Other'))).toHaveLength(2)
 })
 
 test('an example is taken apart statement by statement', () => {
@@ -137,11 +143,68 @@ test('a name given to an indented block is a value, and a function is not', () =
 test('a module imports what pasting the example would, and reports its value and claims', () => {
   const model = modelOf(DOC)
   const [example] = libraryExamples(model)
-  const module = exampleModule(example!, publicTypeNames(model))
+  const module = exampleModule(example!, publicTypeNames(model, 'Standard.Base'))
   expect(module).toContain(`import ${DATE}.Date\n`)
   expect(module).toContain(
     'run_example docs_report =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    docs_report later\n    docs_report later\n',
   )
+})
+
+test('a type the model leaves out is imported as the library declares it', () => {
+  const declared = declaredPublicTypes('name: Other\npublic-types: [Layout, Date]\n')
+  expect(declared).toEqual(['Layout', 'Date'])
+  const types = publicTypeNames(modelOf(DOC), 'Standard.Other', declared)
+  expect(types.get('Layout')).toBe('from Standard.Other import Layout')
+  // one the model knows is imported from where it is defined
+  expect(types.get('Date')).toBe(`import ${DATE}.Date`)
+})
+
+test('a name every module already has gets no import', () => {
+  const main = 'export project.Data.Time.Date.Date\nfrom project.Data.Boolean export True\n'
+  expect(exportedNames(main)).toEqual(new Set(['Date']))
+  const types = publicTypeNames(modelOf(DOC), 'Standard.Base', [], exportedNames(main))
+  expect(types.has('Date')).toBe(false)
+})
+
+const SOURCE = [
+  'type Builder',
+  '    ## ---',
+  '       private: true',
+  '       ---',
+  '       Makes a builder.',
+  '',
+  '       ## Examples',
+  '       ### One',
+  '       ```',
+  '             Builder.new 1',
+  '       ```',
+  '    @capacity x',
+  '    new capacity = capacity',
+  '',
+  '    ## Public, so it comes from the catalogue.',
+  '',
+  '       ## Examples',
+  '       ```',
+  '             Builder.other',
+  '       ```',
+  '    other = 1',
+  '',
+  '    ## ---',
+  '       private: true',
+  '       ---',
+  '       ## Examples',
+  '       ```',
+  '             Builder.new 2',
+  '       ```',
+  '    new self = self',
+].join('\n')
+
+test('the examples of private functions come from the sources, each with its own name', () => {
+  const found = privateExamples('Standard.Base', 'Standard.Base.Builder', SOURCE)
+  expect(found.map((e) => [e.id, e.body])).toEqual([
+    ['Standard.Base.Builder.new (private) 1', ['docs_value_1 = Builder.new 1']],
+    ['Standard.Base.Builder.new (private) 2', ['docs_value_1 = Builder.new 2']],
+  ])
 })
 
 test('the project compiles every example and runs those asked for', () => {
@@ -198,7 +261,7 @@ const example = (parts: Partial<Example>): Example => ({
   table: undefined,
   imports: [],
   definitions: [],
-  body: [],
+  body: ['x = 1'],
   value: 'x',
   claims: [],
   ...parts,
@@ -214,6 +277,9 @@ test('a stated result matches any form of the value, and any way of writing a nu
     kind: 'match',
   })
   expect(compare(stating('Decimal.new "30.60"'), printed(['x'], ['30.6']))).toEqual({
+    kind: 'match',
+  })
+  expect(compare(stating('\'a "b"\''), printed(['x'], ['"a "b""', 'a "b"']))).toEqual({
     kind: 'match',
   })
   expect(compare(stating('13'), printed(['x'], ['-13']))).toEqual({
@@ -241,6 +307,10 @@ test('a comparison has to be true, and a table as stated', () => {
 })
 
 test('a panic, an unstated error and an example that never ended fail', () => {
+  expect(compare(example({ body: ['# → 1'] }), printed(['Nothing']))).toEqual({
+    kind: 'failed',
+    message: 'it has no code',
+  })
   expect(compare(example({}), { values: [], panic: 'boom', ended: true })).toEqual({
     kind: 'failed',
     message: 'boom',

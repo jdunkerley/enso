@@ -125,7 +125,7 @@ jobs:
         run: >-
           corepack pnpm --filter docs-site run generate -- --lib "$GITHUB_WORKSPACE/docs-site-input/lib"
           ${{ inputs.source == 'catalogues' && '--no-style-gate' || '' }}
-      # `check-examples` compiles every example of Base and Table on the distribution, runs the
+      # `check-examples` compiles every example of every library on the distribution, runs the
       # self-contained ones and fails when one breaks or a stated result differs (#801). Its
       # `bin/enso` needs a GraalVM `java` (the distribution bundles none), as the API check does.
       # With develop's catalogues it runs only when `docs-site.yml` says so (Note [The Example Check

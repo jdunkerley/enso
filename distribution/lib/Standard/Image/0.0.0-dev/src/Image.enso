@@ -505,9 +505,10 @@ type Image
        ### Convert an image to a JavaScript object.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_to_json = Examples.image.to_js_object
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_to_json = image.to_js_object
        ```
     to_js_object : JS_Object
     to_js_object self =

@@ -343,4 +343,324 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     reason: 'takes a `numeric_type` the reader chooses',
     fails: 'The name `numeric_type` could not be found.',
   },
+  {
+    example: 'Standard.AWS.AWS.AWS.signed_post 1',
+    reason: 'sends a request, and needs an AWS account',
+    notRun: 'network',
+  },
+  {
+    example: 'Standard.Database.Extensions.Upload_Table.Table.delete_rows 1',
+    reason: 'works on a `students` table the reader has',
+    fails: 'The name `students` could not be found.',
+  },
+  {
+    example: 'Standard.Database.DB_Table.DB_Table.limit 1',
+    reason: 'works on a `table` the reader has',
+    fails: 'The name `table` could not be found.',
+  },
+  {
+    example: 'Standard.Fixed_Width.Fixed_Width_Format.Infer_Layout.Left 1',
+    reason: 'is a drawing of a file and its columns, not code',
+    fails: 'The name `one` could not be found.',
+  },
+  {
+    example: 'Standard.Fixed_Width.Fixed_Width_Format.Infer_Layout.Left 2',
+    reason: 'is a drawing of a file and its columns, not code',
+    fails: 'The name `one` could not be found.',
+  },
+  {
+    example: 'Standard.Fixed_Width.Fixed_Width_Format.Infer_Layout.Right 1',
+    reason: 'is a drawing of a file and its columns, not code',
+    fails: 'The name `one` could not be found.',
+  },
+  {
+    example: 'Standard.Fixed_Width.Fixed_Width_Format.Infer_Layout.Right 2',
+    reason: 'is a drawing of a file and its columns, not code',
+    fails: 'The name `one` could not be found.',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.connect 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.close 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.databases 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.schemas 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.execute 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.read 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.read 2',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.Generic_JDBC_Connection.tables 1',
+    reason: 'needs an H2 database and its driver, which the engine does not ship',
+    notRun: 'database',
+  },
+  {
+    example: 'Standard.Image.Image.Image.read 1',
+    reason: 'reads an `image.png` the reader has',
+    fails: 'Failed to read the file (image.png)',
+  },
+  {
+    example: 'Standard.Image.Image.Image.read 2',
+    reason: 'reads an `image.png` the reader has',
+    fails: 'Failed to read the file (image.png)',
+  },
+  {
+    example: 'Standard.Image.Image.Image.read 3',
+    reason: 'reads an `image.png` the reader has',
+    fails: 'Failed to read the file (image.png)',
+  },
+  {
+    example: 'Standard.Image.Image.Image.write 1',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Image.Image.Image.write 2',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Image.Image.Image.write 3',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Test.Extensions.Any.should_succeed 1',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Test.Extensions.Error.should_succeed 1',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Test.Test.Test.fail 1',
+    reason: 'shows a failure on purpose',
+    fails: 'Something went wrong.',
+  },
+  {
+    example: 'Standard.XML.Table_Extensions.Table.to_xml 1',
+    reason: 'is a drawing of the input table and the XML, not code',
+    fails: 'The name `Title` could not be found.',
+  },
+  {
+    example: 'Standard.XML.Table_Extensions.Table.to_xml 2',
+    reason: 'is a drawing of the input table and the XML, not code',
+    fails: 'The name `Books` could not be found.',
+  },
+  {
+    example: 'Standard.XML.XML.XML_Document.from_file 1',
+    reason: 'reads a `doc.xml` the reader has',
+    fails: 'does not exist',
+  },
+  {
+    example: 'Standard.Base.Error.throw (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'Oops',
+  },
+  {
+    example: 'Standard.Base.Errors.Problem_Behavior.attach_problems_before (private) 1',
+    reason: 'works on computations the reader has',
+    fails: 'The name `preflight_checks` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Errors.Problem_Behavior.attach_problems_after (private) 1',
+    reason: 'works on computations the reader has',
+    fails: 'The name `compute_result` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Errors.Unimplemented.throw (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'Not written yet.',
+  },
+  {
+    example: 'Standard.Base.IO.readln (private) 1',
+    reason: 'reads from the console',
+    notRun: 'process',
+  },
+  {
+    example: 'Standard.Base.Internal.Instrumentor.on_return (private) 1',
+    reason: 'instruments a node that only the IDE has',
+    fails: 'Method `instrument` of type Unresolved could not be found.',
+  },
+  {
+    example: 'Standard.Base.Meta.arguments (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'Missing 1 arguments',
+  },
+  {
+    example: 'Standard.Base.Network.HTTP.new (private) 1',
+    reason: 'makes a client, which the check counts as the network',
+    notRun: 'network',
+  },
+  {
+    example: 'Standard.Base.Network.HTTP.new (private) 2',
+    reason: 'makes a client, which the check counts as the network',
+    notRun: 'network',
+  },
+  {
+    example: 'Standard.Base.Network.HTTP.new (private) 3',
+    reason: 'makes a client, which the check counts as the network',
+    notRun: 'network',
+  },
+  {
+    example: 'Standard.Base.Network.HTTP.Response.to_js_object (private) 1',
+    reason: 'sends a request',
+    notRun: 'network',
+  },
+  {
+    example: 'Standard.Base.Panic.throw (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'Oh no!',
+  },
+  {
+    example: 'Standard.Base.Panic.throw (private) 2',
+    reason: 'panics or throws on purpose',
+    fails: 'foo',
+  },
+  {
+    example: 'Standard.Base.Panic.rethrow (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'My_Error.Error',
+  },
+  {
+    example: 'Standard.Base.Panic.with_finalizer (private) 1',
+    reason: 'panics or throws on purpose',
+    fails: 'Illegal State: Foo',
+  },
+  {
+    example: 'Standard.Base.Polyglot.get_member (private) 1',
+    reason: 'works on an object `o` the reader has',
+    fails: 'The name `o` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Polyglot.get_members (private) 1',
+    reason: 'works on an object `o` the reader has',
+    fails: 'The name `o` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Polyglot.add_to_class_path (private) 1',
+    reason: 'changes the class path of the process',
+    notRun: 'process',
+  },
+  {
+    example: 'Standard.Base.Runtime.State.get (private) 1',
+    reason: 'needs a state the caller has set up',
+    fails: 'State is not initialized for type Float.',
+  },
+  {
+    example: 'Standard.Base.Runtime.State.put (private) 1',
+    reason: 'needs a state the caller has set up',
+    fails: 'State is not initialized for type Text.',
+  },
+  {
+    example: 'Standard.Base.System.exit (private) 1',
+    reason: 'ends the process',
+    notRun: 'process',
+  },
+  {
+    example: 'Standard.Base.System.File.with_output_stream (private) 1',
+    reason: 'writes a file',
+    notRun: 'files',
+  },
+  {
+    example: 'Standard.Base.System.Process.new_builder (private) 1',
+    reason: 'starts a process',
+    notRun: 'process',
+  },
+  {
+    example: 'Standard.Base.Warning.with_suspended (private) 1',
+    reason: "is a pattern over the reader's functions",
+    fails: 'The name `foo` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Warning.map_attached_warnings (private) 1',
+    reason: 'works on a `value` with warnings the reader has',
+    fails: 'The name `Matching.No_Matches_Found` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Warning.map_warnings_and_errors (private) 1',
+    reason: 'works on a `value` with warnings the reader has',
+    fails: 'The name `Matching.No_Matches_Found` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Warning.detach_selected_warnings (private) 1',
+    reason: 'works on a `value` with warnings the reader has',
+    fails: 'The name `value` could not be found.',
+  },
+  {
+    example: 'Standard.Base.Warning.merge_matched_warnings (private) 1',
+    reason: 'works on a `value` with warnings the reader has',
+    fails: 'The name `value` could not be found.',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.quote_identifier (private) 1',
+    reason: 'works on a `connection` to a database the reader has',
+    fails: 'The name `connection` could not be found.',
+  },
+  {
+    example: 'Standard.Generic_JDBC.Generic_JDBC_Connection.quote_literal (private) 1',
+    reason: 'works on a `connection` to a database the reader has',
+    fails: 'The name `connection` could not be found.',
+  },
+  {
+    example: 'Standard.Table.Column.const (private) 1',
+    reason: 'works on a `column` the reader has',
+    fails: 'The name `column` could not be found.',
+  },
+  {
+    example: 'Standard.Table.Table.filter_by_expression (private) 1',
+    reason: 'works on a `people` table the reader has',
+    fails: 'The name `people` could not be found.',
+  },
+  {
+    example: 'Standard.Test.Frame_Hider.hide (private) 1',
+    reason: 'is a sketch with `...`, not code',
+    fails: 'The name `Frame_Hider` could not be found.',
+  },
+  {
+    example: 'Standard.Test.Frame_Hider.unhide (private) 1',
+    reason: 'is a sketch with `...`, not code',
+    fails: 'translateExpression.',
+  },
+  {
+    example: 'Standard.Test.Frame_Hider.unhide_1 (private) 1',
+    reason: 'is a sketch with `...`, not code',
+    fails: 'translateExpression.',
+  },
+  {
+    example: 'Standard.Test.Frame_Hider.unhide_2 (private) 1',
+    reason: 'is a sketch with `...`, not code',
+    fails: 'translateExpression.',
+  },
+  {
+    example: 'Standard.XML.XML.from_stream (private) 1',
+    reason: 'reads an `input_stream` the reader has',
+    fails: 'The name `input_stream` could not be found.',
+  },
 ]

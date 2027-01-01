@@ -304,7 +304,7 @@ type Generic_JDBC_Connection
        ### Quote a literal.
 
        ```
-           connection.quote_identifier 'abc-def'
+           connection.quote_literal 'abc-def'
            # => '\'abc-def\''
        ```
     quote_literal self literal:Text -> Text =

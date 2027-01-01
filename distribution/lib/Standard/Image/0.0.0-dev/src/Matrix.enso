@@ -498,9 +498,10 @@ type Matrix
        ### Convert a matrix to a JavaScript object.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_to_json = Examples.matrix.to_js_object
+             matrix = Matrix.identity rows=2 columns=2
+             example_to_json = matrix.to_js_object
        ```
     to_js_object : Text
     to_js_object self = self.opencv_mat.to_text

@@ -38,7 +38,10 @@ type Unique_Name_Strategy
        ### Construct a set of unique names from two duplicate lists
 
        ```
-             unique_name_strategy = Unique_Name_Strategy.new
+             import Standard.Table.Internal.Unique_Name_Strategy.Unique_Name_Strategy
+             import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
+
+             unique_name_strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
              unique_names = ["A","B","A",""] . map unique_name_strategy.make_unique
              duplicates = unique_name_strategy.renames
              invalid = unique_name_strategy.invalid_names
@@ -75,10 +78,14 @@ type Unique_Name_Strategy
        ### Rename names from a second list to avoid clashing with the first one.
 
        ```
-             first = ["A", "B", "second A"]
-             second = ["A", "B", "second A 1", "C"]
-             unique_second = Unique_Name_Strategy.combine_with_prefix first second "second_"
-             unique_second == ["second A 2", "second_B", "second A 1", "C"]
+             import Standard.Table.Internal.Unique_Name_Strategy.Unique_Name_Strategy
+             import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
+
+             first = ["A", "B", "second_A"]
+             second = ["A", "B", "second_A 1", "C"]
+             strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
+             unique_second = strategy.combine_with_prefix first second "second_"
+             unique_second == ["second_A 2", "second_B", "second_A 1", "C"]
        ```
     combine_with_prefix : Vector Text -> Vector Text -> Text -> Unique_Name_Strategy
     combine_with_prefix self first second second_prefix =
@@ -123,6 +130,10 @@ type Unique_Name_Strategy
        ## Examples
        ### strategy = Unique_Name_Strategy.new
        ```
+             import Standard.Table.Internal.Unique_Name_Strategy.Unique_Name_Strategy
+             import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
+
+             strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
              strategy.make_valid_name "" # returns "Column"
              strategy.make_valid_name 1 # returns "1"
              strategy.make_valid_name "Hello" # returns "Hello"
@@ -148,6 +159,10 @@ type Unique_Name_Strategy
        ## Examples
        ### strategy = Unique_Name_Strategy.new
        ```
+             import Standard.Table.Internal.Unique_Name_Strategy.Unique_Name_Strategy
+             import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
+
+             strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
              strategy.make_unique "A" # returns "A"
              strategy.make_unique "A" # returns "A 1"
        ```

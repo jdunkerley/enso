@@ -25,6 +25,8 @@ polyglot java import org.enso.base.Text_Utils
    ### Sort a vector of texts according to the natural dictionary ordering.
 
    ```
+         from Standard.Test import all
+
          ["a2", "a1", "a100", "a001", "a0001"].sort by=Natural_Order.compare . should_equal ["a0001", "a001", "a1", "a2", "a100"]
    ```
 compare : Text -> Text -> Case_Sensitivity -> Ordering

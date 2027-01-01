@@ -75,6 +75,7 @@ type Vector a
        ### Create a copy of the given vector (`my_vec`).
 
        ```
+             my_vec = [1, 2, 3]
              Vector.new my_vec.length (ix -> my_vec.at ix)
        ```
     new : Integer -> ((index : Integer) -> Any) -> Vector Any
@@ -950,7 +951,7 @@ type Vector a
        ### Print each element in the vector to standard output.
 
        ```
-             [1, 2, 3, 4, 5] . each_with_index (ix->elem-> IO.println Pair ix elem)
+             [1, 2, 3, 4, 5] . each_with_index (ix->elem-> IO.println (Pair.new ix elem))
        ```
     each_with_index : ((index : Integer) -> (item : Any) -> Any) -> Nothing
     each_with_index self f =
@@ -1559,6 +1560,8 @@ type Builder
        ### Construct a vector using a builder that contains the items 1 to 5.
 
        ```
+             import Standard.Base.Data.Vector.Builder
+
              builder = Builder.new 5
              do_build start stop =
                  builder.append start
@@ -1566,7 +1569,7 @@ type Builder
                      @Tail_Call do_build start+1 stop
              do_build 1 5
              builder.to_vector
-             # => [1, 2, 3, 4]
+             # => [1, 2, 3, 4, 5]
        ```
     new : Integer -> Boolean -> Builder
     new (capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Builder = Builder.Value (Array_Like_Helpers.new_vector_builder capacity) (Array_Like_Helpers.new_vector_builder 0) propagate_warnings

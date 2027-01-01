@@ -1,6 +1,6 @@
 /**
- * @file `check-examples`: compile every example of a public function of the checked libraries on a
- * built engine distribution, run the self-contained ones and compare what they give with what they
+ * @file `check-examples`: compile every example of a function, public or private, of every library
+ * on a built engine distribution, run the self-contained ones and compare what they give with what they
  * state (`examples.ts`); the exceptions are in `exampleExceptions.ts`. Usage:
  * `corepack pnpm --filter docs-site run check-examples -- --dist <distribution> [--only <example>]`,
  * where `<distribution>` is the engine package (`built-distribution/enso-engine-…/enso-<version>`,
@@ -8,7 +8,15 @@
  * when anything is wrong.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -18,10 +26,12 @@ import {
   compare,
   compileErrors,
   declaredPublicTypes,
+  exportedNames,
   findings,
   generateProject,
   libraryExamples,
   parseOutput,
+  privateExamples,
   publicTypeNames,
   sideEffects,
   type Example,
@@ -85,14 +95,31 @@ function writeProject(projectDir: string, files: ReadonlyMap<string, string>) {
 
 const libraries = readLibraries([join(dist, 'lib')])
 const model = buildModel(libraries)
+// Every example module has `from Standard.Base import all`.
+const baseMain = libraries.find((library) => library.name === 'Standard.Base')!.dir
+const inEveryModule = exportedNames(readFileSync(join(baseMain, 'src', 'Main.enso'), 'utf8'))
 const typesOf = new Map(
   libraries.map(({ name, dir }) => {
     const declared = declaredPublicTypes(readFileSync(join(dir, 'package.yaml'), 'utf8'))
-    return [name, publicTypeNames(model, name, declared)] as const
+    return [name, publicTypeNames(model, name, declared, inEveryModule)] as const
   }),
 )
 const publicTypes = (library: string) => typesOf.get(library)!
-const all = libraryExamples(model)
+
+/** The private examples of a library, from the sources the distribution carries. */
+function sourceExamples({ name, dir }: (typeof libraries)[number]): Example[] {
+  const src = join(dir, 'src')
+  if (!existsSync(src)) return []
+  return (readdirSync(src, { recursive: true }) as string[])
+    .filter((file) => file.endsWith('.enso'))
+    .sort()
+    .flatMap((file) => {
+      const module = `${name}.${file.slice(0, -'.enso'.length).replaceAll(/[\\/]/g, '.')}`
+      return privateExamples(name, module, readFileSync(join(src, file), 'utf8'))
+    })
+}
+
+const all = [...libraryExamples(model), ...libraries.flatMap(sourceExamples)]
 const examples = values.only ? all.filter((example) => example.id === values.only) : all
 if (!examples.length) {
   console.error(
@@ -161,9 +188,10 @@ for (const { id, message } of wrong) {
   )
 }
 const count = (test: (result: (typeof results)[number]) => boolean) => results.filter(test).length
-for (const library of model.libraries) {
-  const checked = count((r) => r.example.library === library)
-  if (checked) console.info(`${library}: ${checked}`)
+for (const { name } of libraries) {
+  const checked = count((r) => r.example.library === name)
+  const hidden = count((r) => r.example.library === name && r.example.id.includes(' (private) '))
+  if (checked) console.info(`${name}: ${checked} (${hidden} private)`)
 }
 console.info(
   `${results.length} examples:${count((r) => r.outcome?.kind === 'match')} give what they state, ` +

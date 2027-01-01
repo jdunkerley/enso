@@ -224,15 +224,17 @@ type Panic
          with an explicit handler.
 
        ```
-             handler e =
-                 IO.println 'Caught: '+e.to_text
+             import Standard.Examples
 
-             Panic.handle_wrapped_dataflow_error error_type=My_Error handler=handler <|
+             handler e =
+                 IO.println ('Caught: '+e.to_text)
+
+             Panic.handle_wrapped_dataflow_error error_type=Examples.My_Error handler=handler <|
                  a = 10
                  b = a + a
                  IO.println a
                  IO.println b
-                 Panic.rethrow_wrapped_if_error  (Error.throw (My_Error.Error 1))
+                 Panic.rethrow_wrapped_if_error  (Error.throw (Examples.My_Error.Error 1))
                  IO.println "Does not reach here"
 
              # Prints:
@@ -262,15 +264,17 @@ type Panic
          with an explicit handler.
 
        ```
-             handler e =
-                 IO.println 'Caught: '+e.to_text
+             import Standard.Examples
 
-             Panic.handle_wrapped_dataflow_error error_type=My_Error handler=handler <|
+             handler e =
+                 IO.println ('Caught: '+e.to_text)
+
+             Panic.handle_wrapped_dataflow_error error_type=Examples.My_Error handler=handler <|
                  a = 10
                  b = a + a
                  IO.println a
                  IO.println b
-                 Panic.rethrow_wrapped_if_error  (Error.throw (My_Error.Error 1))
+                 Panic.rethrow_wrapped_if_error  (Error.throw (Examples.My_Error.Error 1))
                  IO.println "Does not reach here"
 
              # Prints:

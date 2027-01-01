@@ -31,10 +31,12 @@ type Project_Description
              Project_Description.new
        ```
 
-       ### Get the project description for the `Standard.Visualizations` project.
+       ### Get the project description for the `Standard.Visualization` project.
 
        ```
-             Project_Description.new Standard.Visualizations
+             import Standard.Visualization
+
+             Project_Description.new Standard.Visualization
 
        ```
 
