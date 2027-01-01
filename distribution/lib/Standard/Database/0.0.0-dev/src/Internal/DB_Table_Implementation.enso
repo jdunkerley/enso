@@ -306,7 +306,8 @@ type DB_Table_Implementation
                 numbered = updated_table.as_ordered_subquery
                 # Rows that tie in the ordering of the table come in the order they were numbered.
                 if numbered.context.orders.is_empty then numbered else
-                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression Sort_Direction.Ascending
+                    direction = if step < 0 then Sort_Direction.Descending else Sort_Direction.Ascending
+                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression direction
                     numbered.updated_context (numbered.context.set_orders numbered.context.orders+[by_number])
 
     add_group_number (this_table : Table & DB_Table) grouping_method:Grouping_Method name:Text from:Integer step:Integer on_problems:Problem_Behavior =
