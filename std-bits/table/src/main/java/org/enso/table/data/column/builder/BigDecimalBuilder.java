@@ -20,15 +20,22 @@ final class BigDecimalBuilder extends TypedBuilder<BigDecimal> {
     } else {
       try {
         data[currentSize++] = NumericConverter.coerceToBigDecimal(o);
-      } catch (UnsupportedOperationException e) {
+      } catch (UnsupportedOperationException | NumberFormatException e) {
         throw new ValueTypeMismatchException(getStorageType(), o);
       }
     }
     return this;
   }
 
+  /**
+   * No decimal is infinite or not a number: a column that has one of these as well is of floats
+   * (see {@link InferredDoubleBuilder#retypeFromBigDecimalBuilder}).
+   */
   @Override
   public boolean accepts(Object o) {
+    if (NumericConverter.isFloatLike(o)) {
+      return Double.isFinite(NumericConverter.coerceToDouble(o));
+    }
     return o instanceof BigDecimal || NumericConverter.isCoercibleToDouble(o);
   }
 

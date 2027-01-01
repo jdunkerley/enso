@@ -95,6 +95,30 @@ test.describe('The ＋ of hidden parameters', () => {
     await expect(page.locator('.parameterItem')).toHaveCount(0)
   })
 
+  test('Ctrl+click and Shift+click on the rows arrow are the node, not the arrow', async ({
+    page,
+    editorPage,
+  }) => {
+    const { data } = await nodes(editorPage, page)
+    await data.click({ position: { x: 8, y: 8 } })
+    const arrow = locate.argumentRowsToggle(data)
+    await expect(arrow).toBeVisible()
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
+    await arrow.click({ modifiers: ['ControlOrMeta'] })
+    await expect(locate.componentBrowserInput(page)).toHaveText('Data.read')
+    await page.keyboard.press('Escape')
+    await expect(locate.componentBrowser(page)).toBeHidden()
+
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false')
+    await expect(data).toBeSelected()
+    // Nor must this be the second of a double click.
+    await page.waitForTimeout(300)
+    await arrow.click({ modifiers: ['Shift'] })
+    await expect(data).not.toBeSelected()
+    expect(await moduleCode(page)).toContain('data = Data.read\n')
+  })
+
   test("a nested call's ＋ is inside its group, and its menu lists only its parameters", async ({
     page,
     editorPage,

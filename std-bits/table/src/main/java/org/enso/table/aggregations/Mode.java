@@ -26,42 +26,37 @@ public class Mode extends KnownTypeAggregator {
     ColumnAggregatedProblemAggregator innerAggregator =
         new ColumnAggregatedProblemAggregator(problemAggregator);
     Context context = Context.getCurrent();
-    Object current = null;
-    int count = 0;
-    Map<Object, Integer> currentMap = null;
+    Seen mostCommon = null;
+    Map<Object, Seen> counts = new HashMap<>();
     for (int row : indexes) {
       Object value = storage.getItemBoxed(row);
       if (value != null) {
-        // Merge all numbers onto a Long if possible or a Double if needed
-        Long lValue = NumericConverter.tryConvertingToLong(value);
-        if (lValue == null) {
-          Double dValue = NumericConverter.tryConvertingToDouble(value);
-          if (dValue != null) {
-            innerAggregator.reportColumnAggregatedProblem(
-                new FloatingPointGrouping(this.getName(), row));
-            value = dValue;
-          }
-        } else {
-          value = lValue;
+        Object number = NumericConverter.canonical(value);
+        Object key = number == null ? value : number;
+        if (NumericConverter.isFloatLike(value) && !(number instanceof Long)) {
+          innerAggregator.reportColumnAggregatedProblem(
+              new FloatingPointGrouping(this.getName(), row));
         }
 
-        if (current == null) {
-          current = value;
-          count = 1;
-          currentMap = new HashMap<>();
-          currentMap.put(value, 1);
-        } else {
-          int newCount = currentMap.getOrDefault(value, 0) + 1;
-          currentMap.put(value, newCount);
-          if (newCount > count) {
-            count = newCount;
-            current = value;
-          }
+        // Of equal numbers, such as 2.5 and 2.50, the first is given.
+        var seen = counts.computeIfAbsent(key, _ -> new Seen(value));
+        seen.count++;
+        if (mostCommon == null || seen.count > mostCommon.count) {
+          mostCommon = seen;
         }
       }
 
       context.safepoint();
     }
-    return current;
+    return mostCommon == null ? null : mostCommon.first;
+  }
+
+  private static final class Seen {
+    private final Object first;
+    private int count = 0;
+
+    private Seen(Object first) {
+      this.first = first;
+    }
   }
 }

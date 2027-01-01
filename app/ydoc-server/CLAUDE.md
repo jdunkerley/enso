@@ -119,6 +119,9 @@ This server:
   what both sides typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE`
   names a built engine package: run it after a change to the sync or to
   `CollaborativeBuffer`.
+- When a socket opens, no update goes either way before each side has what it
+  missed: Note [Updates Wait Until Both Sides Have Caught Up] in `ydoc.ts`. A
+  stand-in for a GUI's socket must answer the server's sync step 1.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**
@@ -312,3 +315,9 @@ place. A `text/save` that fails is reported and tried once more after
 `SAVE_RETRY_MS` (6 s, the engine's auto-save delay), unless the module has moved
 on; one that times out is not retried, since it may still be carried out.
 Modules the session does not know are skipped.
+
+With `save: false` in the request the flush ends after step 3, and no file is
+written: the answer says that the edits are with the Language Server. The GUI
+asks for that (`sendEdits`) before a run that writes, "Write All" or one
+component's, since `recompute` does not go through this server and would
+otherwise overtake the edits. Without an `ok` in time it does not run.

@@ -118,6 +118,24 @@ public final class ThreadManager extends GuestCodeExecutor {
   }
 
   /**
+   * Runs an action on the calling thread as a guest task, so that {@link #interruptThreads} also
+   * interrupts a thread that is not one of the <em>guest threads</em>, such as the one that runs
+   * {@code main}. The interrupt ends with the task.
+   *
+   * <p>The tests of the standard library interrupt their code with it (by reflection, in {@code
+   * GuestInterrupt}). They cannot use {@link #submit}: with one guest thread, the default, that
+   * thread stays when it is idle, and the first use of another language on the thread of the tests
+   * waits for it for ever (Note [Idle Guest Threads End] in {@link ThreadExecutors}).
+   *
+   * @param <T> type of the value to operate on
+   * @param action the action to run
+   * @return what the action returns
+   */
+  public <T> T runAsTask(Callable<T> action) throws Exception {
+    return wrap(action).call();
+  }
+
+  /**
    * Creates new cached pool of system threads associated with this context.
    *
    * @param name human-readable name of the pool

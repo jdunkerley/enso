@@ -6,28 +6,26 @@ import org.enso.compiler.suggestions.{
   SuggestionBuilder,
   SuggestionDiff
 }
-import org.enso.compiler.core.IR
-import org.enso.interpreter.instrument.Changeset
-import org.enso.interpreter.instrument.execution.ModuleIndexing.IndexState
+import org.enso.interpreter.instrument.execution.ModuleIndexing.Changes
 import org.enso.interpreter.instrument.execution.RuntimeContext
 import org.enso.interpreter.runtime.Module
 import org.enso.polyglot.ModuleExports
 import org.enso.polyglot.data.Tree
 import org.enso.polyglot.runtime.Runtime.Api
-import org.enso.text.buffer.Rope
 import org.slf4j.LoggerFactory
 
-final class AnalyzeModuleJob(
-  module: Module,
-  state: IndexState,
-  ir: IR,
-  changeset: Changeset[Rope]
-) extends BackgroundJob[Unit](AnalyzeModuleJob.Priority) {
+import scala.jdk.OptionConverters.RichOptional
+
+/** Tells the client how the suggestions of a module have changed since it was
+  * last told. See Note [An Analysis Goes From What Was Sent To What Is There]
+  * in `ModuleIndexing`.
+  */
+final class AnalyzeModuleJob(module: Module)
+    extends BackgroundJob[Unit](AnalyzeModuleJob.Priority) {
 
   /** @inheritdoc */
-  override def runImpl(implicit ctx: RuntimeContext): Unit = {
-    AnalyzeModuleJob.analyzeModule(module, state, ir, changeset)
-  }
+  override def runImpl(implicit ctx: RuntimeContext): Unit =
+    AnalyzeModuleJob.analyzeModule(module)
 
   override def toString: String =
     s"${getClass.getSimpleName}(${module.getName}, ...)"
@@ -37,89 +35,67 @@ object AnalyzeModuleJob {
   private def logger: org.slf4j.Logger =
     LoggerFactory.getLogger(getClass)
 
-  def apply(
-    module: Module,
-    state: IndexState,
-    ir: IR,
-    changeset: Changeset[Rope]
-  ): AnalyzeModuleJob =
-    new AnalyzeModuleJob(module, state, ir, changeset)
+  def apply(module: Module): AnalyzeModuleJob = new AnalyzeModuleJob(module)
 
   private val Priority = 10
 
   private val exportsBuilder = new ExportsBuilder
 
-  def analyzeModule(
-    module: Module,
-    state: IndexState,
-    newIr: IR,
-    changeset: Changeset[Rope]
-  )(implicit ctx: RuntimeContext): Unit = {
+  @scala.annotation.tailrec
+  private def analyzeModule(module: Module)(implicit
+    ctx: RuntimeContext
+  ): Unit =
     if (ctx.executionService.getContext.isProjectSuggestionsEnabled) {
-      doAnalyzeModule(module, state, newIr, changeset)
+      ctx.state.suggestions.findChanges(module).toScala match {
+        case None =>
+          logger.trace("Nothing new in module {}", module.getName)
+        case Some(changes) =>
+          val update = analyze(module, changes)
+          if (ctx.state.suggestions.markAsSent(module, changes)) {
+            sendModuleUpdate(update)
+          } else {
+            logger.trace(
+              "Another analysis of module {} came first. Starting again.",
+              module.getName
+            )
+            analyzeModule(module)
+          }
+      }
     }
-  }
 
-  private def doAnalyzeModule(
-    module: Module,
-    state: IndexState,
-    newIr: IR,
-    changeset: Changeset[Rope]
-  )(implicit ctx: RuntimeContext): Unit = {
+  private def analyze(module: Module, changes: Changes)(implicit
+    ctx: RuntimeContext
+  ): Api.SuggestionsDatabaseModuleUpdateNotification = {
+    logger.trace("Analyzing module {}", module.getName)
     val moduleName = module.getName
     val compiler   = ctx.executionService.getContext.getCompiler
-    if (state.isIndexed) {
-      logger.trace("Analyzing indexed module {}", moduleName)
-      val types = Module.findTypeHierarchy(compiler.context)
-      val prevSuggestions =
-        SuggestionBuilder(changeset.source, types, compiler)
-          .build(moduleName, changeset.ir)
-      val newSuggestions =
-        SuggestionBuilder(module.asCompilerModule(), types, compiler)
-          .build(moduleName, newIr)
-      val diff = SuggestionDiff
-        .compute(prevSuggestions, newSuggestions)
-      val prevExports = exportsBuilder.build(moduleName, changeset.ir)
-      val newExports  = exportsBuilder.build(moduleName, newIr)
-      val exportsDiff = ModuleExportsDiff.compute(prevExports, newExports)
-      val notification = Api.SuggestionsDatabaseModuleUpdateNotification(
-        module  = moduleName.toString,
-        actions = Vector(),
-        exports = exportsDiff,
-        updates = diff
-      )
-      if (ctx.state.suggestions.updateState(module, state, newIr)) {
-        sendModuleUpdate(notification)
-      } else {
-        logger.trace(
-          s"Newly calculated index for module {} is not up-to-date. Discarding",
-          module.getName
-        )
+    val types      = Module.findTypeHierarchy(compiler.context)
+    val compiled   = changes.compiled
+    val newSuggestions = SuggestionBuilder(compiled.source, types, compiler)
+      .build(moduleName, compiled.ir)
+    val newExports = exportsBuilder.build(moduleName, compiled.ir)
+    val (actions, prevSuggestions, prevExports) =
+      Option(changes.sent) match {
+        case None =>
+          (
+            Vector(Api.SuggestionsDatabaseAction.Clean(moduleName.toString)),
+            Tree.empty,
+            ModuleExports(moduleName.toString, Set())
+          )
+        case Some(sent) =>
+          (
+            Vector(),
+            SuggestionBuilder(sent.source, types, compiler)
+              .build(moduleName, sent.ir),
+            exportsBuilder.build(moduleName, sent.ir)
+          )
       }
-    } else {
-      logger.trace(s"Analyzing not-indexed module {}", module.getName)
-      val types = Module.findTypeHierarchy(compiler.context)
-      val newSuggestions =
-        SuggestionBuilder(module.asCompilerModule(), types, compiler)
-          .build(moduleName, state.ir)
-      val prevExports = ModuleExports(moduleName.toString, Set())
-      val newExports  = exportsBuilder.build(moduleName, state.ir)
-      val notification = Api.SuggestionsDatabaseModuleUpdateNotification(
-        module = moduleName.toString,
-        actions =
-          Vector(Api.SuggestionsDatabaseAction.Clean(moduleName.toString)),
-        exports = ModuleExportsDiff.compute(prevExports, newExports),
-        updates = SuggestionDiff.compute(Tree.empty, newSuggestions)
-      )
-      if (ctx.state.suggestions.markAsIndexed(module, state)) {
-        sendModuleUpdate(notification)
-      } else {
-        logger.trace(
-          s"Calculated index for module {} is not up-to-date. Discarding",
-          module.getName
-        )
-      }
-    }
+    Api.SuggestionsDatabaseModuleUpdateNotification(
+      module  = moduleName.toString,
+      actions = actions,
+      exports = ModuleExportsDiff.compute(prevExports, newExports),
+      updates = SuggestionDiff.compute(prevSuggestions, newSuggestions)
+    )
   }
 
   /** Send notification about module updates.

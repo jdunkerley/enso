@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
 import Standard.Base.System.File_Format.File_Name_Pattern
@@ -123,6 +124,7 @@ type Tableau_Format
         _check_supported_types table
         if (on_existing_file == Existing_File_Behavior.Error) && file.exists then Error.throw (File_Error.Already_Exists file)
 
+        Project_Data_Folder.ensure_data_folder file.file
         resolved_file = if Context.Output.is_enabled then file.file.path else (file.file.create_dry_run_file copy_original=True).path
 
         needs_backup = on_existing_file == Existing_File_Behavior.Backup && Context.Output.is_enabled

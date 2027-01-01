@@ -1,4 +1,5 @@
 from Standard.Base import all
+from Standard.Base.Data.Array_Proxy import Array_Proxy
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Ref.Ref
 
@@ -12,6 +13,14 @@ polyglot java import java.util.ArrayList
 
 type Point
     Value x y
+
+## A key that counts how often it is read as text.
+type Named
+    Value number (asked : Ref)
+
+    to_text self =
+        self.asked.modify (_ + 1)
+        self.number.to_text
 
 ## Counts how often it is asked for `amount`.
 type Counted
@@ -142,14 +151,17 @@ add_specs suite_builder =
             down.last . should_equal 0
 
         group_builder.specify "shows an error among its items as its text, and sorts the others" <|
-            failing = [Error.throw (Illegal_Argument.Error "boom")] + (0.up_to 1500 . to_vector)
+            # A literal with an error in it is an error itself; a proxy may hold one.
+            failing = Vector.from_polyglot_array <| Array_Proxy.new 1501 i->
+                if i == 0 then Error.throw (Illegal_Argument.Error "boom") else i - 1
             failing.length . should_equal 1501
             shown = Illegal_Argument.Error "boom" . to_display_text
             first_cells (view failing) 0 2 . should_equal [shown, 0]
             up = all_places failing [[0, ascending]]
             up.take 2 . should_equal [1, 2]
             up.last . should_equal 0
-            with_error = [1, Error.throw (Illegal_Argument.Error "boom"), 3]
+            with_error = Vector.from_polyglot_array <| Array_Proxy.new 3 i->
+                if i == 1 then Error.throw (Illegal_Argument.Error "boom") else i + 1
             view with_error . get "data" . at 0 . at 1 . should_equal (Illegal_Argument.Error "boom" . to_display_text)
 
         group_builder.specify "leaves no warning, and ignores those of the list and its items" <|
@@ -317,6 +329,17 @@ add_specs suite_builder =
             versions = [5, -6, 5.5, -5.5, "Aa", "BB", "AaAa", "BBBB", Date.new 2020, Date.new 2021, Time_Of_Day.new 5, Time_Of_Day.new 6, Duration.new 1, Duration.new 2, True, False].map i-> version (warned i)
             versions.distinct.length . should_equal versions.length
 
+        group_builder.specify "nothing of a Java list that was changed in place" <|
+            list = ArrayList.new
+            0.up_to 1500 . each i-> list.add [i, "x"]
+            first_index (page list sort=[[0, descending]]) 1 . should_equal [1499]
+            before = version list
+            version list . should_equal before
+            list.set 7 [5000, "x"]
+            version list . should_not_equal before
+            page list . get "version_hash" . should_equal (version list)
+            first_index (page list sort=[[0, descending]]) 1 . should_equal [7]
+
         group_builder.specify "nothing of a Java list that has grown since" <|
             list = ArrayList.new
             0.up_to 1500 . each i-> list.add -i
@@ -417,6 +440,30 @@ add_specs suite_builder =
         group_builder.specify "have another version for other entries" <|
             versions = kinds.values.map version
             versions.distinct.length . should_equal (versions.length - 3)
+
+        group_builder.specify "keep what a filter leaves from page to page, for each filter and order" <|
+            asked = Ref.new 0
+            named = Dictionary.from_vector (Vector.new 3000 i-> [Named.Value i asked, -i])
+            filtered start sort_columns sort_directions condition =
+                Visualization.get_rows_for_table named start sort_columns sort_directions [0] [condition] . parse_json
+            contains_1 = Filter_Condition.Contains "1"
+            first = filtered 0 [1] [descending] contains_1
+            count = 0.up_to 3000 . filter (i-> i.to_text.contains "1") . length
+            first.get "row_count" . should_equal count
+            # Only the keys of a page are read as text again.
+            read_for ~action =
+                before = asked.get
+                action
+                asked.get - before
+            second = Ref.new Nothing
+            (read_for (second.put (filtered 1000 [1] [descending] contains_1)) <= 1000) . should_be_true
+            cells = first_cells first 1 1000 + first_cells second.get 1 1000
+            cells.should_equal (0.up_to 3000 . filter (i-> i.to_text.contains "1") . map (i-> -i))
+            (read_for (filtered 1000 [1] [ascending] contains_1) >= 3000) . should_be_true
+            (read_for (filtered 1000 [1] [descending] (Filter_Condition.Contains "2")) >= 3000) . should_be_true
+            filtered 0 [1] [descending] (Filter_Condition.Equal "12") . get "data" . at 1 . should_equal [-12]
+            filtered 0 [1] [descending] (Filter_Condition.Is_In ["1, 2"]) . get "row_count" . should_equal 0
+            filtered 0 [1] [descending] (Filter_Condition.Is_In ["1", "2"]) . get "row_count" . should_equal 2
 
         group_builder.specify "keep their order from page to page" <|
             asked = Ref.new 0

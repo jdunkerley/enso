@@ -11,36 +11,62 @@ public final class ListVersion {
 
   /**
    * The version of a list: its length and the identity of its object. Another list has another
-   * version, but for a chance of one in two thousand million for lists of one length. Its length is
-   * part of it, so that a Java list to which items were added is another list. The same goes for a
-   * dictionary and its size; any other object has only its identity.
+   * version, but for a chance of one in two thousand million for lists of one length. The same goes
+   * for a dictionary and its size; any other object has only its identity.
    *
    * <p>Enso takes the warnings off each argument of a call to Java, and for a list with a warning
    * on some item that makes a copy. The caller passes the list twice: when two objects arrive,
-   * neither is the caller's, and the version is made from the items, which costs a look at each.
+   * neither is the caller's, and the version is made from the items, which costs a look at each: up
+   * to a tenth of a second for a million numbers, and a few for a dictionary. So is that of a list
+   * or dictionary of Java or Python, which can be changed in place.
    */
   public static String of(Value list, Value sameList) {
-    var length =
-        list.hasArrayElements()
-            ? list.getArraySize()
-            : list.hasHashEntries() ? list.getHashSize() : 0;
-    return list.equals(sameList)
+    var length = sizeOf(list);
+    return list.equals(sameList) && !canChange(list)
         ? Long.toHexString(length) + "-" + Integer.toHexString(list.hashCode())
-        : Long.toHexString(length) + "-items-" + Long.toHexString(hashOfItems(list));
+        : Long.toHexString(length) + "-items-" + Long.toHexString(hashOf(list, 0));
   }
 
-  private static long hashOfItems(Value list) {
+  private static long sizeOf(Value value) {
+    if (value.hasArrayElements()) return value.getArraySize();
+    return value.hasHashEntries() ? value.getHashSize() : 0;
+  }
+
+  /** Whether it is a list or dictionary of another language: those of Enso never change. */
+  private static boolean canChange(Value value) {
+    if (!value.hasArrayElements() && !value.hasHashEntries()) return false;
+    if (value.isHostObject() || value.isProxyObject()) return true;
+    var type = value.getMetaObject();
+    return type == null || !type.getMetaQualifiedName().startsWith("Standard.Base.");
+  }
+
+  private static long hashOfItems(Value list, int depth) {
     var length = list.getArraySize();
     var hash = length;
     for (var i = 0L; i < length; i++) {
-      hash = mix(hash + hashOf(list.getArrayElement(i)));
+      hash = mix(hash + hashOf(list.getArrayElement(i), depth));
     }
     return hash;
   }
 
-  private static long hashOf(Value item) {
-    // A list in the list was copied too if there is a warning in it.
-    if (item.hasArrayElements()) return hashOfItems(item);
+  private static long hashOfEntries(Value dictionary, int depth) {
+    var hash = dictionary.getHashSize();
+    var entries = dictionary.getHashEntriesIterator();
+    while (entries.hasIteratorNextElement()) {
+      var entry = entries.getIteratorNextElement();
+      hash = mix(hash + hashOf(entry.getArrayElement(0), depth));
+      hash = mix(hash + hashOf(entry.getArrayElement(1), depth));
+    }
+    return hash;
+  }
+
+  private static long hashOf(Value item, int depth) {
+    // A list in the list was copied too if there is a warning in it. One of another language can
+    // have itself as an item.
+    if (depth < MAX_DEPTH) {
+      if (item.hasArrayElements()) return hashOfItems(item, depth + 1);
+      if (item.hasHashEntries()) return hashOfEntries(item, depth + 1);
+    }
     // Values without an object of their own; a list that is a view makes its texts and dates anew.
     if (item.fitsInLong()) return item.asLong();
     if (item.fitsInDouble()) return Double.doubleToLongBits(item.asDouble());
@@ -76,6 +102,9 @@ public final class ListVersion {
     x = (x ^ (x >>> 27)) * 0x94D049BB133111EBL;
     return x ^ (x >>> 31);
   }
+
+  /** How deep in a list its lists are looked into; deeper ones are known by their identity. */
+  private static final int MAX_DEPTH = 5;
 
   private static final long MULTIPLIER = 0x9E3779B97F4A7C15L;
 

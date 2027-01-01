@@ -8,7 +8,7 @@ function baseProps() {
   return {
     column: {
       getColId: () => 'a',
-      getColDef: () => ({ mainMenuItems: ['autoSizeThis'] }),
+      getColDef: () => ({ context: { mainMenuItems: ['autoSizeThis'] } }),
     } as Partial<Column> as Column,
     api: { autoSizeColumns: vi.fn() } as Partial<GridApi> as GridApi,
     context: undefined,

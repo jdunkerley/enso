@@ -6,14 +6,7 @@ import {
   seededRandom,
   type SeededRandom,
 } from '@/components/GraphEditor/__tests__/randomColumns'
-import {
-  moveToday,
-  resizeToday,
-  todaysNodes,
-  todaysPlaces,
-} from '@/components/GraphEditor/__tests__/todaysLayout'
 import { layoutEdit, type PlacedNode } from '@/components/GraphEditor/layoutEdit'
-import type { LayoutNode } from '@/components/GraphEditor/nodeDisplacement'
 import { derivePushes, type Point } from '@/components/GraphEditor/nodePushes'
 import { describe, expect, test } from 'vitest'
 
@@ -448,7 +441,7 @@ test('nodes without a place or a size take no part', () => {
   expect(graph.drawn.get('unplaced')).toEqual(at(Infinity, Infinity))
 })
 
-// === Random graphs, compared with today's layout ===
+// === Random graphs, compared with the layout of before homes ===
 
 /** `RUNS=4000` for the full run, which prints its numbers (with a `--testTimeout` of minutes). */
 const LONG_RUN = Number(process.env['RUNS'] ?? 0)
@@ -509,18 +502,21 @@ function judge(nodes: PlacedNode[], from: Places, to: Places, moves: Places) {
 }
 type Verdict = ReturnType<typeof judge>
 
-/** A random graph with one to four nodes open, laid out in both ways. */
-function openGraph(random: SeededRandom, makeNodes = randomColumns) {
+/**
+ * Columns of 5 to 20 nodes; of up to 40 in the long run. The larger ones find no more in a short run, and
+ * cost three times as much. Fewer graphs than `RUNS` would make the limits a matter of luck.
+ */
+const columns = (random: SeededRandom) =>
+  randomColumns(random, LONG_RUN ? undefined : random.int(5, 21))
+
+/** A random graph with one to four nodes open. */
+function openGraph(random: SeededRandom, makeNodes = columns) {
   const graph = new Graph(makeNodes(random))
-  let today = todaysNodes(graph.nodes)
   const ids = new Set<string>()
   const count = random.int(1, 5)
   while (ids.size < count) ids.add(`${random.int(0, graph.nodes.length)}`)
-  for (const id of ids) {
-    graph.open(id, randomContent(random))
-    today = resizeToday(today, id, graph.node(id).size)
-  }
-  return { graph, today, ids: [...ids] }
+  for (const id of ids) graph.open(id, randomContent(random))
+  return graph
 }
 
 type Choice = (nodes: PlacedNode[], pushed: Set<string>, random: SeededRandom) => PlacedNode[]
@@ -579,8 +575,86 @@ const DROPS: Record<string, { choose: Choice; far: number; jump?: number }> = {
   'three nodes, far': { choose: three, far: 800 },
 }
 
+interface Harm {
+  lands: number
+  moves: number
+  passes: number
+  overlaps: number
+}
+const harm = (lands: number, moves: number, passes: number, overlaps: number): Harm => ({
+  ...{ lands, moves, passes, overlaps },
+})
 /**
- * Percentage points that the derived layout may be above today's. In crowds it passes a node a little
+ * In how many of the drops, in percent, the layout of before homes did harm: the limits for this one.
+ * Measured when that layout was removed (step 10 of
+ * `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`), with the same random graphs: in the
+ * 400 of a short run, and in 4,000.
+ */
+const BEFORE_HOMES: Record<'columns' | 'crowds', Record<string, { short: Harm; long: Harm }>> = {
+  columns: {
+    'a closed pushed node, a little': {
+      short: harm(0, 56.5, 0.5, 21),
+      long: harm(0.125, 68.225, 0.65, 24.2),
+    },
+    'an open pushed node, a little': {
+      short: harm(0, 75.5, 1.25, 24),
+      long: harm(0.225, 84.4, 2.225, 24.875),
+    },
+    'any open node, a little': {
+      short: harm(0, 84, 1.25, 18),
+      long: harm(0.425, 89.475, 3.075, 20.775),
+    },
+    'three nodes, a little': {
+      short: harm(1, 73.75, 3, 31.25),
+      long: harm(1.15, 73.2, 2.15, 34.675),
+    },
+    'a closed node, far': {
+      short: harm(0.25, 35.75, 7.25, 20.25),
+      long: harm(0.15, 39.825, 7.625, 22.575),
+    },
+    'an open node, far': {
+      short: harm(0.25, 84, 58.75, 24.25),
+      long: harm(0.45, 90.025, 71.325, 28.1),
+    },
+    'three nodes, far': {
+      short: harm(4.25, 74, 38.5, 35),
+      long: harm(4.125, 73.9, 40.6, 40.625),
+    },
+  },
+  crowds: {
+    'a closed pushed node, a little': {
+      short: harm(0.25, 24.5, 0.75, 32.5),
+      long: harm(0.15, 25.225, 0.3, 30.95),
+    },
+    'an open pushed node, a little': {
+      short: harm(0.75, 64.75, 1, 29.5),
+      long: harm(0.575, 61.65, 1.925, 27.625),
+    },
+    'any open node, a little': {
+      short: harm(1, 67.5, 2.75, 23),
+      long: harm(0.675, 70.775, 3.2, 23.4),
+    },
+    'three nodes, a little': {
+      short: harm(4.5, 57.25, 3, 35.25),
+      long: harm(4.525, 57.175, 3.375, 35.325),
+    },
+    'a closed node, far': {
+      short: harm(0.5, 13.25, 1.75, 13),
+      long: harm(0.375, 13.075, 2.4, 13.175),
+    },
+    'an open node, far': {
+      short: harm(1, 68.5, 25.75, 20.75),
+      long: harm(2.475, 71.725, 29.075, 21.575),
+    },
+    'three nodes, far': {
+      short: harm(5.5, 57.5, 18.75, 27.75),
+      long: harm(5.4, 57.55, 19.4, 26.05),
+    },
+  },
+}
+
+/**
+ * Percentage points that the derived layout may be above that. In crowds it passes a node a little
  * more often in small drops, and leaves a few more overlaps with the dropped node itself.
  */
 const ALLOWED = {
@@ -589,74 +663,63 @@ const ALLOWED = {
 }
 
 describe.each([
-  ['columns', randomColumns],
+  ['columns', columns],
   ['crowds', randomCrowd],
-] as const)('random drops in %s do no more harm than today’s', (kind, makeNodes) => {
-  test.each(Object.entries(DROPS))('%s', (name, { choose, far, jump }) => {
-    const random = seededRandom(11)
-    const verdicts: { derived: Verdict; today: Verdict }[] = []
-    while (verdicts.length < RUNS) {
-      const { graph, today } = openGraph(random, makeNodes)
-      const { places: from, pushes } = derivePushes(graph.nodes)
-      const chosen = choose(graph.nodes, new Set(pushes.map((push) => push.of)), random)
-      if (chosen.length === 0) continue
-      const by = at(random.int(-far, far + 1), random.int(-far, far + 1))
-      const movesFrom = (places: Places) =>
-        new Map(
+] as const)(
+  'random drops in %s do no more harm than in the layout of before homes',
+  (kind, makeNodes) => {
+    test.each(Object.entries(DROPS))('%s', (name, { choose, far, jump }) => {
+      const random = seededRandom(11)
+      const verdicts: Verdict[] = []
+      while (verdicts.length < RUNS) {
+        const graph = openGraph(random, makeNodes)
+        const { places: from, pushes } = derivePushes(graph.nodes)
+        const chosen = choose(graph.nodes, new Set(pushes.map((push) => push.of)), random)
+        if (chosen.length === 0) continue
+        const by = at(random.int(-far, far + 1), random.int(-far, far + 1))
+        const moves = new Map(
           chosen.map(({ id }) => {
-            const { x, y } = places.get(id)!
+            const { x, y } = from.get(id)!
             return [id, at(x + by.x, y + by.y)]
           }),
         )
-      const moves = movesFrom(from)
-      const homes = new Map(graph.nodes.map((n) => [n.id, n.home]))
-      graph.edit(graph.nodes, moves)
-      const fromToday = todaysPlaces(today)
-      const movesToday = movesFrom(fromToday)
-      verdicts.push({
-        derived: judge(graph.nodes, from, graph.drawn, moves),
-        today: judge(
-          graph.nodes,
-          fromToday,
-          todaysPlaces(moveToday(today, movesToday)),
-          movesToday,
-        ),
-      })
-      // No other home changes than those of moved and settled nodes.
-      for (const n of graph.nodes)
-        if (distance(n.home, homes.get(n.id)!) > 0 && !moves.has(n.id))
-          expect(n.earlier, `${name}, run ${verdicts.length}`).toBeDefined()
-    }
-    const percent = (which: 'derived' | 'today', what: Exclude<keyof Verdict, 'jump'>) =>
-      (100 * verdicts.filter((verdict) => verdict[which][what]).length) / verdicts.length
-    const largest = (which: 'derived' | 'today') =>
-      verdicts.map((v) => v[which].jump).sort((a, b) => a - b)[Math.floor(RUNS * 0.95)]!
-    if (LONG_RUN) {
-      const both = (what: Exclude<keyof Verdict, 'jump'>) =>
-        `${percent('derived', what).toFixed(1)} / ${percent('today', what).toFixed(1)}`
-      console.log(
-        `${kind}, ${name}: lands ${both('lands')}, overlaps ${both('overlaps')}, moves ${both('moves')}, passes ${both('passes')}, jump ${largest('derived').toFixed(0)} / ${largest('today').toFixed(0)}`,
+        const homes = new Map(graph.nodes.map((n) => [n.id, n.home]))
+        graph.edit(graph.nodes, moves)
+        verdicts.push(judge(graph.nodes, from, graph.drawn, moves))
+        // No other home changes than those of moved and settled nodes.
+        for (const n of graph.nodes)
+          if (distance(n.home, homes.get(n.id)!) > 0 && !moves.has(n.id))
+            expect(n.earlier, `${name}, run ${verdicts.length}`).toBeDefined()
+      }
+      const percent = (what: Exclude<keyof Verdict, 'jump'>) =>
+        (100 * verdicts.filter((verdict) => verdict[what]).length) / verdicts.length
+      const largest = verdicts.map((v) => v.jump).sort((a, b) => a - b)[Math.floor(RUNS * 0.95)]!
+      const before = BEFORE_HOMES[kind][name]![LONG_RUN ? 'long' : 'short']
+      if (LONG_RUN) {
+        const both = (what: keyof Harm) => `${what} ${percent(what).toFixed(1)} / ${before[what]}`
+        console.log(
+          `${kind}, ${name}: ${both('lands')}, ${both('overlaps')}, ${both('moves')}, ${both('passes')}, jump ${largest.toFixed(0)}`,
+        )
+      }
+      expect(percent('elsewhere')).toBe(0)
+      for (const what of ['lands', 'moves', 'passes'] as const)
+        expect(percent(what), what).toBeLessThanOrEqual(
+          before[what] + (what === 'passes' ? ALLOWED[kind].passes : 0) + SLACK.points,
+        )
+      expect(percent('overlaps')).toBeLessThanOrEqual(
+        before.overlaps + ALLOWED[kind].overlaps + SLACK.points,
       )
-    }
-    expect(percent('derived', 'elsewhere')).toBe(0)
-    for (const what of ['lands', 'moves', 'passes'] as const)
-      expect(percent('derived', what), what).toBeLessThanOrEqual(
-        percent('today', what) + (what === 'passes' ? ALLOWED[kind].passes : 0) + SLACK.points,
-      )
-    expect(percent('derived', 'overlaps')).toBeLessThanOrEqual(
-      percent('today', 'overlaps') + ALLOWED[kind].overlaps + SLACK.points,
-    )
-    if (jump && kind === 'columns')
-      expect(largest('derived')).toBeLessThanOrEqual(jump * SLACK.jump)
-  })
-})
+      if (jump && kind === 'columns') expect(largest).toBeLessThanOrEqual(jump * SLACK.jump)
+    })
+  },
+)
 
 test('the result does not depend on the order in which the nodes are given', () => {
   const named = [node('a', 200, 350), node('b', 100, 350), node('c', 250, 210), node('d', 0, 350)]
   const graphs = [{ nodes: named, moves: new Map([['d', at(40, 290)]]), open: 'd' }]
   const random = seededRandom(31)
   while (graphs.length < 2 * RUNS) {
-    const { graph } = openGraph(random, graphs.length % 2 ? randomCrowd : randomColumns)
+    const graph = openGraph(random, graphs.length % 2 ? randomCrowd : columns)
     const { id } = one(graph.nodes, random)[0]!
     const { x, y } = graph.drawn.get(id)!
     const place = at(x + random.int(-100, 101), y + random.int(-100, 101))
@@ -693,20 +756,20 @@ test('a column comes back when the nudged node is put back', () => {
   }
 })
 
-test('after a whole session, no fewer of the untouched nodes are at their first places than today', () => {
+test('after a whole session, no fewer of the untouched nodes are at their first places than in the layout of before homes', () => {
   const random = seededRandom(21)
   const { int } = random
-  const back = { derived: 0, today: 0 }
+  // What that layout did with the same sessions, measured when it was removed.
+  const before = LONG_RUN ? 416 : 83
+  let back = 0
   let untouched = 0
   for (let run = 0; run < (LONG_RUN ? 300 : 60); run++) {
     const graph = new Graph(randomColumns(random, int(5, 21)))
-    let today: LayoutNode[] = todaysNodes(graph.nodes)
     const first = new Map(graph.nodes.map((n) => [n.id, n.home]))
     const touched = new Set<string>()
     const toggle = (id: string) => {
       if (graph.node(id).open) graph.close(id)
       else graph.open(id, randomContent(random))
-      today = resizeToday(today, id, graph.node(id).size)
     }
     for (let step = 0; step < 40; step++) {
       const { id } = graph.nodes[int(0, graph.nodes.length)]!
@@ -718,24 +781,21 @@ test('after a whole session, no fewer of the untouched nodes are at their first 
       }
       touched.add(id)
       const by = at(int(-60, 61), int(-60, 61))
-      const moved = ({ x, y }: Point) => at(x + by.x, y + by.y)
-      const place = moved(graph.drawn.get(id)!)
+      const { x, y } = graph.drawn.get(id)!
+      const place = at(x + by.x, y + by.y)
       graph.move({ [id]: place })
       expect(distance(graph.drawn.get(id)!, place)).toBe(0)
-      today = moveToday(today, new Map([[id, moved(todaysPlaces(today).get(id)!)]]))
     }
     for (const { id, open } of graph.nodes) if (open) toggle(id)
-    const drawnToday = todaysPlaces(today)
     for (const [id, home] of first) {
       if (touched.has(id)) continue
       untouched++
-      if (distance(graph.drawn.get(id)!, home) < 0.5) back.derived++
-      if (distance(drawnToday.get(id)!, home) < 0.5) back.today++
+      if (distance(graph.drawn.get(id)!, home) < 0.5) back++
     }
   }
   if (LONG_RUN) console.log('back at their first places', back, 'of', untouched)
   expect(untouched).toBeGreaterThan(50)
-  expect(back.derived).toBeGreaterThanOrEqual(back.today)
+  expect(back).toBeGreaterThanOrEqual(before)
 })
 
 test('a small move of one of 500 nodes, 10 open, takes no more than five times the budget of 10 ms', () => {

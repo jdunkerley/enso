@@ -1,5 +1,7 @@
 package org.enso.base;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
@@ -150,6 +152,15 @@ public final class ObjectComparator implements Comparator<Object> {
       }
     }
 
+    // Numbers of which one is big: Enso does not know a `BigDecimal` for a `Decimal`.
+    if (thisValue instanceof Number thisNumber && thatValue instanceof Number thatNumber) {
+      var thisExact = exactly(thisNumber);
+      var thatExact = exactly(thatNumber);
+      if (thisExact != null && thatExact != null) {
+        return thisExact.compareTo(thatExact);
+      }
+    }
+
     // Text
     if (thisValue instanceof String thisString && thatValue instanceof String thatString) {
       return this.textComparator.apply(thisString, thatString);
@@ -177,5 +188,16 @@ public final class ObjectComparator implements Comparator<Object> {
 
     // Fallback to Enso
     return ensoCompare(thisValue, thatValue);
+  }
+
+  /** The number, or null when it is infinite, not a number, or of an unknown kind. */
+  private static BigDecimal exactly(Number number) {
+    return switch (number) {
+      case BigDecimal decimal -> decimal;
+      case BigInteger integer -> new BigDecimal(integer);
+      case Long integer -> BigDecimal.valueOf(integer);
+      case Double real when Double.isFinite(real) -> new BigDecimal(real);
+      default -> null;
+    };
   }
 }

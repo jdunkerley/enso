@@ -1,3 +1,4 @@
+import type { Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, assert, describe, expect, test, vi } from 'vitest'
 import { YjsChannel } from 'ydoc-channel'
 import { MutableModule } from 'ydoc-shared/ast'
@@ -29,6 +30,35 @@ function serverEnd(indexDoc: Y.Doc, answer: (id: string) => object | null) {
     channel.send(JSON.stringify({ type: 'flushed', id, ...reply }))
   return { requests, answerLater }
 }
+
+describe('sendEdits', () => {
+  test('without an answer in time is an error: nobody knows whether the edits arrived', async () => {
+    vi.useFakeTimers()
+    const indexDoc = new Y.Doc()
+    const { requests } = serverEnd(indexDoc, () => null)
+    let result: Result<void> | undefined
+    void createModuleFlusher(indexDoc, () => [])
+      .sendEdits()
+      .then((sent) => (result = sent))
+    expect(requests).toEqual([expect.objectContaining({ type: 'flush', save: false })])
+    await vi.advanceTimersByTimeAsync(FLUSH_TIMEOUT_MS - 1)
+    expect(result).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(result?.ok).toBe(false)
+  })
+
+  test('while not connected is an error at once', async () => {
+    const indexDoc = new Y.Doc()
+    const { requests } = serverEnd(indexDoc, () => ({ ok: true }))
+    const flusher = createModuleFlusher(indexDoc, () => [], {
+      connection: { isConnected: () => false, notConnectedReason: () => 'Not connected' },
+    })
+    const result = await flusher.sendEdits()
+    assert(!result.ok)
+    expect(result.error.payload).toBe('Not connected')
+    expect(requests).toEqual([])
+  })
+})
 
 describe('createModuleFlusher', () => {
   test('the GUI waits longer than the server may take, and falls back no sooner', () => {

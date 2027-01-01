@@ -11,10 +11,10 @@ from Standard.Database_Test_Suite import Backend, Suite_Part
 
 ## DuckDB in memory, as the suite runs it: the worked example of
    "Testing a database backend" (Standard.Database_Test_Suite's CLAUDE.md).
-   DuckDB runs the common database specs and the table operations, builds
-   ordinary tables, and has no known issues.
+   DuckDB runs the common database specs, the table operations and the
+   transactions, builds ordinary tables, and has no known issues.
 duckdb_backend =
-    Backend.Value "DuckDB In-Memory" (_ -> Database.connect DuckDB.In_Memory) temporary_tables=False parts=[Suite_Part.Common, Suite_Part.Table_Operations]
+    Backend.Value "DuckDB In-Memory" (_ -> Database.connect DuckDB.In_Memory) temporary_tables=False parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Transactions]
 
 add_specs suite_builder =
     Database_Test_Suite.add_specs suite_builder duckdb_backend

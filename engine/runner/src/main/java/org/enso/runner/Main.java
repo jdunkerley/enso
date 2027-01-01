@@ -34,7 +34,6 @@ import org.enso.common.DebugServerInfo;
 import org.enso.common.HostEnsoUtils;
 import org.enso.common.LanguageInfo;
 import org.enso.common.ProcessEnvironment;
-import org.enso.common.PythonHomeFinder;
 import org.enso.distribution.DistributionManager;
 import org.enso.distribution.Environment;
 import org.enso.editions.DefaultEdition;
@@ -837,11 +836,6 @@ public class Main {
     var projectRoot = fileAndProject._3();
     var options = new HashMap<String, String>();
 
-    String pythonResourceDir = null;
-    if (PythonHomeFinder.findPythonHome() instanceof Path pythonHome) {
-      pythonResourceDir = pythonHome.getParent().toFile().getCanonicalPath();
-    }
-
     var factory =
         ContextFactory.create()
             .projectRoot(projectRoot)
@@ -849,7 +843,6 @@ public class Main {
             .logMasking(logMasking)
             .enableIrCaches(enableIrCaches)
             .disablePrivateCheck(disablePrivateCheck)
-            .pythonResourceDir(pythonResourceDir)
             .strictErrors(true)
             .enableAutoParallelism(enableAutoParallelism)
             .enableStaticAnalysis(enableStaticAnalysis)

@@ -1,4 +1,4 @@
-import type { Result } from 'enso-common/src/utilities/data/result'
+import { Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -831,6 +831,49 @@ describe('flush', () => {
     } finally {
       flusher.close()
     }
+  })
+})
+
+describe('sendEdits', () => {
+  let session: LanguageServerSession | undefined
+  let flusher: ReturnType<typeof createModuleFlusher> | undefined
+  afterEach(async () => {
+    flusher?.close()
+    await session?.release()
+    flusher = session = undefined
+  })
+
+  /** A GUI with an edit that the session has not got, which asks for the edits to be sent. */
+  async function editInGui(url: string) {
+    const ls = fakeLanguageServerWithModules()
+    const gui = await openWithGui(url, ls)
+    session = gui.session
+    flusher = createModuleFlusher(gui.session.indexDoc.doc, () => [gui.guiDoc])
+    new Ast.MutableModule(gui.guiDoc).syncToCode('main = 8\n')
+    const editsBefore = ls.edits.length
+    const sent = flusher.sendEdits()
+    let isAnswered = false
+    void sent.then(() => (isAnswered = true))
+    return { ls, gui, sent, editsBefore, isAnswered: () => isAnswered }
+  }
+
+  test('is answered when the Language Server has the edits, and saves nothing', async () => {
+    const { ls, gui, sent, editsBefore, isAnswered } = await editInGui('ws://send-edits')
+    await sleep(200)
+    expect(isAnswered()).toBe(false)
+    gui.deliver()
+    expect(await sent).toEqual(Ok())
+    expect(ls.edits.length).toBeGreaterThan(editsBefore)
+    expect(ls.saves).toEqual([])
+  })
+
+  test('says so when the Language Server does not take them', async () => {
+    const { ls, gui, sent } = await editInGui('ws://send-edits-refused')
+    ls.state.failNextEdits = Infinity
+    gui.deliver()
+    const result = await sent
+    expect(result.ok).toBe(false)
+    expect(ls.saves).toEqual([])
   })
 })
 

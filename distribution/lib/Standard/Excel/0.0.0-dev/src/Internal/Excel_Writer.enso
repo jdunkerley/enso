@@ -2,8 +2,11 @@ from Standard.Base import all
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
+import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Runtime.Context
+import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
+from Standard.Base.System.File.Local_File_Write_Strategy import replace_keeping_backup
 
 import project.Excel_File_Format.Excel_File_Format
 import project.Excel_Range.Excel_Range
@@ -80,6 +83,8 @@ write_local_file (file:File) table on_existing_file section match_columns xls_fo
     ExcelWriter.setEnsoToTextCallbackIfUnset (.to_text)
     is_dry_run = Context.Output.is_enabled.not
 
+    Project_Data_Folder.ensure_data_folder file
+
     Panic.recover File_Error <| File_Error.handle_java_exceptions file <| handle_writer <|
         possible_backup_file = if on_existing_file == Existing_File_Behavior.Backup then to_java (find_bak_file file) else Nothing
         possible_dry_run_file = if is_dry_run.not then Nothing else
@@ -95,25 +100,25 @@ write_local_file (file:File) table on_existing_file section match_columns xls_fo
         temp_file = if is_dry_run then file.create_dry_run_file copy_original=False else
                 find_temp_file file
 
-        ## We 'sync' the temp_file to reflect the original target file - if it exists we copy the contents, if the source
-            doesn't exist we also ensure that the temp file is not polluted with data from previous (dry-run) writes.
-        Context.Output.with_enabled <| Panic.rethrow <|
-            if file.exists then (file.copy_to temp_file replace_existing=True) else (temp_file.delete_if_exists)
+        ## If we do not get to the end, the temporary file has to go. That is done in a destructor, because it also runs
+           if the engine interrupts us. After a successful write the file has been moved away.
+        delete_temp_file _ = if is_dry_run.not then
+            Context.Output.with_enabled temp_file.delete_if_exists
+        Managed_Resource.bracket Nothing delete_temp_file _->
+            ## We 'sync' the temp_file to reflect the original target file - if it exists we copy the contents, if the source
+                doesn't exist we also ensure that the temp file is not polluted with data from previous (dry-run) writes.
+            Context.Output.with_enabled <| Panic.rethrow <|
+                if file.exists then (file.copy_to temp_file replace_existing=True) else (temp_file.delete_if_exists)
 
-        write_to_workbook (to_java temp_file) file_format table section on_existing_file match_columns
+            write_to_workbook (to_java temp_file) file_format table section on_existing_file match_columns
 
-        Context.Output.with_enabled <|
-            result_file = if is_dry_run then temp_file else
-                needs_backup = on_existing_file == Existing_File_Behavior.Backup
-                if needs_backup && file.exists then
-                    backup_file = find_bak_file file
-                    ## We can move instead of copying because right in next line we will overwrite the original file
-                      anyway. And move should be more efficient.
-                    Panic.rethrow <| file.move_to backup_file replace_existing=True
-
-                Panic.rethrow <| temp_file.move_to file replace_existing=True
-                file
-            result_file
+            Context.Output.with_enabled <|
+                result_file = if is_dry_run then temp_file else
+                    needs_backup = on_existing_file == Existing_File_Behavior.Backup
+                    if needs_backup && file.exists then Panic.rethrow (replace_keeping_backup temp_file file (find_bak_file file)) else
+                        Panic.rethrow <| temp_file.move_to file replace_existing=True
+                    file
+                result_file
 
 ## ---
    private: true

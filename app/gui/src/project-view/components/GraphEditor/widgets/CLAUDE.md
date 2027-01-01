@@ -48,10 +48,12 @@ render only its own slot content. The icon is already on the row, drawn by
 
 ## File layout
 
-- **A widget that takes clicks lets Ctrl/Cmd clicks through** (#1185): they open
-  the node's code. No `@click.stop` or `@pointerdown.stop`; ask `isNodeClick`
-  (`@/bindings`) first, and `preventDefault` a `pointerdown` that would take the
-  focus.
+- **A widget that takes clicks lets the node's through** (#1185): Ctrl/Cmd opens
+  the node's code and Shift toggles its selection (in a text or number being
+  edited Shift extends the text selection). No `@click.stop` or
+  `@pointerdown.stop`; ask `isNodeClick` (`@/bindings`) first, and use
+  `keepPressUnlessNodeClick` for a control's `pointerdown`. Table cells keep
+  theirs (AG Grid's own selection).
 - `Widget*.vue` — leaf widgets registered with `defineWidget`.
 - `Widget*/` — folder beside a widget for its helper modules (no enforced
   pattern beyond colocation).
@@ -532,6 +534,10 @@ A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by
   infix operator shows a name. The argument is drawn as a chip of its own (name,
   small and dim, then the value); a top-level argument with a chip drops the
   separator line before it.
+- Removing an argument (`WidgetFunction/removeArgument.ts`) must not give its
+  parameter to another one: the arguments after it that are known by their place
+  are then given by name. Where their names are not known, or the argument that
+  would take the place is outside the call (`(foo x) 2`), it only becomes `_`.
 - `WidgetPort` marks an argument that can be popped out with `data-pop-out-port`
   (plus `data-pop-out-name` and `data-pop-out-type`); dragging it off the node
   makes it a node of its own. The drag and the edit are in `../popOut/` - see

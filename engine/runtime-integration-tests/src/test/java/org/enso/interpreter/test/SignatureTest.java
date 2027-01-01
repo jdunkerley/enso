@@ -1610,30 +1610,32 @@ public class SignatureTest {
         b_unhide x -> B & Any =
           x:(B & Any)
 
-        private tripple value =
+        private pick value which =
             v = just_a_visible value
             a = Panic.recover Any <| a_with v
             au = Panic.recover Any <| a_unhide v
             b = Panic.recover Any <| b_with v
             bu = Panic.recover Any <| b_unhide v
-            [v, a, b, au, bu]
+            case which of
+                "v" -> v
+                "a" -> a
+                "b" -> b
+                "au" -> au
+                "bu" -> bu
 
-        main = tripple
+        main = pick
         """;
 
     ctxRule.resetOut();
-    var tripple = ctxRule.evalModule(code);
-    assertTrue("Executable", tripple.canExecute());
+    var pick = ctxRule.evalModule(code);
+    assertTrue("Executable", pick.canExecute());
 
-    var res = tripple.execute(42);
-    assertTrue("It an array", res.hasArrayElements());
-    assertEquals(5, res.getArraySize());
-
-    var v = res.getArrayElement(0);
-    var a = res.getArrayElement(1);
-    var b = res.getArrayElement(2);
-    var au = res.getArrayElement(3);
-    var bu = res.getArrayElement(4);
+    // One by one: a list with `b`, which is an error, would be that error.
+    var v = pick.execute(42, "v");
+    var a = pick.execute(42, "a");
+    var b = pick.execute(42, "b");
+    var au = pick.execute(42, "au");
+    var bu = pick.execute(42, "bu");
 
     assertEquals("YesA", v.invokeMember("i_am_a").asString());
     try {

@@ -344,7 +344,7 @@ export class LanguageServerSession {
     if (message?.type !== 'flush') return
     let error: string | undefined
     try {
-      const result = await this.flush(message.modules)
+      const result = await this.flush(message.modules, { save: message.save ?? true })
       if (!result.ok) error = result.error.message('')
     } catch (thrown) {
       // Answer anyway: without an answer the GUI would take the save for an auto-save.
@@ -364,13 +364,17 @@ export class LanguageServerSession {
    * caller had made (its state vector and delete set), so that a version taken next includes them.
    * Modules this session does not know are skipped. All of it, the Language Server's requests
    * included, is bounded by one deadline, {@link ModulePersistence.FLUSH_DEADLINE_MS} from now.
+   * Unless it is to `save`, it ends when the edits have reached the Language Server.
    */
-  async flush(modules: Readonly<Record<string, ModuleState>>): Promise<Result<void>> {
+  async flush(
+    modules: Readonly<Record<string, ModuleState>>,
+    { save }: { readonly save: boolean } = { save: true },
+  ): Promise<Result<void>> {
     const deadline = Date.now() + ModulePersistence.FLUSH_DEADLINE_MS
     const flushes = Object.entries(modules).flatMap(([guid, wanted]) => {
       const name = this.model.findModuleByDocId(guid)
       const module = name != null ? this.authoritativeModules.get(name) : undefined
-      return module != null ? [module.flush(wanted, deadline)] : []
+      return module != null ? [module.flush(wanted, deadline, save)] : []
     })
     const results = await Promise.all(flushes)
     return results.find((result) => !result.ok) ?? Ok()
@@ -1063,7 +1067,7 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
       this.commonContent != null &&
       splitFileContents(this.commonContent).code !== contentsReceived.code
     )
-      this.guiState ??= new GuiState(this.doc.ydoc, () => this.isTold())
+      this.guiState ??= new GuiState(this.doc.ydoc, this.sharedDoc, () => this.isTold())
     let unsyncedIdMap: IdMap | undefined
     this.doc.ydoc.transact(() => {
       const { code, idMapJson, metadataJson } = contentsReceived
@@ -1322,13 +1326,13 @@ export class ModulePersistence extends ObservableV2<{ removed: () => void }> {
    * program made to the file: it merges the change, and the merged contents are saved, once. A save
    * that fails is reported and tried once more after {@link SAVE_RETRY_MS}.
    */
-  async flush(wanted: ModuleState, deadline: number): Promise<Result<void>> {
+  async flush(wanted: ModuleState, deadline: number, save: boolean): Promise<Result<void>> {
     const where = this.path.segments.join('/')
     if (!(await this.waitForCover(wanted, deadline)))
       return Err(`The last edits to ${where} did not arrive.`)
     for (let isSecondTry = false; ; isSecondTry = true) {
       const sent = await this.sendAllEdits(where, deadline)
-      if (!sent.ok) return sent
+      if (!sent.ok || !save) return sent
       const version = this.syncedVersion
       if (version == null) return Err(`${where} is not in sync with the Language Server.`)
       const saved = await beforeDeadline(this.ls.saveTextFile(this.path, version), deadline)
