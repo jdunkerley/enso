@@ -8,7 +8,18 @@ import { seededRandom } from '@/components/GraphEditor/__tests__/randomColumns'
 import { isSamePlace, layoutEdit, type PlacedNode } from '@/components/GraphEditor/layoutEdit'
 import { derivePushes } from '@/components/GraphEditor/nodePushes'
 import { solveSavedPicture, type SavedNode } from '@/components/GraphEditor/savedPicture'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+
+/** How many times a graph was drawn. */
+const counted = vi.hoisted(() => ({ drawings: 0 }))
+vi.mock('@/components/GraphEditor/nodePushes', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/components/GraphEditor/nodePushes')>()
+  const counting: typeof original.derivePushes = (...args) => {
+    counted.drawings++
+    return original.derivePushes(...args)
+  }
+  return { ...original, derivePushes: counting }
+})
 
 const at = (x: number, y: number) => ({ x, y })
 const ROW = at(100, 32)
@@ -235,27 +246,18 @@ test('a crowd looks as it was saved too, in whatever order its nodes are read', 
   }
 })
 
-test('500 nodes that all have to be changed are solved in a moment', () => {
+test('500 nodes that all have to be changed are solved without a drawing for each', () => {
   // Each was pushed by something that is gone. A round for each node would draw the graph 500 times.
   const read = Array.from({ length: 500 }, (_, i) => {
     const place = at((i % 5) * 300, 70 * i)
     const displaced = { home: at(place.x, place.y - 10), at: place }
     return saved(`${i}`, place.x, place.y, { displaced, ...(i % 25 === 0 ? OPEN : {}) })
   })
-  const timeOf = (action: () => void) => {
-    const start = performance.now()
-    action()
-    return performance.now() - start
-  }
-  let nodes: PlacedNode[] = []
-  const time = timeOf(() => (nodes = converted(read)))
+  // Counted, not timed: a round is little more than its drawing, whose time has a test of its own.
+  counted.drawings = 0
+  const nodes = converted(read)
+  const { drawings } = counted
   const picture = drawn(nodes)
   for (const { id, saved } of read) expect(isSamePlace(picture.get(id), saved), id).toBe(true)
-  // Compared with the time to draw the graph, which a busy machine makes longer as well.
-  const drawnTwoHundredTimes = timeOf(() => {
-    for (let i = 0; i < 200; i++) drawn(nodes)
-  })
-  if (process.env['RUNS'])
-    console.log('500 nodes:', time, 'ms, drawn 200 times:', drawnTwoHundredTimes)
-  expect(time).toBeLessThan(drawnTwoHundredTimes)
+  expect(drawings).toBeLessThan(100)
 })

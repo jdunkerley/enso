@@ -560,6 +560,14 @@ add_specs suite_builder =
             w = Problems.expect_only_warning Ignored_Nothing_Values result
             w . should_equal (Problems.expect_only_warning Ignored_Nothing_Values (table.running Statistic.Sum "Ticket Price"))
             Problems.assume_no_problems (column.running Statistic.Count)
+        group_builder.specify "Running min and max over an integer column warn of the Nothing values, not of NaN values" <|
+            integers = Table.new [["x", [Nothing, 3, Nothing, 1, 7]]]
+            [[Statistic.Minimum, [Nothing, 3, 3, 1, 1]], [Statistic.Maximum, [Nothing, 3, 3, 3, 7]]].each p->
+                result = integers.running p.first "x" "r"
+                result.at "r" . to_vector . should_equal p.second
+                result.at "r" . value_type . should_equal Value_Type.Integer
+                w = Problems.expect_only_warning Ignored_Nothing_Values result
+                w.rows.should_equal [0, 2]
             Problems.assume_no_problems ((table.at "Passenger").running Statistic.Count)
     suite_builder.group "NaN handling" group_builder->
         #   | Flight | Passenger | Ticket Price
@@ -700,6 +708,36 @@ add_specs suite_builder =
             # 4 | SG0456 | E         | 5            | 15.0
             expected_table = table.zip expected_column
             result.should_equal expected_table
+        group_builder.specify "Decimals keep their type and digits, as in Column.running" <|
+            d text = Decimal.new text
+            small = d "0.1234567890123456789012345"
+            decimals = Table.new [["g", ["a", "a", "b", "a", "b"]], ["x", [small, d "2", Nothing, d "0.1", d "4.5"]]]
+            expected = [[Statistic.Sum, d "2.2234567890123456789012345"], [Statistic.Product, d "0.02469135780246913578024690"], [Statistic.Minimum, d "0.1"], [Statistic.Maximum, d "2"], [Statistic.Mean, d "0.7411522630041152263004115"]]
+            expected.each p->
+                result = decimals.running p.first "x" "r" group_by="g"
+                column = result.at "r"
+                column.value_type . should_equal Value_Type.Decimal
+                column.at 0 . should_equal small
+                column.at 2 . should_equal Nothing
+                column.at 3 . should_equal p.second
+                column.at 4 . should_equal (d "4.5")
+                Problems.expect_only_warning Ignored_Nothing_Values result . rows . should_equal [2]
+        group_builder.specify "Big integers keep their type and digits, as in Column.running" <|
+            n = 10^30
+            integers = Table.new [["x", [n+3, n+1, Nothing, 5]]]
+            [[Statistic.Sum, 2*n+9], [Statistic.Product, (n+3)*(n+1)*5], [Statistic.Minimum, 5], [Statistic.Maximum, n+3]].each p->
+                result = integers.running p.first "x" "r"
+                column = result.at "r"
+                column.value_type . should_equal (Value_Type.Decimal scale=0)
+                column.at 0 . should_equal n+3
+                column.at 3 . should_equal p.second
+                column.to_vector . should_equal (integers.at "x" . running p.first . to_vector)
+                Problems.expect_only_warning Ignored_Nothing_Values result . rows . should_equal [2]
+        group_builder.specify "The statistics that are floats stay so for decimals and big integers" <|
+            [[Decimal.new "1.5", Decimal.new "2.5"], [10^30, 3*10^30]].each values->
+                [Statistic.Variance, Statistic.Standard_Deviation, Statistic.Skew, Statistic.Kurtosis].each statistic->
+                    Table.new [["x", values]] . running statistic "x" "r" . at "r" . value_type . should_equal Value_Type.Float
+            Table.new [["x", [10^30, 3*10^30]]] . running Statistic.Mean "x" "r" . at "r" . to_vector . should_equal [10.0^30, 2*10.0^30]
         group_builder.specify "Running sum does not work over a string column" <|
             (table.running Statistic.Sum "Passenger").should_fail_with Invalid_Value_Type
     suite_builder.group "Unsupported statistics" group_builder->

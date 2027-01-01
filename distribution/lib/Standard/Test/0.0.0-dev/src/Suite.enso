@@ -43,8 +43,8 @@ type Suite_Builder
           You can call the `specify` method on group builder. See its docs.
         - `pending`: Contains a reason for why the test group should be ignored.
           If Nothing, the test is not ignored.
-    group : Text -> (Group_Builder -> Any) -> (Text | Nothing) -> Nothing
-    group self (name:Text) (fn : (Group_Builder -> Any)) (~pending : (Text | Nothing) = Nothing) =
+    group : Text -> ((group_builder : Group_Builder) -> Any) -> (Text | Nothing) -> Nothing
+    group self (name:Text) (fn : ((group_builder : Group_Builder) -> Any)) (~pending : (Text | Nothing) = Nothing) =
         group_builder = Group_Builder.Impl name pending_override=self.pending_override
         fn group_builder
         override = if self.pending_override.is_nothing then Nothing else self.pending_override name Nothing

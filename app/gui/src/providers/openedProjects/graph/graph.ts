@@ -1072,6 +1072,7 @@ export function createGraphStore(
           home,
           displaced: home && !home.home ? node.rootExpr.nodeMetadata.get('displaced') : undefined,
           bare,
+          height: isInRows(id) ? undefined : node.height,
           rows,
           vis,
           frame: frame && frames.frameExtent(id, undefined, SETTLED),
@@ -1086,7 +1087,7 @@ export function createGraphStore(
           cached: isMeasured ? undefined : node.cachedAppearance,
           fixed: node.type === 'input',
           savedSize: JSON.stringify([
-            [vis?.visible, vis?.width, vis?.height, argumentRows],
+            [vis?.visible, vis?.width, vis?.height, argumentRows, node.height],
             ...(frame ? [frameSize, lines] : []),
           ]),
         }
@@ -1259,11 +1260,13 @@ export function createGraphStore(
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
       /** The user is about to give a node another height. */
-      beforeHeightChanged(id: NodeId) {
+      beforeHeightChanged(id: NodeId, height: number | undefined) {
         hasEdited.value = true
         saveLostPlaces()
-        const node = db.nodeIdToNode.get(id)?.frameHost ?? id
-        saveHomes({ changed: new Map([[node, { resizes: true }]]) })
+        // A taller line of a frame makes its host larger, by how much is known once it is drawn.
+        const host = db.nodeIdToNode.get(id)?.frameHost
+        const change = host != null || isInRows(id) ? { resizes: true } : { height, resizes: true }
+        saveHomes({ changed: new Map([[host ?? id, change]]) })
       },
       /** Rows of these nodes are about to be opened or closed; `inRows`: whether they are in rows then. */
       beforeRowsChanged(ids: readonly NodeId[], inRows: boolean) {
@@ -1460,7 +1463,9 @@ export function createGraphStore(
     }
   }
 
-  function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+  function setNodeHeight(nodeId: NodeId, to: number | undefined) {
+    // Whole pixels, as the file keeps it.
+    const height = to == null ? undefined : Math.round(to)
     const positionOf = (metadata: Ast.MutableNodeMetadata) =>
       metadata.get('position') ?? db.lastPlaces.lost(nodeId)
     setNodeMetadata(
@@ -1473,7 +1478,7 @@ export function createGraphStore(
       },
       (metadata) =>
         module.batchEdits(() => {
-          layoutRules.beforeHeightChanged(nodeId)
+          layoutRules.beforeHeightChanged(nodeId, height)
           const pos = positionOf(metadata)
           if (pos && pos.h !== height)
             metadata.set('position', normalizePosition({ ...pos, h: height }))

@@ -22,6 +22,9 @@ import { newDirectoryId, newProjectId } from 'enso-common/src/services/LocalBack
 import { ResultError } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { reactive, ref } from 'vue'
+// `VersionDialog` loads it when a comparison first opens, with CodeMirror's merge view: on a busy
+// machine that is longer than `vi.waitFor` waits. Loaded here, no test pays for it.
+import '../AssetDiffView.vue'
 import AssetVersions from '../AssetVersions.vue'
 import VersionDialog from '../VersionDialog.vue'
 
@@ -302,7 +305,8 @@ describe('in the drive', () => {
     await user.click(addComment)
     const textArea = document.querySelector<HTMLTextAreaElement>('textarea')!
     expect(document.activeElement).toBe(textArea)
-    await user.keyboard('The first draft{Enter}')
+    await user.paste('The first draft')
+    await user.keyboard('{Enter}')
     await flushPromises()
     expect(localBackend.updateAsset).toHaveBeenCalledWith(
       LOCAL_PROJECT.id,
@@ -637,7 +641,8 @@ describe('comments', () => {
     await user.click(addComment)
     const textArea = document.querySelector<HTMLTextAreaElement>('textarea')!
     expect(document.activeElement).toBe(textArea)
-    await user.keyboard('First release{Enter}')
+    await user.paste('First release')
+    await user.keyboard('{Enter}')
     await flushPromises()
     expect(localBackend.updateAsset).toHaveBeenCalledWith(
       LOCAL_PROJECT.id,

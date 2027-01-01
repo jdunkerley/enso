@@ -502,8 +502,15 @@ function judge(nodes: PlacedNode[], from: Places, to: Places, moves: Places) {
 }
 type Verdict = ReturnType<typeof judge>
 
+/**
+ * Columns of 5 to 20 nodes; of up to 40 in the long run. The larger ones find no more in a short run, and
+ * cost three times as much. Fewer graphs than `RUNS` would make the limits a matter of luck.
+ */
+const columns = (random: SeededRandom) =>
+  randomColumns(random, LONG_RUN ? undefined : random.int(5, 21))
+
 /** A random graph with one to four nodes open. */
-function openGraph(random: SeededRandom, makeNodes = randomColumns) {
+function openGraph(random: SeededRandom, makeNodes = columns) {
   const graph = new Graph(makeNodes(random))
   const ids = new Set<string>()
   const count = random.int(1, 5)
@@ -586,31 +593,31 @@ const harm = (lands: number, moves: number, passes: number, overlaps: number): H
 const BEFORE_HOMES: Record<'columns' | 'crowds', Record<string, { short: Harm; long: Harm }>> = {
   columns: {
     'a closed pushed node, a little': {
-      short: harm(0.25, 66.5, 0.5, 26.5),
+      short: harm(0, 56.5, 0.5, 21),
       long: harm(0.125, 68.225, 0.65, 24.2),
     },
     'an open pushed node, a little': {
-      short: harm(0.25, 83, 2.25, 26.25),
+      short: harm(0, 75.5, 1.25, 24),
       long: harm(0.225, 84.4, 2.225, 24.875),
     },
     'any open node, a little': {
-      short: harm(0.75, 88.75, 3.5, 20.25),
+      short: harm(0, 84, 1.25, 18),
       long: harm(0.425, 89.475, 3.075, 20.775),
     },
     'three nodes, a little': {
-      short: harm(1.75, 71, 2, 33.25),
+      short: harm(1, 73.75, 3, 31.25),
       long: harm(1.15, 73.2, 2.15, 34.675),
     },
     'a closed node, far': {
-      short: harm(0.25, 43.25, 7.75, 22.5),
+      short: harm(0.25, 35.75, 7.25, 20.25),
       long: harm(0.15, 39.825, 7.625, 22.575),
     },
     'an open node, far': {
-      short: harm(0.25, 89.25, 68, 23),
+      short: harm(0.25, 84, 58.75, 24.25),
       long: harm(0.45, 90.025, 71.325, 28.1),
     },
     'three nodes, far': {
-      short: harm(6.25, 71.25, 37.25, 40.25),
+      short: harm(4.25, 74, 38.5, 35),
       long: harm(4.125, 73.9, 40.6, 40.625),
     },
   },
@@ -656,7 +663,7 @@ const ALLOWED = {
 }
 
 describe.each([
-  ['columns', randomColumns],
+  ['columns', columns],
   ['crowds', randomCrowd],
 ] as const)(
   'random drops in %s do no more harm than in the layout of before homes',
@@ -712,7 +719,7 @@ test('the result does not depend on the order in which the nodes are given', () 
   const graphs = [{ nodes: named, moves: new Map([['d', at(40, 290)]]), open: 'd' }]
   const random = seededRandom(31)
   while (graphs.length < 2 * RUNS) {
-    const graph = openGraph(random, graphs.length % 2 ? randomCrowd : randomColumns)
+    const graph = openGraph(random, graphs.length % 2 ? randomCrowd : columns)
     const { id } = one(graph.nodes, random)[0]!
     const { x, y } = graph.drawn.get(id)!
     const place = at(x + random.int(-100, 101), y + random.int(-100, 101))
