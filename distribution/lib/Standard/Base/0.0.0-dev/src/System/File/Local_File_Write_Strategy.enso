@@ -78,8 +78,12 @@ moving_backup file action = recover_io_and_not_found <|
 private write_new_file file action ~when_written ~when_exists =
     was_created = Ref.new False
     is_finished = Ref.new False
+    was_there = file.exists
+    ## An interrupt can come when the file is created and nobody has been told
+       yet. It is ours then if it was not there before, and it is empty.
+    is_ours _ = was_created.get || (was_there.not && file.exists && file.size == 0)
     delete_unfinished _ = if is_finished.get.not then
-        deleted = if was_created.get then file.delete_if_exists
+        deleted = if is_ours Nothing then file.delete_if_exists
         deleted.if_not_error write_was_undone
     result = Managed_Resource.bracket Nothing delete_unfinished _->
         written = file.with_output_stream [File_Access.Write, File_Access.Create_New] output_stream->
