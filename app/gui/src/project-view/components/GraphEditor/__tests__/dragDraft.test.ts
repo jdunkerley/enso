@@ -305,7 +305,7 @@ test('nodes moved with the arrow keys are saved where they are drawn when their 
 
 test('another method opened while an arrow key is held ends the drag without a trace', async () => {
   const { store, nodeId, module, dragging, drawn, saved, writes } = await setup()
-  const method = module.getMethodAst()
+  const method = module.getMethodAst(undefined)
   assert(method.ok)
   dragging.moveByArrows(nodeId('beside'), new Vec2(40, 0), 'start')
   await nextTick()
