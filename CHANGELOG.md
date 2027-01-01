@@ -51,6 +51,12 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [Long lists are easier to read and edit: on one line a list shows its first
+  three items and how many more there are, and its arrow opens all of them below
+  it, one to a line, to drag, change, remove and add. In a node whose arguments
+  are in rows, a list opens the same way inside the node: its first 200 items,
+  each of which takes a connection of its own, and below them the way to the
+  others.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -105,6 +111,9 @@
   show a small icon for the kind of value; on a selected node it opens a list of
   the kinds, and choosing one writes a value of that kind. Regular-expression
   arguments get their own input.][917]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -789,6 +798,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
+[1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
@@ -807,6 +817,7 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305
+[1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222
@@ -823,6 +834,7 @@
 [951]: https://github.com/jdunkerley/enso/pull/951
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
@@ -978,8 +990,7 @@
   Table.input components.
 - [Text widgets have a fixed maximum size in collapsed mode][14775]
 - [Fixed uploading corrupted projects to the cloud storage][14805]
-- [Drive is now a separate panel instead of tab.][14807] [1243]:
-  https://github.com/jdunkerley/enso/pull/1243
+- [Drive is now a separate panel instead of tab.][14807]
 - [Fixed <kbd>Ctrl</kbd>-clicking enso:// links][14820]
 - [Opened project's Language Server process is restarted after a crash][14832].
 - [Geo Map Visualization may display GeoSpatial data][14859]

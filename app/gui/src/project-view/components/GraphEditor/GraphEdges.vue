@@ -124,11 +124,11 @@ function edgeInteractionClick() {
   // whose name means another binding there) changes nothing, dropped on a port that refuses it or
   // anywhere else on a node that cannot take it. Such a drop is never one on the empty graph: it
   // ends the drag, and an edge whose end was being moved keeps its connection.
-  const refused = graph.value.mouseEditedEdge.target == null ? selection?.refusedPort : undefined
+  const refused = graph.value.mouseEditedEdge.target == null && selection?.isDropRefused === true
   const droppedOn = targetNode ?? selection?.hoveredNode
   if (
     source != null &&
-    (refused != null || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
+    (refused || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
   ) {
     graph.value.mouseEditedEdge = undefined
     return true
