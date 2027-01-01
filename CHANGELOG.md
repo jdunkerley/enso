@@ -485,8 +485,9 @@
 - [A name that is both a module and its type now means one or the other][1231].
   After `from project.Mod import Mod`, `Mod` is the type: the module's other
   types and its submodules can no longer be reached through it (`Mod.Other`,
-  `Mod.Mod`). That is now a compile error that names the import to add, or
-  `No_Such_Method` where it is only known at run time. After
+  `Mod.Mod`). That is now a compile error that names the import to add. Where
+  the type is only known at run time, such a name is `No_Such_Method`, unless a
+  library or project exports the type under its module's path. After
   `import project.Mod`, `Mod` is the module, as before. This can break code that
   relied on the old lookup, such as `Text.Case` where `Text` is the type.
 - [A function's parameters can be named in a type][976]:

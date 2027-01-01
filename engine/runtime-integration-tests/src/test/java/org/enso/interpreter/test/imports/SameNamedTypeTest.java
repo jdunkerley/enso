@@ -6,10 +6,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Set;
 import org.enso.common.RuntimeOptions;
 import org.enso.pkg.QualifiedName;
+import org.enso.polyglot.PolyglotContext;
 import org.enso.test.utils.ContextUtils;
 import org.enso.test.utils.ProjectUtils;
 import org.enso.test.utils.SourceModule;
@@ -27,6 +30,11 @@ public class SameNamedTypeTest {
 
   private static final String TYPE = "from project.Mod import Mod";
   private static final String MODULE = "import project.Mod";
+  private static final String EXPORTED =
+      """
+      import project.Mod.Mod
+      export project.Mod.Mod\
+      """;
 
   @Test
   public void theTypeKeepsItsOwnMembers() throws IOException {
@@ -47,16 +55,50 @@ public class SameNamedTypeTest {
   }
 
   @Test
-  public void aQualifiedPathReachesTheModuleHiddenByAnExportedType() throws IOException {
+  public void aTypeWithoutConstructorsIsReachedThroughItsModule() throws IOException {
     assertResult(
         """
-        import project.Mod.Mod
-        export project.Mod.Mod\
+        import project.Plain
+        import Standard.Base.Data.Json as Json_Module\
         """,
+        "Plain.Plain.static_value + Plain.Beside.static_value"
+            + " + (Json_Module.Json.parse \"[1]\" . to_text)",
+        "plainbeside[1]");
+  }
+
+  @Test
+  public void aQualifiedPathReachesTheModuleHiddenByAnExportedType() throws IOException {
+    assertResult(
+        EXPORTED,
         "local.Proj.Mod.Mod.static_value + local.Proj.Mod.Other.static_value"
             + " + local.Proj.Mod.Sub.in_sub + (local.Proj.Mod.Mod.Value \"!\" . text)"
             + " + local.Proj.Mod.static_value",
         "staticothersub!static");
+  }
+
+  @Test
+  public void aQualifiedPathReachesATypeWithoutConstructorsHiddenByItsExport() throws IOException {
+    assertResult(
+        """
+        import project.Plain.Plain
+        export project.Plain.Plain\
+        """,
+        "local.Proj.Plain.Plain.static_value + local.Proj.Plain.Beside.static_value",
+        "plainbeside");
+  }
+
+  @Test
+  public void aHiddenModuleIsReachedThroughItsTypeHeldAsAValue() throws IOException {
+    assertResult(EXPORTED, "(held -> held.Other.static_value) local.Proj.Mod", "other");
+  }
+
+  @Test
+  public void anExtensionMethodOfAThirdModuleNamedLikeASiblingIsCalled() throws IOException {
+    assertResult(
+        TYPE + "\nimport project.Ext",
+        "Mod.Other",
+        "ext",
+        module("Ext", "from project.Mod import Mod\n\nMod.Other = \"ext\"\n"));
   }
 
   @Test
@@ -80,7 +122,145 @@ public class SameNamedTypeTest {
         TYPE,
         "Mod.Sub.in_sub",
         "`Mod` is the type here, and `Sub` is not part of it."
-            + " Import it with `import local.Proj.Mod.Sub`");
+            + " Import the module with `import local.Proj.Mod.Sub`");
+  }
+
+  @Test
+  public void anAliasOfTheTypeIsNamedAsItWasWritten() throws IOException {
+    assertCompileError(
+        "import project.Mod.Mod as Bar",
+        "Bar.Mod.static_value",
+        "`Bar` is already the type here: write `Bar`, not `Bar.Mod`");
+  }
+
+  @Test
+  public void aSiblingThroughTheTypeReadFromItsModuleDoesNotCompile() throws IOException {
+    assertCompileError(
+        MODULE,
+        "Mod.Mod.Other.static_value",
+        "`Mod.Mod` is the type here, and `Other` is not part of it");
+    assertCompileError(
+        MODULE,
+        "Mod.Mod.Mod.static_value",
+        "`Mod.Mod` is already the type here: write `Mod.Mod`, not `Mod.Mod.Mod`");
+  }
+
+  @Test
+  public void aSiblingThroughTheTypeAtTheEndOfAFullNameDoesNotCompile() throws IOException {
+    assertCompileError(
+        MODULE, "local.Proj.Mod.Mod.Other.static_value", "`Other` is not part of it");
+  }
+
+  @Test
+  public void aSiblingThroughAnExportUnderAnotherNameDoesNotCompile() throws IOException {
+    var renaming = module("Ren", "export project.Mod.Mod as Foo\n");
+    assertResult("import project.Ren", "Ren.Foo.static_value", "static", renaming);
+    assertCompileError(
+        "import project.Ren",
+        "Ren.Foo.Other.static_value",
+        "`Ren.Foo` is the type here, and `Other` is not part of it",
+        renaming);
+    assertCompileError(
+        "import project.Ren",
+        "local.Proj.Ren.Foo.Other.static_value",
+        "`Other` is not part of it",
+        renaming);
+  }
+
+  @Test
+  public void aSiblingThroughAnExportFromADeeperModuleDoesNotCompile() throws IOException {
+    var exporting = module("Pkg", "export project.Pkg.Sub.Thing.Thing\n");
+    var deeper =
+        module(
+            "Pkg.Sub.Thing",
+            """
+            type Thing
+                sv = "thing"
+
+            type Buddy
+                sv = "buddy"
+            """);
+    assertResult("import project.Pkg", "local.Proj.Pkg.Thing.sv", "thing", exporting, deeper);
+    assertCompileError(
+        "import project.Pkg",
+        "local.Proj.Pkg.Thing.Buddy.sv",
+        "`Buddy` is not part of it",
+        exporting,
+        deeper);
+  }
+
+  @Test
+  public void aSiblingTypeUsedInsideItsModuleIsWrittenByName() throws IOException {
+    assertCompileError(
+        "import project.Inside",
+        "Inside.ask",
+        "`Inside` is the type here, and `Beside_Inside` is not part of it."
+            + " Write `Beside_Inside`, which this module defines",
+        module(
+            "Inside",
+            """
+            type Inside
+                Value x
+
+            type Beside_Inside
+                Value x
+
+            ask = Inside.Beside_Inside
+            """));
+  }
+
+  @Test
+  public void aModuleMethodAskedOfTheTypeNamesItsImport() throws IOException {
+    assertNotFound(
+        TYPE,
+        "Mod.module_fn",
+        "`module_fn` is a method of the module: import it with"
+            + " `from local.Proj.Mod import module_fn`.");
+  }
+
+  /** A module that names another by its full name does not depend on it in its compiled form. */
+  @Test
+  public void aSiblingRemovedAfterACompileIsAnOrdinaryError() throws IOException {
+    // Not `Mod`: its export over a submodule warns, and that warning cannot be cached.
+    var user = module("User", "read = local.Proj.Plain.Beside.static_value\n");
+    var imports = "import project.Plain.Plain\nexport project.Plain.Plain\nimport project.User";
+    var projDir = project(imports, "User.read", user);
+    var plainSource = projDir.resolve("src").resolve("Plain.enso");
+    try (var ctx = cachingContext(projDir)) {
+      ctx.topScope().compile(true);
+    }
+    assertEquals("beside", runCached(projDir));
+
+    var beside = "type Beside\n    static_value = \"beside\"\n";
+    var source = Files.readString(plainSource);
+    assertThat(source, containsString(beside));
+    Files.writeString(plainSource, source.replace(beside, ""));
+    try {
+      runCached(projDir);
+      fail("`Beside` is no longer there");
+    } catch (PolyglotException e) {
+      assertThat(
+          e.getMessage(), containsString("Method `Beside` of type Plain could not be found."));
+    }
+  }
+
+  private static ContextUtils cachingContext(Path projDir) {
+    return ContextUtils.newBuilder()
+        .withModifiedContext(
+            bldr ->
+                bldr.option(RuntimeOptions.PROJECT_ROOT, projDir.toAbsolutePath().toString())
+                    .option(RuntimeOptions.DISABLE_IR_CACHES, "false")
+                    .option(RuntimeOptions.WAIT_FOR_PENDING_SERIALIZATION_JOBS, "true")
+                    .option(RuntimeOptions.STRICT_ERRORS, "true"))
+        .build();
+  }
+
+  private static String runCached(Path projDir) {
+    try (var ctx = cachingContext(projDir)) {
+      var main = projDir.resolve("src").resolve("Main.enso").toFile();
+      var module = new PolyglotContext(ctx.context()).evalModule(main);
+      return module.getMethod(module.getAssociatedType(), "main").get().execute().asString();
+    }
   }
 
   @Test
@@ -96,8 +276,9 @@ public class SameNamedTypeTest {
     assertNotFound(MODULE, "Mod.static_value", "`Mod` is the module here; the type is `Mod.Mod`.");
   }
 
-  private Path project(String imports, String expression) throws IOException {
-    var modules =
+  private Path project(String imports, String expression, SourceModule... more) throws IOException {
+    var modules = new HashSet<SourceModule>(Set.of(more));
+    modules.addAll(
         Set.of(
             module(
                 "Mod",
@@ -113,6 +294,15 @@ public class SameNamedTypeTest {
                 """),
             module("Mod.Sub", "in_sub = \"sub\"\n"),
             module(
+                "Plain",
+                """
+                type Plain
+                    static_value = "plain"
+
+                type Beside
+                    static_value = "beside"
+                """),
+            module(
                 "Same",
                 """
                 type Same
@@ -126,7 +316,7 @@ public class SameNamedTypeTest {
 
                 main = %s
                 """
-                    .formatted(imports, expression)));
+                    .formatted(imports, expression))));
     var projDir = tempFolder.newFolder().toPath();
     ProjectUtils.createProject("Proj", modules, projDir);
     return projDir;
@@ -136,9 +326,10 @@ public class SameNamedTypeTest {
     return new SourceModule(QualifiedName.fromString(name), code);
   }
 
-  private void assertResult(String imports, String expression, String expected) throws IOException {
+  private void assertResult(
+      String imports, String expression, String expected, SourceModule... more) throws IOException {
     ProjectUtils.testProjectRun(
-        project(imports, expression), res -> assertEquals(expected, res.asString()));
+        project(imports, expression, more), res -> assertEquals(expected, res.asString()));
   }
 
   private void assertNotFound(String imports, String expression, String hint) throws IOException {
@@ -151,9 +342,9 @@ public class SameNamedTypeTest {
         project(imports, code), res -> assertThat(res.asString(), containsString(hint)));
   }
 
-  private void assertCompileError(String imports, String expression, String message)
-      throws IOException {
-    var projDir = project(imports, expression);
+  private void assertCompileError(
+      String imports, String expression, String message, SourceModule... more) throws IOException {
+    var projDir = project(imports, expression, more);
     try (var ctx =
         ContextUtils.newBuilder()
             .withModifiedContext(

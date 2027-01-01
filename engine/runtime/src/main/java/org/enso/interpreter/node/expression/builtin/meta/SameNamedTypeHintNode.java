@@ -60,6 +60,16 @@ public class SameNamedTypeHintNode extends Node {
     if (scope.getType(name, true) != null) {
       return notModule + "import `" + name + "` from `" + moduleName + "`.";
     }
+    if (scope.getMethodForType(moduleType, name) != null) {
+      return notModule
+          + "`"
+          + name
+          + "` is a method of the module: import it with `from "
+          + moduleName
+          + " import "
+          + name
+          + "`.";
+    }
     var submodule = moduleName.createChild(name).toString();
     if (ctx.getTopScope().getModule(submodule).isPresent()) {
       return notModule + "import the module `" + submodule + "`.";

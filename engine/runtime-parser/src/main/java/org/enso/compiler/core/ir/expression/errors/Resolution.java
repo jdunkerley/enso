@@ -206,31 +206,25 @@ public final class Resolution extends ResolutionErrorGen {
    * {@code T.name} where the type {@code T} is named like its module, and {@code name} is held by
    * that module and is no part of the type.
    *
-   * @param type the name of the type
-   * @param importStatement the import that brings {@code name} in
+   * @param written the type as the source wrote it
+   * @param advice what to do to reach {@code name}, or {@code null} where it is the type itself
    */
-  public record OnlyInModule(String type, String importStatement) implements Reason {
+  public record OnlyInModule(String written, Option<String> advice) implements Reason {
     @Override
     public String explain(Name originalName) {
       var name = originalName.name();
-      if (name.equals(type)) {
-        return "`"
+      var type = "`" + written + "`";
+      if (advice.isEmpty()) {
+        return type
+            + " is already the type here: write "
             + type
-            + "` is already the type here: write `"
-            + type
-            + "`, not `"
-            + type
+            + ", not `"
+            + written
             + "."
-            + type
+            + name
             + "`";
       }
-      return "`"
-          + type
-          + "` is the type here, and `"
-          + name
-          + "` is not part of it. Import it with `"
-          + importStatement
-          + "`";
+      return type + " is the type here, and `" + name + "` is not part of it. " + advice.get();
     }
   }
 

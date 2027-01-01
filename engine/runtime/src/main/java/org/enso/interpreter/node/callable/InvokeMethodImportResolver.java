@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.phase.ImportResolverAlgorithm;
 import org.enso.editions.LibraryName;
 import org.enso.interpreter.runtime.EnsoContext;
@@ -13,6 +14,7 @@ import org.enso.interpreter.runtime.callable.function.Function;
 import org.enso.interpreter.runtime.data.EnsoObject;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.atom.AtomConstructor;
+import scala.jdk.javaapi.CollectionConverters;
 
 final class InvokeMethodImportResolver
     extends ImportResolverAlgorithm<
@@ -95,7 +97,9 @@ final class InvokeMethodImportResolver
 
   @Override
   protected List<Type> definedEntities(java.util.List<String> parts, UnresolvedSymbol symbol) {
-    return module.getScope().getAllTypes(symbol.getName());
+    // The types the module defines, and not the module's own type, which has its name too.
+    var type = module.getScope().getType(symbol.getName(), true);
+    return type == null ? Collections.emptyList() : List.of(type);
   }
 
   @Override
@@ -175,12 +179,44 @@ final class InvokeMethodImportResolver
     return null;
   }
 
+  /**
+   * Whether the type is exported under the full name of its module, which hides that module: {@code
+   * Lib.Mod} is then the type, and what follows it in a full name is looked up here.
+   */
+  private static boolean hidesItsModule(Type type, EnsoContext ctx) {
+    var moduleName = type.getDefinitionScope().getModule().getName();
+    var parent = moduleName.getParent();
+    if (!moduleName.item().equals(type.getName()) || parent.isEmpty()) {
+      return false;
+    }
+    var path = parent.get();
+    // A path of a namespace and a name is a library, whose exports are those of its `Main`.
+    var exporterName = path.path().size() == 1 ? path.createChild("Main") : path;
+    var exporter = ctx.getTopScope().getModule(exporterName.toString());
+    if (exporter.isEmpty()) {
+      return false;
+    }
+    var bindings = exporter.get().asCompilerModule().getBindingsMap();
+    if (bindings == null) {
+      return false;
+    }
+    var exported = bindings.resolveExportedName(type.getName());
+    if (exported.isLeft()) {
+      return false;
+    }
+    return CollectionConverters.asJava(exported.toOption().get()).stream()
+        .anyMatch(
+            name ->
+                name instanceof BindingsMap.ResolvedType resolved
+                    && resolved.module().getName().equals(moduleName));
+  }
+
   @CompilerDirectives.TruffleBoundary
   static Object tryResolve(Type t, UnresolvedSymbol symbol, EnsoContext ctx) {
-    // Only a module's own type reaches what the module holds. See Note [A Type Named Like Its
-    // Module
-    // Is Only The Type] in GlobalNames.
-    if (t != t.getDefinitionScope().getAssociatedType()) {
+    // A module's own type reaches what the module holds, and a type that hides its module does for
+    // the sake of full names. See Note [A Type Named Like Its Module Is Only The Type] in
+    // GlobalNames.
+    if (t != t.getDefinitionScope().getAssociatedType() && !hidesItsModule(t, ctx)) {
       return null;
     }
     var scope = t.getDefinitionScope();
