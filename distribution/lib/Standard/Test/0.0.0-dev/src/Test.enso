@@ -13,7 +13,7 @@ polyglot java import java.lang.Thread
 ## Contains only static methods
 type Test
     ## Construct a Test Suite object
-    build : (Suite_Builder -> Any) -> Suite
+    build : ((suite_builder : Suite_Builder) -> Any) -> Suite
     build fn =
         b = Builder.new
         fn (Suite_Builder.Impl b)

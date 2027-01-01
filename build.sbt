@@ -2966,9 +2966,20 @@ lazy val `runtime-integration-tests` =
           )
         )
         val runtimeModName = (`runtime` / javaModuleName).value
+        val instrumentModName =
+          (`runtime-instrument-common` / javaModuleName).value
         val exports = Map(
-          (`runtime-instrument-common` / javaModuleName).value + "/org.enso.interpreter.instrument.job" -> Seq(
-            (`runtime` / javaModuleName).value
+          // to ALL-UNNAMED for the delayed commands of the tests (Note [Delays
+          // That A Test Asks For] in HandlerFactoryMock)
+          instrumentModName + "/org.enso.interpreter.instrument.job" -> Seq(
+            (`runtime` / javaModuleName).value,
+            "ALL-UNNAMED"
+          ),
+          instrumentModName + "/org.enso.interpreter.instrument.command" -> Seq(
+            "ALL-UNNAMED"
+          ),
+          instrumentModName + "/org.enso.interpreter.instrument.execution" -> Seq(
+            "ALL-UNNAMED"
           ),
           (`runtime` / javaModuleName).value + "/org.enso.compiler.test" -> Seq(
             "ALL-UNNAMED"
@@ -2987,6 +2998,7 @@ lazy val `runtime-integration-tests` =
     .dependsOn(`logging-service-logback` % "test->test")
     .dependsOn(`logging-utils` % Test)
     .dependsOn(`runtime`)
+    .dependsOn(`runtime-instrument-common` % "test->test")
     .dependsOn(`runtime-test-instruments`)
     .dependsOn(`runtime-utils` % "test->compile")
     .dependsOn(`test-utils`)
@@ -3186,8 +3198,7 @@ lazy val `runtime-parser` =
         "org.scalatest"   %% "scalatest"               % scalatestVersion   % Test,
         "org.netbeans.api" % "org-openide-util-lookup" % netbeansApiVersion % "provided"
       ),
-      Compile / moduleDependencies ++= Seq(
-      ),
+      Compile / moduleDependencies ++= slf4jApi,
       // Java compiler is not able to correctly find all the annotation processors, because
       // one of them is on module-path. To overcome this, we explicitly list all of them here.
       Compile / javacOptions ++= {
@@ -5269,6 +5280,9 @@ lazy val `std-database-test-suite` = project
   .settings(
     frgaalJavaCompilerSetting,
     autoScalaLibrary := false,
+    libraryDependencies ++= Seq(
+      "org.graalvm.polyglot" % "polyglot" % graalMavenPackagesVersion % "provided"
+    ),
     Compile / packageBin / artifactPath :=
       `database-test-suite-polyglot-root` / "std-database-test-suite.jar",
     clean := Def.task {

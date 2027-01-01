@@ -3,26 +3,33 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { expect, test } from 'vitest'
 import { expandColumnPickers, expandPicker, prettyText, SchemaCache } from '../columnPickers'
+import type {
+  Choice,
+  ColumnNamePicker,
+  ColumnNamesPicker,
+  WidgetColumns,
+  WidgetConfiguration,
+} from '../configuration'
 
-const cols = {
+const cols: WidgetColumns = {
   names: ['A', 'B C', 'D "E"', 'F.G/H\\I'],
   kinds: ['Numeric', 'Textual', 'Other', 'Date_Only'],
   type_names: ['Integer', 'Char', 'Mixed', 'Date'],
-} as const
-const opt = (label: string, value: string, parameters: unknown[] = []) => ({
+}
+const opt = (label: string, value: string, parameters: Choice['parameters'] = []) => ({
   label,
   value,
   parameters,
 })
-const base = { kinds: [], from: null } as const
-const name = {
+const base: Pick<ColumnNamesPicker, 'kinds' | 'from'> = { kinds: [], from: null }
+const name: ColumnNamePicker = {
   kind: 'Column_Name',
   ...base,
   expression: false,
   reference: false,
   extra: [],
   columns_first: false,
-} as const
+}
 
 test("prettyText matches Enso's Text.pretty", () => {
   expect(prettyText('A')).toBe("'A'")
@@ -46,11 +53,11 @@ test('Column_Name: one option per column, values pretty, each with its type', ()
 })
 
 test("a column's type is shown beside every kind of picker's option, never in its value", () => {
-  const types = {
+  const types: WidgetColumns = {
     names: ['A', 'B'],
     kinds: ['Numeric', 'Numeric'],
     type_names: ['Decimal (38, 10)', ''],
-  } as const
+  }
   const details = (config: unknown) =>
     (config as { values: { detail?: string }[] }).values.map((v) => v.detail)
   const ref = expandPicker({ ...name, reference: true }, types)
@@ -132,11 +139,11 @@ test('Column_Names with regex and by-type options', () => {
 })
 
 test('Column_Vector and Order_By', () => {
-  const two = {
+  const two: WidgetColumns = {
     names: ['A', 'B'],
     kinds: ['Numeric', 'Numeric'],
     type_names: ['', ''],
-  } as const
+  }
   expect(expandPicker({ kind: 'Column_Vector', ...base }, two)).toMatchObject({
     kind: 'Vector_Editor',
     item_default: "'A'",
@@ -190,7 +197,7 @@ test('references at any depth, each from its own source', () => {
       ],
     },
   } as const
-  const right = { names: ['X'], kinds: ['Numeric'], type_names: [''] } as const
+  const right: WidgetColumns = { names: ['X'], kinds: ['Numeric'], type_names: [''] }
   const expanded = expandColumnPickers(join as never, { '': cols, right })
   const params = (expanded as any).item_editor.values[0].parameters
   expect(params[0][1].values).toHaveLength(4)
@@ -203,7 +210,7 @@ test('references at any depth, each from its own source', () => {
 test('the same schema hits the cache; a different one does not', () => {
   const cache = new SchemaCache()
   let computed = 0
-  const compute = () => (computed++, { kind: 'Text_Input' }) as const
+  const compute = (): WidgetConfiguration => (computed++, { kind: 'Text_Input' })
   cache.get('s1', 'p', compute)
   cache.get('s1', 'p', compute)
   cache.get('s2', 'p', compute)
@@ -231,8 +238,11 @@ test('a picker nested in another picker, naming another source, follows that sou
     ...name,
     extra: [opt('Other', '..Other', [['column', { ...name, from: 'right' }]])],
   } as const
-  const right = (names: string[]) =>
-    ({ names, kinds: names.map(() => 'Textual'), type_names: names.map(() => 'Char') }) as const
+  const right = (names: string[]): WidgetColumns => ({
+    names,
+    kinds: names.map(() => 'Textual'),
+    type_names: names.map(() => 'Char'),
+  })
   const nestedValues = (expanded: unknown) =>
     (expanded as any).values
       .find((choice: { label: string }) => choice.label === 'Other')
@@ -281,7 +291,7 @@ test("prettyText escapes exactly what Enso's Core_Text_Utils.prettyPrint does", 
 test('the least recently used schema is dropped', () => {
   const cache = new SchemaCache(2)
   let computed = 0
-  const compute = () => (computed++, { kind: 'Text_Input' }) as const
+  const compute = (): WidgetConfiguration => (computed++, { kind: 'Text_Input' })
   cache.get('s1', 'p', compute)
   cache.get('s2', 'p', compute)
   cache.get('s1', 'p', compute) // s1 is now the most recent

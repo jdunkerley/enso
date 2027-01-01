@@ -424,6 +424,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedType = suggestionEntry<SuggestionKind.Type>({
     kind: SuggestionKind.Type,
@@ -445,6 +446,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedCon = suggestionEntry<SuggestionKind.Constructor>({
     kind: SuggestionKind.Constructor,
@@ -467,6 +469,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedMethod = suggestionEntry<SuggestionKind.Method>({
     kind: SuggestionKind.Method,
@@ -490,6 +493,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedStaticMethod = suggestionEntry<SuggestionKind.Method>({
     kind: SuggestionKind.Method,
@@ -513,6 +517,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedFunction = suggestionEntry<SuggestionKind.Function>({
     kind: SuggestionKind.Function,
@@ -533,6 +538,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedLocal = suggestionEntry<SuggestionKind.Local>({
     kind: SuggestionKind.Local,
@@ -552,6 +558,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
   expectedLocalStaticMethod = suggestionEntry<SuggestionKind.Method>({
     kind: SuggestionKind.Method,
@@ -584,6 +591,7 @@ class Fixture {
     macroFor: [],
     suggestedRank: undefined,
     fromCatalogue: false,
+    argumentDisplay: new Map(),
   })
 
   addUpdatesForExpected(): lsTypes.SuggestionsDatabaseUpdate[] {

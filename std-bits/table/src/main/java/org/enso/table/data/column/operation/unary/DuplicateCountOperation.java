@@ -1,6 +1,7 @@
 package org.enso.table.data.column.operation.unary;
 
 import java.util.HashMap;
+import org.enso.base.polyglot.NumericConverter;
 import org.enso.table.data.column.operation.StorageIterators;
 import org.enso.table.data.column.operation.UnaryOperation;
 import org.enso.table.data.column.storage.ColumnStorage;
@@ -34,8 +35,10 @@ public final class DuplicateCountOperation implements UnaryOperation {
         storage,
         IntegerType.INT_64.makeBuilder(storage.getSize(), problemAggregator),
         (builder, index, value) -> {
-          long current = counts.getOrDefault(value, 0L);
-          counts.put(value, current + 1);
+          Object number = NumericConverter.canonical(value);
+          Object key = number == null ? value : number;
+          long current = counts.getOrDefault(key, 0L);
+          counts.put(key, current + 1);
           builder.append(current);
         });
   }

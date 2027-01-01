@@ -865,25 +865,25 @@ bool_or = Base_Generator.lift_unary_op "BOOL_OR" arg->
    private: true
    ---
 floating_point_div = Base_Generator.lift_binary_op "/" x-> y->
-    SQL_Builder.code "CAST(" ++ x ++ " AS float) / CAST(" ++ y ++ " AS float)"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS float) / CAST(" ++ y ++ " AS float))"
 
 ## ---
    private: true
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
-    x ++ " % " ++ y
+    (x ++ " % " ++ y).paren
 
 ## ---
    private: true
    ---
 decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
-    x ++ " / " ++ y
+    (x ++ " / " ++ y).paren
 
 ## ---
    private: true
    ---
 decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
-    x ++ " % " ++ y
+    (x ++ " % " ++ y).paren
 
 ## ---
    private: true

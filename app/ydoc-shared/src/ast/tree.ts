@@ -224,8 +224,9 @@ export interface CachedSize {
 export const MAX_CACHED_SIDE = 20000
 
 /**
- * Where a node was before a neighbour's size change pushed it, and what is pushing it. See
- * `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
+ * Where a node was before a neighbour's size change pushed it, and what is pushing it. Only older
+ * versions write it (`docs/superpowers/specs/2026-11-13-node-displacement-design.md`): it is read to
+ * find the homes of the nodes of such a file (`solveSavedPicture`), and removed when they are saved.
  */
 export interface NodeDisplacementMetadata {
   /** The node's position before the first push. */

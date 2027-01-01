@@ -38,11 +38,14 @@ class RuntimeCallSampleTest
     *                   interrupt a running execution only when they do not
     * @param parallelism how many regular jobs run at once; the language
     *                    server allows one per processor
+    * @param delayed whether edits and attaches are held up (Note [Delays That A
+    *                Test Asks For] in HandlerFactoryMock)
     */
   class TestContext(
     packageName: String,
     sequential: Boolean = true,
-    parallelism: Int    = 1
+    parallelism: Int    = 1,
+    delayed: Boolean    = false
   ) extends InstrumentTestContext(packageName) {
 
     val out: ByteArrayOutputStream    = new ByteArrayOutputStream()
@@ -61,6 +64,10 @@ class RuntimeCallSampleTest
         .option(
           RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION,
           sequential.toString
+        )
+        .option(
+          RuntimeOptions.INTERPRETER_RANDOM_DELAYED_COMMAND_EXECUTION,
+          delayed.toString
         )
         .option(RuntimeOptions.JOB_PARALLELISM, parallelism.toString)
         .option(RuntimeOptions.ENABLE_PROJECT_SUGGESTIONS, "false")
@@ -82,8 +89,12 @@ class RuntimeCallSampleTest
 
   override protected def beforeEach(): Unit = startContext(sequential = true)
 
-  private def startContext(sequential: Boolean, parallelism: Int = 1): Unit = {
-    context = new TestContext("Test", sequential, parallelism)
+  private def startContext(
+    sequential: Boolean,
+    parallelism: Int = 1,
+    delayed: Boolean = false
+  ): Unit = {
+    context = new TestContext("Test", sequential, parallelism, delayed)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -5641,6 +5652,22 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Runs `send` and waits until the attach it sends has decided whether it
+    * asks for a run.
+    */
+  private def awaitAttachDecides(send: => Unit): Unit = {
+    val decided = new java.util.concurrent.CountDownLatch(1)
+    observing(jobEngineLogger) { message =>
+      if (
+        message.startsWith("Job UpsertVisualizationJob") &&
+        message.contains(" finished in ")
+      ) decided.countDown()
+    } {
+      send
+      decided.await(30, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
   /** Waits until an attach waits for a compilation to let go of the lock. */
   private def awaitAttachWaitsForCompilation(): Unit = {
     def isWaiting: Boolean =
@@ -5880,6 +5907,260 @@ class RuntimeCallSampleTest
     executionsIn(edited ++ rest) shouldEqual 1
   }
 
+  /** The ids of a program after a text is put into it: what holds the text
+    * grows, what follows it moves.
+    */
+  private def idMapAfter(
+    program: Program,
+    at: Int,
+    text: String,
+    added: (model.Span, UUID)*
+  ): model.IdMap =
+    model.IdMap(
+      program.spans.map { case (span, id) =>
+        model.Span(
+          if (span.start >= at) span.start + text.length else span.start,
+          if (span.end > at) span.end + text.length else span.end
+        ) -> id
+      }.toVector ++ added
+    )
+
+  /** Sends an executed edit that adds the binding `node1` to a lambda's body,
+    * and the id map after it.
+    *
+    * @param before the expression that follows the binding
+    * @param expression what is bound
+    * @return the id of `expression`, and the id map
+    */
+  private def addToBody(
+    program: Program,
+    before: String,
+    expression: String
+  ): (UUID, model.IdMap) = {
+    val line    = s"node1 = $expression\n        "
+    val at      = program.code.indexOf(before)
+    val addedId = UUID.randomUUID()
+    val start   = at + "node1 = ".length
+    val idMap = idMapAfter(
+      program,
+      at,
+      line,
+      model.Span(start, start + expression.length) -> addedId
+    )
+    val position = program.position(before)
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(position, position), line)),
+          execute = true,
+          idMap   = Some(idMap)
+        )
+      )
+    )
+    (addedId, idMap)
+  }
+
+  /** Holds an ordinary run in `pause`, sends an attach while it is held, and
+    * lets the run go on once the attach has found the module taken and has
+    * decided whether it asks for a run.
+    *
+    * @return the visualization, and what was received until it had an outcome
+    *         and then nothing came for two seconds
+    */
+  private def duringRun(contextId: UUID, program: Program)(
+    attach: => UUID
+  ): (UUID, List[Api.Response]) =
+    withLatches("cs-pause") { latches =>
+      context.out.reset()
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(
+              Api.InvalidatedExpressions.Expressions(
+                Vector(program.id("pause")),
+                "test"
+              )
+            ),
+            None,
+            Seq()
+          )
+        )
+      )
+      awaitOutput("pause")
+      var attached: UUID = null
+      awaitAttachDecides {
+        awaitAttachesFindCompilationLockTaken(1) { attached = attach }
+      }
+      latches("cs-pause").countDown()
+      val received = ListBuffer[Api.Response]()
+      drainWithOutcomes(contextId, received, attached)
+      (attached, received.toList)
+    }
+
+  // Note [Every Attach Ends In An Outcome Or A Run] in CallSamplesOfRun: the
+  // compilation of the edit waits for the run, and the attach does not. With
+  // delays the edit, which is the first, is taken up after the attach.
+  for {
+    (parallelism, delayed) <- Seq((1, false), (8, false), (1, true))
+    isSampled              <- Seq(true, false)
+  } {
+    val frames = if (isSampled) "with" else "without"
+    val late   = if (delayed) ", the edit is held up" else ""
+    it should s"run once for an edit made during a run and a visualization of what it adds ($parallelism jobs at once, $frames a frame$late)" in {
+      context.close()
+      startContext(
+        sequential  = false,
+        parallelism = parallelism,
+        delayed     = delayed
+      )
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      if (isSampled) {
+        sendCallSamples(contextId, program.id("lambda") -> 2)
+        receiveExecution(contextId)
+        furtherRuns(contextId)
+      }
+      val (attached, received) = duringRun(contextId, program) {
+        if (isSampled)
+          sendAttach(
+            contextId,
+            addToBody(program, "gross + 1", "gross.to_text")._1,
+            "x -> x.to_text"
+          )
+        else {
+          editFile(
+            program.position("rate = 2", 7),
+            program.position("rate = 2", 8),
+            "3"
+          )
+          sendAttach(contextId, program.id("rate"), "x -> x.to_text")
+        }
+      }
+      visualizationTexts(received, attached).last shouldEqual
+      (if (isSampled) "16" else "3")
+      // the run that was going, and the one of the edit
+      executionsIn(received) shouldEqual 2
+    }
+  }
+
+  // Note [An Attach Counts On The Run Of A Pending Edit] in CallSamplesOfRun:
+  // the compilation has taken the edit, so the attach asks for a run
+  it should "run once for an edit and a visualization attached while it is compiled" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+
+    val metadataHeld     = new java.util.concurrent.CountDownLatch(1)
+    val metadataReleased = new java.util.concurrent.CountDownLatch(1)
+    val attachAsks       = new java.util.concurrent.CountDownLatch(1)
+    val received         = ListBuffer[Api.Response]()
+    var attached: UUID   = null
+    try withCompilationHeld() { (awaitHeld, release) =>
+      val (_, idMap) = addToBody(program, "gross + 1", "gross.to_text")
+      awaitHeld()
+      observing(jobEngineLogger) { message =>
+        if (message.startsWith("Submitting job: ExecuteJob"))
+          attachAsks.countDown()
+      } {
+        attached = sendAttach(contextId, program.id("rate"), "x -> x.to_text")
+        attachAsks.await(
+          30,
+          java.util.concurrent.TimeUnit.SECONDS
+        ) shouldBe true
+      }
+      // the nodes' metadata, as the IDE writes it after the edit, keeps the
+      // thread of the edits busy until the run of the attach is over
+      observing("org.enso.interpreter.instrument.command.Command") { message =>
+        if (
+          message.startsWith("Executing command synchronously: EditFileCmd")
+        ) {
+          metadataHeld.countDown()
+          metadataReleased.await(60, java.util.concurrent.TimeUnit.SECONDS)
+          ()
+        }
+      } {
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              context.pkg.mainFile,
+              Seq(),
+              execute = false,
+              idMap   = Some(idMap)
+            )
+          )
+        )
+        metadataHeld.await(
+          30,
+          java.util.concurrent.TimeUnit.SECONDS
+        ) shouldBe true
+        release()
+        receiveUntil(received)(executionsIn(received.toList) > 0)
+        metadataReleased.countDown()
+      }
+      drainWithOutcomes(contextId, received, attached)
+    } finally metadataReleased.countDown()
+    visualizationTexts(received.toList, attached) shouldEqual Seq("2")
+    executionsIn(received.toList) shouldEqual 1
+  }
+
+  // Note [A Comment Runs Nothing] in EditFileCmd: this edit brings no run. The
+  // run that is going has passed the expression, and its value is not cached
+  it should "run for a visualization attached while a comment waits to be compiled" in {
+    context.close()
+    startContext(sequential = false)
+    val program = new Program(
+      """    rate = (1 + 1) * 3
+        |    pause = await_latch rate
+        |    rate
+        |""".stripMargin,
+      Seq(
+        ("rate", "rate = (1 + 1) * 3", "(1 + 1) * 3"),
+        ("sum", "1 + 1", "1 + 1"),
+        ("pause", "pause = await_latch rate", "await_latch rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    val (attached, received) = duringRun(contextId, program) {
+      val at      = program.code.indexOf("    rate = ")
+      val comment = "    # a comment\n"
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            context.pkg.mainFile,
+            Seq(
+              model.TextEdit(
+                model.Range(
+                  program.position("    rate = "),
+                  program.position("    rate = ")
+                ),
+                comment
+              )
+            ),
+            execute = true,
+            idMap   = Some(idMapAfter(program, at, comment))
+          )
+        )
+      )
+      sendAttach(contextId, program.id("sum"), "x -> x.to_text")
+    }
+    visualizationTexts(received, attached) shouldEqual Seq("2")
+    executionsIn(received) shouldEqual 2
+  }
+
   // the language server lets as many jobs run at once as there are processors
   for {
     shape       <- Seq("map", "fold")
@@ -5896,39 +6177,10 @@ class RuntimeCallSampleTest
       receiveExecution(contextId)
       furtherRuns(contextId)
 
-      val before  = if (shape == "map") "gross + 1" else "step * 2"
-      val source  = if (shape == "map") "gross" else "step"
-      val line    = s"node1 = $source.to_text\n        "
-      val at      = program.code.indexOf(before)
-      val addedId = UUID.randomUUID()
-      // the id map after the edit: what holds the new line grows, what follows
-      // it moves
-      val spans = program.spans.map { case (span, id) =>
-        val start =
-          if (span.start >= at) span.start + line.length else span.start
-        val end = if (span.end > at) span.end + line.length else span.end
-        model.Span(start, end) -> id
-      } :+ {
-        val start = at + "node1 = ".length
-        model.Span(start, start + s"$source.to_text".length) -> addedId
-      }
       withCompilationHeld() { (awaitHeld, release) =>
-        context.send(
-          Api.Request(
-            Api.EditFileNotification(
-              context.pkg.mainFile,
-              Seq(
-                model.TextEdit(
-                  model
-                    .Range(program.position(before), program.position(before)),
-                  line
-                )
-              ),
-              execute = true,
-              idMap   = Some(model.IdMap(spans.toVector))
-            )
-          )
-        )
+        val (addedId, idMap) =
+          if (shape == "map") addToBody(program, "gross + 1", "gross.to_text")
+          else addToBody(program, "step * 2", "step.to_text")
         awaitHeld()
         var attached: UUID = null
         awaitAttachesFindCompilationLockTaken(1) {
@@ -5942,7 +6194,7 @@ class RuntimeCallSampleTest
               context.pkg.mainFile,
               Seq(),
               execute = false,
-              idMap   = Some(model.IdMap(spans.toVector))
+              idMap   = Some(idMap)
             )
           )
         )
@@ -6154,6 +6406,43 @@ class RuntimeCallSampleTest
     drainWithOutcomes(contextId, received, vis)
     visualizationTexts(received.toList, vis) shouldEqual Seq("21")
     executionsIn(received.toList) shouldEqual 0
+  }
+
+  // the stored sample is not current any more, as its lambda has another text;
+  // no run was asked for, so the attach asks for one (#999)
+  it should "answer a body visualization after a comment in the lambda" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    val comment = "## why\n        "
+    val at      = program.code.indexOf("gross + 1")
+    val spans = program.spans.map { case (span, id) =>
+      def moved(offset: Int) =
+        if (offset > at) offset + comment.length else offset
+      val start =
+        if (span.start == at) at + comment.length else moved(span.start)
+      model.Span(start, moved(span.end)) -> id
+    }
+    val position = program.position("gross + 1")
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(position, position), comment)),
+          execute = true,
+          idMap   = Some(model.IdMap(spans.toVector))
+        )
+      )
+    )
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("17")
+    executionsIn(received.toList) shouldEqual 1
   }
 
   it should "answer a visualization of a body expression that only the metadata gave an id" in {

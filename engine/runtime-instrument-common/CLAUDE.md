@@ -11,6 +11,20 @@ caches and visualizations.
 - A request becomes a **command** (`command/*Cmd`), which runs synchronously or
   asynchronously and usually schedules one or more **jobs** (`job/*Job`) on the
   `JobControlPlane`.
+- An edit that changes only comments, documentation and blank lines is compiled
+  but not executed, and neither aborts nor invalidates anything (Note [A Comment
+  Runs Nothing] in `EditFileCmd`, #999). A new reason to run after an edit must
+  not rely on every edit asking for a run, and a command that changes a file's
+  code without asking for one has to say so (`FilePrograms.changedWithoutRun`).
+- Edits are handled one by one on a thread of their own, other commands on a
+  pool, so a command can overtake an edit. One whose run has effects must not:
+  it overrides `followsEdits` (Note [A Run With Effects Follows The Edits Before
+  It] in `CommandExecutionEngine`).
+- An attach or a modification of a visualization waits for the edits before it
+  (`countsOnEdits`), so that it counts on their run. The run of an edit is asked
+  for by its compile job, before that lets go of the compilation lock: asked for
+  any later, it can come beside an equal run that waited for the lock (Note [An
+  Attach Counts On The Run Of A Pending Edit] in `CallSamplesOfRun`).
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).

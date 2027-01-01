@@ -62,7 +62,11 @@ describe('loading', () => {
   })
 
   test("version 1: the user's dashboard bindings, unchanged", () => {
-    const saved = { ...VERSION_1_DEFAULTS, rename: ['Mod+Shift+R', 'F2'], duplicate: [] }
+    const saved: Saved = {
+      ...VERSION_1_DEFAULTS,
+      rename: ['Mod+Shift+R', 'F2'],
+      duplicate: [],
+    }
     const store = create(fakeStorage(saved))
     expect(store.dashboard.metadata.rename.bindings).toEqual(['Mod+Shift+R', 'F2'])
     expect(store.dashboard.metadata.duplicate.bindings).toEqual([])
@@ -168,7 +172,7 @@ describe('saving', () => {
     const storage = fakeStorage()
     const store = createInputBindingsStore({
       get: storage.get,
-      set: (key, value) => {
+      set: (key: string, value: Saved) => {
         saves += 1
         storage.set(key, value)
       },

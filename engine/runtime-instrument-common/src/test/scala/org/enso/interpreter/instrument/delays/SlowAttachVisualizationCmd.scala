@@ -1,9 +1,7 @@
-package org.enso.interpreter.instrument.command
+package org.enso.interpreter.instrument.delays
 
-import org.enso.interpreter.instrument.job.{
-  SlowUpsertVisualizationJob,
-  UpsertVisualizationJob
-}
+import org.enso.interpreter.instrument.command.AttachVisualizationCmd
+import org.enso.interpreter.instrument.job.UpsertVisualizationJob
 import org.enso.polyglot.runtime.Runtime.Api
 
 class SlowAttachVisualizationCmd(
@@ -18,8 +16,6 @@ class SlowAttachVisualizationCmd(
     expressionId: Api.ExpressionId,
     config: Api.VisualizationConfiguration
   ): UpsertVisualizationJob = {
-
-    logger.info("Delaying upsert for {}: {}", request.visualizationId, delay)
     new SlowUpsertVisualizationJob(
       maybeRequestId,
       visualizationId,
