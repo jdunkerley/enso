@@ -9,7 +9,8 @@ import {
   type HomesCtx,
   type HomesNode,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
-import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
+import { OLD_ROWS } from '$/providers/openedProjects/graph/__tests__/oldMethods'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/nodePlaces'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
@@ -43,14 +44,7 @@ function write(ctx: HomesCtx, from: string, to: string) {
   })
 }
 
-/** Saved by the old way with `b` in rows, 120 px high, and `n` pushed under it, to 152. */
-async function oldMethod() {
-  const before = await setup({ b: { x: 0, y: 0 }, n: { x: 0, y: 70 } }, { savesHomes: false })
-  await before.rows(true)
-  await wait()
-  expect(position(before, 'n')).toMatchObject({ y: 152 })
-  return before
-}
+const oldMethod = () => setup({}, { old: OLD_ROWS })
 /** Opened by a client, all measured, run and arrived. */
 async function opened(from: HomesCtx) {
   const ctx = setupHomes({}, { from: from.module.doc })
