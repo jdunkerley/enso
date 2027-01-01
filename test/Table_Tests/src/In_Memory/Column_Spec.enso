@@ -337,6 +337,25 @@ add_specs suite_builder =
                 mixed.at 2 . should_equal (Decimal.new 0)
                 check mixed [0]
 
+    suite_builder.group "Remainder of big integers" group_builder->
+        big = 10^30
+        group_builder.specify "gives a column what it gives a single value, for both signs" <|
+            dividends = [big, -big, big+1, 7, -7]
+            divisors = [3, -3, big-1, 1-big]
+            column = Column.from_vector "x" dividends
+            divisors.each divisor->
+                expected = dividends.map (% divisor)
+                (column % divisor).to_vector . should_equal expected
+                (column % (Column.from_vector "y" (Vector.fill dividends.length divisor))).to_vector . should_equal expected
+            (Column.from_vector "x" [7, -7] % (1-big)).to_vector . should_equal [7, -7]
+            (column % -3).to_vector . should_equal [1, -1, 2, 1, -1]
+
+        group_builder.specify "gives Nothing and a warning for a zero" <|
+            column = Column.from_vector "x" [big, -big]
+            [column % 0, column % (Column.from_vector "y" [0, 0])].each result->
+                result.to_vector . should_equal [Nothing, Nothing]
+                Problems.expect_only_warning Arithmetic_Error result . message . should_equal "Division by zero (at rows [0, 1])."
+
     suite_builder.group "Decimals with infinite numbers" group_builder->
         infinity = Number.positive_infinity
         decimals = Column.from_vector "x" [Decimal.new "1.5", Nothing, Decimal.new "-0.25"]

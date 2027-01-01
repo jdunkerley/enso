@@ -172,7 +172,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
             return null;
           }
 
-          return a.mod(b);
+          return a.remainder(b);
         }
 
         @Override
