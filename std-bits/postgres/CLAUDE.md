@@ -7,9 +7,9 @@ The Java of `Standard.Postgres`, built as `std-postgres.jar`, beside the
 ## `PostgresCopyInsert`
 
 The `BulkInsert` (`std-bits/database`) that `Postgres_Connection` gives to
-`JDBC_Connection.create`, so every upload to PostgreSQL runs
-`COPY … FROM STDIN` on the caller's connection and transaction. Redshift does not
-use it: it keeps the batched `INSERT` of `JDBCBatchInsert`.
+`JDBC_Connection.create`, so every upload to PostgreSQL runs `COPY … FROM STDIN`
+on the caller's connection and transaction. Redshift does not use it: it keeps
+the batched `INSERT` of `JDBCBatchInsert`.
 
 - **Text format, not CSV**: line breaks are escaped, so the server's `line N` is
   row N of the upload.

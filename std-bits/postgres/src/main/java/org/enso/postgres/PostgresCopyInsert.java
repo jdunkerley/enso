@@ -46,9 +46,7 @@ public final class PostgresCopyInsert implements BulkInsert {
   @Override
   public String statement(String insertTemplate, String tableName, String[] columnNames) {
     var columns =
-        Arrays.stream(columnNames)
-            .map(PostgresCopyInsert::quote)
-            .collect(Collectors.joining(", "));
+        Arrays.stream(columnNames).map(PostgresCopyInsert::quote).collect(Collectors.joining(", "));
     return "COPY " + quote(tableName) + " (" + columns + ") FROM STDIN";
   }
 
