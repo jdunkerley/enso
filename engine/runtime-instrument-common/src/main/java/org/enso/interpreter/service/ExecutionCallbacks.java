@@ -26,8 +26,12 @@ import org.enso.interpreter.service.ExecutionService.ExpressionValue;
 import org.enso.interpreter.service.ExecutionService.FunctionCallInfo;
 import org.enso.polyglot.debugger.ExecutedVisualization;
 import org.enso.polyglot.debugger.IdExecutionService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class ExecutionCallbacks implements IdExecutionService.Callbacks {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(ExecutionCallbacks.class);
 
   private final VisualizationHolder visualizationHolder;
   private final UUID nextExecutionItem;
@@ -298,10 +302,19 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
         new ExecutedVisualization(
             visualizationResult[0], visualizationError[0], oneshotExpression.id(), nodeId, result);
     callOnExecutedVisualizationCallback(executedVisualization);
-    // answered, but not to be swallowed: a cancelled context, no memory, a failed assertion
-    if (visualizationError[0] instanceof Error error && !(error instanceof StackOverflowError)) {
-      throw error;
+    // Truffle lets only an unwind and a ThreadDeath out of an event node and drops the rest, and a
+    // node whose cached value it was then runs again (Note on tail calls in IdExecutionInstrument)
+    if (visualizationError[0] instanceof ThreadDeath cancelled) {
+      throw cancelled;
     }
+    if (visualizationError[0] instanceof Error error && !(error instanceof StackOverflowError)) {
+      logError(nodeId, error);
+    }
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private static void logError(UUID nodeId, Error error) {
+    LOGGER.error("A one-shot expression of node {} failed", nodeId, error);
   }
 
   @CompilerDirectives.TruffleBoundary

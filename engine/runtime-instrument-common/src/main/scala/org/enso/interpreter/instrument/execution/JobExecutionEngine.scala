@@ -592,7 +592,9 @@ final class JobExecutionEngine(
           logger.error(s"Error executing $job", err)
           throw err
       } finally {
-        val next = JobExecutionEngine.this.synchronized {
+        // in one step with starting what waited, so that `isExecutionQueued`
+        // never misses it
+        JobExecutionEngine.this.synchronized {
           dueCancellations.remove(jobId)
           val remaining =
             runningJobsRef.updateAndGet(_.filterNot(_.id == jobId))
@@ -601,7 +603,7 @@ final class JobExecutionEngine(
             queueName,
             remaining.size
           )
-          Option(runAfter.remove(jobId)).filter { follower =>
+          val next = Option(runAfter.remove(jobId)).filter { follower =>
             val shown = isStillShown(follower)
             if (!shown) {
               logger.debug(
@@ -612,18 +614,18 @@ final class JobExecutionEngine(
             }
             shown
           }
-        }
-        next.foreach { nextJob =>
-          logger.debug(
-            "Running job [{}] now that job {} ended.",
-            nextJob,
-            jobId
-          )
-          try {
-            run(nextJob)
-          } catch {
-            case NonFatal(ex) =>
-              logger.warn(s"Could not run $nextJob after job $jobId", ex)
+          next.foreach { nextJob =>
+            logger.debug(
+              "Running job [{}] now that job {} ended.",
+              nextJob,
+              jobId
+            )
+            try {
+              run(nextJob)
+            } catch {
+              case NonFatal(ex) =>
+                logger.warn(s"Could not run $nextJob after job $jobId", ex)
+            }
           }
         }
       }

@@ -292,8 +292,12 @@ class VisualizationHolder {
    *    wait for an edit that would create its node;
    *  - an interrupted run (an interrupt stops the runs of all contexts and
    *    asks for none), for those same ones, unless an execution that will
-   *    evaluate them is queued. An aborted run leaves them: whoever aborted it
-   *    asks for the next one;
+   *    evaluate them is queued. An aborted run leaves them to the next one,
+   *    which whoever aborted it asks for;
+   *  - a push that asks for no execution (as the IDE enters a function), for
+   *    those asked for before it, unless an execution of the new frames is
+   *    queued. Those asked for after it are for those frames, and the push asks
+   *    for their run if the abort took it;
    *  - destroying the context or emptying its stack, which no run follows.
    */
 
@@ -347,6 +351,17 @@ class VisualizationHolder {
     val all = waitingOneshotExpressions
     oneshotExpressions.clear()
     all
+  }
+
+  /** Takes the one-shot expressions asked for before the request of the given
+    * number, which the caller then answers.
+    */
+  def takeOneshotExpressionsAskedBefore(
+    requestOrder: Long
+  ): List[OneshotExpression] = synchronized {
+    val taken = waitingOneshotExpressions.filter(_.requestOrder < requestOrder)
+    taken.foreach(claimOneshotExpression)
+    taken
   }
 
   private def setWaiting(

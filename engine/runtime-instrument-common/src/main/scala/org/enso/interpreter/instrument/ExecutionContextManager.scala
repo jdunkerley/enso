@@ -197,6 +197,24 @@ class ExecutionContextManager {
         .getOrElse(Nil)
     }
 
+  /** Takes the one-shot expressions of a context asked for before a request,
+    * which the caller then answers.
+    *
+    * @param id the context id.
+    * @param requestOrder the number of that request.
+    * @return them, none if the context does not exist.
+    */
+  def takeOneshotExpressionsAskedBefore(
+    id: ContextId,
+    requestOrder: Long
+  ): List[OneshotExpression] =
+    synchronized {
+      contexts
+        .get(id)
+        .map(_.visualizations.takeOneshotExpressionsAskedBefore(requestOrder))
+        .getOrElse(Nil)
+    }
+
   /** Upserts a visualization for the specified context.
     *
     * @param contextId the identifier of the execution context

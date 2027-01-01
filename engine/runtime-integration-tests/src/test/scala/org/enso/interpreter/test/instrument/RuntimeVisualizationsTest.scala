@@ -6729,6 +6729,163 @@ class RuntimeVisualizationsTest
     oneShotAnswers(responses, visualizationId) shouldEqual Seq(Right("five"))
   }
 
+  /** Attaches a one-shot expression in the context, and waits until the
+    * scheduler has decided on the execution it asks for.
+    */
+  private def attachOneshot(
+    context: TestContext,
+    contextId: UUID,
+    visualizationId: UUID,
+    on: UUID,
+    expression: String
+  ): Unit =
+    awaitScheduled(Seq(decidedOnExecuteJob)) {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.AttachVisualization(
+            visualizationId,
+            on,
+            Api.VisualizationConfiguration(
+              contextId,
+              Api.VisualizationExpression.InFrame(expression),
+              "Enso_Test.Test.Main"
+            )
+          )
+        )
+      )
+    }
+
+  /** Enters `foo` without asking for an execution, as the IDE does. */
+  private def enterWithoutExecution(
+    context: TestContext,
+    contextId: UUID
+  ): List[Api.Response] =
+    sendAndAwaitResponse(
+      context,
+      Api.PushContextRequest(
+        contextId,
+        Api.StackItem.LocalCall(context.Main.idMainY),
+        false
+      )
+    )
+
+  private val notShown =
+    "The expression was not evaluated: its frame is not shown any more."
+
+  it should "answer the one-shot expressions of the frames a push without execution leaves (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val (contextId, _, Seq(first, second)) =
+      attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+    val pushed =
+      try enterWithoutExecution(context, contextId)
+      finally context.executionGate.release()
+
+    // answered before anything asks for another execution
+    val responses = pushed ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(Left(notShown))
+    oneShotAnswers(responses, second) shouldEqual Seq(Left(notShown))
+
+    // asked for after the push: it is for the entered function
+    val entered = UUID.randomUUID()
+    attachOneshot(
+      context,
+      contextId,
+      entered,
+      context.Main.idFooZ,
+      "if x == 5 then 'five' else 'other'"
+    )
+    oneShotAnswers(
+      receiveUntilQuiet(context, 5),
+      entered
+    ) shouldEqual Seq(Right("five"))
+  }
+
+  it should "answer the one-shot expressions that a push without execution leaves during a Live run (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val (contextId, _, _) =
+      try attachWhileTheFirstExecutionIsHeld(context, Seq())
+      finally context.executionGate.release()
+    receiveUntilQuiet(context, 5)
+
+    val visualizationId = UUID.randomUUID()
+    var received        = List.empty[Api.Response]
+    holdingTheNextRunAtItsStart {
+      received = sendAndAwaitResponse(
+        context,
+        Api.RecomputeContextRequest(
+          contextId,
+          None,
+          Some(Api.ExecutionEnvironment.Live()),
+          Seq()
+        )
+      )
+    } {
+      // on a node no run reaches, as one that has since been removed
+      attachOneshot(
+        context,
+        contextId,
+        visualizationId,
+        UUID.randomUUID(),
+        isSix
+      )
+      received ++= enterWithoutExecution(context, contextId)
+    }
+
+    val responses = received ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, visualizationId) shouldEqual Seq(Left(notShown))
+  }
+
+  it should "answer the one-shot expressions of a frame that is popped (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val (contextId, _, _) =
+      try attachWhileTheFirstExecutionIsHeld(context, Seq())
+      finally context.executionGate.release()
+    receiveUntilQuiet(context, 5)
+    sendAndAwaitResponse(
+      context,
+      Api.PushContextRequest(
+        contextId,
+        Api.StackItem.LocalCall(context.Main.idMainY)
+      )
+    )
+    receiveUntilQuiet(context, 5)
+
+    context.executionGate.arm()
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    context.executionGate.awaitReached() shouldBe true
+    val visualizationId = UUID.randomUUID()
+    val popped =
+      try {
+        attachOneshot(
+          context,
+          contextId,
+          visualizationId,
+          context.Main.idFooZ,
+          isSix
+        )
+        sendAndAwaitResponse(context, Api.PopContextRequest(contextId))
+      } finally context.executionGate.release()
+
+    val responses = popped ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, visualizationId) shouldEqual Seq(
+      Left("The expression was not evaluated: the run did not reach its node.")
+    )
+  }
+
   it should "answer a one-shot expression that overflows the stack (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>

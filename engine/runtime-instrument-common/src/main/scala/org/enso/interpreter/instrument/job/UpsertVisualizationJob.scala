@@ -103,7 +103,8 @@ class UpsertVisualizationJob(
           visualizationId,
           expressionId,
           config.executionContextId,
-          expression
+          expression,
+          requestOrder
         )
         if (
           !ctx.contextManager.addOneshotExpression(

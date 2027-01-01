@@ -35,12 +35,15 @@ case class Visualization(
   * @param expressionId the identifier of expression that provides the execution scope
   * @param executionContextId the identifier of the execution context
   * @param expression the expression to execute
+  * @param requestOrder the number of the request that asked for it, from
+  *                     `VisualizationHolder.nextRequestOrder`
   */
 case class OneshotExpression(
   id: VisualizationId,
   expressionId: ExpressionId,
   executionContextId: ContextId,
-  expression: String
+  expression: String,
+  requestOrder: Long
 ) {
 
   /** The answer that the expression was not evaluated. */
