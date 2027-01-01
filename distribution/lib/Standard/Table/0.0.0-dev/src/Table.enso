@@ -38,6 +38,7 @@ import project.Column.Column
 import project.Column_Ref.Column_Ref
 import project.Columns_To_Add.Columns_To_Add
 import project.Columns_To_Keep.Columns_To_Keep
+import project.Constants
 import project.Constants.Previous_Value
 import project.Data_Formatter.Data_Formatter
 import project.Delimited.Delimited_Format.Delimited_Format
@@ -3736,7 +3737,8 @@ type Table
     @default make_fill_nothing_default_widget
     fill_nothing self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_nothing" <|
         columns.act_if_any self error_on_missing_columns selected->
-            self.implementation.fill_nothing self.underlying selected default
+            value = Constants.resolve_fill_value default
+            value.if_not_error <| self.implementation.fill_nothing self.underlying selected value
 
     ## ---
        aliases: [fill empty, if_empty]
@@ -3768,7 +3770,8 @@ type Table
     @default (self-> Widget_Helpers.make_fill_default_value_selector self value_types=Value_Type.Char add_nothing=True)
     fill_empty self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_empty" <|
         columns.act_if_any self error_on_missing_columns selected->
-            self.implementation.fill_empty self.underlying selected default
+            value = Constants.resolve_fill_value default
+            value.if_not_error <| self.implementation.fill_empty self.underlying selected value
 
     ## ---
        aliases: [regex, substitute]

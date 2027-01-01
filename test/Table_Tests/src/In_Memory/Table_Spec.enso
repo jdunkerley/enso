@@ -768,6 +768,18 @@ add_specs suite_builder =
             t_2.at 'col3' . to_vector . should_equal (expected.at 'col3' . to_vector)
 
     suite_builder.group "fill" group_builder->
+        group_builder.specify "takes ..Previous_Value, and never stores a name that is not a value" <|
+            t = Table.new [["x", [1, Nothing, 3]], ["s", ["a", "", "c"]]]
+            t.fill_nothing "x" ..Previous_Value . at "x" . to_vector . should_equal [1, 1, 3]
+            t.at "x" . fill_nothing ..Previous_Value . to_vector . should_equal [1, 1, 3]
+            t.fill_empty "s" ..Previous_Value . at "s" . to_vector . should_equal ["a", "a", "c"]
+            t.fill_nothing "x" ..Previous_Valu . should_fail_with Illegal_Argument
+            t.at "x" . fill_nothing ..Previous_Valu . should_fail_with Illegal_Argument
+            t.fill_empty "s" ..Blank . should_fail_with Illegal_Argument
+            r = t.at "s" . fill_empty ..Blank
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "`..Blank` is not a value to fill with"
+
         group_builder.specify "should allow to fill_nothing from a value" <|
             col0 = Column.from_vector "col0" [0, Nothing, 4, 5, Nothing, Nothing]
             col1 = Column.from_vector "col1" [Nothing, 200, Nothing, 400, 500, Nothing]
