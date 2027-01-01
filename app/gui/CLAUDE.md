@@ -264,12 +264,13 @@ dependency. The Enterprise features they would otherwise use are our own code in
 `project-view/components/shared/AgGridTableView/` and
 `visualizations/TableVisualization/`: cell-range selection
 (`communityCellRange.ts`), copy, cut and paste (`communityClipboard.ts`), the
-context and column menus (`gridPopupMenuItems.ts`, `GridPopupMenu.vue`), the set
-filter (`CommunitySetFilter.ts`), and the row counts below the table.
-Server-side sorting and filtering runs on the Infinite Row Model. An
-Enterprise-only grid or column option is not an error at build time: AG Grid
-only logs a missing-module error in the console when the grid is created, so
-check the console after adding one.
+context and column menus (`gridPopupMenuItems.ts`, `GridPopupMenu.vue`; a
+column's own entries are its `colDef.context`, `ColumnMenus`), the set filter
+(`CommunitySetFilter.ts`), and the row counts below the table. Server-side
+sorting and filtering runs on the Infinite Row Model. An Enterprise-only grid or
+column option is not an error at build time: AG Grid only logs a missing-module
+error in the console when the grid is created, so check the console after adding
+one.
 
 ## Gotcha: node memory
 

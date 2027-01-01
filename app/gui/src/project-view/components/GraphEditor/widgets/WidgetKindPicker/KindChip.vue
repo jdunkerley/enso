@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isNodeClick } from '@/bindings'
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 /**
  * @file The kind picker's chip: the icon of the kind the value is, which on a selected node is a
  * button opening the list of the kinds. With `Nothing` chosen there is no icon: on a selected node
@@ -157,11 +157,6 @@ function onEntry(entry: KindEntry) {
   props.switchTo(entry.kind)
 }
 
-function onPointerDown(event: PointerEvent) {
-  if (isNodeClick(event)) event.preventDefault()
-  else event.stopPropagation()
-}
-
 function onClick(event: MouseEvent) {
   if (isNodeClick(event)) return
   event.stopPropagation()
@@ -185,7 +180,7 @@ const LIST_BOTTOM_MARGIN_PX = 8
       :aria-label="`${chosen.label}, change kind`"
       aria-haspopup="listbox"
       :aria-expanded="open"
-      @pointerdown="onPointerDown"
+      @pointerdown="keepPressUnlessNodeClick"
       @click="onClick"
     >
       <span v-if="isNothing">Nothing</span>

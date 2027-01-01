@@ -179,3 +179,25 @@ test('a function type keeps its shape and its parameter names', () => {
     'Filter_Condition | (Any -> Boolean)',
   ])
 })
+
+test('a hidden parameter that takes a function says its declared type', () => {
+  const on =
+    '((item : Standard.Base.Any.Any) -> Standard.Base.Any.Any) | Standard.Base.Nothing.Nothing'
+  const sort = makeMethod('Standard.Base.Data.Vector.Vector.sort', {
+    args: [
+      required('self', 'Standard.Base.Data.Vector.Vector'),
+      optional('order', 'Standard.Base.Data.Sort_Direction.Sort_Direction', '..Ascending'),
+      optional('on', on, 'Nothing'),
+    ],
+  })
+  const ast = Ast.parseExpression('prices.sort')
+  assertDefined(ast)
+  const app = ArgumentApplication.FromInterpretedWithInfo(interpretCall(ast), {
+    suggestion: sort,
+    subjectAsSelf: true,
+  })
+  expect(hiddenParameters(app).map((p) => [p.name, p.functionType])).toEqual([
+    ['order', undefined],
+    ['on', on],
+  ])
+})

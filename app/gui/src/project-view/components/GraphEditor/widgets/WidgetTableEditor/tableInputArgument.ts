@@ -4,7 +4,10 @@ import type { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase
 import type { UpdateHandler, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import { cachedGetter, type ToValue } from '$/utils/reactivity'
 import { commonContextMenuActions, type MenuItem } from '@/components/shared/AgGridTableView.vue'
-import { menuIconHtml } from '@/components/shared/AgGridTableView/gridPopupMenuItems'
+import {
+  menuIconHtml,
+  type ColumnMenus,
+} from '@/components/shared/AgGridTableView/gridPopupMenuItems'
 import { Ast } from '@/util/ast'
 import { arrayEquals, findIndexOpt } from '@/util/data/array'
 import { ProjectPath } from '@/util/projectPath'
@@ -51,8 +54,7 @@ export interface ColumnDef extends ColDef<RowData> {
   colId: string
   valueGetter: ({ data }: { data: RowData | undefined }) => any
   valueSetter?: ({ data, newValue }: { data: RowData; newValue: string }) => boolean
-  mainMenuItems: (DefaultMenuItem | MenuItem<RowData>)[]
-  contextMenuItems: (DefaultMenuItem | MenuItem<RowData>)[]
+  context: ColumnMenus<DefaultMenuItem | MenuItem<RowData>>
   rowDrag?: ({ data }: { data: RowData | undefined }) => boolean
   headerComponentParams: ColumnSpecificParams
 }
@@ -329,8 +331,10 @@ export function useTableInputArgument(
         },
       },
     },
-    mainMenuItems: ['autoSizeThis', 'autoSizeAll'],
-    contextMenuItems: [removeRowMenuItem],
+    context: {
+      mainMenuItems: ['autoSizeThis', 'autoSizeAll'],
+      contextMenuItems: [removeRowMenuItem],
+    },
     lockPosition: 'right',
     cellClass: 'newColumnCell',
   }))
@@ -343,8 +347,10 @@ export function useTableInputArgument(
     resizable: false,
     suppressNavigable: true,
     headerComponentParams: { columnParams: { type: 'rowIndexColumn' } },
-    mainMenuItems: ['autoSizeThis', 'autoSizeAll'],
-    contextMenuItems: [removeRowMenuItem],
+    context: {
+      mainMenuItems: ['autoSizeThis', 'autoSizeAll'],
+      contextMenuItems: [removeRowMenuItem],
+    },
     cellClass: 'rowIndexCell',
     lockPosition: 'left',
     rowDrag: ({ data }: { data: RowData | undefined }) =>
@@ -419,18 +425,20 @@ export function useTableInputArgument(
               },
             },
           },
-          mainMenuItems: ['autoSizeThis', 'autoSizeAll', removeColumnMenuItem(col.id)],
-          contextMenuItems: [
-            commonContextMenuActions.cut,
-            commonContextMenuActions.copy,
-            commonContextMenuActions.copyWithHeaders,
-            commonContextMenuActions.paste,
-            'separator',
-            removeRowMenuItem,
-            removeColumnMenuItem(col.id),
-            'separator',
-            'export',
-          ],
+          context: {
+            mainMenuItems: ['autoSizeThis', 'autoSizeAll', removeColumnMenuItem(col.id)],
+            contextMenuItems: [
+              commonContextMenuActions.cut,
+              commonContextMenuActions.copy,
+              commonContextMenuActions.copyWithHeaders,
+              commonContextMenuActions.paste,
+              'separator',
+              removeRowMenuItem,
+              removeColumnMenuItem(col.id),
+              'separator',
+              'export',
+            ],
+          },
           cellClass: 'valueCell',
         }) satisfies ColumnDef,
     )
