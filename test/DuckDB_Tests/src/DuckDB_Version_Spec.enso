@@ -1,0 +1,118 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
+
+from Standard.Table import all
+
+from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
+
+from Standard.DuckDB import all
+
+from Standard.Test import all
+
+## What DuckDB 2.0 does differently from 1.5, and what Standard.DuckDB makes of
+   it. The next upgrade should add to it.
+add_specs suite_builder =
+    suite_builder.group "DuckDB 2.0" group_builder->
+        connection = Database.connect DuckDB.In_Memory
+        group_builder.teardown <|
+            connection.close
+        raw text = connection.query (..Raw_SQL text)
+        numbers = raw "SELECT * FROM (VALUES (1, 7, 3), (2, -7, 3), (3, 5, 0), (4, NULL, 2)) AS t(k, x, y)" . sort "k"
+
+        group_builder.specify "the remainder of a division by zero is still Nothing, though DuckDB refuses it" <|
+            (numbers.at "x" % numbers.at "y").to_vector . should_equal [1, -1, Nothing, Nothing]
+            (numbers.at "x" % 0).to_vector . should_equal [Nothing, Nothing, Nothing, Nothing]
+            (numbers.at "x" % 0).value_type.is_integer . should_be_true
+            numbers.evaluate_expression "1 + [x] % [y] * 2" . to_vector . should_equal [3, -1, Nothing, Nothing]
+            raw "SELECT 5 % 0 AS a" . read . should_fail_with SQL_Error
+            raw "SELECT 5 // 0 AS a" . read . should_fail_with SQL_Error
+            raw "SELECT TRY(5 % 0) AS a" . read . at "a" . to_vector . should_equal [Nothing]
+
+        group_builder.specify "regex_match still matches the whole text, though `~` finds a part" <|
+            texts = raw "SELECT * FROM (VALUES (1, 'a'), (2, 'xxc'), (3, 'ab'), (4, 'c'), (5, NULL)) AS t(k, s)" . sort "k"
+            texts.at "s" . regex_match "a|c" . to_vector . should_equal [True, False, False, True, Nothing]
+            texts.at "s" . regex_match "b" . to_vector . should_equal [False, False, False, False, Nothing]
+            texts.at "s" . regex_match "x+c" . to_vector . should_equal [False, True, False, False, Nothing]
+            raw "SELECT 'abc' ~ 'b' AS a" . read . at "a" . to_vector . should_equal [True]
+
+        group_builder.specify "an untyped NULL has the type Null, and was an integer" <|
+            flags = raw "SELECT * FROM (VALUES (1, TRUE), (2, FALSE)) AS t(k, b)" . sort "k"
+            nothing = flags.at "b" . iif Nothing Nothing
+            nothing.value_type . should_equal Value_Type.Null
+            nothing.to_vector . should_equal [Nothing, Nothing]
+            nothing.fill_nothing 4 . to_vector . should_equal [4, 4]
+            nothing.fill_nothing "x" . to_vector . should_equal ["x", "x"]
+            nothing.cast ..Char . value_type . should_equal Value_Type.Char
+            raw "SELECT NULL AS n, 1 AS a" . read . at "n" . value_type . should_equal Value_Type.Null
+            # A table could never take another value into such a column.
+            flags.set nothing "n" . select_into_database_table connection "with_nothing" primary_key=[] . should_fail_with Illegal_Argument
+
+        group_builder.specify "the mode is one of the values that tie, and may be another one than before" <|
+            mode = numbers.cross_join (raw "SELECT * FROM (VALUES (5), (5), (2), (2)) AS t(v)") . aggregate [] [..Mode "v"]
+            [2, 5] . should_contain (mode.at 0 . to_vector . first)
+
+        group_builder.specify "rounding a decimal to even gives a decimal, and gave a float" <|
+            r = raw "SELECT * FROM (VALUES (1, 1.25), (2, 1.35)) AS t(k, d)" . sort "k" . at "d" . round 1 ..Bankers
+            r.value_type . should_be_a (Value_Type.Decimal ...)
+            r.to_vector . should_equal [Decimal.new "1.2", Decimal.new "1.4"]
+
+        group_builder.specify "SQL with a lambda has to say `lambda`" <|
+            raw "SELECT CAST(list_transform([1, 2], lambda x: x + 1) AS VARCHAR) AS a" . read . at "a" . to_vector . should_equal ["[2, 3]"]
+            raw "SELECT list_transform([1, 2], x -> x + 1) AS a" . read . should_fail_with SQL_Error
+
+        group_builder.specify "any error in a transaction undoes all of it" <|
+            connection.execute_update "CREATE TABLE in_transaction (a INTEGER)"
+            r = connection.jdbc_connection.run_within_transaction <|
+                connection.execute_update "INSERT INTO in_transaction VALUES (1)"
+                # Before, an error in the text of a statement left the transaction as it was.
+                connection.execute_update "INSERT INTO no_such_table VALUES (1)" . should_fail_with SQL_Error
+                connection.execute_update "INSERT INTO in_transaction VALUES (2)"
+            r.should_fail_with SQL_Error
+            connection.query "in_transaction" . row_count . should_equal 0
+            connection.execute_update "INSERT INTO in_transaction VALUES (3)" . should_equal 1
+
+    suite_builder.group "DuckDB 2.0 files" group_builder->
+        storage_version connection =
+            connection.query (..Raw_SQL "SELECT CAST(tags['storage_version'] AS VARCHAR) AS v FROM duckdb_databases() WHERE NOT internal") . read . at "v" . to_vector . first
+        with_file ~action =
+            dir = enso_project.data / "transient-version"
+            dir.create_directory
+            Panic.with_finalizer (dir.delete recursive=True) (action dir)
+
+        group_builder.specify "a file that DuckDB 1.5 made can be read and changed, and stays readable for 1.5" <| with_file dir->
+            file = dir / "old.duckdb"
+            (enso_project.data / "made-by-1.5.duckdb").copy_to file . should_succeed
+            connection = Database.connect (DuckDB.From_File file)
+            things = connection.query "things"
+            things.column_names . should_equal ["id", "name", "price", "day", "seen", "weight"]
+            read = things.sort "id" . read
+            read.at "name" . to_vector . should_equal ["apple", "pear", Nothing]
+            read.at "price" . to_vector . should_equal [Decimal.new "1.50", Decimal.new "2.25", Nothing]
+            read.at "day" . to_vector . should_equal [Date.new 2024 2 29, Date.new 2023 1 1, Nothing]
+            read.at "seen" . at 0 . at_time_zone Time_Zone.utc . should_equal (Date_Time.new 2024 7 1 12 zone=Time_Zone.utc)
+            connection.query "cheap" . read . at "name" . to_vector . should_equal ["apple"]
+
+            Context.Output.with_enabled <|
+                connection.execute_update "INSERT INTO things (id, name) VALUES (4, 'plum')" . should_equal 1
+            connection.close
+            again = Database.connect (DuckDB.From_File file)
+            again.query "things" . row_count . should_equal 4
+            storage_version again . should_equal "v1.0.0+"
+            again.close
+
+        group_builder.specify "a new file has the format of DuckDB 2.0, unless the connection asks for an older one" <| with_file dir->
+            new_file = Database.connect (DuckDB.From_File dir/"new.duckdb")
+            storage_version new_file . should_equal "v2.0.0+"
+            new_file.close
+
+            options = Connection_Options.Value [["storage_compatibility_version", "v1.5.0"]]
+            compatible = Database.connect (DuckDB.From_File dir/"compatible.duckdb") options
+            storage_version compatible . should_equal "v1.5.0+"
+            compatible.close
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
