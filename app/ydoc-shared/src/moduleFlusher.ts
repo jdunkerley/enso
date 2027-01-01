@@ -8,6 +8,7 @@
  * may not have either. The GUI uses it through
  * `app/gui/src/providers/openedProjects/project/flush.ts`.
  */
+import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { YjsChannel } from 'ydoc-channel'
 import type * as Y from 'yjs'
 import {
@@ -77,6 +78,26 @@ export function createModuleFlusher(
 
   /** Ask the ydoc server to write every loaded module, as this client has it now. */
   function flush(): Promise<FlushOutcome> {
+    return request({}, fallbackMs, { kind: 'waited' })
+  }
+
+  /**
+   * Ask the ydoc server to tell when every edit that this client has made by now has reached the
+   * Language Server. An error if that is not so, or not known, after {@link FLUSH_TIMEOUT_MS}.
+   */
+  async function sendEdits(): Promise<Result<void>> {
+    const outcome = await request({ save: false }, FLUSH_TIMEOUT_MS, {
+      kind: 'declined',
+      reason: 'The project does not answer.',
+    })
+    return outcome.kind === 'declined' ? Err(outcome.reason) : Ok()
+  }
+
+  function request(
+    options: { readonly save?: false },
+    timeoutMs: number,
+    unanswered: FlushOutcome,
+  ): Promise<FlushOutcome> {
     const offline = notConnected()
     if (offline != null) return Promise.resolve(offline)
     const id = crypto.randomUUID()
@@ -93,9 +114,9 @@ export function createModuleFlusher(
       }
       // No answer: an engine without the channel, or a busy one, unless the connection dropped
       // meanwhile, when the request (or the edits) may never have reached the server.
-      const timer = setTimeout(() => finish(notConnected() ?? { kind: 'waited' }), fallbackMs)
+      const timer = setTimeout(() => finish(notConnected() ?? unanswered), timeoutMs)
       pending.set(id, finish)
-      control.send(encodeControlMessage({ type: 'flush', id, modules }))
+      control.send(encodeControlMessage({ type: 'flush', id, modules, ...options }))
     })
   }
 
@@ -103,5 +124,5 @@ export function createModuleFlusher(
     control.close()
   }
 
-  return { flush, close }
+  return { flush, sendEdits, close }
 }

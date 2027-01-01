@@ -1,0 +1,23 @@
+## The statements `bulk_load` needs beyond those of the dialect. Apart from the
+   connection, so that they can be checked without a Snowflake account.
+
+from Standard.Base import all
+
+import Standard.Database.Internal.Base_Generator
+import Standard.Database.SQL.SQL_Builder
+import Standard.Database.SQL.SQL_Statement
+
+## ---
+   private: true
+   ---
+   Empties a table within a transaction, which a rollback undoes.
+delete_all dialect (table_name : Text) -> SQL_Statement =
+    Base_Generator.truncate_table_delete_from_style dialect table_name . build
+
+## ---
+   private: true
+   ---
+   Exchanges two tables, in one step: each takes the other's name, with its
+   rows, columns, keys and permissions.
+swap_tables dialect (loaded : Text) (target : Text) -> SQL_Statement =
+    (SQL_Builder.code "ALTER TABLE " ++ dialect.wrap_identifier loaded ++ " SWAP WITH " ++ dialect.wrap_identifier target) . build

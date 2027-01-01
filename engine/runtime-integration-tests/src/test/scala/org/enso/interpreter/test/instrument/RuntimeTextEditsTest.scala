@@ -3,6 +3,7 @@ package org.enso.interpreter.test.instrument
 import org.enso.interpreter.runtime.`type`.ConstantsGen
 import org.enso.common.LanguageInfo
 import org.enso.common.RuntimeOptions
+import org.enso.interpreter.test.Metadata
 import org.enso.polyglot.{
   ExportedSymbol,
   ModuleExports,
@@ -10,7 +11,7 @@ import org.enso.polyglot.{
   Suggestion
 }
 import org.enso.polyglot.data.Tree
-import org.enso.polyglot.runtime.Runtime.Api
+import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
 import org.enso.text.editing.model
 import org.enso.text.editing.model.TextEdit
 import org.graalvm.polyglot.Context
@@ -21,6 +22,7 @@ import org.scalatest.matchers.should.Matchers
 import java.io.{ByteArrayOutputStream, File}
 import java.nio.file.{Files, Paths}
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
 import scala.collection.immutable.ListSet
@@ -305,15 +307,140 @@ class RuntimeTextEditsTest
     awaitCompletion()
     context.consumeOut shouldEqual List("Hello World!")
 
-    val line = "    # why\n"
+    val line   = "    # why\n"
+    val sentAt = System.nanoTime()
     edit(model.Position(3, 0), model.Position(3, 0), line, execute    = false)
     edit(model.Position(4, 16), model.Position(4, 28), "Meh", execute = true)
     awaitCompletion()
     context.consumeOut shouldEqual List("Meh")
+    // the delays this class asks for are there (Note [Delays That A Test Asks
+    // For] in HandlerFactoryMock)
+    TimeUnit.NANOSECONDS.toMillis(
+      System.nanoTime() - sentAt
+    ) should be >= 2000L
 
     // the text of the engine is still that of the client
     edit(model.Position(4, 16), model.Position(4, 19), "Bye", execute = true)
     awaitCompletion()
     context.consumeOut shouldEqual List("Bye")
   }
+
+  // Note [A Run With Effects Follows The Edits Before It] in
+  // CommandExecutionEngine. The edit is the first one, so it is held up (Note
+  // [Delays That A Test Asks For] in HandlerFactoryMock)
+  for (
+    (what, request) <- Seq[(String, (UUID, UUID) => ApiRequest)](
+      (
+        "every node in Live",
+        (contextId, _) =>
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(Api.InvalidatedExpressions.All()),
+            Some(Api.ExecutionEnvironment.Live()),
+            Seq()
+          )
+      ),
+      (
+        "one node in Live",
+        (contextId, node) =>
+          Api.RecomputeContextRequest(
+            contextId,
+            None,
+            None,
+            Seq(
+              Api.ExpressionConfig(node, Some(Api.ExecutionEnvironment.Live()))
+            )
+          )
+      ),
+      (
+        "the project switched to Live",
+        (contextId, _) =>
+          Api.SetExecutionEnvironmentRequest(
+            contextId,
+            Api.ExecutionEnvironment.Live()
+          )
+      )
+    )
+  )
+    it should s"write the new value once when a run of $what is asked for right after an edit" in {
+      val contextId  = UUID.randomUUID()
+      val moduleName = "Enso_Test.Test.Main"
+      val directory  = Files.createTempDirectory("text-edits")
+      val target     = directory.resolve("written.txt")
+      val path       = target.toString.replace('\\', '/')
+      val code =
+        s"""from Standard.Base import all
+           |
+           |main =
+           |    value = 1
+           |    written = save value
+           |    written
+           |
+           |save v =
+           |    v.to_text.write (File.new '$path') on_existing_file=Existing_File_Behavior.Append
+           |    v
+           |""".stripMargin.linesIterator.mkString("\n")
+      val metadata = new Metadata
+      val written =
+        metadata.addItem(code.indexOf("save value"), "save value".length)
+      val contents = metadata.appendToCode(code)
+      val mainFile = context.writeMain(contents)
+      def send(payload: ApiRequest): Unit =
+        context.send(Api.Request(UUID.randomUUID(), payload))
+      def received: Iterator[Api.Response] =
+        Iterator
+          .continually(context.receiveWithTimeout(60))
+          .takeWhile(_.isDefined)
+          .flatten
+      // what comes, until there is nothing for longer than an edit is held up
+      def settle(): Unit =
+        while (context.receiveWithTimeout(5).isDefined) {}
+
+      try {
+        send(Api.CreateContextRequest(contextId))
+        received.exists(
+          _.payload == Api.CreateContextResponse(contextId)
+        ) shouldBe true
+        send(Api.OpenFileRequest(mainFile, contents))
+        received.exists(_.payload == Api.OpenFileResponse) shouldBe true
+        send(
+          Api.PushContextRequest(
+            contextId,
+            Api.StackItem.ExplicitCall(
+              Api.MethodPointer(moduleName, moduleName, "main"),
+              None,
+              Vector()
+            )
+          )
+        )
+        received.exists(
+          _.payload == Api.ExecutionComplete(contextId)
+        ) shouldBe true
+        settle()
+        Files.exists(target) shouldBe false
+
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              mainFile,
+              Seq(
+                TextEdit(
+                  model.Range(model.Position(3, 12), model.Position(3, 13)),
+                  "2"
+                )
+              ),
+              execute = true,
+              idMap   = None
+            )
+          )
+        )
+        send(request(contextId, written))
+        settle()
+        Files.exists(target) shouldBe true
+        Files.readString(target) shouldEqual "2"
+      } finally {
+        Files.deleteIfExists(target)
+        Files.deleteIfExists(directory)
+      }
+    }
 }

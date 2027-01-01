@@ -457,6 +457,32 @@ public class StandbyProcessTest {
     serveProject(engine);
   }
 
+  // Truffle reads the property once, in the warm-up: a project opened later could not call Python.
+  @Test(timeout = 480_000)
+  public void theWarmUpKnowsWherePythonIs() throws Exception {
+    var engine = start(true, false);
+    engine.waitFor(Standby.READY, 240);
+    var jcmd = Path.of(System.getProperty("java.home"), "bin", "jcmd").toString();
+    // The launcher may be a process of its own.
+    var processes =
+        Stream.concat(Stream.of(engine.process().toHandle()), engine.process().descendants())
+            .map(handle -> String.valueOf(handle.pid()))
+            .toList();
+    var properties = new StringBuilder();
+    for (var pid : processes) {
+      var asked =
+          new ProcessBuilder(jcmd, pid, "VM.system_properties").redirectErrorStream(true).start();
+      properties.append(new String(asked.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+    }
+    var python =
+        properties
+            .toString()
+            .lines()
+            .filter(line -> line.startsWith("polyglot.engine.resourcePath.python="))
+            .findFirst();
+    assertTrue("The property is set: " + properties, python.isPresent());
+  }
+
   @Test(timeout = 480_000)
   public void aLineDuringTheWarmUpAbandonsIt() throws Exception {
     var engine = start(true, true);

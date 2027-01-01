@@ -54,16 +54,34 @@ import org.enso.syntax2.Token;
 import org.enso.syntax2.Tree;
 import org.enso.syntax2.TypeSignature;
 import org.enso.syntax2.TypeSignatureLine;
+import org.slf4j.LoggerFactory;
 import scala.Option;
 import scala.collection.immutable.LinearSeq;
 import scala.collection.immutable.List;
 import scala.jdk.javaapi.CollectionConverters;
 
 final class TreeToIr {
+  /* Note [The Last Net Under The Translation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Code that the user is halfway through typing has trees with parts missing in many places. Each
+   * place where a part can be missing should make a syntax error itself. Where one is overlooked,
+   * the exception is caught at the line (a statement of a module, type or block), which becomes an
+   * error: otherwise the whole module fails to compile, and there is no diagnostic at all (#1168).
+   * It is a bug all the same, so it is logged, and `HalfTypedCodeTest` fails on it.
+   */
+
+  /** See Note [The Last Net Under The Translation]. */
+  static final Syntax.Reason UNTRANSLATED =
+      new Syntax.UnsupportedSyntax("BUG: An internal error occurred translating this code");
 
   static final TreeToIr MODULE = new TreeToIr();
   static final String SKIP_MACRO_IDENTIFIER = "SKIP";
   static final String FREEZE_MACRO_IDENTIFIER = "FREEZE";
+  private static final Syntax.Reason NO_OPERATOR =
+      new Syntax.UnsupportedSyntax(
+          "Each line of an operator block must begin with an operator followed by a space");
+  private static final String MISSING_CONDITION = "Missing condition";
+  private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
   private final Map<Location, UUID> idMap;
 
@@ -115,10 +133,11 @@ final class TreeToIr {
             sigIr = (Expression) translateMethodTypeSignature(sigDeclaration.getSignature());
           } catch (SyntaxException ex) {
             sigIr = ex.toError();
+          } catch (RuntimeException ex) {
+            sigIr = untranslated(exprTree, ex);
           }
           expressions.add(sigIr);
         }
-        case Tree.TypeAnnotated anno -> expressions.add(translateTypeAnnotated(anno));
         default -> translateBlockStatement(exprTree, expressions);
       }
     }
@@ -230,6 +249,8 @@ final class TreeToIr {
       return translateModuleSymbolImpl(inputAst, appendTo);
     } catch (SyntaxException ex) {
       return join(ex.toError(), appendTo);
+    } catch (RuntimeException ex) {
+      return join(untranslated(inputAst, ex), appendTo);
     }
   }
 
@@ -377,6 +398,8 @@ final class TreeToIr {
       return translateTypeBodyExpressionImpl(exp, appendTo);
     } catch (SyntaxException ex) {
       return join(ex.toError(), appendTo);
+    } catch (RuntimeException ex) {
+      return join(untranslated(exp, ex), appendTo);
     }
   }
 
@@ -735,6 +758,9 @@ final class TreeToIr {
           tree = app.getFunc();
         }
         case Tree.OperatorBlockApplication app -> {
+          if (excessOf(app) instanceof Syntax error) {
+            return error;
+          }
           var at = args.size();
           var self = translateExpression(app.getLhs(), false);
           for (var l : app.getExpressions()) {
@@ -829,16 +855,36 @@ final class TreeToIr {
     }
   }
 
+  /**
+   * The parser ends an operator block at the first line that does not begin with an operator, and
+   * keeps that line and all below it apart. They belong to nothing, so they are an error.
+   *
+   * @return the error at the first such line, or {@code null}
+   */
+  private Syntax excessOf(Tree.OperatorBlockApplication app) {
+    for (var line : app.getExcess()) {
+      if (line.getExpression() != null) {
+        return translateSyntaxError(line.getExpression(), NO_OPERATOR);
+      }
+    }
+    return null;
+  }
+
   private Name translateOldStyleLambdaArgumentName(
       Tree arg, boolean[] suspended, Expression[] defaultValue) throws SyntaxException {
     return switch (arg) {
       case Tree.Call e ->
           translateOldStyleLambdaArgumentName(e.getValue(), suspended, defaultValue);
+      case Tree.Group g when g.getBody() == null ->
+          throw translateEntity(g, EmptyParentheses.INSTANCE);
       case Tree.Group g ->
           translateOldStyleLambdaArgumentName(g.getBody(), suspended, defaultValue);
       case Tree.Wildcard wild ->
           Name.Blank.builder().location(getIdentifiedLocation(wild.getToken())).build();
-      case Tree.OprApp app when "=".equals(app.getOpr().getRight().codeRepr()) -> {
+      case Tree.OprApp app
+          when app.getOpr().getRight() != null
+              && "=".equals(app.getOpr().getRight().codeRepr())
+              && app.getLhs() != null -> {
         if (defaultValue != null) {
           defaultValue[0] = translateExpression(app.getRhs(), false);
         }
@@ -935,7 +981,7 @@ final class TreeToIr {
         if (op == null) {
           var at = getIdentifiedLocation(app);
           var arr = app.getOpr().getLeft().getOperators();
-          if (arr.size() > 0 && arr.get(0).codeRepr().equals("=")) {
+          if (arr.size() > 0 && arr.get(0).codeRepr().equals("=") && app.getLhs() != null) {
             var errLoc = arr.size() > 1 ? getIdentifiedLocation(arr.get(1)) : at;
             var err = translateSyntaxError(errLoc, Syntax.UnrecognizedToken.INSTANCE);
             var name = buildName(app.getLhs());
@@ -1005,9 +1051,15 @@ final class TreeToIr {
         };
       }
       case Tree.OperatorBlockApplication app -> {
+        if (excessOf(app) instanceof Syntax error) {
+          yield error;
+        }
         Expression expr = null;
         var lhs = unnamedCallArgument(app.getLhs());
         for (var l : app.getExpressions()) {
+          if (l.getExpression() == null) {
+            continue;
+          }
           var op = l.getExpression().getOperator().getRight();
           if (op == null || isDotOperator(op)) {
             yield translateSyntaxError(
@@ -1067,6 +1119,12 @@ final class TreeToIr {
           var ifArg = args.apply(2);
           var trueArg = args.apply(1);
           var falseArg = args.apply(0);
+          if (ifArg == null) {
+            yield translateSyntaxError(app, new Syntax.UnsupportedSyntax(MISSING_CONDITION));
+          }
+          if (trueArg == null) {
+            yield translateSyntaxError(app, new Syntax.UnsupportedSyntax(MISSING_THEN_BRANCH));
+          }
           if (falseArg == null) {
             yield translateSyntaxError(app, new Syntax.UnsupportedSyntax("Missing else branch"));
           }
@@ -1080,6 +1138,12 @@ final class TreeToIr {
         if ("if_then".equals(fullName) && args.size() == 2) {
           var ifArg = args.apply(1);
           var trueArg = args.apply(0);
+          if (ifArg == null) {
+            yield translateSyntaxError(app, new Syntax.UnsupportedSyntax(MISSING_CONDITION));
+          }
+          if (trueArg == null) {
+            yield translateSyntaxError(app, new Syntax.UnsupportedSyntax(MISSING_THEN_BRANCH));
+          }
           yield new IfThenElse(
               ifArg.value(), trueArg.value(), null, getIdentifiedLocation(tree), meta());
         }
@@ -1177,6 +1241,11 @@ final class TreeToIr {
       }
       case Tree.CaseOf cas -> {
         var expr = translateExpression(cas.getExpression(), false);
+        if (expr == null) {
+          expr =
+              translateSyntaxError(
+                  cas, new Syntax.UnsupportedSyntax("Missing expression after `case`"));
+        }
         List<Case.Branch> branches = nil();
         for (var line : cas.getCases()) {
           if (line.getCase() == null) {
@@ -1200,6 +1269,9 @@ final class TreeToIr {
           // the case-of
           // expression, with no case to attach it to.
           if (branch.getExpression() != null) {
+            if (branch.getPattern() == null) {
+              throw translateEntity(branch.getExpression(), UnexpectedExpression.INSTANCE);
+            }
             var br =
                 Case.Branch.builder()
                     .pattern(translatePattern(branch.getPattern()))
@@ -1329,6 +1401,16 @@ final class TreeToIr {
 
   /** Translate a statement in the body of function. */
   private void translateBlockStatement(Tree tree, java.util.List<Expression> appendTo) {
+    var before = appendTo.size();
+    try {
+      translateBlockStatementImpl(tree, appendTo);
+    } catch (RuntimeException ex) {
+      appendTo.subList(before, appendTo.size()).clear();
+      appendTo.add(untranslated(tree, ex));
+    }
+  }
+
+  private void translateBlockStatementImpl(Tree tree, java.util.List<Expression> appendTo) {
     switch (tree) {
       case null -> {}
       case Tree.Assignment assignment -> {
@@ -1436,7 +1518,7 @@ final class TreeToIr {
   private void attachTranslatedWarnings(IR ir, Tree tree) {
     for (var warning : tree.getWarnings()) {
       var message = Parser.getWarningMessage(warning);
-      var irWarning = new Warning.Syntax(ir, message);
+      var irWarning = new Warning.Syntax(ir.identifiedLocation(), message);
       ir.getDiagnostics().add(irWarning);
     }
   }
@@ -1553,7 +1635,7 @@ final class TreeToIr {
           case "->" -> {
             var param = translateType(app.getLhs());
             var body = translateType(app.getRhs());
-            if (body == null) {
+            if (param == null || body == null) {
               yield Syntax.create(getIdentifiedLocation(app), UnexpectedExpression.INSTANCE);
             }
             // A labelled parameter, `(item : Integer)`, becomes its type, `Integer`, and the label
@@ -1591,6 +1673,9 @@ final class TreeToIr {
             yield new Type.Function(args, body, labels, null, meta());
           }
           default -> {
+            if (app.getLhs() == null || app.getRhs() == null) {
+              yield translateSyntaxError(app, UnexpectedExpression.INSTANCE);
+            }
             var lhs = translateTypeCallArgument(app.getLhs());
             var rhs = translateTypeCallArgument(app.getRhs());
             var name =
@@ -1621,6 +1706,8 @@ final class TreeToIr {
       }
       case Tree.Ident id -> buildName(getIdentifiedLocation(id), id.getToken(), false);
       case Tree.Call call -> translateType(call.getValue());
+      case Tree.Group group when group.getBody() == null ->
+          translateSyntaxError(group, EmptyParentheses.INSTANCE);
       case Tree.Group group -> translateType(group.getBody());
       case Tree.UnaryOprApp un -> translateType(un.getRhs());
       case Tree.Wildcard wild ->
@@ -1721,8 +1808,11 @@ final class TreeToIr {
     };
   }
 
-  Expression translateNumber(Tree.Number ast) {
+  Literal.Number translateNumber(Tree.Number ast) throws SyntaxException {
     var intPart = ast.getInteger();
+    if (intPart == null) {
+      throw translateEntity(ast, new Syntax.UnsupportedSyntax("Missing digits of a number"));
+    }
     final Option<String> base =
         switch (intPart.getBase()) {
           case Base.Binary b -> Option.apply("2");
@@ -1896,6 +1986,9 @@ final class TreeToIr {
    */
   Pattern translatePattern(Tree block) throws SyntaxException {
     var pattern = maybeManyParensed(block);
+    if (pattern == null) {
+      throw translateEntity(block, EmptyParentheses.INSTANCE);
+    }
     var elements = unrollApp(pattern);
     var fields = translatePatternFields(elements.subList(1, elements.size()));
     return switch (elements.get(0)) {
@@ -1912,9 +2005,11 @@ final class TreeToIr {
       case Tree.TextLiteral lit ->
           new Pattern.Literal(translateLiteral(lit), getIdentifiedLocation(lit), meta());
       case Tree.Number num ->
-          new Pattern.Literal((Literal) translateNumber(num), getIdentifiedLocation(num), meta());
+          new Pattern.Literal(translateNumber(num), getIdentifiedLocation(num), meta());
       case Tree.UnaryOprApp num when num.getOpr().codeRepr().equals("-") -> {
-        var n = (Literal.Number) translateExpression(num.getRhs());
+        if (!(translateExpression(num.getRhs()) instanceof Literal.Number n)) {
+          throw translateEntity(num, UnexpectedExpression.INSTANCE);
+        }
         var loc = getIdentifiedLocation(num);
         var t = n.copyBuilder().value("-" + n.value()).location(loc).build();
         yield new Pattern.Literal(t, loc, meta());
@@ -1924,7 +2019,7 @@ final class TreeToIr {
         var expr = buildNameOrQualifiedName(maybeManyParensed(anno.getExpression()));
         yield new Pattern.Type(expr, type instanceof Name ? (Name) type : null, null, meta());
       }
-      case Tree.Group group -> translatePattern(group.getBody());
+      case Tree.Group group -> translatePattern(group);
       default -> throw translateEntity(pattern, "translatePattern");
     };
   }
@@ -2010,6 +2105,7 @@ final class TreeToIr {
       return join(blankName, nil());
     }
     List<Name> names = nil();
+    var whole = t;
     LOOP:
     while (true) {
       switch (t) {
@@ -2027,6 +2123,9 @@ final class TreeToIr {
     }
     if (t instanceof Tree.Ident id) {
       names = join(sanitizeName(buildName(id, generateId)), names);
+    } else if (t == null && whole != null) {
+      // `.x`: the name before the dot is missing
+      throw translateEntity(whole, UnexpectedExpression.INSTANCE);
     } else {
       throw translateEntity(t, "qualifiedNameSegment");
     }
@@ -2102,6 +2201,8 @@ final class TreeToIr {
       } else {
         return err.toError(invalidImportReason(null));
       }
+    } catch (RuntimeException ex) {
+      return untranslated(imp, ex);
     }
   }
 
@@ -2165,6 +2266,8 @@ final class TreeToIr {
       } else {
         return err.toError(invalidExportReason(null));
       }
+    } catch (RuntimeException ex) {
+      return untranslated(exp, ex);
     }
   }
 
@@ -2177,6 +2280,13 @@ final class TreeToIr {
   Comment.Documentation translateComment(Tree where, DocComment doc) throws SyntaxException {
     var text = buildTextConstant(where, doc.getElements());
     return new Comment.Documentation(text, getIdentifiedLocation(where), meta());
+  }
+
+  /** See Note [The Last Net Under The Translation]. */
+  private Syntax untranslated(Tree line, RuntimeException ex) {
+    var at = getIdentifiedLocation(line, 0, 0, null);
+    LoggerFactory.getLogger(TreeToIr.class).error("Failed to translate the code at {}", at, ex);
+    return translateSyntaxError(at, UNTRANSLATED);
   }
 
   Syntax translateSyntaxError(Tree where, Syntax.Reason reason) {

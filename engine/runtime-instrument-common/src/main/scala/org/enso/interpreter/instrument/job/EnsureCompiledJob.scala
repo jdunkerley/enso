@@ -48,10 +48,16 @@ import scala.util.control.NonFatal
   *
   * @param files a files to compile
   * @param isCancellable a flag indicating if the job is cancellable
+  * @param whenCompiled what the job does before it lets go of the compilation
+  *                     lock: no run of the new code has started by then, so one
+  *                     that is asked for here is not made beside one that waits
+  *                     (Note [An Attach Counts On The Run Of A Pending Edit] in
+  *                     CallSamplesOfRun)
   */
 class EnsureCompiledJob(
   protected val files: Iterable[File],
-  isCancellable: Boolean = true
+  isCancellable: Boolean   = true,
+  whenCompiled: () => Unit = () => ()
 ) extends Job[EnsureCompiledJob.CompilationStatus](
       List.empty,
       isCancellable,
@@ -71,6 +77,7 @@ class EnsureCompiledJob(
             logger
           )
         setCacheWeights()
+        whenCompiled()
         compilationResult
       }
     )
@@ -139,7 +146,7 @@ class EnsureCompiledJob(
       compiled
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
-          module.getSource()
+          val source = module.getSource()
           // values are kept by id, so those of ids that moved are of other
           // expressions
           val areValuesOld = ctx.state.programs.takeOldValues(file)
@@ -156,11 +163,12 @@ class EnsureCompiledJob(
           if (need == RunNeed.AskedFor || isRunNeeded || areValuesOld) {
             CallSamplesOfRun.dropOutdated()
           }
-          val state =
-            ctx.state.suggestions.getOrCreateFresh(module, module.getIr)
-          ctx.jobProcessor.runBackground(
-            AnalyzeModuleJob(module, state, module.getIr(), changeset)
+          ctx.state.suggestions.moduleCompiled(
+            module,
+            module.getIr,
+            source.getCharacters
           )
+          ctx.jobProcessor.runBackground(AnalyzeModuleJob(module))
           runCompilationDiagnostics(module)
         }
         .fold(

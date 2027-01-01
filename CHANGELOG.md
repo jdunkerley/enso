@@ -38,6 +38,10 @@
   wide as the frame, rather than hanging separately below it.][1012]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
+- ["Write All" and a component's "Write" now write what the graph shows, also
+  when pressed right after a change. Before, they could write the result from
+  before the change. If the last changes cannot reach the engine, nothing is
+  written, and a message says so.][1258]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -505,6 +509,10 @@
   bundled JVM, so libraries with Java code of their own work everywhere.
   `ENSO_ENGINE_MODE=native` and `jvm: false` in a project's `package.yaml` are
   still accepted but no longer do anything.
+- [A list with an error in it, such as `[1, x, 3]` when `x` is an error, now
+  shows the error on its component, with the index of the item:
+  `Error at index 1: …`, as `map` does. Before, the list was made with the error
+  inside, and nothing showed it until the item was used.][1256]
 - [Removed the unused `T in Context` type-signature syntax][384]. Writing `in`
   in a type, as in `foo : Integer -> Integer in Input`, is now a compile error;
   the context part was never checked. Execution contexts are unaffected: they
@@ -610,13 +618,24 @@
 
 - [Table expressions have `substitute(text, old, new)`, to replace text as in
   Excel, without Excel's choice of which occurrence.][1247]
+- [A function written in place for `by` of `sort`, or for `Vector.build` or a
+  test group, gets parameters named for what they hold, such as `left` and
+  `right`.][1246]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
+- [`Column.day_of_week` counts from Sunday, as Excel does: Sunday is 1 and
+  Saturday is 7. Before, Monday was 1 and Sunday was 7, so a workflow that uses
+  these numbers gives other results, without an error. For the old numbers use
+  `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
+  a table expression.][1234]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
+- [SQL Server tables can be merged and cross joined, and values in them
+  replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
+  numbers no longer overflow.][1272]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
@@ -723,19 +742,24 @@
   now has a real bar-chart icon rather than falling back to the logo too.
 
 [1247]: https://github.com/jdunkerley/enso/pull/1247
+[1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
+[1272]: https://github.com/jdunkerley/enso/pull/1272
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
