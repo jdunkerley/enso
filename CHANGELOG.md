@@ -592,6 +592,8 @@
 
 #### Enso Standard Library
 
+- [Table expressions have `substitute(text, old, new)`, to replace text as in
+  Excel, without Excel's choice of which occurrence.][1189]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -698,6 +700,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1189]: https://github.com/jdunkerley/enso/pull/1189
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1012]: https://github.com/jdunkerley/enso/pull/1012
