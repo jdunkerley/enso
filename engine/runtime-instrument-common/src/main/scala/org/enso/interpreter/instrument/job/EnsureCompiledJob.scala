@@ -139,7 +139,7 @@ class EnsureCompiledJob(
       compiled
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
-          module.getSource()
+          val source = module.getSource()
           // values are kept by id, so those of ids that moved are of other
           // expressions
           val areValuesOld = ctx.state.programs.takeOldValues(file)
@@ -156,11 +156,12 @@ class EnsureCompiledJob(
           if (need == RunNeed.AskedFor || isRunNeeded || areValuesOld) {
             CallSamplesOfRun.dropOutdated()
           }
-          val state =
-            ctx.state.suggestions.getOrCreateFresh(module, module.getIr)
-          ctx.jobProcessor.runBackground(
-            AnalyzeModuleJob(module, state, module.getIr(), changeset)
+          ctx.state.suggestions.moduleCompiled(
+            module,
+            module.getIr,
+            source.getCharacters
           )
+          ctx.jobProcessor.runBackground(AnalyzeModuleJob(module))
           runCompilationDiagnostics(module)
         }
         .fold(

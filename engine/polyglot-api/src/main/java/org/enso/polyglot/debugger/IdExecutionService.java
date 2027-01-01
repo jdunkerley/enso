@@ -73,7 +73,8 @@ public interface IdExecutionService {
     Object onFunctionReturn(Info info);
 
     /**
-     * Returns execution environment with which node should be executed.
+     * Returns execution environment with which node should be executed. Called once each time a
+     * node is entered: an environment that is for one evaluation only is used up by it.
      *
      * @param info with identification of the node
      * @return {@link org.enso.interpreter.runtime.state.ExecutionEnvironment} to be used when

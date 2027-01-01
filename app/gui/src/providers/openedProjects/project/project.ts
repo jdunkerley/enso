@@ -605,6 +605,8 @@ export function createProjectStore(
     lsRpcConnection: markRaw(lsRpcConnection),
     /** Write the open modules to disk, as the GUI has them now (`flush.ts`). */
     flushModules: moduleFlusher.flush,
+    /** Wait until every edit made by now has reached the Language Server (`flush.ts`). */
+    sendEdits: moduleFlusher.sendEdits,
     dataConnection: markRaw(dataConnection),
     useVisualizationData,
     useLatestVisualizationData,

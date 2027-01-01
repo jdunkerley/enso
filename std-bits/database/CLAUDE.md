@@ -15,6 +15,9 @@ no JDBC driver: each backend library carries its own (`std-bits/postgres`,
   it to the Enso Cloud audit log instead (data links opened while signed in).
 - `JDBCBatchInsert`, `JDBCValueSetter`, `fetchers/` — bulk insert, parameter
   binding and column reading.
+- `Transaction` — runs an action with auto-commit off and rolls back unless it
+  committed, also after an engine interrupt; closes the connection when it
+  cannot roll back. The only place that turns auto-commit off.
 - `dryrun/` — synchronisation and hidden-table bookkeeping.
 
 ## Rules
