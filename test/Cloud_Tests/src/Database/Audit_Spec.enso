@@ -50,7 +50,8 @@ add_specs suite_builder prefix ~datalink_to_connection database_pending =
                     create.metadata.get "connectionUri" . should_contain "jdbc:"
                     create.metadata.get "projectName" . should_equal enso_project.namespace+"."+enso_project.name
 
-                    insert = relevant_events.find (e-> e.message.contains "INSERT INTO")
+                    # PostgreSQL uploads with COPY.
+                    insert = relevant_events.find (e-> e.message.contains "INSERT INTO" || e.message.contains "COPY")
                     insert.should_succeed
                     # The insert query should not contain column cell data - only column names / metadata.
                     insert.message.should_not_contain "my_payload"
