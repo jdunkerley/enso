@@ -605,7 +605,7 @@
 
 #### Enso Standard Library
 
-- [`aggregate` and `cross_tab` have two new aggregations][NNNN].
+- [`aggregate` and `cross_tab` have two new aggregations][1239].
   `Weighted_Average` averages a column by the weights in another, and `Product`
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
@@ -722,7 +722,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1239]: https://github.com/jdunkerley/enso/pull/1239
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
