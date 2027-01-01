@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [The column chosen for the X axis of a scatter plot, and the Y axis label, are
+  saved with the project and are there when it is opened again.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -738,6 +740,7 @@
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147

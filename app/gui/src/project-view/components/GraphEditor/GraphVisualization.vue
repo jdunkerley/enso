@@ -9,6 +9,7 @@ import {
   visualizationSize,
   type VisualizationResize,
 } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
+import { useVisualizationSettings } from '@/components/GraphEditor/GraphVisualization/visualizationSettings'
 import VisualizationToolbar from '@/components/GraphEditor/GraphVisualization/VisualizationToolbar.vue'
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
@@ -103,6 +104,11 @@ const {
   typeinfo: toRef(props, 'typeinfo'),
   shown: toRef(props, 'show'),
 })
+
+const { getSetting, setSetting } = useVisualizationSettings(
+  toRef(props, 'dataSource'),
+  currentVisualization,
+)
 
 // ===========
 // === DOM ===
@@ -295,6 +301,8 @@ const visParams: VisualizationHostParams = proxyRefs({
   preprocessorArguments,
   canExecuteExpression,
   executeExpression,
+  getSetting,
+  setSetting,
 })
 </script>
 
