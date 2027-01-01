@@ -94,6 +94,7 @@ test.each([
 ])('Picking %s writes and imports the name that means it', (path, code, imported) => {
   const inBase = { reexport: 'Standard.Base.Main' }
   const entries = [
+    makeModule('Standard.Base.Main'),
     makeModule('Standard.Base.Data', inBase),
     makeModuleMethod('Standard.Base.Data.read'),
     makeModule('Standard.Base.Data.Pair'),
