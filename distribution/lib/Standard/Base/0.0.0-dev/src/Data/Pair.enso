@@ -55,7 +55,9 @@ type Pair
        ## Examples
        ### Adding one to two elements of the pair.
 
-         (Pair 1 2).map (+1) == (Pair 2 3)
+       ```
+             (Pair.new 1 2).map (+1) == (Pair.new 2 3)
+       ```
     map : (Any -> Any) -> Pair
     map self fun =
         Pair.new (fun self.first) (fun self.second)
@@ -192,7 +194,7 @@ type Pair
        ### Finding a first element of the pair that is larger than 3.
 
        ```
-             Pair.new 1 6 .find (> 3)
+             (Pair.new 1 6).find (> 3)
        ```
     find : (Any -> Boolean) -> Integer -> Any -> Any
     find self predicate (start : Integer = 0) ~if_missing=(Error.throw Not_Found) =

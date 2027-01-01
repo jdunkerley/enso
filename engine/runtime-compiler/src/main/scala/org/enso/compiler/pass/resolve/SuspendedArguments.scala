@@ -180,17 +180,23 @@ case object SuspendedArguments extends IRPass {
               classOf[TypeSignatures.Metadata]
             ) match {
               case Some(Signature(signature, _)) =>
-                val newArgs = computeSuspensions(
-                  args.drop(1),
-                  signature
-                )
+                // the signature says nothing of `self`, which `main` does not
+                // even have
+                val (selfArg, otherArgs) = args match {
+                  case (self: DefinitionArgument.Specified) :: others
+                      if self.name.isInstanceOf[Name.Self] =>
+                    (List(self), others)
+                  case _ => (Nil, args)
+                }
+                val newArgs =
+                  selfArg ::: computeSuspensions(otherArgs, signature)
 
                 explicit
                   .copyBuilder()
                   .bodyReference(
                     Persistance.Reference.of(
                       lam.copyWithArgumentsAndBody(
-                        args.head :: newArgs,
+                        newArgs,
                         resolveExpression(lamBody)
                       )
                     )

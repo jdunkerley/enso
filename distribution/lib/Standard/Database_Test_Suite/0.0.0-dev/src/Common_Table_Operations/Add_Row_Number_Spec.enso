@@ -65,6 +65,11 @@ add_row_number_specs suite_builder setup =
             t3.at "Y" . to_vector . should_equal [1, 2, 3, 4]
             t3.at "Row" . to_vector . should_equal [2, 3, 1, 0]
 
+        group_builder.specify "should count down in the order of the table where its rows tie" <|
+            t = table_builder [["g", [1, 1, 2, 2]]] . sort "g"
+            t1 = t.add_row_number step=-1 |> materialize
+            t1.at "Row" . to_vector . should_equal [0, -1, -2, -3]
+
         group_builder.specify "should allow mixing grouping with ordering and custom start and step" <|
             vx = ['a', 'b', 'a', 'a', 'a', 'b', 'c', 'c']
             vy = [9, 8, 7, 6, 5, 4, 100, 200]

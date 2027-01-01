@@ -78,6 +78,57 @@ class OverloadsResolutionErrorTest extends InterpreterTest {
       )
     }
 
+    // these have no instances, or, as Nothing, one that is the type itself
+    for (
+      (kind, code, error) <- Seq(
+        (
+          "module",
+          "foo = 1\nfoo self = 2\n",
+          "Test:2:1: error: Method overloads are not supported: foo is defined multiple times in this module."
+        ),
+        (
+          "type without constructors",
+          "type T\n    foo = 1\n    foo self = 2\n",
+          "Test:3:5: error: Method overloads are not supported: T.foo is defined multiple times in this module."
+        ),
+        (
+          "builtin type with one place for methods",
+          "import Standard.Base.Nothing.Nothing\nNothing.foo = 1\nNothing.foo self = 2\n",
+          "Test:3:1: error: Method overloads are not supported: Nothing.foo is defined multiple times in this module."
+        )
+      )
+    )
+      s"result in an error for a static and an instance method of a $kind" in {
+        val ex = the[InterpreterException] thrownBy eval(code)
+        ex.getMessage should include("Method overloads are not supported:")
+        consumeOut.filterNot(shouldSkipLine).toSet shouldEqual Set(error)
+      }
+
+    "accept a static and an instance method of a type with constructors" in {
+      val code =
+        """type T
+          |    Value
+          |    foo = 1
+          |    foo self = 2
+          |main = [T.foo, T.Value.foo]
+          |""".stripMargin.linesIterator.mkString("\n")
+      eval(code).toString shouldEqual "[1, 2]"
+    }
+
+    "result in an error for two different types of one name" in {
+      val code =
+        """type MyAtom
+          |    One
+          |type MyAtom a
+          |""".stripMargin.linesIterator.mkString("\n")
+
+      val ex = the[InterpreterException] thrownBy eval(code)
+      ex.getMessage should include("Redefining atoms is not supported:")
+      consumeOut.filterNot(shouldSkipLine).toSet shouldEqual Set(
+        "Test:3:1: error: Redefining atoms is not supported: MyAtom is defined multiple times in this module."
+      )
+    }
+
     "result in a compiler error for clashing from conversions" in {
       val code =
         """type Foo

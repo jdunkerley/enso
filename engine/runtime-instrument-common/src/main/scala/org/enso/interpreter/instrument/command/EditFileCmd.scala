@@ -63,9 +63,9 @@ class EditFileCmd(request: Api.EditFileNotification)
               ctx.jobProcessor.run(compileJob())
             } else if (request.execute) {
               ctx.jobControlPlane.abortAllJobs("edit file")
-              ctx.jobProcessor
-                .run(compileJob())
-                .foreach(_ => executeJobs.foreach(ctx.jobProcessor.run))
+              ctx.jobProcessor.run(
+                compileJob(() => executeJobs.foreach(ctx.jobProcessor.run))
+              )
             } else if (request.idMap.isDefined) {
               ctx.jobProcessor.run(compileJob())
             }
@@ -161,9 +161,11 @@ class EditFileCmd(request: Api.EditFileNotification)
     changes
   }
 
-  protected def compileJob(): EnsureCompiledJob = {
-    new EnsureCompiledJob(Seq(request.path))
-  }
+  /** @param whenCompiled what the job does last */
+  protected def compileJob(
+    whenCompiled: () => Unit = () => ()
+  ): EnsureCompiledJob =
+    new EnsureCompiledJob(Seq(request.path), whenCompiled = whenCompiled)
 
   protected def executeJobs(implicit
     ctx: RuntimeContext

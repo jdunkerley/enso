@@ -45,6 +45,14 @@ class PopContextCmd(
     Future {
       ctx.jobControlPlane.abortJobs(request.contextId, "pop context", false)
       val maybeTopItem = ctx.contextManager.pop(request.contextId)
+      // Note [Every One-Shot Expression Is Answered]: nothing runs an empty stack
+      ctx.contextManager
+        .takeOneshotExpressionsOfEmptyStack(request.contextId)
+        .foreach(oneshot =>
+          ctx.endpoint.sendToClient(
+            oneshot.failed("The execution stack is empty.")
+          )
+        )
       if (maybeTopItem.isDefined) {
         reply(Api.PopContextResponse(request.contextId))
       } else {

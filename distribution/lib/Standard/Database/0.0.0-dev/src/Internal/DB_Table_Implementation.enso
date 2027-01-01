@@ -263,13 +263,19 @@ type DB_Table_Implementation
 
     take (this_table : Table & DB_Table) (range : Index_Sub_Range | Range | Integer) =
         Feature.Sample.if_supported_else_throw this_table.connection.dialect "take" <|
-            Ordering_Helpers.require_ordering this_table "take" <|
-                Take_Drop_Helpers.take_drop_helper ..Take this_table range
+            case Take_Drop_Helpers.first_rows_count range of
+                Nothing -> Ordering_Helpers.require_ordering this_table "take" <|
+                    Take_Drop_Helpers.take_drop_helper ..Take this_table range
+                count -> Take_Drop_Helpers.take_first_rows this_table count
 
     drop (this_table : Table & DB_Table) (range : Index_Sub_Range | Range | Integer) =
         Feature.Sample.if_supported_else_throw this_table.connection.dialect "drop" <|
-            Ordering_Helpers.require_ordering this_table "drop" <|
-                Take_Drop_Helpers.take_drop_helper ..Drop this_table range
+            count = Take_Drop_Helpers.first_rows_count range
+            ordered = this_table.default_ordering.is_nothing.not
+            if Nothing == count || ordered then
+                Ordering_Helpers.require_ordering this_table "drop" <|
+                    Take_Drop_Helpers.take_drop_helper ..Drop this_table range
+            else Take_Drop_Helpers.drop_first_rows_unordered this_table count
 
     remove_all_rows (this_table : Table & DB_Table) =
         Feature.Filter.if_supported_else_throw this_table.connection.dialect "remove_all_rows" <|
@@ -300,7 +306,8 @@ type DB_Table_Implementation
                 numbered = updated_table.as_ordered_subquery
                 # Rows that tie in the ordering of the table come in the order they were numbered.
                 if numbered.context.orders.is_empty then numbered else
-                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression Sort_Direction.Ascending
+                    direction = if step < 0 then Sort_Direction.Descending else Sort_Direction.Ascending
+                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression direction
                     numbered.updated_context (numbered.context.set_orders numbered.context.orders+[by_number])
 
     add_group_number (this_table : Table & DB_Table) grouping_method:Grouping_Method name:Text from:Integer step:Integer on_problems:Problem_Behavior =
