@@ -245,7 +245,6 @@ add_specs suite_builder =
             file_2.exists.should_be_false
 
             file_1.delete
-            file_2.delete
 
         group_builder.specify "should create a new file in append mode if it didn't exist" <|
             table = Table.new [["A", [1,2,3]], ["B", [1.0,1.5,2.2]], ["C", ["x","y","z"]]]

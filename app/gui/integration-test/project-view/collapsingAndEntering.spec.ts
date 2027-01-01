@@ -249,14 +249,33 @@ test('Deleting a selection with the output node deletes the rest, and says so', 
   editorPage,
 }) => {
   await editorPage
-    .call(enterToFunc2)
-    .selectNodes([locate.OUTPUT_NODE_FILTER, 'r'])
+    .mockUserDefinedFunctionInfo('final', 'func1')
+    .enterNode('final')
+    .selectNodes([locate.OUTPUT_NODE_FILTER, 'f2'])
     .press(DELETE_KEY)
-    .expectNodeCount(0, 'r')
+    .expectNodeCount(0, 'f2')
     .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
     .do((page) =>
       expect(page.getByTestId('toast-host')).toContainText("The output node can't be deleted."),
     )
+})
+
+test('Deleting the returned component takes the returned line with it', async ({ editorPage }) => {
+  await editorPage
+    .call(enterToFunc2)
+    .selectNodes([locate.OUTPUT_NODE_FILTER, 'r'])
+    .press(DELETE_KEY)
+    .expectNodeCount(0, 'r')
+    // The emptied function returns `Nothing`; it was left as `_`, a function itself.
+    .do(async (page) => {
+      await page.keyboard.press('ControlOrMeta+`')
+      await expect(page.locator('.CodeEditor')).toBeVisible()
+      await expect
+        .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
+        .toContain('func2 a =\n    Nothing\n')
+      // The output node goes with its value, so nothing says it cannot be deleted.
+      await expect(page.getByTestId('toast-host')).not.toContainText("can't be deleted")
+    })
 })
 
 test('Output node is not collapsed', async ({ editorPage }) => {

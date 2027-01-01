@@ -1,0 +1,33 @@
+from project.Data.Boolean import Boolean, False
+import project.Nothing.Nothing
+import project.Runtime.Context
+import project.System.File.File
+from project.Error import all
+from project.Meta.Enso_Project import enso_project
+
+## ---
+   private: true
+   ---
+   Creates the current project's `data` folder if `file` is directly inside it,
+   so that writing `file` does not fail only because a new project has no such
+   folder. Every operation that writes a local file calls this just before it
+   does; reading never creates the folder, and neither does a dry run.
+ensure_data_folder (file : File) -> Nothing =
+    if Context.Output.is_enabled.not then Nothing else
+        parent = file.absolute.normalize.parent
+        if Nothing == parent || (is_missing_data_folder parent . not) then Nothing else
+            ## If it cannot be created, the write reports why.
+            _ = parent.create_directory
+            Nothing
+
+## ---
+   private: true
+   ---
+   Whether `folder` is the current project's `data` folder and does not exist
+   yet. A write into it can go ahead: `ensure_data_folder` creates it.
+is_missing_data_folder (folder : File) -> Boolean =
+    if folder.name != "data" || folder.exists then False else
+        project = enso_project
+        ## A single file run outside a project has no `data` folder.
+        if project.is_error then False else
+            project.data.absolute.normalize.path == folder.absolute.normalize.path
