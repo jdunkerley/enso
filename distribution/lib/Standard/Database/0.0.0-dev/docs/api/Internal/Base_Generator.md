@@ -65,3 +65,4 @@
 - truncate_table_delete_from_style dialect:Standard.Base.Any.Any table_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - truncate_table_truncate_table_style dialect:Standard.Base.Any.Any table_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - wrap_in_quotes identifier:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- wrap_table_name dialect:Standard.Base.Any.Any name:Standard.Base.Any.Any schema:Standard.Base.Any.Any -> Standard.Base.Any.Any
