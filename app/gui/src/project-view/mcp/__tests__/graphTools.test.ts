@@ -412,3 +412,14 @@ test('get_node leaves a node whose preview rejects without one, and still answer
   expect(node).toMatchObject({ name: 'a', state: 'value' })
   expect(node).not.toHaveProperty('preview')
 })
+
+test('A count of warnings at the engine’s limit says there may be more', () => {
+  const { deps, db, registry } = makeDeps()
+  const id = nodeNamed(db, 'b')
+  const summary = (reachedMaxCount: boolean) => {
+    setPayload(registry, id, { type: 'Value', warnings: { count: 100, reachedMaxCount } })
+    return summarizeNode(deps, id, db.nodeIdToNode.get(id)!)
+  }
+  expect(summary(true)).toMatchObject({ warnings: 100, warnings_truncated: true })
+  expect(summary(false)).not.toHaveProperty('warnings_truncated')
+})

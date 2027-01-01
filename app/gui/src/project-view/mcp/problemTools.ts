@@ -64,6 +64,8 @@ interface ProblemNode {
   /** A panic's message or a warning's text; undefined for a dataflow error, whose text is read. */
   readonly text: string | undefined
   readonly warnings?: number
+  /** The engine's limit of warnings is reached: the node may have more than `warnings`. */
+  readonly warningsTruncated?: boolean | undefined
 }
 
 /**
@@ -158,6 +160,7 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
             state: 'warning',
             text: payload.warnings.value,
             warnings: payload.warnings.count,
+            warningsTruncated: payload.warnings.reachedMaxCount,
           })
         }
         break
@@ -197,6 +200,7 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
         ...base,
         message: truncateText(problem.text),
         warnings: problem.warnings,
+        ...(problem.warningsTruncated ? { warnings_truncated: true } : {}),
       }
     }
     if (problem.state === 'panic') {
