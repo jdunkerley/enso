@@ -5,6 +5,7 @@ from Standard.Test import Test
 import project.DuckDB_Bulk_Load_Spec
 import project.DuckDB_Extra_Pending_Spec
 import project.DuckDB_In_Memory_Spec
+import project.DuckDB_Order_Spec
 import project.DuckDB_Parquet_Spec
 import project.DuckDB_Spatial_Spec
 import project.DuckDB_Spec
@@ -15,6 +16,7 @@ main filter=Nothing =
         DuckDB_Bulk_Load_Spec.add_specs suite_builder
         DuckDB_Extra_Pending_Spec.add_specs suite_builder
         DuckDB_In_Memory_Spec.add_specs suite_builder
+        DuckDB_Order_Spec.add_specs suite_builder
         DuckDB_Parquet_Spec.add_specs suite_builder
         DuckDB_Spatial_Spec.add_specs suite_builder
         DuckDB_Spec.add_specs suite_builder

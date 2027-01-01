@@ -1,7 +1,7 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
-from Standard.Table import Table, Value_Type, Bits
+from Standard.Table import Table
 
 from Standard.Database import all
 from Standard.Database.Errors import all
@@ -101,9 +101,11 @@ add_specs suite_builder create_connection_fn =
                 result.at "t" . to_vector . should_equal ["23:59:59.999999", "01:02:03"]
                 result.at "dt" . to_vector . should_equal ["2024-12-31 23:59:59.999999", "2024-01-01 00:00:00.000000"]
 
-                updated = uploaded.update_rows (Table.new [["ix", [3]], ["t", [Time_Of_Day.new 0 0 0 0 0 1]], ["dt", [Nothing]]]) update_action=..Insert key_columns=["ix"]
+                # `uploaded` has the warning already, and would pass it on.
+                target = data.connection.query (..Table_Name name)
+                updated = target.update_rows (Table.new [["ix", [3]], ["t", [Time_Of_Day.new 0 0 0 0 0 1]], ["dt", [Nothing]]]) update_action=..Insert key_columns=["ix"]
                 updated.should_succeed
-                Problems.expect_warning Time_Precision_Lost updated
+                Problems.expect_warning Time_Precision_Lost updated . columns . should_equal ["t"]
 
         group_builder.specify "should not warn when no digit is lost" <|
             table = Table.new [["t", [Time_Of_Day.new 1 2 3 4 5]]]
