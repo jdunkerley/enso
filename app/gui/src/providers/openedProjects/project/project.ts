@@ -8,6 +8,7 @@ import {
 } from '$/providers/openedProjects/project/executionContext'
 import { createModuleFlusher } from '$/providers/openedProjects/project/flush'
 import { trackLibraryLoadFailures } from '$/providers/openedProjects/project/libraryLoadFailures'
+import { connectRuns } from '$/providers/openedProjects/project/runs'
 import { trackStartupFailure } from '$/providers/openedProjects/project/startupFailure'
 import { VisualizationDataRegistry } from '$/providers/openedProjects/project/visualizationDataRegistry'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
@@ -186,6 +187,9 @@ export function createProjectStore(
   )
   const executionContext = createExecutionContextForMain()
   const startupFailure = trackStartupFailure(executionContext)
+  const runs = connectRuns(executionContext, lsRpcConnection)
+  // expose testing hooks
+  ;(window as any)._mockRuns = runs
   const libraryLoadFailures = trackLibraryLoadFailures(lsRpcConnection)
   const visualizationDataRegistry = new VisualizationDataRegistry(projectModel)
   abort.handleDispose(visualizationDataRegistry)
@@ -588,6 +592,7 @@ export function createProjectStore(
     id: projectId,
     isOnLocalBackend,
     executionContext,
+    runs,
     firstExecution,
     startupFailure,
     libraryLoadFailures,
