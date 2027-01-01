@@ -335,8 +335,14 @@ add_specs suite_builder =
 
     suite_builder.group "display text" group_builder->
         group_builder.specify "Can generate display text" <|
-            data.document.to_display_text . should_equal 'XML_Document (XML_Element "class")'
-            data.root.to_display_text .  should_equal 'XML_Element "class"'
+            data.document.to_display_text . should_equal 'XML_Document <class>'
+            data.root.to_display_text .  should_equal 'XML_Element <class>'
+            data.root.to_text . should_equal 'XML_Element <class>'
+            data.document.to_text . should_equal 'XML_Document <class>'
+        group_builder.specify "shows an element's attributes" <|
+            element = XML_Document.parse '<book id="1" lang="en"><title>T</title></book>' . root_element
+            element.to_display_text . should_equal 'XML_Element <book id="1" lang="en">'
+            element.to_text . should_equal 'XML_Element <book id="1" lang="en">'
 
     suite_builder.group "JSON" group_builder->
         group_builder.specify "Can convert to JS_Object" <|
