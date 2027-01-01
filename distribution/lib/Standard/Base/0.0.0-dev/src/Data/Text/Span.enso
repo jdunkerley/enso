@@ -107,8 +107,6 @@ type Span
        ### Find the span of code units corresponding to the span of extended grapheme clusters.
 
        ```
-             from Standard.Base.Data.Text.Span import Span, Utf_16_Span
-
              text = 'ae\u{301}fz'
              (Span.Value (1.up_to 3) text).to_utf_16_span == (Utf_16_Span.Value (1.up_to 4) text)
        ```
@@ -203,8 +201,6 @@ type Utf_16_Span
        ### Convert a codepoint span to graphemes and back.
 
        ```
-             from Standard.Base.Data.Text.Span import Span, Utf_16_Span
-
              text = 'a\u{301}e\u{302}o\u{303}'
              span = Utf_16_Span.Value (1.up_to 5) text # The span contains the units [\u{301}, e, \u{302}, o].
              extended = span.to_grapheme_span

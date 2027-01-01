@@ -105,11 +105,6 @@ type Error
        ### Catch a wrapped error in various ways.
 
        ```
-             import Standard.Base.Data.Vector.Map_Error
-
-             type Some_Error
-                 Error a
-
              map_fun a = if a == 30 then Error.throw (Some_Error.Error a) else a+1
 
              # Catch an error as the inner error

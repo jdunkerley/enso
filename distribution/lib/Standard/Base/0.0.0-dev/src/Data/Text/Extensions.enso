@@ -1554,8 +1554,6 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
    ### Finding location of a substring.
 
    ```
-         import Standard.Base.Data.Text.Span.Span
-
          "Hello World!".locate "J" == Nothing
          "Hello World!".locate "o" == Span.Value (4.up_to 5) "Hello World!"
          "Hello World!".locate "o" mode=Matching_Mode.Last == Span.Value (7.up_to 8) "Hello World!"
