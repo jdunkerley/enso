@@ -25,6 +25,47 @@ test('Node can open and load visualization', async ({ editorPage, page }) => {
   await expect(nodeType).toHaveText('DifferentType')
 })
 
+test('A type label that does not fit is hidden, and shown on hover', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  await locate.graphNodeByBinding(page, 'final').click({ position: { x: 8, y: 8 } })
+  await locate.toggleVisualizationButton(page).click()
+  await expect(locate.anyVisualization(page)).toExist()
+  const nodeType = await locate.visualisationNodeType(page)
+  const label = nodeType.getByTestId('visualizationNodeTypeLabel')
+  const tooltip = page.locator('.Tooltip')
+
+  // The table's own toolbar leaves too little room in a narrow visualization.
+  await mockExpressionUpdate(page, 'final', { type: ['Standard.Table.Table.Table'] })
+  await expect(label).toHaveText('Table')
+  await expect(label).toBeHidden()
+  await nodeType.hover()
+  await expect(tooltip).toHaveText('Table')
+
+  // Widening the visualization until the name fits shows the label again.
+  await page.mouse.move(0, 0)
+  await expect(tooltip).toHaveCount(0)
+  const handle = locate.resizeHandle(locate.anyVisualization(page), 'right')
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + 1, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 150, box.y + box.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await expect(label).toBeVisible()
+  await nodeType.hover()
+  await expect(tooltip).toHaveCount(0)
+
+  const longName = 'A_Type_Name_Much_Too_Long_For_The_Toolbar_Of_This_Visualization'
+  await mockExpressionUpdate(page, 'final', { type: [`Standard.Table.Table.${longName}`] })
+  await expect(label).toHaveText(longName)
+  await expect(label).toBeHidden()
+  await page.mouse.move(0, 0)
+  await nodeType.hover()
+  await expect(tooltip).toHaveText(longName)
+})
+
 // FIXME: Previewing visualization behavior currently seems inconsistent
 test.skip('Previewing visualization', async ({ editorPage, page }) => {
   await editorPage
