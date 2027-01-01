@@ -116,6 +116,12 @@ add_specs suite_builder =
             sliced.should_fail_with Illegal_Argument
             sliced.catch.message . should_contain "requires an ordering"
 
+        group_builder.specify "a database table with no ordering: the first rows are shown" <|
+            unordered = t.select_into_database_table connection "unordered_first" primary_key=Nothing temporary=True
+            first_rows = Viz_Table.from unordered . slice 0 2
+            first_rows.row_count . should_equal 2
+            first_rows.column_names . should_equal ["x", "y"]
+
         group_builder.specify "an empty source" <|
             [t, dt].each source->
                 empty = source.filter "x" (..Greater 100)

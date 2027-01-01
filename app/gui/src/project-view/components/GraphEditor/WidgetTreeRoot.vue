@@ -79,7 +79,7 @@ export const ICON_WIDTH = 16
 <template>
   <div
     ref="treeRoot"
-    class="WidgetTreeRoot widgetRounded"
+    class="WidgetTreeRoot widgetPaddingRoot widgetRounded"
     spellcheck="false"
     v-on="layoutTransitions.events"
   >
@@ -96,7 +96,9 @@ export const ICON_WIDTH = 16
   display: flex;
   align-items: center;
 }
+</style>
 
+<style>
 /**
  * Implementation of token padding and its propagation through the widget tree.
  *
@@ -128,8 +130,11 @@ export const ICON_WIDTH = 16
  *                         element with absolute positioning when it is placed at the beginning or
  *                         at the end of the widget template, so it doesn't prevent tokens around
  *                         them from being properly padded.
+ *
+ * - `.widgetPaddingRoot`: What the widgets are drawn in: the widget tree, or a pop-up beside it. It
+ *                         is written twice for the weight that the scoped rule had.
  */
-.WidgetTreeRoot {
+.widgetPaddingRoot.widgetPaddingRoot {
   /*
    * Core of the propagation logic. Prevent left/right margin from propagating to non-first non-last
    * children of a widget. That way, only the innermost left/right deep child of a rounded widget will
@@ -147,15 +152,15 @@ export const ICON_WIDTH = 16
    * Note that since the node itself is rounded, it behaves as a rounded container.
    */
   &,
-  :deep(.widgetRounded.widgetRounded) {
+  .widgetRounded.widgetRounded {
     --widget-token-pad-left: var(--widget-token-pad-unit);
     --widget-token-pad-right: var(--widget-token-pad-unit);
   }
-  :deep(.widgetResetRounding.widgetResetPadding) {
+  .widgetResetRounding.widgetResetPadding {
     --widget-token-pad-left: 0px;
     --widget-token-pad-right: 0px;
   }
-  :deep(.widgetApplyPadding.widgetApplyPadding) {
+  .widgetApplyPadding.widgetApplyPadding {
     margin-left: var(--widget-token-pad-left, 0);
     margin-right: var(--widget-token-pad-right, 0);
     transition: margin 0.2s ease-out;

@@ -849,7 +849,7 @@ main =
     expect(down.length).toBeGreaterThan(20)
   })
 
-  test('two ports on one line, and the items of a list, share the line’s edge end', async ({
+  test('two ports on one line, and the items of a closed list, share the line’s edge end', async ({
     page,
     editorPage,
   }) => {
@@ -860,6 +860,9 @@ main =
     ] as const) {
       const node = nodeAt(editorPage, name)
       await expect(locate.argumentRows(node)).toHaveCount(1)
+      // The list opened with its node.
+      if (name === 'listed') await node.getByTestId('toggle-list').click()
+      await expect(node.getByTestId('list-row')).toHaveCount(0)
       await expectEndsOnRows(page, node, { a: row, b: row })
       const paths = await pathsInto(page, node)
       expect(paths).toHaveLength(2)
