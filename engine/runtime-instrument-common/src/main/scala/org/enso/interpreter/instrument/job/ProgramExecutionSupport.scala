@@ -194,7 +194,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
 
         ctx.executionService.execute(
           module.toString,
@@ -221,7 +221,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
         val module =
           ctx.executionService.getContext
             .findModuleByExpressionId(expressionId)
@@ -330,23 +330,49 @@ object ProgramExecutionSupport {
   /** The callback of a run's one-shot visualizations. */
   private def executedVisualizationCallback(
     contextId: Api.ContextId,
-    syncState: UpdatesSynchronizationState,
     callSampleRun: CallSampleRun
   )(implicit ctx: RuntimeContext): Consumer[ExecutedVisualization] = {
     executedVisualization =>
       uncounted(callSampleRun) {
-        sendVisualizationUpdate(
-          Either.cond(
-            executedVisualization.error() eq null,
-            executedVisualization.result(),
-            executedVisualization.error()
-          ),
-          contextId,
-          syncState,
-          executedVisualization.visualizationId(),
-          executedVisualization.expressionId(),
-          executedVisualization.expressionValue()
-        )
+        // Note [Every One-Shot Expression Is Answered] in VisualizationHolder:
+        // it has been taken from there
+        var answered = false
+        try {
+          prepareVisualizationUpdate(
+            Either.cond(
+              executedVisualization.error() eq null,
+              executedVisualization.result(),
+              executedVisualization.error()
+            ),
+            contextId,
+            executedVisualization.visualizationId(),
+            executedVisualization.expressionId(),
+            executedVisualization.expressionValue()
+          ).map(ctx.endpoint.prepare)
+            .foreach { response =>
+              // not recorded as synchronised, as an attached visualization
+              // is: nothing of a one-shot is kept
+              ctx.endpoint.sendToClient(response)
+              answered = true
+            }
+        } finally {
+          // interrupted: nothing else will answer it
+          if (!answered) {
+            ctx.endpoint.sendToClient(
+              Api.Response(
+                Api.VisualizationEvaluationFailed(
+                  Api.VisualizationContext(
+                    executedVisualization.visualizationId(),
+                    contextId,
+                    executedVisualization.expressionId()
+                  ),
+                  "The execution was interrupted.",
+                  None
+                )
+              )
+            )
+          }
+        }
       }
   }
 
@@ -421,6 +447,9 @@ object ProgramExecutionSupport {
       ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
+    // Note [Every One-Shot Expression Is Answered] in VisualizationHolder
+    val oneshots = ctx.contextManager.getVisualizationHolder(contextId)
+    val waiting  = oneshots.waitingOneshotExpressions
     // whether the run failed by an interrupt or an abort
     var interrupted = false
     def runOnce(): Either[Option[Api.ExecutionResult], Unit] = for {
@@ -458,6 +487,15 @@ object ProgramExecutionSupport {
       // run, or a failure in a lower frame (Note [A Run Answers The
       // Selections It Started With] in CallSamplesOfRun)
       callSamples.finishUnreached()
+      waiting
+        .filter(oneshots.claimOneshotExpression)
+        .foreach(oneshot =>
+          ctx.endpoint.sendToClient(
+            oneshot.failed(
+              "The expression was not evaluated: the run did not reach its node."
+            )
+          )
+        )
     }
     logger.trace("Execution finished: {}", executionResult)
     executionResult.fold(identity, _ => None)

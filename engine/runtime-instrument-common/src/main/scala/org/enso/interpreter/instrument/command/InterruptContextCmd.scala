@@ -24,6 +24,15 @@ class InterruptContextCmd(
     if (doesContextExist) {
       Future {
         ctx.executionService.getContext.getThreadManager.interruptThreads()
+        // Note [Every One-Shot Expression Is Answered]
+        ctx.contextManager
+          .getVisualizationHolder(request.contextId)
+          .takeAllOneshotExpressions()
+          .foreach(oneshot =>
+            ctx.endpoint.sendToClient(
+              oneshot.failed("The execution was interrupted.")
+            )
+          )
         reply(Api.InterruptContextResponse(request.contextId))
       }
     } else {

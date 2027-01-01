@@ -130,13 +130,15 @@ class ExecutionContextManager {
     * @param contextId the identifier of the execution context
     * @param oneshotExpression the oneshot visualization
     */
-  def setOneshotExpression(
+  def addOneshotExpression(
     contextId: ContextId,
     oneshotExpression: OneshotExpression
-  ): Unit =
+  ): Boolean =
     synchronized {
-      val state = contexts(contextId)
-      state.visualizations.setOneshotExpression(oneshotExpression)
+      contexts
+        .get(contextId)
+        .map(_.visualizations.addOneshotExpression(oneshotExpression))
+        .isDefined
     }
 
   /** Upserts a visualization for the specified context.

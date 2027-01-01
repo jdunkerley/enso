@@ -5894,7 +5894,9 @@ class RuntimeVisualizationsTest
     context: TestContext,
     on: Seq[UUID],
     module: Option[String]          = None,
-    holdAt: Api.Response => Boolean = isExecutionComplete
+    holdAt: Api.Response => Boolean = isExecutionComplete,
+    inFrame: Seq[String]            = Seq(),
+    ids: Option[Seq[UUID]]          = None
   ): (UUID, UUID, Seq[UUID]) = {
     val contents   = module.getOrElse(context.Main.code)
     val mainFile   = context.writeMain(contents)
@@ -5904,7 +5906,20 @@ class RuntimeVisualizationsTest
 
     val contextId        = UUID.randomUUID()
     val requestId        = UUID.randomUUID()
-    val visualizationIds = on.map(_ => UUID.randomUUID())
+    val visualizationIds = ids.getOrElse(on.map(_ => UUID.randomUUID()))
+    // one-shot expressions where `inFrame` gives them
+    val expressions = on.indices.map { i =>
+      inFrame
+        .lift(i)
+        .map(Api.VisualizationExpression.InFrame(_))
+        .getOrElse(
+          Api.VisualizationExpression.Text(
+            "Enso_Test.Test.Visualization",
+            "x -> encode x",
+            Vector()
+          )
+        )
+    }
 
     context.send(
       Api.Request(
@@ -5946,25 +5961,22 @@ class RuntimeVisualizationsTest
     context.executionGate.awaitReached() shouldBe true
 
     awaitScheduled(Seq.fill(on.size)(decidedOnExecuteJob)) {
-      on.zip(visualizationIds).foreach { case (expressionId, visualizationId) =>
-        context.send(
-          Api.Request(
-            requestId,
-            Api.AttachVisualization(
-              visualizationId,
-              expressionId,
-              Api.VisualizationConfiguration(
-                contextId,
-                Api.VisualizationExpression.Text(
-                  "Enso_Test.Test.Visualization",
-                  "x -> encode x",
-                  Vector()
-                ),
-                "Enso_Test.Test.Visualization"
+      on.zip(visualizationIds).zip(expressions).foreach {
+        case ((expressionId, visualizationId), expression) =>
+          context.send(
+            Api.Request(
+              requestId,
+              Api.AttachVisualization(
+                visualizationId,
+                expressionId,
+                Api.VisualizationConfiguration(
+                  contextId,
+                  expression,
+                  "Enso_Test.Test.Visualization"
+                )
               )
             )
           )
-        )
       }
     }
     (contextId, requestId, visualizationIds)
@@ -6290,6 +6302,211 @@ class RuntimeVisualizationsTest
       Api.Response(requestId, Api.RecomputeContextResponse(contextId))
     )
     visualizationUpdates(recomputed, visualizationId) shouldEqual Seq("7")
+  }
+
+  /** What answered the one-shot requests of a visualization id: the data, or
+    * the failure's message.
+    */
+  private def oneShotAnswers(
+    responses: Seq[Api.Response],
+    visualizationId: UUID
+  ): Seq[Either[String, String]] =
+    responses.collect {
+      case Api.Response(
+            _,
+            Api.VisualizationUpdate(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              data
+            )
+          ) =>
+        Right(new String(data, StandardCharsets.UTF_8))
+      case Api.Response(
+            _,
+            Api.VisualizationEvaluationFailed(
+              Api.VisualizationContext(`visualizationId`, _, _),
+              message,
+              _
+            )
+          ) =>
+        Left(message)
+    }
+
+  /** One-shot expressions that give a text without importing anything. */
+  private val isSix    = "if x == 6 then 'six' else 'other'"
+  private val isTwelve = "if x * 2 == 12 then 'twelve' else 'other'"
+
+  it should "answer each of two one-shot expressions for one node (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val (_, _, Seq(first, second)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(Right("six"))
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("twelve"))
+  }
+
+  it should "answer the one-shot expressions of two nodes that one run reaches (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val (_, _, Seq(first, second)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(context.Main.idMainY, context.Main.idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(Right("six"))
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("twelve"))
+  }
+
+  it should "answer both one-shot expressions that share a visualization id (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val shared  = UUID.randomUUID()
+    try attachWhileTheFirstExecutionIsHeld(
+      context,
+      Seq(idMainZ, idMainZ),
+      inFrame = Seq(isSix, isSix),
+      ids     = Some(Seq(shared, shared))
+    )
+    finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, shared) shouldEqual Seq(
+      Right("six"),
+      Right("six")
+    )
+  }
+
+  it should "answer a one-shot expression that fails (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val (_, _, Seq(first, second)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        // not imported in the module
+        inFrame = Seq("x.to_text", isSix)
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(
+      Left("Method `to_text` of type Integer could not be found.")
+    )
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("six"))
+  }
+
+  it should "answer a one-shot expression whose node a run does not reach (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    // as a node that has since been removed
+    val gone = UUID.randomUUID()
+    val (_, _, Seq(visualizationId)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(gone),
+        inFrame = Seq("x.to_text")
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, visualizationId) shouldEqual Seq(
+      Left(
+        "The expression was not evaluated: the run did not reach its node."
+      )
+    )
+  }
+
+  it should "answer the one-shot expressions waiting in a destroyed context (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val (requestId, visualizationIds) =
+      try {
+        val (contextId, requestId, visualizationIds) =
+          attachWhileTheFirstExecutionIsHeld(
+            context,
+            Seq(idMainZ, idMainZ),
+            inFrame = Seq("x.to_text", "x.to_text")
+          )
+        context.send(
+          Api.Request(requestId, Api.DestroyContextRequest(contextId))
+        )
+        (requestId, visualizationIds)
+      } finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    responses.map(_.correlationId) should contain(Some(requestId))
+    visualizationIds.foreach { id =>
+      oneShotAnswers(responses, id) should have size 1
+    }
+  }
+
+  it should "answer the one-shot expressions waiting when the run is interrupted (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val visualizationIds =
+      try {
+        val (contextId, requestId, visualizationIds) =
+          attachWhileTheFirstExecutionIsHeld(
+            context,
+            Seq(idMainZ, idMainZ),
+            inFrame = Seq("x.to_text", "x.to_text")
+          )
+        context.send(
+          Api.Request(requestId, Api.InterruptContextRequest(contextId))
+        )
+        visualizationIds
+      } finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    visualizationIds.foreach { id =>
+      oneShotAnswers(responses, id) should have size 1
+    }
+  }
+
+  it should "answer the one-shot expressions of a node whose value is an error (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val metadata = new Metadata
+    val code =
+      """from Standard.Base import all
+        |
+        |main =
+        |    x = 6
+        |    y = Panic.throw "boom"
+        |    y
+        |""".stripMargin.linesIterator.mkString("\n")
+    val idMainY =
+      metadata.addItem(
+        code.indexOf("Panic.throw"),
+        "Panic.throw \"boom\"".length
+      )
+    val (_, _, Seq(first, second)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainY, idMainY),
+        Some(metadata.appendToCode(code)),
+        inFrame = Seq("x.to_text", "(x * 2).to_text")
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(Right("6"))
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("12"))
   }
 
 }

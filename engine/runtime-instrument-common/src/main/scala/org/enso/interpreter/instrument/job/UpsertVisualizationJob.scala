@@ -62,8 +62,16 @@ class UpsertVisualizationJob(
   override def equalsTo(that: UniqueJob[_]): Boolean =
     that match {
       case that: UpsertVisualizationJob =>
+        // each one-shot expression is answered, so none replaces another
+        !this.isOneshot && !that.isOneshot &&
         this.expressionId == that.expressionId && this.visualizationId == that.visualizationId
       case _ => false
+    }
+
+  private def isOneshot: Boolean =
+    config.expression match {
+      case Api.VisualizationExpression.InFrame(_) => true
+      case _                                      => false
     }
 
   /** @inheritdoc */
@@ -71,8 +79,8 @@ class UpsertVisualizationJob(
     // InFrame expressions bypass the module-scope compile/evaluate path and
     // register a one-shot evaluation tied to the node's breakpoint frame.
     // The returned Executable causes the enclosing AttachVisualizationCmd to
-    // run ExecuteJob, which fires the oneshot exactly once and auto-detaches
-    // it via VisualizationHolder.getOneshotExpression.remove().
+    // run ExecuteJob, which evaluates it and forgets it (Note [Every One-Shot
+    // Expression Is Answered] in VisualizationHolder).
     config.expression match {
       case Api.VisualizationExpression.InFrame(_) if isInSampledBody =>
         // Note [A Body Visualization Is Served From The Stored Sample]
@@ -90,10 +98,6 @@ class UpsertVisualizationJob(
           )
         )
         return None
-      case Api.VisualizationExpression.InFrame(_)
-          if !ctx.contextManager.contains(config.executionContextId) =>
-        // destroyed while the look-up above waited for the lock
-        return None
       case Api.VisualizationExpression.InFrame(expression) =>
         val oneshot = OneshotExpression(
           visualizationId,
@@ -101,10 +105,18 @@ class UpsertVisualizationJob(
           config.executionContextId,
           expression
         )
-        ctx.contextManager.setOneshotExpression(
-          config.executionContextId,
-          oneshot
-        )
+        if (
+          !ctx.contextManager.addOneshotExpression(
+            config.executionContextId,
+            oneshot
+          )
+        ) {
+          // destroyed while the look-up above waited for the lock
+          ctx.endpoint.sendToClient(
+            oneshot.failed("The execution context was destroyed.")
+          )
+          return None
+        }
         val stack = ctx.contextManager.getStack(config.executionContextId)
         return Some(Executable(config.executionContextId, stack))
       case _ => ()

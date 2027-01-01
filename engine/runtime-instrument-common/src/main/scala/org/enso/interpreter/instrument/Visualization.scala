@@ -1,6 +1,7 @@
 package org.enso.interpreter.instrument
 
 import org.enso.interpreter.runtime.Module
+import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
   ExpressionId,
@@ -40,7 +41,18 @@ case class OneshotExpression(
   expressionId: ExpressionId,
   executionContextId: ContextId,
   expression: String
-)
+) {
+
+  /** The answer that the expression was not evaluated. */
+  def failed(message: String): Api.Response =
+    Api.Response(
+      Api.VisualizationEvaluationFailed(
+        Api.VisualizationContext(id, executionContextId, expressionId),
+        message,
+        None
+      )
+    )
+}
 
 /** Represents a visualization request that couldn't be evaluated immediately
   * because locks were unavailable. Will be "promoted" to a Visualization

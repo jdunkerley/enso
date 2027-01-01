@@ -12,7 +12,12 @@ import scala.collection.mutable
   */
 class VisualizationHolder {
 
-  private val oneshotExpressions: mutable.Map[ExpressionId, OneshotExpression] =
+  /** The one-shot expressions waiting to be evaluated, for each expression in
+    * the order they were asked for (Note [Every One-Shot Expression Is
+    * Answered]).
+    */
+  private val oneshotExpressions
+    : mutable.Map[ExpressionId, List[OneshotExpression]] =
     mutable.Map.empty
 
   private val visualizationMap: mutable.Map[ExpressionId, List[Visualization]] =
@@ -271,19 +276,81 @@ class VisualizationHolder {
     visualizationMap.values.flatten.toList
   }
 
-  /** @return the oneshot expression attached to the `expressionId`. */
-  def getOneshotExpression(
+  /* Note [Every One-Shot Expression Is Answered]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A one-shot (`InFrame`) expression is a request that gets exactly one
+   * answer, a `VisualizationUpdate` or a `VisualizationEvaluationFailed`,
+   * after which nothing is kept of it. They all wait here, several for one
+   * expression if several were asked for (#1135), and whoever takes one out
+   * answers it:
+   *
+   *  - the evaluation of its expression, which answers also when it is
+   *    interrupted (`ProgramExecutionSupport`);
+   *  - a run that ends without having come to the expression, for those that
+   *    waited when it started. An interrupted run leaves them to the run that
+   *    follows it;
+   *  - destroying the context, interrupting it or emptying its stack, which
+   *    no run follows.
+   */
+
+  /** Keeps a one-shot expression until it is answered. */
+  def addOneshotExpression(oneshotExpression: OneshotExpression): Unit =
+    synchronized {
+      val id = oneshotExpression.expressionId
+      oneshotExpressions.update(
+        id,
+        oneshotExpressions.getOrElse(id, Nil) :+ oneshotExpression
+      )
+    }
+
+  /** Takes the oldest one-shot expression waiting for `expressionId`, which
+    * the caller then answers.
+    *
+    * @return the one-shot expression, or `null` if none waits
+    */
+  @CompilerDirectives.TruffleBoundary
+  def takeOneshotExpression(
     expressionId: ExpressionId
   ): OneshotExpression = synchronized {
-    oneshotExpressions.remove(expressionId).orNull
+    oneshotExpressions.get(expressionId) match {
+      case Some(oldest :: rest) =>
+        setWaiting(expressionId, rest)
+        oldest
+      case _ => null
+    }
   }
 
-  /** Set oneshot expression for execution. */
-  def setOneshotExpression(oneshotExpression: OneshotExpression): Unit =
+  /** Takes this one-shot expression, if it still waits: the caller then
+    * answers it.
+    */
+  def claimOneshotExpression(oneshotExpression: OneshotExpression): Boolean =
     synchronized {
-      this.oneshotExpressions
-        .put(oneshotExpression.expressionId, oneshotExpression)
+      val id      = oneshotExpression.expressionId
+      val waiting = oneshotExpressions.getOrElse(id, Nil)
+      // equal requests are still separate ones, each to be answered
+      val rest = waiting.filterNot(_ eq oneshotExpression)
+      setWaiting(id, rest)
+      rest.size != waiting.size
     }
+
+  /** @return the one-shot expressions waiting to be answered. */
+  def waitingOneshotExpressions: List[OneshotExpression] = synchronized {
+    oneshotExpressions.values.flatten.toList
+  }
+
+  /** Takes all one-shot expressions, which the caller then answers. */
+  def takeAllOneshotExpressions(): List[OneshotExpression] = synchronized {
+    val all = waitingOneshotExpressions
+    oneshotExpressions.clear()
+    all
+  }
+
+  private def setWaiting(
+    expressionId: ExpressionId,
+    waiting: List[OneshotExpression]
+  ): Unit =
+    if (waiting.isEmpty) oneshotExpressions.remove(expressionId): Unit
+    else oneshotExpressions.update(expressionId, waiting)
 
   /** Returns an unevaluated visualization with the provided id.
     *

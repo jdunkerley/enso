@@ -273,30 +273,34 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private Consumer<Runnable> uncounted = Runnable::run;
 
   private void executeOneshotExpressions(UUID nodeId, Object result, IdExecutionService.Info info) {
-    OneshotExpression oneshotExpression = getOneshotExpression(nodeId);
-
-    if (oneshotExpression != null) {
-      Object[] visualizationResult = {null};
-      Throwable[] visualizationError = {null};
-      // the evaluation itself is not the program's: its calls are not counted
-      uncounted.accept(
-          () -> {
-            try {
-              visualizationResult[0] = info.eval(oneshotExpression.expression());
-            } catch (Exception exception) {
-              visualizationError[0] = exception;
-            }
-          });
-
-      ExecutedVisualization executedVisualization =
-          new ExecutedVisualization(
-              visualizationResult[0],
-              visualizationError[0],
-              oneshotExpression.id(),
-              nodeId,
-              result);
-      callOnExecutedVisualizationCallback(executedVisualization);
+    // one at a time, so that what an interrupt stops short of is still waiting
+    OneshotExpression oneshotExpression;
+    while ((oneshotExpression = takeOneshotExpression(nodeId)) != null) {
+      executeOneshotExpression(oneshotExpression, nodeId, result, info);
     }
+  }
+
+  private void executeOneshotExpression(
+      OneshotExpression oneshotExpression,
+      UUID nodeId,
+      Object result,
+      IdExecutionService.Info info) {
+    Object[] visualizationResult = {null};
+    Throwable[] visualizationError = {null};
+    // the evaluation itself is not the program's: its calls are not counted
+    uncounted.accept(
+        () -> {
+          try {
+            visualizationResult[0] = info.eval(oneshotExpression.expression());
+          } catch (Exception exception) {
+            visualizationError[0] = exception;
+          }
+        });
+
+    ExecutedVisualization executedVisualization =
+        new ExecutedVisualization(
+            visualizationResult[0], visualizationError[0], oneshotExpression.id(), nodeId, result);
+    callOnExecutedVisualizationCallback(executedVisualization);
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -310,8 +314,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   }
 
   @CompilerDirectives.TruffleBoundary
-  private OneshotExpression getOneshotExpression(UUID nodeId) {
-    return visualizationHolder.getOneshotExpression(nodeId);
+  private OneshotExpression takeOneshotExpression(UUID nodeId) {
+    return visualizationHolder.takeOneshotExpression(nodeId);
   }
 
   @CompilerDirectives.TruffleBoundary
