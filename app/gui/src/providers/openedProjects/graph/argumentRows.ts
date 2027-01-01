@@ -1,22 +1,29 @@
-/** @file Which calls of a node are drawn with their arguments in rows. */
+/** @file Which calls and lists of a node are drawn in rows: an argument, or an item, to a line. */
 import type { ArgumentRow } from '@/providers/argumentRow'
 import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
 
-/** The key of the widget metadata holding whether a nested call is in rows. */
+/** The key of the widget metadata holding whether a nested call, or a list, is in rows. */
 export const ARGUMENT_ROWS_KEY = 'ArgumentRows'
 
-/** What decides whether a call's arguments are in rows. */
+/** The items of a list drawn while it is on one line; how many more there are is written after them. */
+export const ITEMS_ON_ONE_LINE = 3
+/** The most items of a list drawn in rows; the pop-up draws as many more at a time. */
+export const MAX_ITEM_ROWS = 200
+
+/** What decides whether a call's arguments, or a list's items, are in rows. */
 export interface RowContext {
   /** The node's saved state. */
   nodeOpen: boolean
   /** Whether a function frame hangs from the node: it is then drawn on one line. */
   frameOpen: boolean
-  /** Whether the call this one is an argument of is in rows. Unused at depth 0. */
+  /** Whether the call or list that holds this one is in rows. Unused at depth 0. */
   parentInRows: boolean
-  /** The call's own saved choice, if it is not the default. */
+  /** Its own saved choice, if there is one. */
   saved: boolean | undefined
-  /** 0 for the node's outermost call. */
+  /** What it is without a saved choice: a call is closed, a list of several items open. */
+  opensByDefault?: boolean
+  /** 0 for the node's outermost call or list. */
   depth: number
   inOperatorChain: boolean
 }
@@ -28,22 +35,24 @@ export interface RowContext {
 export function inRows(context: RowContext): boolean {
   const { nodeOpen, frameOpen, parentInRows, saved, depth, inOperatorChain } = context
   if (!nodeOpen || frameOpen || inOperatorChain) return false
-  return depth === 0 || (parentInRows && saved === true)
+  return depth === 0 || (parentInRows && (saved ?? context.opensByDefault ?? false))
 }
 
-/** Whether the user opened this nested call. Anything malformed is the default: closed. */
-export function savedCallOpen(ast: Ast.Ast): boolean {
+/** The user's choice for this nested call or list. Anything malformed is none. */
+export function savedOpen(ast: Ast.Ast): boolean | undefined {
   const state = ast.widgetMetadata(ARGUMENT_ROWS_KEY)
-  return typeof state === 'object' && state != null && 'open' in state && state.open === true
+  if (typeof state !== 'object' || state == null || !('open' in state)) return undefined
+  return typeof state.open === 'boolean' ? state.open : undefined
 }
 
 /**
- * The call that `call` is an argument of, written there directly (parentheses and a type annotation
- * aside): the expression of the whole call. `undefined` for anything held by something else: a
- * list, an operator, another call's `self`. Those are drawn on one line, and so is what they hold.
+ * The call that `inner` is an argument of, or the list it is an item of, written there directly
+ * (parentheses and a type annotation aside): the expression of the whole call or list. `undefined`
+ * for anything held by something else: an operator, another call's `self`. Those are drawn on one
+ * line, and so is what they hold.
  */
-export function holdingCall(call: Ast.Ast): Ast.AstId | undefined {
-  let held = call
+export function holderOf(inner: Ast.Ast): Ast.AstId | undefined {
+  let held = inner
   let holder = held.parent()
   while (
     holder instanceof Ast.Group ||
@@ -52,6 +61,7 @@ export function holdingCall(call: Ast.Ast): Ast.AstId | undefined {
     held = holder
     holder = holder.parent()
   }
+  if (holder instanceof Ast.Vector) return holder.id
   if (!(holder instanceof Ast.App) || holder.argument.id !== held.id) return undefined
   let whole: Ast.App = holder
   for (;;) {

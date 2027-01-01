@@ -65,7 +65,7 @@ export function hiddenParameters(
 }
 
 /** Whether the expression is a lambda. */
-function isLambda(ast: Ast.Ast | undefined): boolean {
+export function isLambda(ast: Ast.Ast | undefined): boolean {
   if (!(ast instanceof Ast.OprApp)) return false
   const operator = ast.operator
   return operator.ok && operator.value.code() === '->'

@@ -119,8 +119,11 @@ const targetNodeRect = computed(() => targetNode.value && graph.nodeRects.get(ta
  */
 const PATH_END_Y_OFFSET = -9
 
+/** Where the target is drawn: an item that its list does not draw is in the list's count. */
+const drawnTarget = computed(() => targetExpr.value && graph.getDrawnPort(targetExpr.value))
+
 /** The row of an open node the edge goes into: it then arrives from the left. */
-const targetRow = computed(() => targetExpr.value && graph.getPortRow(targetExpr.value))
+const targetRow = computed(() => drawnTarget.value && graph.getPortRow(drawnTarget.value))
 
 const targetPos = computed<Vec2 | undefined>(() => {
   const expr = targetExpr.value
@@ -131,7 +134,7 @@ const targetPos = computed<Vec2 | undefined>(() => {
     // On the node's left border; not drawn until the row is measured.
     return entryY != null ? targetNodeRect.value.pos.add(new Vec2(0, entryY)) : undefined
   } else if (expr != null && targetNode.value != null && targetNodeRect.value != null) {
-    const targetRectRelative = graph.getPortRelativeRect(expr)
+    const targetRectRelative = graph.getPortRelativeRect(drawnTarget.value ?? expr)
     if (targetRectRelative == null) return
     return targetNodeRect.value.pos.add(new Vec2(targetRectRelative.center().x, PATH_END_Y_OFFSET))
   } else if (mouseAnchorPos.value != null) {

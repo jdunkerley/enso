@@ -3674,6 +3674,18 @@ export class MutableVector extends Vector implements MutableExpression {
     this.fields.set('elements', elements)
   }
 
+  /** Insert `values` before the element at `index`. There may be more than fit in a call of `splice`. */
+  insert(index: number, values: readonly Owned[]) {
+    const elements = this.fields.get('elements')
+    const following = elements.slice(index)
+    MutableVector.autospaceElement(following[0])
+    this.fields.set('elements', [
+      ...elements.slice(0, index),
+      ...values.map((value) => this.valueToElement(value)),
+      ...following,
+    ])
+  }
+
   /**
    * Move an element inside vector.
    * @param fromIndex index of moved element.
