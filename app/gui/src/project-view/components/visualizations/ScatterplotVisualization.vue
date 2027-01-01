@@ -6,7 +6,7 @@ import { tryNumberToEnso } from '@/util/ast/abstract'
 import { partition } from '@/util/data/array'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { defineKeybinds } from '@/util/visualizationBuiltins'
-import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
+import { computed, ref, shallowRef, watch, watchEffect, watchPostEffect } from 'vue'
 import { fittingLabels, tickCount } from './ScatterplotVisualization/axisTicks'
 import {
   brushFilterPattern,
@@ -258,15 +258,22 @@ const d3Zoom = computed(() => d3.select(zoomNode.value))
 const d3Brush = computed(() => d3.select(brushNode.value))
 const d3Legend = computed(() => d3.select(legendNode.value))
 
-/** `[xMin, xMax, yMin, yMax]`, as Enso takes them; dates and times are Enso code. */
-const bounds = ref<[number | string, number | string, number, number]>()
 const brushExtent = ref<d3.BrushSelection>()
 const limit = ref(DEFAULT_LIMIT)
-/**
- * The column the user chose for x, if any. It is kept while the data has no such column. Like the
- * other arguments of the preprocessor it is not saved in the project.
- */
-const xColumn = ref(Ast.TextLiteral.tryParse(config.preprocessorArguments[2] ?? '')?.rawTextContent)
+function savedName(setting: string) {
+  const value = config.getSetting(setting)
+  return typeof value === 'string' ? value : undefined
+}
+/** The column the user chose for x, if any. It is kept while the data has no such column. */
+const xColumn = computed(() => savedName('xColumn'))
+/** `[xMin, xMax, yMin, yMax]`, as Enso takes them; dates and times are Enso code. */
+type Bounds = [number | string, number | string, number, number]
+const zoomBounds = shallowRef<{ of: string | undefined; bounds: Bounds }>()
+/** The zoom, which is of one x column's values: the choice may change under it, by undo say. */
+const bounds = computed({
+  get: () => (zoomBounds.value?.of === xColumn.value ? zoomBounds.value?.bounds : undefined),
+  set: (value) => (zoomBounds.value = value && { of: xColumn.value, bounds: value }),
+})
 const focus = ref<Focus>()
 const shouldAnimate = ref(false)
 const xDomain = ref<number[] | Date[]>([0, 1])
@@ -977,7 +984,10 @@ const xSelected = computed({
     : AUTOMATIC_X,
   set: (key: string) => {
     if (key === xSelected.value) return
-    xColumn.value = data.value.x_columns.find((column) => columnKey(column) === key)
+    config.setSetting(
+      'xColumn',
+      data.value.x_columns.find((column) => columnKey(column) === key),
+    )
     resetViewOfX()
   },
 })
@@ -1011,11 +1021,11 @@ const createXSelectionButton = (): ToolbarItem => ({
   ]),
 })
 
-const yAxisSelected = ref('none')
+const yAxisSelected = computed(() => savedName('yLabel') ?? 'none')
 /** The series named on the y axis: none once it is no longer a series. */
 const ySelected = computed({
   get: () => (seriesLabels.value.includes(yAxisSelected.value) ? yAxisSelected.value : 'none'),
-  set: (label: string) => (yAxisSelected.value = label),
+  set: (label: string) => config.setSetting('yLabel', label === 'none' ? undefined : label),
 })
 
 const createYSelectionButton = (): ToolbarItem => ({
