@@ -269,12 +269,13 @@ public class FormatDetectingNumberParser {
     // Return Result
     number = needsNegating ? number.negate() : number;
 
-    if (integer && number instanceof NumberParseLargeWhole large) {
-      // The smallest Long is the one whose digits alone do not fit.
-      if (large.number().bitLength() > 63) {
+    if (number instanceof NumberParseLargeWhole large) {
+      // With its sign, the smallest Long fits, though its digits alone do not.
+      if (large.number().bitLength() <= 63) {
+        number = new NumberParseLong(large.number().longValue(), large.symbol(), true);
+      } else if (integer) {
         return new NumberParseFailure("Invalid number.");
       }
-      number = new NumberParseLong(large.number().longValue(), large.symbol(), true);
     }
 
     // Handle Special Case of Negated 0 If Not An Integer

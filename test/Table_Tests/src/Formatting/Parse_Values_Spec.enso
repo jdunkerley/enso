@@ -29,20 +29,27 @@ add_specs suite_builder =
 
         group_builder.specify "should read the smallest 64-bit Integer" <|
             smallest = -9223372036854775808
-            t1 = Table.new [["x", ["-9223372036854775808", "-9,223,372,036,854,775,808", "(9223372036854775808)", "9223372036854775807", "9223372036854775808", "-9223372036854775809"]]]
+            t1 = Table.new [["x", ["-9223372036854775808", "-9,223,372,036,854,775,808", "9223372036854775807", "9223372036854775808", "-9223372036854775809"]]]
             t2 = t1.parse type=Value_Type.Integer
-            t2.at "x" . to_vector . should_equal [smallest, smallest, smallest, 9223372036854775807, Nothing, Nothing]
+            t2.at "x" . to_vector . should_equal [smallest, smallest, 9223372036854775807, Nothing, Nothing]
             Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Integer 2 ['9223372036854775808', '-9223372036854775809']) t2
+
+            # In a column of its own: a column writes its negative numbers in one way.
+            brackets = Table.new [["x", ["(9223372036854775808)"]]]
+            brackets.parse type=Value_Type.Integer . at "x" . to_vector . should_equal [smallest]
+            exact = brackets.parse type=Value_Type.Float
+            Problems.assume_no_problems exact
+            exact.at "x" . to_vector . should_equal [smallest]
 
             t3 = Table.new [["x", ["-9223372036854775808", "1"]]] . parse
             t3.at "x" . to_vector . should_equal [smallest, 1]
 
         group_builder.specify "should read a whole number beyond 64 bits as a Float" <|
-            t1 = Table.new [["x", ["99999999999999999999", "-9223372036854775809", "18,446,744,073,709,551,616", "(9223372036854775808)", "$100000000000000000000", "1"]]]
+            t1 = Table.new [["x", ["99999999999999999999", "-9223372036854775809", "18,446,744,073,709,551,616", "$100000000000000000000", "1"]]]
             t2 = t1.parse type=Value_Type.Float
             Problems.expect_only_warning Loss_Of_Integer_Precision t2
             t2.at "x" . value_type . should_equal Value_Type.Float
-            t2.at "x" . to_vector . should_equal [10^20, -(2^63), 2^64, -(2^63), 10^20, 1]
+            t2.at "x" . to_vector . should_equal [10^20, -(2^63), 2^64, 10^20, 1]
 
             # `Auto` leaves them as text: digits that long are more often identifiers than amounts.
             t3 = Table.new [["x", ["99999999999999999999", "1"]]] . parse
