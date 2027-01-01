@@ -11,6 +11,7 @@
     - Part period:(Standard.Base.Data.Time.Date_Period.Date_Period|Standard.Base.Data.Time.Time_Period.Time_Period|Standard.Table.Date_Part.Date_Part)=
     - Quarter
     - Second
+    - Time_Of_Day
     - Truncate
     - Week_Of_Year
     - Year

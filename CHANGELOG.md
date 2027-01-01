@@ -609,6 +609,8 @@
   table expressions: Unix time (`to_unix_epoch_seconds`,
   `from_unix_epoch_seconds` and the same with `milliseconds`) and Excel's date
   numbers (`to_excel_date`, `from_excel_date`).][NNNN]
+- [`time_of_day` of a `Date_Time` column gives the time without the date and the
+  time zone, in memory, in databases and in table expressions.][NNNN]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
