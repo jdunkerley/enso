@@ -2,6 +2,7 @@ from Standard.Base import all
 
 import project.Viz_Cell.Viz_Cell
 import project.Viz_Table.Viz_Table
+from project.Helpers import safe_display_text
 
 ## ---
    private: true
@@ -27,9 +28,9 @@ value_view (x : Any) -> Text =
     js_value = Panic.recover Any x.to_js_object
     value = case js_value.is_error of
         False -> if js_value.is_a JS_Object . not then js_value else
-            pairs = [['_display_text_', x.to_display_text]] + js_value.field_names.map f-> [f, Viz_Cell.render_value (js_value.get f)]
+            pairs = [['_display_text_', safe_display_text x]] + js_value.field_names.map f-> [f, Viz_Cell.render_value (js_value.get f)]
             JS_Object.from_pairs pairs
-        True -> JS_Object.from_pairs [["_display_text_", x.to_display_text], ["_to_js_object_error_", js_value.catch.to_display_text]]
+        True -> JS_Object.from_pairs [["_display_text_", safe_display_text x], ["_to_js_object_error_", safe_display_text js_value.catch]]
     value_json value
 
 ## ---

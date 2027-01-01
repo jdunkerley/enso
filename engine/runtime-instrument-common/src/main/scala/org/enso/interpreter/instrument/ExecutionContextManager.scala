@@ -73,6 +73,29 @@ class ExecutionContextManager {
       contexts.get(id).exists(_.stack.toList == stack)
     }
 
+  /** Makes an interrupt known to what was asked for before it.
+    *
+    * @param id the context id.
+    * @param number the number of the interrupt.
+    */
+  def interrupt(id: ContextId, number: Long): Unit =
+    synchronized {
+      contexts.get(id).foreach { state =>
+        state.lastInterrupt = Math.max(state.lastInterrupt, number)
+      }
+    }
+
+  /** Whether the context was interrupted, or has gone, since a request.
+    *
+    * @param id the context id.
+    * @param interruptsBefore how many interrupts had arrived before the request,
+    *                         of all contexts.
+    */
+  def isInterruptedSince(id: ContextId, interruptsBefore: Long): Boolean =
+    synchronized {
+      contexts.get(id).forall(_.lastInterrupt > interruptsBefore)
+    }
+
   /** If the context exists, push the item on the stack.
     *
     * @param id the context id.

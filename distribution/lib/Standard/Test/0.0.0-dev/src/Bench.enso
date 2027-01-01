@@ -58,7 +58,7 @@ type Bench_Builder
     private Impl builder
 
     ## Add a group to the builder.
-    group self (name:Text) (configuration:Bench_Options) fn:(Group_Builder -> Any) =
+    group self (name:Text) (configuration:Bench_Options) fn:((group_builder : Group_Builder) -> Any) =
         validate_name name
         group = Vector.build b->
             fn (Group_Builder.Impl name b)
@@ -92,7 +92,7 @@ type Bench
     private Spec (name:Text) (code : Any -> Any)
 
     ## Construct a Bench object.
-    build fn:(Bench_Builder -> Any) -> Bench =
+    build fn:((builder : Bench_Builder) -> Any) -> Bench =
         groups_vec = Vector.build b->
             fn (Bench_Builder.Impl b)
         Bench.All groups_vec . validate

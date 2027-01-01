@@ -1,6 +1,7 @@
 from Standard.Base import all
 import Standard.Base.Data.Array_Proxy.Array_Proxy
 from Standard.Base.Data.Json import render
+from project.Helpers import safe_display_text
 
 ## ---
    private: true
@@ -22,7 +23,7 @@ type Viz_Json
    the error.
 Viz_Json.from (that:Any) =
     text = Panic.recover Any that.to_json . catch Any err->
-        (JS_Object.from_pairs [["value", that.to_display_text], ["_to_js_object_error_", err.to_display_text]]).to_json
+        (JS_Object.from_pairs [["value", safe_display_text that], ["_to_js_object_error_", safe_display_text err]]).to_json
     Viz_Json.Value text
 
 ## ---

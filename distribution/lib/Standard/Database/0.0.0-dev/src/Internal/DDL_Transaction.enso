@@ -1,8 +1,9 @@
 from Standard.Base import all
-import Standard.Base.Data.Vector.Builder as Vector_Builder
 import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Runtime.Context
+import Standard.Base.Runtime.Managed_Resource.Managed_Resource
+import Standard.Base.Runtime.Ref.Ref
 
 import project.Column_Description.Column_Description
 import project.DB_Table.DB_Table
@@ -106,18 +107,16 @@ private create_tables_inside_transaction connection (tables : Vector Transaction
    private: true
    ---
 private create_tables_outside_transaction connection (tables : Vector Transactional_Table_Description) (callback : Vector DB_Table -> Any) -> Any =
-    # We save created tables as we go - if we fail when creating nth table, we need to remember the first n-1 tables to drop them.
-    already_created_tables = Vector_Builder.new capacity=tables.length
-    handle_panic caught_panic =
-        cleanup_tables_silently connection already_created_tables.to_vector
-        Panic.throw caught_panic
-
-    Panic.catch Any handler=handle_panic <|
+    ## The tables to drop if we do not get to the end. We add to it as we go - if we fail when creating nth table,
+       we need to remember the first n-1 tables.
+       They are dropped in a destructor, because it also runs if the engine interrupts us; a `Panic.catch` does not.
+    leftover_tables = Ref.new []
+    Managed_Resource.bracket Nothing (_-> cleanup_tables_silently connection leftover_tables.get) _->
         created = tables.map on_problems=No_Wrap.Value t->
             table = t.create connection
             # We only register a table for cleanup if it was successfully created.
             table.if_not_error <|
-                already_created_tables.append table.name
+                leftover_tables.modify (_+[table.name])
                 table
 
         # If there were no errors, we now run the callback inside of a proper transaction.
@@ -127,11 +126,13 @@ private create_tables_outside_transaction connection (tables : Vector Transactio
                     created.each check_table_integrity
                 callback created
 
-        ## If the operation failed, we clean up all the tables we created.
-           Otherwise, we only clean up the temporary tables at the end.
-        cleanup_errors = if result.is_error then cleanup_tables_silently connection already_created_tables.to_vector else
-            cleanup_transaction_scoped_tables connection tables
-        cleanup_errors.if_not_error result
+        ## If the operation failed, all the tables we created are left over.
+           Otherwise, we only clean up the temporary tables.
+        if result.is_error then result else
+            leftover_tables.put (tables.filter .remove_after_transaction . map .name)
+            cleanup_errors = cleanup_transaction_scoped_tables connection tables
+            leftover_tables.put []
+            cleanup_errors.if_not_error result
 
 ## ---
    private: true
