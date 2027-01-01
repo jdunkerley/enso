@@ -6156,6 +6156,43 @@ class RuntimeCallSampleTest
     executionsIn(received.toList) shouldEqual 0
   }
 
+  // the stored sample is not current any more, as its lambda has another text;
+  // no run was asked for, so the attach asks for one (#999)
+  it should "answer a body visualization after a comment in the lambda" in {
+    val program   = mapProgram()
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    setCallSamples(contextId, program.id("lambda") -> 2)
+    furtherRuns(contextId)
+
+    val comment = "## why\n        "
+    val at      = program.code.indexOf("gross + 1")
+    val spans = program.spans.map { case (span, id) =>
+      def moved(offset: Int) =
+        if (offset > at) offset + comment.length else offset
+      val start =
+        if (span.start == at) at + comment.length else moved(span.start)
+      model.Span(start, moved(span.end)) -> id
+    }
+    val position = program.position("gross + 1")
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(model.TextEdit(model.Range(position, position), comment)),
+          execute = true,
+          idMap   = Some(model.IdMap(spans.toVector))
+        )
+      )
+    )
+    furtherRuns(contextId) shouldEqual 0
+    val vis      = sendAttach(contextId, program.id("last"), "x -> x.to_text")
+    val received = ListBuffer[Api.Response]()
+    drainWithOutcomes(contextId, received, vis)
+    visualizationTexts(received.toList, vis) shouldEqual Seq("17")
+    executionsIn(received.toList) shouldEqual 1
+  }
+
   it should "answer a visualization of a body expression that only the metadata gave an id" in {
     val program   = mapProgram()
     val contextId = UUID.randomUUID()

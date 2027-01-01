@@ -31,6 +31,9 @@
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
   writes the function and opens it as a frame.][1145]
+- [Typing a comment no longer runs the program again: neither the comment of a
+  component nor the documentation of a function. A program that is running goes
+  on.][1130]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
@@ -57,6 +60,8 @@
   Connections can be made between the components of a frame, from its
   parameters, and from components outside it; a value from inside a frame cannot
   be connected to a component outside it.][997]
+- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
@@ -731,6 +736,7 @@
 [1224]: https://github.com/jdunkerley/enso/pull/1224
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
@@ -740,8 +746,10 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
+[1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941

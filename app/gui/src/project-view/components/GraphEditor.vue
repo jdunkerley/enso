@@ -445,7 +445,18 @@ function isProjectPanelFocused() {
 const deleteRefused = useToast.warning()
 
 function explainUndeletable(nodes: Iterable<Node>) {
-  const message = undeletableMessage(nodes)
+  const selected = [...nodes]
+  // An output node that returns a deleted component by its name goes with that component.
+  const deletedValueUses = new Set(
+    selected.flatMap((node) =>
+      node.type === 'component' ? [...graphStore.db.getNodeUsages(nodeId(node))] : [],
+    ),
+  )
+  const message = undeletableMessage(
+    selected.filter(
+      (node) => node.type !== 'output' || !deletedValueUses.has(Ast.unwrapGroups(node.rootExpr).id),
+    ),
+  )
   if (message != null) deleteRefused.show(message)
 }
 
