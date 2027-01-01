@@ -6,6 +6,8 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Context
+import Standard.Base.Runtime.Managed_Resource.Managed_Resource
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header
 from Standard.Base.Metadata.Choice import Option
@@ -547,6 +549,9 @@ type DuckDB_Connection
        ---
        Upload a Table to a new table in the database in the current schema.
 
+       If the load fails or is interrupted, an existing table is left as it was,
+       whatever `if_exists` says.
+
        ## Arguments:
        - `table`: The input table to upload.
        - `table_name`: The name of the table to create.
@@ -578,28 +583,31 @@ type DuckDB_Connection
             if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot load data. Press the Write button ▶ to perform the operation."
 
             Context.Output.with_enabled <|
-                ## Drop existing table if needed and then create new table
-                created_table = if exists.not then self.create_table table_name table primary_key=[] temporary=temporary else case if_exists of
-                    Bulk_Load_Exists.Drop_Table ->
-                        self.drop_table table_name if_exists=True
-                        self.create_table table_name table primary_key=[] temporary=temporary
-                    Bulk_Load_Exists.Truncate_Table ->
-                        self.truncate_table table_name
-                        self.query (..Table_Name table_name)
-                    Bulk_Load_Exists.Append_To_Table ->
-                        self.query (..Table_Name table_name)
-                Error.return_if_error created_table
+                ## The old rows go and the new ones arrive in one transaction, so
+                   a load that fails or is interrupted leaves the table as it was.
+                self.jdbc_connection.run_within_transaction <|
+                    ## Drop existing table if needed and then create new table
+                    created_table = if exists.not then self.create_table table_name table primary_key=[] temporary=temporary else case if_exists of
+                        Bulk_Load_Exists.Drop_Table ->
+                            self.drop_table table_name if_exists=True
+                            self.create_table table_name table primary_key=[] temporary=temporary
+                        Bulk_Load_Exists.Truncate_Table ->
+                            self.truncate_table table_name
+                            self.query (..Table_Name table_name)
+                        Bulk_Load_Exists.Append_To_Table ->
+                            self.query (..Table_Name table_name)
 
-                ## Assuming we managed to create the table, proceed with upload
-                java_column_types = created_table.columns.map c-> case c.value_type of
-                    Value_Type.Decimal _ s ->
-                        if s>0 then BigDecimalType.new s else from_value_type c.value_type ..Ignore
-                    _ -> from_value_type c.value_type ..Ignore
-                column_storages = In_Memory_Helpers.get_java_column_storages in_memory
-                self.jdbc_connection.with_connection connection->
-                    Illegal_Argument.handle_java_exception <| Panic.catch ArithmeticException handler=(err-> Error.throw (Illegal_Argument.Error err.getMessage)) <|
-                        DuckDBUtils.append connection column_storages table_name java_column_types
-                        created_table
+                    ## Assuming we managed to create the table, proceed with upload
+                    created_table.if_not_error <|
+                        java_column_types = created_table.columns.map c-> case c.value_type of
+                            Value_Type.Decimal _ s ->
+                                if s>0 then BigDecimalType.new s else from_value_type c.value_type ..Ignore
+                            _ -> from_value_type c.value_type ..Ignore
+                        column_storages = In_Memory_Helpers.get_java_column_storages in_memory
+                        self.jdbc_connection.with_connection connection->
+                            Illegal_Argument.handle_java_exception <| Panic.catch ArithmeticException handler=(err-> Error.throw (Illegal_Argument.Error err.payload.getMessage)) <|
+                                DuckDBUtils.append connection column_storages table_name java_column_types
+                                created_table
 
     ## ---
        private: true
@@ -754,7 +762,8 @@ type DuckDB_Connection
             _ : In_Memory_Table -> Error.throw (Illegal_Argument.Error "Load the table into DuckDB first using `bulk_load`.")
             db_table : DB_Table -> if Connection.check_on_connection self db_table then db_table else
                 Error.throw (Illegal_Argument.Error "Cannot write a DB_Table from a different connection. Load the table into this connection first.")
-            _ -> query.to_db_table
+            _ -> self.query query
+        Error.return_if_error table
 
         ## Write the file
         write_action file->
@@ -802,7 +811,8 @@ type DuckDB_Connection
             _ : In_Memory_Table -> Error.throw (Illegal_Argument.Error "Load the table into DuckDB first using `bulk_load`.")
             db_table : DB_Table -> if Connection.check_on_connection self db_table then db_table else
                 Error.throw (Illegal_Argument.Error "Cannot write a DB_Table from a different connection. Load the table into this connection first.")
-            _ -> query.to_db_table
+            _ -> self.query query
+        Error.return_if_error table
 
         ## Write the file
         write_action file->
@@ -879,21 +889,40 @@ private _handle_existing_file path on_existing_file allow_append:Boolean=False =
     write_directly action =
         Project_Data_Folder.ensure_data_folder path
         action path
-    if path.exists.not || on_existing_file==Existing_File_Behavior.Append then write_directly else
+    if on_existing_file==Existing_File_Behavior.Append then write_directly else
         action ->
-            tmp_file = File.create_temporary_file prefix="duckdb_write_" suffix=".tmp"
-            path.move_to tmp_file replace_existing=True
+            ## DuckDB writes to `path` itself. Meanwhile the original waits next to it, under a name that is not taken.
+            was_there = path.exists
+            if was_there.not then Project_Data_Folder.ensure_data_folder path
+            # Only the start of the name, as the whole of a long one could get too long for the file system.
+            original = path.parent / (path.name.take 50 + ".original." + System.nano_time.to_text)
 
-            ## Convert any Panic to an Error allowing us to restore the original file on failure
-            result = Panic.catch Any (action path) caught_panic-> Error.throw caught_panic.payload
+            ## If we do not get to the end, `path` has to be as it was. That is done in a destructor, because it also
+               runs if the engine interrupts us. It never deletes `path` before the original has been moved away.
+            is_finished = Ref.new False
+            restore _ = if is_finished.get.not then
+                if original.exists then original.move_to path replace_existing=True else
+                    if was_there.not then path.delete_if_exists
 
-            case result.is_error of
-                True -> tmp_file.move_to path replace_existing=True
-                False ->
-                    if on_existing_file==Existing_File_Behavior.Overwrite then tmp_file.delete else
-                        tmp_file.move_to (path.parent / (path.name+".bak")) replace_existing=True
+            Managed_Resource.bracket Nothing restore _->
+                if was_there then Panic.rethrow <| path.move_to original
 
-            result
+                ## Convert any Panic to an Error
+                result = Panic.catch Any (action path) caught_panic-> Error.throw caught_panic.payload
+
+                result.if_not_error <|
+                    kept = if was_there.not then Nothing else
+                        if on_existing_file==Existing_File_Behavior.Overwrite then original.delete else
+                            original.move_to (path.parent / (path.name+".bak")) replace_existing=True
+                    # The caller gets only the error, so nobody else can close the connection to the new database.
+                    if kept.is_error then close_if_connection result
+                    kept.if_not_error <|
+                        is_finished.put True
+                        result
+
+private close_if_connection result = case result of
+    connection : DuckDB_Connection -> connection.close
+    _ -> Nothing
 
 private _additional_files extension = case extension.to_case ..Lower of
     ".tab" ->

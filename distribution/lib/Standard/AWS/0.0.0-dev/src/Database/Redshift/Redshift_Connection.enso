@@ -376,6 +376,9 @@ type Redshift_Connection
        COPY command to efficiently load the data into the database. The staging 
        file is automatically deleted after the load completes.
 
+       If the load fails or is interrupted, an existing table is left as it was,
+       whatever `if_exists` says.
+
        ## Arguments:
        - `table`: The input table to upload. Must be an in-memory table; 
          DB_Tables are not supported.
@@ -429,25 +432,28 @@ type Redshift_Connection
             written_s3_file = table.write s3_file format=(..Delimited value_formatter=(Data_Formatter.Value datetime_formats=['yyyy-MM-dd HH:mm:ssz']))
             Error.return_if_error written_s3_file
             Error.return_if_error written_s3_file
-            created_table = if exists.not then self.create_table table_name table primary_key=[] temporary=temporary else case if_exists of
-                Bulk_Load_Exists.Drop_Table ->
-                    self.drop_table table_name if_exists=True
-                    self.create_table table_name table primary_key=[] temporary=temporary
-                Bulk_Load_Exists.Truncate_Table ->
-                    self.truncate_table table_name
-                    self.query (..Table_Name table_name)
-                Bulk_Load_Exists.Append_To_Table ->
-                    self.query (..Table_Name table_name)
+            ## The old rows go and the new ones arrive in one transaction, so a
+               load that fails or is interrupted leaves the table as it was.
+               Redshift has transactional DDL and `COPY`; its `TRUNCATE` would
+               commit at once, so this dialect empties a table with `DELETE`.
+            loaded = self.jdbc_connection.run_within_transaction <|
+                created_table = if exists.not then self.create_table table_name table primary_key=[] temporary=temporary else case if_exists of
+                    Bulk_Load_Exists.Drop_Table ->
+                        self.drop_table table_name if_exists=True
+                        self.create_table table_name table primary_key=[] temporary=temporary
+                    Bulk_Load_Exists.Truncate_Table ->
+                        self.truncate_table table_name
+                        self.query (..Table_Name table_name)
+                    Bulk_Load_Exists.Append_To_Table ->
+                        self.query (..Table_Name table_name)
 
-            ## Assuming we managed to create the table, proceed with copy
-            created_table.if_not_error <|
-                result = self.execute ("COPY " + table_name + " FROM '" + s3_file_path + "'" + " IAM_ROLE '" + iam_role + "'" + " FORMAT AS CSV" + " IGNOREHEADER 1;")
-                if result.is_error then
-                    s3_file.delete
-                    Error.throw result
+                ## Assuming we managed to create the table, proceed with copy
+                created_table.if_not_error <|
+                    result = self.execute ("COPY " + table_name + " FROM '" + s3_file_path + "'" + " IAM_ROLE '" + iam_role + "'" + " FORMAT AS CSV" + " IGNOREHEADER 1;")
+                    result.if_not_error created_table
 
             s3_file.delete
-            created_table
+            loaded
 
     ## ---
        private: true

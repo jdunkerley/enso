@@ -7,11 +7,9 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -195,13 +193,16 @@ public abstract class DataQualityMetrics {
   private static class BaseQualityMetrics extends DataQualityMetrics {
     private static class Accumulator {
       private long nothingCount = 0;
-      private final Set<Object> distinct = new HashSet<>();
+
+      /** The first of each value: numbers that are equal are one, whatever their type. */
+      private final Map<Object, Object> distinct = new HashMap<>();
 
       public void process(Object value) {
         if (value == null) {
           nothingCount += 1;
         } else {
-          distinct.add(value);
+          var number = NumericConverter.canonical(value);
+          distinct.putIfAbsent(number == null ? value : number, value);
         }
       }
 
@@ -210,7 +211,7 @@ public abstract class DataQualityMetrics {
         if (distinct.size() < DISTINCT_THRESHOLD) {
           distinctJson =
               "["
-                  + distinct.stream()
+                  + distinct.values().stream()
                       .filter(JsonOperation::nativeSupport)
                       .filter(Objects::nonNull)
                       .map(o -> JsonOperation.WITH_DISPLAY_TEXT.objectToJson(o))
