@@ -28,9 +28,11 @@ polyglot java import org.enso.table.aggregations.Mean as MeanAggregator
 polyglot java import org.enso.table.aggregations.MinOrMax as MinOrMaxAggregator
 polyglot java import org.enso.table.aggregations.Mode as ModeAggregator
 polyglot java import org.enso.table.aggregations.Percentile as PercentileAggregator
+polyglot java import org.enso.table.aggregations.Product as ProductAggregator
 polyglot java import org.enso.table.aggregations.ShortestOrLongest as ShortestOrLongestAggregator
 polyglot java import org.enso.table.aggregations.StandardDeviation as StandardDeviationAggregator
 polyglot java import org.enso.table.aggregations.Sum as SumAggregator
+polyglot java import org.enso.table.aggregations.WeightedAverage as WeightedAverageAggregator
 
 ## Result type for aggregate_columns validation
    - key_columns: Vector of Columns from the table to group by.
@@ -209,7 +211,9 @@ resolve_aggregate table problem_builder aggregate_column:Aggregate_Column =
         Aggregate_Column.Count_Not_Empty c as -> Aggregate_Column.Count_Not_Empty (resolve_text c) as
         Aggregate_Column.Count_Empty c as -> Aggregate_Column.Count_Empty (resolve_text c) as
         Aggregate_Column.Sum c as -> Aggregate_Column.Sum (resolve_numeric c) as
+        Aggregate_Column.Product c as -> Aggregate_Column.Product (resolve_numeric c) as
         Aggregate_Column.Average c as -> Aggregate_Column.Average (resolve_numeric c) as
+        Aggregate_Column.Weighted_Average c w as -> Aggregate_Column.Weighted_Average (resolve_numeric c) (resolve_numeric w) as
         Aggregate_Column.Median c as -> Aggregate_Column.Median (resolve_numeric c) as
         Aggregate_Column.Percentile p c as -> Aggregate_Column.Percentile p (resolve_numeric c) as
         Aggregate_Column.Mode c as -> Aggregate_Column.Mode (resolve c) as
@@ -263,7 +267,9 @@ java_aggregator name column =
         Aggregate_Column.Count_Not_Empty c _ -> CountEmptyAggregator.new name (c:In_Memory_Column).java_column False
         Aggregate_Column.Count_Empty c _ -> CountEmptyAggregator.new name (c:In_Memory_Column).java_column True
         Aggregate_Column.Sum c _ -> SumAggregator.new name (c:In_Memory_Column).java_column
+        Aggregate_Column.Product c _ -> ProductAggregator.new name (c:In_Memory_Column).java_column
         Aggregate_Column.Average c _ -> MeanAggregator.new name (c:In_Memory_Column).java_column
+        Aggregate_Column.Weighted_Average c w _ -> WeightedAverageAggregator.new name (c:In_Memory_Column).java_column (w:In_Memory_Column).java_column
         Aggregate_Column.Standard_Deviation c _ p -> StandardDeviationAggregator.new name (c:In_Memory_Column).java_column p
         Aggregate_Column.Median c _ -> PercentileAggregator.new name (c:In_Memory_Column).java_column 0.5
         Aggregate_Column.Percentile p c _ -> PercentileAggregator.new name (c:In_Memory_Column).java_column p

@@ -1249,7 +1249,9 @@ type Table
        macros:
         - count: columns=[..Count]
         - sum: columns=[..Sum]
+        - product: columns=[..Product]
         - average: columns=[..Average]
+        - weighted average: columns=[..Weighted_Average]
         - mean: columns=[..Mean]
         - maximum: columns=[..Maximum]
         - minimum: columns=[..Minimum]
