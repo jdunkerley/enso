@@ -80,7 +80,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final CallTarget entryCallTarget;
     private final Callbacks callbacks;
     private final Timer timer;
-    private final EvalNode evalNode = EvalNode.build();
     // Note [A Sampling Session Keeps Both Bindings]: whether a session keeps this binding from one
     // run to the next; its nodes then observe only the thread of the run that uses it
     private final boolean kept;
@@ -228,14 +227,19 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       private final MaterializedFrame materializedFrame;
       private final EnsoRootNode ensoRootNode;
 
+      /** The event node this is the information of, which {@link #eval} evaluates under. */
+      private final IdExecutionEventNode eventNode;
+
       /**
        * Create a {@link NodeInfo} for the entered node.
        *
        * @param materializedFrame the execution frame
        * @param node the entered node
        */
-      public NodeInfo(MaterializedFrame materializedFrame, Node node) {
+      public NodeInfo(
+          IdExecutionEventNode eventNode, MaterializedFrame materializedFrame, Node node) {
         super();
+        this.eventNode = eventNode;
 
         this.nodeId = getNodeId(node);
         this.result = null;
@@ -254,12 +258,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        * @param node the executed node
        */
       public NodeInfo(
+          IdExecutionEventNode eventNode,
           UUID nodeId,
           Object result,
           long elapsedTime,
           MaterializedFrame materializedFrame,
           Node node) {
         super();
+        this.eventNode = eventNode;
 
         this.nodeId = nodeId;
         this.result = result;
@@ -294,7 +300,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             new CallerInfo(
                 materializedFrame, ensoRootNode.getLocalScope(), ensoRootNode.getModuleScope());
 
-        return evalNode.execute(callerInfo, Text.create(code));
+        return eventNode.evaluate(callerInfo, Text.create(code));
       }
 
       private static UUID getNodeId(Node node) {
@@ -321,6 +327,16 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         this.context = context;
       }
 
+      /**
+       * Evaluates an expression in a frame, under a node that is part of the tree: a call made from
+       * the expression has its caller in it, as stack traces ask. The node is a new one each time,
+       * so that the expression and the frame are not kept.
+       */
+      @CompilerDirectives.TruffleBoundary
+      private Object evaluate(CallerInfo callerInfo, Text code) {
+        return insert(EvalNode.build()).execute(callerInfo, code);
+      }
+
       @Override
       public Object onUnwind(VirtualFrame frame, Object info) {
         return info;
@@ -332,7 +348,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           return;
         }
 
-        Info info = new NodeInfo(frame.materialize(), context.getInstrumentedNode());
+        Info info = new NodeInfo(this, frame.materialize(), context.getInstrumentedNode());
         Object result = callbacks.findCachedResult(info);
 
         if (result != null) {
@@ -367,6 +383,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             && result instanceof FunctionCallInstrumentationNode.FunctionCall) {
           Info info =
               new NodeInfo(
+                  this,
                   functionCallInstrumentationNode.getId(),
                   result,
                   elapsedTime,
@@ -380,6 +397,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             && !(result instanceof UnresolvedConstructor)) {
           Info info =
               new NodeInfo(
+                  this,
                   expressionNode.getId(),
                   result,
                   elapsedTime,

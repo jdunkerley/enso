@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument.command
 
+import org.enso.interpreter.instrument.VisualizationHolder
 import org.enso.interpreter.instrument.execution.{Executable, RuntimeContext}
 import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
 import org.enso.polyglot.runtime.Runtime.Api
@@ -16,6 +17,11 @@ class PushContextCmd(
   maybeRequestId: Option[RequestId],
   request: Api.PushContextRequest
 ) extends AsynchronousCommand(maybeRequestId) {
+
+  /** Numbered on creation, in the order the requests arrive (Note
+    * [Visualization Requests Take Effect In The Order They Arrived]).
+    */
+  private val requestOrder = VisualizationHolder.nextRequestOrder()
 
   /** @inheritdoc */
   override def executeAsynchronously(implicit
@@ -56,12 +62,45 @@ class PushContextCmd(
         // aborted one, and what waits for that one would never be answered
         ctx.jobControlPlane.abortJobs(request.contextId, "push context", false)
         ctx.contextManager.push(request.contextId, request.stackItem)
+        if (!request.execute) answerOneshotExpressionsLeft()
         reply(Api.PushContextResponse(request.contextId))
       } else {
         reply(Api.InvalidStackItemError(request.contextId))
       }
       isAccepted
     }
+
+  /** Note [Every One-Shot Expression Is Answered] in VisualizationHolder: no
+    * execution is asked for, so nothing else answers what was asked about the
+    * frames shown before, unless a queued one will.
+    */
+  private def answerOneshotExpressionsLeft()(implicit
+    ctx: RuntimeContext
+  ): Unit =
+    if (!ctx.jobProcessor.isExecutionQueued(request.contextId)) {
+      ctx.contextManager
+        .takeOneshotExpressionsAskedBefore(request.contextId, requestOrder)
+        .foreach(oneshot =>
+          ctx.endpoint.sendToClient(
+            oneshot.failed(
+              "The expression was not evaluated: its frame is not shown any more."
+            )
+          )
+        )
+    }
+
+  /** Whether a one-shot expression waits with no execution to evaluate it: one
+    * asked for after this push, whose execution was asked for before the push
+    * took effect and so was aborted by it.
+    */
+  private def isOneshotExpressionLeftWithoutRun()(implicit
+    ctx: RuntimeContext
+  ): Boolean =
+    ctx.contextManager
+      .getVisualizationHolder(request.contextId)
+      .waitingOneshotExpressions
+      .nonEmpty &&
+    !ctx.jobProcessor.isExecutionQueued(request.contextId)
 
   private def scheduleExecutionIfNeeded(pushed: Boolean)(implicit
     ctx: RuntimeContext,
@@ -73,7 +112,7 @@ class PushContextCmd(
       for {
         _ <- Future(ctx.jobProcessor.run(EnsureCompiledJob(executable.stack)))
         _ <-
-          if (request.execute)
+          if (request.execute || isOneshotExpressionLeftWithoutRun())
             ctx.jobProcessor.run(ExecuteJob.apply(executable, "push context"))
           else Future.successful(())
       } yield ()

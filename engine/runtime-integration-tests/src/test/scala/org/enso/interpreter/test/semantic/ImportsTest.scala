@@ -198,7 +198,7 @@ class ImportsTest extends PackageTest {
     ).toString shouldEqual "Foo"
     val outLines = consumeOut.filterNot(shouldSkipLine)
     outLines.head should include(
-      "Main.enso:2:1: warning: The exported type `Atom` in `local.Test_Fully_Qualified_Name_Conflict.Atom` module will cause name conflict when attempting to use a fully qualified name of the `local.Test_Fully_Qualified_Name_Conflict.Atom.Foo` module."
+      "Main.enso:2:1: warning: The exported type `Atom` in `local.Test_Fully_Qualified_Name_Conflict.Atom` module hides that module in fully qualified names: a member of the type takes precedence over a module of the same name, such as `local.Test_Fully_Qualified_Name_Conflict.Atom.Foo`."
     )
   }
 

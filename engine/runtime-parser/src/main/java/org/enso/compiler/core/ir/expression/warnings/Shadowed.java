@@ -112,10 +112,10 @@ public sealed interface Shadowed extends Warning
           + tpeName
           + "` in `"
           + name
-          + "` module will cause name conflict "
-          + "when attempting to use a fully qualified name of the `"
+          + "` module hides that module in fully qualified names: a member of the type takes "
+          + "precedence over a module of the same name, such as `"
           + firstConflict
-          + "` module.";
+          + "`.";
     }
 
     @Override

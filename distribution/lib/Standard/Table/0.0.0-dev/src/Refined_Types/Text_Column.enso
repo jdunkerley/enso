@@ -156,11 +156,11 @@ type Text_Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
-                Examples.text_column_1.text_eft 5
+                Examples.text_column_1.left 5
        ```
     left self (n : Column | Integer | Nothing = 1) -> Column & Text_Column =
         self.operations_implementation.left self.column n
@@ -176,9 +176,9 @@ type Text_Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.right 5
        ```
@@ -197,9 +197,9 @@ type Text_Column
        the string, starting at `start`.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.mid 5
        ```

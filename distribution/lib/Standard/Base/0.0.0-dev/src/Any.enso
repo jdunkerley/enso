@@ -40,13 +40,6 @@ type Any
              type Complex
                  Value re:Number im:Number
 
-             Number.from (that:Complex) = that.re*that.re+that.im*that.im . sqrt
-
-             Complex.Value 3 4 . to Number
-
-             type Complex
-                 Value re:Number im:Number
-
              Number.from (that:Complex) (ignore_im:Boolean=False) = case ignore_im of
                  False -> that.re*that.re+that.im*that.im . sqrt
                  True -> that.re
