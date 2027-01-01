@@ -653,7 +653,7 @@ from Standard.Table import all
 
 main =
     data = Data.read 'a.csv'
-    selected = data.select_columns ['Column A', 'x', 'y', 'z']
+    selected = data.select_columns ['Column A', 'x', 'y', 'z', 'w']
 `
   const AT = { data: { x: -16, y: 0 }, selected: { x: 0, y: 100 } }
   useMain(COLUMNS, AT, [])
@@ -681,15 +681,14 @@ main =
     await arrowOf(node).click()
     const popup = popupOf(page)
     await popup.getByRole('button', { name: 'Remove item' }).last().click()
-    await expect(rowsOf(popup)).toHaveCount(3)
+    await expect(rowsOf(popup)).toHaveCount(4)
     await popup.locator('[draggable]').first().click()
     await expect(pickerOf(node)).toHaveCount(0)
     await popup.getByTestId('add-list-item').click()
     await expect(pickerOf(node)).toHaveCount(1)
     await pickerOf(node).getByText('Column B').click()
-    await expect(arrowOf(node)).toHaveCount(1)
     expect(await lineOf(page, 'selected')).toBe(
-      `selected = data.select_columns ['Column A', 'x', 'y', 'Column B']`,
+      `selected = data.select_columns ['Column A', 'x', 'y', 'z', 'Column B']`,
     )
   })
 
@@ -704,12 +703,12 @@ main =
     const popup = popupOf(page)
     await page.evaluate(() => window.navigator.clipboard.writeText('2024\n2025'))
     await popup.getByTestId('paste-list-items').click()
-    await expect(rowsOf(popup)).toHaveCount(6)
+    await expect(rowsOf(popup)).toHaveCount(7)
     await expect(pickerOf(node)).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'selected')).toBe(
-      `selected = data.select_columns ['Column A', 'x', 'y', 'z', '2024', '2025']`,
+      `selected = data.select_columns ['Column A', 'x', 'y', 'z', 'w', '2024', '2025']`,
     )
   })
 
@@ -717,10 +716,10 @@ main =
     const node = nodeAt(editorPage, 'selected')
     await node.click({ position: { x: 14, y: 14 } })
     await locate.argumentRowsToggle(node).click()
-    await expect(rowsOf(node)).toHaveCount(4)
+    await expect(rowsOf(node)).toHaveCount(5)
     await node.locator('[draggable]').first().click()
     await node.getByRole('button', { name: 'Remove item' }).last().click()
-    await expect(rowsOf(node)).toHaveCount(3)
+    await expect(rowsOf(node)).toHaveCount(4)
     await expect(pickerOf(node)).toHaveCount(0)
     await node.getByTestId('add-list-item').click()
     await expect(pickerOf(node)).toHaveCount(1)
@@ -730,7 +729,7 @@ main =
   })
 })
 
-test.describe('A list of more than 200 items', () => {
+test.describe('A list of hundreds of items', () => {
   const MANY = Array.from({ length: 450 }, (_, i) => (i === 420 ? 'far' : String(i + 1)))
   useMain(
     `from Standard.Base import all
@@ -743,7 +742,7 @@ main =
     ['many'],
   )
 
-  test('has 200 rows; the last line opens the pop-up at the others, a page at a time', async ({
+  test('has 16 rows; the last line opens the pop-up at the others, 200 at a time', async ({
     page,
     editorPage,
   }) => {
@@ -752,9 +751,9 @@ main =
     await mockMethodCallInfo(page, 'many', { methodPointer: READ, notAppliedArguments: [1, 2] })
     const node = nodeAt(editorPage, 'many')
     const list = node.locator('.listRows')
-    await expect(rowsOf(list)).toHaveCount(200)
+    await expect(rowsOf(list)).toHaveCount(16)
     const more = node.getByTestId('hidden-items')
-    await expect(more).toHaveText('… +250')
+    await expect(more).toHaveText('… +434')
     // The edge into the item 421 ends at that line.
     const line = await box(more)
     await expect
@@ -766,12 +765,17 @@ main =
     const popup = popupOf(page)
     const numbers = popup.locator('.number')
     await expect(rowsOf(popup)).toHaveCount(200)
+    // At the first that is not in the node, and with the few before it in reach.
+    await expect(numbers.first()).toHaveText('1')
+    await expect(rowsOf(popup).nth(16)).toBeInViewport()
+    await expect(rowsOf(popup).nth(14)).not.toBeInViewport()
+    await popup.getByRole('button', { name: 'Show 200 more' }).click()
     await expect(numbers.first()).toHaveText('201')
     await expect(rowsOf(popup).first()).toBeInViewport()
     await popup.getByRole('button', { name: 'Show 50 more' }).click()
     await expect(rowsOf(popup)).toHaveCount(50)
     await expect(numbers.last()).toHaveText('450')
     await expect(popup.getByRole('button', { name: /more/ })).toHaveCount(0)
-    await expect(rowsOf(list)).toHaveCount(200)
+    await expect(rowsOf(list)).toHaveCount(16)
   })
 })

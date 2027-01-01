@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * @file How many items of a list are not drawn, after those that are: `… +9`. The edges into these
- * items end here (see `hiddenItems.ts`). In rows it is a line of its own, a button that opens the
- * pop-up at the first of them.
+ * items end here (see `hiddenItems.ts`). It is a button that opens the pop-up at the first of them; in
+ * rows, a line of its own.
  */
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { PortViewInstance } from '$/providers/openedProjects/graph'
@@ -62,6 +62,8 @@ function open(event: MouseEvent) {
   if (element.value) emit('open', element.value)
 }
 
+defineExpose({ element })
+
 watchEffect(
   (onCleanup) => {
     const { externalId } = tree
@@ -78,14 +80,14 @@ watchEffect(
 
 <template>
   <button
-    v-if="asRow"
     ref="element"
     type="button"
-    class="HiddenItems asRow clickable"
+    class="HiddenItems widgetSingleLine clickable"
+    :class="{ asRow }"
     data-testid="hidden-items"
     aria-haspopup="dialog"
     :aria-label="label"
-    v-bind="{ [ARGUMENT_ROW_ATTRIBUTE]: port }"
+    v-bind="asRow ? { [ARGUMENT_ROW_ATTRIBUTE]: port } : {}"
     @pointerdown="keepPressUnlessNodeClick"
     @mousedown.prevent
     @keydown.enter.stop
@@ -94,15 +96,6 @@ watchEffect(
   >
     {{ text }}
   </button>
-  <span
-    v-else
-    ref="element"
-    class="HiddenItems widgetSingleLine"
-    data-testid="hidden-items"
-    role="note"
-    :aria-label="label"
-    v-text="text"
-  />
 </template>
 
 <style scoped>
@@ -110,18 +103,16 @@ watchEffect(
   flex: none;
   opacity: 0.8;
   white-space: nowrap;
-  margin: 0 var(--widget-token-pad-unit);
-
+  height: var(--node-port-height);
+  padding: 0 var(--widget-token-pad-unit);
+  border-radius: var(--node-port-border-radius);
+  color: inherit;
+  &:hover {
+    opacity: 1;
+    background-color: color-mix(in srgb, currentColor 12%, transparent);
+  }
   &.asRow {
     display: block;
-    height: var(--node-port-height);
-    margin: 0;
-    padding: 0 var(--widget-token-pad-unit);
-    border-radius: var(--node-port-border-radius);
-    color: inherit;
-    &:hover {
-      opacity: 1;
-    }
   }
 }
 </style>

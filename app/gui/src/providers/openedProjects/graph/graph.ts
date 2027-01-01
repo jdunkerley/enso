@@ -37,6 +37,7 @@ import {
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { drawnPort } from '$/providers/openedProjects/graph/hiddenItems'
+import { givenSize, type GivenSize } from '$/providers/openedProjects/graph/lastPlaces'
 import { isReference, isWrittenNothing } from '$/providers/openedProjects/graph/methodResult'
 import {
   ARRIVAL_MS,
@@ -65,6 +66,7 @@ import { DEFAULT_NODE_SIZE, usePlacement } from '@/components/ComponentBrowser/p
 import type { NodePlace } from '@/components/GraphEditor/layoutEdit'
 import { inferPrefixFromAst, typeToPrefix } from '@/composables/nodeCreation'
 import type { ArgumentRow } from '@/providers/argumentRow'
+import type { FittedWidths } from '@/providers/lineRoom'
 import { portAstId, type PortId } from '@/providers/portInfo'
 import { assert, assertNever } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -254,6 +256,8 @@ export function createGraphStore(
     nodeShowsArguments: useAssociatedFlag({ onCleanup }),
     /** Each node's measured size without its visualization, reported by `GraphNode`. */
     nodeBareSizes: useAssociatedValue<NodeId, Vec2>({ onCleanup }),
+    /** The widths of each node on one line that the user gave a width, reported by `GraphNode`. */
+    nodeFittedWidths: useAssociatedValue<NodeId, FittedWidths>({ onCleanup }),
     /** Whether the node's arguments were drawn in rows when that size was measured. */
     nodeMeasuredInRows: useAssociatedFlag({ onCleanup }),
   } as const
@@ -760,9 +764,9 @@ export function createGraphStore(
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
   }
 
-  /** A saved place in a frame (marked as one), with the saved height of `saved`. */
+  /** A saved place in a frame (marked as one), with the saved size of `saved`. */
   function framePlace(place: Vec2, saved: NodePositionMetadata | undefined) {
-    return normalizePosition({ ...place.xy(), h: saved?.h, inFrame: true })
+    return normalizePosition({ ...place.xy(), ...givenSize(saved), inFrame: true })
   }
 
   /** A place in a frame as the GUI saves it: clear of the frame's left border and of the row. */
@@ -1070,17 +1074,27 @@ export function createGraphStore(
     function get(id: NodeId) {
       const isMeasuredInRows = nodeState.nodeMeasuredInRows.get(id)
       const [line, rows] = [onLine.get(id), inRows.get(id)]
-      if (line && !isMeasuredInRows) lastLine.set(id, line)
+      // What the user made it wider by is no part of its line, but open on it.
+      const ownWidth = nodeState.nodeFittedWidths.get(id)?.line
+      const ownLine = line && ownWidth != null ? new Vec2(ownWidth, line.y) : line
+      if (ownLine && !isMeasuredInRows) lastLine.set(id, ownLine)
       if (rows && isMeasuredInRows) lastRows.set(id, rows)
       const isMeasured = nodeState.nodeBareSizes.has(id)
       const drawn = drawsInRows(id)
       if (!drawn && !isMeasuredInRows)
-        return { bare: isMeasured ? line : undefined, rows: undefined, isMeasured }
+        return {
+          bare: isMeasured ? ownLine : undefined,
+          whole: isMeasured ? line : undefined,
+          rows: undefined,
+          isMeasured,
+        }
       // Its first line, as wide as it was on one line, here or when it was saved.
       const width =
         lastLine.get(id)?.x ?? db.nodeIdToNode.get(id)?.cachedAppearance?.bareSize?.width ?? rows?.x
+      const bare = isMeasured && width != null ? new Vec2(width, BODY_ROW_HEIGHT) : undefined
       return {
-        bare: isMeasured && width != null ? new Vec2(width, BODY_ROW_HEIGHT) : undefined,
+        bare,
+        whole: bare,
         rows: drawn ? lastRows.get(id) : undefined,
         isMeasured: isMeasured && drawn === isMeasuredInRows,
       }
@@ -1090,8 +1104,8 @@ export function createGraphStore(
       get,
       /** The whole node as {@link bareSizeOf} has it. */
       unselectedSize(id: NodeId): Vec2 | undefined {
-        const { bare, rows } = get(id)
-        return (openingFrame !== id && rows) || bare
+        const { whole, rows } = get(id)
+        return (openingFrame !== id && rows) || whole
       },
       lastRows: (id: NodeId) =>
         db.nodeIdToNode.get(id)?.argumentRows ? (lastRows.get(id) ?? get(id).bare) : undefined,
@@ -1139,12 +1153,19 @@ export function createGraphStore(
         })
         const { bare, rows, isMeasured: isDrawn } = sizes.get(id)
         const isMeasured = isDrawn && (!frame || frames.isMeasured(id))
+        // As wide as it needs, where that is more than the width it was given.
+        const fitted = nodeState.nodeFittedWidths.get(id)
+        const width =
+          node.width != null && fitted?.given === node.width ?
+            Math.max(node.width, fitted.content)
+          : node.width
         yield {
           id,
           home,
           displaced: home && !home.home ? node.rootExpr.nodeMetadata.get('displaced') : undefined,
           bare,
           height: isInRows(id) ? undefined : node.height,
+          width,
           rows,
           vis,
           frame: frame && frames.frameExtent(id, undefined, SETTLED),
@@ -1159,7 +1180,7 @@ export function createGraphStore(
           cached: isMeasured ? undefined : node.cachedAppearance,
           fixed: node.type === 'input',
           savedSize: JSON.stringify([
-            [vis?.visible, vis?.width, vis?.height, argumentRows, node.height],
+            [vis?.visible, vis?.width, vis?.height, argumentRows, node.height, node.width],
             ...(frame ? [frameSize, lines] : []),
           ]),
         }
@@ -1182,15 +1203,22 @@ export function createGraphStore(
         const saved = metadata.get('position')
         const lost = saved ? undefined : db.lastPlaces.lost(id)
         if (lost && !put?.has(id)) continue
-        const position = homePosition(place, (saved ?? lost)?.h)
+        const position = homePosition(place, saved ?? lost)
         if (!positionEquals(saved, position)) metadata.set('position', position)
         if (metadata.get('displaced')) metadata.set('displaced', undefined)
       }
     }
 
-    function homePosition({ home, contacts, earlier }: NodePlace, h: number | undefined) {
+    /** The home as it is saved, with the size that the user gave the node, as `saved` has it. */
+    function homePosition({ home, contacts, earlier }: NodePlace, saved: GivenSize | undefined) {
       const byNode = contacts.map(({ id, gap }) => ({ id: id as NodeId, gap }))
-      return normalizePosition({ ...home, h, home: true, contacts: byNode, earlier })
+      return normalizePosition({
+        ...home,
+        ...givenSize(saved),
+        home: true,
+        contacts: byNode,
+        earlier,
+      })
     }
 
     function saveHomes(change: PlacesEdit, edit?: MutableModule) {
@@ -1224,7 +1252,7 @@ export function createGraphStore(
         const saved = metadata?.get('position')
         // (Not one that the edit itself has put somewhere.)
         if (!metadata || !saved || saved.home || saved.inFrame) continue
-        metadata.set('position', homePosition(place, saved.h))
+        metadata.set('position', homePosition(place, saved))
         if (metadata.get('displaced')) metadata.set('displaced', undefined)
       }
     }
@@ -1302,7 +1330,7 @@ export function createGraphStore(
         if (createdIn != null) saveFramePlaces(createdIn, new Map(), edit)
         for (const [ast, position] of created ?? []) {
           const place = homes.get(asNodeId(ast.externalId))
-          const saved = place && !position.inFrame ? homePosition(place, position.h) : position
+          const saved = place && !position.inFrame ? homePosition(place, position) : position
           ast.mutableNodeMetadata().set('position', saved)
         }
         for (const [ast, position] of createdElsewhere ?? [])
@@ -1331,13 +1359,16 @@ export function createGraphStore(
         const frame = frames.frameExtent(id, undefined, { ...SETTLED, userSize })
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
-      /** The user is about to give a node another height. */
-      beforeHeightChanged(id: NodeId, height: number | undefined) {
+      /** The user is about to give a node another height or width. */
+      beforeResized(
+        id: NodeId,
+        size: { height: number | undefined } | { width: number | undefined },
+      ) {
         hasEdited.value = true
         saveLostPlaces()
-        // A taller line of a frame makes its host larger, by how much is known once it is drawn.
+        // A larger line of a frame makes its host larger, by how much is known once it is drawn.
         const host = db.nodeIdToNode.get(id)?.frameHost
-        const change = host != null || isInRows(id) ? { resizes: true } : { height, resizes: true }
+        const change = host != null || isInRows(id) ? { resizes: true } : { ...size, resizes: true }
         saveHomes({ changed: new Map([[host ?? id, change]]) })
       },
       /** Rows of these nodes are about to be opened or closed; `inRows`: whether they are in rows then. */
@@ -1536,24 +1567,38 @@ export function createGraphStore(
   }
 
   function setNodeHeight(nodeId: NodeId, to: number | undefined) {
+    setNodeSize(nodeId, 'h', to, (height) => ({ height }))
+  }
+
+  /** `undefined`: as wide as it needs. */
+  function setNodeWidth(nodeId: NodeId, to: number | undefined) {
+    setNodeSize(nodeId, 'w', to, (width) => ({ width }))
+  }
+
+  function setNodeSize(
+    nodeId: NodeId,
+    key: keyof GivenSize,
+    to: number | undefined,
+    change: (size: number | undefined) => Parameters<typeof layoutRules.beforeResized>[1],
+  ) {
     // Whole pixels, as the file keeps it.
-    const height = to == null ? undefined : Math.round(to)
+    const size = to == null ? undefined : Math.round(to)
     const positionOf = (metadata: Ast.MutableNodeMetadata) =>
       metadata.get('position') ?? db.lastPlaces.lost(nodeId)
     setNodeMetadata(
       nodeId,
       (metadata) => {
         const pos = positionOf(metadata)
-        // A node with no position has its height saved once it has one; a line of a frame has one
+        // A node with no position has its size saved once it has one; a line of a frame has one
         // as it is laid out.
-        return pos != null ? pos.h !== height : isFrameBodyNode(nodeId)
+        return pos != null ? pos[key] !== size : isFrameBodyNode(nodeId)
       },
       (metadata) =>
         module.batchEdits(() => {
-          layoutRules.beforeHeightChanged(nodeId, height)
+          layoutRules.beforeResized(nodeId, change(size))
           const pos = positionOf(metadata)
-          if (pos && pos.h !== height)
-            metadata.set('position', normalizePosition({ ...pos, h: height }))
+          if (pos && pos[key] !== size)
+            metadata.set('position', normalizePosition({ ...pos, [key]: size }))
         }),
     )
   }
@@ -1951,11 +1996,10 @@ export function createGraphStore(
         }
         for (const [nodeId, position] of layoutRules.firstPositions(placed)) {
           const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId))
-          // A saved height stays (a line re-indented out of a frame keeps it): only the place is
+          // A saved size stays (a line re-indented out of a frame keeps it): only the place is
           // not carried across blocks.
           const saved = metadata?.get('position')
-          const height = saved?.h
-          metadata?.set('position', height != null ? { ...position, h: height } : position)
+          metadata?.set('position', normalizePosition({ ...position, ...givenSize(saved) }))
           if (saved?.inFrame) db.framePlaces.replace(nodeId, saved, position)
         }
       }, 'local:autoLayout')
@@ -2621,6 +2665,7 @@ export function createGraphStore(
     newBodyNodeFloor,
     frameBodyAreas,
     setNodeHeight,
+    setNodeWidth,
     setNodeDisplayMode,
     setNodeVisualization,
     setNodesVisualization,

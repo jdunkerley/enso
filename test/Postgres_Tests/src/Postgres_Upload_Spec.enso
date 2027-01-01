@@ -1,0 +1,240 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import Table
+
+from Standard.Database import all
+from Standard.Database.Errors import all
+from Standard.Postgres import all
+
+from Standard.Test import all
+
+import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
+
+polyglot java import org.enso.database_test_suite.GuestInterrupt
+polyglot java import org.enso.database_test_suite.InterruptingConnection
+
+## Uploads go through `COPY … FROM STDIN`: the values must arrive as they are, and
+   a load that fails must leave nothing behind.
+add_specs suite_builder create_connection_fn =
+    suite_builder.group "[PostgreSQL] Upload with COPY" group_builder->
+        data = Data.setup create_connection_fn
+
+        group_builder.teardown <|
+            data.teardown
+
+        round_trip table check =
+            name = Name_Generator.random_name "copy-round-trip"
+            uploaded = table.select_into_database_table data.connection name temporary=True primary_key=Nothing
+            uploaded.should_succeed
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                check uploaded
+
+        group_builder.specify "should keep text as it is, and empty text apart from Nothing" <|
+            texts = ['', Nothing, ' ', 'a\nb', 'a\r\nb', 'a\rb', 'a\tb', 'a\\b', '\\N', '\\.', '\\', '"quoted"', "it's", 'a,b', '😀 zł']
+            table = Table.new [["ix", 0.up_to texts.length . to_vector], ["t", texts]]
+            round_trip table uploaded->
+                uploaded.sort "ix" . read . at "t" . to_vector . should_equal texts
+
+        group_builder.specify "should keep Nothing and empty text in a table of one column" <|
+            table = Table.new [["t", ['', Nothing, 'x', '']]]
+            round_trip table uploaded->
+                uploaded.read . at "t" . to_vector . should_equal_ignoring_order ['', Nothing, 'x', '']
+
+        group_builder.specify "should keep table and column names that need quoting" <|
+            name = Name_Generator.random_name 'copy "quoted" \'name\' \\ x'
+            table = Table.new [['a "b" c', [1, 2]], ['d\\e', ["x", "y"]]]
+            uploaded = table.select_into_database_table data.connection name temporary=True primary_key=Nothing
+            uploaded.should_succeed
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                uploaded.column_names . should_equal ['a "b" c', 'd\\e']
+                uploaded.row_count . should_equal 2
+
+        group_builder.specify "should keep numbers and booleans" <|
+            big = 2^80 + 1
+            table = Table.new [["ix", [1, 2, 3, 4]], ["b", [True, False, Nothing, True]], ["i", [9223372036854775807, -9223372036854775807, Nothing, 0]], ["big", [big, -big, Nothing, 0]], ["f", [0.1 + 0.2, 10.0^300, Nothing, -0.5]], ["d", [Decimal.new "123456789012345678901234567890.000000001", Decimal.new "-1E-20", Nothing, Decimal.new "1E+20"]]]
+            round_trip table uploaded->
+                result = uploaded.sort "ix" . read
+                result.at "b" . to_vector . should_equal [True, False, Nothing, True]
+                result.at "i" . to_vector . should_equal [9223372036854775807, -9223372036854775807, Nothing, 0]
+                result.at "big" . to_vector . should_equal [big, -big, Nothing, 0]
+                result.at "f" . to_vector . should_equal [0.1 + 0.2, 10.0^300, Nothing, -0.5]
+                result.at "d" . to_vector . should_equal (table.at "d" . to_vector)
+
+        group_builder.specify "should keep NaN and the infinities" <|
+            table = Table.new [["ix", [1, 2, 3]], ["f", [Number.nan, Number.positive_infinity, Number.negative_infinity]]]
+            round_trip table uploaded->
+                values = uploaded.sort "ix" . read . at "f" . to_vector
+                values.at 0 . is_nan . should_be_true
+                values.drop 1 . should_equal [Number.positive_infinity, Number.negative_infinity]
+
+        group_builder.specify "should keep dates before Christ and far in the future" <|
+            dates = [Date.new -44 3 15, Date.new 0 1 1, Date.new 1 1 1, Date.new 12000 12 31, Nothing]
+            table = Table.new [["ix", [1, 2, 3, 4, 5]], ["d", dates]]
+            round_trip table uploaded->
+                # The server writes the dates as text, as reading them is not what is tested.
+                sql = 'SELECT "d"::text AS "t" FROM "' + uploaded.name + '" ORDER BY "ix"'
+                data.connection.read (..Raw_SQL sql) . at "t" . to_vector . should_equal ["0045-03-15 BC", "0001-01-01 BC", "0001-01-01", "12000-12-31", Nothing]
+
+        group_builder.specify "should keep times and the instant of date-times" <|
+            paris = Time_Zone.parse "Europe/Paris"
+            date_times = [Date_Time.new 2024 3 31 12 30 15 123 456 zone=Time_Zone.utc, Date_Time.new 1900 1 1 12 zone=paris, Date_Time.new 2024 7 1 0 0 0 zone=(Time_Zone.parse "Asia/Kathmandu"), Nothing]
+            times = [Time_Of_Day.new 23 59 59 999 999, Time_Of_Day.new, Time_Of_Day.new 12 30, Nothing]
+            table = Table.new [["ix", [1, 2, 3, 4]], ["dt", date_times], ["t", times]]
+            round_trip table uploaded->
+                result = uploaded.sort "ix" . read
+                result.at "t" . to_vector . should_equal times
+                sql = 'SELECT to_char("dt" AT TIME ZONE \'UTC\', \'YYYY-MM-DD HH24:MI:SS.US\') AS "t" FROM "' + uploaded.name + '" ORDER BY "ix"'
+                data.connection.read (..Raw_SQL sql) . at "t" . to_vector . should_equal ["2024-03-31 12:30:15.123456", "1900-01-01 11:50:39.000000", "2024-06-30 18:15:00.000000", Nothing]
+
+        group_builder.specify "should cut nanoseconds, not round them, and warn" <|
+            times = [Time_Of_Day.new 23 59 59 999 999 999, Time_Of_Day.new 1 2 3 0 0 500]
+            date_times = [Date_Time.new 2024 12 31 23 59 59 999 999 999 zone=Time_Zone.utc, Date_Time.new 2024 1 1 zone=Time_Zone.utc]
+            table = Table.new [["ix", [1, 2]], ["t", times], ["dt", date_times]]
+            name = Name_Generator.random_name "copy-nanos"
+            uploaded = table.select_into_database_table data.connection name temporary=True primary_key=Nothing
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                warning = Problems.expect_warning Time_Precision_Lost uploaded
+                warning.columns . should_equal_ignoring_order ["t", "dt"]
+                sql = 'SELECT "t"::text AS "t", to_char("dt" AT TIME ZONE \'UTC\', \'YYYY-MM-DD HH24:MI:SS.US\') AS "dt" FROM "' + name + '" ORDER BY "ix"'
+                result = data.connection.read (..Raw_SQL sql)
+                result.at "t" . to_vector . should_equal ["23:59:59.999999", "01:02:03"]
+                result.at "dt" . to_vector . should_equal ["2024-12-31 23:59:59.999999", "2024-01-01 00:00:00.000000"]
+
+                # `uploaded` has the warning already, and would pass it on.
+                target = data.connection.query (..Table_Name name)
+                updated = target.update_rows (Table.new [["ix", [3]], ["t", [Time_Of_Day.new 0 0 0 0 0 1]], ["dt", [Nothing]]]) update_action=..Insert key_columns=["ix"]
+                updated.should_succeed
+                Problems.expect_warning Time_Precision_Lost updated . columns . should_equal ["t"]
+
+        group_builder.specify "should not warn when no digit is lost" <|
+            table = Table.new [["t", [Time_Of_Day.new 1 2 3 4 5]]]
+            round_trip table uploaded->
+                Problems.assume_no_problems uploaded
+
+        group_builder.specify "should write a float into a decimal column as PostgreSQL converts it" <|
+            with_table data 'CREATE TABLE {} ("id" int8, "d" numeric, "f" float8, "r" float4)' name->
+                target = data.connection.query (..Table_Name name)
+                source = Table.new [["id", [1]], ["d", [0.1 + 0.2]], ["f", [Decimal.new "0.1"]], ["r", [0.1]]]
+                target.update_rows source update_action=..Insert key_columns=["id"] . should_succeed
+                sql = 'SELECT "d"::text AS "d", "f"::text AS "f", "r"::text AS "r" FROM "' + name + '"'
+                result = data.connection.read (..Raw_SQL sql)
+                result.at "d" . to_vector . should_equal ["0.3"]
+                result.at "f" . to_vector . should_equal ["0.1"]
+                result.at "r" . to_vector . should_equal ["0.1"]
+
+        group_builder.specify "should keep binary values" <|
+            with_table data 'CREATE TABLE {} ("id" int, "b" bytea)' source_name->
+                data.connection.execute_update 'INSERT INTO "'+source_name+'" VALUES (1, \'\\x00015c090aff\'), (2, \'\\x\'), (3, NULL)' . should_succeed
+                read = data.connection.query (..Table_Name source_name) . read
+                with_table data 'CREATE TABLE {} ("id" int, "b" bytea)' target_name->
+                    data.connection.bulk_load read target_name if_exists=..Append_To_Table . should_succeed
+                    sql = 'SELECT encode("b", \'hex\') AS "h" FROM "' + target_name + '" ORDER BY "id"'
+                    data.connection.read (..Raw_SQL sql) . at "h" . to_vector . should_equal ["00015c090aff", "", Nothing]
+
+        group_builder.specify "should name the row and column of a NUL character, and leave no table" <|
+            name = Name_Generator.random_name "copy-nul"
+            table = Table.new [["ok", [1, 2, 3]], ["bad", ["a", 'b\0c', "d"]]]
+            result = table.select_into_database_table data.connection name temporary=False primary_key=Nothing
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                result.should_fail_with SQL_Error
+                message = result.catch.to_display_text
+                message.should_contain 'Row 2, column "bad"'
+                message.should_contain "NUL"
+                data.connection.query (..Table_Name name) . should_fail_with Table_Not_Found
+                expect_working_connection data
+
+        group_builder.specify "should name the row that the server refuses, and write none of the rows" <|
+            with_table data 'CREATE TABLE {} ("t" text, "n" int CHECK ("n" > 0))' name->
+                source = Table.new [["t", ['a\nb\nc', 'd\re', 'f']], ["n", [1, 2, -3]]]
+                result = data.connection.bulk_load source name if_exists=..Append_To_Table
+                result.should_fail_with SQL_Error
+                message = result.catch.to_display_text
+                message.should_contain "violates check constraint"
+                message.should_contain "line 3"
+                data.connection.query (..Table_Name name) . row_count . should_equal 0
+                expect_working_connection data
+
+        group_builder.specify "should name the column of a value the server cannot read" <|
+            with_table data 'CREATE TABLE {} ("n" int)' name->
+                result = data.connection.bulk_load (Table.new [["n", ["1", "two"]]]) name if_exists=..Append_To_Table
+                result.should_fail_with SQL_Error
+                message = result.catch.to_display_text
+                message.should_contain "line 2"
+                message.should_contain "column n"
+                data.connection.query (..Table_Name name) . row_count . should_equal 0
+
+        group_builder.specify "should bulk load into a new table, and as `if_exists` says into an old one" <|
+            name = Name_Generator.random_name "copy-bulk-load"
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                column t c = t.sort "a" . read . at c . to_vector
+                created = data.connection.bulk_load (Table.new [["a", [1, 2]], ["b", ["x", "y"]]]) name
+                created.should_succeed
+                column created "b" . should_equal ["x", "y"]
+
+                data.connection.bulk_load (Table.new [["a", [3]]]) name . should_fail_with Table_Already_Exists
+
+                appended = data.connection.bulk_load (Table.new [["b", ["z"]], ["a", [3]]]) name if_exists=..Append_To_Table
+                column appended "a" . should_equal [1, 2, 3]
+                column appended "b" . should_equal ["x", "y", "z"]
+
+                partial = data.connection.bulk_load (Table.new [["a", [4]]]) name if_exists=..Append_To_Table
+                column partial "b" . should_equal ["x", "y", "z", Nothing]
+
+                truncated = data.connection.bulk_load (Table.new [["a", [5]], ["b", ["w"]]]) name if_exists=..Truncate_Table
+                column truncated "a" . should_equal [5]
+
+                replaced = data.connection.bulk_load (Table.new [["a", [6]], ["c", [True]]]) name if_exists=..Drop_Table
+                replaced.column_names . should_equal ["a", "c"]
+                column replaced "a" . should_equal [6]
+
+        group_builder.specify "should keep the old rows when a load that replaces them fails" <|
+            with_table data 'CREATE TABLE {} ("n" int)' name->
+                data.connection.execute_update 'INSERT INTO "'+name+'" VALUES (7)' . should_succeed
+                source = Table.new [["n", ["8", "nine"]]]
+                data.connection.bulk_load source name if_exists=..Truncate_Table . should_fail_with SQL_Error
+                data.connection.query (..Table_Name name) . at "n" . to_vector . should_equal [7]
+
+        group_builder.specify "should not load a column that the table does not have" <|
+            with_table data 'CREATE TABLE {} ("n" int)' name->
+                result = data.connection.bulk_load (Table.new [["m", [1]]]) name if_exists=..Append_To_Table
+                result.is_error . should_be_true
+                data.connection.query (..Table_Name name) . row_count . should_equal 0
+
+        group_builder.specify "should not bulk load a database table" <|
+            with_table data 'CREATE TABLE {} ("n" int)' name->
+                table = data.connection.query (..Table_Name name)
+                data.connection.bulk_load table "copy-of-it" . should_fail_with Illegal_Argument
+
+        group_builder.specify "should keep all rows as they were when a large load is interrupted" <|
+            with_table data 'CREATE TABLE {} ("n" int)' name->
+                data.connection.execute_update 'INSERT INTO "'+name+'" VALUES (7)' . should_succeed
+                source = Table.new [["n", 0.up_to 100000 . to_vector]]
+                hook = data.connection.jdbc_connection.with_connection java_connection->
+                    InterruptingConnection.install java_connection "INSERT"
+                was_interrupted = Panic.with_finalizer hook.close <|
+                    GuestInterrupt.endsInterrupted (_-> data.connection.bulk_load source name if_exists=..Truncate_Table)
+                was_interrupted.should_be_true
+                data.connection.query (..Table_Name name) . at "n" . to_vector . should_equal [7]
+                expect_working_connection data
+
+type Data
+    private Value ~connection
+
+    setup create_connection_fn =
+        Data.Value (create_connection_fn Nothing)
+
+    teardown self =
+        self.connection.close
+
+## Creates a table by `create_sql`, with a random name in place of `{}`, runs
+   `action` with its name and drops it.
+private with_table data create_sql action =
+    name = Name_Generator.random_name "copy-table"
+    data.connection.execute_update (create_sql.replace "{}" '"'+name+'"') . should_succeed
+    Panic.with_finalizer (data.connection.drop_table name if_exists=True) (action name)
+
+## The connection still commits each statement on its own.
+private expect_working_connection data =
+    data.connection.jdbc_connection.with_connection .getAutoCommit . should_be_true
+    data.connection.read (..Raw_SQL 'SELECT 1 AS "one"') . at "one" . to_vector . should_equal [1]
