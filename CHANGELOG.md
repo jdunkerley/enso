@@ -610,7 +610,7 @@
 
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
-  `right`.][981]
+  `right`.][1246]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
@@ -723,7 +723,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[981]: https://github.com/jdunkerley/enso/pull/981
+[1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
