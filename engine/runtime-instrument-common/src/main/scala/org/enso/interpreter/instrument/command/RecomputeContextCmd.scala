@@ -75,7 +75,8 @@ class RecomputeContextCmd(
               request.contextId,
               stack,
               request.expressions,
-              request.expressionConfigs
+              request.expressionConfigs,
+              interruptsBefore
             )
             // Note [A Live Run Invalidates For Itself] in ExecuteJob
             if (ExecuteJob.isLive(request.executionEnvironment)) {
@@ -106,18 +107,6 @@ class RecomputeContextCmd(
     ctx: RuntimeContext,
     ec: ExecutionContext
   ): Future[Unit] = {
-    val executionConfig =
-      ExecutionConfig.create(
-        request.executionEnvironment,
-        request.expressionConfigs
-      )
-    ctx.state.expressionExecutionState
-      .setExpressionConfigs(
-        executionConfig.expressionConfigs,
-        () =>
-          ctx.contextManager
-            .isInterruptedSince(request.contextId, interruptsBefore)
-      )
     for {
       _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
       _ <- ctx.jobProcessor.run(
@@ -135,15 +124,20 @@ class RecomputeContextCmd(
 
 object RecomputeContextCmd {
 
-  /** Invalidate caches for the request.
+  /** Invalidate caches for the request, and have the nodes that are to run once
+    * evaluated in their environments. In one step: a run that evaluates such a
+    * node again and knows nothing of its environment would put its value into the
+    * cache.
     *
     * @param stack the frames that were shown when the request was made
+    * @param interruptsBefore how many interrupts had arrived before the request
     */
   sealed private case class InvalidateExpressions(
     contextId: Api.ContextId,
     stack: List[InstrumentFrame],
     expressions: Option[Api.InvalidatedExpressions],
-    expressionConfigs: Seq[Api.ExpressionConfig]
+    expressionConfigs: Seq[Api.ExpressionConfig],
+    interruptsBefore: Long
   )(implicit ctx: RuntimeContext)
       extends Runnable {
 
@@ -163,6 +157,14 @@ object RecomputeContextCmd {
               expressionsInvalidationCommands ++ expressionConfigsDependentInvalidationCommands
 
             CacheInvalidation.runAll(stack, allInvalidationCommands)
+            // Note [A Node Is Run Once In Its Own Environment] in
+            // ExpressionExecutionState
+            ctx.state.expressionExecutionState.setExpressionConfigs(
+              ExecutionConfig.create(None, expressionConfigs).expressionConfigs,
+              () =>
+                ctx.contextManager
+                  .isInterruptedSince(contextId, interruptsBefore)
+            )
 
             allInvalidationCommands
           }

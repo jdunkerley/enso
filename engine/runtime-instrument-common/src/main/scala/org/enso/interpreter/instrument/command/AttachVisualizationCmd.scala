@@ -25,6 +25,9 @@ class AttachVisualizationCmd(
     */
   protected val requestOrder: Long = VisualizationHolder.nextRequestOrder()
 
+  /** @inheritdoc */
+  override def countsOnEdits: Boolean = true
+
   override protected def executeCmd()(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext
