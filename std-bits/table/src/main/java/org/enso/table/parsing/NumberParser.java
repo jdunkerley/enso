@@ -71,6 +71,13 @@ public class NumberParser extends IncrementalDatatypeParser {
   }
 
   private final IntegerType integerTargetType;
+  private final boolean allowSymbol;
+  private final boolean allowLeadingZeroes;
+  private final boolean allowLeadingTrailingWhitespace;
+  private final boolean allowExponentialNotation;
+
+  /** The separators as given: some may be unsettled. */
+  private final NumberWithSeparators separators;
 
   private final FormatDetectingNumberParser parser;
 
@@ -82,17 +89,44 @@ public class NumberParser extends IncrementalDatatypeParser {
       boolean allowExponentialNotation,
       String decimalPoint,
       String thousandSeparator) {
-    this.integerTargetType = integerTargetType;
+    this(
+        integerTargetType,
+        allowSymbol,
+        allowLeadingZeroes,
+        allowLeadingTrailingWhitespace,
+        allowExponentialNotation,
+        NumberWithSeparators.fromSeparators(thousandSeparator, decimalPoint));
+  }
 
-    var numberWithSeparators = NumberWithSeparators.fromSeparators(thousandSeparator, decimalPoint);
-    this.parser =
-        new FormatDetectingNumberParser(
-            allowSymbol,
-            allowLeadingZeroes,
-            allowLeadingTrailingWhitespace,
-            allowExponentialNotation,
-            NegativeSign.UNKNOWN,
-            numberWithSeparators);
+  private NumberParser(
+      IntegerType integerTargetType,
+      boolean allowSymbol,
+      boolean allowLeadingZeroes,
+      boolean allowLeadingTrailingWhitespace,
+      boolean allowExponentialNotation,
+      NumberWithSeparators separators) {
+    this.integerTargetType = integerTargetType;
+    this.allowSymbol = allowSymbol;
+    this.allowLeadingZeroes = allowLeadingZeroes;
+    this.allowLeadingTrailingWhitespace = allowLeadingTrailingWhitespace;
+    this.allowExponentialNotation = allowExponentialNotation;
+    this.separators = separators;
+    this.parser = newParser(separators);
+  }
+
+  private FormatDetectingNumberParser newParser(NumberWithSeparators format) {
+    return newParser(format, NegativeSign.UNKNOWN);
+  }
+
+  private FormatDetectingNumberParser newParser(
+      NumberWithSeparators format, NegativeSign negativeSign) {
+    return new FormatDetectingNumberParser(
+        allowSymbol,
+        allowLeadingZeroes,
+        allowLeadingTrailingWhitespace,
+        allowExponentialNotation,
+        negativeSign,
+        format);
   }
 
   private boolean isInteger() {
@@ -106,39 +140,90 @@ public class NumberParser extends IncrementalDatatypeParser {
         : Builder.getForDouble(FloatType.FLOAT_64, capacity, problemAggregator);
   }
 
+  /**
+   * A parser with one meaning for each separator, chosen from the whole column: the one that reads
+   * the most cells, the English one where several read as many.
+   */
+  @Override
+  NumberParser forColumn(ColumnStorage<String> column, boolean mustFitAll) {
+    var meanings = separators.meanings();
+    var chosen = meanings.get(0);
+    if (meanings.size() > 1) {
+      var context = Context.getCurrent();
+      long fewestFailures = Long.MAX_VALUE;
+      for (var meaning : meanings) {
+        var candidate = newParser(meaning);
+        long failures = 0;
+        for (long i = 0; i < column.getSize() && failures < fewestFailures; i++) {
+          var text = column.getItemBoxed(i);
+          // Only a cell with a separator in it can be read in one way and not in another.
+          if (text != null && hasSeparator(text) && !reads(candidate, text)) {
+            failures++;
+            if (mustFitAll) {
+              break;
+            }
+          }
+          context.safepoint();
+        }
+        if (failures < fewestFailures) {
+          chosen = meaning;
+          fewestFailures = failures;
+        }
+        if (fewestFailures == 0) {
+          break;
+        }
+      }
+    }
+    return new NumberParser(
+        integerTargetType,
+        allowSymbol,
+        allowLeadingZeroes,
+        allowLeadingTrailingWhitespace,
+        allowExponentialNotation,
+        chosen);
+  }
+
+  private static boolean hasSeparator(String text) {
+    for (int i = 0; i < text.length(); i++) {
+      switch (text.charAt(i)) {
+        case '.', ',', ' ', '\'', '_' -> {
+          return true;
+        }
+        default -> {}
+      }
+    }
+    return false;
+  }
+
+  private boolean reads(FormatDetectingNumberParser candidate, String text) {
+    return !(candidate.parse(text, isInteger())
+        instanceof FormatDetectingNumberParser.NumberParseFailure);
+  }
+
   @Override
   public ColumnStorage<?> parseColumn(
       ColumnStorage<String> sourceStorage, CommonParseProblemAggregator problemAggregator) {
     long size = sourceStorage.getSize();
     Builder builder = makeBuilderWithCapacity(size, problemAggregator.createSimpleChild());
+    var columnParser = forColumn(sourceStorage, false);
+    var otherMeanings =
+        separators.meanings().stream()
+            .filter(meaning -> meaning != columnParser.separators)
+            .toList();
+    boolean otherSeparatorsUsed = false;
 
     var context = Context.getCurrent();
     for (long i = 0; i < size; i++) {
       var text = sourceStorage.getItemBoxed(i);
-
-      // Check if in unknown state
-      var mightBeEuropean = !isInteger() && parser.numberWithSeparators().mightBeEuropean();
-
-      // Try and parse the value
-      var result = text == null ? null : parseSingleValue(text, problemAggregator);
-
-      // Do we need to rescan?
-      if (mightBeEuropean && parser.numberWithSeparators() != NumberWithSeparators.DOT_COMMA) {
-        builder = makeBuilderWithCapacity(size, problemAggregator.createSimpleChild());
-        for (int j = 0; j < i; j++) {
-          var subText = sourceStorage.getItemBoxed(j);
-          var subResult = subText == null ? null : parseSingleValue(subText, problemAggregator);
-          if (subResult == null) {
-            builder.appendNulls(1);
-          } else {
-            builder.append(subResult);
-          }
-        }
-      }
-
-      // Append the result
+      var result = text == null ? null : columnParser.parseSingleValue(text, problemAggregator);
       if (result == null) {
         builder.appendNulls(1);
+        if (text != null && !otherSeparatorsUsed) {
+          // With the column's way of writing negatives, so that only the separators differ.
+          var sign = columnParser.parser.negativeSign();
+          otherSeparatorsUsed =
+              otherMeanings.stream().anyMatch(meaning -> reads(newParser(meaning, sign), text));
+        }
       } else {
         builder.append(result);
       }
@@ -146,7 +231,22 @@ public class NumberParser extends IncrementalDatatypeParser {
       context.safepoint();
     }
 
+    if (otherSeparatorsUsed) {
+      problemAggregator.reportSeparators(columnParser.describeSeparators());
+    }
     return builder.seal();
+  }
+
+  private String describeSeparators() {
+    var thousands =
+        switch (separators.getThousands()) {
+          case '\0' -> "no thousands separator";
+          case ' ' -> "a space as the thousands separator";
+          default -> "`" + separators.getThousands() + "` as the thousands separator";
+        };
+    return isInteger()
+        ? thousands
+        : "`" + separators.getDecimal() + "` as the decimal point and " + thousands;
   }
 
   @Override
