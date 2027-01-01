@@ -2811,7 +2811,7 @@ type Column
 
        Returns a Text
 
-             'Text'
+             "Text"
 
     name self -> Text =
         self.implementation.name self

@@ -852,7 +852,7 @@ type File
 
        Returns a Text, such as
 
-             '/opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv'
+             "/opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv"
 
     path : Text
     path self =
@@ -875,7 +875,7 @@ type File
 
        Returns a Text
 
-             'food_shop_inventory.csv'
+             "food_shop_inventory.csv"
 
     name : Text
     name self =
@@ -899,7 +899,7 @@ type File
 
        Returns a Text
 
-             '.csv'
+             ".csv"
 
     extension : Text
     extension self =
@@ -1172,7 +1172,7 @@ type File
 
        Returns a Vector
 
-             ['food_shop_inventory.csv', 'food_shop_popularity.csv', 'food_shop_transactions.csv', 'welcome.csv']
+             ["food_shop_inventory.csv", "food_shop_popularity.csv", "food_shop_transactions.csv", "welcome.csv"]
 
     @name_filter File_Format.name_filter_widget
     list self name_filter:Text="" recursive:Boolean=False -> Vector File =

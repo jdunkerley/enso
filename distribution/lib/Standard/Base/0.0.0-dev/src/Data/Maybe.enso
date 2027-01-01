@@ -23,7 +23,7 @@ type Maybe
 
        Returns a Maybe
 
-             (Maybe.Some 'yes!')
+             (Maybe.Some "yes!")
 
     Some value
 

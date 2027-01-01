@@ -76,7 +76,7 @@ polyglot java import org.enso.base.WithProblems
 
    Returns a Text
 
-         '7'
+         "7"
 
 Any.to_text self -> Text = Text_Helpers.any_to_text self
 
@@ -95,7 +95,7 @@ Any.to_text self -> Text = Text_Helpers.any_to_text self
 
    Returns a Text
 
-         '7'
+         "7"
 
    ### Getting the Enso code of the text Hello World!.
 
@@ -105,7 +105,7 @@ Any.to_text self -> Text = Text_Helpers.any_to_text self
 
    Returns a Text
 
-         '\'Hello World!\''
+         "'Hello World!'"
 
 Any.pretty self -> Text = Text_Helpers.any_pretty self
 
@@ -139,7 +139,7 @@ Any.to_display_text self -> Text = Text_Helpers.any_to_display_text self
 
    Returns a Text
 
-         '!dlrow ,olleH'
+         "!dlrow ,olleH"
 
    ## Remarks
 
@@ -217,7 +217,7 @@ Text.each self function =
 
    Returns a Text
 
-         '반'
+         "반"
 
    ## Remarks
 
@@ -254,7 +254,7 @@ Text.at self index:Integer=0 =
 
    Returns a Text
 
-         '반'
+         "반"
 
    ## Remarks
 
@@ -289,7 +289,7 @@ Text.get self index:Integer=0 ~if_missing=Nothing =
 
    Returns a Text
 
-         '건'
+         "건"
 
    ## Remarks
 
@@ -315,7 +315,7 @@ Text.first self = self.at 0
 
    Returns a Text
 
-         '반'
+         "반"
 
    ## Remarks
 
@@ -341,7 +341,7 @@ Text.second self = self.at 1
 
    Returns a Text
 
-         ')'
+         ")"
 
    ## Remarks
 
@@ -368,7 +368,7 @@ Text.last self = self.at -1
 
    Returns a Vector
 
-         ['건', '반', '(', 'K', 'o', 'r', 'e', 'a', 'n', ')']
+         ["건", "반", "(", "K", "o", "r", "e", "a", "n", ")"]
 
    ## Remarks
 
@@ -447,7 +447,7 @@ Text.find self pattern:(Regex | Text)=".*" case_sensitivity:Case_Sensitivity=..S
 
    Returns a Vector
 
-         ['aabbbbc', 'aabc']
+         ["aabbbbc", "aabc"]
 
    ### Find all the matches ignoring the case of the letters.
 
@@ -457,7 +457,7 @@ Text.find self pattern:(Regex | Text)=".*" case_sensitivity:Case_Sensitivity=..S
 
    Returns a Vector
 
-         ['aABbbbc', 'aaBC']
+         ["aABbbbc", "aaBC"]
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -561,7 +561,7 @@ Text.to_regex self case_insensitive=False = Regex.compile self case_insensitive
 
    Returns a Vector
 
-         ['Namespace', 'package', 'package', 'Type']
+         ["Namespace", "package", "package", "Type"]
 
    ### Split the text on a regex pattern.
 
@@ -571,7 +571,7 @@ Text.to_regex self case_insensitive=False = Regex.compile self case_insensitive
 
    Returns a Vector
 
-         ['abc', 'def', 'ghi']
+         ["abc", "def", "ghi"]
 
    ### Split the text on any whitespace.
 
@@ -581,7 +581,7 @@ Text.to_regex self case_insensitive=False = Regex.compile self case_insensitive
 
    Returns a Vector
 
-         ['abc', 'def', 'ghi']
+         ["abc", "def", "ghi"]
 
    ### Split with a vector of strings.
 
@@ -591,7 +591,7 @@ Text.to_regex self case_insensitive=False = Regex.compile self case_insensitive
 
    Returns a Vector
 
-         ['az', 'zczd', 'fzg']
+         ["az", "zczd", "fzg"]
 
 @delimiter make_delimiter_selector
 Text.split : Text | Vector Text -> Case_Sensitivity -> Boolean -> Vector Text ! Illegal_Argument
@@ -650,7 +650,7 @@ Text.split self delimiter="," case_sensitivity:Case_Sensitivity=..Sensitive use_
 
    Returns a Vector
 
-         ['ABC', 'DEF']
+         ["ABC", "DEF"]
 
    ### Split to blocks of 3 characters taking first and third letters.
 
@@ -660,7 +660,7 @@ Text.split self delimiter="," case_sensitivity:Case_Sensitivity=..Sensitive use_
 
    Returns a Vector
 
-         ['AC', 'DF']
+         ["AC", "DF"]
 
    ### Split a text on any white space.
 
@@ -670,7 +670,7 @@ Text.split self delimiter="," case_sensitivity:Case_Sensitivity=..Sensitive use_
 
    Returns a Vector
 
-         ['Hello', 'Big', 'Wide', 'World', 'Goodbye!']
+         ["Hello", "Big", "Wide", "World", "Goodbye!"]
 
 @pattern Widget.Text_Input
 Text.tokenize : Text|Regex -> Case_Sensitivity -> Vector Text
@@ -708,7 +708,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'ba'
+         "ba"
 
    ### Replace all occurrences of letters 'l' and 'o' with '#'.
 
@@ -718,7 +718,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'He### W#r#d!'
+         "He### W#r#d!"
 
    ### Replace the first occurrence of letter 'l' with '#'.
 
@@ -728,7 +728,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'He#lo World!'
+         "He#lo World!"
 
    ### Replace texts in quotes with parentheses.
 
@@ -738,7 +738,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         '(abc) foo (bar) baz'
+         "(abc) foo (bar) baz"
 
    ### The letter ß matches `S` twice when case is ignored, as it folds to `ss`.
 
@@ -748,7 +748,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'AA'
+         "AA"
 
    ### A ligature is replaced as a whole when a part of it matches.
 
@@ -758,7 +758,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'aXb'
+         "aXb"
 
    ### Regexp replace.
 
@@ -768,7 +768,7 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    Returns a Text
 
-         'content is at url'
+         "content is at url"
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -874,7 +874,7 @@ Cleansable_Text.from (that:Text) = Cleansable_Text.Value (pattern->replace_with-
 
    Returns a Vector
 
-         ['I', 'have', 'not', 'one', ',', 'but', 'two', 'cats', '.']
+         ["I", "have", "not", "one", ",", "but", "two", "cats", "."]
 
    ### Getting the words in the Thai sentence "แมวมีสี่ขา"
 
@@ -884,7 +884,7 @@ Cleansable_Text.from (that:Text) = Cleansable_Text.Value (pattern->replace_with-
 
    Returns a Vector
 
-         ['แมว', 'มี', 'สี่', 'ขา']
+         ["แมว", "มี", "สี่", "ขา"]
 
    ## Remarks
 
@@ -930,7 +930,7 @@ Text.words self keep_whitespace:Boolean=False =
 
    Returns a Vector
 
-         ['a', 'b', 'c']
+         ["a", "b", "c"]
 
    ### Split the text '\na\n\nb\n\n' into lines.
 
@@ -940,7 +940,7 @@ Text.words self keep_whitespace:Boolean=False =
 
    Returns a Vector
 
-         ['', 'a', '', 'b', '', '']
+         ["", "a", "", "b", "", ""]
 
    ### Split the text '\na\nb\n' into lines, keeping the line endings.
 
@@ -978,7 +978,7 @@ Text.lines self keep_endings:Boolean=False =
 
    Returns a Text
 
-         'Hello Cruel World!'
+         "Hello Cruel World!"
 
    ### Insert a text at the end.
 
@@ -988,7 +988,7 @@ Text.lines self keep_endings:Boolean=False =
 
    Returns a Text
 
-         'Hello World! Cruel'
+         "Hello World! Cruel"
 
    ## Remarks
 
@@ -1117,7 +1117,7 @@ Text.bytes self (encoding : Encoding = Encoding.utf_8) (on_problems : Problem_Be
 
    Returns a Text
 
-         'Hello'
+         "Hello"
 
 Text.from_bytes : Vector Integer -> Encoding -> Problem_Behavior -> Text
 Text.from_bytes bytes (encoding : Encoding = Encoding.default) (on_problems : Problem_Behavior = ..Report_Error) =
@@ -1176,7 +1176,7 @@ Text.utf_8 self (on_problems : Problem_Behavior = ..Report_Warning) =
 
    Returns a Text
 
-         'क्षि'
+         "क्षि"
 
 Text.from_utf_8 : Vector Integer -> Problem_Behavior -> Text
 Text.from_utf_8 bytes (on_problems : Problem_Behavior = ..Report_Error) =
@@ -1254,7 +1254,7 @@ Text.codepoints self = Vector.from_polyglot_array (Text_Utils.get_codepoints sel
 
    Returns a Text
 
-         '🤦🏼‍♂️'
+         "🤦🏼‍♂️"
 
 Text.from_codepoints : Vector Integer -> Text
 Text.from_codepoints codepoints = Text_Utils.from_codepoints codepoints
@@ -1447,7 +1447,7 @@ Text.contains self term:Text="" case_sensitivity:Case_Sensitivity=..Sensitive = 
 
    Returns a Text
 
-         'AAAAA'
+         "AAAAA"
 
    ### Repeat the text "Hello " twice.
 
@@ -1457,7 +1457,7 @@ Text.contains self term:Text="" case_sensitivity:Case_Sensitivity=..Sensitive = 
 
    Returns a Text
 
-         'Hello Hello '
+         "Hello Hello "
 
 Text.* : Integer -> Text
 Text.* self count:Integer = self.repeat count
@@ -1482,7 +1482,7 @@ Text.* self count:Integer = self.repeat count
 
    Returns a Text
 
-         'ABBAABBAABBAABBAABBA'
+         "ABBAABBAABBAABBAABBA"
 
    ### Repeat the text "Hello " twice.
 
@@ -1492,7 +1492,7 @@ Text.* self count:Integer = self.repeat count
 
    Returns a Text
 
-         'Hello Hello '
+         "Hello Hello "
 
 Text.repeat : Integer -> Text
 Text.repeat self count:Integer=1 =
@@ -1536,7 +1536,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'Hello'
+         "Hello"
 
    ### Take the last characters.
 
@@ -1546,7 +1546,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'World!'
+         "World!"
 
    ### Take the characters before a text.
 
@@ -1556,7 +1556,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'Hello'
+         "Hello"
 
    ### Take characters while a condition holds.
 
@@ -1566,7 +1566,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'Hello'
+         "Hello"
 
    ### Take the characters in a range of positions.
 
@@ -1576,7 +1576,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'lo'
+         "lo"
 
    ### Take every third character.
 
@@ -1586,7 +1586,7 @@ Text.repeat self count:Integer=1 =
 
    Returns a Text
 
-         'HlWl'
+         "HlWl"
 
 Text.take : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
 Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..First =
@@ -1623,7 +1623,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         ' World!'
+         " World!"
 
    ### Drop the last characters.
 
@@ -1633,7 +1633,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         'Hello '
+         "Hello "
 
    ### Drop the characters before a text.
 
@@ -1643,7 +1643,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         ' World!'
+         " World!"
 
    ### Drop characters while a condition holds.
 
@@ -1653,7 +1653,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         ' World!'
+         " World!"
 
    ### Drop the characters in a range of positions.
 
@@ -1663,7 +1663,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         'Hel World!'
+         "Hel World!"
 
    ### Drop every third character.
 
@@ -1673,7 +1673,7 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         'elo ord!'
+         "elo ord!"
 
 Text.drop : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
 Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..First =
@@ -1715,7 +1715,7 @@ Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         'my text!'
+         "my text!"
 
    ### Converting a text to upper case in a specified locale:
 
@@ -1727,7 +1727,7 @@ Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
 
    Returns a Text
 
-         'İ'
+         "İ"
 
    ## Remarks
 
@@ -1775,7 +1775,7 @@ Text.to_case self case_option:Case=..Lower locale:Locale=Locale.default =
 
    Returns a Text
 
-         'Hello World!   '
+         "Hello World!   "
 
    ### Add a pattern to the end until the text has a length.
 
@@ -1785,7 +1785,7 @@ Text.to_case self case_option:Case=..Lower locale:Locale=Locale.default =
 
    Returns a Text
 
-         'HELLOABAB'
+         "HELLOABAB"
 
    ### Add a pattern to the start.
 
@@ -1795,7 +1795,7 @@ Text.to_case self case_option:Case=..Lower locale:Locale=Locale.default =
 
    Returns a Text
 
-         'BABHELLO'
+         "BABHELLO"
 
 @length (Widget.Numeric_Input)
 @with_pad (Widget.Text_Input)
@@ -1842,7 +1842,7 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
 
    Returns a Text
 
-         'Hello!'
+         "Hello!"
 
    ### Trim the start of a text.
 
@@ -1852,7 +1852,7 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
 
    Returns a Text
 
-         'Hello! '
+         "Hello! "
 
    ### Trim the end of a text.
 
@@ -1862,7 +1862,7 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
 
    Returns a Text
 
-         ' Hello!'
+         " Hello!"
 
    ### Trimming a specific set of letters from a string.
 
@@ -1872,7 +1872,7 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
 
    Returns a Text
 
-         '123'
+         "123"
 
    ### Any of the characters is trimmed, however often it occurs.
 
@@ -1882,7 +1882,7 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
 
    Returns a Text
 
-         '123'
+         "123"
 
 @where (make_single_choice [["Both", "..Both"], ["Left", "..Left"], ["Right", "..Right"]])
 @what (Widget.Text_Input)
@@ -1939,7 +1939,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 4 5 1) 'Hello World!')
+         (Span.Value (Between 4 5 1) "Hello World!")
 
    ### Find the last occurrence of a text.
 
@@ -1949,7 +1949,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 7 8 1) 'Hello World!')
+         (Span.Value (Between 7 8 1) "Hello World!")
 
    ### Look for a text that is not there.
 
@@ -1980,7 +1980,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 0 2 1) 'ﬃﬄ')
+         (Span.Value (Between 0 2 1) "ﬃﬄ")
 
    ## Remarks
 
@@ -2823,7 +2823,7 @@ Text.to_decimal self (scale : Integer | Nothing = Nothing) -> Decimal =
 
    Returns a Text
 
-         ' World!'
+         " World!"
 
    ### Take all the characters from a position.
 
@@ -2833,7 +2833,7 @@ Text.to_decimal self (scale : Integer | Nothing = Nothing) -> Decimal =
 
    Returns a Text
 
-         ' World!'
+         " World!"
 
    ### Count the position from the end.
 
@@ -2843,7 +2843,7 @@ Text.to_decimal self (scale : Integer | Nothing = Nothing) -> Decimal =
 
    Returns a Text
 
-         ' Wo'
+         " Wo"
 
 Text.substring : Integer -> Integer -> Range ! Index_Out_Of_Bounds
 Text.substring self start:Integer length:Integer=self.length =

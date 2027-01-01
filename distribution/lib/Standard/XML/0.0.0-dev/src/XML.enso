@@ -148,7 +148,7 @@ type XML_Document
 
        Returns a Text
 
-             'foo'
+             "foo"
 
     name self -> Text = self.root_element.name
 
@@ -176,7 +176,7 @@ type XML_Document
 
        Returns a Text
 
-             '<foo><baz>hello</baz></foo>'
+             "<foo><baz>hello</baz></foo>"
 
        ### Get the child of the document (the root element) by name.
 
@@ -236,7 +236,7 @@ type XML_Document
 
        Returns a Text
 
-             '<foo><baz>hello</baz></foo>'
+             "<foo><baz>hello</baz></foo>"
 
        ### Get the child of the document (the root element) by name.
 
@@ -270,7 +270,7 @@ type XML_Document
 
        Returns a Text
 
-             '<foo>hello</foo>'
+             "<foo>hello</foo>"
 
     outer_xml self -> Text ! XML_Error =
         _xml_errors <| Dom.outer_xml self.java_document False
@@ -289,7 +289,7 @@ type XML_Document
 
        Returns a Text
 
-             '<foo><bar>hello</bar></foo>'
+             "<foo><bar>hello</bar></foo>"
 
     inner_xml self -> Text ! XML_Error =
         _xml_errors <| Dom.inner_xml self.java_document
@@ -354,7 +354,7 @@ type XML_Document
 
        Returns a Vector
 
-             ['<foo><baz>hello</baz></foo>']
+             ["<foo><baz>hello</baz></foo>"]
 
     children self -> Vector XML_Element = [self.root_element]
 
@@ -440,7 +440,7 @@ type XML_Document
 
        Returns a Vector
 
-             ['<firstname>Alice</firstname>']
+             ["<firstname>Alice</firstname>"]
 
     get_xpath self key:Text=(Missing_Argument.throw "key") -> Vector (Text | XML_Element) ! XML_Error =
         _xml_errors <| Dom.xpath self.java_document key (e-> XML_Element.new e) False
@@ -463,7 +463,7 @@ type XML_Document
 
        Returns a Text
 
-             'Alice'
+             "Alice"
 
     get_xpath_text self key:Text=(Missing_Argument.throw "key") -> Text | Nothing ! XML_Error =
         target = _xml_errors <| Dom.xpath self.java_document key (e-> XML_Element.new e) True
@@ -502,7 +502,7 @@ type XML_Document
 
        Returns a Vector
 
-             ['hello', 'goodbye']
+             ["hello", "goodbye"]
 
     get_descendants_by_tag_name self tag_name:Text=(Missing_Argument.throw "tag_name") -> Vector XML_Element ! XML_Error =
         root = if tag_name == self.root_element.name then [self.root_element] else []
@@ -544,7 +544,7 @@ type XML_Element
 
        Returns a Text
 
-             'foo'
+             "foo"
 
     name self -> Text =
         Dom.node_name self.java_element
@@ -574,7 +574,7 @@ type XML_Element
 
        Returns a Text
 
-             '<baz>hello</baz>'
+             "<baz>hello</baz>"
 
        ### Get a tag attribute.
 
@@ -584,7 +584,7 @@ type XML_Element
 
        Returns a Text
 
-             'one'
+             "one"
 
     @key child_selector
     get self key:(Text | Integer)="." ~if_missing=Nothing -> Text | XML_Element | Vector (Text | XML_Element) | Any ! No_Such_Key | Index_Out_Of_Bounds | XML_Error = case key of
@@ -617,7 +617,7 @@ type XML_Element
 
        Returns a Text
 
-             '<baz>hello</baz>'
+             "<baz>hello</baz>"
 
        ### Get a tag attribute.
 
@@ -628,7 +628,7 @@ type XML_Element
 
        Returns a Text
 
-             'one'
+             "one"
 
     @key child_selector
     at self key:(Text | Integer)="." -> Text | XML_Element | Vector (Text | XML_Element) ! No_Such_Key | Index_Out_Of_Bounds | XML_Error =
@@ -655,7 +655,7 @@ type XML_Element
 
        Returns a Vector
 
-             ['<baz>hello</baz>']
+             ["<baz>hello</baz>"]
 
     children self -> Vector (XML_Element | Text) ! XML_Error = self.children_cache
 
@@ -709,7 +709,7 @@ type XML_Element
 
        Returns a Text
 
-             'one'
+             "one"
 
     @name (e-> make_single_choice e.attribute_names)
     attribute self name:Text=(Missing_Argument.throw "name") ~if_missing=(Error.throw (No_Such_Key.Error self name)) -> Text | Any ! XML_Error =
@@ -737,7 +737,7 @@ type XML_Element
 
        Returns a Vector
 
-             [['bar', 'one']]
+             [["bar", "one"]]
 
     attributes self -> Dictionary Text Text ! XML_Error =
         Dom.attributes self.java_element
@@ -758,7 +758,7 @@ type XML_Element
 
        Returns a Text
 
-             'hello'
+             "hello"
 
     text self -> Text ! XML_Error =
         _xml_errors <| Dom.text_content self.java_element
@@ -777,7 +777,7 @@ type XML_Element
 
        Returns a Text
 
-             '<foo>hello</foo>'
+             "<foo>hello</foo>"
 
     outer_xml self -> Text ! XML_Error =
         _xml_errors <| Dom.outer_xml self.java_element False
@@ -797,7 +797,7 @@ type XML_Element
 
        Returns a Text
 
-             '<bar>hello</bar>'
+             "<bar>hello</bar>"
 
     inner_xml self -> Text ! XML_Error =
         _xml_errors <| Dom.inner_xml self.java_element
@@ -866,7 +866,7 @@ type XML_Element
 
        Returns a Vector
 
-             ['<firstname>Alice</firstname>']
+             ["<firstname>Alice</firstname>"]
 
     get_xpath self key:Text=(Missing_Argument.throw "key") -> Vector (Text | XML_Element) ! XML_Error =
         _xml_errors <| Dom.xpath self.java_element key (e-> XML_Element.new e) False
@@ -889,7 +889,7 @@ type XML_Element
 
        Returns a Text
 
-             'Alice'
+             "Alice"
 
     get_xpath_text self key:Text=(Missing_Argument.throw "key") -> Text | Nothing ! XML_Error =
         target = _xml_errors <| Dom.xpath self.java_element key (e-> XML_Element.new e) True
@@ -929,7 +929,7 @@ type XML_Element
 
        Returns a Vector
 
-             ['hello', 'goodbye']
+             ["hello", "goodbye"]
 
     get_descendants_by_tag_name self tag_name:Text=(Missing_Argument.throw "tag_name") -> Vector XML_Element ! XML_Error =
         _xml_errors <| Dom.elements_by_tag_name self.java_element tag_name (e-> XML_Element.new e)

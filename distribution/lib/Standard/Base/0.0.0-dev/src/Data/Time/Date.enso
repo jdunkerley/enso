@@ -1272,7 +1272,7 @@ type Date
 
        Returns a Text
 
-             '2 June 2020'
+             "2 June 2020"
 
        ### Format a date with a short weekday and month
        ```
@@ -1282,7 +1282,7 @@ type Date
 
        Returns a Text
 
-             'Tue Jun 2'
+             "Tue Jun 2"
 
        ### Format a date with the weekday's full name
        ```
@@ -1292,7 +1292,7 @@ type Date
 
        Returns a Text
 
-             'Tuesday, 02 June 2020'
+             "Tuesday, 02 June 2020"
 
        ### Format a date in a particular locale
        ```
@@ -1303,7 +1303,7 @@ type Date
 
        Returns a Text
 
-             '21. juin 2020'
+             "21. juin 2020"
 
        ## Remarks
 

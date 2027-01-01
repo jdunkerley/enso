@@ -231,7 +231,7 @@ type Request
 
        Returns a Request
 
-             (Request.Value Delete http://example.com [(Header.Value 'Foo' 'bar')] Empty)
+             (Request.Value Delete http://example.com [(Header.Value "Foo" "bar")] Empty)
 
     with_header : Text -> Text -> Request
     with_header self key val =
@@ -322,7 +322,7 @@ type Request
 
        Returns a Request
 
-             (Request.Value Post http://example.com [(Header.Value 'Content-Type' 'application/json')] (Json '{ "a": "b" }'))
+             (Request.Value Post http://example.com [(Header.Value "Content-Type" "application/json")] (Json '{ "a": "b" }'))
 
     with_json : Text -> Request
     with_json self json_body =
@@ -351,7 +351,7 @@ type Request
 
        Returns a Request
 
-             (Request.Value Delete http://example.com [(Header.Value 'Content-Type' 'application/x-www-form-urlencoded')] (Form_Data {} False))
+             (Request.Value Delete http://example.com [(Header.Value "Content-Type" "application/x-www-form-urlencoded")] (Form_Data {} False))
 
     with_form : (Vector | Dictionary) -> Request
     with_form self parts =

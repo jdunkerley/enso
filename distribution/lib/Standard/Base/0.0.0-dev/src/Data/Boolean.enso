@@ -112,7 +112,7 @@ type Boolean
              if (27 % 3) == 0 then IO.println "Yes" else IO.println "No"
        ```
 
-       Prints Yes.
+       Prints `Yes`.
 
     if_then_else : Any -> Any -> Any
     if_then_else self ~on_true ~on_false =
@@ -138,7 +138,7 @@ type Boolean
              if (27 % 3) == 0 then IO.println "Fizz"
        ```
 
-       Prints Fizz.
+       Prints `Fizz`.
 
     if_then : Any -> Any | Nothing
     if_then self ~on_true =

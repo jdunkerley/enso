@@ -263,7 +263,7 @@ type Match
 
        Returns a Vector
 
-             ['aa ab abc a bc bcd', 'aa ab ', 'abc a bc bcd', 'UNMATCHED', 'UNMATCHED']
+             ["aa ab abc a bc bcd", "aa ab ", "abc a bc bcd", "UNMATCHED", "UNMATCHED"]
 
        ## Remarks
 
@@ -317,7 +317,7 @@ type Match
 
        Returns a Vector
 
-             ['empty', 'letters']
+             ["empty", "letters"]
 
     named_groups : Any -> Dictionary Text (Text | Any)
     named_groups self default=Nothing =

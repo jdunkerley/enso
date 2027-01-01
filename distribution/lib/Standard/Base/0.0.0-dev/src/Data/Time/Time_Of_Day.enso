@@ -653,7 +653,7 @@ type Time_Of_Day
 
        Returns a Text
 
-             '16:21:10'
+             "16:21:10"
 
        ### Format a time with a 12-hour clock
        ```
@@ -663,7 +663,7 @@ type Time_Of_Day
 
        Returns a Text
 
-             '4:21PM'
+             "4:21PM"
 
        ### Format a time with a zero-padded 12-hour clock
        ```
@@ -673,7 +673,7 @@ type Time_Of_Day
 
        Returns a Text
 
-             '04:21:10PM'
+             "04:21:10PM"
 
        ### Format a time with a fraction of a second
        ```
@@ -683,7 +683,7 @@ type Time_Of_Day
 
        Returns a Text
 
-             '16:21:10.123'
+             "16:21:10.123"
 
        ### Format a time with literal text
        ```
@@ -693,7 +693,7 @@ type Time_Of_Day
 
        Returns a Text
 
-             'hour:4'
+             "hour:4"
 
        ## Remarks
 

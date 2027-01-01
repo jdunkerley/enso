@@ -109,7 +109,7 @@ type Decimal
 
        Returns a Text
 
-             'Decimal.parse \'12.345\''
+             "Decimal.parse '12.345'"
 
     pretty : Text
     pretty self = case self of
@@ -1424,7 +1424,7 @@ type Decimal
 
        Returns a Text
 
-             '123,456,789.87654'
+             "123,456,789.87654"
 
        ### Convert a `Decimal` to a string using a specific locale.
 
@@ -1434,7 +1434,7 @@ type Decimal
 
        Returns a Text
 
-             '123.456.789,87654'
+             "123.456.789,87654"
 
        ### Convert a `Decimal` to a string using a specific format string.
 
@@ -1444,7 +1444,7 @@ type Decimal
 
        Returns a Text
 
-             '123,456,789.88'
+             "123,456,789.88"
 
     @format make_number_format_selector
     format : Text -> Locale -> Text

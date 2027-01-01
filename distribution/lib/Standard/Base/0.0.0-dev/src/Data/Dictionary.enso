@@ -65,7 +65,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [['my_key', 2]]
+             Dictionary.from_vector [["my_key", 2]]
 
     @key make_all_selector
     @value make_all_selector
@@ -122,7 +122,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [['B', 2], ['A', 1]]
+             Dictionary.from_vector [["B", 2], ["A", 1]]
 
     @vec key_value_widget
     from_vector : Vector Any -> Boolean -> Dictionary ! Illegal_Argument
@@ -194,7 +194,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [[1, 'one'], [7, 'seven'], [5, 'five'], [3, 'three']]
+             Dictionary.from_vector [[1, "one"], [7, "seven"], [5, "five"], [3, "three"]]
 
        ## Errors
         - If a floating-point value is used as a key, a `Floating_Point_Equality`
@@ -230,7 +230,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [['B', 2]]
+             Dictionary.from_vector [["B", 2]]
 
     @key key_widget
     remove : Any -> Dictionary ! No_Such_Key
@@ -287,7 +287,7 @@ type Dictionary key value
 
        Returns a Text
 
-             'zero'
+             "zero"
 
     @key key_widget
     get : Any -> Any -> Any
@@ -338,7 +338,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [[1, 'one_word'], [5, 'five_word'], [3, 'three_word']]
+             Dictionary.from_vector [[1, "one_word"], [5, "five_word"], [3, "three_word"]]
 
     map : ((value : Any) -> Any) -> Dictionary
     map self function =
@@ -367,7 +367,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [[1, '1-one'], [5, '5-five'], [3, '3-three']]
+             Dictionary.from_vector [[1, "1-one"], [5, "5-five"], [3, "3-three"]]
 
     map_with_key : ((key : Any) -> (value : Any) -> Any) -> Dictionary
     map_with_key self function =
@@ -396,7 +396,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [[2, 'one'], [10, 'five'], [6, 'three']]
+             Dictionary.from_vector [[2, "one"], [10, "five"], [6, "three"]]
 
     map_keys : ((key : Any) -> Any) -> Dictionary
     map_keys self function =
@@ -425,7 +425,7 @@ type Dictionary key value
 
        Returns a Dictionary
 
-             Dictionary.from_vector [['1', 'one_word'], ['3', 'three_word'], ['5', 'five_word']]
+             Dictionary.from_vector [["1", "one_word"], ["3", "three_word"], ["5", "five_word"]]
 
        ## Errors
         - If multiple dictionary entries end up with duplicate keys after the
@@ -488,7 +488,7 @@ type Dictionary key value
 
        Returns a Text
 
-             '1one5five3three'
+             "1one5five3three"
 
     fold_with_key : Any -> ((accumulator : Any) -> (key : Any) -> (value : Any) -> Any) -> Any
     fold_with_key self init function =

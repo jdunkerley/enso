@@ -270,7 +270,7 @@ type Random
 
        Returns a Text, such as
 
-             '986edb60-e3b3-4864-aea4-4a8cdef5c08f'
+             "986edb60-e3b3-4864-aea4-4a8cdef5c08f"
 
        ## Remarks
 

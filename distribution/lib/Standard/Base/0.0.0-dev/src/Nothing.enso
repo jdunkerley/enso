@@ -43,7 +43,7 @@ type Nothing
 
        Returns a Text
 
-             'Hello'
+             "Hello"
 
     if_nothing : Any -> Any
     if_nothing self ~function = function
@@ -106,7 +106,7 @@ Any.is_nothing self -> Boolean = False
 
    Returns a Text
 
-         'Hello'
+         "Hello"
 
 Any.if_nothing self ~other = Drop_Helpers.drop_second self other
 

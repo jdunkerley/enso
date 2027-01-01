@@ -41,7 +41,7 @@ type Test
 
        Returns a My_Error
 
-             (My_Error.Error 'Example panic.')
+             (My_Error.Error "Example panic.")
 
     expect_panic_with : Any -> Any -> Test_Result
     expect_panic_with ~action matcher = Frame_Hider.hide <|
@@ -93,7 +93,7 @@ type Test
 
        Returns a My_Error
 
-             (My_Error.Error 'Example panic.')
+             (My_Error.Error "Example panic.")
 
     expect_panic : Any -> Any -> Test_Result
     expect_panic matcher ~action = Frame_Hider.hide <| Test.expect_panic_with action matcher

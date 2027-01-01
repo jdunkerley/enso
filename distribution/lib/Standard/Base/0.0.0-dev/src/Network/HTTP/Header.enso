@@ -73,7 +73,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'My_Header' 'my header\'s value')
+             (Header.Value "My_Header" "my header's value")
 
     new : Text -> Text | Enso_Secret | Derived_Secret_Value -> Header
     new name:Text value:(Text | Enso_Secret | Derived_Secret_Value) =
@@ -98,7 +98,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Accept' 'my_field')
+             (Header.Value "Accept" "my_field")
 
     accept : Text -> Header
     accept value = Header.Value "Accept" value
@@ -119,7 +119,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Accept' '*/*')
+             (Header.Value "Accept" "*/*")
 
     accept_all : Header
     accept_all = Header.accept "*/*"
@@ -144,7 +144,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Authorization' 'foo')
+             (Header.Value "Authorization" "foo")
 
     authorization : Text | Enso_Secret | Derived_Secret_Value -> Header
     authorization (value : Text | Enso_Secret | Derived_Secret_Value) = Header.Value "Authorization" value
@@ -169,7 +169,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Authorization' 'Basic dXNlcjpwYXNz')
+             (Header.Value "Authorization" "Basic dXNlcjpwYXNz")
 
     authorization_basic : Text | Enso_Secret | Derived_Secret_Value -> Text | Enso_Secret | Derived_Secret_Value -> Header
     authorization_basic (user : Text | Enso_Secret | Derived_Secret_Value) (pass : Text | Enso_Secret | Derived_Secret_Value) =
@@ -211,7 +211,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'my_type')
+             (Header.Value "Content-Type" "my_type")
 
     @value content_type_widget
     content_type : Text -> Encoding | Nothing -> Header
@@ -235,7 +235,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'application/json')
+             (Header.Value "Content-Type" "application/json")
 
     application_json : Header
     application_json = Header.content_type "application/json"
@@ -256,7 +256,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'application/octet-stream')
+             (Header.Value "Content-Type" "application/octet-stream")
 
     application_octet_stream : Header
     application_octet_stream = Header.content_type "application/octet-stream"
@@ -277,7 +277,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'application/x-www-form-urlencoded')
+             (Header.Value "Content-Type" "application/x-www-form-urlencoded")
 
     application_x_www_form_urlencoded : Header
     application_x_www_form_urlencoded = Header.content_type "application/x-www-form-urlencoded"
@@ -302,7 +302,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'multipart/form-data')
+             (Header.Value "Content-Type" "multipart/form-data")
 
     multipart_form_data : Text -> Header
     multipart_form_data (boundary:Text="") =
@@ -325,7 +325,7 @@ type Header
 
        Returns a Header
 
-             (Header.Value 'Content-Type' 'text/plain')
+             (Header.Value "Content-Type" "text/plain")
 
     text_plain : Header
     text_plain = Header.content_type "text/plain"

@@ -130,7 +130,7 @@ identity x = x
        IO.println <| flip (+) "world" "hello"
    ```
 
-   Prints helloworld.
+   Prints `helloworld`.
 
 flip : (Any -> Any -> Any) -> (Any -> Any -> Any)
 flip f = (x -> y -> f y x)
@@ -151,7 +151,7 @@ flip f = (x -> y -> f y x)
        IO.println <| [1, 2, 3].map (const 7) # Prints '[7, 7, 7]'
    ```
 
-   Prints [7, 7, 7].
+   Prints `[7, 7, 7]`.
 
 const : Any -> Any -> Any
 const x ~f =

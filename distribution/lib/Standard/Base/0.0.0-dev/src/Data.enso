@@ -258,7 +258,7 @@ read_text path=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.d
 
    Returns a Vector
 
-         ['food_shop_inventory.csv', 'food_shop_popularity.csv', 'food_shop_transactions.csv', 'welcome.csv']
+         ["food_shop_inventory.csv", "food_shop_popularity.csv", "food_shop_transactions.csv", "welcome.csv"]
 
    ## Remarks
 

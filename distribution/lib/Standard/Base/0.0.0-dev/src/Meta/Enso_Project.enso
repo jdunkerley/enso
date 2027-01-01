@@ -114,7 +114,7 @@ type Project_Description
 
        Returns a Text, such as
 
-             'Demo'
+             "Demo"
 
     name : Text
     name self = self.n
@@ -134,7 +134,7 @@ type Project_Description
 
        Returns a Text, such as
 
-             'local'
+             "local"
 
     namespace : Text
     namespace self = self.ns

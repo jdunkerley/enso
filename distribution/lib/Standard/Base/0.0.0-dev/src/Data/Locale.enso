@@ -587,7 +587,7 @@ type Locale
 
        Returns a Text
 
-             'en'
+             "en"
 
     language : Text | Nothing
     language self =
@@ -610,7 +610,7 @@ type Locale
 
        Returns a Text
 
-             'GB'
+             "GB"
 
     country : Text | Nothing
     country self =
@@ -633,7 +633,7 @@ type Locale
 
        Returns a Text
 
-             'valencia'
+             "valencia"
 
     variant : Text | Nothing
     variant self =
@@ -657,7 +657,7 @@ type Locale
 
        Returns a Text
 
-             'English'
+             "English"
 
     display_language : Text | Nothing
     display_language self =
@@ -681,7 +681,7 @@ type Locale
 
        Returns a Text
 
-             'United Kingdom'
+             "United Kingdom"
 
     display_country : Text | Nothing
     display_country self =
@@ -705,7 +705,7 @@ type Locale
 
        Returns a Text
 
-             'valencia'
+             "valencia"
 
     display_variant : Text | Nothing
     display_variant self =

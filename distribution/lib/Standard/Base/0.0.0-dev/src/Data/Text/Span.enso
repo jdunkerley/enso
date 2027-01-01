@@ -37,7 +37,7 @@ type Span
 
        Returns a Span
 
-             (Span.Value (Between 0 3 1) 'Hello!')
+             (Span.Value (Between 0 3 1) "Hello!")
 
        ## Remarks
 
@@ -118,7 +118,7 @@ type Span
 
        Returns an Utf_16_Span
 
-             (Utf_16_Span.Value (Between 1 4 1) 'aéfz')
+             (Utf_16_Span.Value (Between 1 4 1) "aéfz")
 
     to_utf_16_span : Utf_16_Span
     to_utf_16_span self =
@@ -154,7 +154,7 @@ type Utf_16_Span
 
        Returns an Utf_16_Span
 
-             (Utf_16_Span.Value (Between 0 3 1) 'ábc')
+             (Utf_16_Span.Value (Between 0 3 1) "ábc")
 
     Value (range : Range) (parent : Text)
 
@@ -224,7 +224,7 @@ type Utf_16_Span
 
        Returns a Span
 
-             (Span.Value (Between 0 3 1) 'áêõ')
+             (Span.Value (Between 0 3 1) "áêõ")
 
     to_grapheme_span : Span
     to_grapheme_span self = if (self.start < 0) || (self.end > Text_Utils.char_length self.parent) then Error.throw (Illegal_State.Error "Utf_16_Span indices are out of range of the associated text.") else

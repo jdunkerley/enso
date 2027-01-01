@@ -199,7 +199,7 @@ type Regex
 
        Returns a Vector
 
-             ['ab', 'efcdghij']
+             ["ab", "efcdghij"]
 
        ### Split on the all instances of the pattern in the input.
        ```
@@ -211,7 +211,7 @@ type Regex
 
        Returns a Vector
 
-             ['b', 'c', 'd', 'e', 'f']
+             ["b", "c", "d", "e", "f"]
 
        ### Returns the original text if there are no matches.
        ```
@@ -223,7 +223,7 @@ type Regex
 
        Returns a Vector
 
-             ['abcdefghij']
+             ["abcdefghij"]
 
     split : Text -> Boolean -> Vector Text ! Type_Error
     split self (input : Text) (only_first : Boolean = False) =
@@ -260,7 +260,7 @@ type Regex
 
        Returns a Vector
 
-             ['ABC', 'DEF']
+             ["ABC", "DEF"]
 
        ### Split to blocks of 3 characters taking first and third letters.
 
@@ -270,7 +270,7 @@ type Regex
 
        Returns a Vector
 
-             ['AC', 'DF']
+             ["AC", "DF"]
 
        ### Split a text on any white space.
 
@@ -280,7 +280,7 @@ type Regex
 
        Returns a Vector
 
-             ['Hello', 'Big', 'Wide', 'World', 'Goodbye!']
+             ["Hello", "Big", "Wide", "World", "Goodbye!"]
 
     tokenize : Text -> Vector Text
     tokenize self input:Text =
@@ -324,7 +324,7 @@ type Regex
 
        Returns a Text
 
-             'ba'
+             "ba"
 
        ### Replace all occurrences of letters 'l' and 'o' with '#'.
 
@@ -335,7 +335,7 @@ type Regex
 
        Returns a Text
 
-             'He### W#r#d!'
+             "He### W#r#d!"
 
        ### Replace the first occurrence of letter 'l' with '#'.
 
@@ -346,7 +346,7 @@ type Regex
 
        Returns a Text
 
-             'He#lo World!'
+             "He#lo World!"
 
        ### Replace texts in quotes with parentheses.
 
@@ -357,7 +357,7 @@ type Regex
 
        Returns a Text
 
-             '(abc) foo (bar) baz'
+             "(abc) foo (bar) baz"
 
        ### Replace a literal string with a replacement value.
 
@@ -370,7 +370,7 @@ type Regex
 
        Returns a Text
 
-             'xyz ab xyz ac ad xyz xyz ax'
+             "xyz ab xyz ac ad xyz xyz ax"
 
        ### Replace each word with the same word surrounded by `[]`.
 
@@ -381,7 +381,7 @@ type Regex
 
        Returns a Text
 
-             '[foo] [bar], [baz]'
+             "[foo] [bar], [baz]"
 
     replace : Text -> Text -> Boolean -> Text | Type_Error
     replace self (input : Text) (replacement : Text) (only_first : Boolean = False) =
@@ -505,7 +505,7 @@ type Regex
 
        Returns a Text
 
-             'a\\.b\\|c\\*'
+             "a\.b\|c\*"
 
     escape : Text -> Text
     escape expression = Regex_Utils.regexQuote expression

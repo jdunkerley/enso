@@ -207,7 +207,7 @@ type Time_Zone
 
        Returns a Text, such as
 
-             'UTC'
+             "UTC"
 
     zone_id : Text
     zone_id self = Date_Helpers.tz_zone_id self

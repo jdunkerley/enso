@@ -122,7 +122,7 @@ type Panic
 
        Returns a Text
 
-             'Caught an `Illegal_Argument`: Oh no!'
+             "Caught an `Illegal_Argument`: Oh no!"
 
        ### Handling any panic.
 
@@ -133,7 +133,7 @@ type Panic
 
        Returns a Text
 
-             'Caught some panic!'
+             "Caught some panic!"
 
        ### Convert a string to an integer, catching the Java `NumberFormatException`
          and converting it to a more Enso-friendly dataflow error.

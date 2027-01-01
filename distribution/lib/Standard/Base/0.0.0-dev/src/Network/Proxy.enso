@@ -26,6 +26,6 @@ type Proxy
 
        Returns a Proxy
 
-             (Proxy.Address 'localhost' 8080)
+             (Proxy.Address "localhost" 8080)
 
     Address proxy_host:Text proxy_port:Integer=80

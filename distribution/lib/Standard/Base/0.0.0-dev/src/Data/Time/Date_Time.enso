@@ -161,7 +161,7 @@ type Date_Time
 
        Returns a Text
 
-             'not a date'
+             "not a date"
 
     @year (Widget.Numeric_Input)
     @month (Widget.Numeric_Input minimum=1 maximum=12)
@@ -1438,7 +1438,7 @@ type Date_Time
 
        Returns a Text
 
-             '8 October 2020 4:41 PM'
+             "8 October 2020 4:41 PM"
 
        ### Format a date-time with a short weekday and month
        ```
@@ -1448,7 +1448,7 @@ type Date_Time
 
        Returns a Text
 
-             'Thu Oct 8 (16:41)'
+             "Thu Oct 8 (16:41)"
 
        ### Format a date-time with its offset and zone
        ```
@@ -1458,7 +1458,7 @@ type Date_Time
 
        Returns a Text
 
-             '2020-10-08T16:41:13+03:00[Europe/Moscow]'
+             "2020-10-08T16:41:13+03:00[Europe/Moscow]"
 
        ### Format a date-time in a particular locale
        ```
@@ -1469,7 +1469,7 @@ type Date_Time
 
        Returns a Text
 
-             '21. juin 2020'
+             "21. juin 2020"
 
        ## Remarks
 

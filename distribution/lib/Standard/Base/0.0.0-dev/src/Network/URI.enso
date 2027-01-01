@@ -107,7 +107,7 @@ type URI
 
        Returns a Text
 
-             'http'
+             "http"
 
     scheme : Text | Nothing
     scheme self = handle_resolve_errors <|
@@ -130,7 +130,7 @@ type URI
 
        Returns a Text
 
-             'user:pass'
+             "user:pass"
 
     user_info : Text | Nothing ! Enso_Secret_Error
     user_info self = handle_resolve_errors <|
@@ -153,7 +153,7 @@ type URI
 
        Returns a Text
 
-             'example.com'
+             "example.com"
 
     host : Text | Nothing
     host self = handle_resolve_errors <|
@@ -175,7 +175,7 @@ type URI
 
        Returns a Text
 
-             'user:pass@example.com'
+             "user:pass@example.com"
 
     authority : Text | Nothing ! Enso_Secret_Error
     authority self = handle_resolve_errors <|
@@ -219,7 +219,7 @@ type URI
 
        Returns a Text
 
-             '/foo/bar'
+             "/foo/bar"
 
     path : Text | Nothing
     path self = handle_resolve_errors <|
@@ -263,7 +263,7 @@ type URI
 
        Returns a Text
 
-             'key=val'
+             "key=val"
 
     query : Text | Nothing ! Enso_Secret_Error
     query self = handle_resolve_errors <|
@@ -307,7 +307,7 @@ type URI
 
        Returns a Text
 
-             'install'
+             "install"
 
     fragment : Text | Nothing
     fragment self = handle_resolve_errors <|

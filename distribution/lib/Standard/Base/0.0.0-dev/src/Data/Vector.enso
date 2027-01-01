@@ -834,7 +834,7 @@ type Vector a
 
        Returns a Pair
 
-             (Pair.Value ['a', 'ax'] ['b', 'bx'])
+             (Pair.Value ["a", "ax"] ["b", "bx"])
 
        ### Splitting a vector into even and odd elements.
 
@@ -874,7 +874,7 @@ type Vector a
 
        Returns a Pair
 
-             (Pair.Value ['a', 'c'] ['b', 'd'])
+             (Pair.Value ["a", "c"] ["b", "d"])
 
     partition_with_index : ((index : Integer) -> (item : Any) -> Boolean) -> Pair (Vector Any) (Vector Any)
     partition_with_index self predicate =
@@ -1219,7 +1219,7 @@ type Vector a
 
        Returns a Vector
 
-             ['a', 'X', 'b', 'c']
+             ["a", "X", "b", "c"]
 
        ### Insert an element at the end.
 
@@ -1229,7 +1229,7 @@ type Vector a
 
        Returns a Vector
 
-             ['a', 'b', 'X', 'c']
+             ["a", "b", "X", "c"]
 
     insert : Integer -> Any -> Vector ! Index_Out_Of_Bounds
     insert self at=self.length item=Nothing =
@@ -1273,7 +1273,7 @@ type Vector a
 
        Returns a Text
 
-             'foo, bar, baz'
+             "foo, bar, baz"
 
     @separator make_separator_selector
     join : Text -> Text -> Text -> Text
@@ -1587,7 +1587,7 @@ type Vector a
 
        Returns a Vector
 
-             [1, (My_Type.Value 'hello')]
+             [1, (My_Type.Value "hello")]
 
        ## Remarks
 
@@ -1664,7 +1664,7 @@ type Vector a
 
        Returns a Vector
 
-             [(Pair.Value 1 'a'), (Pair.Value 2 'b')]
+             [(Pair.Value 1 "a"), (Pair.Value 2 "b")]
 
     distinct : ((item : Any) -> Any) -> Vector Any
     distinct self (on = x->x) =

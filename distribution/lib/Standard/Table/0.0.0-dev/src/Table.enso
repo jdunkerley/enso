@@ -481,7 +481,7 @@ type Table
 
        Returns a Text
 
-             'Tomato and Egg Sandwich'
+             "Tomato and Egg Sandwich"
 
     @selector (Widget.Column_Name)
     @index (t-> Widget.Numeric_Input minimum=0 maximum=t.row_count-1)
@@ -2856,7 +2856,7 @@ type Table
 
        Returns a Vector
 
-             ['Name', 'Age']
+             ["Name", "Age"]
 
     columns self -> Vector =
         self.implementation.columns self.underlying

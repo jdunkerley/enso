@@ -53,7 +53,7 @@ type Type
 
        Returns a Vector
 
-             ['==', 'parse', 'to', '!=']
+             ["==", "parse", "to", "!="]
 
        ## Remarks
 
