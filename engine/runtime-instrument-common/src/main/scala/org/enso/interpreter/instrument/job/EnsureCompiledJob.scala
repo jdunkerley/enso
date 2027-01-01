@@ -554,7 +554,12 @@ class EnsureCompiledJob(
         ctx.endpoint.sendToClient(response)
         ctx.contextManager
           .getExpressionReports(contextId)
-          .foreach(_.setPending(updates.map(_.expressionId)))
+          .foreach(
+            _.setPending(
+              updates.map(_.expressionId),
+              ctx.contextManager.isHeld(contextId)
+            )
+          )
       }
     }
   }

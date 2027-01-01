@@ -38,13 +38,19 @@ class RecomputeContextCmd(
     ec: ExecutionContext
   ): Future[Unit] =
     if (doesContextExist) {
-      ctx.contextManager.resume(request.contextId, interruptsBefore)
+      // some of its expressions alone: the hook asks for them
+      if (!isOfExpressionsAlone)
+        ctx.contextManager.resume(request.contextId, interruptsBefore)
       invalidateCache() flatMap (_.fold(Future.successful(()))(
         scheduleExecution(_)
       ))
     } else {
       replyWithContextNotExistError()
     }
+
+  private def isOfExpressionsAlone: Boolean =
+    request.expressionConfigs.nonEmpty && request.expressions.isEmpty &&
+    request.executionEnvironment.isEmpty
 
   /** Asks for the invalidation.
     *
@@ -78,6 +84,7 @@ class RecomputeContextCmd(
               stack,
               request.expressions,
               request.expressionConfigs,
+              isOfExpressionsAlone,
               interruptsBefore
             )
             // Note [A Live Run Invalidates For Itself] in ExecuteJob
@@ -138,6 +145,9 @@ object RecomputeContextCmd {
     * made again, the wish would let a node write twice.
     *
     * @param stack the frames that were shown when the request was made
+    * @param isOfExpressionsAlone whether the client asks for nothing but the
+    *                             expressions of the configs (Note [A Stopped Node
+    *                             Waits To Be Asked For] in StoppedExpressions)
     * @param interruptsBefore how many interrupts had arrived before the request
     */
   sealed private case class InvalidateExpressions(
@@ -145,6 +155,7 @@ object RecomputeContextCmd {
     stack: List[InstrumentFrame],
     expressions: Option[Api.InvalidatedExpressions],
     expressionConfigs: Seq[Api.ExpressionConfig],
+    isOfExpressionsAlone: Boolean,
     interruptsBefore: Long
   )(implicit ctx: RuntimeContext)
       extends Runnable {
@@ -183,11 +194,36 @@ object RecomputeContextCmd {
       val allInvalidationCommands =
         expressionsInvalidationCommands ++ expressionConfigsDependentInvalidationCommands
 
+      val environments =
+        ExecutionConfig.create(None, expressionConfigs).expressionConfigs
+      if (isOfExpressionsAlone) {
+        // what depends on them is computed again, if it has a value to lose
+        val dependents = ctx.contextManager
+          .getExpressionReports(contextId)
+          .fold(Set[Api.ExpressionId]())(
+            _.valuedOf(
+              expressionConfigsDependentInvalidationCommands
+                .map(_.command)
+                .collect {
+                  case CacheInvalidation.Command.InvalidateKeys(keys, _) =>
+                    keys
+                }
+                .flatten
+            )
+          )
+        ctx.contextManager.askFor(
+          contextId,
+          dependents.map(_ -> None).toMap ++ expressionConfigs
+            .map(_.expressionId)
+            .map(id => id -> Option(environments.get(id))),
+          interruptsBefore
+        )
+      }
       CacheInvalidation.runAll(stack, allInvalidationCommands)
       // Note [A Node Is Run Once In Its Own Environment] in
       // ExpressionExecutionState
       ctx.state.expressionExecutionState.setExpressionConfigs(
-        ExecutionConfig.create(None, expressionConfigs).expressionConfigs,
+        environments,
         () => isStopped
       )
 
@@ -275,7 +311,12 @@ object RecomputeContextCmd {
       )
       ctx.contextManager
         .getExpressionReports(contextId)
-        .foreach(_.setPending(updates.map(_.expressionId)))
+        .foreach(
+          _.setPending(
+            updates.map(_.expressionId),
+            ctx.contextManager.isHeld(contextId)
+          )
+        )
     }
   }
 }

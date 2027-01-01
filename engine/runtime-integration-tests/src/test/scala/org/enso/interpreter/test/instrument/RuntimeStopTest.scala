@@ -101,7 +101,9 @@ class RuntimeStopTest
         "polyglot java import java.lang.System as Java_System",
         "polyglot java import java.lang.Thread"
       ) ++ imports ++ Seq("", "main =") ++
-        bindings.map { case (name, value) => s"    $name = $value" } ++ Seq(
+        bindings.map { case (name, value) =>
+          if (isBare(name)) s"    $value" else s"    $name = $value"
+        } ++ Seq(
           s"    ${bindings.last._1}",
           "",
           "work name value =",
@@ -118,9 +120,14 @@ class RuntimeStopTest
         )).mkString("\n")
     private val metadata = new Metadata
     val ids: Map[String, UUID] = bindings.map { case (name, value) =>
-      val at = code.indexOf(s"    $name = $value\n") + name.length + 7
+      val at =
+        if (isBare(name)) code.indexOf(s"    $value\n") + 4
+        else code.indexOf(s"    $name = $value\n") + name.length + 7
       name -> metadata.addItem(at, value.length)
     }.toMap
+
+    /** Whether it is a line of its own, and not a binding. */
+    private def isBare(name: String): Boolean = name.startsWith("bare")
     val inner: Map[String, UUID] = definitions.linesIterator
       .filter(_.matches("    [a-z_]+ = .*"))
       .map { line =>
@@ -853,6 +860,236 @@ class RuntimeStopTest
       letGo()
       receive(other)(runEnds)
     }
+  }
+
+  /** Two chains, one in the other, each with a node that writes. */
+  private def twoChains = new Program(
+    Seq(
+      "base"      -> "work 'base' 1",
+      "other"     -> "work 'other' 5",
+      "bare_line" -> "work 'bare' other",
+      "mid"       -> "work 'mid' base+1",
+      "other_end" -> "work 'other_end' other+1",
+      "top"       -> "work 'top' ([1].map _-> mid+1)",
+      "last"      -> "work 'last' 9"
+    )
+  )
+
+  private def live(contextId: UUID): Seq[String] = {
+    request(
+      Api.SetExecutionEnvironmentRequest(
+        contextId,
+        Api.ExecutionEnvironment.Live()
+      )
+    )
+    receive(contextId)(runEnds)
+  }
+
+  private def once(
+    contextId: UUID,
+    name: String,
+    environment: Api.ExecutionEnvironment
+  ): Unit =
+    request(
+      Api.RecomputeContextRequest(
+        contextId,
+        None,
+        None,
+        Seq(Api.ExpressionConfig(program(name), Some(environment)))
+      )
+    )
+
+  /** Stops everything in `name`, in a project that is live. */
+  private def stoppedLive(p: Program, name: String): UUID = {
+    val contextId = start(p)
+    receive(contextId)(runEnds)
+    live(contextId)
+    hold(name)
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput(s"$name:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    contextId
+  }
+
+  /** What the client knows of each node at the end. */
+  private def lastOf(events: Seq[String]): Map[String, String] =
+    events.collect {
+      case event if program.ids.contains(event.takeWhile(_ != ' ')) =>
+        val (name, state) = event.span(_ != ' ')
+        name -> state.trim
+    }.toMap
+
+  it should "write one of two stopped writers in a live project, and leave the other" in {
+    val contextId = stoppedLive(
+      new Program(
+        Seq(
+          "one"  -> "work 'one' 1",
+          "two"  -> "work 'two' 2",
+          "last" -> "one"
+        )
+      ),
+      "one"
+    )
+    once(contextId, "two", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldEqual Seq("two:live")
+    val known = lastOf(events)
+    known("two") shouldEqual "valued"
+    // and what is known of it stays
+    known("one") shouldEqual "stopped running written=unknown writes"
+    known("last") shouldEqual "stopped waiting written=false"
+    events.last shouldEqual "ended"
+
+    // it is still stopped: nothing but the user starts it
+    show(contextId, "two")
+    receive(contextId)(_.nonEmpty) shouldEqual Seq("shown two 2")
+    output shouldEqual Seq("two:live")
+    once(contextId, "one", Api.ExecutionEnvironment.Live())
+    lastOf(receive(contextId)(runEnds))("one") shouldEqual "valued"
+    output shouldEqual Seq("two:live", "one:live")
+  }
+
+  it should "run what a stopped component needs, and nothing else" in {
+    val contextId = stoppedLive(twoChains, "base")
+    once(contextId, "top", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldEqual Seq("base:live", "mid:live", "top:live")
+    val known = lastOf(events)
+    Seq("base", "mid", "top").map(known) shouldEqual Seq.fill(3)("valued")
+    // the bare line has the value of the run before
+    Seq("other", "other_end", "last")
+      .map(known)
+      .distinct shouldEqual Seq("stopped waiting written=false writes")
+
+    // an edit starts the rest, as ever
+    edit("'last' 9", "'last' 8")
+    receive(contextId)(runEnds)
+    output.drop(3) shouldEqual Seq(
+      "other:live",
+      "bare:live",
+      "other_end:live",
+      "last:live"
+    )
+  }
+
+  // "Run" on a stopped component asks for design mode, "Write" for live
+  it should "write nothing for a component that is run in design mode, nor for what it needs" in {
+    val contextId = stoppedLive(twoChains, "base")
+    once(contextId, "top", Api.ExecutionEnvironment.Design())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("base:design", "mid:design", "top:design")
+  }
+
+  it should "compute again what depends on a component that is run, unless it is stopped" in {
+    val contextId = stoppedLive(twoChains, "other_end")
+    // these have their values: base, other, mid
+    once(contextId, "base", Api.ExecutionEnvironment.Live())
+    val known = lastOf(receive(contextId)(runEnds))
+    output shouldEqual Seq("base:live", "mid:live")
+    known("mid") shouldEqual "valued"
+    known("top") should startWith("stopped")
+    known("other_end") shouldEqual "stopped running written=unknown writes"
+  }
+
+  it should "run a component of an entered function, and of the caller what the call needs" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    hold("outer")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("outer:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "inner_one", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldEqual Seq("outer:design", "one:live")
+    events.filter(_.startsWith("inner_one")).last shouldEqual "inner_one valued"
+    events
+      .filter(_.startsWith("inner_two"))
+      .last shouldEqual "inner_two stopped waiting written=false writes"
+    events.last shouldEqual "ended"
+  }
+
+  it should "answer an evaluation at a stopped component when another one is run" in {
+    val contextId = stoppedLive(twoChains, "base")
+    hold("top")
+    once(contextId, "top", Api.ExecutionEnvironment.Live())
+    awaitOutput("top:live")
+    show(contextId, "last")
+    receiveForAWhile(contextId)
+    letGo()
+    val events = receive(contextId)(_.exists(_.contains("shown last")))
+    events.filter(_.contains("shown")).distinct shouldEqual Seq(
+      s"not shown last ${Api.ExecutionStoppedMessage}"
+    )
+    output shouldEqual Seq("base:live", "mid:live", "top:live")
+  }
+
+  // the value of the lambda does not depend on it, but the call evaluates it
+  it should "run what only a line inside a component needs" in {
+    val contextId = stoppedLive(
+      new Program(
+        Seq(
+          "used"   -> "work 'used' 1",
+          "other"  -> "work 'other' 5",
+          "helper" -> "x->\n        IO.println 'line '+used.to_text\n        x+1",
+          "result" -> "[1].map helper",
+          "last"   -> "work 'last' 9"
+        )
+      ),
+      "used"
+    )
+    once(contextId, "result", Api.ExecutionEnvironment.Live())
+    val known = lastOf(receive(contextId)(runEnds))
+    output shouldEqual Seq("used:live", "line 1")
+    known("result") shouldEqual "valued"
+  }
+
+  it should "run both of two components that are asked for one after the other" in {
+    val contextId = stoppedLive(twoChains, "base")
+    hold("base")
+    once(contextId, "mid", Api.ExecutionEnvironment.Live())
+    awaitOutput("base:live")
+    once(contextId, "other_end", Api.ExecutionEnvironment.Live())
+    receiveForAWhile(contextId)
+    letGo()
+    val events = receive(contextId)(runEnds)
+    lastOf(events)("top") should startWith("stopped")
+    output.distinct.sorted shouldEqual Seq(
+      "base:live",
+      "mid:live",
+      "other:live",
+      "other_end:live"
+    )
+    // what they write, they write once
+    output.count(_ == "mid:live") shouldEqual 1
+    output.count(_ == "other_end:live") shouldEqual 1
+  }
+
+  it should "stop a component that is run alone, and leave the others stopped" in {
+    val contextId = stoppedLive(twoChains, "base")
+    hold("mid")
+    once(contextId, "top", Api.ExecutionEnvironment.Live())
+    awaitOutput("mid:live")
+    stop(contextId)
+    val events = receive(contextId)(runEnds)
+    letGo()
+    val known = lastOf(events)
+    known("base") shouldEqual "valued"
+    known("mid") shouldEqual "stopped running written=unknown writes"
+    known("top") should startWith("stopped waiting")
+    known("other") should startWith("stopped waiting")
+    receiveForAWhile(contextId)
+    output shouldEqual Seq("base:live", "mid:live")
+    events.last shouldEqual "ended, stopped"
   }
 
   private def literal(path: Path): String =

@@ -47,7 +47,7 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
   it should "tell the node that ran from those that waited, and not name those that have a value" in {
     val reports = newReport
     val run     = new Run(reports)
-    reports.setPending(Seq(first))
+    reports.setPending(Seq(first), isHeld = false)
     run.evaluate(first, writes)
     run.begin(second, writes)
     run.begin(inner)
@@ -68,7 +68,7 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     before.evaluate(first)
     before.evaluate(second)
     before.ends()
-    reports.runStarts(isHeld = false)
+    reports.runStarts()
     val run = new Run(reports)
     run.evaluate(first)
     run.begin(second)
@@ -85,7 +85,7 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     val earlier = new Run(reports)
     earlier.begin(first, writes)
     // the user runs another node, or enters a function
-    reports.runStarts(isHeld = false)
+    reports.runStarts()
     reports.forgetValues()
     val next = new Run(reports)
     next.begin(second, mayNot)
@@ -124,19 +124,23 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     )
   }
 
-  it should "keep what is stopped in a held run, whatever becomes pending" in {
+  it should "keep what is stopped in a held context, whatever becomes pending" in {
     val reports = newReport
     val run     = new Run(reports)
     run.evaluate(first)
-    run.begin(second)
+    run.begin(second, writes)
     run.isInterrupted()
-    reports.stop(List(second))
-    reports.runStarts(isHeld = true)
-    reports.setPending(Seq(first, second))
-    reports.isStopped(first) shouldBe false
+    val stopped = reports.stop(List(second, third))
+    reports.valuedOf(nodes) shouldEqual Set(first)
+    reports.setPending(Seq(first, second), isHeld = true)
+    reports.pendingIds shouldEqual Set(first)
+    // what is known of it is not lost
+    reports.stop(Nil) shouldEqual stopped.updated(first, waits)
+
+    // one of them is run alone
+    reports.clearStopped(Set(first, third)) shouldEqual Set(first, third)
     reports.isStopped(second) shouldBe true
-    reports.runStarts(isHeld = false)
-    reports.setPending(Seq(second))
+    reports.setPending(Seq(second), isHeld = false)
     reports.isStopped(second) shouldBe false
   }
 

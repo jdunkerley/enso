@@ -4,6 +4,7 @@ import org.enso.interpreter.instrument.{ExpressionReports, RuntimeCache}
 import org.enso.interpreter.instrument.execution.RuntimeContext
 import org.enso.interpreter.runtime.control.ThreadInterruptedException
 import org.enso.interpreter.service.ProgramObserver
+import org.enso.interpreter.service.ProgramObserver.Evaluation
 import org.enso.polyglot.runtime.Runtime.Api
 
 import java.util.UUID
@@ -17,6 +18,7 @@ import java.util.function.{BooleanSupplier, UnaryOperator}
   * @param isStopped whether the run was stopped
   * @param isHeld whether the run evaluates nothing that is stopped (Note [A
   *               Stopped Node Waits To Be Asked For] in StoppedExpressions)
+  * @param needed all that a held run evaluates, if it was asked for that alone
   * @param writes whether the program may write
   * @param guardCache guards what the program writes to the cache
   */
@@ -25,6 +27,7 @@ final private[job] class ObservedProgram(
   next: UUID,
   isStopped: BooleanSupplier,
   isHeld: Boolean,
+  needed: Option[NeededExpressions],
   writes: Boolean,
   guardCache: UnaryOperator[RuntimeCache.Mutable]
 )(implicit ctx: RuntimeContext)
@@ -57,21 +60,24 @@ final private[job] class ObservedProgram(
   }
 
   /** @inheritdoc */
-  override def evaluates(id: UUID): Boolean =
-    if (next == null) {
-      reports.forall { reports =>
-        val isLeftOut = isHeld && reports.isStopped(id)
-        if (isLeftOut) threads.interruptCurrentTask()
-        else reports.setRunning(program, id)
-        !isLeftOut
-      }
-    } else {
-      // what the call is made of has no value in the cache
-      if (id == next) isAtCall = true
-      val isLeftOut = isHeld && !isAtCall
-      if (isLeftOut) threads.interruptCurrentTask()
-      !isLeftOut
-    }
+  override def evaluates(id: UUID): Evaluation = {
+    // what the call is made of has no value in the cache
+    if (id == next) isAtCall = true
+    val evaluation =
+      if (!isHeld || isAtCall) Evaluation.EVALUATE
+      else
+        needed match {
+          case Some(needed) if needed.parts(id) => Evaluation.EVALUATE
+          case Some(_)                          => Evaluation.PASS_OVER
+          case None if next == null && !reports.exists(_.isStopped(id)) =>
+            Evaluation.EVALUATE
+          case None => Evaluation.END
+        }
+    if (evaluation == Evaluation.END) threads.interruptCurrentTask()
+    if (evaluation == Evaluation.EVALUATE && next == null)
+      reports.foreach(_.setRunning(program, id))
+    evaluation
+  }
 
   /** The client has the value of an expression. */
   def setValued(id: UUID): Unit = reports.foreach(_.setValued(program, id))

@@ -50,8 +50,10 @@ caches and visualizations.
   has written belongs to the program (`ObservedProgram`, Note [What Runs Belongs
   To A Program]). Until a request comes that is for the program itself, runs
   evaluate no stopped node (Note [A Stopped Node Waits To Be Asked For]): a new
-  command that is such a request must call `ExecutionContextManager.resume`. To
-  end one evaluation of a one-shot expression, detach it: the run goes on.
+  command that is such a request must call `ExecutionContextManager.resume`. A
+  request for one node alone does not: its run passes over the rest
+  (`NeededExpressions`). To end one evaluation of a one-shot expression, detach
+  it: the run goes on.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just
