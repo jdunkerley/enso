@@ -5189,7 +5189,7 @@ lazy val `duckdb-wrapper` = project
     jarExtractor := JarExtractor(
       Map(
         "libduckdb_java.so_linux_amd64"   -> PolyglotLib(LinuxAMD64),
-        "libduckdb_java.so_osx_universal" -> PolyglotLib(MacOSArm64),
+        "libduckdb_java.so_macos_arm64"   -> PolyglotLib(MacOSArm64),
         "libduckdb_java.so_windows_amd64" -> PolyglotLib(WindowsAMD64),
         "META-INF/**"                     -> CopyToOutputJar,
         "org/**/*.class"                  -> CopyToOutputJar
