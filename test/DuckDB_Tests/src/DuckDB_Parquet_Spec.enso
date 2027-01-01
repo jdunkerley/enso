@@ -1,6 +1,7 @@
 from Standard.Base import all
 from Standard.Table import all
 from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
 from Standard.DuckDB import all
 
 from Standard.Test import all
@@ -20,6 +21,38 @@ add_specs suite_builder =
             raw_query = "SELECT * FROM '" + (data_file.path.replace "'" "''") + "'"
             table = connect.query (..Raw_SQL raw_query)
             table.row_count.should_equal 545
+
+        group_builder.specify "should replace a file only if the write succeeds" <|
+            connection = Database.connect DuckDB.In_Memory
+            dir = enso_project.data / "transient-write"
+            dir.delete_if_exists recursive=True
+            dir.create_directory . should_succeed
+            Panic.with_finalizer (dir.delete recursive=True) <|
+                f = dir / "out.parquet"
+                names = _-> dir.list . map .name . sort
+                # A `number` that is none fails only when the query runs.
+                write number behavior =
+                    query = connection.query (..Raw_SQL "SELECT CAST(v AS INTEGER) AS x FROM (VALUES ('"+number+"')) t(v)")
+                    connection.write_file query f on_existing_file=behavior
+                content file = connection.query (..Raw_SQL "SELECT x FROM read_parquet('"+(file.path.replace "'" "''")+"')") . at "x" . to_vector
+
+                write "none" ..Backup . should_fail_with SQL_Error
+                names Nothing . should_equal []
+
+                write "1" ..Backup . should_succeed
+                write "none" ..Backup . should_fail_with SQL_Error
+                write "none" ..Overwrite . should_fail_with SQL_Error
+                names Nothing . should_equal ["out.parquet"]
+                content f . should_equal [1]
+
+                write "2" ..Backup . should_succeed
+                names Nothing . should_equal ["out.parquet", "out.parquet.bak"]
+                content f . should_equal [2]
+                content (dir / "out.parquet.bak") . should_equal [1]
+
+                write "3" ..Overwrite . should_succeed
+                names Nothing . should_equal ["out.parquet", "out.parquet.bak"]
+                content f . should_equal [3]
 
 main filter=Nothing =
     suite = Test.build suite_builder->

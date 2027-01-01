@@ -5,6 +5,8 @@ import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Context
+import Standard.Base.Runtime.Managed_Resource.Managed_Resource
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header
 from Standard.Base.Metadata.Choice import Option
@@ -875,21 +877,32 @@ private _handle_existing_file path on_existing_file allow_append:Boolean=False =
         Existing_File_Behavior.Error -> Error.throw (File_Error.Already_Exists path)
         _ -> Nothing
 
-    if path.exists.not || on_existing_file==Existing_File_Behavior.Append then action-> action path else
+    if on_existing_file==Existing_File_Behavior.Append then action-> action path else
         action ->
-            tmp_file = File.create_temporary_file prefix="duckdb_write_" suffix=".tmp"
-            path.move_to tmp_file replace_existing=True
+            ## DuckDB writes to `path` itself. Meanwhile the original waits next to it, under a name that is not taken.
+            was_there = path.exists
+            original = path.parent / (path.name + ".original." + System.nano_time.to_text)
 
-            ## Convert any Panic to an Error allowing us to restore the original file on failure
-            result = Panic.catch Any (action path) caught_panic-> Error.throw caught_panic.payload
+            ## If we do not get to the end, `path` has to be as it was. That is done in a destructor, because it also
+               runs if the engine interrupts us. It never deletes `path` before the original has been moved away.
+            is_finished = Ref.new False
+            restore _ = if is_finished.get.not then
+                if original.exists then original.move_to path replace_existing=True else
+                    if was_there.not then path.delete_if_exists
 
-            case result.is_error of
-                True -> tmp_file.move_to path replace_existing=True
-                False ->
-                    if on_existing_file==Existing_File_Behavior.Overwrite then tmp_file.delete else
-                        tmp_file.move_to (path.parent / (path.name+".bak")) replace_existing=True
+            Managed_Resource.bracket Nothing restore _->
+                if was_there then Panic.rethrow <| path.move_to original
 
-            result
+                ## Convert any Panic to an Error
+                result = Panic.catch Any (action path) caught_panic-> Error.throw caught_panic.payload
+
+                result.if_not_error <|
+                    kept = if was_there.not then Nothing else
+                        if on_existing_file==Existing_File_Behavior.Overwrite then original.delete else
+                            original.move_to (path.parent / (path.name+".bak")) replace_existing=True
+                    kept.if_not_error <|
+                        is_finished.put True
+                        result
 
 private _additional_files extension = case extension.to_case ..Lower of
     ".tab" ->
