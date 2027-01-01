@@ -579,7 +579,10 @@ as fit on a node made wider), in rows, or in a pop-up below it (see
 - A new item of a list of unknown type is like the others, a text or a number
   (`itemLikeOthers`), since `_` cannot be typed into.
 - It draws `POPUP_PAGE` items at a time, from `start` on, with "Show 200 before"
-  and "more". `ListRows.vue` takes and emits indexes of the whole list.
+  and "more". `ListRows.vue` takes and emits indexes of the whole list. It goes
+  to what this user adds at the end (`showLast`, called after the edit), never
+  to what another client adds: an item that is being edited would go out of it,
+  and what was typed with it.
 - **An edge over a list** is for the item it is over (`data-port-area`, on all
   of the item's line) or for none (`data-refuses-edges`, on the list): dropped
   on a bracket, the count or a button it would replace the whole list. An empty

@@ -169,7 +169,13 @@ async function handlePaste() {
     if (!(items instanceof Ast.MutableVector) || items.length !== pasted.value.length)
       throw new Error('The pasted items are not a list.')
     const first = value.value.length
-    doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+    // A step of its own: edits that follow each other at once are joined otherwise.
+    const release = project.module.value.undoManager.holdStep()
+    try {
+      doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+    } finally {
+      release()
+    }
     void showAdded(first, first + pasted.value.length - 1)
   } catch (error) {
     console.error('Pasting into a list failed.', error)
@@ -201,13 +207,15 @@ function handleDropInsert(index: number, payload: string) {
   void showAdded(index)
 }
 
-/** What was added and is not drawn is shown in the pop-up. (It follows what is added in it by itself.) */
+/** What was added at the end, or is not drawn, is shown in the pop-up, which opens for it. */
 async function showAdded(first: number, last = first) {
   await nextTick()
   await lineRoom?.settled()
-  const isDrawn = last < value.value.length - hiddenCount.value
-  if (popup.value || isDrawn || last >= value.value.length) return
-  openPopup(countButton.value?.element ?? root.value, first)
+  const { length } = value.value
+  if (popup.value) {
+    if (last === length - 1) void popupComponent.value?.showLast()
+  } else if (last < length && last >= length - hiddenCount.value)
+    openPopup(countButton.value?.element ?? root.value, first)
 }
 
 const value = computed({

@@ -53,6 +53,21 @@ test.each([
     ['12345678901234567890', '1000', '0.0015'],
   ],
   ['arrays in it', '[[1, "a"], []]', ["[1, 'a']", '[]']],
+  ['a quote and a bracket in a text', '["a\\" ]","b"]', ["'a\" ]'", "'b'"]],
+  ['the same the other way round', '["[a\\"", "]"]', ["'[a\"'", "']'"]],
+  [
+    'an exponent is written out, digit by digit',
+    '[1e23, -12.50E+3, 1.25e1, 5e-7, 0.00012e2, 0e9, 123456789012345678.5e1]',
+    [
+      '100000000000000000000000',
+      '-12500',
+      '12.5',
+      '0.0000005',
+      '0.012',
+      '0',
+      '1234567890123456785',
+    ],
+  ],
 ])('a JSON array gives its values: %s', (_name, text, expected) => {
   expect(paste(text, 'text')).toEqual(expected)
 })
@@ -70,6 +85,13 @@ test.each([
   for (const holds of ['text', 'unknown', 'other'] as const)
     expect(paste(text, holds)).toBe('This is not a list that can be read, so nothing was pasted.')
 })
+
+test.each(['1e401', '-1e999999999', '1e-401', '1e-999999999'])(
+  'a number too large or too small to write out is refused: %s',
+  (number) => {
+    expect(paste(`[1, ${number}]`, 'number')).toMatch(/^This JSON array cannot be pasted/)
+  },
+)
 
 test('objects have no place in a list', () => {
   expect(paste('[{"a": 1}]', 'text')).toMatch(/^This JSON array cannot be pasted/)

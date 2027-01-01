@@ -3,6 +3,7 @@ package org.enso.compiler.pass.analyse
 import org.enso.compiler.context.{InlineContext, ModuleContext}
 import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.core.ir.{Expression, Module, Name}
+import org.enso.compiler.core.ir.expression.errors
 import org.enso.compiler.core.ir.module.scope.Definition
 import org.enso.compiler.core.ir.module.scope.definition
 import org.enso.compiler.core.ir.module.scope.imports
@@ -25,6 +26,8 @@ import org.enso.compiler.pass.resolve.{
   Patterns
 }
 
+import scala.collection.mutable
+
 /** Recognizes all defined bindings in the current module and constructs
   * a mapping data structure that can later be used for symbol resolution.
   */
@@ -46,16 +49,17 @@ case object BindingAnalysis extends IRPass {
   /** Executes the pass on the provided `ir`, and returns a possibly transformed
     * or annotated version of `ir`.
     *
-    * @param ir            the Enso IR to process
+    * @param module        the Enso IR to process
     * @param moduleContext a context object that contains the information needed
     *                      to process a module
     * @return `ir`, possibly having made transformations or annotations to that
     *         IR.
     */
   override def runModule(
-    ir: Module,
+    module: Module,
     moduleContext: ModuleContext
   ): Module = {
+    val ir = module.copyWithBindings(reportRedefinedTypes(module.bindings))
     val definedSumTypes = ir.bindings.collect { case sumType: Definition.Type =>
       val isBuiltinType = sumType
         .getMetadata(ModuleAnnotations, classOf[ModuleAnnotations.Metadata])
@@ -125,6 +129,26 @@ case object BindingAnalysis extends IRPass {
         )
       )
     )
+  }
+
+  /** Puts an error in the place of each type whose name an earlier one has.
+    *
+    * It is done here, so that the type in the bindings map and the one left in
+    * the IR are the same: a later pass may replace the first one by an error.
+    */
+  private def reportRedefinedTypes(
+    bindings: List[Definition]
+  ): List[Definition] = {
+    val seen = mutable.Set[String]()
+    bindings.map {
+      case tp: Definition.Type if !seen.add(tp.name.name) =>
+        errors.Redefined.Type
+          .builder()
+          .typeName(tp.name)
+          .location(tp.identifiedLocation())
+          .build()
+      case other => other
+    }
   }
 
   /** Executes the pass on the provided `ir`, and returns a possibly transformed

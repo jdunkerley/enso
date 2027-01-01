@@ -287,6 +287,22 @@ final class JobExecutionEngine(
     }
 
   /** @inheritdoc */
+  override def isExecutionQueued(contextId: UUID): Boolean =
+    synchronized {
+      def isQueued(job: Job[_]): Boolean =
+        job match {
+          case job: ExecuteJob =>
+            job.contextId == contextId && job.coversJobsRequestedNow() &&
+            runtimeContext.contextManager.isShown(contextId, job.stack)
+          case _ => false
+        }
+      runAfter.values().stream().anyMatch(job => isQueued(job)) ||
+      runningJobsRef
+        .get()
+        .exists(running => !running.future.isCancelled && isQueued(running.job))
+    }
+
+  /** @inheritdoc */
   override def run[A](job: Job[A]): Future[A] =
     synchronized {
       job match {
@@ -576,7 +592,9 @@ final class JobExecutionEngine(
           logger.error(s"Error executing $job", err)
           throw err
       } finally {
-        val next = JobExecutionEngine.this.synchronized {
+        // in one step with starting what waited, so that `isExecutionQueued`
+        // never misses it
+        JobExecutionEngine.this.synchronized {
           dueCancellations.remove(jobId)
           val remaining =
             runningJobsRef.updateAndGet(_.filterNot(_.id == jobId))
@@ -585,7 +603,7 @@ final class JobExecutionEngine(
             queueName,
             remaining.size
           )
-          Option(runAfter.remove(jobId)).filter { follower =>
+          val next = Option(runAfter.remove(jobId)).filter { follower =>
             val shown = isStillShown(follower)
             if (!shown) {
               logger.debug(
@@ -596,18 +614,18 @@ final class JobExecutionEngine(
             }
             shown
           }
-        }
-        next.foreach { nextJob =>
-          logger.debug(
-            "Running job [{}] now that job {} ended.",
-            nextJob,
-            jobId
-          )
-          try {
-            run(nextJob)
-          } catch {
-            case NonFatal(ex) =>
-              logger.warn(s"Could not run $nextJob after job $jobId", ex)
+          next.foreach { nextJob =>
+            logger.debug(
+              "Running job [{}] now that job {} ended.",
+              nextJob,
+              jobId
+            )
+            try {
+              run(nextJob)
+            } catch {
+              case NonFatal(ex) =>
+                logger.warn(s"Could not run $nextJob after job $jobId", ex)
+            }
           }
         }
       }

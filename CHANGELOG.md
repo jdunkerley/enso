@@ -53,10 +53,9 @@
   whose arguments are in rows, a list opens the same way inside the node, with
   up to 16 items, and each item takes a connection of its own. The count of the
   items that are not shown, such as `… +9`, opens them.][1171]
-- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
-  while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item. Items that are added and have no room in the node
-  are shown right away in the pop-up of the list.][1172]
+- [A function's output node can be deleted, after which the function returns
+  `Nothing`. Inside a function (not `main`), a component's menu has **Use as
+  output** to make its value the function's result.][1243]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -105,6 +104,10 @@
   show a small icon for the kind of value; on a selected node it opens a list of
   the kinds, and choosing one writes a value of that kind. Regular-expression
   arguments get their own input.][917]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item. Items that are added and have no room in the node
+  are shown right away in the pop-up of the list.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -502,6 +505,14 @@
 
 #### Enso Language & Runtime
 
+- [A name that is both a module and its type now means one or the other][1231].
+  After `from project.Mod import Mod`, `Mod` is the type: the module's other
+  types and its submodules can no longer be reached through it (`Mod.Other`,
+  `Mod.Mod`). That is now a compile error that names the import to add. Where
+  the type is only known at run time, such a name is `No_Such_Method`, unless a
+  library or project exports the type under its module's path. After
+  `import project.Mod`, `Mod` is the module, as before. This can break code that
+  relied on the old lookup, such as `Text.Case` where `Text` is the type.
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
@@ -638,13 +649,25 @@
   these numbers gives other results, without an error. For the old numbers use
   `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
   a table expression.][1234]
+- [Table expressions have `substitute(text, old, new)`, to replace text as in
+  Excel, without Excel's choice of which occurrence.][1247]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
+- [In memory, `Table.aggregate` and `Table.cross_tab` give their groups, and
+  `cross_tab` its new columns, in the order in which they first appear in the
+  table. Before, they came in no useful order, so a workflow that takes a group
+  by its position gives another one. Databases still promise no order.][1290]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
+- [Date columns have more functions: `quarter`, `week_of_year` and
+  `year_of_week` (ISO weeks), conversions to and from Unix time and Excel's date
+  numbers, `time_of_day` of a `Date_Time` column, and `work_days_until` and
+  `add_work_days` with holidays. All work in memory and in table expressions,
+  where `weekday([Date])` works too, and all but the work day functions work on
+  database columns.][1235]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
@@ -753,15 +776,19 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
+[1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
@@ -771,7 +798,7 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171
-[1172]: https://github.com/jdunkerley/enso/pull/1172
+[1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
@@ -785,6 +812,7 @@
 [951]: https://github.com/jdunkerley/enso/pull/951
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903

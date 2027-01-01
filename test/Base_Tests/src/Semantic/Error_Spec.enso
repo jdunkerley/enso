@@ -62,6 +62,10 @@ global_wrapper_fn =
 pending_js_missing = if Polyglot.is_language_installed "js" then Nothing else "Can't run JavaScript tests, language `js` is not installed."
 
 add_specs suite_builder =
+    suite_builder.group "Wrapped errors as text" group_builder->
+        group_builder.specify "should show both errors" <|
+            Wrapped_Error.Value "outer" 5 . to_display_text . should_equal "Wrapped_Error: outer wrapping 5"
+
     suite_builder.group "No Method Errors" group_builder->
         group_builder.specify "should be recoverable" <|
             err_1 = Panic.recover Any (123 . foobar "baz") . catch

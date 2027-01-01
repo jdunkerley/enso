@@ -52,6 +52,122 @@ public class ExecCompilerTest {
     assertEquals("none", none.asString());
   }
 
+  /** {@code main} has no hidden {@code self} argument, as all other methods have. */
+  @Test
+  public void mainWithATypeSignature() {
+    for (var main :
+        java.util.List.of(
+            "main : T\nmain = T.Value 1",
+            "main -> T = T.Value 1",
+            "main : T -> T\nmain x = x",
+            "main (x : T) -> T = x")) {
+      var code = "type T\n    Value x\n\n" + main + "\n";
+      var module = ctxRule.eval(LanguageInfo.ID, code);
+      var type = module.invokeMember(Module.GET_ASSOCIATED_TYPE);
+      var method = module.invokeMember(Module.GET_METHOD, type, "main");
+      assertTrue(main, method.canExecute());
+      assertEquals(main, "", ctxRule.getOut());
+    }
+  }
+
+  @Test
+  public void mainInATypeWithConstructors() {
+    var code =
+        """
+        type T
+            Value
+            main = 1
+
+        foo = 2
+        """;
+    var module = ctxRule.eval(LanguageInfo.ID, code);
+    var type = module.invokeMember(Module.GET_ASSOCIATED_TYPE);
+    assertEquals(2, module.invokeMember(Module.GET_METHOD, type, "foo").execute(type).asInt());
+  }
+
+  @Test
+  public void mainWithAnArgumentInATypeWithConstructors() {
+    var code =
+        """
+        type T
+            Value
+            main x = x
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertEquals("", ctxRule.getOut());
+  }
+
+  @Test
+  public void thisOfJsThatIsNotTheFirstArgument() {
+    var code =
+        """
+        type T
+            Value
+            foreign js foo a this = \"""
+                return a;
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "3:22: error: Methods must have only one definition of the `self` argument, and it must"
+                + " be the first."));
+  }
+
+  /** The first type is an error itself: the second one must not take its place. */
+  @Test
+  public void typeDefinedAgainAfterAnErrorInTheFirst() {
+    var code =
+        """
+        type T
+            private A
+            B
+
+        type T
+            C
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "5:1-6:5]: error: Redefining atoms is not supported: T is defined multiple times in"
+                + " this module."));
+    assertThat(
+        ctxRule.getOut(),
+        containsString("Private and public constructors cannot be mixed within a single type"));
+  }
+
+  /** The rest of the module is there. */
+  private static void assertBarOfModule(String code) {
+    var module = ctxRule.eval(LanguageInfo.ID, code);
+    var type = module.invokeMember(Module.GET_ASSOCIATED_TYPE);
+    assertEquals(2, module.invokeMember(Module.GET_METHOD, type, "bar").execute(type).asInt());
+  }
+
+  @Test
+  public void selfThatIsNotTheFirstArgument() {
+    var code =
+        """
+        type T
+            Value
+            foo x self = x
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "3:11: error: Methods must have only one definition of the `self` argument, and it must"
+                + " be the first."));
+  }
+
   @Test
   public void testDesugarOperators() {
     var module =

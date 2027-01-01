@@ -426,10 +426,27 @@ test('remove_nodes with one unknown id removes nothing', async () => {
   expect(deps.deleteNodes).not.toHaveBeenCalled()
 })
 
-test('remove_nodes refuses the output node', async () => {
+test('remove_nodes removes the output node', async () => {
   const { deps, db } = makeDeps()
-  const result = await removeNodes(deps, { node_ids: [outputNode(db)] })
-  expect(toolError(result)).toContain('cannot be removed')
+  const output = outputNode(db)
+  const result = valueOf(await removeNodes(deps, { node_ids: [output] }))
+  expect(deps.deleteNodes).toHaveBeenCalledWith([output])
+  expect(result).toEqual({ removed: [output], settled: true })
+})
+
+test('remove_nodes refuses an output that is already Nothing', async () => {
+  const { deps, db } = makeDeps({}, 'main =\n    a = 1 + 2\n    Nothing')
+  const result = await removeNodes(deps, { node_ids: [nodeNamed(db, 'a'), outputNode(db)] })
+  expect(toolError(result)).toContain('already Nothing')
+  expect(deps.deleteNodes).not.toHaveBeenCalled()
+})
+
+test('remove_nodes refuses an argument of the method', async () => {
+  const { deps, db } = makeDeps({}, 'main arg =\n    a = arg + 2\n    a')
+  const argument = [...db.nodeIdToNode.entries()].find(([, node]) => node.type === 'input')
+  assert(argument != null)
+  const result = await removeNodes(deps, { node_ids: [argument[0]] })
+  expect(toolError(result)).toContain('is an argument of the method')
   expect(deps.deleteNodes).not.toHaveBeenCalled()
 })
 
@@ -576,12 +593,19 @@ test('remove_nodes waits for the nodes that used a removed one, read before the 
 
 test("remove_nodes of a node and its only user waits for the method's output node, which used it", async () => {
   const session = fakeSession()
-  const { deps, db } = makeDeps({ session })
+  const { deps, db } = makeDeps({ session }, 'main =\n    a = 1 + 2\n    b = a * 2\n    b + 1')
   const a = nodeNamed(db, 'a')
   const b = nodeNamed(db, 'b')
   await removeNodes(deps, { node_ids: [a, b] })
-  // `b` is used only by the method's output, which is not removed: it is the one user.
+  // `b` is used only by the method's output, which computes with it and stays: the one user.
   expect(session.affected[0]).toEqual({ changed: [outputNode(db)] })
+})
+
+test('remove_nodes does not wait for an output that only names a removed node', async () => {
+  const session = fakeSession()
+  const { deps, db } = makeDeps({ session })
+  await removeNodes(deps, { node_ids: [nodeNamed(db, 'b')] })
+  expect(session.affected[0]).toEqual({ changed: [] })
 })
 
 // === Code that turns the output context on ===

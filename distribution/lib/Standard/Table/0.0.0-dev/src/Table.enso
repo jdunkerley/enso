@@ -749,7 +749,7 @@ type Table
 
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",123]]
-             output = table.select_columns [-1, 0, 1]
+             output = table.remove_columns [-1, 0, 1]
 
        ```
        Returns a Table
@@ -840,16 +840,15 @@ type Table
        ## Examples
        ### Select completely blank columns from a table.
 
-          table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",""]]
-          output = table.select_blank_columns
-
-          ## Returns a Table
        ```
+             table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",""]]
+             output = table.select_blank_columns
+       ```
+       Returns a Table
+
              | bar  | foo | buzz |
              |------|-----|------|
              | John | 25  | abc  |
-
-       ```
 
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
@@ -891,16 +890,15 @@ type Table
        ## Examples
        ### Remove completely blank columns from a table.
 
-          table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",""]]
-          output = table.remove_blank_columns
-
-          ## Returns a Table
        ```
+             table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",""]]
+             output = table.remove_blank_columns
+       ```
+       Returns a Table
+
              | bar  | foo | buzz |
              |------|-----|------|
              | John | 25  | abc  |
-
-       ```
 
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
@@ -1047,7 +1045,7 @@ type Table
 
        ```
              table = Table.from_rows ["Bar","foo","buzz","Bizz"] [["John", "25","abc","123"]]
-             output = table.sort_columns (..Case_Insensitive sort_digits_as_numbers=True)
+             output = table.sort_columns text_ordering=(..Case_Insensitive sort_digits_as_numbers=True)
 
        ```
        Returns a Table
@@ -1162,7 +1160,7 @@ type Table
 
        ```
               table = Table.from_rows ["Alpha", "Age", "State"] [["John", 25, "NY"], ["Paul", 35, "CA"]]
-              output = table.rename_columns [Pair.Value (regex "(.*)"), "prefix:$1"]
+              output = table.rename_columns [Pair.Value (regex "(.+)") "prefix:$1"]
 
        ```
        Returns a Table
@@ -1176,7 +1174,7 @@ type Table
 
        ```
              table = Table.from_rows ["name=Alpha", "name=Beta", "name=Gamma"] [["John", "25", "abc"]]
-             output = table.rename_columns [Pair.Value (regex "name=(.*)"), "key:$1"]
+             output = table.rename_columns [Pair.Value (regex "name=(.*)") "key:$1"]
 
        ```
        Returns a Table
@@ -1279,6 +1277,8 @@ type Table
        Groups the rows in the table.
        The columns argument specifies which additional aggregations to perform
        and to return.
+       For the in-memory table, the groups will be in the order they first
+       occurred in the input (this is not guaranteed for database operations).
 
        ## Arguments
         - `group_by`: A list of columns to group by. These will be included at
@@ -2233,8 +2233,11 @@ type Table
        ## Examples
        ### Expand a column of integer `Vectors` to a column of `Integer`
 
-         table = Table.new [["aaa", [1, 2]], ["bbb", [[30, 31], [40, 41]]]]
-         # => Table.new [["aaa", [1, 1, 2, 2]], ["bbb", [30, 31, 40, 41]]]
+       ```
+             table = Table.new [["aaa", [1, 2]], ["bbb", [[30, 31], [40, 41]]]]
+             expanded = table.expand_to_rows "bbb"
+             # => Table.new [["aaa", [1, 1, 2, 2]], ["bbb", [30, 31, 40, 41]]]
+       ```
     @column (Widget.Column_Name)
     expand_to_rows self (column : Text | Integer = Missing_Argument.throw "column") at_least_one_row:Boolean=False -> Table & Any ! Type_Error | No_Such_Column | Index_Out_Of_Bounds = _profile_time_execution "Table.expand_to_rows" <|
         self.implementation.expand_to_rows self.underlying column at_least_one_row
@@ -2561,53 +2564,53 @@ type Table
        ### Assign group numbers based on unique values of the first two columns.
 
        ```
-            ## table:
-                x | y | z
-               ---+---+---
-                1 | 0 | 2
-                0 | 1 | 0
-                1 | 2 | 0
-                0 | 1 | 1
-                1 | 0 | 1
-                1 | 2 | 1
-            table = table_builder [['x', [1, 0, 1, 0, 1, 1]], ['y', [0, 1, 2, 1, 0, 2]], ['z' [2, 0, 0, 1, 1, 1]]]
-            table2 = table.add_group_number (..Unique group_by=['x', 'y']) "g"
+            # table:
+            #    x | y | z
+            #   ---+---+---
+            #    1 | 0 | 2
+            #    0 | 1 | 0
+            #    1 | 2 | 0
+            #    0 | 1 | 1
+            #    1 | 0 | 1
+            #    1 | 2 | 1
+            table = Table.new [['x', [1, 0, 1, 0, 1, 1]], ['y', [0, 1, 2, 1, 0, 2]], ['z', [2, 0, 0, 1, 1, 1]]]
+            table2 = table.add_group_number (..Unique on=['x', 'y']) "g"
             table2.at 'g' . to_vector
             # => [0, 1, 2, 1, 0, 2]
-            ## table2:
-                x | y | z | g
-               ---+---+---+---
-                1 | 0 | 2 | 0
-                0 | 1 | 0 | 1
-                1 | 2 | 0 | 2
-                0 | 1 | 1 | 1
-                1 | 0 | 1 | 0
-                1 | 2 | 1 | 2
+            # table2:
+            #    x | y | z | g
+            #   ---+---+---+---
+            #    1 | 0 | 2 | 0
+            #    0 | 1 | 0 | 1
+            #    1 | 2 | 0 | 2
+            #    0 | 1 | 1 | 1
+            #    1 | 0 | 1 | 0
+            #    1 | 2 | 1 | 2
 
        ```
 
        ### Divide rows into three groups.
        ```
-            ## table:
-                x | y
-               ---+---
-                1 | 5
-                2 | 4
-                3 | 3
-                4 | 2
-                5 | 1
-            table = table_builder [['x', [1, 2, 3, 4, 5]], ['y', [5, 4, 3, 2, 1]]]
+            # table:
+            #    x | y
+            #   ---+---
+            #    1 | 5
+            #    2 | 4
+            #    3 | 3
+            #    4 | 2
+            #    5 | 1
+            table = Table.new [['x', [1, 2, 3, 4, 5]], ['y', [5, 4, 3, 2, 1]]]
             table2 = table.add_group_number (..Equal_Count 3) "g"
             table2.at 'g' . to_vector
             # => [0, 0, 1, 1, 2]
-            ## table2:
-                x | y | g
-               ---+---+---
-                1 | 5 | 0
-                2 | 4 | 0
-                3 | 3 | 1
-                4 | 2 | 1
-                5 | 1 | 2
+            # table2:
+            #    x | y | g
+            #   ---+---+---
+            #    1 | 5 | 0
+            #    2 | 4 | 0
+            #    3 | 3 | 1
+            #    4 | 2 | 1
+            #    5 | 1 | 2
        ```
 
        ## Errors
@@ -2948,7 +2951,7 @@ type Table
        ```
              left_table = Table.from_rows ["Name","Location"] [["John", "Massachusetts"],["Paul","London"]]
              right_table = Table.from_rows ["Name","Age"] [["John", 20],["Paul",30]]
-             join_table = left_table.join right_table ..Inner [..Equals Name]
+             join_table = left_table.join right_table ..Inner [..Equals "Name"]
        ```
        Returns a Table
 
@@ -2963,7 +2966,7 @@ type Table
        ```
              left_table = Table.from_rows ["Name","Location"] [["John", "Massachusetts"],["Paul","London"],["Ringo","Paris"]]
              right_table = Table.from_rows ["Name","Age"] [["John", 20],["Paul",30]]
-             join_table = left_table.join right_table ..Left_Outer [..Equals Name]
+             join_table = left_table.join right_table ..Left_Outer [..Equals "Name"]
        ```
        Returns a Table
 
@@ -3522,6 +3525,9 @@ type Table
        Returns a new table using a chosen field as the column header and then
        aggregating the rows within each value as specified. Optionally, a set of
        fields can be used to group the rows.
+       For the in-memory table, the new columns and the groups will be in the
+       order they first occurred in the input (this is not guaranteed for
+       database operations).
 
        ## Arguments
         - `group_by`: Set of fields to group by. If not provided, a single row
@@ -3656,7 +3662,7 @@ type Table
        ```
              import Standard.Examples
 
-             example_to_csv = Examples.inventory_table.write (Enso_Project.data / "example_csv_output.csv") (..Delimited delimiter="," headers=False)
+             example_to_csv = Examples.inventory_table.write (enso_project.data / "example_csv_output.csv") (..Delimited delimiter="," headers=False)
        ```
 
        ### Write a table to an XLSX file.
@@ -3860,7 +3866,7 @@ type Table
        ### Remove leading and trailing spaces from cells.
 
        ```
-            table = Table.new [["Input"], ["  Hello  "], ["  World  "]]
+            table = Table.from_rows ["Input"] [["  Hello  "], ["  World  "]]
             cleansed = table.text_cleanse ["Input"] [..Leading_Whitespace, ..Trailing_Whitespace]
        ```
        Returns a Table

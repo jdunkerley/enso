@@ -70,6 +70,16 @@ async function lineOf(page: Page, binding: string) {
     ?.trim()
 }
 
+/** Change the line of the node `binding` as another client does. */
+function changeLine(binding: string, change: (line: string) => string) {
+  editMockMain((module) => {
+    const code = module.root()!.code()
+    const line = code.split('\n').find((line) => line.includes(`${binding} =`))
+    // Documents of other tests are still among those of the mock.
+    if (line) module.syncToCode(code.replace(line, change(line)))
+  })
+}
+
 async function answer(page: Page, ...names: string[]) {
   for (const name of names) {
     await mockMethodCallInfo(page, name, { methodPointer: READ, notAppliedArguments: [1, 2] })
@@ -258,19 +268,7 @@ test.describe('Dragging', () => {
     await editorPage
     const node = nodeAt(editorPage, 'whole')
     await node.click({ position: { x: 14, y: 14 } })
-    const remove = (name: string) =>
-      editMockMain((module) => {
-        const lines = module.root()!.code().split('\n')
-        const line = lines.find((line) => line.includes('whole ='))
-        // Documents of other tests are still among those of the mock.
-        if (!line) return
-        module.syncToCode(
-          module
-            .root()!
-            .code()
-            .replace(line, line.replace(`'${name}', `, '')),
-        )
-      })
+    const remove = (name: string) => changeLine('whole', (line) => line.replace(`'${name}', `, ''))
     await dragTo(
       page,
       node.locator('.handleWrapper').nth(1),
@@ -425,6 +423,36 @@ test.describe('Keys and typing in the pop-up', () => {
     await page.keyboard.press('Tab')
     await expect.poll(focused).toBe('Remove item 2')
     await expect(textsOf(popup).nth(1)).toHaveText('surname')
+  })
+
+  test('Shift+Tab from the pop-up itself goes to its last control', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page, 'long')
+    await arrowOf(nodeAt(editorPage, 'long')).click()
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(popup.getByTestId('paste-list-items')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(textsOf(popup).first()).toBeFocused()
+  })
+
+  test('each paste is an undo step of its own', async ({ page, editorPage }) => {
+    await answer(page, 'long')
+    await arrowOf(nodeAt(editorPage, 'long')).click()
+    const popup = popupOf(page)
+    await expect(popup).toBeFocused()
+    await page.evaluate(() => window.navigator.clipboard.writeText('one\ntwo'))
+    // At once: the undo manager joins changes that are less than half a second apart.
+    await page.keyboard.press('ControlOrMeta+V')
+    await page.keyboard.press('ControlOrMeta+V')
+    await expect(rowsOf(popup)).toHaveCount(9)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(popup)).toHaveCount(7)
+    await page.keyboard.press('ControlOrMeta+Z')
+    await expect(rowsOf(popup)).toHaveCount(5)
   })
 
   test('modified clicks are plain ones in the pop-up', async ({ page, editorPage }) => {
@@ -615,6 +643,28 @@ test.describe('A long list in the pop-up', () => {
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'line')).not.toContain(` ${first},`)
+  })
+
+  test('stays at the item being edited when another client adds one', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page, 'line', 'rows')
+    await arrowOf(nodeAt(editorPage, 'line')).click()
+    const popup = popupOf(page)
+    const sixth = rowsOf(popup).nth(5).locator('input')
+    await sixth.fill('66')
+    changeLine('line', (line) => line.replace(/\]$/, ', 1001]'))
+    await expect(popup).toContainText('1001 items')
+    await page.waitForTimeout(300)
+    await expect(numbersOf(popup).first()).toHaveText('1')
+    await expect(sixth).toBeFocused()
+    await expect(sixth).toHaveValue('66')
+    await expect(sixth).toBeInViewport()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    expect(await lineOf(page, 'line')).toContain('[1, 2, 3, 4, 5, 66, 7,')
   })
 
   test('goes to the items before and after', async ({ page, editorPage }) => {

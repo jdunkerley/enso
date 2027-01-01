@@ -121,7 +121,7 @@ export function pastedItems(
   items: readonly Ast.Ast[],
 ): Result<string[], string> {
   if (text.length > MAX_PASTED_LENGTH) return Err('The text on the clipboard is too long to paste.')
-  const written = isInBrackets(text.trim()) ? itemsOfList(text.trim()) : undefined
+  const written = itemsOfList(text.trim())
   if (written && !written.ok) return written
   const values = written ? written.value : split(text)
   if (values.length === 0) return Err('There is nothing to paste: the clipboard has no values.')
@@ -199,11 +199,12 @@ function shorten(value: string): string {
 // === Lists that are written as such ===
 
 /**
- * The items of a text in brackets: of a JSON array if it is one, else of an Enso vector. What is both
- * is read as JSON: `["C:\temp"]` has a tab in it then, and not a backslash as in Enso.
+ * The items of a JSON array if the text is one, else of an Enso vector; `undefined` if it is not in
+ * brackets. What is both is read as JSON: `["C:\temp"]` has a tab in it then, and not a backslash as in
+ * Enso. So JSON comes first: where a text of it ends is not for the rules of Enso to say.
  */
-function itemsOfList(code: string): Result<string[], string> {
-  const json = parseJson(code)
+function itemsOfList(code: string): Result<string[], string> | undefined {
+  const json = code.startsWith('[') ? parseJson(code) : undefined
   if (Array.isArray(json)) {
     const items = json.map(jsonCode)
     return items.every((item) => item != null) ?
@@ -212,6 +213,7 @@ function itemsOfList(code: string): Result<string[], string> {
           'This JSON array cannot be pasted: it holds an object, or a number that cannot be written out.',
         )
   }
+  if (!isInBrackets(code)) return undefined
   return itemsOfVector(code) ?? Err('This is not a list that can be read, so nothing was pasted.')
 }
 
@@ -219,7 +221,7 @@ function parseJson(code: string): unknown {
   try {
     // The number as it is written: a long one would be rounded.
     const keepNumbers = (_key: string, value: unknown, context?: { source?: string }) =>
-      typeof value === 'number' ? new JsonNumber(value, context?.source ?? String(value)) : value
+      typeof value === 'number' ? new JsonNumber(context?.source ?? String(value)) : value
     return JSON.parse(code, keepNumbers as (key: string, value: unknown) => unknown)
   } catch {
     return undefined
@@ -227,10 +229,7 @@ function parseJson(code: string): unknown {
 }
 
 class JsonNumber {
-  constructor(
-    readonly value: number,
-    readonly source: string,
-  ) {}
+  constructor(readonly source: string) {}
 }
 
 /** The Enso code of a JSON value; `undefined` for one that has none. */
@@ -239,21 +238,29 @@ function jsonCode(value: unknown): string | undefined {
   if (typeof value === 'boolean') return value ? 'True' : 'False'
   if (typeof value === 'string') return textCode(value)
   if (value instanceof JsonNumber)
-    // An exponent is written out.
-    return (
-      isNumber(value.source) ? value.source
-      : Number.isInteger(value.value) ? BigInt(value.value).toString()
-      : writtenOut(value.value)
-    )
+    return isNumber(value.source) ? value.source : writtenOut(value.source)
   if (!Array.isArray(value)) return undefined
   const items = value.map(jsonCode)
   return items.every((item) => item != null) ? `[${items.join(', ')}]` : undefined
 }
 
-function writtenOut(value: number): string | undefined {
-  return [String(value), value.toFixed(20).replace(/0+$/, '')].find(
-    (decimals) => isNumber(decimals) && Number(decimals) === value,
-  )
+/** More than any floating point number has: what is larger is no number that anyone works with. */
+const MAX_EXPONENT = 400
+
+/**
+ * A number with an exponent, without it: Enso has none. The digits are those that are written, which a
+ * JavaScript number may not hold. `undefined` when that would be too long.
+ */
+function writtenOut(source: string): string | undefined {
+  const [, sign, whole, decimals = '', exponent] =
+    /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/i.exec(source) ?? []
+  if (whole == null || Math.abs(Number(exponent)) > MAX_EXPONENT) return undefined
+  const point = whole.length + Number(exponent)
+  // At least one digit before the point, and as many as it is moved by.
+  const digits = '0'.repeat(Math.max(1 - point, 0)) + (whole + decimals).padEnd(point, '0')
+  const end = Math.max(point, 1)
+  const fraction = digits.slice(end).replace(/0+$/, '')
+  return `${sign}${digits.slice(0, end).replace(/^0+(?=\d)/, '')}${fraction && `.${fraction}`}`
 }
 
 function itemsOfVector(code: string): Result<string[], string> | undefined {
