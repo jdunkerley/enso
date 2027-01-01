@@ -132,6 +132,11 @@ Patterns that come up in more than one library:
 - **Credentials.** Connectors that take credentials accept
   `Enso_Secret.get "name"` (Enso Cloud secret) — prefer that over literal
   keys/passwords.
+- **Writing local files.** A project may have no `data` folder yet, and a write
+  into `enso_project.data` creates it. `File.with_output_stream`, `copy_to` and
+  `move_to` do that; a library that writes a local file another way (a Java
+  writer, a database export) calls
+  `Standard.Base.Internal.Project_Data_Folder.ensure_data_folder file` first.
 - **Connection lifecycle.** Call `.close` on database/file connections in
   long-running workflows; do not rely on GC finalisers.
 - **Float equality.** Floating-point columns/values will not compare cleanly in
