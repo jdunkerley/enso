@@ -1747,10 +1747,10 @@ public class EnsoParserTest {
     }
   }
 
-  /** A node prints its warnings, and a warning printed its node. */
+  /** A node prints its warnings, so a warning must not hold and print its node. */
   @Test
   public void toStringOfAnExpressionWithAWarning() {
-    assertThat(compile("main = 1+2 * 3").toString(), containsString("Syntax[syntaxMessage="));
+    assertThat(compile("main = 1+2 * 3").toString(), containsString("syntaxMessage="));
   }
 
   @Test

@@ -300,11 +300,5 @@ public sealed interface Warning extends Diagnostic
     public String message(Function1<IdentifiedLocation, String> source) {
       return syntaxMessage;
     }
-
-    /** Leaves out {@code ir}, which prints its warnings, and so this one. */
-    @Override
-    public String toString() {
-      return "Syntax[syntaxMessage=" + syntaxMessage + "]";
-    }
   }
 }
