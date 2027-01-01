@@ -1,5 +1,6 @@
 package org.enso.compiler.pass.resolve
 
+import org.enso.compiler.PackageRepository
 import org.enso.compiler.context.{FreshNameSupply, InlineContext, ModuleContext}
 import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.core.IR
@@ -39,6 +40,9 @@ import org.enso.compiler.pass.analyse.alias.{AliasMetadata => AliasInfo}
   *    `KnownModule.consName a b c` is transformed into `KnownCons a b c`,
   *    if `consName` refers to a constructor and `KnownModule` was successfully
   *    resolved to a module.
+  * 4. Reports what is asked of a type but only held by its module, and resolves
+  *    it in the module when the type is reached by a qualified path. See Note
+  *    [A Type Named Like Its Module Is Only The Type].
   */
 case object GlobalNames extends IRPass {
 
@@ -77,6 +81,7 @@ case object GlobalNames extends IRPass {
         "No fresh name supply passed to GlobalNames resolver."
       )
     )
+    implicit val packages: Option[PackageRepository] = moduleContext.pkgRepo
     val new_bindings =
       ir.bindings.map(processModuleDefinition(_, scopeMap, freshNameSupply))
     ir.copyWithBindings(new_bindings)
@@ -101,7 +106,9 @@ case object GlobalNames extends IRPass {
         "No fresh name supply passed to UppercaseNames resolver."
       )
     )
-    processExpression(ir, scopeMap, List(), freshNameSupply, None)
+    processExpression(ir, scopeMap, List(), freshNameSupply, None)(
+      inlineContext.pkgRepo
+    )
   }
 
   /** @inheritdoc */
@@ -110,7 +117,7 @@ case object GlobalNames extends IRPass {
     moduleDefinition: Definition,
     bindings: BindingsMap,
     freshNameSupply: FreshNameSupply
-  ): Definition = {
+  )(implicit packages: Option[PackageRepository]): Definition = {
     moduleDefinition match {
       case asc: Type.Ascription => asc
       case method: definition.Method =>
@@ -158,7 +165,7 @@ case object GlobalNames extends IRPass {
     freshNameSupply: FreshNameSupply,
     selfTypeResolution: Option[Resolution],
     isInsideApplication: Boolean = false
-  ): Expression = {
+  )(implicit packages: Option[PackageRepository]): Expression = {
     ir.transformExpressions {
       case selfTp: Name.SelfType =>
         selfTypeResolution
@@ -330,7 +337,7 @@ case object GlobalNames extends IRPass {
     params: List[DefinitionArgument],
     freshNameSupply: FreshNameSupply,
     selfTypeResolution: Option[Resolution]
-  ): Expression = {
+  )(implicit packages: Option[PackageRepository]): Expression = {
     val processedFun = processExpression(
       app.function,
       bindingsMap,
@@ -396,7 +403,7 @@ case object GlobalNames extends IRPass {
     params: List[DefinitionArgument],
     freshNameSupply: FreshNameSupply,
     selfTypeResolution: Option[Resolution]
-  ): Expression = {
+  )(implicit packages: Option[PackageRepository]): Expression = {
     val processedFun =
       processExpression(
         app.function,
@@ -441,10 +448,144 @@ case object GlobalNames extends IRPass {
         Some(buildConsApplication(app, cons.cons, newFun, newArgs))
       case _ => None
     }
-    newApp.getOrElse(
+    def notCons = for {
+      thisArgPos <- findThisPosition(processedArgs)
+      funAsVar   <- asGlobalVar(processedFun)
+      thisArg = processedArgs(thisArgPos).value
+      result <- thisArg.getMetadata(this, classOf[GlobalNames.Metadata]) match {
+        case Some(Resolution(target, _)) =>
+          heldByModuleOnly(target, funAsVar.name, bindings).map { held =>
+            errors.Resolution.create(
+              funAsVar,
+              new errors.Resolution.OnlyInModule(
+                target.qualifiedName.item,
+                importOf(held)
+              )
+            )
+          }
+        case None =>
+          for {
+            pathType <- typeNamedByPath(thisArg)
+            held     <- heldByModuleOnly(pathType, funAsVar.name, bindings)
+          } yield {
+            val reference = freshNameSupply
+              .newName()
+              .updateMetadata(
+                new MetadataPair(this, BindingsMap.Resolution(held))
+              )
+              .setLocation(funAsVar.location)
+            val rest = processedArgs.patch(thisArgPos, Nil, 1)
+            if (rest.isEmpty) reference.setLocation(app.location)
+            else app.copy(reference, rest)
+          }
+      }
+    } yield result
+
+    newApp.orElse(notCons).getOrElse(
       app.copy(processedFun, processedArgs)
     )
   }
+
+  /* Note [A Type Named Like Its Module Is Only The Type]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A name means one thing. `from project.Mod import Mod` binds `Mod` to the
+   * type: its constructors and methods are reached through it, the other types
+   * and the submodules of module `Mod` are not. `import project.Mod` binds the
+   * module, through which everything it holds is reached, `Mod.Mod` being the
+   * type. The runtime finds nothing of the module on the type either; here it is
+   * reported while compiling, where the name is known to be the type.
+   *
+   * A qualified path is a module and then a member of it. A library that exports
+   * the type `Mod` hides its module `Mod` behind it, so that `Lib.Mod` is the
+   * type; `Lib.Mod.Mod` and `Lib.Mod.Other` are still the paths of the members
+   * of the module, and are resolved there.
+   */
+
+  /** The type that `self` names, if it is a member of a module, as `Lib.Mod`. */
+  private def typeNamedByPath(
+    self: Expression
+  ): Option[BindingsMap.ResolvedType] =
+    self match {
+      case app: Application.Prefix if app.arguments.length == 1 =>
+        for {
+          name <- asGlobalVar(app.function)
+          module <- app.arguments.head.value.getMetadata(
+            this,
+            classOf[GlobalNames.Metadata]
+          )
+          member <- resolveQualName(module, name)
+          tpe <- member match {
+            case tpe: BindingsMap.ResolvedType => Some(tpe)
+            case _                             => None
+          }
+        } yield tpe
+      case _ => None
+    }
+
+  /** What `target.member` would be if `target` were its module, when `target` is
+    * a type named like that module and `member` is no part of the type.
+    */
+  private def heldByModuleOnly(
+    target: BindingsMap.ResolvedName,
+    member: String,
+    bindings: BindingsMap
+  )(implicit
+    packages: Option[PackageRepository]
+  ): Option[BindingsMap.ResolvedName] =
+    target match {
+      case BindingsMap.ResolvedType(moduleRef, tp)
+          if moduleRef.getName.item == tp.name =>
+        val defined = moduleRef
+          .unsafeAsModule()
+          .getIr
+          .unsafeGetMetadata[BindingAnalysis.Metadata](
+            BindingAnalysis,
+            "Imported module without bindings analysis results"
+          )
+          .definedEntities
+        def isMethodOfType(entity: BindingsMap.DefinedEntity) = entity match {
+          case method: BindingsMap.ExtensionMethod =>
+            method.tpName == tp.name && method.methodName == member
+          case _ => false
+        }
+        def isMember =
+          tp.members.exists(_.name == member) ||
+          defined.exists(isMethodOfType) ||
+          bindings.definedEntities.exists(isMethodOfType)
+        def sibling = defined.collectFirst {
+          case t: BindingsMap.Type if t.name == member =>
+            BindingsMap.ResolvedType(moduleRef, t)
+        }
+        def submodule = packages
+          .flatMap(
+            _.getLoadedModule(moduleRef.getName.createChild(member).toString)
+          )
+          .map(m =>
+            BindingsMap.ResolvedModule(BindingsMap.ModuleReference.Concrete(m))
+          )
+
+        // What the module holds is looked for first: this runs for every call on
+        // a type named like its module, as `Table.new`.
+        sibling.orElse(submodule).filterNot(_ => isMember)
+      case _ => None
+    }
+
+  /** The import statement that brings `held` in by its name. */
+  private def importOf(held: BindingsMap.ResolvedName): String =
+    held match {
+      case BindingsMap.ResolvedType(moduleRef, tp) =>
+        s"from ${moduleRef.getName} import ${tp.name}"
+      case _ =>
+        val name = held.qualifiedName.item
+        val hasSameNamedType = Option(
+          held.module.unsafeAsModule().getBindingsMap()
+        ).exists(_.definedEntities.exists {
+          case t: BindingsMap.Type => t.name == name
+          case _                   => false
+        })
+        if (hasSameNamedType) s"from ${held.qualifiedName} import $name"
+        else s"import ${held.qualifiedName}"
+    }
 
   private def buildConsApplication(
     originalApp: Application.Prefix,

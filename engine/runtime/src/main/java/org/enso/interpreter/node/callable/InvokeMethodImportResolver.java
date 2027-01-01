@@ -176,25 +176,11 @@ final class InvokeMethodImportResolver
   }
 
   @CompilerDirectives.TruffleBoundary
-  private static boolean isNamedAsAssociatedType(Type t) {
-    var at = t.getDefinitionScope().getAssociatedType();
-    var byType = at == t;
-    if (byType) {
-      return true;
-    }
-    var byName = at.getName().equals(t.getName());
-    if (!byName) {
-      return false;
-    }
-    var atq = at.getQualifiedName();
-    var tq = t.getQualifiedName();
-    var tqParentOption = tq.getParent();
-    return tqParentOption.isDefined() && atq.equals(tqParentOption.get());
-  }
-
-  @CompilerDirectives.TruffleBoundary
   static Object tryResolve(Type t, UnresolvedSymbol symbol, EnsoContext ctx) {
-    if (!isNamedAsAssociatedType(t)) {
+    // Only a module's own type reaches what the module holds. See Note [A Type Named Like Its
+    // Module
+    // Is Only The Type] in GlobalNames.
+    if (t != t.getDefinitionScope().getAssociatedType()) {
       return null;
     }
     var scope = t.getDefinitionScope();

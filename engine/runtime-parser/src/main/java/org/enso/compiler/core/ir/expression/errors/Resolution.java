@@ -203,6 +203,38 @@ public final class Resolution extends ResolutionErrorGen {
   }
 
   /**
+   * {@code T.name} where the type {@code T} is named like its module, and {@code name} is held by
+   * that module and is no part of the type.
+   *
+   * @param type the name of the type
+   * @param importStatement the import that brings {@code name} in
+   */
+  public record OnlyInModule(String type, String importStatement) implements Reason {
+    @Override
+    public String explain(Name originalName) {
+      var name = originalName.name();
+      if (name.equals(type)) {
+        return "`"
+            + type
+            + "` is already the type here: write `"
+            + type
+            + "`, not `"
+            + type
+            + "."
+            + type
+            + "`";
+      }
+      return "`"
+          + type
+          + "` is the type here, and `"
+          + name
+          + "` is not part of it. Import it with `"
+          + importStatement
+          + "`";
+    }
+  }
+
+  /**
    * An error when a project-private entity (module, type, method) is used from a different project.
    *
    * @param callerProject Name of the project of caller.

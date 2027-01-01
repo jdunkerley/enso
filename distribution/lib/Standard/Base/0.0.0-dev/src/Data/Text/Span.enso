@@ -136,7 +136,7 @@ type Utf_16_Span
 
              example_span =
                  text = 'a\u{301}bc'
-                 Span.Utf_16_Span.Value (Range 0 3) text
+                 Utf_16_Span.Value (Range 0 3) text
        ```
     Value (range : Range) (parent : Text)
 
