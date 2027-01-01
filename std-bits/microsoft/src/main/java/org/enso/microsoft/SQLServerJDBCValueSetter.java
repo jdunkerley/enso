@@ -36,6 +36,16 @@ final class SQLServerJDBCValueSetter extends JDBCValueSetter {
     this.places = places;
   }
 
+  /**
+   * As a number, which the server stores the same. Bulk copy reads a Boolean by trying it as a
+   * number first, and the exception of that, for each value, costs more than the upload.
+   */
+  @Override
+  public void setBoolean(PreparedStatement stmt, int columnIndex, boolean value)
+      throws SQLException {
+    stmt.setInt(columnIndex, value ? 1 : 0);
+  }
+
   @Override
   public void setZonedDateTime(PreparedStatement stmt, int columnIndex, ZonedDateTime value)
       throws SQLException {
