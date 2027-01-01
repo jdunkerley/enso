@@ -123,6 +123,15 @@ add_specs suite_builder =
             Date.parse "30. June 2020" (Date_Time_Formatter.from_java "d. LLLL yyyy") . should_equal (Date.new 2020 6 30)
             Date.parse "30. June 2020" (Date_Time_Formatter.from_java "d. LLLL yyyy" Locale.uk) . should_equal (Date.new 2020 6 30)
 
+        group_builder.specify "should be made from a Java DateTimeFormatter" <|
+            formatter = Date_Time_Formatter.from_java DateTimeFormatter.ISO_DATE
+            Date.new 2020 6 30 . format formatter . should_equal "2020-06-30"
+            Date.parse "2020-06-30" formatter . should_equal (Date.new 2020 6 30)
+            formatter.to_text . should_start_with "Date_Time_Formatter.from_java "
+
+            french = Date_Time_Formatter.from_java (DateTimeFormatter.ofPattern "d MMMM yyyy") Locale.france
+            Date.new 2020 6 30 . format french . should_equal "30 juin 2020"
+
         group_builder.specify "should parse default time format" <|
             text = Date_Time.new 1970 (zone = Time_Zone.utc) . to_text
             time = Date_Time.parse text
