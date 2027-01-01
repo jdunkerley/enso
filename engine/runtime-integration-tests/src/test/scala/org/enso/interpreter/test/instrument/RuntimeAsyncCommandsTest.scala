@@ -1429,15 +1429,20 @@ class RuntimeAsyncCommandsTest
       } {
         // other text for the module, and an execution that no
         // EnsureCompiledJob goes ahead of: it compiles the module itself
+        val openId = UUID.randomUUID()
         context.send(
           Api.Request(
-            UUID.randomUUID(),
+            openId,
             Api.OpenFileRequest(
               context.pkg.mainFile,
               contents.replace("x + 1", "x + 2")
             )
           )
         )
+        // the next command does not wait for this one
+        receiveUntil(
+          _ == Api.Response(Some(openId), Api.OpenFileResponse)
+        ) shouldBe true
         context.send(
           Api.Request(
             UUID.randomUUID(),
