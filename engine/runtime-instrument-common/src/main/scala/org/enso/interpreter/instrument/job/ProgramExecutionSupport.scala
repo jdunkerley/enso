@@ -726,7 +726,7 @@ object ProgramExecutionSupport {
           ) {
             val warnsMap =
               WarningsLibrary.getUncached.getWarnings(value.getValue, false)
-            val warnings      = Warning.fromMapToArray(warnsMap)
+            val warnings = Warning.fromMapToArray(warnsMap)
 
             Api.ExpressionUpdate.Payload.Value
               .Warnings(

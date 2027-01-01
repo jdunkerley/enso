@@ -6841,7 +6841,9 @@ class RuntimeServerTest
         |    to_display_text self = Panic.throw "no text"
         |
         |attach value warning =
-        |    Warning.attach warning value""".stripMargin.linesIterator.mkString("\n")
+        |    Warning.attach warning value""".stripMargin.linesIterator.mkString(
+        "\n"
+      )
     val contents = metadata.appendToCode(code)
     val mainFile = context.writeMain(contents)
 
