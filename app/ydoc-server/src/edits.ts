@@ -182,7 +182,7 @@ type FilePosition = fileFormat.NodeMetadata['position']
 
 /** Parts that are absent have no key, so that a file without them keeps its bytes. */
 function positionToFile(position: Ast.DeepReadonly<Ast.NodePositionMetadata>): FilePosition {
-  const { x, y, h, inFrame, home, contacts, earlier } = position
+  const { x, y, h, w, inFrame, home, contacts, earlier } = position
   return {
     vector: [Math.round(x), Math.round(-y)],
     ...(inFrame ? { inFrame } : {}),
@@ -190,15 +190,17 @@ function positionToFile(position: Ast.DeepReadonly<Ast.NodePositionMetadata>): F
     ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
     ...(earlier ? { earlier: [Math.round(earlier.x), Math.round(-earlier.y)] } : {}),
     ...(h ? { h: Math.round(h) } : {}),
+    ...(w ? { w: Math.round(w) } : {}),
   }
 }
 
 function positionFromFile(position: FilePosition): Ast.NodePositionMetadata {
-  const { vector, inFrame, home, contacts, earlier, h } = position
+  const { vector, inFrame, home, contacts, earlier, h, w } = position
   return Ast.normalizePosition({
     x: vector[0],
     y: -vector[1],
     h,
+    w,
     inFrame,
     home,
     contacts: contacts?.map(({ id, gap }) => ({ id: id as ExternalId, gap })),

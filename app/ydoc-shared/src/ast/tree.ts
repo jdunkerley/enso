@@ -127,7 +127,10 @@ export interface NodeContact {
 export interface NodePositionMetadata {
   x: number
   y: number
+  /** The height the user gave the node. */
   h?: number
+  /** The width the user gave the node. */
+  w?: number
   /**
    * The position is a place in a function frame, relative to the frame's content origin (a line of
    * a lambda's body); absent, it is a position in the scene (a node of a method). A position read
@@ -152,15 +155,16 @@ type LoosePosition = {
   readonly [K in keyof NodePositionMetadata]: NodePositionMetadata[K] | undefined
 } & { readonly x: number; readonly y: number }
 
-/** A position with its absent parts (and a height of 0, and no contacts) left out, not written as keys. */
+/** A position with its absent parts (and a size of 0, and no contacts) left out, not written as keys. */
 export function normalizePosition(
   position: Readonly<NodePositionMetadata> | LoosePosition,
 ): NodePositionMetadata {
-  const { x, y, h, inFrame, home, contacts, earlier } = position
+  const { x, y, h, w, inFrame, home, contacts, earlier } = position
   return {
     x,
     y,
     ...(h ? { h } : {}),
+    ...(w ? { w } : {}),
     ...(inFrame ? { inFrame } : {}),
     ...(home ? { home } : {}),
     ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
@@ -177,6 +181,7 @@ export function positionEquals(
     a?.x === b?.x &&
     a?.y === b?.y &&
     a?.h === b?.h &&
+    a?.w === b?.w &&
     a?.inFrame === b?.inFrame &&
     a?.home === b?.home &&
     a?.earlier?.x === b?.earlier?.x &&

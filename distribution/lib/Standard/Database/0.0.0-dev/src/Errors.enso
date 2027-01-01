@@ -243,6 +243,23 @@ type Table_Already_Exists
     to_display_text : Text
     to_display_text self = "Table " + self.table_name.pretty + " already exists in the database."
 
+type Time_Precision_Lost
+    ## ---
+       private: true
+       ---
+       Indicates that an upload cut off the digits of times that the database
+       does not keep.
+    Warning (columns : Vector Text)
+
+    ## ---
+       private: true
+       ---
+       Pretty print the warning.
+    to_display_text : Text
+    to_display_text self =
+        names = self.columns.map .pretty . join ", "
+        "The database keeps times to the microsecond, so the nanoseconds of some values were cut off in: " + names + "."
+
 type Unmatched_Rows
     ## ---
        private: true
