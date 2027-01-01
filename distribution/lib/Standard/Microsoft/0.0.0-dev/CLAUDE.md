@@ -30,6 +30,14 @@ files = root.list
 containers = Azure_Storage.blob_containers account="myaccount" cred=Azure_Credential.Default
 ```
 
+## SQL Server limits
+
+A table in SQL Server does not support `distinct`, `add_row_number`, `take`,
+`drop`, `get_row`, `text_cleanse`, or a column's `get`, `first_value` and
+`last_value`: call `.read` first. The reason for each is beside
+`is_feature_supported` in `src/Internal/SQLServer_Dialect.enso`. Text, rounding,
+regex and `is_in` operations are only partly translated.
+
 ## Layout
 
 - `src/SQLServer_Connection.enso` — connection type.
