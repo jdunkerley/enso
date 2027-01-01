@@ -509,18 +509,24 @@ function judge(nodes: PlacedNode[], from: Places, to: Places, moves: Places) {
 }
 type Verdict = ReturnType<typeof judge>
 
-/** A random graph with one to four nodes open, laid out in both ways. */
-function openGraph(random: SeededRandom, makeNodes = randomColumns) {
+/**
+ * Columns of 5 to 20 nodes; of up to 40 in the long run. The larger ones find no more in a short run, and
+ * cost three times as much. Fewer graphs than `RUNS` would make the comparison with today a matter of luck.
+ */
+const columns = (random: SeededRandom) =>
+  randomColumns(random, LONG_RUN ? undefined : random.int(5, 21))
+
+/** A random graph with one to four nodes open. `layOutToday` lays it out as today, which takes longer. */
+function openGraph(random: SeededRandom, makeNodes = columns) {
   const graph = new Graph(makeNodes(random))
-  let today = todaysNodes(graph.nodes)
+  const first = graph.nodes
   const ids = new Set<string>()
   const count = random.int(1, 5)
   while (ids.size < count) ids.add(`${random.int(0, graph.nodes.length)}`)
-  for (const id of ids) {
-    graph.open(id, randomContent(random))
-    today = resizeToday(today, id, graph.node(id).size)
-  }
-  return { graph, today, ids: [...ids] }
+  for (const id of ids) graph.open(id, randomContent(random))
+  const layOutToday = () =>
+    [...ids].reduce((today, id) => resizeToday(today, id, graph.node(id).size), todaysNodes(first))
+  return { graph, layOutToday }
 }
 
 type Choice = (nodes: PlacedNode[], pushed: Set<string>, random: SeededRandom) => PlacedNode[]
@@ -589,17 +595,18 @@ const ALLOWED = {
 }
 
 describe.each([
-  ['columns', randomColumns],
+  ['columns', columns],
   ['crowds', randomCrowd],
 ] as const)('random drops in %s do no more harm than today’s', (kind, makeNodes) => {
   test.each(Object.entries(DROPS))('%s', (name, { choose, far, jump }) => {
     const random = seededRandom(11)
     const verdicts: { derived: Verdict; today: Verdict }[] = []
     while (verdicts.length < RUNS) {
-      const { graph, today } = openGraph(random, makeNodes)
+      const { graph, layOutToday } = openGraph(random, makeNodes)
       const { places: from, pushes } = derivePushes(graph.nodes)
       const chosen = choose(graph.nodes, new Set(pushes.map((push) => push.of)), random)
       if (chosen.length === 0) continue
+      const today = layOutToday()
       const by = at(random.int(-far, far + 1), random.int(-far, far + 1))
       const movesFrom = (places: Places) =>
         new Map(
@@ -656,7 +663,7 @@ test('the result does not depend on the order in which the nodes are given', () 
   const graphs = [{ nodes: named, moves: new Map([['d', at(40, 290)]]), open: 'd' }]
   const random = seededRandom(31)
   while (graphs.length < 2 * RUNS) {
-    const { graph } = openGraph(random, graphs.length % 2 ? randomCrowd : randomColumns)
+    const { graph } = openGraph(random, graphs.length % 2 ? randomCrowd : columns)
     const { id } = one(graph.nodes, random)[0]!
     const { x, y } = graph.drawn.get(id)!
     const place = at(x + random.int(-100, 101), y + random.int(-100, 101))
