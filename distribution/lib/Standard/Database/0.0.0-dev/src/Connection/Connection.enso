@@ -629,6 +629,21 @@ make_schema_selector connection include_any:Boolean=False =
     any_entry = if include_any then [Option "any schema" "'*'"] else []
     Single_Choice values=(schemas_without_nothing.map t-> Option t t.pretty)+any_entry
 
+## The rows of a list of key columns that are of the table that its bare name
+   means. Without a schema, a database lists the keys of every table of that
+   name. If it is not certain which one is meant, there are no rows.
+private _rows_of_one_table connection rows =
+    table_of row = [row.at 3, row.at 2]
+    tables = rows.map table_of . distinct
+    # As DuckDB and PostgreSQL report them.
+    is_temporary table = table.at 0 == "temp" || (table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp"))
+    if tables.length <= 1 then rows else
+        # A temporary table hides the others.
+        own = if tables.any is_temporary then [] else
+            in_schema = tables.filter (t-> t.at 1 == connection.schema)
+            if in_schema.length <= 1 then in_schema else in_schema.filter (t-> t.at 0 == connection.database)
+        if own.length == 1 then rows.filter (row-> table_of row == own.first) else []
+
 ## ---
    private: true
    ---
@@ -710,18 +725,3 @@ get_tables_advanced jdbc_connection name_like:Text|Nothing database:Text|Nothing
         renamed = table.rename_columns name_dict case_sensitivity=..Insensitive error_on_missing_columns=False on_problems=..Ignore
         if all_fields then renamed else
             renamed.select_columns ["Database", "Schema", "Name", "Type", "Description"]
-
-## The rows of a list of key columns that are of the table that its bare name
-   means. Without a schema, a database lists the keys of every table of that
-   name. If it is not certain which one is meant, there are no rows.
-private _rows_of_one_table connection rows =
-    table_of row = [row.at 3, row.at 2]
-    tables = rows.map table_of . distinct
-    # As DuckDB and PostgreSQL report them.
-    is_temporary table = table.at 0 == "temp" || (table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp"))
-    if tables.length <= 1 then rows else
-        # A temporary table hides the others.
-        own = if tables.any is_temporary then [] else
-            in_schema = tables.filter (t-> t.at 1 == connection.schema)
-            if in_schema.length <= 1 then in_schema else in_schema.filter (t-> t.at 0 == connection.database)
-        if own.length == 1 then rows.filter (row-> table_of row == own.first) else []
