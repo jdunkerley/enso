@@ -1786,6 +1786,28 @@ public class EnsoParserTest {
     }
   }
 
+  @Test
+  public void asAfterFromIsAnError() {
+    for (var as : List.of("as B", "as", "as B as C")) {
+      var export = "from project.A " + as + " export C, D\nx = 1\n";
+      assertSyntaxError(
+          export,
+          compile(export),
+          as,
+          "Invalid Export: \"as\" not allowed after \"from\"; write \"export X.Z\", or"
+              + " \"export X.Z as Y\" to give Z another name");
+      for (var names : List.of("C, D", "all", "all hiding C")) {
+        var code = "from project.A " + as + " import " + names + "\nx = 1\n";
+        assertSyntaxError(
+            code,
+            compile(code),
+            as,
+            "Invalid Import: \"as\" not allowed after \"from\"; write \"from X import Z\", or"
+                + " \"import X.Z as Y\" to give Z another name");
+      }
+    }
+  }
+
   private static void assertSyntaxError(String code, Module ir, String at, String explanation) {
     var errors = new ArrayList<Syntax>();
     IR.preorder(

@@ -2099,6 +2099,9 @@ final class TreeToIr {
     } else if (t == null && whole != null) {
       // `.x`: the name before the dot is missing
       throw translateEntity(whole, UnexpectedExpression.INSTANCE);
+    } else if (t instanceof Tree.App app && app.getArg() instanceof Tree.Invalid invalid) {
+      // `from X as Y export Z`: the error is at `as Y`
+      throw translateEntity(invalid, UnexpectedExpression.INSTANCE);
     } else {
       throw translateEntity(t, "qualifiedNameSegment");
     }
