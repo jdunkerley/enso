@@ -8,6 +8,7 @@ import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import type { SelectedAssetInfo } from '$/providers/driveStore'
 import { useModals } from '$/providers/modals'
 import { useText } from '$/providers/text'
+import { fill } from '$/utils/testing/fill'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
@@ -156,7 +157,7 @@ describe('ManageLabelsModal', () => {
     const user = userEvent.setup()
     for (const name of ['gamma', 'delta']) {
       await user.clear(required(searchField()))
-      await user.type(required(searchField()), name)
+      await fill(user, required(searchField()), name)
       await user.click(
         required(buttonNamed(getText('manageLabelsModal.createLabelWithTitle', name))),
       )
@@ -177,11 +178,11 @@ describe('ManageLabelsModal', () => {
   test('the search filters the list, and offers to create a missing label', async () => {
     await openPopover()
     const user = userEvent.setup()
-    await user.type(required(searchField()), 'BET')
+    await fill(user, required(searchField()), 'BET')
     expect(labelButton('beta')).toBeDefined()
     expect(labelButton('alpha')).toBeUndefined()
     await user.clear(required(searchField()))
-    await user.type(required(searchField()), 'gamma')
+    await fill(user, required(searchField()), 'gamma')
     const create = required(buttonNamed(getText('manageLabelsModal.createLabelWithTitle', 'gamma')))
     expect(create.getAttribute('type')).toBe('button')
     await user.click(create)
@@ -198,7 +199,7 @@ describe('ManageLabelsModal', () => {
   test('"Next color" moves to the next colour, and the label is created in it', async () => {
     await openPopover()
     const user = userEvent.setup()
-    await user.type(required(searchField()), 'gamma')
+    await fill(user, required(searchField()), 'gamma')
     const swatch = required(
       document.querySelector<HTMLElement>(
         `button[aria-label="${getText('manageLabelsModal.nextColor')}"]`,
@@ -226,7 +227,8 @@ describe('ManageLabelsModal', () => {
     await openPopover()
     const user = userEvent.setup()
     await user.click(required(labelButton('beta')))
-    await user.type(required(searchField()), 'be{Enter}')
+    await fill(user, required(searchField()), 'be')
+    await user.keyboard('{Enter}')
     await flushPromises()
     expect(required(searchField()).value).toBe('be')
     expect(checkOf('beta')).toBe('M4 8.4L6.5 10.9L9.25 8.15L12 5.4')
@@ -245,14 +247,14 @@ describe('ManageLabelsModal', () => {
     expect(radios).toHaveLength(COLORS.length)
     // The least used colour is chosen at first.
     expect(required(radios[1]).checked).toBe(true)
-    await user.keyboard('alpha')
+    await user.paste('alpha')
     await user.click(required(form.querySelector<HTMLButtonElement>('button[type="submit"]')))
     await flushPromises()
     expect(form.textContent).toContain(getText('manageLabelsModal.labelAlreadyExists'))
     expect(createTag).not.toHaveBeenCalled()
 
     await user.clear(name)
-    await user.type(name, 'delta')
+    await fill(user, name, 'delta')
     await user.click(required(radios[5]))
     expect(required(required(radios[5]).closest('label')).hasAttribute('data-selected')).toBe(true)
     await user.click(required(form.querySelector<HTMLButtonElement>('button[type="submit"]')))

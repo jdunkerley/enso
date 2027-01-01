@@ -8,8 +8,10 @@ import java.lang.module.ModuleReference;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.List;
@@ -37,6 +39,37 @@ public final class File_Utils {
       deleteRecursively(path);
     } else {
       Files.delete(path);
+    }
+  }
+
+  /**
+   * Moves {@code target}, if it exists, to {@code backup} (replacing an older backup) and then
+   * {@code newFile} to {@code target}. If the second move fails, {@code target} is put back.
+   *
+   * <p>Both moves are in one Java call, so that an interrupt of the running Enso code, which is
+   * only delivered in Enso code, cannot come between them.
+   */
+  public static void replaceKeepingBackup(Path newFile, Path target, Path backup)
+      throws IOException {
+    boolean hasBackup;
+    try {
+      Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
+      hasBackup = true;
+    } catch (NoSuchFileException e) {
+      // Someone has removed it in the meantime: there is nothing to keep.
+      hasBackup = false;
+    }
+    try {
+      Files.move(newFile, target);
+    } catch (Throwable e) {
+      if (hasBackup) {
+        try {
+          Files.move(backup, target);
+        } catch (IOException suppressed) {
+          e.addSuppressed(suppressed);
+        }
+      }
+      throw e;
     }
   }
 

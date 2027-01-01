@@ -6,6 +6,7 @@ import Standard.Table.Internal.Problem_Builder.Problem_Builder
 
 from Standard.Database import all
 import Standard.Database.Internal.Internals_Access
+import Standard.Database.Connection.Connection.Connection
 from Standard.SQLite import all
 
 from Standard.AWS import Redshift_Details, AWS_Credential
@@ -153,9 +154,28 @@ add_distinct_specs suite_builder =
             result = distinct ((rows Nothing).sort "A" . select_columns ["B"])
             result.read . at "B" . to_vector . sort . should_equal ["x", "y"]
 
+## There is no Redshift server in CI. A query is built before the database sees
+   it, so a connection with the Redshift dialect over SQLite builds it.
+add_let_specs suite_builder =
+    suite_builder.group "[Redshift] Columns, without a server" group_builder->
+        sqlite = Database.connect SQLite.In_Memory
+        group_builder.teardown sqlite.close
+
+        ## Redshift has no nested `WITH`, so `let` calls back with the column
+           itself, as it does for a whole number rounded to negative places.
+        group_builder.specify "should give let the methods of a column" <|
+            sqlite.execute_update 'CREATE TABLE "numbers" ("x" INTEGER)'
+            sqlite.execute_update 'INSERT INTO "numbers" VALUES (7), (8)'
+            base = sqlite.base_connection
+            connection = Connection.new base.jdbc_connection Redshift_Dialect.redshift base.type_mapping base.entity_naming_properties
+            x = connection.query (..Table_Name "numbers") . at "x"
+            remainders = x.let "x" column-> column % 2
+            remainders.to_vector . sort . should_equal [0, 1]
+
 add_specs suite_builder =
     add_credentials_specs suite_builder
     add_distinct_specs suite_builder
+    add_let_specs suite_builder
 
     db_host_port = Environment.get "ENSO_REDSHIFT_URI"
     connection_details = if db_host_port.is_nothing then connect_via_json_config else
