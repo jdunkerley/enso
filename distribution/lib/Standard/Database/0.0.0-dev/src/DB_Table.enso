@@ -115,6 +115,9 @@ type DB_Table
              t2 = t1.filter 'A' (..Greater than=5)
              t2.read
        ```
+
+       Returns a Table
+
     limit self max_rows:Integer=1000 -> Table & DB_Table | Any =
         new_ctx = self.context.set_limit max_rows
         self.updated_context new_ctx
