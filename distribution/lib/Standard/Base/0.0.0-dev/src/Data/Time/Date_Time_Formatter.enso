@@ -186,7 +186,7 @@ type Date_Time_Formatter
        ### Omitting the day of the week will result in the first day of that week.
 
        ```
-             Date.parse (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW") "1978-W01" == (Date.new 1978 01 02)
+             Date.parse "1978-W01" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW") == (Date.new 1978 01 02)
        ```
     from_iso_week_date_pattern : Text -> Locale -> Date_Time_Formatter ! Date_Time_Format_Parse_Error
     from_iso_week_date_pattern pattern:Text locale:Locale=Locale.default =
@@ -219,7 +219,7 @@ type Date_Time_Formatter
             amended_formatter = case locale of
                 Nothing -> java_formatter
                 _ : Locale -> java_formatter.withLocale locale.java_locale
-            Date_Time_Formatter.Value (EnsoDateTimeFormatter.new amended_formatter Nothing FormatterKind.RAW_JAVA)
+            Date_Time_Formatter.Value (EnsoDateTimeFormatter.create amended_formatter Nothing FormatterKind.RAW_JAVA)
         _ : Text -> Illegal_Argument.handle_java_exception <|
             used_locale = if locale == Locale.default then Locale.us else locale
             java_locale = (used_locale.if_nothing Locale.us).java_locale

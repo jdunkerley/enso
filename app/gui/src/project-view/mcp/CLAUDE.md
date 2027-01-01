@@ -793,7 +793,8 @@ edit:
   already has: nothing changes and the engine reports nothing, so the call would
   otherwise wait the full 20 s), and `remove_nodes`' users of a removed node
   (from `db.nodeDependents`, the usages `deleteNodes` disconnects, read before
-  the deletion);
+  the deletion; an output that only names a removed node goes with it, so it is
+  not waited for);
 - none for `add_function`, `set_node_comment`, `set_documentation`,
   `set_visualization`, `move_nodes` and `arrange_nodes`: they change nothing the
   engine computes, and settle at once (`settled: true` in their results too, so

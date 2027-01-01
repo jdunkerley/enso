@@ -22,4 +22,5 @@
     - today -> Standard.Base.Data.Time.Date.Date
     - tomorrow -> Standard.Base.Data.Time.Date.Date
     - uuid _:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - weekday date:Standard.Base.Any.Any first_day:Standard.Base.Data.Time.Day_Of_Week.Day_Of_Week= -> Standard.Base.Any.Any
     - yesterday -> Standard.Base.Data.Time.Date.Date

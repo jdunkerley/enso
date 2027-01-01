@@ -109,6 +109,10 @@ do_fold_non_tail v =
     res
 
 add_specs suite_builder = suite_builder.group "Dataflow Warnings" group_builder->
+    group_builder.specify "should show the value a warning carries" <|
+        Warning.get_all (Warning.attach "text" 1) . first . to_display_text . should_equal "text"
+        Warning.get_all (Warning.attach (Wrap.Value 2) 1) . first . to_text . should_equal "(Wrap.Value 2)"
+
     group_builder.specify "should allow to attach multiple warnings and read them back" <|
         x = 1233
         y = Warning.attach "don't do this" x
