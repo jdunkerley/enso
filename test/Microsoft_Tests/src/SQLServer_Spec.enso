@@ -222,6 +222,41 @@ add_specs suite_builder =
                     result.should_fail_with SQL_Error
                     result.catch.to_display_text . should_contain "column 'k'"
 
+            suite_builder.group "[SQLServer] Column operations" group_builder->
+                ## The shared column specs are off until `Column_Operations` is claimed.
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                table columns =
+                    source = Table.new columns
+                    source.select_into_database_table connection (Name_Generator.random_name "columns") primary_key=Nothing temporary=True . sort "o"
+
+                group_builder.specify "should not cut a power of a whole number short" <|
+                    t = table [["o", [1]], ["i", [3]], ["e", [2.5]]]
+                    ((t.at "i") ^ (t.at "e")) . to_vector . first . should_equal 15.588457268119896 epsilon=0.000001
+
+                group_builder.specify "should join and trim long text" <|
+                    t = table [["o", [1, 2]], ["s", ["xax", "x"]], ["c", ["x", "x"]]]
+                    ((t.at "s") + (t.at "c")) . to_vector . should_equal ["xaxx", "xx"]
+                    t.at "s" . trim what=(t.at "c") . to_vector . should_equal ["a", ""]
+
+                group_builder.specify "should count whole years between dates" <|
+                    t = table [["o", [1]], ["d", [Date.new 2002 12 10]]]
+                    t.at "d" . date_diff (Date.new 2003 1 1) Date_Period.Year . to_vector . should_equal [0]
+
+                group_builder.specify "should round whole numbers to even at a negative place" <|
+                    t = table [["o", [1, 2]], ["x", [25, -25]]]
+                    t.at "x" . round -1 rounding_mode=..Bankers . to_vector . should_equal [20, -20]
+
+                group_builder.specify "should keep the decimals of a cast to Decimal" <|
+                    t = table [["o", [1]], ["f", [0.5]]]
+                    t.at "f" . cast Value_Type.Decimal . to_vector . should_equal [Decimal.new "0.5"]
+
+                group_builder.specify "should keep a missing value missing in is_in and is_nothing" <|
+                    t = table [["o", [1, 2, 3]], ["b", [True, Nothing, False]]]
+                    (t.at "b").not . is_in [True] . to_vector . should_equal [False, Nothing, True]
+                    ((t.at "o") + Nothing) . is_nothing . to_vector . should_equal [True, True, True]
+
             suite_builder.group "[SQLServer] JSON Support" group_builder->
                 json_connection = JSON_Table_Data.setup connection_builder
 

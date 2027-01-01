@@ -34,8 +34,11 @@ containers = Azure_Storage.blob_containers account="myaccount" cred=Azure_Creden
 
 A table in SQL Server does not support `text_cleanse`, or a column's `get`,
 `first_value` and `last_value`: call `.read` first. The reason for each is
-beside `is_feature_supported` in `src/Internal/SQLServer_Dialect.enso`. Text,
-rounding, regex and `is_in` operations are only partly translated.
+beside `is_feature_supported` in `src/Internal/SQLServer_Dialect.enso`. A
+column's `replace` takes a plain text and replaces every occurrence, ignoring
+case as the database's collation does; there is no regex. `sqrt` and the logs of
+zero or a negative number fail the query. `index_of` and `last_index_of` differ
+from the in-memory ones.
 
 A temporary table gets a name starting with `#`, so use the returned table's
 `name`, not the one asked for. A text column of a primary key is limited to 450
