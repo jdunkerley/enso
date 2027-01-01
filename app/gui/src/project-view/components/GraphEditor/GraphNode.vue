@@ -365,15 +365,20 @@ function ensureSelected() {
 const outputHovered = computed(() => graph.nodeOutputHovered.get(nodeId.value))
 
 // A resize drag is one undo step, the nodes it pushes included.
-let releaseUndoStep: (() => void) | undefined
-function setVisualizationResizing(resizing: boolean) {
-  releaseUndoStep?.()
-  releaseUndoStep = resizing ? module.value.undoManager.holdStep() : undefined
+function useResizeUndoStep() {
+  let release: (() => void) | undefined
+  function setResizing(resizing: boolean) {
+    release?.()
+    release = resizing ? module.value.undoManager.holdStep() : undefined
+  }
+  // A drag that never reports its end (the window loses focus, the node goes) must not hold the
+  // step open: every later edit would join it.
+  useEvent(window, 'blur', () => setResizing(false))
+  onUnmounted(() => setResizing(false))
+  return setResizing
 }
-// A drag that never reports its end (the window loses focus, the node goes) must not hold the
-// step open: every later edit would join it.
-useEvent(window, 'blur', () => setVisualizationResizing(false))
-onUnmounted(() => setVisualizationResizing(false))
+const setVisualizationResizing = useResizeUndoStep()
+const setHeightResizing = useResizeUndoStep()
 const {
   visualizationWidth,
   isVisualizationEnabled,
@@ -774,6 +779,7 @@ const resizeHandles = useResizeHandles({
   scale,
 })
 resizeHandles.onResizeHeight((value) => emit('update:height', value))
+resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === true))
 </script>
 
 <template>

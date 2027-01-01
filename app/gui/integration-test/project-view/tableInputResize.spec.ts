@@ -41,3 +41,30 @@ test('A new, empty table can be resized, and keeps the size when filled in', asy
   await expect(widget.locator('.ag-cell')).toHaveText(['0', 'Value', '', '1', '', ''])
   expect(await width()).toBeCloseTo(resized, 0)
 })
+
+test('A drag of the height handle is one undo step, also with a pause in it', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = await actions.createTableNode(page)
+  await expect(node.locator('.ag-cell').first()).toBeVisible()
+  const height = async () => (await node.boundingBox())!.height
+  const before = await height()
+
+  // `click` puts the pointer on the handle and selects the node.
+  await node.click({ position: { x: 5, y: 5 } })
+  const handle = (await node.getByTestId('resize-handle-bottom').boundingBox())!
+  const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + 50, { steps: 5 })
+  // Longer than the undo manager joins changes for by itself.
+  await page.waitForTimeout(700)
+  await page.mouse.move(x, y + 100, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(height).toBeCloseTo(before + 100, 0)
+
+  await page.getByTestId('action:graph.undo').click()
+  await expect.poll(height).toBeCloseTo(before, 0)
+})
