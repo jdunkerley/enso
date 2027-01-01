@@ -1300,7 +1300,7 @@ Text.repeat self count:Integer=1 =
          "Hello World!".take (5.up_to 12) == " World!"
          "Hello World!".take (6.up_to 12 . with_step 2) == "Wrd"
          "Hello World!".take (..Every 2 first=6) == "Wrd"
-         "Hello World!".take (..Every 3) == "Hl Wl"
+         "Hello World!".take (..Every 3) == "HlWl"
          "Hello World!".take (..By_Index 0) == "H"
          "Hello World!".take (..By_Index [1, 0, 0, 6, 0]) == "eHHWH"
          "Hello World!".take (..By_Index [0.up_to 3, 6, 6.up_to 12 . with_step 2]) == "HelWWrd"
