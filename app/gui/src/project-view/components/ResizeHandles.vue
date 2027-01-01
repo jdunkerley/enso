@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { usePointer } from '@/composables/events'
+import { useEvent, usePointer } from '@/composables/events'
 import type { BoundsSet } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { onBeforeUnmount } from 'vue'
@@ -52,6 +52,10 @@ const handler = {
   bottomLeft: pointers.bottomLeft.events,
   bottomRight: pointers.bottomRight.events,
 }
+
+// When the window loses focus, the release of the button may never be reported. So the drag ends
+// there, as if the button were released: what moves after that is no part of it.
+useEvent(window, 'blur', () => Object.values(pointers).forEach((pointer) => pointer.finish()))
 
 // A handle removed mid-drag gets neither `pointerup` nor `pointercancel`: report the end here, so
 // that a listener holding something for the drag's duration releases it.

@@ -326,6 +326,76 @@ class RuntimeStdlibTest
     context.consumeOut shouldEqual List("Hello World!")
   }
 
+  it should "send an error for the node of a list with an error in it" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+
+    val nodes = Seq(
+      "literal"        -> "[1, failing, 3]",
+      "map"            -> "[1, 2, 3].map (fail_at 2)",
+      "map_with_index" -> "[1, 2, 3].map_with_index (_-> x-> fail_at 2 x)",
+      "Vector.new"     -> "Vector.new 3 (fail_at 1)",
+      "zip"            -> "[1, 2, 3].zip [1, 2, 3] (x-> _-> fail_at 2 x)",
+      "Vector.build"   -> "Vector.build (b-> [1, 2, 3].each (x-> b.append (fail_at 2 x)))"
+    )
+    val metadata = new Metadata
+    val code     = new StringBuilder
+    code ++= "from Standard.Base import all\n\n"
+    code ++= "fail_at n x = if x == n then Error.throw \"failed\" else x\n\n"
+    code ++= "main =\n    failing = fail_at 1 1\n"
+    val ids = nodes.zipWithIndex.map { case ((name, expression), i) =>
+      code ++= s"    node_$i = "
+      val id = metadata.addItem(code.length, expression.length)
+      code ++= s"$expression\n"
+      name -> id
+    }
+    code ++= "    IO.println \"done\"\n"
+    val contents = metadata.appendToCode(code.toString)
+    val mainFile = context.writeMain(contents)
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, "Main", "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    val responses = context.receiveAllUntil(
+      Seq(_ == context.executionComplete(contextId)),
+      timeout = 180
+    )
+    val payloads = responses
+      .collect {
+        case Api.Response(None, Api.ExpressionUpdates(`contextId`, updates)) =>
+          updates.toSeq.map(update => update.expressionId -> update.payload)
+      }
+      .flatten
+      .toMap
+    for ((name, id) <- ids) withClue(s"$name: ") {
+      payloads.get(id) should matchPattern {
+        case Some(Api.ExpressionUpdate.Payload.DataflowError(_)) =>
+      }
+    }
+    context.consumeOut should contain("done")
+  }
+
 }
 
 object RuntimeStdlibTest {

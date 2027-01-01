@@ -158,6 +158,13 @@ public final class InferredBuilder implements Builder {
           new RetypeInfo(LocalDate.class, DateTimeType.INSTANCE));
 
   private void retypeAndAppend(Object o) {
+    if (currentBuilder instanceof BigDecimalBuilder decimals && NumericConverter.isFloatLike(o)) {
+      currentBuilder =
+          InferredDoubleBuilder.retypeFromBigDecimalBuilder(decimals, problemAggregator);
+      currentBuilder.append(o);
+      return;
+    }
+
     for (RetypeInfo info : retypePairs) {
       if (info.clazz.isInstance(o) && currentBuilder.canRetypeTo(info.type)) {
         var newBuilder = currentBuilder.retypeTo(info.type);

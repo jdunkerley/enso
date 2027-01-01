@@ -1,5 +1,11 @@
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test } from 'integration-test/base'
+import {
+  restoreMockMainFile,
+  setMockMainFile,
+  setMockNodeStates,
+} from 'integration-test/mock/lsHandler'
+import { mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
 import { edgesToNodeWithBinding, graphNodeByBinding, outputPortCoordinates } from './locate'
 
@@ -152,4 +158,55 @@ test('Edge drop prevents further handling of event', async ({ editorPage, page }
   await page.mouse.click(outputPort.x, outputPort.y - 25)
   await expect(page.getByTestId('mouse-edited-edge')).toBeAttached({ attached: false })
   await expect(locate.componentBrowser(page)).toExist()
+})
+
+test.describe('Disconnecting an argument', () => {
+  test.use({
+    setupApi: {
+      local: () => {
+        setMockMainFile(`from Standard.Base import all
+
+main =
+    src = 'a.csv'
+    named = Data.read path=src Auto_Detect
+`)
+        setMockNodeStates([
+          { binding: 'src', position: { x: -16, y: 0 } },
+          { binding: 'named', position: { x: 100, y: 200 } },
+        ])
+      },
+    },
+  })
+  test.afterEach(restoreMockMainFile)
+
+  test('leaves the others to the parameters they were for', async ({ editorPage, page }) => {
+    await editorPage
+    const node = graphNodeByBinding(page, 'named')
+    await mockMethodCallInfo(page, 'named', {
+      methodPointer: {
+        module: 'Standard.Base.Data',
+        definedOnType: 'Standard.Base.Data',
+        name: 'read',
+      },
+      notAppliedArguments: [2],
+    })
+    await expect(node.locator('.WidgetArgumentName').first()).toContainText('path')
+    const edge = page.locator(
+      `.GraphEdge[data-target-node-id="${await node.getAttribute('data-node-id')}"] .edge.io`,
+    )
+    const middle = await edge.evaluate((element) => {
+      const path = element as unknown as SVGPathElement
+      const { x, y } = path
+        .getPointAtLength(path.getTotalLength() / 2)
+        .matrixTransform(path.getScreenCTM()!)
+      return { x, y }
+    })
+    await page.mouse.click(middle.x, middle.y, { button: 'right' })
+    await page.getByTestId('contextMenu').getByText('Delete Selected Connection').click()
+    await expect(edge).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+`')
+    await expect(page.locator('.CodeEditor')).toBeVisible()
+    const code = await page.evaluate(() => (window as any).__codeEditorApi.textContent())
+    expect(code).toContain('named = Data.read format=Auto_Detect\n')
+  })
 })

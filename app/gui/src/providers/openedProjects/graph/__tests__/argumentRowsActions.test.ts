@@ -5,6 +5,7 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
+import type { Identifier } from '@/util/qualifiedName'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
@@ -159,7 +160,7 @@ test('a nested call keeps its state when an argument is written into it', async 
         Ast.App.new(
           edit,
           call as Ast.Owned<Ast.MutableExpression>,
-          'on',
+          'on' as Identifier,
           Ast.parseExpression('1', edit)!,
         ),
       )

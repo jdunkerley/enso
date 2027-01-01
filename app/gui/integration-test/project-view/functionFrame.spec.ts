@@ -229,7 +229,7 @@ test.describe('Function frames', () => {
     // The return chip is dimmed with the rest.
     await expect(frameReturn(frame(page))).toHaveCSS('opacity', '0.55')
     // Its body nodes show no value from an earlier run.
-    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    await expect(bodyNodes(page).first()).toHaveAttribute('data-no-values')
   })
 
   /** The lambda the open frame asks the engine about. */
@@ -249,7 +249,7 @@ test.describe('Function frames', () => {
     setMockCallSampleStatus(await sampledLambda(), 'notEvaluated')
     await expect(frameNotRunLabel(frame(page))).toHaveText('not run')
     await expect(frameStepper(frame(page))).toHaveCount(0)
-    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    await expect(bodyNodes(page).first()).toHaveAttribute('data-no-values')
     // The next run evaluates it: the stepper is back.
     setMockCallSampleStatus(await sampledLambda(), undefined)
     await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
@@ -268,7 +268,7 @@ test.describe('Function frames', () => {
     await expect(frameStepper(frame(page))).toHaveCount(0)
     // The frame stays open, with its body shown without values.
     await expect(bodyNodes(page)).toHaveCount(2)
-    await expect(bodyNodes(page).first()).toHaveClass(/frameNoValues/)
+    await expect(bodyNodes(page).first()).toHaveAttribute('data-no-values')
     // Like `not run`: no background of its own, inside the frame at the right.
     expect(await label.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
       'rgba(0, 0, 0, 0)',
@@ -302,8 +302,8 @@ test.describe('Function frames', () => {
     await expect(body.nth(0).locator('.GraphNodeMessage')).toContainText(
       'Type error in the sampled call',
     )
-    await expect(body.nth(1)).not.toHaveClass(/pending/)
-    await expect(body.nth(0)).not.toHaveClass(/frameNoValues/)
+    await expect(body.nth(1)).not.toHaveAttribute('data-pending')
+    await expect(body.nth(0)).not.toHaveAttribute('data-no-values')
     // A step is answered with a new snapshot: the same values, for the next call.
     await frameStepper(frame(page)).getByRole('button', { name: 'Next call' }).click()
     await expect(frameStepper(frame(page))).toContainText('call 2 of 3')
@@ -486,10 +486,10 @@ test.describe('Function frames', () => {
       [{ expression: { binding: 'result', expr: 'item * rate' }, update: {} }],
       [{ expression: { binding: 'result', expr: 'gross.round' }, reason: 'notExecuted' }],
     )
-    await expect(body.nth(0)).not.toHaveClass(/pending/)
-    await expect(body.nth(1)).toHaveClass(/pending/)
+    await expect(body.nth(0)).not.toHaveAttribute('data-pending')
+    await expect(body.nth(1)).toHaveAttribute('data-pending')
     // Not hidden like the body of a lambda that did not run: its siblings' values show.
-    await expect(body.nth(1)).not.toHaveClass(/frameNoValues/)
+    await expect(body.nth(1)).not.toHaveAttribute('data-no-values')
   })
 
   test('a frame whose body never ran is as tall as its content, though a body visualization is shown', async ({
@@ -541,7 +541,7 @@ test.describe('Function frames', () => {
     await expect(frameStepper(frame(page))).toHaveCount(0)
     // No sample will come: the body nodes show what the engine sends, not a pending state.
     for (const node of await bodyNodes(page).all())
-      await expect(node).not.toHaveClass(/frameNoValues/)
+      await expect(node).not.toHaveAttribute('data-no-values')
   })
 
   test('the failed calls are counted in a chip beside the stepper, clear of it', async ({

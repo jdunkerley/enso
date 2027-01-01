@@ -113,6 +113,8 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'Read the graph of the open project: the method source, the module imports, and ' +
         'its nodes (with their ids, names, expressions, types, evaluation state, any panic ' +
         'message and, unless `previews` is false, a short preview of their current value). ' +
+        'A value with warnings has `warnings`, how many; `warnings_truncated: true` means ' +
+        'the limit of 100 warnings is reached, so there may be more. ' +
         'There is no separate edge list: a node uses another by its name, so read the ' +
         'connections from each node `code` and from `source`. When previews run out of ' +
         'time or space, `previews_skipped` counts the nodes left without one: a long graph ' +
@@ -135,7 +137,8 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
       description:
         'Read one node of the open graph by `node_id` (from `get_graph`): its name, full ' +
         'expression, kind, type, documentation comment and evaluation state (with the ' +
-        'message of a panic and the number of warnings), a longer preview of its current ' +
+        'message of a panic and the number of warnings, with `warnings_truncated: true` ' +
+        'when there may be more), a longer preview of its current ' +
         'value, and the text of its error when it evaluated to one. Use it when ' +
         '`get_graph` is too brief.',
       inputSchema: { node_id: z.string().max(NAME_CHARS) },
@@ -232,8 +235,10 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'left out) has `id`, `name`, `state` (`panic`, `error` or `warning`) and `message`. ' +
         'For an error or a panic `origin` is false when a node this one takes input from has ' +
         'the same message, true otherwise: fix the `origin: true` nodes first, the rest ' +
-        'usually clear by themselves. A warning node has `warnings`, how many there are; its ' +
-        '`message` is the text of the first (null when the engine did not send it), and the ' +
+        'usually clear by themselves. A warning node has `warnings`, how many there are ' +
+        '(`warnings_truncated: true` when the limit of 100 warnings is reached: there may be ' +
+        'more); its `message` is the text of the first (of a later one, or the type of the ' +
+        'first, when it has no text; null when the engine did not send it), and the ' +
         'rest are in its `Warnings` visualization (`get_visualization` with that name). The ' +
         'text of an error loads on first look and is waited for at most 5 seconds: a node ' +
         'whose text did not arrive has `message: null`, and `messages_pending` counts them; ' +

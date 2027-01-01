@@ -7,22 +7,26 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.instrumentation.EventBinding;
+import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.interop.InteropException;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.TruffleObject;
+import com.oracle.truffle.api.nodes.RootNode;
+import com.oracle.truffle.api.source.SourceSection;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.enso.common.MethodNames;
 import org.enso.interpreter.runtime.control.ThreadInterruptedException;
@@ -193,6 +197,87 @@ public class IdExecutionTimeTest {
         Thread.sleep(20);
       }
       assertNull("Nothing holds the callbacks of an interrupted run", ref.get());
+    }
+  }
+
+  // Truffle prepares the root nodes of every language for the tags an instrument asks for, and
+  // those
+  // of Python throw for a tag that Python does not provide: a node that called Python failed.
+  @Test
+  public void rootNodesOfOtherLanguagesAreAskedForStandardTagsOnly() throws Exception {
+    var program =
+        new Program(
+            """
+            run tick n =
+                result = tick n
+                result
+            """,
+            "tick n");
+    var foreign = new ForeignRoot();
+    var clock = new Clock();
+    ProxyExecutable tick =
+        (args) -> {
+          foreign.getCallTarget().call();
+          return clock.advance(args[0].asLong());
+        };
+
+    var callbacks = new TimeCallbacks(program.id);
+    // the root node is first seen in the first run, and there already in the second
+    for (var i = 0; i < 2; i++) {
+      var binding = program.bind(callbacks, clock);
+      try {
+        program.run.execute(tick, 5);
+      } finally {
+        binding.dispose();
+      }
+    }
+    assertEquals(List.of(5L, 5L), callbacks.times);
+
+    var counters = new IdExecutionService.Counters(new int[0], new int[0], null);
+    var session =
+        program.service.openSamplingSession(
+            program.module, program.function.getCallTarget(), clock, List.of(), counters);
+    try {
+      assertTrue(session.start(callbacks));
+      program.run.execute(tick, 5);
+      session.stop();
+    } finally {
+      session.close();
+    }
+    assertEquals(List.of(5L, 5L, 5L), callbacks.times);
+    assertTrue("The root node was prepared", foreign.asked.contains(StandardTags.CallTag.class));
+  }
+
+  /** As the root nodes of Python, it refuses a tag that its language does not provide. */
+  private static final class ForeignRoot extends RootNode {
+    final Set<Class<?>> asked = new HashSet<>();
+    private final SourceSection section =
+        com.oracle.truffle.api.source.Source.newBuilder("foreign", "42", "foreign")
+            .build()
+            .createSection(1);
+
+    ForeignRoot() {
+      super(ctxRule.ensoContext().getLanguage());
+    }
+
+    @Override
+    public Object execute(VirtualFrame frame) {
+      return 42L;
+    }
+
+    @Override
+    public SourceSection getSourceSection() {
+      return section;
+    }
+
+    @Override
+    protected void prepareForInstrumentation(Set<Class<?>> tags) {
+      for (var tag : tags) {
+        if (tag.getEnclosingClass() != StandardTags.class) {
+          throw new IllegalArgumentException("Invalid tag specified: " + tag.getName());
+        }
+      }
+      asked.addAll(tags);
     }
   }
 
@@ -368,9 +453,5 @@ public class IdExecutionTimeTest {
       entered.countDown();
       return null;
     }
-
-    @Override
-    public void updateLocalExecutionEnvironment(
-        UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onSuccess) {}
   }
 }

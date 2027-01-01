@@ -1,6 +1,7 @@
 package org.enso.interpreter.test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -31,6 +32,7 @@ public class PolyglotErrorTest {
     var code =
         """
         import Standard.Base.Panic.Panic
+        import Standard.Base.Data.Array_Proxy.Array_Proxy
         import Standard.Base.Data.Text.Text
         from Standard.Base.Error import all
         import Standard.Base.Errors.Illegal_State.Illegal_State
@@ -73,7 +75,8 @@ public class PolyglotErrorTest {
             4 -> panic4
             5 -> panic5
             6 -> panic6
-            _ -> panic7
+            7 -> panic7
+            _ -> panic8
 
         panic1 = PolyglotErrorTest.bar (TypeCa.Ca 'x')
 
@@ -95,6 +98,14 @@ public class PolyglotErrorTest {
             t = j + d
             v = [j, d, t]
             v
+        panic8 =
+            j = Error.throw 1
+            d = Error.throw 2
+            t = j + d
+            Array_Proxy.new 3 i-> case i of
+                0 -> j
+                1 -> d
+                2 -> t
         """;
     var src = Source.newBuilder("enso", code, "test.enso").build();
     var module = ctx.eval(src);
@@ -158,6 +169,15 @@ public class PolyglotErrorTest {
   @Test
   public void panic7() {
     var r = panic.execute(7);
+    assertTrue("A list with errors in it is an error: " + r, r.isException());
+    assertFalse("It is no array: " + r, r.hasArrayElements());
+    assertEquals("The first error, with its index", "(Error: (Map_Error.Error 0 1))", r.toString());
+  }
+
+  /** An array that computes its items, unlike a list, can hold errors. */
+  @Test
+  public void panic8() {
+    var r = panic.execute(8);
     assertTrue("Got array back: " + r, r.hasArrayElements());
     assertEquals("Got three elements", 3, r.getArraySize());
     assertTrue("Error 1 at 0th" + r, r.getArrayElement(0).isException());

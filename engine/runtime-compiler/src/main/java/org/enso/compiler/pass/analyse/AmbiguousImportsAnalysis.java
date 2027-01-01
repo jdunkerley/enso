@@ -281,29 +281,16 @@ public final class AmbiguousImportsAnalysis implements MiniPassFactory {
     }
 
     /**
-     * {@link org.enso.compiler.data.BindingsMap.ResolvedModuleMethod} and {@link
-     * org.enso.compiler.data.BindingsMap.ResolvedExtensionMethod} are allowed to clash - they are
-     * allowed to have the same fully qualified name, and no "duplicate import" warning should be
-     * generated for them.
+     * The fully qualified name of a method has the module and the name of the method, but not the
+     * type it is defined on. So two different methods can have the same one, such as {@code
+     * Vector.to_table} and {@code Range.to_table} of one module, or an extension method and a
+     * module method. Those do not clash, and no "duplicate import" warning is generated for them.
+     * It is for the same method that is imported twice.
      */
     private static boolean areResolvedNamesAllowedToClash(ResolvedName name1, ResolvedName name2) {
-      if (name1 instanceof BindingsMap.ResolvedExtensionMethod
-          && name2 instanceof BindingsMap.ResolvedExtensionMethod) {
-        throw new AssertionError("Two extension methods with the same name should not be allowed.");
-      }
-      if (name1 instanceof BindingsMap.ResolvedModuleMethod
-          && name2 instanceof BindingsMap.ResolvedModuleMethod) {
-        throw new AssertionError("Two module methods with the same name should not be allowed.");
-      }
-      if (name1 instanceof BindingsMap.ResolvedExtensionMethod
-          && name2 instanceof BindingsMap.ResolvedModuleMethod) {
-        return true;
-      }
-      if (name1 instanceof BindingsMap.ResolvedModuleMethod
-          && name2 instanceof BindingsMap.ResolvedExtensionMethod) {
-        return true;
-      }
-      return false;
+      return name1 instanceof BindingsMap.ResolvedMethod
+          && name2 instanceof BindingsMap.ResolvedMethod
+          && !name1.toAbstract().equals(name2.toAbstract());
     }
 
     private List<ImportTarget> getImportTargets(Import imp) {
