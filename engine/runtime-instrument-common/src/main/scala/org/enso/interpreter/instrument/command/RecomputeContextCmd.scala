@@ -29,6 +29,9 @@ class RecomputeContextCmd(
   private val interruptsBefore = InterruptContextCmd.arrivedSoFar
 
   /** @inheritdoc */
+  override def followsEdits: Boolean = true
+
+  /** @inheritdoc */
   override def executeAsynchronously(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext

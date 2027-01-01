@@ -25,18 +25,27 @@ class OpenFileCmd(
       request.path,
       this.getClass,
       () =>
-        ctx.executionService.hasModuleSources(request.path, request.contents)
+        ctx.executionService
+          .hasModuleSources(request.path, request.contents) &&
+        ctx.locking.withPendingEditsLock(
+          this.getClass,
+          () => ctx.state.pendingEdits.peek(request.path).isEmpty
+        )
     )
     if (hasText) {
       respond()
     } else {
-      ctx.locking.withReadCompilationLock(
+      ctx.locking.withReadCompilationLockAheadOfWaiting(
         this.getClass,
         () =>
           ctx.locking.withFileLock(
             request.path,
             this.getClass,
             () => {
+              ctx.locking.withPendingEditsLock(
+                this.getClass,
+                () => ReplacedText.dropEdits(request.path)
+              )
               ctx.executionService.setModuleSources(
                 request.path,
                 request.contents

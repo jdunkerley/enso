@@ -118,6 +118,8 @@ export interface NodeSummary {
   state: 'value' | 'error' | 'panic' | 'pending' | 'unknown'
   message?: string
   warnings?: number
+  /** The count stops at the engine's limit of warnings, which is reached: there may be more. */
+  warnings_truncated?: true
   comment?: string
   preview?: string
   /** With `layout`: the node's stored position, its top-left. */
@@ -143,6 +145,7 @@ export function summarizeNode(deps: GraphToolDeps, id: NodeId, node: Node): Node
       summary.state = 'value'
       if (payload.warnings != null && payload.warnings.count > 0) {
         summary.warnings = payload.warnings.count
+        if (payload.warnings.reachedMaxCount) summary.warnings_truncated = true
       }
       break
     case 'DataflowError':
