@@ -134,13 +134,13 @@ test('a name given to an indented block is a value, and a function is not', () =
   expect(splitExample('double x =\n    x * 2').value).toBeUndefined()
 })
 
-test('a module imports what pasting the example would, and returns its value and claims', () => {
+test('a module imports what pasting the example would, and reports its value and claims', () => {
   const model = modelOf(DOC)
   const [example] = libraryExamples(model)
   const module = exampleModule(example!, publicTypeNames(model))
   expect(module).toContain(`import ${DATE}.Date\n`)
   expect(module).toContain(
-    'run_example =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    [later, later]\n',
+    'run_example docs_report =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    docs_report later\n    docs_report later\n',
   )
 })
 
@@ -150,7 +150,7 @@ test('the project compiles every example and runs those asked for', () => {
   expect([...files.keys()]).toEqual(['Docs_Example_0.enso', 'Docs_Example_1.enso', 'Main.enso'])
   expect(files.get('Main.enso')).toContain('import project.Docs_Example_0\n')
   expect(files.get('Main.enso')).toContain(
-    'main =\n    docs_check_run 1 True Docs_Example_1.run_example\n',
+    'main =\n    docs_check_run 1 Docs_Example_1.run_example\n',
   )
 })
 

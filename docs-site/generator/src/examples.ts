@@ -231,12 +231,9 @@ docs_check_value value =
     (docs_check_forms value).each form->
         IO.println (form.replace '\\\\' '\\\\\\\\' . replace '\\n' '\\\\n' . replace '\\r' '')
 
-docs_check_values values =
-    if values.is_error then docs_check_value values else values.each docs_check_value
-
-docs_check_run index many ~action =
+docs_check_run index run_example =
     IO.println "${START_MARKER} "+index.to_text
-    Panic.catch Any (if many then docs_check_values action else docs_check_value action) caught->
+    Panic.catch Any (run_example (value-> docs_check_value value)) caught->
         IO.println "${PANIC_MARKER} "+(caught.payload.to_display_text.replace '\\n' ' ')
     IO.println "${END_MARKER}"
 `
@@ -283,23 +280,23 @@ export function publicTypeNames(
 
 const indent = (line: string) => (line ? '    ' + line : '')
 
-/** The module that holds one example, in a method `run_example`. */
+/** The module that holds one example, in a method `run_example` that reports its values. */
 export function exampleModule(
   example: Example,
   publicTypes: ReadonlyMap<string, string> = new Map(),
 ): string {
   const usesTable = example.library === 'Standard.Table' || /\b(Table|Column)\b/.test(example.code)
-  const claimed = example.claims.map((claim) => claim.name)
-  const value = example.value ?? 'Nothing'
-  const returned = claimed.length ? `[${[value, ...claimed].join(', ')}]` : value
+  // Its value and then each claimed one, handed over one at a time: a list that holds an error is
+  // that error.
+  const values = [example.value ?? 'Nothing', ...example.claims.map((claim) => claim.name)]
   return [
     'from Standard.Base import all',
     ...(usesTable ? ['from Standard.Table import all'] : []),
     ...new Set([...pastedImports(example, publicTypes), ...example.imports]),
     '',
     ...example.definitions,
-    'run_example =',
-    ...[...example.body, returned].map(indent),
+    'run_example docs_report =',
+    ...[...example.body, ...values.map((value) => `docs_report ${value}`)].map(indent),
     '',
   ].join('\n')
 }
@@ -323,10 +320,7 @@ export function generateProject(
   ]
   for (const [i, example] of examples)
     files.set(`${moduleName(i)}.enso`, exampleModule(example, publicTypes))
-  for (const i of run) {
-    const many = examples.get(i)!.claims.length > 0
-    main.push(`    docs_check_run ${i} ${many ? 'True' : 'False'} ${moduleName(i)}.run_example`)
-  }
+  for (const i of run) main.push(`    docs_check_run ${i} ${moduleName(i)}.run_example`)
   if (!run.length) main.push('    Nothing')
   files.set('Main.enso', main.join('\n') + '\n')
   return { files }
