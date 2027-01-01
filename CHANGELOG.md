@@ -650,8 +650,6 @@
 
 #### Enso Standard Library
 
-- [A table in memory has `limit`, as a database table does, so a workflow with
-  it runs on both.][1322]
 - [`add_group_number ..Equal_Count` makes the number of groups you ask for in
   memory too, their sizes differing by at most one, the larger first, as
   databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
@@ -694,6 +692,8 @@
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
+- [A table in memory has `limit`, as a database table does, so a workflow with
+  it runs on both.][1322]
 - [Date columns have more functions: `quarter`, `week_of_year` and
   `year_of_week` (ISO weeks), conversions to and from Unix time and Excel's date
   numbers, `time_of_day` of a `Date_Time` column, and `work_days_until` and
@@ -824,7 +824,6 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[1322]: https://github.com/jdunkerley/enso/pull/1322
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1314]: https://github.com/jdunkerley/enso/pull/1314
@@ -839,6 +838,7 @@
 [1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
+[1322]: https://github.com/jdunkerley/enso/pull/1322
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
