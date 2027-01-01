@@ -17,6 +17,58 @@ add_specs suite_builder =
             t2 = t1.parse type=Value_Type.Integer
             t2.at "ints" . to_vector . should_equal [0, 0, 0, 1, -1, 1, 0, 10, 12345, Nothing]
 
+        group_builder.specify "should read the negative numbers of each column by themselves" <|
+            t1 = Table.new [["minus", ["-7", "2"]], ["brackets", ["(5)", "3"]]]
+            check t2 =
+                Problems.assume_no_problems t2
+                t2.at "minus" . to_vector . should_equal [-7, 2]
+                t2.at "brackets" . to_vector . should_equal [-5, 3]
+            check (t1.parse type=Value_Type.Integer)
+            check (t1.parse type=Value_Type.Float)
+            check t1.parse
+
+        group_builder.specify "should read the smallest 64-bit Integer" <|
+            smallest = -9223372036854775808
+            t1 = Table.new [["x", ["-9223372036854775808", "-9,223,372,036,854,775,808", "(9223372036854775808)", "9223372036854775807", "9223372036854775808", "-9223372036854775809"]]]
+            t2 = t1.parse type=Value_Type.Integer
+            t2.at "x" . to_vector . should_equal [smallest, smallest, smallest, 9223372036854775807, Nothing, Nothing]
+            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Integer 2 ['9223372036854775808', '-9223372036854775809']) t2
+
+            t3 = Table.new [["x", ["-9223372036854775808", "1"]]] . parse
+            t3.at "x" . to_vector . should_equal [smallest, 1]
+
+        group_builder.specify "should read a whole number beyond 64 bits as a Float" <|
+            t1 = Table.new [["x", ["99999999999999999999", "-9223372036854775809", "18,446,744,073,709,551,616", "(9223372036854775808)", "$100000000000000000000", "1"]]]
+            t2 = t1.parse type=Value_Type.Float
+            Problems.assume_no_problems t2
+            t2.at "x" . value_type . should_equal Value_Type.Float
+            t2.at "x" . to_vector . should_equal [10^20, -(2^63), 2^64, -(2^63), 10^20, 1]
+
+            # `Auto` leaves them as text: digits that long are more often identifiers than amounts.
+            t3 = Table.new [["x", ["99999999999999999999", "1"]]] . parse
+            t3.at "x" . to_vector . should_equal ["99999999999999999999", "1"]
+
+        group_builder.specify "should read the typographic minus sign as a minus" <|
+            t1 = Table.new [["x", ['\u{2212}5', '\u{2212}1,234', '2']]]
+            check t2 =
+                Problems.assume_no_problems t2
+                t2.at "x" . to_vector . should_equal [-5, -1234, 2]
+            check (t1.parse type=Value_Type.Integer)
+            check (t1.parse type=Value_Type.Float)
+            check t1.parse
+
+        group_builder.specify "should not move a day that its month does not have" <|
+            t1 = Table.new [["x", ["2023-02-29 10:11:12", "2024-02-29 10:11:12", "2023-04-31 00:00:00", "2023-04-30 00:00:00"]]]
+            t2 = t1.parse type=Value_Type.Date_Time
+            t2.at "x" . to_vector . should_equal [Nothing, Date_Time.new 2024 2 29 10 11 12, Nothing, Date_Time.new 2023 4 30]
+            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Date_Time 2 ['2023-02-29 10:11:12', '2023-04-31 00:00:00']) t2
+            t1.parse . at "x" . value_type . is_text . should_be_true
+
+            t3 = Table.new [["x", ["29/02/2023", "29/02/2024", "31/04/2023"]]]
+            t4 = t3.parse type=Value_Type.Date format="dd/MM/yyyy"
+            t4.at "x" . to_vector . should_equal [Nothing, Date.new 2024 2 29, Nothing]
+            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Date 2 ['29/02/2023', '31/04/2023']) t4
+
         group_builder.specify "should correctly parse decimals" <|
             t1 = Table.new [["ints", ["0", "+0", "-0", "+1", "-1", "1", "12345", Nothing]]]
             t2 = t1.parse type=Value_Type.Float

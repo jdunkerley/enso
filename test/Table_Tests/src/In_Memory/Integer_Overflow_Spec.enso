@@ -201,6 +201,13 @@ add_specs suite_builder =
 
             (x%2).value_type . should_equal (Value_Type.Integer Bits.Bits_64)
 
+    suite_builder.group "[In-Memory] Casting a Float to an Integer" group_builder->
+        group_builder.specify "gives no value for a Float of 2^63, one past the largest Integer" <|
+            c = Column.from_vector "X" [9223372036854775808.0, -9223372036854775808.0, 1.5]
+            r = c.cast Value_Type.Integer
+            r.to_vector . should_equal [Nothing, Java_Long.MIN_VALUE, 1]
+            Problems.expect_only_warning Conversion_Failure r
+
     suite_builder.group "[In-Memory] Handling of Big Integer values" group_builder->
         group_builder.specify "will create a BigInteger column if some values do not fit in long" <|
             c0 = Column.from_vector "X" [Java_Long.MAX_VALUE, 0, 1]
