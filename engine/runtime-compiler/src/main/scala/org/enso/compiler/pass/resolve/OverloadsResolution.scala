@@ -1,6 +1,8 @@
 package org.enso.compiler.pass.resolve
 
+import org.enso.compiler.Implicits.AsMetadata
 import org.enso.compiler.context.{InlineContext, ModuleContext}
+import org.enso.compiler.data.BindingsMap
 import org.enso.compiler.core.ir.{Diagnostic, Expression, Module, Name, Type}
 import org.enso.compiler.core.ir.expression.{errors, Comment}
 import org.enso.compiler.core.ir.module.scope.Definition
@@ -50,7 +52,6 @@ case object OverloadsResolution extends IRPass {
     ir: Module,
     moduleContext: ModuleContext
   ): Module = {
-    var seenTypes: Set[String]                                   = Set()
     var seenMethods: Map[Option[String], Set[(String, Boolean)]] = Map()
 
     val types = ir.bindings.collect { case tp: Definition.Type =>
@@ -64,22 +65,13 @@ case object OverloadsResolution extends IRPass {
       mutable.Map()
 
     val newBindings = ir.bindings.map {
-      case tp: Definition.Type =>
-        if (seenTypes.contains(tp.name.name)) {
-          errors.Redefined.Type
-            .builder()
-            .typeName(tp.name)
-            .location(tp.identifiedLocation())
-            .build()
-        } else {
-          seenTypes += tp.name.name
-          tp
-        }
+      // BindingAnalysis has reported the types defined twice
+      case tp: Definition.Type => tp
 
       case method: definition.Method.Explicit =>
         if (
           seenMethods(method.typeName.map(_.name))
-            .contains((method.methodName.name, method.isStatic))
+            .contains((method.methodName.name, isStaticApart(method)))
         ) {
           errors.Redefined.Method
             .builder()
@@ -100,7 +92,12 @@ case object OverloadsResolution extends IRPass {
               val currentMethods: Set[(String, Boolean)] =
                 seenMethods(method.typeName.map(_.name))
               seenMethods += (method.typeName.map(_.name) ->
-              (currentMethods + ((method.methodName.name, method.isStatic))))
+              (currentMethods + (
+                (
+                  method.methodName.name,
+                  isStaticApart(method)
+                )
+              )))
               method
           }
         }
@@ -154,6 +151,27 @@ case object OverloadsResolution extends IRPass {
 
     ir.copyWithBindings(newBindings)
   }
+
+  /** Whether a method is static and kept apart from the instance methods of the
+    * same name. Only a type with instances has a place for each kind. In a
+    * module, or a type without constructors, `foo` and `foo self` are the same
+    * method, defined twice.
+    */
+  private def isStaticApart(method: definition.Method.Explicit): Boolean =
+    method.isStatic && method.methodReference.typePointer.exists { pointer =>
+      pointer
+        .getMetadata(
+          MethodDefinitions.INSTANCE,
+          classOf[BindingsMap.Resolution]
+        )
+        .map(_.target)
+        .forall {
+          case BindingsMap.ResolvedType(_, tp) =>
+            MethodDefinitions.hasInstancesApart(tp)
+          case _: BindingsMap.ResolvedModule => false
+          case _                             => true
+        }
+    }
 
   /** This pass does nothing for the expression flow.
     *

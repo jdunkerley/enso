@@ -14,6 +14,7 @@ import org.enso.compiler.core.ir.Module;
 import org.enso.compiler.core.ir.Name;
 import org.enso.compiler.core.ir.expression.errors.Conversion;
 import org.enso.compiler.core.ir.expression.errors.Conversion.UnsupportedSourceType;
+import org.enso.compiler.core.ir.expression.errors.Redefined;
 import org.enso.compiler.core.ir.module.scope.definition.Method;
 import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.data.BindingsMap.Resolution;
@@ -82,6 +83,15 @@ public final class MethodDefinitions implements MiniPassFactory {
 
   private static <T> List<T> list(T item) {
     return CollectionConverters.asScala(java.util.List.of(item)).toList();
+  }
+
+  /**
+   * Whether a type has instances that are not the type itself, and so a place for instance methods
+   * beside the one for static methods. Some builtin types have none either, but only the runtime
+   * knows which.
+   */
+  static boolean hasInstancesApart(Type tp) {
+    return tp.members().nonEmpty() || (tp.builtinType() && !"Nothing".equals(tp.name()));
   }
 
   private static boolean computeIsStatic(IR body) {
@@ -177,7 +187,7 @@ public final class MethodDefinitions implements MiniPassFactory {
       }
       if (resolution.target() instanceof ResolvedType resType
           && method.body() instanceof Function.Lambda body
-          && canAddSelfParameterTypeAscription(resType.tp())) {
+          && hasInstancesApart(resType.tp())) {
         var bodyDup = body.duplicate(true, true, true, false);
         // Here we add the type ascription ensuring that the 'proper' self argument only
         // accepts _instances_ of the type (or triggers conversions)
@@ -187,15 +197,10 @@ public final class MethodDefinitions implements MiniPassFactory {
       return method;
     }
 
-    private static boolean canAddSelfParameterTypeAscription(Type tp) {
-      return tp.members().nonEmpty() || (tp.builtinType() && !"Nothing".equals(tp.name()));
-    }
-
     private static Expression addTypeAscriptionToSelfParameter(Function.Lambda lambda) {
       if (lambda.arguments().isEmpty()) {
-        throw new CompilerError(
-            "MethodDefinitions pass: expected at least one argument (self) in the method, but got"
-                + " none.");
+        // a method called `main` gets no `self` (GenerateMethodBodies)
+        return lambda;
       }
       var firstArg = lambda.arguments().head();
       if (firstArg instanceof DefinitionArgument.Specified selfArg
@@ -204,10 +209,25 @@ public final class MethodDefinitions implements MiniPassFactory {
         var newSelfArg = selfArg.copyWithAscribedType(Option.apply(selfType));
         return lambdaWithNewSelfArg(lambda, newSelfArg);
       } else {
-        throw new CompilerError(
-            "MethodDefinitions pass: expected the first argument to be `self`, but got "
-                + firstArg);
+        var misplaced = misplacedSelf(lambda);
+        // none in `main x = x`
+        return misplaced == null
+            ? lambda
+            : lambda.copyWithBody(
+                Redefined.SelfArg.createFromLocation(misplaced.identifiedLocation()));
       }
+    }
+
+    /** The {@code self} that is not the first argument, or {@code null} if there is none. */
+    private static DefinitionArgument misplacedSelf(Function.Lambda lambda) {
+      for (Expression next = lambda; next instanceof Function.Lambda inner; next = inner.body()) {
+        for (var arg : CollectionConverters.asJava(inner.arguments())) {
+          if (arg.name() instanceof Name.Self) {
+            return arg;
+          }
+        }
+      }
+      return null;
     }
 
     private static Function.Lambda lambdaWithNewSelfArg(

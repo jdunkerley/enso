@@ -35,8 +35,8 @@ The table visualisation (`../TableVisualization.vue`) and its helpers.
 - `rowPages.ts`: the datasource over those requests. A page that fails keeps the
   table's length; scrolling to it, or within it, asks again (AG Grid never
   does), and the reason shows above the grid until all have come. The engine is
-  asked for one page (or list of filter values, `inTurn`) at a time, as it keeps
-  one request for each node. A page whose version is not the view's waits
+  asked for one page (or list of filter values, `inTurn`) at a time, so that
+  requests do not queue up in it. A page whose version is not the view's waits
   `NEW_VIEW_MS` for the view of the new value, and is shown when none comes.
 - `tableVizFilterSetUpUtils.ts`, `tableVizFilterUtils.ts`,
   `CommunitySetFilter.ts`: the filters. A set filter's values are what the

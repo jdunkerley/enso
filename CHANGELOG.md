@@ -491,6 +491,14 @@
 
 #### Enso Language & Runtime
 
+- [A name that is both a module and its type now means one or the other][1231].
+  After `from project.Mod import Mod`, `Mod` is the type: the module's other
+  types and its submodules can no longer be reached through it (`Mod.Other`,
+  `Mod.Mod`). That is now a compile error that names the import to add. Where
+  the type is only known at run time, such a name is `No_Such_Method`, unless a
+  library or project exports the type under its module's path. After
+  `import project.Mod`, `Mod` is the module, as before. This can break code that
+  relied on the old lookup, such as `Text.Case` where `Text` is the type.
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
@@ -762,6 +770,7 @@
 [1288]: https://github.com/jdunkerley/enso/pull/1288
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
