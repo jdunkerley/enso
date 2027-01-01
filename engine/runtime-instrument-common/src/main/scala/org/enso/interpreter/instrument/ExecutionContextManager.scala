@@ -73,39 +73,6 @@ class ExecutionContextManager {
       contexts.get(id).exists(_.stack.toList == stack)
     }
 
-  /** The one-shot expressions that a run of `stack` has to answer.
-    *
-    * @param id the context id.
-    * @param stack the frames the run runs.
-    * @return those waiting in the context, none if it shows other frames.
-    */
-  def waitingOneshotExpressions(
-    id: ContextId,
-    stack: List[InstrumentFrame]
-  ): List[OneshotExpression] =
-    synchronized {
-      if (isShown(id, stack))
-        contexts(id).visualizations.waitingOneshotExpressions
-      else Nil
-    }
-
-  /** Takes the one-shot expressions of a context whose stack is empty, which
-    * the caller then answers.
-    *
-    * @param id the context id.
-    * @return them, none if the stack is not empty or the context does not exist.
-    */
-  def takeOneshotExpressionsOfEmptyStack(
-    id: ContextId
-  ): List[OneshotExpression] =
-    synchronized {
-      contexts
-        .get(id)
-        .filter(_.stack.isEmpty)
-        .map(_.visualizations.takeAllOneshotExpressions())
-        .getOrElse(Nil)
-    }
-
   /** If the context exists, push the item on the stack.
     *
     * @param id the context id.
@@ -172,6 +139,39 @@ class ExecutionContextManager {
         .get(contextId)
         .map(_.visualizations.addOneshotExpression(oneshotExpression))
         .isDefined
+    }
+
+  /** The one-shot expressions that a run of `stack` has to answer.
+    *
+    * @param id the context id.
+    * @param stack the frames the run runs.
+    * @return those waiting in the context, none if it shows other frames.
+    */
+  def waitingOneshotExpressions(
+    id: ContextId,
+    stack: List[InstrumentFrame]
+  ): List[OneshotExpression] =
+    synchronized {
+      if (isShown(id, stack))
+        contexts(id).visualizations.waitingOneshotExpressions
+      else Nil
+    }
+
+  /** Takes the one-shot expressions of a context whose stack is empty, which
+    * the caller then answers.
+    *
+    * @param id the context id.
+    * @return them, none if the stack is not empty or the context does not exist.
+    */
+  def takeOneshotExpressionsOfEmptyStack(
+    id: ContextId
+  ): List[OneshotExpression] =
+    synchronized {
+      contexts
+        .get(id)
+        .filter(_.stack.isEmpty)
+        .map(_.visualizations.takeAllOneshotExpressions())
+        .getOrElse(Nil)
     }
 
   /** Upserts a visualization for the specified context.
