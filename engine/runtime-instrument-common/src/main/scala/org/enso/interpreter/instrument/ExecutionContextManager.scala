@@ -63,6 +63,16 @@ class ExecutionContextManager {
       contexts.view.mapValues(_.stack)
     }
 
+  /** Whether a context exists and shows these very frames.
+    *
+    * @param id the context id.
+    * @param stack the frames.
+    */
+  def isShown(id: ContextId, stack: List[InstrumentFrame]): Boolean =
+    synchronized {
+      contexts.get(id).exists(_.stack.toList == stack)
+    }
+
   /** If the context exists, push the item on the stack.
     *
     * @param id the context id.
@@ -342,6 +352,24 @@ class ExecutionContextManager {
             new org.enso.interpreter.service.CallSampleGuard()
           )
       }
+    }
+
+  /** Takes the snapshot of a run of the given frames. If the context does not
+    * show them any more, its selections are not about them, so the run answers
+    * none (Note [A Run Of A Function That Was Left] in ExecuteJob).
+    *
+    * @param contextId the identifier of the execution context
+    * @param stack the frames that are run
+    * @return the run's snapshot
+    */
+  def snapshotCallSamples(
+    contextId: ContextId,
+    stack: List[InstrumentFrame]
+  ): CallSampleSnapshot =
+    synchronized {
+      val snapshot = snapshotCallSamples(contextId)
+      if (isShown(contextId, stack)) snapshot
+      else snapshot.copy(params = CallSampleParams.empty, stored = Map())
     }
 
   /** Whether the context still shows the function and selects the call a

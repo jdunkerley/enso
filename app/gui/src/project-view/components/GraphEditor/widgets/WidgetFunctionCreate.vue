@@ -2,45 +2,35 @@
 import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
-import { newFunctionCode } from '$/providers/openedProjects/graph/newFunction'
 import { Score, defineWidget, widgetProps } from '$/providers/openedProjects/widgetRegistry'
+import { createFunction } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createFunction'
 import {
   functionWouldBeFrame,
   isEmptyFunctionArgument,
 } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createMatch'
 import { injectFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
-import { Ast } from '@/util/ast'
 import { ArgumentInfoKey } from '@/util/callTree'
-import { Err } from 'enso-common/src/utilities/data/result'
 
 const props = defineProps(widgetProps(widgetDefinition))
 const graph = useGraphStore()
 const tree = injectWidgetTree()
 
 /**
- * Write the function into the argument and open its frame, in one edit. The value is written by
- * the update every widget sends for its port, so `WidgetFunction` puts it in the argument's place
- * in the call, positional or named, as it does any value.
+ * Write the function into the argument and open its frame. The value is written by the update
+ * every widget sends for its port, so `WidgetFunction` puts it in the argument's place in the
+ * call, positional or named, as it does any value.
  */
 function create() {
   const hostId = tree.externalId
-  // A name is taken when the method binds it where the function is written: a line's name, a
-  // parameter of the method, a function defined in it. The parameters of other nodes' functions
-  // are not in scope here, so two `map`s both get `item`.
-  const code = newFunctionCode(props.input[ArgumentInfoKey].info.reprType, (name) =>
-    graph.db.isNameBoundInMethodScope(name),
-  )
-  if (hostId == null || code == null) return
-  return graph.createNodeFrame(asNodeId(hostId), (edit) => {
-    const lambda = Ast.parseExpression(code, edit)
-    if (lambda == null) return Err(`Cannot parse the new function \`${code}\`.`)
-    return props.updateCallback({
+  if (hostId == null) return
+  return createFunction(graph, hostId, props.input[ArgumentInfoKey].info.reprType, (edit, lambda) =>
+    props.updateCallback({
       edit,
       portUpdate: { value: lambda, origin: props.input.portId },
       directInteraction: true,
-    })
-  })
+    }),
+  )
 }
 
 function onClick(event: MouseEvent) {

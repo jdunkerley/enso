@@ -583,3 +583,48 @@ test.describe('a function argument the library declares required or optional', (
     await expectPassThroughFrame(page, host, ['x', 'y'])
   })
 })
+
+/**
+ * `arrange` hides `on` and `by`, its function arguments, until they are set, as the library's
+ * `sort` does.
+ */
+const SORT = lines(
+  'from Standard.Base import all',
+  '',
+  'main =',
+  '    prices = [12.5, 8, 20]',
+  '    sorted = prices.arrange',
+  '',
+)
+
+test.describe('a hidden argument that takes a function', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(SORT) } })
+
+  test('is created from the ＋ menu, and its frame opens', async ({ editorPage, page }) => {
+    await editorPage
+    const module = 'Standard.Base.Data.Vector'
+    await mockMethodCallInfo(page, 'sorted', {
+      methodPointer: { module, definedOnType: `${module}.Vector`, name: 'arrange' },
+      notAppliedArguments: [1, 2],
+    })
+    const host = locate.graphNodeByBinding(page, 'sorted')
+    // Neither is on the node, so there is no `+`.
+    await expect(createButton(host)).toHaveCount(0)
+    const menu = await actions.openAddArgumentMenu(page, host)
+    await expect(menu.getByRole('button', { name: /^Create function for/ })).toHaveText([
+      'Create function for on',
+      'Create function for by',
+    ])
+    await menu.getByRole('button', { name: 'Create function for on' }).click()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    sorted = prices.arrange on=item-> item\n')
+    await hideCodeEditor(page)
+    await expectPassThroughFrame(page, host, ['item'])
+
+    // The node's frame is this function's: no second one is offered.
+    const again = await actions.openAddArgumentMenu(page, host)
+    await expect(again.locator('.parameterItem .name').filter({ hasText: 'by' })).toHaveCount(1)
+    await expect(again.getByRole('button', { name: /^Create function for/ })).toHaveCount(0)
+  })
+})

@@ -6,9 +6,9 @@
 import { insertArgumentBeforeFunction } from '$/providers/openedProjects/graph/frameInsertion'
 import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
-import { ArgumentApplication, ArgumentPlaceholder } from '@/util/callTree'
+import { ApplicationKind, ArgumentApplication, ArgumentPlaceholder } from '@/util/callTree'
 import { isIdentifier } from '@/util/qualifiedName'
-import { unqualifiedType } from '@/util/typeText'
+import { functionTypeParameters, unqualifiedType } from '@/util/typeText'
 import { Ok, type Result } from 'enso-common/src/utilities/data/result'
 
 export interface HiddenParameter {
@@ -23,6 +23,11 @@ export interface HiddenParameter {
   type: string | undefined
   /** The code inserted: the default value's code. */
   defaultCode: string
+  /**
+   * The declared type, when it is a function type and the argument is one of a prefix application:
+   * a function can be created for it (see `WidgetFunctionCreate/createMatch.ts`).
+   */
+  functionType?: string
 }
 
 function shortType(type: string | undefined): string | undefined {
@@ -43,7 +48,11 @@ export function hiddenParameters(
       argument.isHidden(true) &&
       argument.argInfo.defaultValue != null
     ) {
+      const { reprType } = argument.argInfo
+      const takesFunction =
+        argument.kind === ApplicationKind.Prefix && functionTypeParameters(reprType) != null
       result.push({
+        ...(takesFunction ? { functionType: reprType } : {}),
         portId: argument.portId,
         name: argument.argInfo.name,
         type: shortType(argument.argInfo.reprType),

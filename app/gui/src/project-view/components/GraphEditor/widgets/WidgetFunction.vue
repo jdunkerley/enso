@@ -24,6 +24,8 @@ import {
 } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
 import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
 import ParameterMenu from '@/components/GraphEditor/widgets/WidgetFunction/ParameterMenu.vue'
+import { createFunction } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createFunction'
+import { functionWouldBeFrame } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createMatch'
 import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
@@ -242,6 +244,30 @@ function toggleRows() {
 const showParameterMenu = computed(
   () => hidden.value.length > 0 && (rows.value || !!tree?.showDetails),
 )
+/**
+ * Whether the menu offers to create the function of an argument that takes one: under the rules of
+ * the `+` of a shown argument (so not for a call that holds a function already).
+ */
+const canCreateFunction = computed(() =>
+  functionWouldBeFrame(graph.value.db, nodeId.value, prefixCallsOf(props.input.value)),
+)
+
+/** Create the function of a hidden parameter, which is written as a named argument. */
+function createParameterFunction(parameter: HiddenParameter) {
+  const hostId = tree?.externalId
+  if (hostId == null || parameter.functionType == null) return
+  void createFunction(graph.value, hostId, parameter.functionType, (edit, lambda) =>
+    applyArgUpdate(
+      {
+        edit,
+        portUpdate: { origin: parameter.portId, value: lambda },
+        directInteraction: true,
+      },
+      true,
+    ),
+  )
+}
+
 /**
  * A call inside another call's argument. It is drawn as an outlined group, so that its ＋, after
  * its own last argument, clearly belongs to it; the outermost call's ＋ ends the node.
@@ -541,7 +567,9 @@ export const widgetDefinition = defineWidget(
       :port="props.input.value.id"
       :parameters="hidden"
       :nested="nested"
+      :canCreateFunction="canCreateFunction"
       @pick="insertParameter"
+      @createFunction="createParameterFunction"
     />
     <ArgumentRowsToggle
       v-if="showToggle"
