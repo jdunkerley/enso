@@ -83,6 +83,9 @@
   the kind icons sit on the text's baseline, the whole-number icon is redrawn to
   read at small sizes, and a `regex '…'` value is outlined as one value
   again.][950]
+- [A component with more than one warning now shows how many beside its warning
+  icon, up to `100+`. Click the number to see them all in the Warnings
+  visualization; one undo gives back the visualization you had.][1217]
 - [A component placed from the component browser shows its arguments' widgets
   (pickers, dropdowns) as soon as it appears, instead of showing the bare
   argument names for a moment first.][952]
@@ -791,6 +794,7 @@
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1217]: https://github.com/jdunkerley/enso/pull/1217
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941
