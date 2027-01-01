@@ -682,6 +682,11 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [`update_rows` and `delete_rows` on a database table of another schema change
+  that table. Before, they changed the table of the same name in the
+  connection's own schema.][1307]
+- [A `limit` on a database table is kept when the table is read or viewed.
+  Before, `table.limit 2 . read` gave every row.][1307]
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -782,6 +787,7 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1307]: https://github.com/jdunkerley/enso/pull/1307
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
