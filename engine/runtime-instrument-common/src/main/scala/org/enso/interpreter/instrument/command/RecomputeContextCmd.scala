@@ -26,6 +26,9 @@ class RecomputeContextCmd(
 ) extends AsynchronousCommand(maybeRequestId) {
 
   /** @inheritdoc */
+  override def followsEdits: Boolean = true
+
+  /** @inheritdoc */
   override def executeAsynchronously(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext
