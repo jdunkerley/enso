@@ -573,9 +573,9 @@ export class GraphDb {
       info = {
         ...PENDING_INFO,
         payload:
-          // A line the Stop left: the sample says nothing of what it wrote.
+          // A line the Stop left. What was written is known only of the whole component.
           reason === 'stopped' ?
-            { type: 'Stopped', wasRunning: false, written: null }
+            { type: 'Stopped', wasRunning: false, written: null, canWrite: false }
           : {
               type: 'Pending',
               message:

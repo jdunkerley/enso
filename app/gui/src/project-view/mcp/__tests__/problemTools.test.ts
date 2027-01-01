@@ -421,8 +421,8 @@ test('a node whose warnings reached the engine’s limit says there may be more'
 
 test('stopped nodes are counted, not listed as problems', async () => {
   const f = makeDeps()
-  setPayload(f, 'a', { type: 'Stopped', wasRunning: true, written: false })
-  setPayload(f, 'b', { type: 'Stopped', wasRunning: false, written: false })
+  setPayload(f, 'a', { type: 'Stopped', wasRunning: true, written: false, canWrite: false })
+  setPayload(f, 'b', { type: 'Stopped', wasRunning: false, written: false, canWrite: false })
   const result = parse(await getProblems(f.deps))
   expect(result).toHaveProperty('stopped', 2)
   expect(result.nodes).toEqual([])

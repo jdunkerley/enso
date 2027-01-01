@@ -10,11 +10,17 @@ const id = (name: string) => name as NodeId
 const stopped = (
   wasRunning: boolean,
   written: boolean | null = false,
+  canWrite = false,
 ): ExpressionUpdatePayload => ({
   type: 'Stopped',
   wasRunning,
   written,
+  canWrite,
 })
+
+/** As an engine that sends no `canWrite` says it. */
+const unsaid = (written: boolean | null) =>
+  ({ type: 'Stopped', wasRunning: true, written }) as ExpressionUpdatePayload
 
 /**
  * `joined = orders.join rates`, `summary = joined.aggregate`, each node's expression being
@@ -71,13 +77,38 @@ describe('what is said of a write', () => {
   test.each`
     written  | runWrote | message                                   | action
     ${false} | ${true}  | ${'Stopped · nothing was written'}        | ${'Write'}
-    ${false} | ${false} | ${'Stopped'}                              | ${'Run'}
+    ${false} | ${false} | ${'Stopped'}                              | ${'Write'}
     ${true}  | ${true}  | ${'Stopped · something was written'}      | ${'Write'}
     ${null}  | ${true}  | ${'Stopped · not known what was written'} | ${'Write'}
     ${null}  | ${false} | ${'Stopped · not known what was written'} | ${'Write'}
-  `('written: $written in a run that could write: $runWrote', ({ written, runWrote, ...said }) => {
-    expect(node({ 'joined.inner': stopped(true, written) }, 'joined', { runWrote })).toMatchObject(
-      said,
-    )
-  })
+  `(
+    'of a node that can write, written: $written, in a run that could: $runWrote',
+    ({ written, runWrote, ...said }) => {
+      const payloads = { 'joined.inner': stopped(true, written, true) }
+      expect(node(payloads, 'joined', { runWrote })).toMatchObject(said)
+    },
+  )
+
+  test.each([false, true, null])(
+    'of a node that cannot write, nothing (written: %s)',
+    (written) => {
+      const payloads = { 'joined.inner': stopped(true, written) }
+      expect(node(payloads, 'joined', { runWrote: true })).toMatchObject({
+        message: 'Stopped',
+        action: 'Run',
+      })
+    },
+  )
+
+  test.each`
+    written  | runWrote | message                                   | action
+    ${false} | ${true}  | ${'Stopped · nothing was written'}        | ${'Write'}
+    ${false} | ${false} | ${'Stopped'}                              | ${'Run'}
+    ${null}  | ${false} | ${'Stopped · not known what was written'} | ${'Write'}
+  `(
+    'of an engine that does not say, written: $written, in a run that could: $runWrote',
+    ({ written, runWrote, ...said }) => {
+      expect(node({ 'joined.inner': unsaid(written) }, 'joined', { runWrote })).toMatchObject(said)
+    },
+  )
 })

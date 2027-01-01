@@ -173,8 +173,8 @@ type ExecutionContextNotification = {
   expressionUpdates(updates: ExpressionUpdate[]): void
   executionFailed(message: string): void
   executionComplete(): void
-  /** A run began; one `executionEnded` follows. */
-  executionStarted(): void
+  /** A run began, and may write or not; said again when it comes to write. One end follows. */
+  executionStarted(writes?: boolean): void
   /** The run has really ended, its updates sent. `wasStopped` also answers a Stop of nothing. */
   executionEnded(wasStopped: boolean): void
   executionStatus(diagnostics: Diagnostic[]): void
@@ -304,7 +304,7 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       this.emit('executionComplete', [])
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStarted', (event) => {
-      if (event.contextId == this.id) this.emit('executionStarted', [])
+      if (event.contextId == this.id) this.emit('executionStarted', [event.writes])
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionEnded', (event) => {
       if (event.contextId == this.id) this.emit('executionEnded', [event.wasStopped])

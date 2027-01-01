@@ -44,12 +44,17 @@ export function stoppedInputName(graph: StoppedNodeGraph, id: NodeId): string | 
   return undefined
 }
 
-/** What is said of a write. "Nothing was written" only where the engine says so. */
-function writeOf(written: boolean | null, runWrote: boolean) {
+/**
+ * What is said of a write, and what starts the node again. Only a node that can write is spoken of
+ * so, and "nothing was written" only of a run that could write.
+ */
+function writeOf({ written, canWrite }: Stopped, runWrote: boolean) {
+  if (canWrite === false) return { text: '', action: 'Run' as const }
   if (written === true) return { text: ' · something was written', action: 'Write' as const }
   if (written === null) return { text: ' · not known what was written', action: 'Write' as const }
   if (runWrote) return { text: ' · nothing was written', action: 'Write' as const }
-  return { text: '', action: 'Run' as const }
+  // An engine that sends no `canWrite` does not say what can write: offer only what ran.
+  return { text: '', action: canWrite ? ('Write' as const) : ('Run' as const) }
 }
 
 /** What the node shows if a Stop left it without a value; `runWrote`: the run could write. */
@@ -62,7 +67,7 @@ export function useStoppedNode(
     const id = toValue(nodeId)
     const payload = stoppedPayload(graph, id)
     if (payload == null) return undefined
-    const write = writeOf(payload.written, toValue(runWrote))
+    const write = writeOf(payload, toValue(runWrote))
     const waitsFor = payload.wasRunning ? undefined : stoppedInputName(graph, id)
     if (waitsFor != null)
       return { message: `Stopped: waits for ${waitsFor}${write.text}`, alwaysShown: false }

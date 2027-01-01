@@ -115,9 +115,10 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'message and, unless `previews` is false, a short preview of their current value). ' +
         'A value with warnings has `warnings`, how many; `warnings_truncated: true` means ' +
         'the limit of 100 warnings is reached, so there may be more. ' +
-        'A node the user stopped before it finished has `state: "stopped"`, `written` ' +
-        '(`false` nothing, `true` something, `null` not known) and a `message`, or `waits_for`, ' +
-        'the stopped node it takes input from. Do not run it again unless the user asks. ' +
+        'A node the user stopped before it finished has `state: "stopped"` and a `message`, ' +
+        'or `waits_for`, the stopped node it takes input from; one that can write has `written` ' +
+        'too (`false` nothing, `true` something, `null` not known). Do not run it again unless ' +
+        'the user asks. ' +
         'There is no separate edge list: a node uses another by its name, so read the ' +
         'connections from each node `code` and from `source`. When previews run out of ' +
         'time or space, `previews_skipped` counts the nodes left without one: a long graph ' +

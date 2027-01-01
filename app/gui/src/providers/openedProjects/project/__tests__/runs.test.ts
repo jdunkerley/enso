@@ -97,6 +97,25 @@ describe('whether the stopped run could write', () => {
     return runs.stoppedRunWrote
   }
 
+  test('the engine says whether a run writes, and says it again when the run comes to write', () => {
+    const { runs } = model()
+    ready(runs)
+    runs.preparing({ writes: true })(true)
+    runs.engineStarted(false)
+    expect(runs.phase).toBe('running')
+    runs.engineStarted(true)
+    runs.stop()
+    runs.engineEnded({ wasStopped: true })
+    expect(runs.stoppedRunWrote).toBe(true)
+    // One end ends it, however often it was said to start.
+    expect(runs.phase).toBe('idle')
+    runs.preparing({ writes: true })(true)
+    runs.engineStarted(false)
+    runs.stop()
+    runs.engineEnded({ wasStopped: true })
+    expect(runs.stoppedRunWrote).toBe(false)
+  })
+
   test('a run of an edit could not', () => {
     expect(stopped(model().runs)).toBe(false)
   })

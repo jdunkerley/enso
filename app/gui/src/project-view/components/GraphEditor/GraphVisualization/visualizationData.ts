@@ -114,8 +114,10 @@ export function useVisualizationData({
   const defaultVisualizationForCurrentNodeSource = computed<VisualizationIdentifier | undefined>(
     (previous) => {
       const raw = defaultVisualizationRaw.value
-      // A stopped line of a function frame asks for nothing: it keeps the visualization it had.
-      if (!raw?.ok || !raw.value || !raw.value.name) return nodeStopped.value ? previous : undefined
+      // A stopped line of a function frame asks for nothing, and a query that a Stop ended has no
+      // answer: both keep the visualization they had.
+      if (!raw?.ok || !raw.value || !raw.value.name)
+        return nodeStopped.value || (raw != null && endedByStop(raw)) ? previous : undefined
       return {
         name: raw.value.name,
         module:
@@ -361,8 +363,8 @@ export function useVisualizationData({
   // again then starts afresh. While the failure is on screen, it stays.
   watchEffect(() => {
     if (toValue(shown)) return
-    if (nodeVisualizationData.value?.ok === false && !refreshing.value)
-      switchToDefaultPreprocessor()
+    const data = nodeVisualizationData.value
+    if (data?.ok === false && !endedByStop(data) && !refreshing.value) switchToDefaultPreprocessor()
   })
 
   watch(

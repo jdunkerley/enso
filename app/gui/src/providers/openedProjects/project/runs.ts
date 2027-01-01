@@ -58,10 +58,15 @@ export function createRunModel(
         if (asked && writes) liveAsked = true
       }
     },
-    engineStarted() {
+    /**
+     * The run has started; `writes`: it may write. Said again of the same run when it comes to
+     * write.
+     */
+    engineStarted(writes?: boolean) {
       engineReports = true
       engineRunning.value = true
-      runWrites = liveAsked || writesByDefault()
+      // An engine that does not say is taken to write when asked to, or when the project is live.
+      runWrites = writes ?? (liveAsked || writesByDefault())
       liveAsked = false
     },
     /** The run has really ended; `wasStopped` also answers a Stop that found nothing running. */
@@ -108,7 +113,7 @@ export function connectRuns(
     () => context.executionEnvironment === 'Live',
   )
   // Before any Stop: one that finds nothing running is answered at once by an end.
-  context.on('executionStarted', () => runs.engineStarted())
+  context.on('executionStarted', (writes) => runs.engineStarted(writes))
   context.on('executionEnded', (wasStopped) => runs.engineEnded({ wasStopped }))
   languageServer.on('transport/closed', () => runs.reset())
   return runs

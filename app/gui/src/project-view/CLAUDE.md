@@ -800,9 +800,12 @@ While anything runs, a node's "Write" menu entry is "Stop everything": the
 engine cannot stop one node. A node the Stop left has a `Stopped` payload (it
 keeps its last type and method call, as a `Pending` one does) and looks like one
 not computed, hatched (`GraphNode/stoppedNode.ts`): its message where the Stop
-hit, only a mark on the nodes that waited. "Nothing was written" is said only
-when the engine says so, of a run that could write. A `stopped` call sample is
-read as a sampled one.
+hit, only a mark on the nodes that waited. Writing is spoken of, and "Write"
+offered, only for a node that `canWrite`, and "nothing was written" only of a
+run that could write (`executionStarted`'s `writes`, said again when a run comes
+to write); what an engine does not send is inferred. A line inside a function
+says nothing of writing: the engine knows that of the whole component only. A
+`stopped` call sample is read as a sampled one.
 
 A stopped node's visualization keeps the data it had, dimmed, with "From before
 the Stop" (`useVisualizationData` holds the last data per visualization and

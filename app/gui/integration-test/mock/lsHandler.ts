@@ -745,11 +745,14 @@ export function mockExecutionComplete() {
  * Says of every execution context that a run has started, or that it has really ended, as an engine
  * that reports its runs does. The mock engine reports none by itself: a spec that needs a run does.
  */
-export function mockRunReport(report: 'started' | { wasStopped: boolean }) {
+export function mockRunReport(report: 'started' | 'startedWriting' | { wasStopped: boolean }) {
   for (const [contextId, sendMessage] of executionContexts) {
     sendMessage(
-      report === 'started' ?
-        { method: 'executionContext/executionStarted', params: { contextId } }
+      typeof report === 'string' ?
+        {
+          method: 'executionContext/executionStarted',
+          params: { contextId, writes: report === 'startedWriting' },
+        }
       : { method: 'executionContext/executionEnded', params: { contextId, ...report } },
     )
   }

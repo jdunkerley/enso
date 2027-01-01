@@ -127,7 +127,10 @@ export interface NodeSummary {
   warnings?: number
   /** The count stops at the engine's limit of warnings, which is reached: there may be more. */
   warnings_truncated?: true
-  /** Of a stopped node: `false` nothing was written, `true` something was, `null` not known. */
+  /**
+   * Of a stopped node that can write: `false` nothing was written, `true` something was, `null`
+   * not known.
+   */
   written?: boolean | null
   /** Of a stopped node that only waited: the stopped node it takes input from. */
   waits_for?: string
@@ -171,7 +174,7 @@ export function summarizeNode(deps: GraphToolDeps, id: NodeId, node: Node): Node
       break
     case 'Stopped': {
       summary.state = 'stopped'
-      summary.written = payload.written
+      if (payload.canWrite !== false) summary.written = payload.written
       const waitsFor = payload.wasRunning ? undefined : stoppedInputName(deps.db, id)
       if (waitsFor != null) summary.waits_for = waitsFor
       else summary.message = STOPPED_MESSAGE

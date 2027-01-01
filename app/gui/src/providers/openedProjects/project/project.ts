@@ -10,6 +10,7 @@ import { createModuleFlusher } from '$/providers/openedProjects/project/flush'
 import { trackLibraryLoadFailures } from '$/providers/openedProjects/project/libraryLoadFailures'
 import { connectRuns } from '$/providers/openedProjects/project/runs'
 import { trackStartupFailure } from '$/providers/openedProjects/project/startupFailure'
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import { VisualizationDataRegistry } from '$/providers/openedProjects/project/visualizationDataRegistry'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { useText } from '$/providers/text'
@@ -318,9 +319,11 @@ export function createProjectStore(
 
   function dataflowErrorText(config: WatchSource<Opt<NodeVisualizationConfiguration>>) {
     const data = useVisualizationData(config)
-    return computed<{ kind: 'Dataflow'; message: string } | undefined>(() => {
+    return computed<{ kind: 'Dataflow'; message: string } | undefined>((previous) => {
       const visResult = data.value
       if (!visResult) return
+      // A Stop ended it: the next run asks again.
+      if (endedByStop(visResult)) return previous
       if (!visResult.ok) {
         visResult.error.log('Dataflow Error visualization evaluation failed')
         return undefined

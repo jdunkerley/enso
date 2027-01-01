@@ -1,6 +1,12 @@
 /** @file "Write All" as "Stop", and the components a Stop left without a value (#1203). */
 import { expect, test, type Page } from 'integration-test/base'
-import { mockRequestLog, mockRunReport } from 'integration-test/mock/lsHandler'
+import {
+  answerVisualization,
+  failVisualization,
+  mockRequestLog,
+  mockRunReport,
+} from 'integration-test/mock/lsHandler'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import { mockExpressionUpdate } from './expressionUpdates'
 import * as locate from './locate'
 
@@ -9,9 +15,15 @@ const writeAll = (page: Page) => page.getByTestId('action:graph.recomputeAll')
 const interrupts = () =>
   mockRequestLog.filter((method) => method === 'executionContext/interrupt').length
 
-function stopped(page: Page, binding: string, wasRunning: boolean, written: boolean | null) {
+function stopped(
+  page: Page,
+  binding: string,
+  wasRunning: boolean,
+  written: boolean | null,
+  canWrite = false,
+) {
   return mockExpressionUpdate(page, binding, {
-    payload: { type: 'Stopped', wasRunning, written },
+    payload: { type: 'Stopped', wasRunning, written, canWrite },
   })
 }
 
@@ -61,6 +73,22 @@ test('a stopped component says so, and Run computes it without writing', async (
   await expect(message).toHaveCount(0)
 })
 
+test('a stopped write of a run that came to write says nothing was written, and offers Write', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  mockRunReport('started')
+  await expect(writeAll(page)).toHaveAccessibleName('Stop')
+  mockRunReport('startedWriting')
+  await stopped(page, 'final', true, false, true)
+  mockRunReport({ wasStopped: true })
+
+  const message = locate.graphNodeByBinding(page, 'final').locator('.GraphNodeStoppedMessage')
+  await expect(message).toHaveText(/^Stopped · nothing was written\s*Write$/)
+  await expect(writeAll(page)).toHaveAccessibleName('Write All')
+})
+
 test('while anything runs, a component offers to stop everything', async ({ editorPage, page }) => {
   await editorPage
   mockRunReport('started')
@@ -96,4 +124,26 @@ test('a stopped component’s visualization keeps its data, dimmed and said to b
   await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
   await expect(oldLine).toHaveCount(0)
   await expect(visualization.locator('.VisualizationHostContainer')).toHaveCSS('opacity', '1')
+})
+
+test('a visualization that a Stop ends shows what it had, not a failure', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  await locate.graphNodeByBinding(page, 'final').click({ position: { x: 8, y: 8 } })
+  await locate.toggleVisualizationButton(page).click()
+  await locate.toggleVisualizationSelectorButton(page).click()
+  await page.getByText('JSON').click()
+  await expect(locate.jsonVisualization(page)).toContainText('items: [150 items]')
+  const oldLine = locate.anyVisualization(page).getByTestId('visualization-before-stop')
+
+  // The component itself finished: only its visualization was still being evaluated again.
+  failVisualization('Standard.Visualization.Tree.prepare', EXECUTION_STOPPED_MESSAGE)
+  await expect(oldLine).toHaveText('From before the Stop')
+  await expect(locate.jsonVisualization(page)).toContainText('items: [150 items]')
+
+  // The next run evaluates it again.
+  answerVisualization('Standard.Visualization.Tree.prepare', () => ({ name: 'anew' }), 'all')
+  await expect(oldLine).toHaveCount(0)
 })

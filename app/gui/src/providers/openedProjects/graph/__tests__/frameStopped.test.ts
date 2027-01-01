@@ -69,6 +69,7 @@ test('a stopped call shows what it computed, and the rest as stopped', async () 
     type: 'Stopped',
     wasRunning: false,
     written: null,
+    canWrite: false,
   })
 })
 
@@ -89,7 +90,7 @@ test('a stopped update keeps the type and the method call known', () => {
   )
   const stopped = combineInfo(
     known,
-    update([], { type: 'Stopped', wasRunning: true, written: null }),
+    update([], { type: 'Stopped', wasRunning: true, written: null, canWrite: true }),
     names,
   )
   expect(stopped.typeInfo).toBe(known.typeInfo)
