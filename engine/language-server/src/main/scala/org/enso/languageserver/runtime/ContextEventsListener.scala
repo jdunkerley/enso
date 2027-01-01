@@ -82,9 +82,9 @@ final class ContextEventsListener(
 
       sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
 
-    case Api.ExecutionStarted(`contextId`) =>
+    case Api.ExecutionStarted(`contextId`, writes) =>
       val payload =
-        ContextRegistryProtocol.ExecutionStartedNotification(contextId)
+        ContextRegistryProtocol.ExecutionStartedNotification(contextId, writes)
 
       sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
 
@@ -217,9 +217,10 @@ final class ContextEventsListener(
       case Api.ExpressionUpdate.Payload.Pending(m, p, i) =>
         ContextRegistryProtocol.ExpressionUpdate.Payload.Pending(m, p, i)
 
-      case Api.ExpressionUpdate.Payload.Stopped(wasRunning, written) =>
+      case Api.ExpressionUpdate.Payload
+            .Stopped(wasRunning, written, canWrite) =>
         ContextRegistryProtocol.ExpressionUpdate.Payload
-          .Stopped(wasRunning, written)
+          .Stopped(wasRunning, written, canWrite)
 
       case Api.ExpressionUpdate.Payload.DataflowError(trace) =>
         ContextRegistryProtocol.ExpressionUpdate.Payload.DataflowError(trace)

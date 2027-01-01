@@ -334,9 +334,13 @@ object ContextRegistryProtocol {
         *
         * @param wasRunning whether it was being computed
         * @param written whether something was written, if that is known
+        * @param canWrite whether it has asked for the permission to write
         */
-      case class Stopped(wasRunning: Boolean, written: Option[Boolean])
-          extends Payload
+      case class Stopped(
+        wasRunning: Boolean,
+        written: Option[Boolean],
+        canWrite: Boolean
+      ) extends Payload
 
       /** Indicates that the expression was computed to an error.
         *
@@ -551,8 +555,9 @@ object ContextRegistryProtocol {
   /** Signals that a context execution has begun.
     *
     * @param contextId execution context identifier
+    * @param writes whether it may write
     */
-  case class ExecutionStartedNotification(contextId: ContextId)
+  case class ExecutionStartedNotification(contextId: ContextId, writes: Boolean)
 
   /** Signals that a context execution has really ended, or that an interrupt
     * found none.

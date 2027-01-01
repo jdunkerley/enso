@@ -152,9 +152,15 @@ export interface Stopped {
   /**
    * Whether the stopped computation has written something: `false` if nothing was written or all of
    * it was undone, `true` if something stays, `null` if the engine cannot tell. Always `false` if it
-   * only waited.
+   * only waited, and if the execution may not write (`writes` of `executionStarted`).
    */
   written: boolean | null
+  /**
+   * Whether the expression is one that writes: it has asked for the permission to, granted or not, in
+   * the stopped execution or when it was last computed. An expression that was never computed is not
+   * known to, so this is `false` for it.
+   */
+  canWrite: boolean
 }
 
 /** Information about warnings associated with the value. */
@@ -421,7 +427,9 @@ export type SuggestionDatabaseUpdates = {
 
 /**
  * The failure of a visualization, or of an evaluation (`executeExpression`), that the user's Stop
- * has ended. The engine has the same text (`ExecutionStoppedMessage` in its `Runtime.scala`).
+ * has ended, or that it has left waiting: also of an attached visualization, which the next
+ * execution evaluates again. It comes before the `executionEnded` of the Stop. The engine has the
+ * same text (`ExecutionStoppedMessage` in its `Runtime.scala`).
  */
 export const EXECUTION_STOPPED_MESSAGE = 'The execution was stopped.'
 
@@ -437,9 +445,11 @@ export type Notifications = {
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
   /**
    * An execution has begun, whoever asked for it. One `executionEnded` follows each. A context has
-   * one execution at a time.
+   * one execution at a time. `writes` if it may write: its environment is `live`, or that of an
+   * expression that it was asked to compute once. It is sent again, with `writes`, if an execution
+   * that began without takes over a request for one with.
    */
-  'executionContext/executionStarted': (param: { contextId: ContextId }) => void
+  'executionContext/executionStarted': (param: { contextId: ContextId; writes: boolean }) => void
   /**
    * The execution has really ended: none of its code runs any more, and its expression updates and
    * call samples have been sent. `wasStopped` if `executionContext/interrupt` came since it began;

@@ -426,11 +426,11 @@ class ContextEventsListenerSpec
 
     "send the start of an execution" taggedAs Retry in withEventsListener {
       (clientId, contextId, router, _, listener) =>
-        listener ! Api.ExecutionStarted(contextId)
+        listener ! Api.ExecutionStarted(contextId, writes = true)
         router.expectMsg(
           DeliverToJsonController(
             clientId,
-            ExecutionStartedNotification(contextId)
+            ExecutionStartedNotification(contextId, writes = true)
           )
         )
     }
@@ -447,7 +447,7 @@ class ContextEventsListenerSpec
             false,
             payload
           )
-        val stopped = Api.ExpressionUpdate.Payload.Stopped(true, None)
+        val stopped = Api.ExpressionUpdate.Payload.Stopped(true, None, true)
         listener ! Api.ExpressionUpdates(contextId, Set(update(stopped)))
         listener ! Api.ExecutionEnded(contextId, wasStopped = true)
 
@@ -459,10 +459,11 @@ class ContextEventsListenerSpec
             updates.map(_.payload)
         }
         payloads shouldEqual Vector(
-          ContextRegistryProtocol.ExpressionUpdate.Payload.Stopped(true, None)
+          ContextRegistryProtocol.ExpressionUpdate.Payload
+            .Stopped(true, None, true)
         )
         payloads.map(_.asJson.noSpaces) shouldEqual Vector(
-          """{"type":"Stopped","wasRunning":true,"written":null}"""
+          """{"type":"Stopped","wasRunning":true,"written":null,"canWrite":true}"""
         )
         router.expectMsg(
           DeliverToJsonController(
