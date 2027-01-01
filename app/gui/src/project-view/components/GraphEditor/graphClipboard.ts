@@ -84,7 +84,7 @@ export function useGraphEditorClipboard(
     const originPos = new Vec2(firstNodePos.x, firstNodePos.y)
     const { target, anchor } = pasteTarget()
     createNodes(
-      clipboardData.map(({ expression, binding, documentation, metadata }) => {
+      clipboardData.map(({ expression, binding, documentation, metadata, imports }) => {
         const pos = metadata?.position
         const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
         return {
@@ -96,6 +96,7 @@ export function useGraphEditorClipboard(
           binding,
           metadata,
           documentation,
+          imports,
         }
       }),
       undefined,

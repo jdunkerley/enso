@@ -48,6 +48,11 @@ export function dedentFencedCode(markdown: string): string {
   return result
 }
 
+/** An import. (One that follows other code, or stands alone, is an expression to the parser of a block.) */
+function isImport(statement: Ast.Statement): boolean {
+  return /^(import|from\s.*\simport)\s/.test(statement.code().trim())
+}
+
 function hasInvalid(ast: Ast.Ast): boolean {
   let invalid = false
   Ast.visitRecursive(ast, (node) => {
@@ -59,16 +64,20 @@ function hasInvalid(ast: Ast.Ast): boolean {
 
 /**
  * The nodes an example pastes as: each top-level statement one node, an assignment keeping its
- * name, stacked downwards. Undefined when the example does not parse or has no statement, so the
+ * name, stacked downwards. Imports are no nodes: every node carries all import lines of the example.
+ * Undefined when the example does not parse or has no statement, so the
  * panel shows no Copy button for it.
  */
 export function exampleToNodes(code: string): CopiedNode[] | undefined {
   const block = Ast.parseBlock(exampleCodeText(code))
   if (hasInvalid(block)) return undefined
   const nodes: CopiedNode[] = []
+  const imports: string[] = []
   for (const statement of block.statements()) {
     const position = { x: 0, y: nodes.length * NODE_STEP }
-    if (statement instanceof Ast.Assignment) {
+    if (isImport(statement)) {
+      imports.push(statement.code().trim())
+    } else if (statement instanceof Ast.Assignment) {
       nodes.push({
         binding: statement.pattern.code(),
         expression: statement.expression.code(),
@@ -80,5 +89,6 @@ export function exampleToNodes(code: string): CopiedNode[] | undefined {
       return undefined
     }
   }
-  return nodes.length ? nodes : undefined
+  if (!nodes.length) return undefined
+  return imports.length ? nodes.map((node) => ({ ...node, imports })) : nodes
 }

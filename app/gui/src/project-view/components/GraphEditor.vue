@@ -22,6 +22,7 @@ import {
   requiredImportsForTypeName,
   type RequiredImport,
 } from '$/providers/openedProjects/module/imports'
+import { leftOutMessage } from '$/providers/openedProjects/module/writtenImports'
 import { provideNodeExecution } from '$/providers/openedProjects/project/nodeExecution'
 import type { SuggestionId, Typename } from '$/providers/openedProjects/suggestionDatabase/entry'
 import { useLocalVersioning } from '$/providers/localVersioning'
@@ -303,6 +304,7 @@ const { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt } = pro
   },
   // Called only when a creation is refused, after setup: `toasts` is defined below.
   (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
+  (leftOut) => toasts.userActionFailed.show(leftOutMessage(leftOut)),
 )
 
 // Dragging an argument off a node pops it out into a node of its own, in the node's block.
