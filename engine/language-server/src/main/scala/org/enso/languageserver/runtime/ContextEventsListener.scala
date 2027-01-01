@@ -82,6 +82,25 @@ final class ContextEventsListener(
 
       sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
 
+    case Api.ExecutionStarted(`contextId`) =>
+      val payload =
+        ContextRegistryProtocol.ExecutionStartedNotification(contextId)
+
+      sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+
+    case Api.ExecutionEnded(`contextId`, wasStopped) =>
+      // the updates of the run come first
+      if (expressionUpdates.nonEmpty) {
+        runExpressionUpdates(expressionUpdates)
+        context.become(withState(Vector()))
+      }
+      val payload = ContextRegistryProtocol.ExecutionEndedNotification(
+        contextId,
+        wasStopped
+      )
+
+      sessionRouter ! DeliverToJsonController(rpcSession.clientId, payload)
+
     case Api.ExecutionUpdate(`contextId`, diagnostics) =>
       val message = for {
         diagnostics <- liftSeqOfFutures(
@@ -149,11 +168,13 @@ final class ContextEventsListener(
   private def toProtocolCallSample(
     sample: Api.CallSample
   ): ContextRegistryProtocol.CallSample = {
+    // whether the entry tells of each expression of the body
     val (status, isSampled) = sample.status match {
       case Api.CallSampleStatus.Sampled()      => ("sampled", true)
       case Api.CallSampleStatus.NotReached()   => ("notReached", false)
       case Api.CallSampleStatus.NotEvaluated() => ("notEvaluated", false)
       case Api.CallSampleStatus.NotFound()     => ("notFound", false)
+      case Api.CallSampleStatus.Stopped()      => ("stopped", true)
     }
     ContextRegistryProtocol.CallSample(
       sample.expressionId,
@@ -170,6 +191,7 @@ final class ContextEventsListener(
           value.reason match {
             case Api.UnavailableReason.NotExecuted() => "notExecuted"
             case Api.UnavailableReason.TailCall()    => "tailCall"
+            case Api.UnavailableReason.Stopped()     => "stopped"
           }
         )
       })
@@ -194,6 +216,10 @@ final class ContextEventsListener(
 
       case Api.ExpressionUpdate.Payload.Pending(m, p, i) =>
         ContextRegistryProtocol.ExpressionUpdate.Payload.Pending(m, p, i)
+
+      case Api.ExpressionUpdate.Payload.Stopped(wasRunning, written) =>
+        ContextRegistryProtocol.ExpressionUpdate.Payload
+          .Stopped(wasRunning, written)
 
       case Api.ExpressionUpdate.Payload.DataflowError(trace) =>
         ContextRegistryProtocol.ExpressionUpdate.Payload.DataflowError(trace)

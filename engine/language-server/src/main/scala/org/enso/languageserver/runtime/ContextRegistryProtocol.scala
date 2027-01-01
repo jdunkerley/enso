@@ -329,6 +329,15 @@ object ContextRegistryProtocol {
         */
       case object PendingInterrupted extends Payload
 
+      /** Indicates that the execution that was to compute the expression was
+        * stopped.
+        *
+        * @param wasRunning whether it was being computed
+        * @param written whether something was written, if that is known
+        */
+      case class Stopped(wasRunning: Boolean, written: Option[Boolean])
+          extends Payload
+
       /** Indicates that the expression was computed to an error.
         *
         * @param trace the list of expressions leading to the root error.
@@ -354,6 +363,8 @@ object ContextRegistryProtocol {
         val Pending = "Pending"
 
         val PendingInterrupted = "PendingInterrupted"
+
+        val Stopped = "Stopped"
 
         val DataflowError = "DataflowError"
 
@@ -388,6 +399,12 @@ object ContextRegistryProtocol {
               .deepMerge(
                 Json.obj(CodecField.Type -> PayloadType.Pending.asJson)
               )
+          case m: Payload.Stopped =>
+            Encoder[Payload.Stopped]
+              .apply(m)
+              .deepMerge(
+                Json.obj(CodecField.Type -> PayloadType.Stopped.asJson)
+              )
           case m: Payload.PendingInterrupted.type =>
             Encoder[Payload.PendingInterrupted.type]
               .apply(m)
@@ -412,6 +429,9 @@ object ContextRegistryProtocol {
 
             case PayloadType.Pending =>
               Decoder[Payload.Pending].tryDecode(cursor)
+
+            case PayloadType.Stopped =>
+              Decoder[Payload.Stopped].tryDecode(cursor)
 
             case PayloadType.PendingInterrupted =>
               Decoder[Payload.PendingInterrupted.type].tryDecode(cursor)
@@ -527,6 +547,23 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class ExecutionCompleteNotification(contextId: ContextId)
+
+  /** Signals that a context execution has begun.
+    *
+    * @param contextId execution context identifier
+    */
+  case class ExecutionStartedNotification(contextId: ContextId)
+
+  /** Signals that a context execution has really ended, or that an interrupt
+    * found none.
+    *
+    * @param contextId execution context identifier
+    * @param wasStopped whether an interrupt came since it began
+    */
+  case class ExecutionEndedNotification(
+    contextId: ContextId,
+    wasStopped: Boolean
+  )
 
   /** Signals the status of a context execution.
     *

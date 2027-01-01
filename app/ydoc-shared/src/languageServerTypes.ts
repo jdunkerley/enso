@@ -100,7 +100,7 @@ export interface MethodCall {
   notAppliedArguments: number[]
 }
 
-export type ExpressionUpdatePayload = Value | DataflowError | Panic | Pending
+export type ExpressionUpdatePayload = Value | DataflowError | Panic | Pending | Stopped
 
 /** Indicates that the expression was computed to a value. */
 export interface Value {
@@ -139,6 +139,22 @@ export interface Pending {
   message?: string
   /** Optional amount of already done work as a number between `0.0` to `1.0`. */
   progress?: number
+}
+
+/**
+ * Indicates that the execution that was to compute the expression was stopped. It has no value, and
+ * nothing computes it until an execution is asked for: then it is `Pending` again.
+ */
+export interface Stopped {
+  type: 'Stopped'
+  /** Whether it was being computed; `false` if it only waited for its turn. */
+  wasRunning: boolean
+  /**
+   * Whether the stopped computation has written something: `false` if nothing was written or all of
+   * it was undone, `true` if something stays, `null` if the engine cannot tell. Always `false` if it
+   * only waited.
+   */
+  written: boolean | null
 }
 
 /** Information about warnings associated with the value. */
@@ -358,10 +374,14 @@ export interface CallSampleSelection {
   call: number
 }
 
-export type CallSampleStatus = 'sampled' | 'notReached' | 'notEvaluated' | 'notFound'
+/**
+ * `stopped`: the execution was stopped before the lambda's host had its value. The counts are those
+ * up to then, and `values` has what the selected call had computed by then.
+ */
+export type CallSampleStatus = 'sampled' | 'notReached' | 'notEvaluated' | 'notFound' | 'stopped'
 
 /** Why an expression of a sampled body has no value in the sample. */
-export type UnavailableReason = 'notExecuted' | 'tailCall'
+export type UnavailableReason = 'notExecuted' | 'tailCall' | 'stopped'
 
 /**
  * What one selection got from an execution (`executionContext/callSamples`). A call is one
@@ -383,10 +403,14 @@ export interface CallSampleEntry {
   firstFailedCall?: number
   /**
    * The values of the body's own expressions in the sampled call, in the item shape of
-   * `executionContext/expressionUpdates`. Only for `sampled`. Never sent as expression updates.
+   * `executionContext/expressionUpdates`. Only for `sampled` and `stopped`. Never sent as
+   * expression updates.
    */
   values?: ExpressionUpdate[]
-  /** Every other identified expression of the body, with the reason. Only for `sampled`. */
+  /**
+   * Every other identified expression of the body, with the reason. Only for `sampled` and
+   * `stopped`.
+   */
   unavailable?: { expressionId: ExpressionId; reason: UnavailableReason }[]
 }
 
@@ -394,6 +418,12 @@ export type SuggestionDatabaseUpdates = {
   updates: SuggestionsDatabaseUpdate[]
   currentVersion: number
 }
+
+/**
+ * The failure of a visualization, or of an evaluation (`executeExpression`), that the user's Stop
+ * has ended. The engine has the same text (`ExecutionStoppedMessage` in its `Runtime.scala`).
+ */
+export const EXECUTION_STOPPED_MESSAGE = 'The execution was stopped.'
 
 export type Notifications = {
   'text/autoSave': (param: { path: Path }) => void
@@ -405,6 +435,18 @@ export type Notifications = {
   }) => void
   'executionContext/executionFailed': (param: { contextId: ContextId; message: string }) => void
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
+  /**
+   * An execution has begun, whoever asked for it. One `executionEnded` follows each. A context has
+   * one execution at a time.
+   */
+  'executionContext/executionStarted': (param: { contextId: ContextId }) => void
+  /**
+   * The execution has really ended: none of its code runs any more, and its expression updates and
+   * call samples have been sent. `wasStopped` if `executionContext/interrupt` came since it began;
+   * this is the answer to all of those. An interrupt that finds nothing running is answered by an
+   * `executionEnded` with no `executionStarted` before it, maybe ahead of the response.
+   */
+  'executionContext/executionEnded': (param: { contextId: ContextId; wasStopped: boolean }) => void
   'executionContext/callSamples': (param: {
     contextId: ContextId
     /** The revision of the selections in force when the execution started. */

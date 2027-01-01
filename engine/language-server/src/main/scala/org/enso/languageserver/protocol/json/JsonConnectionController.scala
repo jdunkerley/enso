@@ -415,6 +415,21 @@ class JsonConnectionController(
         ExecutionContextExecutionComplete.Params(contextId)
       )
 
+    case ContextRegistryProtocol.ExecutionStartedNotification(contextId) =>
+      webActor ! Notification(
+        ExecutionContextExecutionStarted,
+        ExecutionContextExecutionStarted.Params(contextId)
+      )
+
+    case ContextRegistryProtocol.ExecutionEndedNotification(
+          contextId,
+          wasStopped
+        ) =>
+      webActor ! Notification(
+        ExecutionContextExecutionEnded,
+        ExecutionContextExecutionEnded.Params(contextId, wasStopped)
+      )
+
     case ContextRegistryProtocol.ExecutionDiagnosticNotification(
           contextId,
           diagnostics

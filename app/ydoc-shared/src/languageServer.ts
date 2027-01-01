@@ -450,7 +450,12 @@ export class LanguageServer extends ObservableV2<Notifications & TransportEvents
     return this.request('executionContext/setCallSamples', { contextId, revision, selections })
   }
 
-  /** [Documentation](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextinterrupt) */
+  /**
+   * The user's Stop: ends the execution and drops those that wait. Answered at once;
+   * `executionContext/executionEnded` tells when nothing runs any more.
+   *
+   * [Documentation](https://github.com/jdunkerley/enso/wiki/Language-Server-Protocol-Language-Server#executioncontextinterrupt)
+   */
   interruptExecutionContext(contextId: ContextId): Promise<LsRpcResult<void>> {
     return this.request('executionContext/interrupt', { contextId })
   }

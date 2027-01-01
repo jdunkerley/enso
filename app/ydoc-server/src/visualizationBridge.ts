@@ -75,10 +75,12 @@ export class VisualizationBridge {
    */
   private readonly seenRids = new Set<string>()
   /**
-   * Request ids whose slot was an `inFrame` one-shot. We track these so
-   * that when the slot is subsequently removed from the map (client-side
-   * GC after reading the one-shot response) we know not to emit a detach
-   * for it. Pruned together with `seenRids`.
+   * Request ids whose slot is an `inFrame` one-shot. The Language Server and
+   * the engine forget one when they answer it, so its `slotMeta` goes then,
+   * and no detach is emitted when the client has read the answer and removes
+   * the slot. One that is removed before its answer, as its client waits no
+   * more, is cancelled by a detach: the engine ends that evaluation, and not
+   * the execution that it is part of. Pruned together with `seenRids`.
    */
   private readonly oneshotRequestIds = new Set<string>()
   /**
@@ -130,8 +132,8 @@ export class VisualizationBridge {
    * kick off and is tracked passively so its eventual removal does not
    * fabricate a detach for state the LS never held. For each rid that left
    * the live set since the last scan, emit a `detach` iff we previously sent
-   * an `attach` for it (`slotMeta` holds that record) and it is not a
-   * one-shot `inFrame` request (those the runtime auto-detaches).
+   * an `attach` for it (`slotMeta` holds that record) and it is not an
+   * answered one-shot `inFrame` request (those the runtime auto-detaches).
    *
    * A scan runs once per transaction, so a client that replaces a slot (same visualizationId,
    * new rid) must do it in one transaction: then the new attach is sent before the old detach,
@@ -159,10 +161,8 @@ export class VisualizationBridge {
     }
     for (const rid of Array.from(this.seenRids)) {
       if (liveIds.has(rid)) continue
-      if (!this.oneshotRequestIds.has(rid)) {
-        const meta = this.slotMeta.get(rid)
-        if (meta) this.emitDetach(rid, meta)
-      }
+      const meta = this.slotMeta.get(rid)
+      if (meta) this.emitDetach(rid, meta)
       this.seenRids.delete(rid)
       this.oneshotRequestIds.delete(rid)
       this.slotMeta.delete(rid)
@@ -224,6 +224,7 @@ export class VisualizationBridge {
           msg.diagnostic != null ?
             { message: msg.message, diagnostic: msg.diagnostic }
           : { message: msg.message }
+        this.onAnswer(rid)
         this.vis.recordFailure(rid, failure)
         break
       }
@@ -255,7 +256,13 @@ export class VisualizationBridge {
     // `subarray` shares the underlying buffer; copy so the slot owns its bytes.
     const owned = new Uint8Array(payload.byteLength)
     owned.set(payload)
+    this.onAnswer(rid)
     this.vis.recordResponse(rid, owned)
+  }
+
+  /** An answered one-shot is over: there is nothing left to detach. */
+  private onAnswer(rid: string): void {
+    if (this.oneshotRequestIds.has(rid)) this.slotMeta.delete(rid)
   }
 
   /**
