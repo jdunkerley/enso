@@ -219,7 +219,7 @@ public final class ExecutionService {
       UpdatesSynchronizationState syncState,
       UUID nextExecutionItem,
       ExecutionEnvironment envOrNull,
-      ExpressionExecutionState expressionExecutionState,
+      ExpressionExecutionState.Run expressionExecutionState,
       ProgressTimingCollector progressTimingCollector,
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
@@ -400,7 +400,7 @@ public final class ExecutionService {
       UpdatesSynchronizationState syncState,
       UUID nextExecutionItem,
       ExecutionEnvironment envOrNull,
-      ExpressionExecutionState expressionExecutionState,
+      ExpressionExecutionState.Run expressionExecutionState,
       ProgressTimingCollector progressTimingCollector,
       Consumer<ExecutionService.ExpressionCall> funCallCallback,
       Consumer<ExecutionService.ExpressionValue> onComputedCallback,
@@ -550,7 +550,7 @@ public final class ExecutionService {
           Consumer<ExpressionValue> onCachedCallback =
               (value) -> context.getLogger().finest("_ON_CACHED_VALUE " + value.getExpressionId());
           Consumer<ExecutedVisualization> onExecutedVisualizationCallback = (value) -> {};
-          ExpressionExecutionState expressionExecutionState = new ExpressionExecutionState();
+          var expressionExecutionState = new ExpressionExecutionState().startRun();
           Consumer<ExpressionValue> onProgressCallback =
               (value) -> context.getLogger().finest("_ON_PROGRESS " + value.getExpressionId());
 
