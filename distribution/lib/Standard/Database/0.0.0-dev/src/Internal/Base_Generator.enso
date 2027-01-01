@@ -445,9 +445,11 @@ make_weighted_average : Vector SQL_Builder -> SQL_Builder
 make_weighted_average arguments =
     value = arguments.at 0 . paren
     weight = arguments.at 1 . paren
+    # The weight once more, cast for being summed on its own.
+    summed_weight = arguments.at 2 . paren
     weighted = SQL_Builder.code "SUM(" ++ value ++ " * " ++ weight ++ ")"
     # A row without a value takes no part in the sum of the weights either.
-    total = SQL_Builder.code "SUM(CASE WHEN " ++ value ++ " IS NOT NULL THEN " ++ weight ++ " END)"
+    total = SQL_Builder.code "SUM(CASE WHEN " ++ value ++ " IS NOT NULL THEN " ++ summed_weight ++ " END)"
     (weighted ++ " / NULLIF(" ++ total ++ ", 0)") . paren
 
 ## ---

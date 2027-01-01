@@ -117,10 +117,16 @@ make_aggregate_column table aggregate as dialect infer_return_type problem_build
         Aggregate_Column.Average c _ -> simple_aggregate "AVG" [c]
         Aggregate_Column.Weighted_Average c weight _ ->
             op_kind = "WEIGHTED_AVERAGE"
-            # Only the value is cast: whole numbers times whole numbers would
-            # overflow, and their sums would divide as whole numbers.
+            # Whole numbers times whole numbers would overflow, and their sums
+            # would divide as whole numbers.
             value = dialect.cast_op_type op_kind [c, weight] c.expression
-            expression = SQL_IR_Expression.Operation op_kind [value, weight.expression]
+            # The weights are also summed on their own, which can overflow too:
+            # they are cast as the value is, and where that leaves them as they
+            # are (a `Decimal` value), as for a sum of them.
+            cast_weight = dialect.cast_op_type op_kind [c, weight] weight.expression
+            total_weight = if cast_weight != weight.expression then cast_weight else
+                dialect.cast_op_type "SUM" [weight] weight.expression
+            expression = SQL_IR_Expression.Operation op_kind [value, weight.expression, total_weight]
             sql_type_ref = infer_return_type op_kind [c, weight] expression
             Internal_Column.Value as sql_type_ref expression
         Aggregate_Column.Median c _ -> simple_aggregate "MEDIAN" [c]

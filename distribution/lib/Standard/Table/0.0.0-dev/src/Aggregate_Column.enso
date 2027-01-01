@@ -113,6 +113,13 @@ type Aggregate_Column
         - `column`: the column (specified by name, expression or index) to
           multiply.
         - `as`: name of new column.
+
+       ## Examples
+       ### Multiply the growth factors of each group.
+
+       ```
+             table.aggregate ["year"] [..Product "growth"]
+       ```
     Product (column:Text|Integer|Any=0) (as:Text="") # Any needed because of 6866
 
     ## ---
@@ -146,6 +153,13 @@ type Aggregate_Column
         - `weight`: the column (specified by name, expression or index) that
           holds the weight of each row.
         - `as`: name of new column.
+
+       ## Examples
+       ### The average price of each product, weighted by the quantity sold.
+
+       ```
+             table.aggregate ["product"] [..Weighted_Average "price" "quantity"]
+       ```
     Weighted_Average (column:Text|Integer|Any=0) (weight:Text|Integer|Any=(Missing_Argument.throw "weight")) (as:Text="") # Any needed because of 6866
 
     ## ---

@@ -231,13 +231,18 @@ type SQLServer_Dialect
     cast_op_type self (op_kind:Text) (args:(Vector Internal_Column)) (expression:SQL_IR_Expression) =
         is_int ic =
             typeid = ic.sql_type_reference.get.typeid
-            typeid == Java_Types.SMALLINT || typeid == Java_Types.INTEGER || typeid == Java_Types.BIGINT
+            typeid == Java_Types.TINYINT || typeid == Java_Types.SMALLINT || typeid == Java_Types.INTEGER || typeid == Java_Types.BIGINT
+        is_decimal ic =
+            typeid = ic.sql_type_reference.get.typeid
+            typeid == Java_Types.DECIMAL || typeid == Java_Types.NUMERIC
 
         cast_to = case op_kind of
             "AVG" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
             "WEIGHTED_AVERAGE" ->
-                if is_int (args.at 0) && is_int (args.at 1) then "FLOAT" else Nothing
+                # Also with a floating point value: a `SUM` of `INT` weights is an
+                # `INT` here, and overflows.
+                if is_decimal (args.at 0) || is_decimal (args.at 1) then Nothing else "FLOAT"
             "STDDEV_POP" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
             "STDDEV_SAMP" ->

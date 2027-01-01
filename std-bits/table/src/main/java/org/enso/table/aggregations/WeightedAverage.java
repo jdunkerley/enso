@@ -1,6 +1,7 @@
 package org.enso.table.aggregations;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.MathContext;
 import java.util.List;
 import org.enso.base.polyglot.NumericConverter;
@@ -9,6 +10,7 @@ import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
 import org.enso.table.data.column.storage.type.BigDecimalType;
 import org.enso.table.data.column.storage.type.BigIntegerType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.table.Column;
@@ -27,6 +29,9 @@ public class WeightedAverage extends KnownTypeAggregator {
   private final ColumnStorage<?> values;
   private final ColumnStorage<?> weights;
 
+  /** Whether both are whole numbers, whose sums can be kept exact. */
+  private final boolean wholeNumbers;
+
   /** Shared by the groups, so that those without a result are reported in one warning. */
   private ColumnAggregatedProblemAggregator problems;
 
@@ -34,6 +39,8 @@ public class WeightedAverage extends KnownTypeAggregator {
     super(name, resultType(typeOf(column), typeOf(weight)));
     this.values = column.getStorage();
     this.weights = weight.getStorage();
+    this.wholeNumbers =
+        typeOf(column) instanceof IntegerType && typeOf(weight) instanceof IntegerType;
   }
 
   private static StorageType<?> typeOf(Column column) {
@@ -56,7 +63,10 @@ public class WeightedAverage extends KnownTypeAggregator {
   @Override
   public Object aggregate(List<Integer> indexes, ProblemAggregator problemAggregator) {
     return switch (getStorageType()) {
-      case FloatType _ -> floatAverage(indexes, problemAggregator);
+      case FloatType _ ->
+          wholeNumbers
+              ? wholeAverage(indexes, problemAggregator)
+              : floatAverage(indexes, problemAggregator);
       case BigDecimalType _ -> decimalAverage(indexes, problemAggregator);
       default -> null;
     };
@@ -87,6 +97,66 @@ public class WeightedAverage extends KnownTypeAggregator {
       return null;
     }
     return total / totalWeight;
+  }
+
+  /**
+   * The average of whole numbers. Their sums are exact, so that only the ratio is rounded: in
+   * {@code long} for as long as they fit one, which is the usual case.
+   */
+  private Double wholeAverage(List<Integer> indexes, ProblemAggregator problemAggregator) {
+    Context context = Context.getCurrent();
+    long total = 0;
+    long totalWeight = 0;
+    // What the sums held each time they were about to overflow.
+    BigInteger carried = null;
+    BigInteger carriedWeight = null;
+    int firstRow = -1;
+    for (int row : indexes) {
+      Object value = values.getItemBoxed(row);
+      Object weight = weights.getItemBoxed(row);
+      if (value != null && weight != null) {
+        long valueNumber = NumericConverter.coerceToLong(value);
+        long weightNumber = NumericConverter.coerceToLong(weight);
+        try {
+          long nextTotal = Math.addExact(total, Math.multiplyExact(valueNumber, weightNumber));
+          totalWeight = Math.addExact(totalWeight, weightNumber);
+          total = nextTotal;
+        } catch (ArithmeticException overflow) {
+          if (carried == null) {
+            carried = BigInteger.ZERO;
+            carriedWeight = BigInteger.ZERO;
+          }
+          carried =
+              carried
+                  .add(BigInteger.valueOf(total))
+                  .add(BigInteger.valueOf(valueNumber).multiply(BigInteger.valueOf(weightNumber)));
+          carriedWeight =
+              carriedWeight
+                  .add(BigInteger.valueOf(totalWeight))
+                  .add(BigInteger.valueOf(weightNumber));
+          total = 0;
+          totalWeight = 0;
+        }
+        firstRow = firstRow < 0 ? row : firstRow;
+      }
+      context.safepoint();
+    }
+
+    if (firstRow < 0) {
+      return null;
+    }
+    double sum = total;
+    double sumOfWeights = totalWeight;
+    if (carried != null) {
+      sum = carried.add(BigInteger.valueOf(total)).doubleValue();
+      sumOfWeights = carriedWeight.add(BigInteger.valueOf(totalWeight)).doubleValue();
+    }
+    // Only a sum of exactly 0 converts to 0.
+    if (sumOfWeights == 0) {
+      reportZeroWeights(firstRow, problemAggregator);
+      return null;
+    }
+    return sum / sumOfWeights;
   }
 
   private BigDecimal decimalAverage(List<Integer> indexes, ProblemAggregator problemAggregator) {
