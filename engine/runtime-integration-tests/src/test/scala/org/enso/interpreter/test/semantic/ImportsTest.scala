@@ -133,7 +133,10 @@ class ImportsTest extends PackageTest {
       fail("Should throw CompilerError")
     } catch {
       case e: InterpreterException =>
-        e.getMessage.contains("Conflicting resolutions") shouldBe true
+        e.getMessage should include(
+          "B.enso:1:6: error: The name `C` is exported as two things: the type `local.Test_Submodules_Name_Conflict.A.B.C` and the module `local.Test_Submodules_Name_Conflict.A.B.C`."
+        )
+        consumeOut
     }
   }
 
