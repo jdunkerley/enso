@@ -799,6 +799,10 @@ they run in the Shadow DOM and must not rely on global Tailwind classes bleeding
 in. Tags start with `enso-`. The JSON visualization is a lazy tree whose pages
 Enso sends on demand (`components/visualizations/JSONVisualization/CLAUDE.md`).
 
+A visualization's toolbar items that do not fit its row go into a menu
+(`GraphEditor/GraphVisualization/ToolbarOverflowMenu.vue`), which draws each
+kind of `ToolbarItem` itself: a new kind needs its row there too.
+
 ## Reactivity rules
 
 Follow Vue 3 conventions: prefer `ref` over `reactive` for primitives, and use
