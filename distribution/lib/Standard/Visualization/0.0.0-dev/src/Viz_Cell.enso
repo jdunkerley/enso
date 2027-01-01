@@ -1,4 +1,5 @@
 from Standard.Base import all
+from project.Helpers import safe_display_text
 
 ## ---
    private: true
@@ -53,7 +54,7 @@ type Viz_Cell
 ## ---
    private: true
    ---
-Viz_Cell.from (that:Any) = Viz_Cell.Value (_-> that.to_display_text) Nothing
+Viz_Cell.from (that:Any) = Viz_Cell.Value (_-> safe_display_text that) Nothing
 
 private _with_display_text value =
     js_version = value.to_js_object

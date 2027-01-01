@@ -5,7 +5,7 @@ import project.Internal.View_Json
 import project.Viz_Actions.Viz_Actions
 import project.Viz_Cell.Viz_Cell
 import project.Viz_Table.Viz_Table
-from project.Helpers import time_visualization, short_display
+from project.Helpers import safe_display_text, short_display, time_visualization
 
 ## ---
    private: true
@@ -29,7 +29,7 @@ type Helper
     - `max_rows`: The maximum number of rows to display.
 prepare_visualization : Any -> Integer -> Text
 prepare_visualization y max_rows=1000 = time_visualization Visualization ("prepare_visualization: " + (short_display y)) <|
-    if y.is_error then View_Json.error_json y.catch.to_display_text else
+    if y.is_error then View_Json.error_json (safe_display_text y.catch) else
         # Taking the warnings off copies most lists, also one without a warning.
         x = if Warning.get_all y . is_empty then y else Warning.set y []
         case x of

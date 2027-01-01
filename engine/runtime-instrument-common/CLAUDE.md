@@ -16,6 +16,10 @@ caches and visualizations.
   Runs Nothing] in `EditFileCmd`, #999). A new reason to run after an edit must
   not rely on every edit asking for a run, and a command that changes a file's
   code without asking for one has to say so (`FilePrograms.changedWithoutRun`).
+- Edits are handled one by one on a thread of their own, other commands on a
+  pool, so a command can overtake an edit. One whose run has effects must not:
+  it overrides `followsEdits` (Note [A Run With Effects Follows The Edits Before
+  It] in `CommandExecutionEngine`).
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).

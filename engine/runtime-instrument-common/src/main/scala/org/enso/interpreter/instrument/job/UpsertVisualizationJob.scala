@@ -345,11 +345,32 @@ class UpsertVisualizationJob(
             )
         }
         None
+      case _ if stack.nonEmpty && isRunOfAnEditComing =>
+        None
       case _ =>
         // Reschedule the program execution
         Some(Executable(config.executionContextId, stack))
     }
   }
+
+  /** Whether an edit that is still to be compiled brings a run (Note [An
+    * Attach Counts On The Run Of A Pending Edit] in CallSamplesOfRun). Only to
+    * be asked once the visualization is registered.
+    */
+  private def isRunOfAnEditComing(implicit ctx: RuntimeContext): Boolean =
+    ctx.locking.withPendingEditsLock(
+      classOf[UpsertVisualizationJob],
+      () => {
+        val pending = ctx.state.pendingEdits
+        pending.files.exists { file =>
+          pending
+            .peek(file)
+            .exists(edit => edit.execute && edit.changesProgram) &&
+          // no compilation takes the edits of any other file
+          ctx.executionService.getContext.getModuleForFile(file).isPresent
+        }
+      }
+    )
 
   /** Attempts to evaluate the visualization expression associated with this job.
     *

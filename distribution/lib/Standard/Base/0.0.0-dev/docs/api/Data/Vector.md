@@ -24,8 +24,8 @@
     - all self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
     - any self condition:(Standard.Base.Data.Filter_Condition.Filter_Condition|((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)) -> Standard.Base.Any.Any
     - at self index:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
-    - build function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Data.Vector.Vector
-    - build_multiple count:Standard.Base.Data.Numbers.Integer function:(Standard.Base.Data.Vector.Builder -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Vector.Vector)
+    - build function:((builder:Standard.Base.Data.Vector.Builder) -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Data.Vector.Vector
+    - build_multiple count:Standard.Base.Data.Numbers.Integer function:((builders:Standard.Base.Data.Vector.Vector) -> Standard.Base.Any.Any) initial_capacity:Standard.Base.Data.Numbers.Integer= propagate_warnings:Standard.Base.Data.Boolean.Boolean= -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Vector.Vector)
     - collect seq:Standard.Base.Any.Any element:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) next:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any) limit:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= stop_at:((item:Standard.Base.Any.Any) -> Standard.Base.Data.Boolean.Boolean)= -> Standard.Base.Any.Any
     - contains self elem:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - distinct self on:((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)= -> Standard.Base.Any.Any
@@ -67,7 +67,7 @@
     - second self -> Standard.Base.Any.Any
     - short_display_text self max_entries:Standard.Base.Data.Numbers.Integer= -> Standard.Base.Any.Any
     - slice self start:Standard.Base.Any.Any end:Standard.Base.Any.Any -> Standard.Base.Any.Any
-    - sort self order:Standard.Base.Data.Sort_Direction.Sort_Direction= on:(((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= by:((Standard.Base.Any.Any -> Standard.Base.Any.Any -> (Standard.Base.Data.Ordering.Ordering|Standard.Base.Nothing.Nothing))|Standard.Base.Nothing.Nothing)= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
+    - sort self order:Standard.Base.Data.Sort_Direction.Sort_Direction= on:(((item:Standard.Base.Any.Any) -> Standard.Base.Any.Any)|Standard.Base.Nothing.Nothing)= by:(((left:Standard.Base.Any.Any) -> (right:Standard.Base.Any.Any) -> (Standard.Base.Data.Ordering.Ordering|Standard.Base.Nothing.Nothing))|Standard.Base.Nothing.Nothing)= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.Any.Any
     - take self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> Standard.Base.Any.Any
     - to_array self -> Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any

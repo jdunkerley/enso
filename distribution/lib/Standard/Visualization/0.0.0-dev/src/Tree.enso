@@ -18,7 +18,8 @@ prepare value = time_visualization Tree ("Tree.prepare: " + (short_display value
         Viz_Tree.Leaf json_text -> '{"root":' + (leaf_json json_text) + '}'
         Viz_Tree.Branch _ _ _ _ _ -> '{"root":' + (branch_json tree) + ',"children":' + (page_json tree 0 page_size) + '}'
     result = if json.is_error.not then json else
-        '{"root":' + (leaf_json (Helpers.truncate value.to_display_text . to_json)) + '}'
+        shown = if value.is_error then value.catch else value
+        '{"root":' + (leaf_json (Helpers.truncate (Helpers.safe_display_text shown) . to_json)) + '}'
     (Viz_Actions.for value).add_to_json result
 
 ## ---
@@ -31,7 +32,7 @@ children value (path : Vector) (start : Integer) (count : Integer) = time_visual
     root = Viz_Tree.from (if value.is_error then value.catch else value)
     tree = path.fold root (t-> key-> (t.child key).tree)
     page_json tree start count . catch Any err->
-        JS_Object.from_pairs [["error", err.to_display_text]] . to_json
+        JS_Object.from_pairs [["error", Helpers.safe_display_text err]] . to_json
 
 ## A page: `{"start":…,"size":…,"entries":[…]}`.
 private page_json (tree : Viz_Tree) (start : Integer) (count : Integer) -> Text = case tree of

@@ -401,7 +401,7 @@ describe('edits by hand', () => {
       module as never,
       store,
       ref(undefined) as never,
-      undefined,
+      null,
       () => {},
     )
     await ctx.step(() =>

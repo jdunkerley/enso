@@ -36,7 +36,8 @@ it downloadable is tracked in
 - `src/Internal/Setups.enso` — the setups `add_specs` derives from a `Backend`.
 - `data/data.csv` — the table the aggregate specs read
   (`Database_Test_Suite.data_directory`).
-- `std-bits/database-test-suite/` — `ExplodingStorage`, for `Upload_Spec`.
+- `std-bits/database-test-suite/` — `ExplodingStorage`, for `Upload_Spec`, and
+  the engine interrupts of `Transaction_Spec`.
 
 ## Pitfalls
 

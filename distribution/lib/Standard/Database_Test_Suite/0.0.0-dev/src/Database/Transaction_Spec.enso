@@ -1,6 +1,6 @@
 from Standard.Base import all
 
-from Standard.Table import Value_Type
+from Standard.Table import Table, Value_Type
 
 from Standard.Database import all
 from Standard.Database.Errors import all
@@ -10,6 +10,9 @@ import Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 from Standard.Test import all
 
 import project.Database.Helpers.Name_Generator
+
+polyglot java import org.enso.database_test_suite.GuestInterrupt
+polyglot java import org.enso.database_test_suite.InterruptingConnection
 
 type My_Error
     Error
@@ -90,3 +93,54 @@ add_specs suite_builder create_connection_func prefix =
 
             t1.at "X" . to_vector . should_equal [1]
             data.connection.drop_table table_name
+
+        group_builder.specify "should rollback the changes if the inner action is interrupted" <|
+            with_table data "transaction-test-5" [1, 2, 3] target->
+                run_interrupted data "INSERT" <|
+                    data.connection.jdbc_connection.run_within_transaction <|
+                        delete_all = data.connection.dialect.generate_sql <| SQL_IR_Statement.Truncate_Table target.name
+                        data.connection.execute_update delete_all
+                        insert_value target.name 4
+
+                target.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3]
+                expect_working_connection data target
+
+        group_builder.specify "should keep all rows if an update that replaces them is interrupted" <|
+            with_table data "transaction-test-6" [1, 2, 3] target->
+                source = Table.new [["X", [3, 4, 5]]]
+                run_interrupted data "DELETE" <|
+                    target.update_rows source update_action=..Align_Records key_columns=["X"]
+
+                target.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3]
+                expect_working_connection data target
+
+        group_builder.specify "should not keep a table whose upload is interrupted" <|
+            name = Name_Generator.random_name "transaction-test-7"
+            source = Table.new [["X", [1, 2, 3]]]
+            Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                run_interrupted data "INSERT" <|
+                    source.select_into_database_table data.connection name temporary=False primary_key=Nothing
+                data.connection.query (..Table_Name name) . should_fail_with Table_Not_Found
+
+## Creates a table with the column "X", runs `action` with it and drops it.
+private with_table data prefix values action =
+    name = Name_Generator.random_name prefix
+    source = Table.new [["X", values]]
+    target = source.select_into_database_table data.connection name temporary=False primary_key=["X"]
+    target.should_succeed
+    Panic.with_finalizer (data.connection.drop_table name if_exists=True) (action target)
+
+## Runs `action`, which the engine interrupts right after it has executed the
+   first statement that starts with `sql_start`.
+private run_interrupted data sql_start ~action =
+    hook = data.connection.jdbc_connection.with_connection java_connection->
+        InterruptingConnection.install java_connection sql_start
+    was_interrupted = Panic.with_finalizer hook.close <|
+        GuestInterrupt.endsInterrupted (_-> action)
+    was_interrupted.should_be_true
+
+## The connection still commits each statement on its own.
+private expect_working_connection data target =
+    data.connection.jdbc_connection.with_connection .getAutoCommit . should_be_true
+    target.update_rows (Table.new [["X", [10]]]) update_action=..Insert key_columns=["X"] . should_succeed
+    target.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3, 10]
