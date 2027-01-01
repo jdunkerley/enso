@@ -1087,8 +1087,7 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
   opacity: 0;
 }
 
-/* A component that a Stop left without a value: hatched, and in the colour of one not computed.
-*/
+/* A component that a Stop left without a value: hatched, and in the colour of one not computed. */
 .stopped > .nodeBackground::after {
   content: '';
   position: absolute;
