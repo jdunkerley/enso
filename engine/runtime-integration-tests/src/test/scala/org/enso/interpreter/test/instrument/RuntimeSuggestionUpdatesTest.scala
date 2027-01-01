@@ -80,7 +80,7 @@ class RuntimeSuggestionUpdatesTest extends AnyFlatSpec with Matchers {
   }
 
   def withContext(
-    enableGlobalSuggestions: Boolean  = false,
+    enableGlobalSuggestions: Boolean   = false,
     startBackgroundProcessing: Boolean = true
   )(f: TestContext => Unit): Unit = {
     val context = new TestContext("Test", enableGlobalSuggestions)
@@ -703,7 +703,8 @@ class RuntimeSuggestionUpdatesTest extends AnyFlatSpec with Matchers {
             mainFile,
             Seq(
               TextEdit(
-                model.Range(model.Position(0, 3), model.Position(0, 3 + length)),
+                model
+                  .Range(model.Position(0, 3), model.Position(0, 3 + length)),
                 docs
               )
             ),
