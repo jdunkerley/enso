@@ -549,9 +549,18 @@ class ImportExportTest
                           |""".stripMargin
         .createModule(packageQualifiedName.createChild("Main"))
 
+      // one error, at the name in the export, and none for the synthetic import
       mainModule.getIr.imports.size shouldBe 1
       mainModule.getIr.imports.head
-        .isInstanceOf[errors.ImportExport] shouldBe true
+        .asInstanceOf[Import.Module]
+        .isSynthetic shouldBe true
+      mainModule.getIr.exports.map {
+        case err: errors.ImportExport =>
+          err.reason
+            .asInstanceOf[errors.ImportExport.SymbolDoesNotExist]
+            .symbolName
+        case other => other
+      } shouldEqual List("UNKNOWN_TYPE_FOO")
     }
   }
 

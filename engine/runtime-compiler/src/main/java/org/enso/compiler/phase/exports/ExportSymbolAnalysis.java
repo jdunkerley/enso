@@ -104,7 +104,7 @@ public final class ExportSymbolAnalysis {
                 var mod = getLoadedModule(lastNameFQN, packageRepository);
                 if (mod != null) {
                   var errs = analyseSymbolsFromModule(mod, symbols);
-                  if (!errs.isEmpty()) {
+                  if (!errs.isEmpty() && exportIr.onlyNames().isEmpty()) {
                     // It is also possible that symbol refers to a submodule of this module
                     var subModFQN =
                         exportNameParts.stream().map(Name::name).collect(Collectors.joining("."));

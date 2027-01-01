@@ -14,6 +14,7 @@ import org.enso.compiler.data.BindingsMap.{
 }
 import org.enso.compiler.context.CompilerContext
 import org.enso.compiler.context.CompilerContext.Module
+import org.enso.compiler.core.ir.module.scope.Export
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters._
@@ -145,22 +146,7 @@ class ExportsResolution(private val context: CompilerContext) {
         bindings.resolvedImports
           .collect { case ResolvedImport(_, exports, targets) =>
             exports.flatMap { export =>
-              targets.flatMap { target =>
-                val symbols = export.onlyNames match {
-                  case Some(onlyNames) =>
-                    onlyNames.map(_.name)
-                  case None =>
-                    List(export.name.parts.last.name)
-                }
-                symbols.flatMap { symbol =>
-                  export.rename match {
-                    case Some(rename) =>
-                      Some((rename.name, target))
-                    case None =>
-                      Some((symbol, target))
-                  }
-                }
-              }
+              targets.flatMap(namesExportedFrom(export, _))
             }
           }
           .flatten
@@ -182,6 +168,28 @@ class ExportsResolution(private val context: CompilerContext) {
       bindings.exportedSymbols(newSymbols)
     }
   }
+
+  /** The names that an export gives other modules, each with what it means.
+    *
+    * `export project.X.Z` exports its target itself. `from project.X export Z`
+    * has the module `X` as its target (or a type, and `Z` is a constructor), and
+    * exports what that one exports as `Z`. This is known by now, as the modules
+    * are sorted so that `X` comes first. A name it does not export is left out,
+    * and is an error in [[ExportSymbolAnalysis]].
+    */
+  private def namesExportedFrom(
+    exp: Export.Module,
+    target: ImportTarget
+  ): List[(String, ResolvedName)] =
+    exp.onlyNames match {
+      case Some(onlyNames) =>
+        for {
+          name     <- onlyNames
+          resolved <- target.findExportedSymbolsFor(name.name)
+        } yield (name.name, resolved)
+      case None =>
+        List((exp.rename.getOrElse(exp.name.parts.last).name, target))
+    }
 
   /** If there are multiple resolved names for one exported symbol, they must be consistent.
     * I.e., either they are all static (extension) and module methods, or all conversion methods.
