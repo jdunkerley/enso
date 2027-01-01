@@ -6376,7 +6376,7 @@ class RuntimeVisualizationsTest
     try attachWhileTheFirstExecutionIsHeld(
       context,
       Seq(idMainZ, idMainZ),
-      inFrame = Seq(isSix, isSix),
+      inFrame = Seq(isSix, isTwelve),
       ids     = Some(Seq(shared, shared))
     )
     finally context.executionGate.release()
@@ -6384,7 +6384,7 @@ class RuntimeVisualizationsTest
     val responses = receiveUntilQuiet(context, 5)
     oneShotAnswers(responses, shared) shouldEqual Seq(
       Right("six"),
-      Right("six")
+      Right("twelve")
     )
   }
 
@@ -6436,7 +6436,7 @@ class RuntimeVisualizationsTest
     */
   private def sendAndAwaitResponse(
     context: TestContext,
-    request: Api.ApiRequest
+    request: org.enso.polyglot.runtime.Runtime.ApiRequest
   ): List[Api.Response] = {
     val requestId = UUID.randomUUID()
     context.send(Api.Request(requestId, request))
@@ -6558,10 +6558,13 @@ class RuntimeVisualizationsTest
     * run computes, and gives the answers.
     *
     * @param other whether to interrupt a context other than the run's
+    * @param queued whether to attach a second one while the run computes, whose
+    *               execution is then queued behind it
     */
   private def answersWhenInterrupted(
     context: TestContext,
-    other: Boolean
+    other: Boolean  = false,
+    queued: Boolean = false
   ): Seq[Either[String, String]] = {
     val metadata = new Metadata
     val code =
@@ -6584,6 +6587,24 @@ class RuntimeVisualizationsTest
     sendAndAwaitResponse(context, Api.OpenFileRequest(mainFile, contents))
 
     val visualizationId = UUID.randomUUID()
+    val queuedId        = UUID.randomUUID()
+    def attach(id: UUID): Unit =
+      awaitScheduled(Seq(decidedOnExecuteJob)) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              id,
+              idMainY,
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame(isSix),
+                "Enso_Test.Test.Main"
+              )
+            )
+          )
+        )
+      }
     holdingTheNextRunAtItsStart {
       context.send(
         Api.Request(
@@ -6603,23 +6624,8 @@ class RuntimeVisualizationsTest
         )
       )
     } {
-      // the held run covers this one: nothing else is queued
-      awaitScheduled(Seq(decidedOnExecuteJob)) {
-        context.send(
-          Api.Request(
-            UUID.randomUUID(),
-            Api.AttachVisualization(
-              visualizationId,
-              idMainY,
-              Api.VisualizationConfiguration(
-                contextId,
-                Api.VisualizationExpression.InFrame(isSix),
-                "Enso_Test.Test.Main"
-              )
-            )
-          )
-        )
-      }
+      // the held run covers this one: it queues no execution
+      attach(visualizationId)
       context.executionGate.arm {
         case Api.Response(_, Api.ExpressionUpdates(_, updates)) =>
           updates.exists(_.expressionId == idMainX)
@@ -6629,6 +6635,7 @@ class RuntimeVisualizationsTest
     val interrupted =
       try {
         context.executionGate.awaitReached() shouldBe true
+        if (queued) attach(queuedId)
         sendAndAwaitResponse(
           context,
           Api.InterruptContextRequest(
@@ -6637,17 +6644,25 @@ class RuntimeVisualizationsTest
         )
       } finally context.executionGate.release()
 
-    oneShotAnswers(
-      interrupted ++ receiveUntilQuiet(context, 5),
-      visualizationId
-    )
+    val responses = interrupted ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, visualizationId) ++
+    (if (queued) oneShotAnswers(responses, queuedId) else Nil)
   }
 
   it should "answer the one-shot expressions of a run that is interrupted with none queued (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>
-    answersWhenInterrupted(context, other = false) shouldEqual Seq(
+    answersWhenInterrupted(context) shouldEqual Seq(
       Left("The execution was interrupted.")
+    )
+  }
+
+  it should "leave the one-shot expressions of an interrupted run to a queued one (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    answersWhenInterrupted(context, queued = true) shouldEqual Seq(
+      Right("six"),
+      Right("six")
     )
   }
 
@@ -6736,9 +6751,9 @@ class RuntimeVisualizationsTest
       finally context.executionGate.release()
 
     val responses = receiveUntilQuiet(context, 5)
-    oneShotAnswers(responses, first) should matchPattern {
-      case Seq(Left(_)) =>
-    }
+    oneShotAnswers(responses, first) shouldEqual Seq(
+      Left("StackOverflowError")
+    )
     oneShotAnswers(responses, second) shouldEqual Seq(Right("six"))
   }
 

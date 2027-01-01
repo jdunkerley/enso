@@ -299,9 +299,7 @@ final class JobExecutionEngine(
       runAfter.values().stream().anyMatch(job => isQueued(job)) ||
       runningJobsRef
         .get()
-        .exists(running =>
-          !running.future.isCancelled && isQueued(running.job)
-        )
+        .exists(running => !running.future.isCancelled && isQueued(running.job))
     }
 
   /** @inheritdoc */
