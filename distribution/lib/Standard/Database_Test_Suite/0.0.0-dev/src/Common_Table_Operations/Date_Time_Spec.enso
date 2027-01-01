@@ -214,6 +214,34 @@ add_specs suite_builder setup =
                 Test.with_clue "The column "+c.name+" value type ("+c.value_type.to_display_text+") should be an integer: " <|
                     setup.expect_integer_type c
 
+        group_builder.specify "should allow to get the quarter, the ISO week and its year, and the day of the week" <|
+            # At the start and the end of a year, a day may be in a week of the other year.
+            dates = [Date.new 2020 12 31, Date.new 2021 1 1, Date.new 2021 1 4, Date.new 2022 9 11, Date.new 2024 12 30, Nothing]
+            to_time d = d.if_not_nothing (d.to_date_time (Time_Of_Day.new 23 30))
+            t = table_builder [["A", dates], ["B", dates.map to_time], ["X", [0, 1, 2, 3, 4, 5]]] . sort "X"
+            expected = [["quarter", [4, 1, 1, 3, 4, Nothing]], ["week_of_year", [53, 53, 1, 36, 1, Nothing]], ["year_of_week", [2020, 2020, 2021, 2022, 2025, Nothing]], ["day_of_week", [5, 6, 2, 1, 2, Nothing]]]
+            ["A", "B"].each name->
+                c = t.at name
+                [c.quarter, c.week_of_year, c.year_of_week, c.day_of_week].zip expected actual-> pair->
+                    Test.with_clue pair.first+" of "+name+": " <|
+                        actual.name . should_equal pair.first+"(["+name+"])"
+                        actual.to_vector . should_equal pair.second
+                        setup.expect_integer_type actual
+                        t.evaluate_expression pair.first+"(["+name+"])" . to_vector . should_equal pair.second
+                t.evaluate_expression "weekday(["+name+"])" . to_vector . should_equal [5, 6, 2, 1, 2, Nothing]
+                t.evaluate_expression "weekday(["+name+"], ..Monday)" . to_vector . should_equal [4, 5, 1, 7, 1, Nothing]
+
+                c.date_part ..Year_Of_Week . to_vector . should_equal [2020, 2020, 2021, 2022, 2025, Nothing]
+                c.date_part ..Day_Of_Week . to_vector . should_equal [5, 6, 2, 1, 2, Nothing]
+                c.date_part (..Day_Of_Week Day_Of_Week.Monday) . to_vector . should_equal [4, 5, 1, 7, 1, Nothing]
+                c.date_part ..Day_Of_Year . to_vector . should_equal [366, 1, 4, 254, 365, Nothing]
+                c.date_part ..Quarter . to_vector . should_equal [4, 1, 1, 3, 4, Nothing]
+                c.date_part ..Year_Of_Week . name . should_equal "date_part(["+name+"], ..Year_Of_Week)"
+
+            [_.quarter, _.week_of_year, _.year_of_week].each f->
+                f (t.at "X") . should_fail_with Invalid_Value_Type
+            data.times.at "A" . date_part ..Year_Of_Week . should_fail_with Illegal_Argument
+
         group_builder.specify "should allow to get various date_part of Date_Time" <|
             a = data.datetimes.at "A"
             a.date_part Date_Period.Quarter . to_vector . should_equal [4, 1, 1, Nothing, 2]

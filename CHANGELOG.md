@@ -606,6 +606,10 @@
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
+- [Columns have `quarter`, `week_of_year` and `year_of_week` (ISO weeks), in
+  memory, in databases and in table expressions, where `weekday([Date])` works,
+  too. `date_part` also gives the year of the week, the day of the week and the
+  day of the year.][MMMM]
 - [`Column.day_of_week` counts from Sunday, as Excel does: Sunday is 1 and
   Saturday is 7. Before, Monday was 1 and Sunday was 7, so a workflow that uses
   these numbers gives other results, without an error. For the old numbers use
@@ -723,6 +727,7 @@
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
