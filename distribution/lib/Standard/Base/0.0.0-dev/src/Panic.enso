@@ -42,7 +42,6 @@ type Panic
 
        ```
              Panic.throw "Oh no!"
-
        ```
 
        ### Use together with `Panic.catch` to catch only specific types of errors
@@ -121,12 +120,20 @@ type Panic
                  "Caught an `Illegal_Argument`: "+error.payload.message
        ```
 
+       Returns a Text
+
+             "Caught an `Illegal_Argument`: Oh no!"
+
        ### Handling any panic.
 
        ```
              Panic.catch Any (Panic.throw (Illegal_Argument.Error "Oh no!" Nothing)) error->
                  "Caught some panic!"
        ```
+
+       Returns a Text
+
+             "Caught some panic!"
 
        ### Convert a string to an integer, catching the Java `NumberFormatException`
          and converting it to a more Enso-friendly dataflow error.
@@ -138,6 +145,9 @@ type Panic
                  Panic.catch NumberFormatException (Long.parseLong str) caught_panic->
                      Error.throw (Illegal_Argument.Error "The provided string is not a valid number: "+caught_panic.payload.getMessage)
        ```
+
+       Returns Nothing
+
     catch : Any -> Any -> (Caught_Panic -> Any) -> Any
     catch panic_type ~action handler = @Builtin_Method "Panic.catch"
 
@@ -192,11 +202,20 @@ type Panic
              Panic.recover Illegal_Argument (Panic.throw (Illegal_Argument.Error "Oh!" Nothing))
        ```
 
+       Returns an error
+
+             Illegal Argument: Oh!
+
        ### Converting one of many expected panic types to a dataflow error.
 
        ```
              Panic.recover [Illegal_Argument, Illegal_State] (Panic.throw (Illegal_Argument.Error "Oh!" Nothing))
        ```
+
+       Returns an error
+
+             Illegal Argument: Oh!
+
     recover : (Vector Any | Any) -> Any -> Any
     recover expected_types ~action =
         types_to_check = case expected_types of
@@ -224,21 +243,18 @@ type Panic
          with an explicit handler.
 
        ```
-             handler e =
-                 IO.println 'Caught: '+e.to_text
+             import Standard.Examples
 
-             Panic.handle_wrapped_dataflow_error error_type=My_Error handler=handler <|
+             handler e =
+                 IO.println ('Caught: '+e.to_text)
+
+             Panic.handle_wrapped_dataflow_error error_type=Examples.My_Error handler=handler <|
                  a = 10
                  b = a + a
                  IO.println a
                  IO.println b
-                 Panic.rethrow_wrapped_if_error  (Error.throw (My_Error.Error 1))
+                 Panic.rethrow_wrapped_if_error  (Error.throw (Examples.My_Error.Error 1))
                  IO.println "Does not reach here"
-
-             # Prints:
-             # 10
-             # 20
-             # Caught: (My_Error.Error 1)
        ```
     rethrow_wrapped_if_error : Any -> Any
     rethrow_wrapped_if_error value =
@@ -262,21 +278,18 @@ type Panic
          with an explicit handler.
 
        ```
-             handler e =
-                 IO.println 'Caught: '+e.to_text
+             import Standard.Examples
 
-             Panic.handle_wrapped_dataflow_error error_type=My_Error handler=handler <|
+             handler e =
+                 IO.println ('Caught: '+e.to_text)
+
+             Panic.handle_wrapped_dataflow_error error_type=Examples.My_Error handler=handler <|
                  a = 10
                  b = a + a
                  IO.println a
                  IO.println b
-                 Panic.rethrow_wrapped_if_error  (Error.throw (My_Error.Error 1))
+                 Panic.rethrow_wrapped_if_error  (Error.throw (Examples.My_Error.Error 1))
                  IO.println "Does not reach here"
-
-             # Prints:
-             # 10
-             # 20
-             # Caught: (My_Error.Error 1)
        ```
     handle_wrapped_dataflow_error  : Any -> Any -> ((Any -> Any) | Nothing) -> Any
     handle_wrapped_dataflow_error ~action error_type=Any (handler : ((Any -> Any) | Nothing) = Nothing) =

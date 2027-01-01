@@ -31,30 +31,18 @@ import project.XML.XML_Document
       them as warnings by default.
 
    ## Examples
-   ### to_xml Operation
-
-     Input Table `table`:
+   ### Write the books of a table as XML.
 
    ```
-        Title                  | Author              | Price | Year
-       ------------------------+---------------------+-------+------
-        A Tale Of Two Cities   | Charles Dickens     | 9.99  | 1859
-        The Great Gatsby       | F. Scott Fitzgerald | 5.99  | 1925
-   ```
-     Result `r = t.to_xml ["Year"] ["Author", "Price"] "Title" "Books" "Book"`:
+         from Standard.XML import all
 
+         books = Table.new [["Title", ["A Tale Of Two Cities", "The Great Gatsby"]], ["Author", ["Charles Dickens", "F. Scott Fitzgerald"]], ["Price", [9.99, 5.99]], ["Year", [1859, 1925]]]
+         books.to_xml ["Year"] ["Author", "Price"] "Title" "Books" "Book"
    ```
-        <Books>
-          <Book Author="Charles Dickens" Price="9.99">
-            A Tale Of Two Cities
-            <Year>1859</Year>
-          </Book>
-          <Book Author="F. Scott Fitzgerald" Price="5.99">
-            The Great Gatsby
-            <Year>1925</Year>
-          </Book>
-        </Books>
-   ```
+
+   Returns an XML_Document
+
+         XML_Document <Books>
 
    ## Errors
     - If a column in `element_columns`, `attribute_columns` or `value_column` is

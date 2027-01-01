@@ -97,7 +97,9 @@ type Polyglot
        ## Examples
        ### Instantiate a new Java Integer with the value 1.
        ```
-            Polyglot.new Integer [1]
+            polyglot java import java.lang.Integer as Java_Integer
+
+            Polyglot.new Java_Integer [1]
        ```
     new constructor (arguments:Vector|Array) = Polyglot_Helpers.new constructor arguments
 
