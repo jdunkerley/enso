@@ -14,6 +14,7 @@ import org.enso.compiler.data.BindingsMap.{
 }
 import org.enso.compiler.context.CompilerContext
 import org.enso.compiler.context.CompilerContext.Module
+import org.enso.compiler.core.CompilerError
 import org.enso.compiler.core.ir.module.scope.Export
 
 import scala.collection.mutable
@@ -113,9 +114,15 @@ class ExportsResolution(private val context: CompilerContext) {
       degrees(node) = node.exports.length
     }
     while (degrees.nonEmpty) {
-      val q     = mutable.Queue[Node]()
-      val entry = degrees.find { case (_, deg) => deg == 0 }.get._1
-      q.enqueue(entry)
+      val q = mutable.Queue[Node]()
+      degrees.find { case (_, deg) => deg == 0 } match {
+        case Some((entry, _)) => q.enqueue(entry)
+        case None =>
+          throw new CompilerError(
+            "Export statements form a cycle among " +
+            degrees.keys.map(_.module.qualifiedName).mkString(", ")
+          )
+      }
       while (q.nonEmpty) {
         val item = q.dequeue()
         degrees -= item
@@ -238,9 +245,12 @@ class ExportsResolution(private val context: CompilerContext) {
     }
     val tops       = topsort(graph)
     val topModules = tops.map(_.module)
-    resolveExportedSymbols(topModules.collect { case m: ResolvedModule =>
-      m.module.unsafeAsModule()
-    })
+    // The graph also has the modules that these export. They come from a
+    // bindings cache and have their symbols. What those come from can be a
+    // module that is not resolved yet, as the graph has no edge to it.
+    resolveExportedSymbols(
+      topModules.map(_.module.unsafeAsModule()).filter(modules.toSet)
+    )
     // Take _last_ occurrence of each module
     topModules.map(_.module.unsafeAsModule()).reverse.distinct.reverse
   }

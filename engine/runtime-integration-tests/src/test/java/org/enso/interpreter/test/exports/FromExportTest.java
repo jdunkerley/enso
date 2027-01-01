@@ -217,6 +217,41 @@ public class FromExportTest {
         allOf(containsString("B.enso:1:28: error:"), containsString("Aborting due to 1 errors")));
   }
 
+  @Test
+  public void aPrivateModuleIsAnError() throws IOException {
+    var leaf = module("Dir.Leaf", "private\n\nin_leaf = 1\n");
+    var open = module("Dir.Open", "in_open = 1\n");
+    for (var exports : List.of("from project.Dir export Open, Leaf", "export project.Dir.Leaf")) {
+      assertCompileError(
+          exports,
+          allOf(
+              containsString("Cannot export private module 'local.Proj.Dir.Leaf'"),
+              containsString(exports.startsWith("from") ? "B.enso:1:31: error:" : "B.enso:1:"),
+              containsString("Aborting due to 1 errors")),
+          leaf,
+          open);
+    }
+  }
+
+  /**
+   * {@code X} only re-exports these. Such a path is no way to name them, and used to export nothing
+   * without a word.
+   */
+  @Test
+  public void aPathThroughAModuleThatOnlyReexports() throws IOException {
+    for (var exports :
+        List.of("from project.X.Z export V", "export project.X.Z", "export project.X.renamed")) {
+      var name = exports.contains("renamed") ? "renamed" : "Z";
+      var column = exports.indexOf(name) + 1;
+      assertCompileError(
+          "import project.X\n" + exports,
+          allOf(
+              containsString("B.enso:2:" + column + ": error: Cannot export `" + name + "` from"),
+              containsString("where it is defined: `local.Proj.A." + name.replace("renamed", "z")),
+              containsString("Aborting due to 1 errors")));
+    }
+  }
+
   /** As for `export project.A.A`: the type hides the module with its submodules. */
   @Test
   public void aTypeThatHidesItsModuleIsAWarning() throws IOException {

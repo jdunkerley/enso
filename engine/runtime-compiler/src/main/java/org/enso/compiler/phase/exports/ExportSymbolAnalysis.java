@@ -3,6 +3,7 @@ package org.enso.compiler.phase.exports;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.enso.compiler.MetadataInteropHelpers;
 import org.enso.compiler.PackageRepository;
 import org.enso.compiler.context.CompilerContext;
 import org.enso.compiler.core.ir.DiagnosticStorage;
@@ -11,8 +12,10 @@ import org.enso.compiler.core.ir.Module;
 import org.enso.compiler.core.ir.Name;
 import org.enso.compiler.core.ir.expression.errors.ImportExport;
 import org.enso.compiler.core.ir.module.scope.Export;
+import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.data.BindingsMap.ResolvedType;
 import org.enso.compiler.pass.IRPass;
+import org.enso.compiler.pass.analyse.BindingAnalysis$;
 import scala.jdk.javaapi.CollectionConverters;
 
 /**
@@ -114,6 +117,9 @@ public final class ExportSymbolAnalysis {
                       return null;
                     }
                   }
+                  if (errs.isEmpty() && exportIr.onlyNames().isEmpty()) {
+                    addErrorForReexport(exportErrors, moduleIr, exportIr, mod);
+                  }
                   exportErrors.addAll(errs);
                   return null;
                 }
@@ -133,6 +139,9 @@ public final class ExportSymbolAnalysis {
                   return null;
                 }
                 var errs = analyseSymbolsFromType(resolvedType, symbols);
+                if (errs.isEmpty() && exportIr.onlyNames().isDefined()) {
+                  addErrorForReexport(exportErrors, moduleIr, exportIr, mod);
+                }
                 exportErrors.addAll(errs);
               }
               return null;
@@ -143,6 +152,38 @@ public final class ExportSymbolAnalysis {
     } else {
       return moduleIr.copyWithImportsAndExports(
           moduleIr.imports(), CollectionConverters.asScala(exportErrors).toList());
+    }
+  }
+
+  /**
+   * Adds an error if the path of an export, {@code project.X.Z}, led to nothing although {@code X}
+   * exports {@code Z}: an import by path finds only what {@code X} defines.
+   */
+  private static void addErrorForReexport(
+      List<Export> errors, Module moduleIr, Export.Module exportIr, CompilerContext.Module mod) {
+    var bindings =
+        MetadataInteropHelpers.getMetadataOrNull(
+            moduleIr, BindingAnalysis$.MODULE$, BindingsMap.class);
+    if (bindings == null || mod.getBindingsMap() == null) {
+      return;
+    }
+    var symbol = exportIr.name().parts().last();
+    var resolved = mod.getBindingsMap().exportedSymbols().get(symbol.name());
+    if (resolved.isEmpty()) {
+      return;
+    }
+    var isFound =
+        bindings
+            .resolvedImports()
+            .exists(imp -> imp.importDef().name().name().equals(exportIr.name().name()));
+    if (!isFound) {
+      errors.add(
+          ImportExport.create(
+              symbol,
+              new ImportExport.ExportOfReexport(
+                  symbol.name(),
+                  mod.getName().toString(),
+                  resolved.get().head().qualifiedName().toString())));
     }
   }
 
