@@ -2,14 +2,6 @@
 
 #### Enso IDE
 
-- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
-  while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
-- [Long lists are easier to read and edit: on one line a list shows its first
-  three items and how many more there are, and its arrow opens all of them below
-  it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node, and each item takes a
-  connection of its own.][1171]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -50,6 +42,9 @@
   it, one to a line, to drag, change, remove and add. In a node whose arguments
   are in rows, a list opens the same way inside the node, and each item takes a
   connection of its own.][1171]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][1172]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -733,8 +728,6 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
-[1171]: https://github.com/jdunkerley/enso/pull/1171
-[1172]: https://github.com/jdunkerley/enso/pull/1172
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
@@ -745,6 +738,7 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
