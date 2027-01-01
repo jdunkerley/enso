@@ -140,6 +140,42 @@ add_specs suite_builder =
                     grouped = (large_values Nothing).add_group_number (..Equal_Sum "i" 2 order_by="o") "g"
                     grouped.sort "o" . read . at "g" . to_vector . should_equal [0, 1]
 
+            suite_builder.group "[SQLServer] Row order and missing values" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                ## A table with no index, whose rows are not stored in the order
+                   of `o`.
+                rows _ =
+                    source = Table.new [["o", [3, 1, 4, 2]], ["k", ["a", Nothing, "a", Nothing]], ["v", [30, 10, 40, 20]]]
+                    source.select_into_database_table connection (Name_Generator.random_name "order") primary_key=Nothing temporary=True
+
+                group_builder.specify "should order numbered and taken rows by the outermost query" <|
+                    sorted = (rows Nothing).sort "o"
+                    ## An `ORDER BY` inside a subquery orders nothing here, so the
+                       last one has to follow the last bracket.
+                    check table =
+                        table.to_sql.prepare.first . split ")" . last . should_contain "ORDER BY"
+                    check sorted.add_row_number
+                    check (sorted.take 3)
+                    check (sorted.drop 1)
+                    check (sorted.take (..By_Index [2, 0]))
+                    sorted.add_row_number . at "v" . to_vector . should_equal [10, 20, 30, 40]
+                    sorted.take 3 . at "v" . to_vector . should_equal [10, 20, 30]
+                    sorted.take (..By_Index [2, 0]) . at "v" . to_vector . should_equal [30, 10]
+                    sorted.get_row 2 . to_vector . should_equal [3, "a", 30]
+
+                group_builder.specify "should number rows whose group key is missing" <|
+                    sorted = (rows Nothing).sort "o"
+                    sorted.add_row_number group_by=["k"] . at "Row" . to_vector . should_equal [0, 1, 0, 1]
+                    groups = sorted.add_group_number (..Unique ["k"]) "g" . at "g" . to_vector
+                    groups.should_not_contain Nothing
+                    groups.distinct.length . should_equal 2
+
+                group_builder.specify "should offset a value into a row where it is missing" <|
+                    descending = (rows Nothing).sort [..Name "o" ..Descending]
+                    descending.offset ["k"] -1 set_mode=..Update . at "k" . to_vector . should_equal [Nothing, "a", "a", Nothing]
+
             suite_builder.group "[SQLServer] JSON Support" group_builder->
                 json_connection = JSON_Table_Data.setup connection_builder
 

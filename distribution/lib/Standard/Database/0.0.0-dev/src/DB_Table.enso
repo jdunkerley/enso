@@ -238,6 +238,22 @@ type DB_Table
     ## ---
        private: true
        ---
+       Nests a table as a subquery for an operation that keeps its rows, and
+       orders the result as the table was ordered.
+
+       A database guarantees an order of rows only by the `ORDER BY` of the
+       outermost query, so the ordering does not stay in the subquery.
+    private as_ordered_subquery self =
+        orderings = self.default_ordering
+        if Nothing == orderings then self.as_subquery else
+            wrapped = Ordering_Helpers.subquery_keeping_orderings self.connection self.context self.name self.internal_columns orderings
+            setup = wrapped.first
+            new_context = SQL_IR_Source.for_subquery setup.subquery . set_orders wrapped.second
+            DB_Table.new self.name self.connection setup.new_columns.first new_context
+
+    ## ---
+       private: true
+       ---
        Checks if this table is a 'trivial query'.
        A trivial query is a result of `connection.query` that has not been
        further processed. If there are any columns that are added or removed, or

@@ -5,6 +5,9 @@ import Standard.Table.Internal.Table_Helpers
 from Standard.Table import Table
 
 import project.DB_Table.DB_Table
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 
 ## ---
    private: true
@@ -24,3 +27,27 @@ require_ordering table:DB_Table operation_name:Text ~action (ordering:Vector|Not
     has_ordering = ordering_resolved.is_empty.not || table.default_ordering.is_nothing.not
     if has_ordering then action else
         Error.throw (Illegal_Argument.Error "The table has no existing ordering (e.g. from a `sort` operation or primary key). `"+operation_name+"` requires an ordering in database.")
+
+## ---
+   private: true
+   ---
+   Moves `context` into a subquery called `alias`, so that the query around it
+   can be ordered by `orderings`: the subquery also selects, as a helper column,
+   each ordering expression that is not one of `columns`.
+
+   The subquery keeps its own `ORDER BY` only if it has a limit, to which the
+   ordering belongs. Returns the setup of the subquery and the orderings as the
+   query around it writes them.
+subquery_keeping_orderings connection context alias columns orderings =
+    renamer = connection.base_connection.column_naming_helper.create_unique_name_strategy
+    renamer.mark_used (columns.map .name)
+    ordering_columns = orderings.map ordering->
+        existing = columns.find (c-> c.expression == ordering.expression) if_missing=Nothing
+        existing.if_nothing <|
+            Internal_Column.Value (renamer.make_unique "__enso_order") SQL_Type_Reference.null ordering.expression
+    helper_columns = ordering_columns.filter c-> columns.contains c . not
+    inner_context = if context.limit.is_nothing then context.set_orders [] else context
+    setup = inner_context.as_subquery alias [columns, helper_columns]
+    outer_orderings = orderings.zip ordering_columns ordering-> column->
+        Order_Descriptor.Value (setup.remap_column column).expression ordering.direction ordering.nulls_order ordering.collation
+    Pair.new setup outer_orderings
