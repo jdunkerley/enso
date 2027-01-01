@@ -241,8 +241,8 @@ add_specs suite_builder =
             file_2.delete_if_exists
             result_2 = table_2.write file_2 format
             result_2 . should_fail_with Illegal_Argument
-            text_2 = Data.read_text file_2
-            text_2.should_equal ""
+            # A write that fails leaves no file behind.
+            file_2.exists.should_be_false
 
             file_1.delete
             file_2.delete
