@@ -23,6 +23,10 @@ add_specs suite_builder =
             (inclusive_1 == exclusive_1) . should_be_false
 
     suite_builder.group "Interval" group_builder->
+        group_builder.specify "should be shown with its brackets and ends" <|
+            Interval.new 1 5 . to_display_text . should_equal "[1, 5)"
+            Interval.new 1.5 2.5 Interval_Type.Start_Exclusive . to_display_text . should_equal "(1.5, 2.5]"
+
         group_builder.specify "should allow constructing exclusive intervals" <|
             interval = Interval.new 1 5 Interval_Type.Exclusive
             interval.start . should_equal (Bound.Exclusive 1)
@@ -105,8 +109,8 @@ add_specs suite_builder =
             Interval.new 0 0 Interval_Type.Inclusive . not_empty . should_be_true
             Interval.new 10 0 Interval_Type.Inclusive . not_empty . should_be_false
 
+
 main filter=Nothing =
     suite = Test.build suite_builder->
         add_specs suite_builder
     suite.run_with_filter filter
-
